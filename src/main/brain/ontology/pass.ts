@@ -1,0 +1,374 @@
+import {
+  ontologyReady,
+  type Brain,
+  type BrainJob,
+} from '../../../shared/brain';
+import {
+  FIRST_AT,
+  ONTOLOGY_RETRY_MS,
+  proposeGaveUp,
+  type OntologyRecord,
+} from '../../../shared/brainOntology';
+import type { GitClient } from '../../services/GitClient';
+import {
+  ONTOLOGY_PREFIX,
+  SQUASH_MESSAGE,
+  TIDY_TAKEN_BACK_MESSAGE,
+} from '../brainCommits';
+import { PENDING } from '../bookPass';
+import type { BrainJobRunner } from '../jobs';
+import {
+  applyPages,
+  pagesAddedSince,
+  saveRecord,
+  UNSAFE_REASON,
+  unsafePage,
+  wikiPages,
+} from './hooks';
+import { readPages } from '../pages';
+import { hasOwnModule, loadOntology } from './modules';
+import { readProposal, readRecord } from './proposal';
+import { validateOntology } from './validate';
+
+/** Another proposal after this many pages were created or changed by jobs since the last proposal or dismissal. */
+export const AGAIN_AFTER = 15;
+/** The pages one `/ontology apply` job is given. */
+export const APPLY_BATCH = 15;
+/** Why a page whose own apply job failed is not tried again. */
+export const UNTAGGED_REASON = 'Shellie could not tag this page';
+export { FIRST_AT, ONTOLOGY_RETRY_MS };
+
+/**
+ * Whether a failed job failed on its pages: a refusal of its output (the guard) or the agent's own failure on that
+ * run. Not when it failed before the agent ran, ran out of time, hit a usage or rate limit, or the agent program is
+ * missing: those say nothing about the pages.
+ */
+export function failedOnItsPages(job: Pick<BrainJob, 'failedIn' | 'error'>) {
+  if (job.failedIn === 'output') return true;
+  if (job.failedIn !== 'agent') return false;
+  return !/timed out|usage limit|rate limit|limit reached|overloaded|was not found|not recognized as/i.test(
+    job.error ?? '',
+  );
+}
+
+const ENDED: ReadonlySet<BrainJob['status']> = new Set([
+  'done',
+  'failed',
+  'stopped',
+]);
+
+/** Whether an ontology job (of a mode, or any) is queued, running or paused among `jobs`. */
+export const ontologyJobPending = (
+  jobs: readonly BrainJob[],
+  mode?: 'propose' | 'apply',
+) =>
+  jobs.some(
+    (j) =>
+      j.kind === 'ontology' &&
+      PENDING.has(j.status) &&
+      (mode === undefined || (j.target ?? 'propose') === mode),
+  );
+
+/** Whether Shellie proposes the brain's own ontology now. */
+export function shouldPropose(i: {
+  pages: number;
+  /** Wiki pages created or changed by jobs since the last proposal or dismissal (all of history without either). */
+  changedSince: number;
+  hasOwnModule: boolean;
+  proposalWaiting: boolean;
+  record: OntologyRecord | null;
+  /** The brain's `proposeOntology`. */
+  option: boolean;
+  /** Its skills know `/ontology`. */
+  ready: boolean;
+  /** This machine runs the brain's automatic work. */
+  keeper: boolean;
+}): boolean {
+  if (!i.option || !i.ready || !i.keeper || i.proposalWaiting) return false;
+  if (proposeGaveUp(i.record)) return false;
+  if (i.pages < FIRST_AT) return false;
+  const stamped = !!(i.record?.lastProposalAt || i.record?.dismissedAt);
+  if (!stamped && !i.hasOwnModule) return true;
+  return i.changedSince >= AGAIN_AFTER;
+}
+
+/** The later of the record's last proposal and dismissal; null when neither was. */
+function since(r: OntologyRecord): string | null {
+  const at = [r.lastProposalAt, r.dismissedAt].filter((x): x is string => !!x);
+  return at.length
+    ? at.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b))
+    : null;
+}
+
+/** Commits that start with `Brain:` but are no job's work on a page: the fold of changes and a tidy taken back. */
+const NOT_A_JOB: ReadonlySet<string> = new Set([
+  SQUASH_MESSAGE,
+  TIDY_TAKEN_BACK_MESSAGE,
+]);
+
+/** Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. */
+export async function pagesChangedByJobs(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+  at: string | null,
+): Promise<number> {
+  // In seconds since the epoch: no time zone or date format for git to read wrong.
+  const from = at ? Math.floor(Date.parse(at) / 1000) : NaN;
+  const out = await git.run(dir, [
+    '-c',
+    'core.quotePath=false',
+    'log',
+    '--format=%x00%s',
+    '--name-only',
+    ...(Number.isFinite(from) ? [`--since=@${from}`] : []),
+    '--',
+    'wiki',
+  ]);
+  const pages = new Set<string>();
+  for (const chunk of out.split('\0')) {
+    const [subject = '', ...files] = chunk.split('\n');
+    if (
+      !subject.startsWith('Brain:') ||
+      subject.startsWith(ONTOLOGY_PREFIX) ||
+      NOT_A_JOB.has(subject)
+    )
+      continue;
+    for (const f of files)
+      if (f.startsWith('wiki/') && f.endsWith('.md')) pages.add(f);
+  }
+  return pages.size;
+}
+
+/**
+ * The ontology's background work, its state in `brain/ontology.json` so it survives a restart and syncs to the
+ * keeper. `ontologyPass` is the scheduler's: the next back-fill batch while `backfill` is set, else a proposal when
+ * `shouldPropose` says so; nothing for a day after a failed or stopped job (`failedAt`). `queueBackfill` sets
+ * `backfill` on any machine and queues the first batch where this machine runs the brain's automatic work. A done
+ * batch does not queue the next: the scheduler's next look does, up to 15 minutes later, so the cost ledger holds the
+ * done batch's tokens and the runner's daily cap is checked against them. A batch that failed is offered again one page per job; a page that
+ * failed twice, the last time alone, is left unsure. A person who stops an apply ends the back-fill. `runner` is read late: the runner is built with these hooks.
+ */
+export function createOntologyPass(d: {
+  brains: { get: (id: string) => Brain | undefined };
+  runner: () => Pick<BrainJobRunner, 'enqueue' | 'jobs'>;
+  git: Pick<GitClient, 'run'>;
+  /** Whether this machine runs the brain's automatic work: a local brain, or a shared one it keeps. */
+  automatic: (brainId: string) => boolean;
+  now?: () => number;
+}) {
+  const now = d.now ?? (() => Date.now());
+  // Brain ids with a pass in flight: one at a time per brain.
+  const checking = new Set<string>();
+
+  const anyPending = (id: string) =>
+    d
+      .runner()
+      .jobs(id)
+      .some((j) => PENDING.has(j.status));
+  const ontologyPending = (id: string) =>
+    ontologyJobPending(d.runner().jobs(id));
+  const waits = (r: OntologyRecord) =>
+    r.failedAt !== null && now() - Date.parse(r.failedAt) < ONTOLOGY_RETRY_MS;
+  const runsHere = (b: Brain | undefined): b is Brain =>
+    !!b && !b.archived && ontologyReady(b) && d.automatic(b.id);
+
+  /** Queues the back-fill's next job, or ends the back-fill when no page is left; settles once queued or skipped. */
+  const next = async (b: Brain): Promise<void> => {
+    if (ontologyPending(b.id)) return;
+    const record = await readRecord(b.path);
+    if (!record.backfill || waits(record)) return;
+    if (!(await hasOwnModule(b.path))) {
+      await saveRecord(d.git, b.path, (r) => ({ ...r, backfill: false }));
+      return;
+    }
+    const offered = new Set(record.offered);
+    // A page written after the accept followed the module already: it is not the back-fill's.
+    const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
+    const left = (await wikiPages(b.path)).filter(
+      (p) => !offered.has(p) && !added.has(p),
+    );
+    const unsafe = left.filter(unsafePage);
+    const safe = left.filter((p) => !unsafePage(p));
+    // A page of a failed batch goes alone; otherwise the next batch.
+    const retry = record.failed.find((p) => safe.includes(p));
+    const batch = retry ? [retry] : safe.slice(0, APPLY_BATCH);
+    if (unsafe.length || !batch.length)
+      await saveRecord(d.git, b.path, (r) => ({
+        ...r,
+        offered: [...new Set([...r.offered, ...unsafe])],
+        unsure: [
+          ...r.unsure.filter((u) => !unsafe.includes(u.page)),
+          ...unsafe.map((page) => ({ page, reason: UNSAFE_REASON })),
+        ],
+        ...(batch.length ? {} : { backfill: false, failed: [] }),
+      }));
+    // Judged after the reads and queued in the same turn, so nothing queues in between.
+    if (!batch.length || ontologyPending(b.id)) return;
+    d.runner().enqueue(b.id, 'ontology', null, {
+      background: true,
+      target: 'apply',
+      input: JSON.stringify(batch),
+    });
+  };
+
+  /** Starts the back-fill of the brain's own module (after an accept); settles once recorded and, here, queued. */
+  const queueBackfill = async (id: string): Promise<void> => {
+    const b = d.brains.get(id);
+    if (!b || b.archived || !(await hasOwnModule(b.path))) return;
+    if (!(await readRecord(b.path)).backfill)
+      await saveRecord(d.git, b.path, (r) => ({ ...r, backfill: true }));
+    if (runsHere(b)) await next(b);
+  };
+
+  /**
+   * Tagging a person asked for after editing the ontology: `all` offers every page again, `unfit` only the pages the
+   * check has a finding on (every other page is marked offered, so the back-fill's own selection leaves it out).
+   * Gives how many pages that is; with none, nothing is recorded or queued.
+   */
+  const queueTagging = async (
+    id: string,
+    which: 'unfit' | 'all',
+  ): Promise<number> => {
+    const b = d.brains.get(id);
+    if (!b || b.archived || !(await hasOwnModule(b.path))) return 0;
+    const all = await wikiPages(b.path);
+    let offered: string[] = [];
+    if (which === 'unfit') {
+      const { ontology, problems } = await loadOntology(b.path);
+      const pages = await readPages(b.path);
+      const bad = new Set(
+        validateOntology(ontology, problems, pages).issues.map((i) => i.page),
+      );
+      offered = all.filter((p) => !bad.has(p));
+    }
+    // As the back-fill selects: a page written after the ontology last changed followed it already.
+    const record = await readRecord(b.path);
+    const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
+    const given = new Set(offered);
+    const left = all.filter((p) => !given.has(p) && !added.has(p)).length;
+    if (left === 0) return 0;
+    await saveRecord(d.git, b.path, (r) => ({
+      ...r,
+      offered,
+      unsure: [],
+      failed: [],
+      failedAt: null,
+      backfill: true,
+    }));
+    if (runsHere(b)) await next(b);
+    return left;
+  };
+
+  /**
+   * What a failed or stopped job leaves in the record. A stopped apply ends the back-fill (a person stopped it), with
+   * no wait; a stopped proposal counts as a dismissal (`dismissedAt`), with no wait either. Any other ends in the
+   * one-day wait. A proposal Shellie started by itself whose agent ran counts towards `PROPOSE_GIVE_UP`. A failed
+   * apply's pages are tried again alone, and a page that already failed once (in a batch or alone) and fails alone is
+   * left unsure; only when it failed on its pages (`failedOnItsPages`): otherwise no page changes state.
+   */
+  const failed = (job: BrainJob): Promise<unknown> => {
+    const b = d.brains.get(job.brainId);
+    if (!b) return Promise.resolve();
+    const at = new Date(now()).toISOString();
+    if (job.status === 'stopped')
+      return saveRecord(d.git, b.path, (r) =>
+        job.target === 'apply'
+          ? { ...r, backfill: false }
+          : { ...r, dismissedAt: at },
+      );
+    if (job.target !== 'apply') {
+      const counts = !job.byHand && job.failedIn !== 'start';
+      return saveRecord(d.git, b.path, (r) => ({
+        ...r,
+        failedAt: at,
+        ...(counts ? { proposeFailures: r.proposeFailures + 1 } : {}),
+      }));
+    }
+    let pages: string[] = [];
+    if (failedOnItsPages(job))
+      try {
+        pages = applyPages(job);
+      } catch {
+        pages = [];
+      }
+    return saveRecord(d.git, b.path, (r) => {
+      const page = pages.length === 1 ? pages[0] : null;
+      if (page === null || !r.failed.includes(page))
+        return {
+          ...r,
+          failedAt: at,
+          failed: [...new Set([...r.failed, ...pages])],
+        };
+      return {
+        ...r,
+        failedAt: at,
+        failed: r.failed.filter((p) => p !== page),
+        offered: [...new Set([...r.offered, page])],
+        unsure: [
+          ...r.unsure.filter((u) => u.page !== page),
+          { page, reason: UNTAGGED_REASON },
+        ],
+      };
+    });
+  };
+
+  const propose = async (
+    b: Brain,
+    record: OntologyRecord,
+  ): Promise<boolean> => {
+    // The cheap reads first: most ticks end here.
+    if (!b.options.proposeOntology) return false;
+    const pages = (await wikiPages(b.path)).length;
+    if (pages < FIRST_AT) return false;
+    return shouldPropose({
+      pages,
+      changedSince: await pagesChangedByJobs(d.git, b.path, since(record)),
+      hasOwnModule: await hasOwnModule(b.path),
+      proposalWaiting: (await readProposal(b.path)).status !== 'none',
+      record,
+      option: b.options.proposeOntology,
+      ready: ontologyReady(b),
+      keeper: d.automatic(b.id),
+    });
+  };
+
+  return {
+    queueBackfill,
+    queueTagging,
+
+    /** Queues the back-fill's next batch or the brain's proposal when one is due; settles once queued or skipped. */
+    ontologyPass: async (id: string): Promise<void> => {
+      if (checking.has(id)) return;
+      checking.add(id);
+      try {
+        const b = d.brains.get(id);
+        if (!runsHere(b) || anyPending(id)) return;
+        const record = await readRecord(b.path);
+        if (waits(record)) return;
+        if (record.backfill) {
+          await next(b);
+          return;
+        }
+        if (!(await propose(b, record)) || anyPending(id)) return;
+        d.runner().enqueue(id, 'ontology', null, {
+          background: true,
+          target: 'propose',
+        });
+      } finally {
+        checking.delete(id);
+      }
+    },
+
+    /** Whether an ontology job of the brain is queued, running or paused. */
+    passRunning: ontologyPending,
+
+    /**
+     * After an ontology job: a failed or stopped one is recorded (the wait, a failed batch's pages); settles once
+     * recorded. A done apply queues nothing: the scheduler's next `ontologyPass` queues the next batch.
+     */
+    afterJob: (job: BrainJob): Promise<unknown> =>
+      job.kind === 'ontology' && ENDED.has(job.status) && job.status !== 'done'
+        ? failed(job)
+        : Promise.resolve(),
+  };
+}

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
@@ -179,6 +180,10 @@ export const isJoinLink = (text: string): boolean =>
     parseRepoJoin(text) !== null);
 
 /** How a repo home is recorded and shown: `https://<host>/<owner>` as the organization, the repo's name as the project. */
+/** A repo as its host names it: `owner/name`. */
+export const repoFullName = (a: Pick<RepoAddress, 'owner' | 'name'>): string =>
+  `${a.owner}/${a.name}`;
+
 export const repoHomeOf = (
   a: RepoAddress,
 ): { organizationUrl: string; project: string } => ({
@@ -225,6 +230,8 @@ export type JoinPreview = {
   own?: boolean;
   /** With `needsToken` on such a repo: the sign-ins that were tried and did not open it. */
   tried?: string[];
+  /** Such a repo on github.com, in a Shellie that has its own GitHub sign-in: who is signed in, and what stops them. */
+  github?: JoinGithub;
 };
 
 /** A shared brain found in a connection's project (the Join card). */
@@ -252,6 +259,11 @@ export type BrainActivityEntry = {
   /** The wiki pages and long reads it added or changed (at most ACTIVITY_PAGES; `morePages` counts the rest). */
   pages: { path: string; added: boolean }[];
   morePages: number;
+  /**
+   * An Azure read (`azure`): what it changed, in plain words; empty when it only checked and nothing changed, absent
+   * when that could not be read.
+   */
+  lines?: string[];
 };
 const BRAIN_ACTIVITY_KINDS = [
   'created',
@@ -263,12 +275,26 @@ const BRAIN_ACTIVITY_KINDS = [
   'removed',
   'wrote',
   'tidied',
+  /** A tidy fixed small things (page headers, links, stale pages), and one that was taken back. */
+  'fixed',
+  'tookback',
   'digest',
   'settled',
   'answered',
   'edited',
   'scrubbed',
+  'bot',
   'changed',
+  /** Shellie read the chosen Azure environments into sources/azure/. */
+  'azure',
+  /** The brain's own ontology: a proposal written, accepted, dismissed or asked for again, pages tagged, taken back. */
+  'ontologyProposed',
+  'ontologyAccepted',
+  'ontologyEdited',
+  'ontologyDismissed',
+  'ontologyAskedAgain',
+  'ontologyTagged',
+  'ontologyTakenBack',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -295,6 +321,10 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `wrote the long read ${s}` : 'wrote a long read';
     case 'tidied':
       return 'brought the wiki up to date';
+    case 'fixed':
+      return 'fixed small things in the wiki';
+    case 'tookback':
+      return 'took a tidy back';
     case 'digest':
       return 'wrote the digest';
     case 'settled':
@@ -305,7 +335,30 @@ export function activityText(e: BrainActivityEntry): string {
       return 'edited pages by hand';
     case 'scrubbed':
       return 'scrubbed a value';
+    case 'bot':
+      return s ? `changed the ${s} bot` : 'changed a bot';
     case 'changed':
       return 'changed pages';
+    case 'ontologyProposed':
+      return 'proposed an ontology for the brain';
+    case 'ontologyAccepted':
+      return 'accepted the ontology';
+    case 'ontologyEdited':
+      return 'edited the ontology';
+    case 'ontologyDismissed':
+      return 'dismissed the ontology proposal';
+    case 'ontologyAskedAgain':
+      return 'asked for another ontology proposal';
+    case 'ontologyTagged':
+      return s
+        ? `tagged ${s} against the ontology`
+        : 'tagged pages against the ontology';
+    case 'ontologyTakenBack':
+      return 'took the ontology back';
+    case 'azure':
+      // No lines at all: what the read changed could not be told.
+      return e.lines && e.lines.length === 0
+        ? 'checked Azure, nothing changed'
+        : 'read Azure';
   }
 }

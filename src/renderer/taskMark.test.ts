@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskSignal } from '../shared/pulse';
 import type { TaskView } from '../shared/types';
-import { rowTitle, taskMark } from './taskMark';
+import type { AttentionSnapshot } from '../shared/attention';
+import { rowEdge, rowTitle, taskMark } from './taskMark';
 
 const task = (over: Partial<TaskView> = {}): TaskView =>
   ({ id: 't', status: 'ready', worktreeMissing: false, ...over }) as TaskView;
@@ -89,5 +90,73 @@ describe('rowTitle', () => {
   });
   it('is empty when there is nothing to say', () => {
     expect(rowTitle({ mark: null, story: '', repos: '', cost: 0 })).toBe('');
+  });
+});
+
+describe('rowEdge', () => {
+  const terminals = [
+    { id: 'c1', kind: 'claude', label: 'Claude Code' },
+    { id: 'c2', kind: 'opencode', label: 'OpenCode' },
+  ];
+  const agentTask = (over: Partial<TaskView> = {}) =>
+    task({ terminals, ...over } as Partial<TaskView>);
+  const agents = (
+    attention: AttentionSnapshot = {},
+    working: string[] = [],
+  ) => ({ attention, working });
+  const blocked = {
+    reason: 'blocked',
+    kind: 'permission',
+    message: 'approve Bash: ls',
+    since: 1,
+  } as const;
+  const done = { reason: 'done', since: 1 } as const;
+
+  it('is broken for a missing worktree, even with an agent at work', () => {
+    expect(
+      rowEdge(agentTask({ worktreeMissing: true }), null, agents({}, ['c1'])),
+    ).toEqual({ kind: 'broken', label: 'Worktree folder missing' });
+  });
+  it('is busy while setting up', () => {
+    expect(
+      rowEdge(agentTask({ status: 'setting-up' }), null, agents()),
+    ).toEqual({ kind: 'busy', label: 'Setting up' });
+  });
+  it('waits with what a blocked agent asks, before another agent at work', () => {
+    expect(rowEdge(agentTask(), null, agents({ c1: blocked }, ['c2']))).toEqual(
+      { kind: 'waits', label: 'Needs permission: approve Bash: ls' },
+    );
+  });
+  it('waits with the PR story when no agent asks', () => {
+    expect(rowEdge(agentTask(), waits, agents())).toEqual({
+      kind: 'waits',
+      label: 'CI failing: build',
+    });
+  });
+  it('is done when an agent finished, before another agent at work', () => {
+    expect(rowEdge(agentTask(), null, agents({ c1: done }, ['c2']))).toEqual({
+      kind: 'done',
+      label: 'Claude Code finished',
+    });
+  });
+  it('is busy while an agent works', () => {
+    expect(rowEdge(agentTask(), null, agents({}, ['c1']))).toEqual({
+      kind: 'busy',
+      label: 'Claude Code is working',
+    });
+  });
+  it("ignores terminals that are not the task's own", () => {
+    expect(
+      rowEdge(agentTask(), null, agents({ x8: done, x7: blocked }, ['x9'])),
+    ).toBeNull();
+  });
+  it('gives a merged task no line of its own, but shows an agent at work', () => {
+    expect(rowEdge(agentTask(), merged, agents())).toBeNull();
+    expect(rowEdge(agentTask(), merged, agents({}, ['c1']))?.kind).toBe('busy');
+  });
+  it('gives a finished task no line', () => {
+    expect(
+      rowEdge(agentTask({ status: 'done' }), null, agents({}, ['c1'])),
+    ).toBeNull();
   });
 });

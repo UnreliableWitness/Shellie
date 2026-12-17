@@ -1,0 +1,1311 @@
+/* Bots: the band on the project page and the five bot pages. Tokens only. */
+.bots-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1180px;
+}
+.bots-sub {
+  margin-left: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bots-section > .home-band-title,
+.bots-section > .home-band-head {
+  margin: 0;
+}
+
+/* A bot's face: its creature on a tinted tile. */
+.bot-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--accent-bg);
+}
+.bot-avatar img {
+  display: block;
+  object-fit: contain;
+}
+.bot-avatar.is-dim {
+  background: var(--bg-selected);
+}
+.bot-avatar.is-dim img {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.bot-tags {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bot-item-id {
+  font-family: var(--font-code);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* One state: a dot, the words, what to do about it. */
+.bot-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateY(-1px);
+}
+.bot-line.is-work .bot-dot {
+  background: var(--link);
+}
+.bot-line.is-warn .bot-dot {
+  background: var(--warn);
+}
+.bot-line.is-bad .bot-dot {
+  background: var(--red);
+}
+.bot-line-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-line > .link {
+  flex: none;
+  font-weight: 600;
+}
+
+/* The project page band. */
+.bot-tile {
+  gap: 6px;
+  padding: 10px 12px;
+}
+.bot-tile .home-card-title {
+  gap: 10px;
+}
+.home-band .bot-line {
+  margin-top: 10px;
+}
+
+/* The Bots page, top: how things stand now, then three tiles. */
+.bots-now {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.bot-strip {
+  padding: 12px 16px;
+}
+.bot-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.bot-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  min-width: 0;
+}
+.bot-stat-big {
+  font-size: 17px;
+  font-weight: 600;
+}
+.bot-stat-here {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bot-meter {
+  display: block;
+  height: 6px;
+  margin: 4px 0;
+  border-radius: 3px;
+  background: var(--bg-selected);
+  overflow: hidden;
+}
+.bot-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--series-1);
+}
+.bot-meter.is-full > span {
+  background: var(--warn);
+}
+.bot-week {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.bot-days {
+  flex: 1;
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+.bot-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.bot-day-bars {
+  height: 42px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.bot-day-bars > span {
+  border-radius: 2px;
+  background: var(--series-1);
+}
+.bot-day-bars > .is-failed {
+  background: var(--warn);
+}
+.bot-day-bars > .is-none {
+  background: var(--bg-selected);
+}
+.bot-day-name {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+}
+.bot-waits {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+/* Waiting for you: a row per thing; Show opens its card in place. */
+.bot-wait-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-wait {
+  padding: 0;
+}
+.bot-wait-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+.bot-wait-row > .btn {
+  flex: none;
+}
+.bot-wait-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.bot-wait.is-warn .bot-wait-dot {
+  background: var(--warn);
+}
+.bot-wait.is-bad .bot-wait-dot {
+  background: var(--red);
+}
+.bot-wait-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bot-wait-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-wait-open {
+  border-top: 1px solid var(--line);
+}
+.keeper-card.is-in-row {
+  padding: 12px 14px 14px 58px;
+}
+
+/* A Bots page with nothing to count yet: what bots are, and the way on. */
+.bots-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 22px;
+}
+.bots-empty p {
+  margin: 0;
+}
+.bots-empty-what {
+  max-width: 62ch;
+  font-size: 15px;
+}
+
+/* The crew: a card a bot, as many as the project has. */
+.bot-crew {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+}
+.bot-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+}
+.bot-card:hover {
+  background: var(--btn-hover);
+}
+.bot-card.is-working {
+  outline: 1px solid var(--green);
+  outline-offset: -1px;
+}
+.bot-card-top {
+  display: flex;
+  gap: 14px;
+  padding: 16px 16px 12px;
+}
+/* The creature on a soft round ground in the kind's own colour. */
+.bot-face {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 40%,
+    color-mix(in srgb, var(--face, var(--series-1)) 26%, transparent),
+    color-mix(in srgb, var(--face, var(--series-1)) 6%, transparent) 72%
+  );
+}
+.bot-face .bot-avatar {
+  background: none;
+}
+.bot-face.is-puffer {
+  --face: var(--series-4);
+}
+.bot-face.is-angler {
+  --face: var(--series-7);
+}
+.bot-face.is-jelly {
+  --face: var(--series-5);
+}
+.bot-face.is-snail {
+  --face: var(--series-3);
+}
+.bot-face.is-crab {
+  --face: var(--series-2);
+}
+.bot-face.is-shrimp {
+  --face: var(--series-8);
+}
+.bot-face.is-seahorse {
+  --face: var(--series-6);
+}
+.bot-card-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bot-card-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.bot-card-name .tag {
+  font-weight: 400;
+}
+.bot-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+}
+.bot-pulse {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: bot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes bot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Which runs the list shows. */
+.bot-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.bot-filter {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+}
+.bot-filter:hover {
+  background: var(--bg-hover);
+}
+.bot-filter[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+/* How a run ended: a ring that is green when posted, amber when failed, grey otherwise, pulsing while it runs. */
+.bot-mark {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  vertical-align: middle;
+}
+.bot-mark.is-posted {
+  background: var(--green);
+}
+/* Not by colour alone: a failed run is a diamond, one that posted nothing is a hollow ring. */
+.bot-mark.is-failed {
+  background: var(--warn);
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+.bot-mark.is-other {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--muted);
+}
+.bot-mark.is-running {
+  background: var(--green);
+  animation: bot-pulse 1.6s ease-in-out infinite;
+}
+
+/* Keyboard focus: a clear ring on what the bot pages make clickable, cards and chips included. */
+.bot-card:focus-visible,
+.bot-filter:focus-visible,
+.bot-run-open:focus-visible,
+.bots .link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bot-pick-row:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.bot-run-item .bot-avatar {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+/* Runs. */
+.bot-runs {
+  width: 100%;
+  border-collapse: collapse;
+  overflow: hidden;
+}
+.bot-runs th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  padding: 9px 16px;
+}
+.bot-runs td {
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  vertical-align: baseline;
+}
+.bot-runs .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.bot-runs td:first-child {
+  white-space: nowrap;
+}
+.bot-run-item {
+  max-width: 0;
+  width: 40%;
+}
+.bot-run-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.bot-run-line > .bot-mark,
+.bot-run-line > .bot-avatar {
+  flex: none;
+}
+.bot-run-open {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  white-space: nowrap;
+  text-align: left;
+}
+.bot-run-open .bot-item-id {
+  flex: none;
+}
+.bot-run-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bot-said {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* One bot, a run, a try: the main part beside a narrower column. */
+.bot-where {
+  margin: 0;
+}
+.bot-cols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px 32px;
+}
+.bot-job,
+.bot-main {
+  flex: 3 1 460px;
+  min-width: 0;
+  max-width: 700px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-job-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.bot-side,
+.bot-rail,
+.bot-pick {
+  flex: 1 1 300px;
+  min-width: 0;
+  max-width: 400px;
+}
+.bot-side,
+.bot-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-side > .bot-rail {
+  flex: none;
+  max-width: none;
+}
+.bot-job-text {
+  font-family: var(--font-read);
+  font-size: 16px;
+  line-height: 1.6;
+  max-width: 68ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bot-job-field {
+  height: auto;
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.bot-rail-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13.5px;
+  min-width: 0;
+}
+.bot-rail-row:first-child {
+  border-top: 0;
+}
+.bot-rail-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bot-read {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-tick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-left: 3px solid var(--warn);
+  max-width: 700px;
+}
+.bot-latest {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-latest-row {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: baseline;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-latest-row:first-child {
+  border-top: 0;
+}
+.bot-latest-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.bot-latest-row:disabled {
+  cursor: default;
+}
+.bot-latest-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The comment, as colleagues see it. */
+.bot-comment-card {
+  overflow: hidden;
+}
+/* A pull request bot's comments on lines, under its summary. */
+.bot-findings {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bot-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.bot-comment {
+  padding: 16px 18px 6px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.bot-comment p {
+  margin: 0 0 11px;
+}
+.bot-comment code {
+  font-family: var(--font-code);
+  font-size: 12.5px;
+}
+.bot-comment-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+.bot-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.bot-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.bot-feedback-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.bot-feedback .btn[aria-pressed='true'] {
+  background: var(--bg-selected);
+  border-color: var(--line-strong);
+}
+.bot-note {
+  height: auto;
+  padding: 8px 10px;
+  font: inherit;
+  resize: vertical;
+}
+
+/* Switching on. */
+.bot-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-radio-note {
+  display: block;
+}
+.bot-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bot-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.bot-panel-bot {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.bot-panel-words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.bot-panel-words .link {
+  align-self: flex-start;
+}
+
+/* Trying. */
+.bot-intro {
+  margin: 0;
+  max-width: 80ch;
+}
+.bot-need {
+  margin: 0;
+}
+.bot-pick-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.bot-pick-card > .field {
+  margin: 12px;
+}
+.bot-pick-note {
+  margin: 0;
+  padding: 0 14px 12px;
+}
+.bot-picks {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.bot-pick-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.bot-pick-row:has(input:checked) {
+  background: var(--accent-bg);
+}
+.bot-pick-row.is-off {
+  cursor: default;
+  color: var(--muted);
+}
+.bot-pick-row input {
+  margin-top: 3px;
+}
+.bot-pick-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bot-try-actions {
+  flex-wrap: wrap;
+}
+.bots .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bots .actions .grow {
+  flex: 1 1 auto;
+}
+.bots .dream-step-head .grow {
+  flex: 1 1 auto;
+}
+/* In a narrow window the commands go to a second row instead of cutting the title or each other off. */
+.bots .pagehead-inline .pagehead-title {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.bots .pagehead-inline .commandbar {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.bots .pagehead-inline .pagehead-title > .bots-sub {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* A reason or a step can be one long path. */
+.bot-failed,
+.bot-line-words {
+  overflow-wrap: anywhere;
+}
+
+/* A run's log: for the person who wants to see everything. */
+.bot-log {
+  padding: 10px 12px;
+}
+.bot-log > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.bot-log-part {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  min-width: 0;
+}
+.bot-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.bot-log-text {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 240px;
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg-page);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  user-select: text;
+}
+.bot-log-text.is-long {
+  max-height: 520px;
+}
+
+/* The Brain keeper: what it proposes and asks, waiting for a person. */
+.keeper-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-waits + .keeper-waiting {
+  margin-top: 12px;
+}
+.keeper-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+.keeper-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.keeper-head-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.keeper-head-words a {
+  color: inherit;
+}
+.keeper-page {
+  color: var(--link);
+}
+.keeper-why {
+  margin: 0;
+}
+.keeper-diff {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  max-height: 320px;
+  overflow: auto;
+}
+.keeper-diff del {
+  color: var(--muted);
+  background: var(--red-bg);
+  text-decoration-color: var(--red);
+  border-radius: 2px;
+}
+.keeper-diff ins {
+  background: var(--green-bg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--green);
+  border-radius: 2px;
+}
+.keeper-diff del + ins {
+  margin-left: 4px;
+}
+.keeper-evidence {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text);
+}
+.keeper-quote {
+  font-style: italic;
+}
+.keeper-edit {
+  width: 100%;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.keeper-card .actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.keeper-note {
+  order: -1;
+  margin-right: auto;
+}
+.card.bot-card-add {
+  cursor: default;
+  border: 1px dashed var(--line-strong);
+  box-shadow: none;
+  background: transparent;
+}
+.card.bot-card-add:hover {
+  background: transparent;
+}
+.bot-card-add .bot-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* A draft over the job: what saving would take out and put in. */
+.bot-job-diff del {
+  color: var(--muted);
+  background: var(--red-bg);
+  text-decoration-color: var(--red);
+  border-radius: 2px;
+}
+.bot-job-diff ins,
+.bot-draft-name ins {
+  background: var(--green-bg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--green);
+  border-radius: 2px;
+}
+.bot-job-diff del + ins {
+  margin-left: 4px;
+}
+.bot-draft-name {
+  margin: 0;
+}
+.bot-draft-name del {
+  color: var(--muted);
+}
+.bot-draft-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 68ch;
+  padding: 12px 14px;
+}
+.bot-draft-bar .actions {
+  margin: 0;
+}
+/* Ask for a change: what was asked, then the box, under the job and as wide as it reads. */
+.bot-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 68ch;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.bot-ask p {
+  margin: 0;
+}
+.bot-ask-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-ask-row,
+.bot-ask-now {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.bot-ask-asked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bot-ask-text {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.bot-ask-note {
+  white-space: pre-wrap;
+}
+.bot-ask-row.is-undone .bot-ask-text,
+.bot-ask-row.is-undone .bot-ask-note {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.bot-ask-earlier {
+  align-self: flex-start;
+}
+
+/* A tag in the rail is one word: it moves to the next line whole. */
+.bot-rail-row .tag {
+  white-space: nowrap;
+}
+.bot-rail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+/* What a draft changes of what the bot is made of. Warning colour only for what gives the bot more. */
+.bot-block-changes {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+}
+.bot-block-changes ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.bot-block-changes li.is-more {
+  color: var(--warn);
+}
+.bot-block-more {
+  margin: 6px 0 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--warn);
+}
+
+/* Make a bot: the ask box, then the form with all a bot is made of. */
+.bot-rail-head {
+  padding: 12px 16px 0;
+  font-weight: 600;
+}
+.bot-rail-head + .bot-rail-row {
+  border-top: 0;
+}
+.bot-job > .bot-draft-bar {
+  max-width: none;
+}
+.bot-form-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.bot-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.bot-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bot-form-field > .field {
+  max-width: 360px;
+}
+.bot-form-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.bot-form-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 0 0 6px;
+}
+.bot-form-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.bot-form-title {
+  font-weight: 600;
+}
+.bot-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.bot-opt:hover {
+  background: var(--bg-hover);
+}
+.bot-opt > input {
+  flex: none;
+  margin-top: 3px;
+}
+.bot-opt-words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.bot-opt-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-opt.is-off {
+  cursor: default;
+}
+.bot-opt.is-off:hover {
+  background: none;
+}
+.bot-opt.is-off .bot-opt-name {
+  color: var(--muted);
+}
+.bot-form-problem {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--warn);
+}
+.bot-form-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 8px 33px;
+}
+.bot-opt-with > .bot-form-problem {
+  margin: 0 0 8px 33px;
+}
+.bot-form-taglist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-form-untag {
+  margin-left: 4px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bot-form-tagadd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-form-tagadd > .field {
+  max-width: 220px;
+}
+.bot-form-job {
+  width: 100%;
+  min-height: 200px;
+}
+.bot-form-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bot-face {
+  position: relative;
+  display: inline-flex;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.bot-face > input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.bot-face.is-on {
+  border-color: var(--link);
+}
+.bot-face:focus-within {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.bot-face.is-off {
+  cursor: default;
+}
+.bot-form-todo {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* A fix a bot made for a failed build: its diff as git wrote it. */
+.fix-diff {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-family: var(--font-code);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+.fix-add {
+  color: var(--green);
+}
+.fix-del {
+  color: var(--red);
+}
+.fix-hunk {
+  color: var(--muted);
+}
+.fix-file {
+  font-weight: 600;
+  color: var(--text);
+}
+.fix-files {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.fix-stale {
+  margin-left: 8px;
+}
+
+/* This computer's limit for all projects, under the project's own in the setup: its name and field line up with
+   the project's (which have a radio before them). */
+.bot-computer-limit {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.bot-computer-limit .dream-limit-name {
+  box-sizing: content-box;
+  padding-left: 23px;
+}
+
+/* Pausing the bots for the whole team: asked in place, under the header. */
+.bot-team-pause {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 640px;
+}
+
+/* The team tile's way to what every computer's bots did: a quiet link, where the tile's words start. */
+.bot-stat-link {
+  align-self: flex-start;
+  text-align: left;
+}

@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { defaultBots } from '../../shared/bots';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,6 +20,42 @@ const file = () => {
 };
 
 describe('SettingsStore', () => {
+  it('drops an own price for a model the official rates have come to know, on load', async () => {
+    const f = file();
+    const mine = (model: string) => ({
+      model,
+      inputPerM: 2,
+      outputPerM: 10,
+      cachedInputPerM: 0.2,
+      cacheWritePerM: 2.5,
+    });
+    writeFileSync(
+      f,
+      JSON.stringify({
+        version: 1,
+        receiverPort: 4319,
+        prices: {
+          own: [mine('claude-fable-5-2'), mine('some-new-model')],
+          usdToEur: 0.95,
+        },
+      }),
+    );
+    const s = new SettingsStore(f);
+    await s.load();
+    expect(s.get().prices.own.map((o) => o.model)).toEqual(['some-new-model']);
+    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-2')).toBe(
+      false,
+    );
+    // Kept on disk too: the next start does not find it again.
+    const again = new SettingsStore(f);
+    await again.load();
+    expect(again.get().prices).toEqual({
+      own: [mine('some-new-model')],
+      usdToEur: 0.95,
+    });
+    priceBook.set({ own: [], usdToEur: 0.92 });
+  });
+
   it('the prices a person set reach the price book on load and on save', async () => {
     const f = file();
     writeFileSync(f, JSON.stringify({ version: 1, receiverPort: 4319 }));
@@ -26,7 +63,7 @@ describe('SettingsStore', () => {
     await s.load();
     expect(s.get().prices).toEqual({ own: [], usdToEur: 0.92 });
     const own = {
-      model: 'claude-fable-5-2',
+      model: 'claude-fable-5-9',
       inputPerM: 2,
       outputPerM: 10,
       cachedInputPerM: 0.2,
@@ -34,7 +71,7 @@ describe('SettingsStore', () => {
     };
     await s.save({ ...s.get(), prices: { own: [own], usdToEur: 0.95 } });
     expect(priceBook.usdToEur()).toBe(0.95);
-    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-2')).toBe(
+    expect(priceBook.rates().some((r) => r.id === 'own:claude-fable-5-9')).toBe(
       true,
     );
     const again = new SettingsStore(f);
@@ -86,6 +123,7 @@ describe('SettingsStore', () => {
       tracker: null,
       brain: null,
       migrated: false,
+      setupDismissed: [],
     });
   });
 
@@ -124,6 +162,7 @@ describe('SettingsStore', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -140,12 +179,14 @@ describe('SettingsStore', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: null,
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -163,6 +204,7 @@ describe('SettingsStore', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -179,12 +221,14 @@ describe('SettingsStore', () => {
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: null,
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -237,7 +281,7 @@ describe('SettingsStore', () => {
         // Hand-edited: a folder that is not a repo sub-path, and enabled as a string.
         dreaming: {
           enabled: 'yes',
-          repos: { r1: { on: true, folders: ['.'] } },
+          repos: { r1: { on: true, folders: ['.'], brain: false } },
         },
       }),
     );
@@ -326,6 +370,22 @@ describe('SettingsStore', () => {
       await Promise.all([first, second]);
       expect(s.get().receiverPort).toBe(4600);
       expect(p1(s).enabled).toBe(true);
+    });
+  });
+  it('update() cannot change bots; updateBotsOf writes one project', async () => {
+    const s = new SettingsStore(file());
+    await s.load();
+    await s.update((cur) => {
+      cur.bots.projects.c1 = { ...defaultBots(), enabled: true };
+      return { ...cur, bots: cur.bots };
+    });
+    expect(s.get().bots.projects).toEqual({});
+    await s.updateBotsOf('c1', (b) => ({ ...b, enabled: true }));
+    await s.updateBotsOf('c2', (b) => ({ ...b, paused: true }));
+    expect(s.get().bots.projects.c1.enabled).toBe(true);
+    expect(s.get().bots.projects.c2).toMatchObject({
+      enabled: false,
+      paused: true,
     });
   });
 });

@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { BrainView } from '../../../shared/brain';
+import { BusyBar } from './BusyBar';
+import { brainJobKey } from '../../../shared/askProgress';
+import { SYNC_TIMEOUT_MS, type BrainView } from '../../../shared/brain';
 import type { BrainHome, ShareStep } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { plural } from '../../../shared/text';
+import { azureOnly } from '../../../shared/trackers';
+import { AskSteps } from '../ask/AskSteps';
 import { CopyField } from './CopyField';
+import { stepCount } from './jobProgress';
 import { orgName } from './sharing';
 
 type Where = 'company' | 'customer' | 'repo';
@@ -35,6 +41,102 @@ function stepText(step: ShareStep | null, percent: number | null) {
     default:
       return 'Starting';
   }
+}
+
+/**
+ * A share waiting on its /sync, per brain: kept outside the card so leaving the brain's page, or closing the card,
+ * does not forget it. The card opens again with it and shares when the sync ends. Memory only: a restart forgets it.
+ */
+type Waiting = {
+  where: Where;
+  repoName: string;
+  repoUrl: string;
+  repoToken: string;
+  since: number;
+};
+const waiting = new Map<string, Waiting>();
+/** Whether a share of this brain is waiting on its sync (the brain's page opens the Share card for it). */
+export const shareWaiting = (brainId: string) => waiting.has(brainId);
+/** Tests only. */
+export const forgetShareWaiting = () => waiting.clear();
+
+const mmss = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily token cap. */
+function SyncLine({ brain }: { brain: BrainView }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const job = brain.jobs.find(
+    (j) =>
+      j.kind === 'sync' &&
+      (j.status === 'queued' ||
+        j.status === 'running' ||
+        j.status === 'paused'),
+  );
+  const p = useStore((s) =>
+    job ? s.askProgress[brainJobKey(job.id)] : undefined,
+  );
+  const capped =
+    job?.status === 'paused' ||
+    (job?.status === 'queued' && brain.health?.queuePaused === 'cap');
+  if (capped) {
+    const used = brain.health?.tokensToday;
+    const cap = brain.options.dailyTokenCap.toLocaleString('en-US');
+    return (
+      <div className="small" role="alert">
+        <p>
+          The sync is paused: this brain reached its daily token cap
+          {used !== undefined
+            ? ` (${used.toLocaleString('en-US')} of ${cap} tokens today)`
+            : ` (${cap} tokens)`}
+          . Raise the cap under Settings, the project, Brains, then Resume. Or
+          it resumes tomorrow, and Shellie shares then if this page is open.
+        </p>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() =>
+            void api()
+              .invoke('brain:resumeQueue', brain.id)
+              .catch(() => undefined)
+          }
+        >
+          Resume
+        </button>
+      </div>
+    );
+  }
+  const running = brain.jobs.find(
+    (j) => j.status === 'running' && j.kind !== 'sync',
+  );
+  if (job?.status === 'running') {
+    const steps = stepCount(p);
+    return (
+      <div className="small">
+        <div className="muted">
+          The sync is running
+          {job.startedAt && ` · ${mmss(now - Date.parse(job.startedAt))}`} of at
+          most {mmss(SYNC_TIMEOUT_MS)}
+          {steps > 0 && ` · ${plural(steps, 'step')}`}. It reads every source
+          added since the last sync into the wiki pages; a whole wiki takes a
+          while.
+        </div>
+        {p && p.steps.length > 0 && <AskSteps steps={p.steps.slice(-5)} />}
+      </div>
+    );
+  }
+  const text = !job
+    ? 'Waiting for the sync to start'
+    : running
+      ? `The sync is queued behind the ${running.kind} that is running now`
+      : 'The sync is queued';
+  return <div className="small muted">{text}</div>;
 }
 
 /** The line a share in progress shows: its step, a moving bar, and how long it has taken. */
@@ -105,11 +207,16 @@ export function ShareDialog({
     s.connections.find((c) => c.id === brain.connectionId),
   );
   const [home, setHome] = useState<BrainHome | null | undefined>(undefined);
-  const [picked, setPicked] = useState<Where | null>(null);
-  const [repoName, setRepoName] = useState(brain.name);
-  const [repoUrl, setRepoUrl] = useState('');
-  const [repoToken, setRepoToken] = useState('');
-  const [result, setResult] = useState<Result>({ status: 'idle' });
+  const [saved] = useState(() => waiting.get(brain.id));
+  const [picked, setPicked] = useState<Where | null>(saved?.where ?? null);
+  const [repoName, setRepoName] = useState(saved?.repoName ?? brain.name);
+  const [repoUrl, setRepoUrl] = useState(saved?.repoUrl ?? '');
+  const [repoToken, setRepoToken] = useState(saved?.repoToken ?? '');
+  const [result, setResult] = useState<Result>(
+    saved
+      ? { status: 'syncing', since: saved.since, again: false }
+      : { status: 'idle' },
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -126,7 +233,10 @@ export function ShareDialog({
     };
   }, []);
 
-  const where: Where = picked ?? (home ? 'company' : 'customer');
+  // A GitHub project cannot hold a shared brain: its own repo is the way, or the company home.
+  const viaProject = connection ? azureOnly(connection) : true;
+  const where: Where =
+    picked ?? (home ? 'company' : viaProject ? 'customer' : 'repo');
   const customerOrg = connection ? orgName(connection.organizationUrl) : '';
   const org =
     where === 'company' && home ? orgName(home.organizationUrl) : customerOrg;
@@ -149,10 +259,20 @@ export function ShareDialog({
       });
       if (r.status === 'syncing' && again) {
         // Never a second paid /sync on its own: the person decides.
+        waiting.delete(brain.id);
         setResult({ status: 'idle' });
         setError('The brain changed while it synced. Share again.');
         return;
       }
+      if (r.status === 'syncing')
+        waiting.set(brain.id, {
+          where,
+          repoName,
+          repoUrl,
+          repoToken,
+          since: started,
+        });
+      else waiting.delete(brain.id);
       setResult(
         r.status === 'syncing'
           ? { status: 'syncing', since: started, again }
@@ -163,11 +283,34 @@ export function ShareDialog({
               : { status: 'shared', joinLink: r.joinLink },
       );
     } catch (e) {
+      waiting.delete(brain.id);
       setResult({ status: 'idle' });
       setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Redacts what the check found (main reads the values; they never come here), then shares again. */
+  const scrubFound = async (files: string[]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api().invoke('brain:scrubFound', brain.id, files);
+      if (r.values === 0) {
+        setBusy(false);
+        setError(
+          'Nothing to scrub was found in those files any more. Share again, or open the files and look.',
+        );
+        return;
+      }
+    } catch (e) {
+      setBusy(false);
+      setError(errorMessage(e));
+      return;
+    }
+    setResult({ status: 'idle' });
+    await share();
   };
 
   // A /sync was queued first: when it is done, ask once more; when it failed, say so and stop.
@@ -180,19 +323,25 @@ export function ShareDialog({
       : (brain.jobs.find(
           (j) =>
             j.kind === 'sync' &&
-            (j.status === 'done' || j.status === 'failed') &&
+            (j.status === 'done' ||
+              j.status === 'failed' ||
+              j.status === 'stopped') &&
             j.endedAt !== null &&
             Date.parse(j.endedAt) >= waitingSince,
         )?.status ?? null);
   useEffect(() => {
     if (syncEnd === 'done') void shareAgain.current(true);
-    else if (syncEnd === 'failed') {
+    else if (syncEnd === 'failed' || syncEnd === 'stopped') {
+      waiting.delete(brain.id);
       setResult({ status: 'idle' });
       setError(
-        'The sync before sharing failed. Look at the job, then share again.',
+        syncEnd === 'failed'
+          ? 'The sync before sharing failed. Look at the job in Add, Activity, then share again.'
+          : 'The sync before sharing was stopped. Nothing was shared. Share again when you are ready.',
       );
     }
-  }, [syncEnd]);
+  }, [syncEnd, brain.id]);
+  const syncing = result.status === 'syncing';
 
   const shared = result.status === 'shared' ? result : null;
   return (
@@ -228,7 +377,7 @@ export function ShareDialog({
           <fieldset className="brain-share-where" disabled={busy}>
             <legend className="small muted">Where it lives</legend>
             {home && (
-              <label className="row">
+              <label className="checkbox">
                 <input
                   type="radio"
                   name="share-where"
@@ -238,16 +387,23 @@ export function ShareDialog({
                 Company brain home ({orgName(home.organizationUrl)})
               </label>
             )}
-            <label className="row">
-              <input
-                type="radio"
-                name="share-where"
-                checked={where === 'customer'}
-                onChange={() => setPicked('customer')}
-              />
-              This customer project ({customerOrg}/{connection?.project})
-            </label>
-            <label className="row">
+            {viaProject ? (
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="share-where"
+                  checked={where === 'customer'}
+                  onChange={() => setPicked('customer')}
+                />
+                This customer project ({customerOrg}/{connection?.project})
+              </label>
+            ) : (
+              <p className="small muted">
+                A GitHub project cannot hold a shared brain. Share it through a
+                repo you made.
+              </p>
+            )}
+            <label className="checkbox">
               <input
                 type="radio"
                 name="share-where"
@@ -319,14 +475,14 @@ export function ShareDialog({
           </p>
           {busy && <ShareProgress brainId={brain.id} />}
           {result.status === 'syncing' && (
-            <div className="brain-share-progress">
-              <div role="status" className="small">
-                Syncing first. Shellie shares when that is done…
-              </div>
-              <div className="brain-share-bar is-busy">
-                <span />
-              </div>
-            </div>
+            <BusyBar text="Syncing first. Shellie shares when that is done…">
+              <SyncLine brain={brain} />
+              <p className="small muted">
+                Nothing is shared yet. You can leave this page: the card comes
+                back when you open the brain again, and shares when the sync is
+                done.
+              </p>
+            </BusyBar>
           )}
           {result.status === 'secrets' && (
             <div className="small" role="alert">
@@ -338,6 +494,20 @@ export function ShareDialog({
                   </li>
                 ))}
               </ul>
+              <p className="muted">
+                Scrub them replaces each value the check found with REDACTED, in
+                these files and everywhere else in the brain, then shares. A
+                wiki page gets the value back when it changes in the wiki:
+                remove it there too.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => void scrubFound(result.files)}
+              >
+                Scrub them
+              </button>
             </div>
           )}
           {error && (
@@ -358,14 +528,18 @@ export function ShareDialog({
               }
               onClick={() => void share()}
             >
-              {busy ? 'Sharing…' : 'Share'}
+              {busy || syncing ? 'Sharing…' : 'Share'}
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={onClose}
+              onClick={() => {
+                // Cancel forgets the waiting share; the sync itself goes on (Stop it in Activity).
+                waiting.delete(brain.id);
+                onClose();
+              }}
             >
-              Cancel
+              {syncing ? 'Stop waiting' : 'Cancel'}
             </button>
           </div>
         </>

@@ -34,6 +34,7 @@ import {
 import { MarkdownView } from '../docs/MarkdownView';
 import { openBrainTerminal, trackBrain } from './brainActions';
 import { PageTags } from './PageCards';
+import { sourceTypeLabel } from './brainTree';
 import { sourceLabel } from './recent';
 import { usePageMedia } from './usePageMedia';
 
@@ -434,7 +435,10 @@ export function BrainAnswers({
                                 <PageTags row={row} />
                               ) : (
                                 <span className="muted small">
-                                  {src?.contents ?? `Source · ${src?.type}`}
+                                  {src?.contents ??
+                                    (src
+                                      ? `Source · ${sourceTypeLabel(src.type)}`
+                                      : 'Source')}
                                 </span>
                               )}
                             </button>

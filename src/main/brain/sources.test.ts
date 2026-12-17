@@ -723,6 +723,20 @@ describe('removeSource', () => {
       /No source/,
     );
   });
+
+  it("refuses a file of Shellie's Azure read, even one that is there", async () => {
+    const rel = 'sources/azure/dev/overview.md';
+    await fs.mkdir(path.join(dir, 'sources', 'azure', 'dev'), {
+      recursive: true,
+    });
+    await fs.writeFile(path.join(dir, rel), '# Azure: dev\n');
+    await expect(removeSource(git, dir, rel)).rejects.toThrow(
+      "A file of Shellie's Azure read cannot be removed here; the Azure section of the brain's settings decides what is read",
+    );
+    await expect(fs.readFile(path.join(dir, rel), 'utf8')).resolves.toBe(
+      '# Azure: dev\n',
+    );
+  });
 });
 
 describe('removeSource after review', () => {

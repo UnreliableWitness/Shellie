@@ -8,8 +8,8 @@ import {
   type AgentsDetected,
 } from '../../shared/agents';
 import type { DefaultTerminals } from '../../shared/terminals';
-import { type AppSettings, defaultSettings } from '../../shared/usage';
-import { pretick } from '../agentsPretick';
+import { defaultSettings, type TerminalsOnQuit } from '../../shared/usage';
+import { agentsCheckedPatch } from '../agentsPretick';
 import type { PrSummaryModel } from '../../shared/prDraft';
 import { api, saveSettings, tryInvoke } from '../api';
 import { useStore } from '../store';
@@ -30,10 +30,12 @@ const COST: Record<AgentId, string> = {
 /** Settings, and the body of the Agents step: what is installed and which tabs a new task opens. */
 export function AgentsSection({ embedded }: { embedded?: boolean }) {
   const notify = useStore((s) => s.notify);
+  const go = useStore((s) => s.go);
   const [tabs, setTabs] = useState<DefaultTerminals | null>(null);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const [checking, setChecking] = useState(false);
   const [prModel, setPrModel] = useState<PrSummaryModel | null>(null);
+  const [onQuit, setOnQuit] = useState<TerminalsOnQuit | null>(null);
   const started = useRef(false);
 
   useEffect(() => {
@@ -46,21 +48,12 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
       ]);
       if (!s) return;
       setPrModel(s.prSummaryModel ?? 'sonnet');
+      setOnQuit(s.terminalsOnQuit);
       if (d) setDetected(d);
-      if (d && s.onboarding.agentsCheckedAt === null) {
-        const ticks = pretick(d);
-        setTabs(ticks);
-        await tryInvoke(
-          () =>
-            saveSettings({
-              defaultTerminals: ticks,
-              onboarding: {
-                ...s.onboarding,
-                agentsCheckedAt: new Date().toISOString(),
-              },
-            } satisfies Partial<AppSettings>),
-          notify,
-        );
+      const patch = d ? agentsCheckedPatch(s, d) : null;
+      if (patch) {
+        setTabs(patch.defaultTerminals ?? s.defaultTerminals);
+        await tryInvoke(() => saveSettings(patch), notify);
       } else {
         setTabs(s.defaultTerminals);
       }
@@ -70,6 +63,11 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
   const choosePrModel = async (model: PrSummaryModel) => {
     setPrModel(model);
     await tryInvoke(() => saveSettings({ prSummaryModel: model }), notify);
+  };
+
+  const chooseOnQuit = async (choice: TerminalsOnQuit) => {
+    setOnQuit(choice);
+    await tryInvoke(() => saveSettings({ terminalsOnQuit: choice }), notify);
   };
 
   const toggle = async (key: keyof DefaultTerminals, on: boolean) => {
@@ -206,7 +204,14 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
       {detected && AGENT_IDS.every((id) => !detected.agents[id].found) && (
         <div className="small muted" style={{ marginTop: 6 }}>
           No agent CLI found. Shellie works with a shell; install one and Check
-          again.
+          again.{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => go({ kind: 'settings', section: 'user-computer' })}
+          >
+            Open setup
+          </button>
         </div>
       )}
       {AGENT_IDS.filter(foundAndTicked).length > 1 && (
@@ -279,6 +284,27 @@ export function AgentsSection({ embedded }: { embedded?: boolean }) {
         >
           <option value="sonnet">Sonnet</option>
           <option value="haiku">Haiku (cheaper)</option>
+        </select>
+      </SettingRow>
+      <SettingRow
+        id="user-terminals-on-quit"
+        category="Agents and terminals"
+        title="When Shellie quits with terminals running"
+        description="Kept terminals run on in the background, and Shellie picks them up when it starts again. A restart to update always keeps them."
+        keywords={['quit', 'background', 'keep running', 'stop', 'restart']}
+        modified={onQuit !== null && onQuit !== 'ask'}
+        onReset={() => void chooseOnQuit('ask')}
+      >
+        <select
+          className="field"
+          aria-label="When Shellie quits with terminals running"
+          value={onQuit ?? 'ask'}
+          disabled={onQuit === null}
+          onChange={(e) => void chooseOnQuit(e.target.value as TerminalsOnQuit)}
+        >
+          <option value="ask">Ask</option>
+          <option value="keep">Keep them running</option>
+          <option value="stop">Stop them</option>
         </select>
       </SettingRow>
     </SettingsCategory>

@@ -10,6 +10,7 @@ import {
   nowLine,
   repoStateLine,
   stepLine,
+  untaken,
   usageText,
   waitLine,
   whenWords,
@@ -95,6 +96,47 @@ describe('journalLine', () => {
         closed: { as: 'discarded', kept: 0, dropped: 3, taskName: null },
       }),
       '3 proposals · discarded',
+    ],
+    [
+      j({
+        proposals: 5,
+        closed: {
+          as: 'pr',
+          kept: 2,
+          dropped: 0,
+          taskName: null,
+          branch: 'dream/2026-11-18-1',
+          pr: { id: 9, url: 'https://example.invalid/pr/9' },
+          brain: { added: 3, skipped: 0 },
+        },
+      }),
+      '5 proposals · 2 kept, pull request !9 · 3 added to the brain',
+    ],
+    [
+      j({
+        proposals: 3,
+        closed: {
+          as: 'brain',
+          kept: 0,
+          dropped: 0,
+          taskName: null,
+          brain: { added: 3, skipped: 0 },
+        },
+      }),
+      '3 proposals · 3 added to the brain',
+    ],
+    [
+      j({
+        proposals: 4,
+        closed: {
+          as: 'discarded',
+          kept: 0,
+          dropped: 2,
+          taskName: null,
+          brain: { added: 2, skipped: 0 },
+        },
+      }),
+      '4 proposals · 2 added to the brain · the rest discarded',
     ],
     [
       j({ outcome: 'interrupted', reason: 'stopped' }),
@@ -310,6 +352,10 @@ describe('proposalLine', () => {
       'changed-skill': 'Changed skill',
       'new-agent': 'New agent',
       'changed-agent': 'Changed agent',
+      'new-page': 'New page',
+      'changed-page': 'Changed page',
+      'fix-page': 'Fixes page',
+      conflict: 'Conflict',
     });
   });
 });
@@ -405,5 +451,36 @@ describe('proposalLine: what was asked of a proposal', () => {
   });
   it('says working while its ask runs', () => {
     expect(p([ask()], true)).toBe('New rule · changed · working');
+  });
+});
+
+describe('untaken', () => {
+  it('leaves out a side that is done and brain proposals already added', () => {
+    const r = result('a', 'r1', ['Rule one', 'Rule two']);
+    r.proposals.push(
+      {
+        ...r.proposals[0],
+        id: 'b1',
+        title: 'Page one',
+        target: 'brain',
+        kind: 'new-page',
+        skipped: false,
+      },
+      {
+        ...r.proposals[0],
+        id: 'b2',
+        title: 'Page two',
+        target: 'brain',
+        kind: 'fix-page',
+        skipped: true,
+      },
+    );
+    expect(untaken(r).map((p) => p.title)).toEqual([
+      'Rule one',
+      'Rule two',
+      'Page two',
+    ]);
+    r.repoDone = { as: 'pr', pr: { id: 9, url: 'u' } };
+    expect(untaken(r).map((p) => p.title)).toEqual(['Page two']);
   });
 });

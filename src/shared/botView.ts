@@ -1,0 +1,339 @@
+import type { FixResult } from './botFix';
+import type { PrResult } from './botPr';
+import type { WikiChange, WikiRowResult } from './botWiki';
+import type { CustomResult } from './botCustom';
+import type { BotDraft } from './botAsk';
+import type { KeeperProposal, KeeperQuestion } from './botKeeper';
+import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
+import type { BotReport } from './bots';
+import type { BotRisk, BotSize } from './botTags';
+
+/** Why no bot starts now on this computer (the scheduler's reasons, in the order they are checked). */
+export type BotWait =
+  | 'off'
+  | 'switched-off'
+  | 'team-paused'
+  | 'paused'
+  | 'no-brain'
+  | 'no-bot'
+  | 'needs-tick'
+  | 'model-missing'
+  | 'computer-limit'
+  | 'limit'
+  | 'backing-off'
+  | 'agents-busy'
+  | 'battery'
+  | 'dream-running'
+  | 'running'
+  | 'nothing-new'
+  | 'error';
+
+/** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
+export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
+
+export type BotCard = {
+  bot: BotPage;
+  /** Of the bot that is being made (`bot.id` is `NEW_BOT`): the id it would get, which names its marks. */
+  asId?: string;
+  creature: BotCreature;
+  state: BotCardState;
+  /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
+  lookFailed?: string;
+  /** Who last changed the bot's page in the brain, and when. */
+  changed: { by: string; at: string } | null;
+  /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
+  shadowRuns: number;
+  /** The last seven days on this computer. */
+  week: {
+    posted: number;
+    failed: number;
+    highRisk: number;
+    tokens: number;
+    eur: number | null;
+  };
+  /** A Brain keeper's numbers: the week on this computer, and the team's answers as the brain has them. */
+  keeper?: {
+    checked: number;
+    proposed: number;
+    /** Items the brain already covered, or that had nothing left to read. */
+    covered: number;
+    asked: number;
+    accepted: number;
+    declined: number;
+  };
+  /**
+   * What was asked about the bot on this computer, and the draft the asks left (`text`, null when the bot is as
+   * its page says). Null when nothing was ever asked.
+   */
+  draft: BotDraft | null;
+};
+
+/** What a Brain keeper's run came to. */
+export type KeeperResult =
+  | 'skipped'
+  | 'nothing'
+  | 'proposal'
+  | 'question'
+  | 'duplicate';
+
+/** A proposal that waits for an answer, with what the card needs beside it. */
+export type KeeperProposalView = KeeperProposal & {
+  pageTitle: string | null;
+  /** Null when the connection has no tracker to link with. */
+  itemUrl: string | null;
+  /** Whether the change still fits the page as it is now; when not, it can only be declined. */
+  fits: boolean;
+};
+export type KeeperQuestionView = KeeperQuestion & { itemUrl: string | null };
+
+/** A colleague's answer to a proposal or a question. */
+export type KeeperAnswer =
+  | { accept: true; after?: string }
+  | { accept: false; reason?: string };
+export type KeeperQuestionAnswer = { answer: string } | { dismiss: true };
+
+export type BotOutcome =
+  | 'running'
+  | 'posted'
+  | 'tried'
+  | 'failed'
+  | 'lost-claim'
+  | 'stopped';
+
+/** One run on this computer, as a row. */
+export type BotRunRow = {
+  id: string;
+  botId: string;
+  itemId: number;
+  itemTitle: string;
+  startedAt: string;
+  endedAt: string | null;
+  outcome: BotOutcome;
+  reason: string | null;
+  tokens: number | null;
+  size: BotSize | null;
+  risk: BotRisk | null;
+  feedback: { right: boolean; note: string } | null;
+  /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
+  keeper: KeeperResult | null;
+  /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
+  custom: CustomResult | null;
+  /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
+  draft: boolean;
+  /** A run of the bot in shadow: on real work, nothing posted unless a person posted it. */
+  shadow: boolean;
+  /** A run on a pull request (`itemId` is then its number under `prKey`); else null. */
+  pr: PrResult | null;
+  /** A run on a failed build (`itemId` is then its number under `buildKey`): the fix, without its diff; else null. */
+  fix: Omit<FixResult, 'diff'> | null;
+  /** A run on a merged pull request (`itemId` is then its number under `prKey`): the wiki change, without its text; else null. */
+  wiki: WikiRowResult | null;
+};
+
+/** One run with everything kept of it. Nothing of this leaves the computer. */
+export type BotRunDetail = BotRunRow & {
+  /** The fix's diff, cut. */
+  fixDiff: string | null;
+  /** The wiki change with its passages. */
+  wikiChange: WikiChange | null;
+  model: string;
+  eur: number | null;
+  report: (BotReport & { dropped: number }) | null;
+  /** The comment as it was, or would be, posted (markdown). */
+  comment: string | null;
+  notes: string[];
+  read: string[];
+  posted: boolean;
+};
+
+export type BotRunning = {
+  runId: string | null;
+  botId: string | null;
+  itemId: number;
+  itemTitle: string | null;
+  startedAt: string | null;
+  kind: 'run' | 'try';
+  /** What the agent is doing, in plain words. */
+  step: string | null;
+};
+
+/** Everything the bot screens show of one project that this computer knows by itself (`bot:get`). */
+export type BotsView = {
+  /** The Azure DevOps project's name. */
+  project: string;
+  brain: { id: string; name: string; shared: boolean } | null;
+  /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
+  brainOutdated: boolean;
+  settings: BotsSettings;
+  /** Whether Shellie has a price for the chosen model, so the limit can be in euros. */
+  euroLimitOffered: boolean;
+  wait: BotWait;
+  /** Why bots switched themselves off on this computer; null when they did not. */
+  off: string | null;
+  /**
+   * A colleague paused the bots for the whole team: who (empty when the brain's file cannot be read by this Shellie),
+   * when (ISO, empty when not known) and why, in a line. Null when the team's bots are not paused.
+   */
+  teamPause: {
+    by: string;
+    at: string;
+    reason: string | null;
+    /** This computer paused them. */
+    me: boolean;
+  } | null;
+  /** Bot pages that cannot be run. */
+  broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+  bots: BotCard[];
+  /** The computers whose owners let them take work. */
+  runners: { name: string; since: string; me: boolean }[];
+  running: BotRunning | null;
+  /** A try that waits for the run that is going. */
+  queuedTry: { itemId: number } | null;
+  /** The last try that ended, until the next one starts. */
+  tried: { itemId: number; runId: string | null; reason: string | null } | null;
+  /** The ask about a bot that is being worked on, or waits for the run that is going. */
+  asking: {
+    botId: string;
+    ask: string;
+    quote: string | null;
+    /** Epoch ms: when it was sent, or when the agent started on it. */
+    startedAt: number;
+    waits: boolean;
+  } | null;
+  /** Today's use on this computer; `eur` null when a model that was used has no price. */
+  usage: { tokens: number; eur: number | null; limit: BotLimit };
+  /** Today's bot tokens on this computer over all projects, and this computer's limit for all of them. */
+  computer: { tokens: number; perDay: number };
+  /** What a run with the chosen model cost on this computer so far, on average; null with fewer than three priced runs. */
+  modelCost: { runs: number; eur: number } | null;
+  /** This computer's runs, newest first, at most 50. */
+  runs: BotRunRow[];
+  /** Whose name a comment from this computer carries. */
+  signedInAs: string | null;
+  /**
+   * The bot that is being made on this computer (`NEW_BOT`): as its draft has it, under the id it would get, or
+   * blank when nothing is drafted (`draft.text` null). Null when the project has no brain.
+   */
+  making: BotCard | null;
+  /** The ready-made bots (`READY_BOTS`) the project does not have yet, by id. */
+  addable: string[];
+  /** What the Brain keeper proposes and asks, still open, oldest first. Any colleague may answer. */
+  proposals: KeeperProposalView[];
+  questions: KeeperQuestionView[];
+  /** The fixes that wait on this computer (or went stale here), oldest first. Only this colleague sees them. */
+  fixes: BotFixCard[];
+  /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
+  keeperUnreadable: boolean;
+};
+
+/** What Azure DevOps shows of every computer's bot work (`bot:team`). */
+export type BotTeam = {
+  /** Items a computer is triaging now, this computer's own run left out. */
+  claims: { itemId: number; title: string; by: string | null; since: string }[];
+  /** Items triaged in the last 14 days, newest first. `by` is who last changed the item. */
+  triaged: {
+    itemId: number;
+    title: string;
+    by: string | null;
+    at: string;
+    size: BotSize | null;
+    risk: BotRisk | null;
+  }[];
+  /** New items no computer has taken for half an hour. */
+  waiting: number;
+};
+
+/** One thing a bot did on any computer, as Azure DevOps holds it (`bot:teamWeek`). */
+export type BotTeamDid = {
+  /** ISO: when Azure DevOps says it happened. */
+  at: string;
+  /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
+  botId: string | null;
+  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
+  what: string;
+  /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */
+  by: string | null;
+  /** Where to open it in the browser. */
+  url: string | null;
+};
+
+/** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
+export type BotTeamWeek = {
+  /** Newest first. */
+  did: BotTeamDid[];
+  /** Parts that could not be read, in plain words ("failed builds"); the rest is shown. */
+  unread: string[];
+  /** ISO: when it was read (it is kept for a few minutes). */
+  readAt: string;
+};
+
+/** What a run printed and wrote, as kept on this computer (`bot:log`). */
+export type BotRunLog = {
+  /** What the run was started with and every line its agent printed; null when nothing was kept. */
+  log: string | null;
+  /** The log is longer than what is shown: this is its end. */
+  truncated: boolean;
+  /** `report.json` as the bot wrote it, valid or not; null when it wrote none. */
+  output: string | null;
+  /** The files the bot left in its `out` folder. */
+  outFiles: string[];
+};
+
+export type BotRunView = {
+  run: BotRunDetail;
+  bot: BotPage | null;
+  itemUrl: string | null;
+};
+
+/** A triage as Azure DevOps has it: any computer's. */
+export type BotTeamRun = {
+  itemId: number;
+  title: string;
+  comment: string | null;
+  by: string | null;
+  at: string | null;
+  tags: string[];
+  itemUrl: string | null;
+};
+
+/** A work item to try a bot on. */
+/** A fix a failed-build bot made on this computer, as its card shows it. */
+export type BotFixCard = FixResult & {
+  runId: string;
+  botId: string;
+  /** When the run ended (ISO). */
+  at: string;
+};
+
+export type BotPick = {
+  id: number;
+  title: string;
+  type: string;
+  state: 'new' | 'claimed' | 'triaged' | 'left';
+  changedAt: string;
+  by: string | null;
+  size: BotSize | null;
+  risk: BotRisk | null;
+  /** A failed build a real run would leave alone: a pull request's, not by a member of the project's team. */
+  notTeam?: boolean;
+};
+
+export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
+
+/** What a handler refuses with; the screens show these words as they are. */
+export const BOT_REFUSALS = {
+  tick: 'Tick the box first',
+  model: 'Test the model first',
+  brain: 'This project has no brain yet',
+  none: 'The project has no bots yet',
+  exists: 'The project already has that bot',
+  kind: 'That is not a bot this Shellie knows',
+  emptyJob: 'The job cannot be empty',
+  gone: 'That bot is not in the brain',
+  notStarted: 'Bots have not started yet; try again in a moment',
+  asking: 'An ask is already being worked on',
+  noDraft: 'There is no draft',
+  fixed: 'What this bot is made of is fixed; only its name and job can change',
+  changed: 'The bot changed since you read it. Read it again and tick.',
+} as const;

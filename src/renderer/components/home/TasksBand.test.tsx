@@ -56,6 +56,7 @@ const snapshot: HomeSnapshot = {
               assignedTo: 'Me',
               url: 'u',
               project: null,
+              tags: [],
               remainingWork: null,
               originalEstimate: null,
               completedWork: null,
@@ -76,7 +77,14 @@ beforeEach(() =>
   useStore.setState({
     repos: [repo],
     tasks: [],
-    connections: [{ id: 'c1', name: 'uw', project: 'Shellie' } as never],
+    connections: [
+      {
+        id: 'c1',
+        name: 'uw',
+        project: 'Shellie',
+        provider: 'azure-devops',
+      } as never,
+    ],
     screen: { kind: 'home' },
   }),
 );

@@ -202,6 +202,11 @@
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+/* Buttons that belong to the text above them, not to the page's foot: under it, at the left. */
+.actions.actions-start {
+  margin-top: 0;
+  justify-content: flex-start;
+}
 
 /* New task: the work item grid on the left, a 380 px details panel on the right that gives up to 60 px in a narrow window. */
 .newtask {
@@ -291,16 +296,34 @@
 .picker-grid {
   flex: 1;
   container: picker-grid / inline-size;
+  --picker-id: 56px;
+}
+/* A GitHub issue reads repo#number. */
+.picker-grid.is-github {
+  --picker-id: 128px;
+}
+.picker-grid.is-github .grid-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An issue whose repository is not added: read, not picked. */
+.picker-grid .grid-row.is-unavailable {
+  cursor: default;
+}
+.picker-grid .grid-row.is-unavailable .grid-title {
+  color: var(--muted);
 }
 /* Title keeps the free width and at least 160 px; the narrower the grid, the fewer columns beside it. */
 .picker-grid .grid-head,
 .picker-grid .grid-row {
-  grid-template-columns: 20px 56px minmax(160px, 1fr) 120px 140px;
+  grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr) 120px 140px;
 }
 @container picker-grid (max-width: 619px) {
   .picker-grid .grid-head,
   .picker-grid .grid-row {
-    grid-template-columns: 20px 56px minmax(160px, 1fr) 120px;
+    grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr) 120px;
   }
   .picker-grid .grid-head > :nth-child(5),
   .picker-grid .grid-row > .grid-muted {
@@ -310,7 +333,7 @@
 @container picker-grid (max-width: 419px) {
   .picker-grid .grid-head,
   .picker-grid .grid-row {
-    grid-template-columns: 20px 56px minmax(160px, 1fr);
+    grid-template-columns: 20px var(--picker-id) minmax(160px, 1fr);
   }
   .picker-grid .grid-head > :nth-child(4),
   .picker-grid .grid-row > .state {
@@ -548,6 +571,8 @@
 
 /* Sprint home: the sprint backlog grid in ADO order. */
 .sprint-body {
+  /* The list drops columns by its own width, not the window's: the nav may be wide or a rail. */
+  container: sprint / inline-size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -562,6 +587,32 @@
 .sprint-grid .grid-head,
 .sprint-grid .grid-row {
   padding: 0 32px 0 20px;
+}
+/* A narrow list keeps the title readable: Remaining work goes first, then Assigned to (both are in Azure DevOps). */
+@container sprint (max-width: 1060px) {
+  .grid.sprint-grid {
+    --grid-cols: 24px minmax(0, 1fr) 120px 150px 130px 150px;
+  }
+  .sprint-grid .sprint-num {
+    display: none;
+  }
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid {
+    --grid-cols: 24px minmax(0, 1fr) 120px 130px 150px;
+  }
+  .sprint-grid .sprint-assigned {
+    display: none;
+  }
+}
+/* A GitHub project's issues: no Remaining work and no Spent / est. */
+.grid.sprint-grid.is-github {
+  --grid-cols: 24px minmax(0, 1fr) 120px 150px 150px;
+}
+@container sprint (max-width: 930px) {
+  .grid.sprint-grid.is-github {
+    --grid-cols: 24px minmax(0, 1fr) 120px 150px;
+  }
 }
 .sprint-row {
   cursor: pointer;
@@ -601,6 +652,10 @@
   gap: 8px;
   min-width: 0;
 }
+/* An id such as shellie-test#10 stays on one line. */
+.sprint-title .grid-id {
+  white-space: nowrap;
+}
 .sprint-open {
   border: 0;
   background: none;
@@ -611,6 +666,29 @@
 .sprint-open:hover {
   color: var(--link);
   text-decoration: underline;
+}
+/* What a Triage bot said of the item. Quiet: only a risk that asks for care has colour. */
+/* Only rows with chips change. A long title is cut to make room for them, but never below a few words: in a very narrow column the chips are cut instead. */
+.sprint-title:has(.sprint-tags) {
+  overflow: hidden;
+}
+.sprint-title:has(.sprint-tags) > .sprint-open {
+  flex: 0 1 auto;
+  min-width: min(12ch, 100%);
+}
+.sprint-tags {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sprint-tag.is-medium {
+  color: var(--warn);
+}
+.sprint-tag.is-high {
+  color: var(--red);
 }
 .sprint-num {
   text-align: right;
@@ -632,15 +710,22 @@
   color: var(--link);
   text-decoration: underline;
 }
+/* Start is there on every row, quiet at rest so a full sprint is not a column of blue; the row under the pointer or the focus gets the full button. */
 .btn.sprint-start {
   height: 28px;
-  opacity: 0;
 }
-.sprint-row:hover .sprint-start,
-.sprint-row:focus-within .sprint-start,
-.sprint-start:focus-visible,
-.split-btn:has([aria-expanded='true']) .sprint-start {
-  opacity: 1;
+.sprint-row:not(:hover):not(:focus-within)
+  .btn.sprint-start:not(:focus-visible):not([aria-disabled='true']) {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--link);
+}
+.sprint-row:not(:hover):not(:focus-within)
+  .split-btn:has([aria-expanded='true'])
+  .btn.sprint-start {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
 .btn.sprint-start[aria-disabled='true'] {
   background: var(--bg-selected);
@@ -1144,6 +1229,10 @@
   gap: 16px;
   align-items: start;
 }
+/* Before a folder is read there is no right column: the card takes the row, as wide as Back and Add repository under it. */
+.add-repo-grid > .add-repo-left:only-child {
+  grid-column: 1 / -1;
+}
 .add-repo-left,
 .add-repo-choice {
   padding: 12px 16px;
@@ -1209,11 +1298,11 @@
   color: var(--red);
   margin: 0;
 }
-.add-repo-note {
-  background: var(--warn-bg);
-  border-radius: var(--radius-card);
-  padding: 12px;
-  margin: 0;
+/* A GitHub remote whose owner has several projects: which one. */
+.add-repo-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .add-repo-actions {
   display: flex;
@@ -1243,10 +1332,6 @@
 }
 .provider-card.selected {
   border-color: var(--accent);
-}
-.provider-card.disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 .provider-card input {
   margin-top: 3px;
@@ -1316,6 +1401,16 @@
 .connect-none {
   padding: 12px 16px;
   margin: 0;
+}
+/* A line of the connect card that spans both columns (the GitHub sign-in, its actions). */
+.connect-wide {
+  grid-column: 1 / -1;
+}
+/* The code of Sign in with GitHub, to read off and type on GitHub's page. */
+.github-connect-code {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
 }
 
 /* Settings > Connections: one group per organization */

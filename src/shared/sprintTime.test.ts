@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { progress, sprintTime } from './sprintTime';
+import { progress, sprintTime as sprintTimeOf } from './sprintTime';
 import type { LocalItemTime } from './time';
 import type { SprintItem, SprintRow } from './types';
+
+const sprintTime = (rows: SprintRow[], local: Record<string, LocalItemTime>) =>
+  sprintTimeOf(rows, local, 'azure-devops');
 
 const item = (id: string, over: Partial<SprintItem> = {}): SprintItem => ({
   id,
@@ -13,6 +16,7 @@ const item = (id: string, over: Partial<SprintItem> = {}): SprintItem => ({
   assignedTo: null,
   url: '',
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

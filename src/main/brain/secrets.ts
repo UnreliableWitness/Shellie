@@ -19,8 +19,11 @@ const placeholder = (value: string) =>
   // Letters only (`currentDirectoryPath`) is a name; a generated value has digits or symbols.
   !/\d|[^A-Za-z]/.test(value);
 
-/** `value`: the capture group holding the value to run through `placeholder`; such patterns are global. */
-type Pattern = { kind: string; re: RegExp; value?: number };
+/**
+ * `value`: the capture group holding the value to run through `placeholder`; such patterns are global. `secret`: the
+ * group that is the secret itself when the match holds more (a `Bearer ` prefix), for `secretValues`.
+ */
+type Pattern = { kind: string; re: RegExp; value?: number; secret?: number };
 
 const PATTERNS: Pattern[] = [
   { kind: 'private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/ },
@@ -71,13 +74,17 @@ const PATTERNS: Pattern[] = [
     re: /(?<![A-Za-z])(?:password|pwd|accountkey|sharedaccesskey|sharedaccesssignature|clientsecret|client[_-]secret)["']?\s*[:=]\s*["']?([^;\s"'`,]{8,})/gi,
     value: 1,
   },
-  { kind: 'bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{30,}=*/ },
+  {
+    kind: 'bearer token',
+    re: /\bBearer\s+([A-Za-z0-9._~+/-]{30,}=*)/,
+    secret: 1,
+  },
   {
     kind: 'API key or secret',
     re: /(?<![A-Za-z])(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|authtoken)["']?\s*[:=]\s*["']?([A-Za-z0-9_\-./+~]{20,})/gi,
     value: 1,
   },
-  { kind: 'SAS signature', re: /[?&]sig=[A-Za-z0-9%+/=]{32,}/ },
+  { kind: 'SAS signature', re: /[?&]sig=([A-Za-z0-9%+/=]{32,})/, secret: 1 },
 ];
 
 /** Whether the line holds the pattern with a value that is not a placeholder (every match on the line is tried). */
@@ -114,4 +121,36 @@ export function secretMessage(
     : `line ${hits[0].line}`;
   const name = file ? `${file.name}: ` : '';
   return `${name}looks like it holds a ${hits[0].kind} (${where}); remove it and add it again`;
+}
+
+/** A private key's whole block: the key is the lines between its BEGIN and END, not the header the scan matches. */
+const PRIVATE_KEY_BLOCK =
+  /-----BEGIN ([A-Z ]*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?-----END \1-----/g;
+
+/**
+ * The secrets themselves, as written in the text, for a scrub that redacts what the scan found (never shown or
+ * logged). Each pattern's value (its `value` or `secret` group, else the whole match), placeholders left out; a private
+ * key is its whole block, or its header line when the block has no end. Longest first, so a value that holds another
+ * is scrubbed whole.
+ */
+export function secretValues(text: string): string[] {
+  const out = new Set<string>();
+  const lines = text.split(/\r?\n/);
+  for (const p of PATTERNS) {
+    if (p.kind === 'private key') continue;
+    const flags = p.re.flags.includes('g') ? p.re.flags : `${p.re.flags}g`;
+    const re = new RegExp(p.re.source, flags);
+    for (const line of lines)
+      for (const m of line.matchAll(re)) {
+        if (p.value !== undefined && placeholder(m[p.value])) continue;
+        const v = m[p.value ?? p.secret ?? 0];
+        if (v) out.add(v);
+      }
+  }
+  const blocks = [...text.matchAll(PRIVATE_KEY_BLOCK)].map((m) => m[0]);
+  for (const b of blocks) out.add(b);
+  if (!blocks.length)
+    for (const line of lines)
+      if (PATTERNS[0].re.test(line)) out.add(line.trim());
+  return [...out].sort((a, b) => b.length - a.length);
 }

@@ -6,6 +6,7 @@ import {
   hello as helloImpl,
   sendRecords as sendImpl,
 } from './client';
+import { serverRecord } from '../ledger/serverRecord';
 import type { CostServerConnection } from './CostServerStore';
 
 const BATCH = 500;
@@ -70,6 +71,11 @@ export class CostSender {
   private blockedOn: string | null;
   private lastSentAt: string | null;
   private error: string | null = null;
+  /**
+   * The server refused a bot's record: it does not know them (yet). No more of them are sent until the next launch
+   * or connection, and no error is shown: nothing of the developer's own cost is held up by it.
+   */
+  private botsHeld = false;
 
   constructor(private readonly d: CostSenderDeps) {
     this.blockedOn = d.server.refused;
@@ -119,6 +125,7 @@ export class CostSender {
     this.gen++;
     this.helloDue = true;
     this.block(null);
+    this.botsHeld = false;
     this.inBackoff = false;
     this.backoffMs = 0;
     this.error = null;
@@ -239,14 +246,21 @@ export class CostSender {
       await this.hello();
     }
     if (this.blockedOn || gen !== this.gen) return;
-    const send = this.d.send ?? sendImpl;
+    const post = this.d.send ?? sendImpl;
+    // The server gets each record in its own words (a bot's run as a work item's cost); the ledger marks what it holds.
+    const send: typeof sendImpl = (conn, rs) =>
+      post(
+        conn,
+        rs.map((r) => serverRecord(r)!),
+      );
     const skipped = new Set<string>();
     let failure: CostServerError | null = null;
     // Listed once per pass: each listing filters and sorts the whole ledger, so one per batch made a full
     // resend quadratic. A record that changes meanwhile stays dirty (its new hash differs) for the next pass.
     const pending = this.d.ledger
       .dirty(Number.MAX_SAFE_INTEGER)
-      .filter((r) => r.attribution.level !== 'dream');
+      .filter((r) => serverRecord(r) !== null);
+    const isBot = (r: CostRecord) => r.attribution.level === 'bot';
     let at = 0;
     try {
       for (;;) {
@@ -254,7 +268,7 @@ export class CostSender {
         if (gen !== this.gen) return;
         const batch = pending
           .slice(at, at + BATCH)
-          .filter((r) => !skipped.has(r.id));
+          .filter((r) => !skipped.has(r.id) && !(this.botsHeld && isBot(r)));
         at += BATCH;
         if (batch.length === 0) {
           if (at < pending.length) continue;
@@ -276,6 +290,10 @@ export class CostSender {
           }
           if (e?.kind === 'rejected') {
             console.warn('[costServer] record rejected', batch[0]!.id);
+            if (isBot(batch[0]!)) {
+              this.botsHeld = true;
+              continue;
+            }
             skipped.add(batch[0]!.id);
             this.fail(e, c);
             continue;
@@ -321,6 +339,7 @@ export class CostSender {
   ): Promise<CostServerError | null> {
     for (const r of batch) {
       if (gen !== this.gen) return null;
+      if (this.botsHeld && r.attribution.level === 'bot') continue;
       try {
         await send(c, [r]);
         if (gen !== this.gen) return null;
@@ -330,7 +349,8 @@ export class CostSender {
         if (gen !== this.gen) return null;
         if (err instanceof CostServerError && err.kind === 'rejected') {
           console.warn('[costServer] record rejected', r.id);
-          skipped.add(r.id);
+          if (r.attribution.level === 'bot') this.botsHeld = true;
+          else skipped.add(r.id);
           continue;
         }
         return this.fail(err, c);

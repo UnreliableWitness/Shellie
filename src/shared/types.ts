@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { TimeBookingSchema } from './time';
 import type { GitAuthHint } from './gitAuth';
 import { ENVIRONMENTS, type Environment } from './secrets';
+import type { StateCategory } from './tracker';
 
 export const EnvironmentSchema = z.enum(ENVIRONMENTS);
 
@@ -14,7 +15,7 @@ export const WorkItemRefSchema = z.object({
   type: z.string().min(1),
   title: z.string().min(1),
   url: z.string().nullable().default(null),
-  /** The Azure DevOps project the item lives in; null on refs from before it was stored, or typed by hand. */
+  /** The place the item lives in, the Azure DevOps project or the GitHub repository; null on refs from before it was stored, or typed by hand. */
   project: z.string().nullable().default(null),
 });
 export type WorkItemRef = z.infer<typeof WorkItemRefSchema>;
@@ -543,6 +544,8 @@ export type Notice = {
     run: () => void;
     /** What the button leads to (e.g. `setup:<task>`): notices with the same words for other targets stay apart. */
     key?: string;
+    /** What the notice says also stands somewhere lasting (Home's Needs you, the setup list): it leaves by itself after half a minute instead of staying over the page's own buttons. */
+    fades?: boolean;
   };
   /** The raw text behind a plain-words message, shown behind Details. */
   details?: string;
@@ -566,6 +569,23 @@ const ConnectionStatusSchema = z.enum([
 ]);
 export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
+/** The GitHub Projects v2 board a connection is bound to. */
+export const GithubBoardSchema = z.object({
+  number: z.number().int(),
+  id: z.string(),
+  title: z.string(),
+  statusFieldId: z.string().nullable(),
+  iterationFieldId: z.string().nullable(),
+});
+export type GithubBoard = z.infer<typeof GithubBoardSchema>;
+/** What a GitHub connection adds: the owner (organization or user) and, optionally, a board. */
+export const GithubConnectionSchema = z.object({
+  owner: z.string().min(1),
+  ownerKind: z.enum(['organization', 'user']),
+  board: GithubBoardSchema.nullable(),
+});
+export type GithubConnection = z.infer<typeof GithubConnectionSchema>;
+
 export const ConnectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -582,13 +602,16 @@ export const ConnectionSchema = z.object({
     assignToMe: true,
     stateOverrides: {},
   }),
-  writeTimeToAdo: z.boolean().default(false),
+  /** The repo New task and Start begin on; absent, or no longer one of the project's repos, means the first added (see `startRepoFor`). */
+  defaultRepoId: z.string().min(1).optional(),
+  /** Set for a GitHub connection: the owner and board. */
+  github: GithubConnectionSchema.optional(),
 });
 export type Connection = z.infer<typeof ConnectionSchema>;
-/** The settings of a connection the user changes in Settings > Project, saved without its token. */
-export type ConnectionPatch = Partial<
-  Pick<Connection, 'workItemOnStart' | 'writeTimeToAdo'>
->;
+/** The settings of a connection the user changes in Settings > Project, saved without its token. A null `defaultRepoId` clears it. */
+export type ConnectionPatch = Partial<Pick<Connection, 'workItemOnStart'>> & {
+  defaultRepoId?: string | null;
+};
 
 export const ConnectionsFileSchema = z.object({
   version: z.literal(1),
@@ -607,6 +630,7 @@ export type ConnectionInput = {
   pat: string;
   provider?: TrackerProvider;
   workItemOnStart?: StartSettings;
+  github?: GithubConnection;
 };
 
 export type Iteration = { path: string; name: string };
@@ -632,11 +656,18 @@ export type WorkItemSummary = {
   iterationPath: string;
   assignedTo: string | null;
   url: string;
-  /** The Azure DevOps project the item lives in. */
+  /** The place the item lives in: the Azure DevOps project, or the GitHub repository's name. */
   project: string | null;
+  /** The item's tags as people and bots set them, in Azure DevOps's order. */
+  tags: string[];
 };
 
-export type WorkItemSearch = { scope: 'sprint' | 'mine'; text: string };
+export type WorkItemSearch = {
+  scope: 'sprint' | 'mine' | 'open';
+  text: string;
+  /** Where the search was made, for telemetry: the work item picker, the Sprint page or a GitHub project's Issues page. */
+  screen: 'picker' | 'sprint' | 'issues';
+};
 
 /** A sprint backlog item: the picker's fields plus the estimate fields (hours, null when unset). */
 export type SprintItem = WorkItemSummary & {
@@ -653,11 +684,11 @@ export type SprintRow = {
 };
 export type Sprint = { iteration: SprintIteration | null; rows: SprintRow[] };
 
-/** A state of a work item type, with ADO's color (`#rrggbb`) and state category (Proposed, InProgress, Completed, Removed...). */
+/** A state of a work item type, with its color (`#rrggbb`) and its category in Shellie's words (null when the tracker gave none we know). */
 export type WorkItemStateMeta = {
   name: string;
   color: string | null;
-  category: string | null;
+  category: StateCategory | null;
 };
 /** A work item type of the project: its color, its real ADO icon as a data URL (null when it could not be fetched) and its states. */
 export type WorkItemTypeMeta = {

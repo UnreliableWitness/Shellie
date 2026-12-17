@@ -44,6 +44,8 @@ describe('DreamStore', () => {
       lastOutcome: null,
       result: null,
       opened: null,
+      brainSince: null,
+      merged: {},
     });
   });
 
@@ -173,6 +175,7 @@ describe('DreamStore', () => {
       files: [],
       commit: 'c',
       dropped: false,
+      target: 'repo' as const,
     });
     await s.reject(
       'r',
@@ -190,6 +193,49 @@ describe('DreamStore', () => {
     await s.markCovered('r', { a: 5, b: 9 });
     await s.markCovered('r', { a: 3, b: 12 });
     expect(s.repo('r').covered).toEqual({ a: 5, b: 12 });
+  });
+
+  it('markMerged and setBrainSince persist; older files read none', async () => {
+    const { s, dir } = await make();
+    await s.markMerged('r', { a: 'm1' });
+    await s.markMerged('r', { b: 'm2', a: 'm3' });
+    await s.setBrainSince('r', '2026-12-02T10:00:00.000Z');
+    const again = (await make(() => T0, dir)).s;
+    expect(again.repo('r').merged).toEqual({ a: 'm3', b: 'm2' });
+    expect(again.repo('r').brainSince).toBe('2026-12-02T10:00:00.000Z');
+    expect(again.repo('other').merged).toEqual({});
+    expect(again.repo('other').brainSince).toBeNull();
+  });
+
+  it('reads a repo saved before brain proposals with merged {} and brainSince null', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dreams-'));
+    writeFileSync(
+      path.join(dir, 'dreams.json'),
+      JSON.stringify({
+        version: 1,
+        repos: {
+          r: {
+            covered: { a: 4 },
+            sightings: [],
+            rejections: [],
+            failures: 0,
+            lastFailureAt: null,
+            lastFailure: null,
+            lastDreamAt: null,
+            lastOutcome: null,
+            result: null,
+            opened: null,
+          },
+        },
+        journal: [],
+        switchedOff: null,
+        switchedOffBy: {},
+      }),
+    );
+    const { s } = await make(() => T0, dir);
+    expect(s.repo('r').covered).toEqual({ a: 4 });
+    expect(s.repo('r').merged).toEqual({});
+    expect(s.repo('r').brainSince).toBeNull();
   });
 
   it('loads a corrupt file as empty without throwing', async () => {
@@ -257,6 +303,7 @@ describe('DreamStore', () => {
       files: [],
       commit: 'c',
       dropped: false,
+      target: 'repo' as const,
     };
     await s.setResult('r', {
       id: 'd',
@@ -272,6 +319,8 @@ describe('DreamStore', () => {
       proposals: [p],
       reverted: [],
       removedByCheck: 0,
+      brain: null,
+      repoDone: null,
     });
     await s.setDropped('r', 'p1', true);
     expect(s.repo('r').result?.proposals[0].dropped).toBe(true);

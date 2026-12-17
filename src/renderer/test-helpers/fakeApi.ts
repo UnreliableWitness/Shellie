@@ -1,11 +1,13 @@
 import { StartSettingsSchema } from '../../shared/types';
 import { defaultDreaming, defaultDreamingAll } from '../../shared/dreams';
 import { viewOf } from './dreamFixtures';
+import { botsOff } from './botFixtures';
 import type { TaskTime } from '../../shared/time';
 import type { TaskUsage } from '../../shared/usage';
 import type { Channels, Events, ShellieApi } from '../../shared/ipc';
 import type { RendererTelemetry } from '../../shared/telemetry';
 import { OVERRIDE_KEYS, type ConfigSource } from '../../shared/repoConfig';
+import type { SetupReport } from '../../shared/setup';
 
 type AnyFn = (...args: never[]) => unknown;
 export type FakeHandlers = Partial<{
@@ -49,7 +51,27 @@ export const noOverrides = {
   fileError: null,
 };
 
+const SETUP_REPORT: SetupReport = {
+  checkedAt: '2026-10-22T10:00:00.000Z',
+  checks: [
+    { id: 'git', state: 'ok', detail: '2.45.0', needed: false },
+    {
+      id: 'git-identity',
+      state: 'ok',
+      detail: 'Ann <ann@example.com>',
+      needed: false,
+    },
+    { id: 'claude', state: 'ok', detail: '2.1.307', needed: false },
+    { id: 'opencode', state: 'missing', detail: null, needed: false },
+    { id: 'copilot', state: 'missing', detail: null, needed: false },
+    { id: 'node', state: 'ok', detail: 'Node 22.0.0', needed: false },
+  ],
+};
+
 const defaults: FakeHandlers = {
+  // A project without bots: the band on the project page asks on every mount.
+  'bot:get': () => botsOff({ brain: null, bots: [], runners: [] }),
+  'bot:team': () => ({ claims: [], triaged: [], waiting: 0 }),
   'brain:conflicts': () => ({ open: [], parked: [], settled: [], answers: [] }),
   'budget:get': (_vendor, monthOffset) => ({
     monthOffset,
@@ -137,6 +159,7 @@ const defaults: FakeHandlers = {
   'time:focus': () => undefined,
   'attention:view': () => undefined,
   'attention:get': () => ({}),
+  'activity:working': () => [],
   'brain:list': () => [],
   'brain:forTask': () => null,
   'brain:forNewTask': () => null,
@@ -165,11 +188,21 @@ const defaults: FakeHandlers = {
   'brain:verify': () => ({ verified: '2026-11-04' }),
   'brain:removeSource': () => undefined,
   'brain:scrub': () => ({ files: 0, skipped: 0 }),
+  'brain:scrubFound': () => ({ values: 0, files: 0 }),
   'brain:pages': () => [],
   'brain:book': () => null,
   'brain:reads': () => ({ reads: [], letters: [] }),
   'brain:search': () => [],
   'brain:relevant': () => [],
+  'brain:taskUse': () => ({
+    reads: 0,
+    files: [],
+    fileCount: 0,
+    searches: 0,
+    asks: 0,
+    sessions: 0,
+    chars: 0,
+  }),
   'brain:ask': () => ({ ok: false, refused: null, message: 'not faked' }),
   'brain:askStop': () => undefined,
   'brain:openSource': () => undefined,
@@ -192,6 +225,16 @@ const defaults: FakeHandlers = {
   'brain:takeOver': () => undefined,
   'brain:updateTemplates': () => undefined,
   'brain:openFolder': () => undefined,
+  'brain:azure:status': () => ({
+    az: 'ok',
+    account: null,
+    config: { environments: [] },
+    overviews: [],
+    last: null,
+    reading: null,
+  }),
+  'brain:azure:overviews': () => [],
+  'brain:azure:choices': () => ({ subscriptions: [], groups: [] }),
   'time:task': (taskId) => emptyTime(taskId),
   'time:sprint': () => ({}),
   'docs:list': () => ({ files: [] }),
@@ -199,8 +242,7 @@ const defaults: FakeHandlers = {
   'docs:watch': () => ({ live: true }),
   'review:files': () => ({ repos: [] }),
   'review:count': () => 0,
-  'review:state': () => ({ version: 1, viewed: {}, comments: [] }),
-  'review:summary': () => ({ files: 0, notViewed: 0, unresolved: 0 }),
+  'review:state': () => ({ version: 1, comments: [] }),
   'review:watch': () => ({ live: true }),
   'docs:resolve': () => null,
   'settings:get': () => ({
@@ -223,16 +265,19 @@ const defaults: FakeHandlers = {
       alerts: { at80: true, forecastOver: true, at100: true },
     },
     sendTelemetry: true,
+    terminalsOnQuit: 'ask',
     prices: { own: [], usdToEur: 0.92 },
     editor: { default: null, repos: {} },
     secrets: { productionMinutes: 60 },
     dreaming: defaultDreamingAll(),
+    bots: { projects: {} },
     onboarding: {
       dismissedAt: null,
       agentsCheckedAt: '2026-10-22T09:00:00.000Z',
       tracker: null,
       brain: null,
       migrated: false,
+      setupDismissed: [],
     },
     defaultTerminals: {
       claude: true,
@@ -241,6 +286,14 @@ const defaults: FakeHandlers = {
       shell: true,
     },
   }),
+  'setup:check': () => SETUP_REPORT,
+  'setup:cached': () => SETUP_REPORT,
+  'setup:fixes': () => [],
+  'setup:run': () => ({ id: 'setup-fix', kind: 'run', label: 'Setup' }),
+  'setup:stop': () => undefined,
+  'setup:fixStatus': () => null,
+  'setup:fixClear': () => undefined,
+  'setup:identity': () => SETUP_REPORT,
   'agents:detect': () => ({
     checkedAt: '2026-10-22T10:00:00.000Z',
     agents: {
@@ -267,6 +320,7 @@ const defaults: FakeHandlers = {
   'dream:save': (_project, next) => next,
   'dream:switchOn': () => ({ ...defaultDreaming(), enabled: true }),
   'dream:switchOff': () => defaultDreaming(),
+  'dream:brainNoticeSeen': () => undefined,
   'dream:now': () => ({ started: true }),
   'dream:stop': () => undefined,
   'dream:drop': () => undefined,
@@ -302,6 +356,7 @@ const defaults: FakeHandlers = {
   'usage:task': (taskId) => emptyUsage(taskId),
   'usage:costs': () => ({}),
   'repos:list': () => [],
+  'repos:githubNames': () => [],
   'repos:inspect': (folder) => ({
     folder,
     remote: null,
@@ -330,8 +385,8 @@ const defaults: FakeHandlers = {
     userUniqueName: null,
     provider: 'azure-devops',
     workItemOnStart: StartSettingsSchema.parse({}),
-    writeTimeToAdo: false,
     ...patch,
+    defaultRepoId: patch.defaultRepoId ?? undefined,
   }),
   'secrets:list': () => [],
   'secrets:forget': () => undefined,

@@ -21,7 +21,7 @@ Download the installer from GitHub: open the Actions run for the commit, then th
    - the work item has the fields and the comment.
 8. **Restart the app.** State, connections and usage are kept. Starting Shellie a second time while it runs focuses the open window instead of opening another.
 9. **Splash and icon.** Start the app. Check that:
-   - the splash appears centred, plays, shows the boot steps and hands off to the main window;
+   - the splash appears centred, plays, shows the boot steps and hands off to the main window (the main window fades in over it; on a fast start the splash may not appear at all);
    - a click or a key press skips it;
    - with Settings > Appearance > "Show splash on start" off, the next start has no splash;
    - the taskbar icon is legible at 100% and 150% display scaling;

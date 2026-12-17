@@ -1,7 +1,4 @@
-import {
-  CheckmarkCircle12Filled,
-  ChevronDown16Regular,
-} from '@fluentui/react-icons';
+import { ChevronDown16Regular } from '@fluentui/react-icons';
 import { type ReactNode, useCallback, useState } from 'react';
 import { RepoMark } from '../RepoMark';
 import { PopupMenu } from '../ui';
@@ -10,25 +7,7 @@ type RepoChip = {
   workspaceId: string;
   name: string;
   color: number | null;
-  /** Files not viewed yet; undefined when the repo is not listed in this scope. */
-  unviewed?: number;
 };
-
-function Unviewed({ n }: { n?: number }) {
-  if (n === 0)
-    return (
-      <CheckmarkCircle12Filled
-        className="review-plus"
-        aria-label="all viewed"
-      />
-    );
-  if (n === undefined) return null;
-  return (
-    <span className="small muted" aria-label={`${n} not viewed`}>
-      {n}
-    </span>
-  );
-}
 
 /** One dropdown for a multi-repo task: All repos or one repo; keys 0 to 9 pick them too. */
 export function RepoFilter({
@@ -110,9 +89,6 @@ export function RepoFilter({
             <>
               <RepoMark color={c.color} />
               {c.name}
-              <span className="review-repo-count">
-                <Unviewed n={c.unviewed} />
-              </span>
             </>,
           ),
         )}

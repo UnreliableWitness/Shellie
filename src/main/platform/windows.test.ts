@@ -51,6 +51,15 @@ describe('windowsPlatform', () => {
     );
   });
 
+  it('runs a tool in PowerShell with every word single-quoted, and has no git tools probe', () => {
+    const p = make({ pwsh: 'C:\\pwsh\\pwsh.exe' });
+    expect(p.toolCommand('claude', ['auth', 'status']).args.at(-1)).toBe(
+      "& 'claude' 'auth' 'status'",
+    );
+    expect(p.toolCommand('my tool', []).args.at(-1)).toBe("& 'my tool'");
+    expect(p.gitToolsProbe).toBeUndefined();
+  });
+
   it('converts EMF, WMF, TIFF and BMP pictures with System.Drawing', () => {
     const p = make({});
     const cmd = p.rasterizeCommand?.('C:\\t\\a b.emf', 'C:\\t\\a b.png');
@@ -453,5 +462,29 @@ describe('windowsPlatform', () => {
 
   it('shimSafePrompt strips quotes and cmd metacharacters', () => {
     expect(shimSafePrompt(`a "b" & c | <d> ^ 5%`)).toBe("a 'b' c d 5");
+  });
+});
+
+describe('windowsPlatform setup recipes', () => {
+  const p = make({});
+  it('has winget and npm as its installers, probed with PowerShell', () => {
+    expect(p.installers).toEqual(['winget', 'npm']);
+    expect(p.toolCommand('winget', ['--version']).args.at(-1)).toBe(
+      "& 'winget' '--version'",
+    );
+  });
+  it('never offers brew or xcode', () => {
+    const all = { winget: true, brew: true, npm: true, node22: true };
+    for (const id of ['git', 'node', 'claude', 'opencode', 'copilot'] as const)
+      expect(p.installWays(id, all).map((w) => w.id)).not.toEqual(
+        expect.arrayContaining(['brew']),
+      );
+    expect(p.installWays('git', all).map((w) => w.id)).toEqual(['winget']);
+  });
+  it('builds the dev stand-in for a fix in PowerShell', () => {
+    expect(p.setupStandIn("it's", false)).toBe(
+      "Write-Output 'it''s'; Start-Sleep 2",
+    );
+    expect(p.setupStandIn('x', true)).toBe("Write-Output 'x'; exit 1");
   });
 });

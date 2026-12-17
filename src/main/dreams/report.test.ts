@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DreamReportSchema,
   groupProposals,
+  MAX_BRAIN_PROPOSALS,
   readReport,
   splitAllowed,
   type DreamReport,
@@ -67,6 +68,41 @@ describe('readReport', () => {
     expect(r.proposals[0].evidence[0].task).toBe('t 1');
     expect(r.proposals[0].evidence[0].quote).toBe('q\nq');
     expect(r.sightings[0].note).toBe('n m');
+    expect(r.dropped).toBe(0);
+  });
+  it('drops a misshapen proposal, not the report', async () => {
+    await fs.writeFile(
+      path.join(dir, 'report.json'),
+      JSON.stringify({
+        proposals: [
+          proposal({ title: 'good' }),
+          { ...proposal({ title: 'bad kind' }), kind: 'new-thing' },
+          proposal({ title: 'x'.repeat(201) }),
+          {
+            ...proposal({ kind: 'conflict', files: [] }),
+            conflict: { page: 'wiki/a.md', question: 'q' },
+          },
+          proposal({ title: 'good too', files: ['/abs.md'] }),
+          proposal({ title: 'last' }),
+        ],
+        sightings: [],
+      }),
+    );
+    const r = await readReport(dir);
+    expect(r.proposals.map((p) => p.title)).toEqual(['good', 'last']);
+    expect(r.dropped).toBe(4);
+  });
+  it('reads at most 10 proposals and counts the rest as dropped', async () => {
+    await fs.writeFile(
+      path.join(dir, 'report.json'),
+      JSON.stringify({
+        proposals: Array.from({ length: 12 }, () => proposal()),
+        sightings: [],
+      }),
+    );
+    const r = await readReport(dir);
+    expect(r.proposals).toHaveLength(10);
+    expect(r.dropped).toBe(2);
   });
 });
 
@@ -183,6 +219,7 @@ describe('groupProposals', () => {
       ]),
       ['a.md', 'c.md'],
       false,
+      { target: 'repo' },
     );
     expect(r.groups.map((g) => g.title)).toEqual(['A + B + C']);
     expect(r.groups[0].kind).toBe('new-skill');
@@ -192,7 +229,9 @@ describe('groupProposals', () => {
     expect(new Set(all).size).toBe(all.length);
   });
   it('fails everything when a check ran and wrote no verdicts', () => {
-    const r = groupProposals(report([proposal()]), ['r.md'], true);
+    const r = groupProposals(report([proposal()]), ['r.md'], true, {
+      target: 'repo',
+    });
     expect(r.groups).toEqual([]);
     expect(r.unlisted).toEqual(['r.md']);
     expect(r.removedByCheck).toBe(1);
@@ -205,6 +244,7 @@ describe('groupProposals', () => {
       ]),
       ['r.md'],
       false,
+      { target: 'repo' },
     );
     expect(r.groups[0].title).toHaveLength(200);
     expect(r.groups[0].title.endsWith('…')).toBe(true);
@@ -219,6 +259,7 @@ describe('groupProposals', () => {
       ]),
       ['a.md', 'b.md'],
       true,
+      { target: 'repo' },
     );
     expect(r.groups.map((g) => g.title)).toEqual(['A']);
     expect(r.unlisted).toEqual(['b.md']);
@@ -233,6 +274,7 @@ describe('groupProposals', () => {
       ]),
       ['r.md', 'a.md', 'c.md'],
       false,
+      { target: 'repo' },
     );
     expect(r.groups).toHaveLength(2);
     expect(r.groups[0].title).toBe('A + B');
@@ -250,13 +292,19 @@ describe('groupProposals', () => {
       ]),
       ['a.md'],
       false,
+      { target: 'repo' },
     );
     expect(r.groups).toHaveLength(1);
     expect(r.groups[0].files).toEqual(['a.md']);
     expect(r.removedByCheck).toBe(1);
   });
   it('lists changed files nobody lists as unlisted', () => {
-    const r = groupProposals(report([proposal()]), ['r.md', 'stray.md'], false);
+    const r = groupProposals(
+      report([proposal()]),
+      ['r.md', 'stray.md'],
+      false,
+      { target: 'repo' },
+    );
     expect(r.unlisted).toEqual(['stray.md']);
   });
   it('counts a proposal without a verdict as failed after a check run', () => {
@@ -264,13 +312,16 @@ describe('groupProposals', () => {
       report([proposal({ verdict: 'pass' }), proposal({ files: ['b.md'] })]),
       ['r.md', 'b.md'],
       true,
+      { target: 'repo' },
     );
     expect(r.groups).toHaveLength(1);
     expect(r.unlisted).toEqual(['b.md']);
     expect(r.removedByCheck).toBe(1);
   });
   it('treats no verdict anywhere as no check run', () => {
-    const r = groupProposals(report([proposal()]), ['r.md'], false);
+    const r = groupProposals(report([proposal()]), ['r.md'], false, {
+      target: 'repo',
+    });
     expect(r.groups).toHaveLength(1);
     expect(r.removedByCheck).toBe(0);
   });
@@ -282,9 +333,190 @@ describe('groupProposals', () => {
       report(ps),
       ps.flatMap((p) => p.files),
       true,
+      { target: 'repo' },
     );
     expect(r.groups.map((g) => g.title)).toEqual(['a', 'b', 'c']);
     expect(r.unlisted).toEqual(['d.md', 'e.md']);
     expect(r.removedByCheck).toBe(2);
+  });
+});
+
+describe('brain proposals', () => {
+  const conflict = {
+    page: 'wiki/scope.md',
+    question: 'Does the export include archived items?',
+    claims: {
+      a: {
+        page: 'wiki/scope.md',
+        quote: 'excludes archived',
+        source: null,
+        date: null,
+      },
+      b: {
+        page: 'wiki/export.md',
+        quote: 'includes archived',
+        source: null,
+        date: null,
+      },
+    },
+    suggestion: null,
+  };
+  const sha = 'a'.repeat(40);
+
+  it('reads a conflict proposal without files', () => {
+    const r = DreamReportSchema.safeParse(
+      report([proposal({ kind: 'conflict', files: [], conflict })]),
+    );
+    expect(r.success).toBe(true);
+    if (r.success)
+      expect(r.data.proposals[0].conflict?.page).toBe('wiki/scope.md');
+  });
+  it('reads commit evidence', () => {
+    const r = DreamReportSchema.safeParse(
+      report([
+        proposal({
+          kind: 'new-page',
+          evidence: [{ task: 't1', date: '2026-11-01', commit: sha } as never],
+        }),
+      ]),
+    );
+    expect(r.success).toBe(true);
+    if (r.success) {
+      expect(r.data.proposals[0].evidence[0].commit).toBe(sha);
+      expect(r.data.proposals[0].evidence[0].quote).toBe('');
+    }
+  });
+  it.each([['not-a-sha'], [''], [null], [42]])(
+    'treats commit %j as no commit, keeping the item',
+    (commit) => {
+      const r = DreamReportSchema.safeParse(
+        report([
+          proposal({
+            evidence: [{ task: 't1', date: 'd', quote: 'q', commit } as never],
+          }),
+        ]),
+      );
+      expect(r.success).toBe(true);
+      if (r.success) {
+        expect(r.data.proposals[0].evidence[0].commit).toBeUndefined();
+        expect(r.data.proposals[0].evidence[0].quote).toBe('q');
+      }
+    },
+  );
+  it('lowercases an uppercase commit', () => {
+    const r = DreamReportSchema.safeParse(
+      report([
+        proposal({
+          evidence: [
+            { task: 't1', date: 'd', quote: '', commit: 'ABCDEF1' } as never,
+          ],
+        }),
+      ]),
+    );
+    expect(r.success && r.data.proposals[0].evidence[0].commit).toBe('abcdef1');
+  });
+  it('groups brain and repo proposals apart with their own caps', () => {
+    const repo = [1, 2, 3, 4].map((i) =>
+      proposal({ title: `R${i}`, files: [`r${i}.md`] }),
+    );
+    const brain = [1, 2, 3, 4, 5, 6].map((i) =>
+      proposal({ kind: 'new-page', title: `B${i}`, files: [`wiki/b${i}.md`] }),
+    );
+    const changed = [...repo, ...brain].flatMap((p) => p.files);
+    const rr = groupProposals(report([...repo, ...brain]), changed, false, {
+      target: 'repo',
+    });
+    expect(rr.groups.map((g) => g.title)).toEqual(['R1', 'R2', 'R3']);
+    const bb = groupProposals(report([...repo, ...brain]), changed, false, {
+      target: 'brain',
+    });
+    expect(bb.groups.map((g) => g.title)).toEqual([
+      'B1',
+      'B2',
+      'B3',
+      'B4',
+      'B5',
+    ]);
+    expect(MAX_BRAIN_PROPOSALS).toBe(5);
+  });
+  it('wants conflict pages to be wiki/ paths', () => {
+    const bad = (page: string) =>
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: {
+              ...conflict,
+              claims: { ...conflict.claims, b: { ...conflict.claims.b, page } },
+            },
+          }),
+        ]),
+      ).success;
+    expect(bad('wiki/ok.md')).toBe(true);
+    expect(bad('../wiki/x.md')).toBe(false);
+    expect(bad('wiki/../x.md')).toBe(false);
+    expect(bad('/wiki/x.md')).toBe(false);
+    expect(bad('C:\\x.ts')).toBe(false);
+    const withA = (page: string) =>
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: {
+              ...conflict,
+              claims: { ...conflict.claims, a: { ...conflict.claims.a, page } },
+            },
+          }),
+        ]),
+      ).success;
+    expect(withA('src/code.ts')).toBe(false);
+    expect(
+      DreamReportSchema.safeParse(
+        report([
+          proposal({
+            kind: 'conflict',
+            files: [],
+            conflict: { ...conflict, page: 'src/code.ts' },
+          }),
+        ]),
+      ).success,
+    ).toBe(false);
+  });
+  it('lets claim b name a repo file, as the prompt says', () => {
+    const r = DreamReportSchema.safeParse(
+      report([
+        proposal({
+          kind: 'conflict',
+          files: [],
+          conflict: {
+            ...conflict,
+            claims: {
+              ...conflict.claims,
+              b: { ...conflict.claims.b, page: './src\\exportClient.ts' },
+            },
+          },
+        }),
+      ]),
+    );
+    expect(r.success && r.data.proposals[0].conflict?.claims.b.page).toBe(
+      'src/exportClient.ts',
+    );
+  });
+  it('never merges a conflict with another proposal', () => {
+    const r = groupProposals(
+      report([
+        proposal({ kind: 'conflict', title: 'C1', files: [], conflict }),
+        proposal({ kind: 'conflict', title: 'C2', files: [], conflict }),
+        proposal({ kind: 'fix-page', title: 'F', files: ['wiki/a.md'] }),
+      ]),
+      ['wiki/a.md'],
+      false,
+      { target: 'brain' },
+    );
+    expect(r.groups.map((g) => g.title)).toEqual(['C1', 'C2', 'F']);
+    expect(r.groups[0].conflict?.page).toBe('wiki/scope.md');
+    expect(r.groups[0].files).toEqual([]);
   });
 });

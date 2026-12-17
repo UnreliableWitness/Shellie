@@ -7,6 +7,7 @@ import {
   type BrainJob,
   type BrainJobKind,
 } from '../../../shared/brain';
+import type { RunInput } from '../runRecorder';
 import { GitAuthError, GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
@@ -228,6 +229,37 @@ describe('BrainSync', () => {
     expect(changed).toContain('a');
   });
 
+  it('a shared brain push never names a dream branch', async () => {
+    // A dream's brain worktree: a local branch with a commit of its own, checked out next to the brain.
+    const wt = path.join(root, 'dream-brain');
+    await git.run(a, ['worktree', 'add', '-q', '-b', 'dream/2026-12-02-1', wt]);
+    await write(wt, 'wiki/d.md', PAGE('dream'));
+    await commit(wt, 'Brain: dream: a page');
+    await write(a, 'sources/a.md', 'from A\n');
+    await commit(a, 'Brain: add source a.md');
+    const push = vi.spyOn(git, 'push');
+    try {
+      await sync().push('a');
+      expect(push).toHaveBeenCalled();
+      for (const args of push.mock.calls)
+        expect(JSON.stringify(args)).not.toContain('dream/');
+      expect(push.mock.calls[0].slice(1, 3)).toEqual([
+        'origin',
+        `${await head(a)}:refs/heads/main`,
+      ]);
+    } finally {
+      push.mockRestore();
+    }
+    expect(await serverHead()).toBe(await head(a));
+    const refs = await git.run(root, [
+      '--git-dir',
+      server,
+      'for-each-ref',
+      '--format=%(refname)',
+    ]);
+    expect(refs).not.toContain('dream/');
+  });
+
   it('merges and pushes again when the server rejects the push', async () => {
     await write(b, 'sources/b.md', 'from B\n');
     await commit(b, 'Brain: add source b.md');
@@ -257,6 +289,27 @@ describe('BrainSync', () => {
       ['capture', 'sources/a.md', { front: true, replays: 1 }],
     ]);
     expect(await serverHead()).toBe(await head(a));
+  });
+
+  it('a job queued again after a clash keeps who queued it and why', async () => {
+    fake.ran('capture', 'sources/a.md', 0).byHand = true;
+    fake.ran('sync', null, 0).cause = 'refresh';
+    await write(a, 'wiki/x.md', PAGE('TWO by A'));
+    await commit(a, 'Brain: capture sources/a.md');
+    await write(a, 'wiki/y.md', PAGE('Y by A'));
+    await commit(a, 'Brain: sync');
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await write(b, 'wiki/y.md', PAGE('Y by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await sync().push('a');
+    expect(fake.queued).toEqual(
+      expect.arrayContaining([
+        ['capture', 'sources/a.md', { front: true, replays: 1, byHand: true }],
+        ['sync', null, { front: true, replays: 1, cause: 'refresh' }],
+      ]),
+    );
+    expect(fake.queued).toHaveLength(2);
   });
 
   it('queues a clashing write again by its target', async () => {
@@ -306,7 +359,7 @@ describe('BrainSync', () => {
       status: 'held',
       heldFile: 'sources/s.md',
     });
-    await scrubBrain(git, a, TOKEN);
+    await scrubBrain(git, a, [TOKEN]);
     // The scrub's commit takes the line out, but the first commit still adds it: still held.
     await sync().push('a');
     expect(await serverHead()).toBe(before);
@@ -342,7 +395,7 @@ describe('BrainSync', () => {
     await pushB();
     // Fetched, not merged: as when a scrub lands between a pull's fetch and its merge.
     await git.run(a, ['fetch', '-q', 'origin']);
-    await scrubBrain(git, a, TOKEN);
+    await scrubBrain(git, a, [TOKEN]);
     expect(await sync().squashUnsent('a')).toBe(true);
     await sync().push('a');
     expect(await serverHead()).toBe(await head(a));
@@ -558,7 +611,138 @@ describe('BrainSync', () => {
     expect(sharing()?.status).toBe('unauthorized');
   });
 
-  it("the keeper captures a colleague's source uncaptured for over an hour, not a newer one", async () => {
+  describe("a brain signed in through Shellie's GitHub sign-in", () => {
+    class NoSignIn extends GitClient {
+      refuse = true;
+      override async push(...args: Parameters<GitClient['push']>) {
+        if (this.refuse)
+          throw new GitAuthError('denied', 'Authentication failed', {
+            host: 'github.com',
+            connectionId: null,
+            path: a,
+          });
+        return super.push(...args);
+      }
+    }
+    const asShellie = async () => {
+      const cur = brains.get('a')!;
+      await brains.patch('a', {
+        sharing: {
+          ...cur.sharing!,
+          signIn: { kind: 'shellie', user: 'anna-x' },
+        },
+      });
+      await write(a, 'sources/n.md', 'a note\n');
+      await commit(a, 'Brain: add source n.md');
+    };
+
+    it('an ended sign-in is flagged', async () => {
+      await asShellie();
+      const asked: string[] = [];
+      await sync({
+        git: new NoSignIn(),
+        signInEnded: async (b) => {
+          asked.push(b.id);
+          return true;
+        },
+      }).push('a');
+      expect(asked).toEqual(['a']);
+      expect(sharing()).toMatchObject({
+        status: 'unauthorized',
+        signInEnded: true,
+      });
+    });
+
+    it('a sign-in GitHub still takes is not flagged as ended', async () => {
+      await asShellie();
+      await sync({
+        git: new NoSignIn(),
+        signInEnded: async () => false,
+      }).push('a');
+      expect(sharing()).toMatchObject({
+        status: 'unauthorized',
+        signInEnded: false,
+      });
+    });
+
+    it('a good sync clears the flag', async () => {
+      await asShellie();
+      const git = new NoSignIn();
+      const s = sync({ git, signInEnded: async () => true });
+      await s.push('a');
+      expect(sharing()?.signInEnded).toBe(true);
+      git.refuse = false;
+      await s.push('a');
+      expect(sharing()).toMatchObject({ status: 'ok', signInEnded: false });
+    });
+
+    it('says the sign-in ended when git only says it cannot find the repo, and keeps saying so', async () => {
+      // The sign-in is gone, so git answers as it is on the machine: another account, "repository not found".
+      await asShellie();
+      const away = `${server}-away`;
+      await fs.rename(server, away);
+      try {
+        let asked = 0;
+        const s = sync({
+          signInEnded: async () => {
+            asked += 1;
+            return true;
+          },
+        });
+        await s.pull('a');
+        expect(asked).toBe(1);
+        expect(sharing()).toMatchObject({
+          status: 'unauthorized',
+          signInEnded: true,
+        });
+        await s.pull('a');
+        expect(sharing()).toMatchObject({
+          status: 'unauthorized',
+          signInEnded: true,
+        });
+        // An ended sign-in is not asked about again.
+        expect(asked).toBe(1);
+      } finally {
+        await fs.rename(away, server);
+      }
+    });
+
+    it('an unreachable server does not end a sign-in that is still good', async () => {
+      await asShellie();
+      const git = new NoSignIn();
+      const s = sync({ git, signInEnded: async () => true });
+      await s.push('a');
+      const away = `${server}-away`;
+      await fs.rename(server, away);
+      try {
+        // Offline: nothing is known, the note stays.
+        await sync({ signInEnded: async () => null }).pull('a');
+        expect(sharing()?.signInEnded).toBe(true);
+      } finally {
+        await fs.rename(away, server);
+      }
+    });
+
+    it('is asked once while the server stays away, and leaves a sign-in that cannot tell alone', async () => {
+      await write(a, 'sources/n.md', 'a note\n');
+      await commit(a, 'Brain: add source n.md');
+      let asked = 0;
+      const s = sync({
+        git: new NoSignIn(),
+        signInEnded: async () => {
+          asked += 1;
+          return null;
+        },
+      });
+      await s.push('a');
+      await s.push('a');
+      expect(asked).toBe(1);
+      expect(sharing()?.status).toBe('unauthorized');
+      expect(sharing()?.signInEnded).toBeUndefined();
+    });
+  });
+
+  it("the keeper captures a colleague's source uncaptured for over an hour, not a newer one, the mirror or the Azure files", async () => {
     const now = new Date('2026-11-13T12:00:00Z');
     const ago = (min: number) =>
       new Date(now.getTime() - min * 60_000).toISOString();
@@ -574,6 +758,8 @@ describe('BrainSync', () => {
     await commit(b, 'Brain: refresh wiki mirror (+1 ~0 -0)', {
       GIT_COMMITTER_DATE: ago(120),
     });
+    await write(b, 'sources/azure/prod/overview.md', '# Azure: prod\n');
+    await commit(b, 'Brain: Azure read', { GIT_COMMITTER_DATE: ago(120) });
     await pushB();
     await sync({ installId: 'someone-else', now: () => now }).pull('a');
     expect(fake.queued).toEqual([]);
@@ -664,5 +850,148 @@ describe('BrainSync telemetry', () => {
       ['brain.sync', { outcome: 'unreachable', replays: 0 }],
       ['brain.sync', { outcome: 'unauthorized', replays: 0 }],
     ]);
+  });
+});
+
+describe('BrainSync run log', () => {
+  let recorded: RunInput[];
+  const logged = (
+    over: Partial<ConstructorParameters<typeof BrainSync>[0]> = {},
+  ) => sync({ runs: { record: (r) => recorded.push(r) }, ...over });
+  beforeEach(() => {
+    recorded = [];
+  });
+
+  it('logs a push that sent commits as a team run, with how many it sent', async () => {
+    const s = logged();
+    // The first pull commits the clone's outside edits; that commit goes out with the next push.
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await write(a, 'sources/m.md', 'another\n');
+    await commit(a, 'Brain: add source m.md');
+    await s.push('a');
+    expect(recorded).toEqual([
+      {
+        brainId: 'a',
+        channel: 'team',
+        outcome: 'changed',
+        startedAt: expect.any(String),
+        byHand: false,
+        counts: { sent: 2 },
+      },
+    ]);
+  });
+
+  it('logs a pull that brought commits in', async () => {
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await logged().pull('a');
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'changed',
+        byHand: false,
+        counts: { received: 1 },
+      }),
+    ]);
+  });
+
+  it('a pull and a push started by hand (Sync now) are logged by hand', async () => {
+    const s = logged();
+    await write(b, 'wiki/x.md', PAGE('TWO by B'));
+    await commit(b, 'Brain: capture sources/b.md');
+    await pushB();
+    await s.pull('a', { byHand: true });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await s.push('a', { byHand: true });
+    expect(recorded.map((r) => [r.counts, r.byHand])).toEqual([
+      [{ received: 1 }, true],
+      [expect.objectContaining({ sent: expect.any(Number) }), true],
+    ]);
+  });
+
+  it('a pull or push with nothing new records nothing', async () => {
+    const s = logged();
+    await s.pull('a');
+    await s.push('a');
+    recorded = [];
+    await s.pull('a');
+    await s.push('a');
+    expect(recorded).toEqual([]);
+  });
+
+  it('logs a pull and a push that failed', async () => {
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await logged().pull('a');
+    await logged().push('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    expect(recorded).toEqual([
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+      expect.objectContaining({
+        channel: 'team',
+        outcome: 'failed',
+        counts: {},
+      }),
+    ]);
+  });
+
+  it('logs a failing sync at most once per brain, day and direction, with a stable id', async () => {
+    let clock = new Date(2026, 11, 13, 9, 0);
+    const s = logged({ now: () => clock });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    const away = `${server}-away`;
+    await fs.rename(server, away);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await s.pull('a');
+    await s.push('a');
+    clock = new Date(2026, 11, 13, 9, 15);
+    await s.pull('a');
+    await s.push('a');
+    // A good pull in between does not start the day again.
+    await fs.rename(away, server);
+    await s.pull('a');
+    await fs.rename(server, away);
+    await s.pull('a');
+    clock = new Date(2026, 11, 14, 9, 0);
+    await s.pull('a');
+    error.mockRestore();
+    await fs.rename(away, server);
+    const failed = recorded.filter((r) => r.outcome === 'failed');
+    expect(failed.map((r) => r.id)).toEqual([
+      'team-pull-failed-a-2026-12-13',
+      'team-push-failed-a-2026-12-13',
+      'team-pull-failed-a-2026-12-14',
+    ]);
+  });
+
+  it('a record that throws does not fail the sync', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await logged({
+      runs: {
+        record: () => {
+          throw new Error('disk full');
+        },
+      },
+    }).push('a');
+    expect(sharing()?.lastPushAt).not.toBeNull();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

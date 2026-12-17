@@ -116,7 +116,16 @@
   align-items: center;
   gap: 6px;
 }
+.dream-repo-brain {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
 .dream-repo-problem {
+  order: 2;
   flex-basis: 100%;
   margin: 0;
 }
@@ -428,6 +437,36 @@
 }
 .dream-review-list > p {
   margin: 0 8px;
+}
+/* One side of the result: its head, its actions, its proposals. */
+.dream-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dream-group + .dream-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.dream-group > h2,
+.dream-group > p {
+  margin: 0 8px;
+}
+.dream-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.dream-group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 8px;
+}
+.dream-commit {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .dream-detail {
   flex: 999 1 560px;

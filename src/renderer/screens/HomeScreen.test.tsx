@@ -28,7 +28,6 @@ export const connection: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 
 export const snapshot = (over: Partial<HomeSnapshot> = {}): HomeSnapshot => ({
@@ -282,13 +281,13 @@ describe('Home page', () => {
     expect(calls.filter((c) => c.channel === 'home:refresh')).toHaveLength(0);
   });
 
-  it('without connections it shows the Get started band with Connect Azure DevOps', async () => {
+  it('without connections it shows the Get started band with Connect your project', async () => {
     useStore.setState({ connections: [], settings: defaultSettings() });
     installFakeApi();
     render(<Shell />);
     const band = await screen.findByRole('region', { name: 'Get started' });
     expect(
-      within(band).getByRole('region', { name: 'Connect Azure DevOps' }),
+      within(band).getByRole('region', { name: 'Connect your project' }),
     ).toBeTruthy();
     expect(
       screen.queryByRole('button', { name: 'Add an Azure DevOps connection' }),
@@ -397,6 +396,7 @@ describe('Home page', () => {
       'Week',
       'Acme',
       'Dreams',
+      'Bots',
       'Project',
       'Secrets',
       'Settings',

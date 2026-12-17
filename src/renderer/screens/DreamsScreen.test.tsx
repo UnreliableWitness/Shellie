@@ -107,6 +107,27 @@ describe('DreamsScreen: a re-test that another model answered', () => {
   });
 });
 
+describe('DreamsScreen: the brain notice', () => {
+  it('shows the line with a link to the setup only while brainNotice', async () => {
+    open(viewOf({ brainNotice: true }));
+    render(<DreamsScreen />);
+    expect(
+      await screen.findByText(/Dreams can now update the brain\./),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open the setup' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'dream-setup' });
+  });
+
+  it('shows nothing once the setup was opened', async () => {
+    open(viewOf({ brainNotice: false }));
+    render(<DreamsScreen />);
+    await screen.findByRole('region', { name: 'Status' });
+    expect(screen.queryByText(/Dreams can now update the brain/)).toBeNull();
+  });
+});
+
 describe('DreamsScreen: on', () => {
   it('shows four status cells with the usage as a progress bar', async () => {
     open(viewOf());
@@ -151,6 +172,26 @@ describe('DreamsScreen: on', () => {
       within(waiting).getAllByRole('button', { name: 'Review' })[1],
     );
     expect(useStore.getState().screen).toEqual({ kind: 'dream', repoId: 'r2' });
+  });
+
+  it('names only what still waits in a result whose pull request was made', async () => {
+    const v = withResults();
+    const res = v.repos[0].state.result!;
+    res.repoDone = { as: 'pr', pr: { id: 9, url: 'u' } };
+    res.proposals.push({
+      ...res.proposals[0],
+      id: 'b1',
+      kind: 'fix-page',
+      title: 'Invoices are rounded per line',
+      target: 'brain',
+    });
+    open(v);
+    render(<DreamsScreen />);
+    const waiting = await screen.findByRole('region', {
+      name: 'Waiting for you',
+    });
+    expect(waiting).toHaveTextContent('Invoices are rounded per line');
+    expect(waiting).not.toHaveTextContent('write migrations by hand');
   });
 
   it('offers to make the task of a result opened as a task whose task was never made', async () => {
@@ -229,7 +270,10 @@ describe('DreamsScreen: on', () => {
     const { calls } = open({
       ...v,
       settings: settings({
-        repos: { ...v.settings.repos, r3: { on: true, folders: ['x'] } },
+        repos: {
+          ...v.settings.repos,
+          r3: { on: true, folders: ['x'], brain: false },
+        },
       }),
     });
     render(<DreamsScreen />);

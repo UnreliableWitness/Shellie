@@ -1,9 +1,21 @@
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { GIT_MISSING } from '../services/gitBinary';
 import { LeakMatcher } from './LeakMatcher';
-import { branchLeaks, parseAddedLines, unquote } from './leakScan';
+import {
+  branchLeaks,
+  diffStreamHits,
+  parseAddedLines,
+  unquote,
+} from './leakScan';
+
+const gitBinary = vi.hoisted(() => ({ command: 'git' }));
+vi.mock('../services/gitBinary', async (actual) => ({
+  ...(await actual<typeof import('../services/gitBinary')>()),
+  gitCommand: () => gitBinary.command,
+}));
 
 describe('unquote', () => {
   it('reads a C-quoted name', () => {
@@ -78,4 +90,47 @@ describe('branchLeaks', () => {
       expect(Date.now() - started).toBeLessThan(5_000);
     },
   );
+});
+
+describe('diffStreamHits', () => {
+  it.skipIf(process.platform === 'win32')(
+    'runs the git GitClient finds, also one that is not on PATH',
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-off-path-git-'));
+      const git = path.join(dir, 'git-off-path');
+      const diff = [
+        'diff --git a/x.txt b/x.txt',
+        '--- /dev/null',
+        '+++ b/x.txt',
+        '@@ -0,0 +1 @@',
+        '+secret-here',
+      ].join('\\n');
+      writeFileSync(git, `#!/bin/sh\nprintf '${diff}\\n'\n`);
+      chmodSync(git, 0o755);
+      gitBinary.command = git;
+      try {
+        await expect(
+          diffStreamHits(dir, ['diff'], {
+            match: (text) => text.includes('secret-here'),
+          }),
+        ).resolves.toEqual(['x.txt']);
+      } finally {
+        gitBinary.command = 'git';
+      }
+    },
+  );
+
+  it('says git is missing when it cannot start in a folder that exists', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-no-git-'));
+    const git = path.join(dir, 'no-such-git');
+    await expect(
+      diffStreamHits(dir, ['diff'], { match: () => false, git }),
+    ).rejects.toThrow(GIT_MISSING);
+    const err = await diffStreamHits(path.join(dir, 'gone'), ['diff'], {
+      match: () => false,
+      git,
+    }).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).not.toBe(GIT_MISSING);
+  });
 });

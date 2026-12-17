@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import type { BotBlocks } from '../../shared/bots';
+import { customPrompt } from './custom/prompt';
+import { fixPrompt } from './fix/prompt';
+import { keeperPrompt } from './keeper/prompt';
+import { prPrompt } from './pr/prompt';
+import { triagePrompt } from './prompt';
+
+const both = { ontology: true, related: true };
+const none = { ontology: false, related: false };
+const reads = ['brain'] as BotBlocks['reads'];
+const blocks = {
+  starts: 'new-work-item',
+  reads,
+  writes: ['comment'],
+  tags: [],
+} as unknown as BotBlocks;
+
+const prompts = (brain?: typeof both) => ({
+  triage: triagePrompt({ job: 'j', out: '/o', repos: [], brain }),
+  custom: customPrompt({
+    name: 'n',
+    job: 'j',
+    blocks,
+    out: '/o',
+    repos: [],
+    prs: [],
+    brain,
+  }),
+  keeper: keeperPrompt({ job: 'j', out: '/o', repos: [], prs: [], brain }),
+  pr: prPrompt({
+    name: 'n',
+    job: 'j',
+    reads,
+    out: '/o',
+    repo: null,
+    items: [],
+    cut: false,
+    brain,
+  }),
+  fix: fixPrompt({
+    name: 'n',
+    job: 'j',
+    reads,
+    out: '/o',
+    logs: [],
+    merge: false,
+    cut: false,
+    brain,
+  }),
+});
+
+describe('what each bot is told of the brain', () => {
+  it('names the list and the modules when they are there', () => {
+    for (const [name, text] of Object.entries(prompts(both))) {
+      const dir = name === 'fix' ? '.shellie-build/brain/' : 'brain/';
+      expect(text, name).toContain(`\`${dir}related.md\``);
+      expect(text, name).toContain(`\`${dir}ontology/\``);
+    }
+  });
+  it('is what it was when they are not', () => {
+    for (const brain of [undefined, none])
+      for (const [name, text] of Object.entries(prompts(brain))) {
+        expect(text, name).not.toContain('related.md');
+        expect(text, name).not.toContain('ontology/');
+      }
+    expect(prompts().triage).toContain(
+      '- `brain/index.md` and `brain/wiki/`: what the team knows and decided. Start at the index.\n',
+    );
+    expect(prompts().fix).toContain(
+      '`.shellie-build/brain/wiki/`: what the team knows and decided.\n',
+    );
+  });
+});

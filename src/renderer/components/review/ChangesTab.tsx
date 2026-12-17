@@ -25,7 +25,7 @@ import {
   type ReviewRepo,
   type ReviewSide,
   type ReviewState,
-  viewedKey,
+  reviewFileKey,
 } from '../../../shared/review';
 import type { TaskView } from '../../../shared/types';
 import {
@@ -40,7 +40,7 @@ import {
   writeReviewPrefs,
 } from '../../review/reviewPrefs';
 import { dirKey, holds, viewOrder } from '../../review/fileTree';
-import { isFolded, repoSignature, viewedIn } from '../../review/repoGroups';
+import { isFolded, repoSignature } from '../../review/repoGroups';
 import { useReview } from '../../review/useReview';
 import {
   DEFAULT_REVIEW_VIEW,
@@ -219,7 +219,6 @@ export function ChangesTab({ task }: { task: TaskView }) {
     multiRepo && inTask.some((w) => w.id === storedFilter)
       ? storedFilter
       : null;
-  const viewedMap = state?.viewed ?? {};
   const shownRepos = useMemo(
     () =>
       (files?.repos ?? []).filter(
@@ -243,8 +242,7 @@ export function ChangesTab({ task }: { task: TaskView }) {
     setRepoFilter(id);
     track('review.repoFiltered', { via });
   };
-  const folded = (r: ReviewRepo) =>
-    isFolded(r, viewedMap, repoFolds[r.workspaceId]);
+  const folded = (r: ReviewRepo) => isFolded(r, repoFolds[r.workspaceId]);
   const setFold = (r: ReviewRepo, how: 'open' | 'closed') =>
     setRepoFolds((f) => ({
       ...f,
@@ -257,19 +255,11 @@ export function ChangesTab({ task }: { task: TaskView }) {
         x.file.path === selected.path,
     ) ?? null;
 
-  // Keep the selection while the file is still listed; otherwise open the first file (narrowed to one
-  // repo: its first file not viewed yet).
+  // Keep the selection while the file is still listed; otherwise open the first file.
   useEffect(() => {
     if (!files) return;
     if (current) return;
-    const first =
-      (repoFilter !== null &&
-        list.find(
-          (x) =>
-            viewedMap[viewedKey(x.repo.workspaceId, x.file.path)] !==
-            x.file.hash,
-        )) ||
-      list[0];
+    const first = list[0];
     // Decided on the selection as it is now, not as this effect's render saw it: a click on a file that
     // lands before this effect runs (a slow machine, right as the list appears) must not be undone.
     setSelected((now) =>
@@ -352,39 +342,14 @@ export function ChangesTab({ task }: { task: TaskView }) {
     writeReviewPrefs(next);
   };
 
-  const setViewed = async (repo: ReviewRepo, file: ReviewFile, on: boolean) => {
-    const s = await tryInvoke(
-      () =>
-        api().invoke(
-          'review:setViewed',
-          task.id,
-          viewedKey(repo.workspaceId, file.path),
-          on ? file.hash : null,
-        ),
-      notify,
-    );
-    if (s) {
-      setState(s);
-      if (on) track('review.fileViewed');
-      const fold = repoFolds[repo.workspaceId];
-      if (
-        on &&
-        multiRepo &&
-        !(fold && fold.at === repoSignature(repo)) &&
-        viewedIn(repo, s.viewed) === repo.files.length
-      )
-        track('review.repoCollapsed', { how: 'auto' });
-    }
-  };
-
   const canComment = scope.kind === 'all';
   const comments = state?.comments ?? [];
-  // Unresolved comments per file, by viewedKey.
+  // Unresolved comments per file, by reviewFileKey.
   const openCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const c of state?.comments ?? [])
       if (c.status !== 'resolved') {
-        const k = viewedKey(c.workspaceId, c.path);
+        const k = reviewFileKey(c.workspaceId, c.path);
         m.set(k, (m.get(k) ?? 0) + 1);
       }
     return m;
@@ -590,11 +555,6 @@ export function ChangesTab({ task }: { task: TaskView }) {
           workspaceId: w.id,
           name: repoNameOf(w.id),
           color: repoColor(task, w.id),
-          // No count for a repo this scope does not list, or one without changes.
-          unviewed:
-            r && r.files.length > 0
-              ? r.files.length - viewedIn(r, viewedMap)
-              : undefined,
         };
       })
     : [];
@@ -608,24 +568,11 @@ export function ChangesTab({ task }: { task: TaskView }) {
     else if (key === 'k') step(-1);
     else if (key === 'n') handle.current?.goToChange('next');
     else if (key === 'p') handle.current?.goToChange('previous');
-    else if (key === 'v' && current)
-      void setViewed(
-        current.repo,
-        current.file,
-        viewedMap[viewedKey(current.repo.workspaceId, current.file.path)] !==
-          current.file.hash,
-      );
     else if (key === 'c') {
       const s = handle.current?.selection();
       if (s) startDraft(s.side, s.startLine, s.endLine);
     }
   };
-
-  const total = list.length;
-  const viewedCount = list.filter(
-    (x) =>
-      viewedMap[viewedKey(x.repo.workspaceId, x.file.path)] === x.file.hash,
-  ).length;
 
   const body = () => {
     if (!files)
@@ -642,7 +589,7 @@ export function ChangesTab({ task }: { task: TaskView }) {
           )}
         </div>
       );
-    if (total === 0 && files.repos.every((r) => !r.error))
+    if (list.length === 0 && files.repos.every((r) => !r.error))
       return (
         <div className="review-empty">
           {scope.kind === 'uncommitted'
@@ -731,23 +678,6 @@ export function ChangesTab({ task }: { task: TaskView }) {
             onChange={(id) => filterTo(id, 'chip')}
           />
         )}
-        <span className="small muted review-progress">
-          <span
-            className="review-progress-bar"
-            role="progressbar"
-            aria-label="Viewed"
-            aria-valuemin={0}
-            aria-valuemax={total}
-            aria-valuenow={viewedCount}
-          >
-            <span
-              style={{
-                width: `${total ? (100 * viewedCount) / total : 0}%`,
-              }}
-            />
-          </span>
-          {`${viewedCount} / ${total} viewed${repoFilter === null ? '' : ` in ${repoNameOf(repoFilter)}`}`}
-        </span>
         {unresolved > 0 && (
           <span className="small muted">{`${unresolved} open ${unresolved === 1 ? 'comment' : 'comments'}`}</span>
         )}
@@ -856,12 +786,10 @@ export function ChangesTab({ task }: { task: TaskView }) {
                   c.includes(key) ? c.filter((k) => k !== key) : [...c, key],
                 )
               }
-              viewed={viewedMap}
               commentCount={(ref) =>
-                openCounts.get(viewedKey(ref.workspaceId, ref.path)) ?? 0
+                openCounts.get(reviewFileKey(ref.workspaceId, ref.path)) ?? 0
               }
               onSelect={pick}
-              onViewed={(r, f, on) => void setViewed(r, f, on)}
               onDiscard={canDiscard ? askDiscard : undefined}
             />
           ) : (

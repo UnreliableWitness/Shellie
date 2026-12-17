@@ -1,0 +1,124 @@
+import {
+  findingKey,
+  tidyReady,
+  type Brain,
+  type BrainFinding,
+  type BrainJob,
+} from '../../shared/brain';
+import { PENDING } from './bookPass';
+import type { BrainJobRunner } from './jobs';
+import {
+  countAttempt,
+  prune,
+  readTidy,
+  sortFindings,
+  TIDY_BATCH,
+  updateTidy,
+  type TidyFile,
+} from './tidy';
+
+/** After a tidy that failed, none starts by itself for this long (Tidy now still does). */
+export const TIDY_RETRY_MS = 6 * 3600 * 1000;
+
+const ENDED: ReadonlySet<BrainJob['status']> = new Set([
+  'done',
+  'failed',
+  'stopped',
+]);
+
+/**
+ * The tidy job's hooks. `promptFor` hands `/tidy` the first fixable findings (Shellie's own, not set aside);
+ * `afterJob` checks the brain again and counts a run for each of them still standing, so a finding two runs could
+ * not fix is set aside (brain/tidy.json) and no tidy runs on it again. `tidyPass` is the scheduler's: one background
+ * tidy when something is fixable and nothing else is pending. `runner` is read late: the runner is built with these
+ * hooks.
+ */
+export function createTidyHooks(d: {
+  brains: { get: (id: string) => Brain | undefined };
+  runner: () => Pick<BrainJobRunner, 'enqueue' | 'jobs'>;
+  /** Shellie's own findings of the brain, computed now. */
+  findings: (brain: Brain) => Promise<BrainFinding[]>;
+  /** How the tidy file is changed (main commits it); plain `updateTidy` by default. */
+  update?: (
+    dir: string,
+    change: (f: TidyFile) => TidyFile,
+  ) => Promise<TidyFile>;
+  changed: (brainId: string) => void;
+  now?: () => number;
+}) {
+  const now = d.now ?? (() => Date.now());
+  const update = d.update ?? updateTidy;
+  // job id -> the keys of the findings it was given.
+  const given = new Map<string, string[]>();
+  // brain id -> when its last tidy failed.
+  const failedAt = new Map<string, number>();
+  // Brain ids with a pass in flight: one at a time per brain.
+  const checking = new Set<string>();
+
+  const sorted = async (brain: Brain, findings: BrainFinding[]) =>
+    sortFindings(findings, await readTidy(brain.path));
+  const anyPending = (id: string) =>
+    d
+      .runner()
+      .jobs(id)
+      .some((j) => PENDING.has(j.status));
+
+  return {
+    sorted,
+
+    promptFor: async (job: BrainJob): Promise<string | null | undefined> => {
+      if (job.kind !== 'tidy') return undefined;
+      const b = d.brains.get(job.brainId);
+      if (!b) return null;
+      const { fixable } = await sorted(b, await d.findings(b));
+      const batch = fixable.slice(0, TIDY_BATCH);
+      if (!batch.length) return null;
+      given.set(job.id, batch.map(findingKey));
+      return `/tidy ${JSON.stringify(
+        batch.map(({ kind, page, detail }) => ({ kind, page, detail })),
+      )}`;
+    },
+
+    afterJob: async (job: BrainJob): Promise<void> => {
+      if (job.kind !== 'tidy' || !ENDED.has(job.status)) return;
+      if (job.status === 'failed') failedAt.set(job.brainId, now());
+      else failedAt.delete(job.brainId);
+      const keys = given.get(job.id);
+      given.delete(job.id);
+      const b = d.brains.get(job.brainId);
+      if (!keys || !b) return;
+      const standing = new Set((await d.findings(b)).map(findingKey));
+      await update(b.path, (f) =>
+        prune(countAttempt(f, keys, standing), standing),
+      );
+      d.changed(job.brainId);
+    },
+
+    /** Queues the brain's tidy when one is due; settles once queued or skipped. */
+    tidyPass: async (id: string): Promise<void> => {
+      if (checking.has(id)) return;
+      checking.add(id);
+      try {
+        const b = d.brains.get(id);
+        if (!b || b.archived || !b.options.tidyByItself || !tidyReady(b))
+          return;
+        const failed = failedAt.get(id);
+        if (failed !== undefined && now() - failed < TIDY_RETRY_MS) return;
+        if (anyPending(id)) return;
+        const { fixable } = await sorted(b, await d.findings(b));
+        // Judged after the reads and queued in the same turn, so nothing queues in between.
+        if (!fixable.length || anyPending(id)) return;
+        d.runner().enqueue(id, 'tidy', null, { background: true });
+      } finally {
+        checking.delete(id);
+      }
+    },
+
+    /** Whether a tidy of the brain is queued, running or paused. */
+    passRunning: (id: string) =>
+      d
+        .runner()
+        .jobs(id)
+        .some((j) => j.kind === 'tidy' && PENDING.has(j.status)),
+  };
+}

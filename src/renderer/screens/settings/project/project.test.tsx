@@ -23,7 +23,6 @@ const conn: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const sibling: Connection = {
   ...conn,
@@ -110,8 +109,8 @@ describe('ProjectScope categories', () => {
           color: null,
           icon: null,
           states: [
-            { name: 'To Do', color: null, category: 'Proposed' },
-            { name: 'Doing', color: null, category: 'InProgress' },
+            { name: 'To Do', color: null, category: 'todo' },
+            { name: 'Doing', color: null, category: 'doing' },
           ],
         },
       ],
@@ -149,41 +148,63 @@ describe('ProjectScope categories', () => {
     );
   });
 
-  it('time write-back saves with connections:update', async () => {
+  it("default repository lists the project's repos, saves the choice and Reset clears it", async () => {
     const { calls } = installFakeApi();
-    render(<ProjectScope connection={conn} active />);
-    const time = row('project-time-ado');
-    expect(time).not.toHaveAttribute('data-modified');
-    await userEvent.click(
-      within(time).getByRole('checkbox', {
-        name: 'Write booked time to Azure DevOps',
-      }),
-    );
+    useStore.setState({
+      repos: [repo('loose', null), repo('api', 'c1'), repo('web', 'c1')],
+    });
+    const { rerender } = render(<ProjectScope connection={conn} active />);
+    const def = row('project-repos-default');
+    expect(def).not.toHaveAttribute('data-modified');
+    const select = within(def).getByRole('combobox', {
+      name: 'Default repository',
+    });
+    expect(select).toHaveValue('');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['First added (api)', 'api', 'web']);
+    await userEvent.selectOptions(select, 'web');
     await waitFor(() =>
       expect(
         calls.find((c) => c.channel === 'connections:update')?.args,
-      ).toEqual(['c1', { writeTimeToAdo: true }]),
+      ).toEqual(['c1', { defaultRepoId: 'web' }]),
     );
-  });
 
-  it('time write-back Reset saves false', async () => {
-    const { calls } = installFakeApi();
-    const on = { ...conn, writeTimeToAdo: true };
-    useStore.setState({ connections: [on, sibling, other] });
-    render(<ProjectScope connection={on} active />);
-    const time = row('project-time-ado');
-    expect(time).toHaveAttribute('data-modified', 'true');
+    rerender(
+      <ProjectScope connection={{ ...conn, defaultRepoId: 'web' }} active />,
+    );
+    expect(row('project-repos-default')).toHaveAttribute(
+      'data-modified',
+      'true',
+    );
+    expect(
+      screen.getByRole('combobox', { name: 'Default repository' }),
+    ).toHaveValue('web');
     await userEvent.click(
-      within(time).getByRole('button', {
-        name: 'More actions for Write booked time to Azure DevOps',
+      screen.getByRole('button', {
+        name: 'More actions for Default repository',
       }),
     );
     await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }));
     await waitFor(() =>
       expect(
-        calls.find((c) => c.channel === 'connections:update')?.args,
-      ).toEqual(['c1', { writeTimeToAdo: false }]),
+        calls.filter((c) => c.channel === 'connections:update').at(-1)?.args,
+      ).toEqual(['c1', { defaultRepoId: null }]),
     );
+  });
+
+  it('default repository falls back to First added when the default left the project', () => {
+    installFakeApi();
+    useStore.setState({ repos: [repo('api', 'c1'), repo('web', 'c2')] });
+    render(
+      <ProjectScope connection={{ ...conn, defaultRepoId: 'web' }} active />,
+    );
+    expect(row('project-repos-default')).not.toHaveAttribute('data-modified');
+    expect(
+      screen.getByRole('combobox', { name: 'Default repository' }),
+    ).toHaveValue('');
   });
 
   it('remove confirms with repo and brain counts and calls connections:remove', async () => {
@@ -272,6 +293,194 @@ describe('ProjectScope categories', () => {
         calls.find((c) => c.channel === 'connections:verify')?.args,
       ).toEqual(['c1']),
     );
+  });
+
+  it("a GitHub project's state picker lists every board option but done, and hides without a Status field", async () => {
+    const board = {
+      number: 3,
+      id: 'PVT_3',
+      title: 'Shellie Test',
+      statusFieldId: 'F1',
+      iterationFieldId: null,
+    };
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'workItems:types': () => [
+        {
+          name: 'Issue',
+          color: null,
+          icon: null,
+          states: [
+            { name: 'Todo', color: null, category: 'todo' },
+            { name: 'In Progress', color: null, category: 'doing' },
+            { name: 'In review', color: null, category: 'review' },
+            { name: 'Done', color: null, category: 'done' },
+          ],
+        },
+      ],
+    });
+    const { unmount } = render(<ProjectScope connection={gh} active />);
+    const select = await screen.findByLabelText('In Progress state for Issue');
+    // A GitHub project says issue where Azure DevOps says work item.
+    const onStart = document.getElementById('project-workitems')!;
+    expect(onStart.textContent).not.toMatch(/work item/i);
+    expect(
+      screen.getByLabelText('Move the issue to In Progress on start'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Start moves the issue to In Progress on the board.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Start assigns an unassigned issue to you.'),
+    ).toBeInTheDocument();
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Default', 'Todo', 'In Progress', 'In review']);
+    unmount();
+    const noStatus = {
+      ...gh,
+      github: { ...gh.github!, board: { ...board, statusFieldId: null } },
+    };
+    const { unmount: again } = render(
+      <ProjectScope connection={noStatus} active />,
+    );
+    expect(document.getElementById('project-workitems-states')).toBeNull();
+    expect(document.getElementById('project-workitems-move')).toBeNull();
+    expect(document.getElementById('project-workitems-assign')).not.toBeNull();
+    again();
+    render(
+      <ProjectScope
+        connection={{ ...gh, github: { ...gh.github!, board: null } }}
+        active
+      />,
+    );
+    expect(document.getElementById('project-workitems-states')).toBeNull();
+  });
+
+  it('a GitHub project shows its owner and board, and Change board saves with the stored token', async () => {
+    const board = {
+      number: 3,
+      id: 'PVT_3',
+      title: 'Shellie Test',
+      statusFieldId: 'F1',
+      iterationFieldId: null,
+    };
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board },
+    };
+    useStore.setState({ connections: [gh] });
+    const { calls } = installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:boards': () => ({ boards: [board], note: null }),
+      'github:connect:save': () => ({
+        ...gh,
+        github: { ...gh.github!, board: null },
+      }),
+    });
+    render(<ProjectScope connection={gh} active />);
+    const place = row('project-conn-board');
+    expect(place).toHaveTextContent('acme');
+    expect(place).toHaveTextContent('Shellie Test');
+    await userEvent.click(
+      within(place).getByRole('button', { name: 'Change board' }),
+    );
+    await within(place).findByRole('option', { name: 'Shellie Test' });
+    await userEvent.selectOptions(
+      within(place).getByLabelText('Board'),
+      'No board',
+    );
+    await userEvent.click(
+      within(place).getByRole('button', { name: 'Save board' }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'github:connect:save')?.args[0],
+      ).toMatchObject({
+        auth: { connectionId: 'g1' },
+        owner: 'acme',
+        board: null,
+      }),
+    );
+  });
+
+  it('a GitHub project keeps one connect form open: Change board closes Update token', async () => {
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'github:connect:cancel': () => undefined,
+      'github:connect:boards': () => ({ boards: [], note: null }),
+    });
+    render(<ProjectScope connection={gh} active />);
+    const token = row('project-conn-token');
+    await userEvent.click(
+      within(token).getByRole('button', { name: 'Update token' }),
+    );
+    expect(within(token).getByText('Sign in with GitHub')).toBeTruthy();
+    await userEvent.click(
+      within(row('project-conn-board')).getByRole('button', {
+        name: 'Change board',
+      }),
+    );
+    expect(within(token).queryByText('Sign in with GitHub')).toBeNull();
+    expect(
+      within(token).getByRole('button', { name: 'Update token' }),
+    ).toBeTruthy();
+    expect(
+      await within(row('project-conn-board')).findByLabelText('Board'),
+    ).toBeTruthy();
+  });
+
+  it('a GitHub project asks to authorise the token for single sign-on, with its link, not as a rejected token', async () => {
+    const gh: Connection = {
+      ...conn,
+      id: 'g1',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      provider: 'github',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    };
+    useStore.setState({ connections: [gh] });
+    installFakeApi({
+      'connections:verify': () => {
+        throw new Error(
+          'Authorise this token for acme: https://github.com/orgs/acme/sso',
+        );
+      },
+    });
+    render(<ProjectScope connection={gh} active />);
+    const status = row('project-conn-status');
+    await userEvent.click(
+      within(status).getByRole('button', { name: 'Verify' }),
+    );
+    expect(await within(status).findByRole('alert')).toHaveTextContent(
+      'Authorise this token for acme.',
+    );
+    expect(
+      within(status).getByRole('link', { name: /Open on GitHub/ }),
+    ).toHaveAttribute('href', 'https://github.com/orgs/acme/sso');
+    expect(useStore.getState().notices).toEqual([]);
   });
 
   it('identity row shows who I am there', () => {

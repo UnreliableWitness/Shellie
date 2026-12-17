@@ -71,6 +71,7 @@ describe('normalizeOrganizationUrl', () => {
     expect(organizationSlug('https://contoso.visualstudio.com')).toBe(
       'contoso',
     );
+    expect(organizationSlug('https://github.com/acme')).toBe('acme');
   });
 });
 
@@ -99,7 +100,7 @@ describe('ConnectionStore', () => {
     expect(await store.token(c.id)).toBe('secret-pat');
   });
 
-  it('patch changes workItemOnStart and writeTimeToAdo and keeps the token and status', async () => {
+  it('patch changes workItemOnStart and keeps the token and status', async () => {
     const store = new ConnectionStore(file(), fakeCrypto());
     await store.load();
     const c = await store.save({
@@ -109,7 +110,6 @@ describe('ConnectionStore', () => {
     });
     await store.setStatus(c.id, 'ok', 'Dries', 'd@x.com');
     const patched = await store.patch(c.id, {
-      writeTimeToAdo: true,
       workItemOnStart: {
         moveToInProgress: true,
         assignToMe: false,
@@ -117,7 +117,6 @@ describe('ConnectionStore', () => {
       },
     });
     expect(patched).toMatchObject({
-      writeTimeToAdo: true,
       status: 'ok',
       user: 'Dries',
     });
@@ -127,6 +126,42 @@ describe('ConnectionStore', () => {
     await expect(store.patch('ghost', {})).rejects.toThrow(
       /Unknown connection/,
     );
+  });
+  it('patch sets the default repository and null clears it', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const c = await store.save({
+      organizationUrl: 'https://dev.azure.com/unreliablewitness/',
+      project: 'Shellie',
+      pat: 'secret-pat',
+    });
+    expect(c.defaultRepoId).toBeUndefined();
+    expect(
+      (await store.patch(c.id, { defaultRepoId: 'r2' })).defaultRepoId,
+    ).toBe('r2');
+    // Another setting's patch leaves it alone, and it survives a reload.
+    await store.patch(c.id, {
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(again.get(c.id).defaultRepoId).toBe('r2');
+    // A new token saves the connection again and keeps it.
+    const resaved = await again.save({
+      id: c.id,
+      organizationUrl: 'https://dev.azure.com/unreliablewitness/',
+      project: 'Shellie',
+      pat: 'new-pat',
+    });
+    expect(resaved.defaultRepoId).toBe('r2');
+    expect(
+      (await again.patch(c.id, { defaultRepoId: null })).defaultRepoId,
+    ).toBeUndefined();
   });
   it('reloads from disk and still decrypts', async () => {
     const f = file();
@@ -211,10 +246,11 @@ describe('ConnectionStore', () => {
     const store = new ConnectionStore(f, fakeCrypto());
     await store.load();
     await store.save({
-      organizationUrl: 'https://dev.azure.com/o',
-      project: 'P',
+      organizationUrl: 'https://github.com/o',
+      project: '',
       pat: 'tok',
       provider: 'github',
+      github: { owner: 'o', ownerKind: 'user', board: null },
     });
     const again = new ConnectionStore(f, fakeCrypto());
     await again.load();
@@ -246,8 +282,6 @@ describe('ConnectionStore', () => {
     const again = new ConnectionStore(f, fakeCrypto());
     await again.load();
     expect(again.get(c.id).workItemOnStart).toEqual(options);
-    expect(c.writeTimeToAdo).toBe(false);
-    expect(again.list()[0].writeTimeToAdo).toBe(false);
     writeFileSync(
       f,
       JSON.stringify({
@@ -432,5 +466,80 @@ describe('ConnectionStore', () => {
     const r = await store.load();
     expect(r.recovered).toBe(true);
     expect(store.list()).toEqual([]);
+  });
+});
+
+describe('GitHub connections', () => {
+  const board = (number: number, title = 'Board') => ({
+    number,
+    id: `PVT_${number}`,
+    title,
+    statusFieldId: 'F',
+    iterationFieldId: null,
+  });
+  const input = (
+    owner: string,
+    b: ReturnType<typeof board> | null,
+    extra: { organizationUrl?: string; id?: string } = {},
+  ) => ({
+    organizationUrl:
+      extra.organizationUrl ?? `github.com/${owner.toLowerCase()}`,
+    project: '',
+    pat: 'ghp_x',
+    provider: 'github' as const,
+    id: extra.id,
+    github: { owner, ownerKind: 'organization' as const, board: b },
+  });
+
+  it('keeps the owner as GitHub spells it and names the project after the board', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    const c = await store.save(input('Acme', board(3, 'Shellie Test')));
+    expect(c.organizationUrl).toBe('https://github.com/Acme');
+    expect(c.project).toBe('Shellie Test');
+    expect(c.github?.board?.number).toBe(3);
+    expect(store.get(c.id).github?.owner).toBe('Acme');
+  });
+
+  it('names a board-less project after the owner', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    expect((await store.save(input('Acme', null))).project).toBe('Acme');
+  });
+
+  it('refuses a second connection with the same owner and board, any casing', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    await store.save(input('Acme', board(3)));
+    await expect(store.save(input('acme', board(3)))).rejects.toThrow(
+      'This project is already connected.',
+    );
+    await store.save(input('Acme', board(4)));
+  });
+
+  it('refuses a second board-less connection for an owner, but not editing the first', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    const first = await store.save(input('Acme', null));
+    await expect(store.save(input('ACME', null))).rejects.toThrow(
+      'This project is already connected.',
+    );
+    await store.save(input('Acme', null, { id: first.id }));
+  });
+
+  it('rejects an address that is not github.com and survives a reload', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    await expect(
+      store.save(
+        input('Acme', null, { organizationUrl: 'https://example.com/Acme' }),
+      ),
+    ).rejects.toThrow(/github\.com/);
+    const c = await store.save(input('Acme', null));
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(await again.token(c.id)).toBe('ghp_x');
+    expect(again.get(c.id).organizationUrl).toBe('https://github.com/Acme');
   });
 });

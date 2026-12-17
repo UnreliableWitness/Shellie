@@ -22,6 +22,7 @@ import {
   type RepoAddress,
 } from '../../../shared/brainShare';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
+import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient, AdoError } from '../../services/AdoClient';
 import {
@@ -39,10 +40,14 @@ import { parseOrigin, readShared, upsertMember } from './files';
 import {
   cantReach,
   findSignIn,
+  NO_PROMPT,
+  shellieSignInApplies,
   type FoundSignIn,
   type RepoSignInDeps,
 } from './repoSignIn';
 import { setCommitIdentity } from './keeper';
+import { joinGithubInfo, type GithubAccess } from './githubSignIn';
+import type { JoinGithub } from '../../../shared/githubApp';
 
 const ORIGIN_PATH = '/brain/origin.json';
 /** A clone no one watches gives up after this long (a credential prompt may be waiting). */
@@ -51,7 +56,7 @@ const CLONE_TIMEOUT_MS = 10 * 60_000;
 type JoinConnection = Pick<
   Connection,
   'id' | 'organizationUrl' | 'project' | 'user'
->;
+> & { provider?: Connection['provider'] };
 
 type JoinAdo = Pick<AdoClient, 'itemText' | 'repositoryById' | 'repositories'>;
 
@@ -69,6 +74,8 @@ export type JoinDeps = {
   ado?: (organizationUrl: string, token: () => Promise<string>) => JoinAdo;
   /** The GitHub CLI's accounts and the typed tokens, for a repo home; absent: only git as it is on the machine. */
   signIn?: RepoSignInDeps;
+  /** Shellie's own GitHub sign-in, for what a preview says of a github.com repo; absent: not offered. */
+  github?: GithubAccess;
   /** Reads a pasted repo address; tests pass one that takes a local folder as the server. */
   parseRepo?: (url: string) => RepoAddress | null;
   now?: () => Date;
@@ -157,6 +164,7 @@ type Inspected =
       link: { organizationUrl: string };
       own?: true;
       tried?: string[];
+      github?: JoinGithub;
     }
   | {
       needsToken: false;
@@ -168,6 +176,7 @@ type Inspected =
       alreadyHave: boolean;
       /** A repo of the keeper's own (GitHub, …), joined by its address, and the sign-in that opens it. */
       own?: FoundSignIn;
+      github?: JoinGithub;
     };
 
 /**
@@ -180,7 +189,7 @@ async function originTextOf(
   signIn: Record<string, string>,
 ): Promise<string | null> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-join-'));
-  const env = { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', ...signIn };
+  const env = { ...NO_PROMPT, ...signIn };
   try {
     const at = path.join(tmp, 'peek');
     try {
@@ -226,8 +235,19 @@ async function inspectOwnRepo(
     );
   const home = repoHomeOf(repo);
   const found = await findSignIn(d.signIn, d.git, os.tmpdir(), repo, pat);
-  if (found.needsToken)
-    return { needsToken: true, link: home, own: true, tried: found.tried };
+  // What GitHub itself says of the account signed in through Shellie: git's "not found" does not tell.
+  const github =
+    d.github && shellieSignInApplies(repo)
+      ? await joinGithubInfo(d.github, repo, found)
+      : null;
+  if (found.needsToken || github?.problem)
+    return {
+      needsToken: true,
+      link: home,
+      own: true,
+      tried: found.needsToken ? found.tried : [],
+      ...(github ? { github } : {}),
+    };
   const text = found.heads.trim()
     ? await originTextOf(d.git, repo, found.env)
     : null;
@@ -252,6 +272,7 @@ async function inspectOwnRepo(
       ? haveBrain(d, connection.id, origin.project)
       : false,
     own: found,
+    ...(github ? { github } : {}),
   };
 }
 
@@ -319,6 +340,7 @@ export async function previewJoin(
       needsToken: true,
       alreadyHave: false,
       ...(i.own ? { own: true, tried: i.tried ?? [] } : {}),
+      ...(i.github ? { github: i.github } : {}),
     };
   return {
     name: i.origin.name,
@@ -328,6 +350,7 @@ export async function previewJoin(
     needsToken: false,
     alreadyHave: i.alreadyHave,
     ...(i.own ? { own: true } : {}),
+    ...(i.github ? { github: i.github } : {}),
   };
 }
 
@@ -345,7 +368,8 @@ export async function joinBrain(
   link: string,
   o: { pat?: string } = {},
 ): Promise<Brain> {
-  const i = await inspect(d, link, o.pat);
+  // The preview asked GitHub's API about the account a moment ago; joining only needs git to open the repo.
+  const i = await inspect({ ...d, github: undefined }, link, o.pat);
   if (i.needsToken)
     throw new Error(
       `Enter a personal access token for ${i.link.organizationUrl}`,
@@ -469,7 +493,7 @@ async function clone(
     // The same line endings on every machine: git for Windows would check a brain out with CRLF otherwise.
     const args = ['clone', '--quiet', '-c', 'core.autocrlf=false'];
     await git.run(cwd, [...args, '--', remoteUrl, dir], {
-      env: scope ? env : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', ...own },
+      env: scope ? env : { ...NO_PROMPT, ...own },
       timeoutMs: CLONE_TIMEOUT_MS,
     });
   } catch (e) {
@@ -504,6 +528,8 @@ async function discover(
 ): Promise<DiscoveredBrain[]> {
   const c = d.connections.list().find((x) => x.id === connectionId);
   if (!c) throw new Error(`Unknown connection ${connectionId}`);
+  // Brains are shared through an Azure DevOps project only: a GitHub project holds none to find.
+  if (!azureOnly(c)) return [];
   const ado = (d.ado ?? realAdo)(c.organizationUrl, () =>
     d.connections.token(c.id),
   );

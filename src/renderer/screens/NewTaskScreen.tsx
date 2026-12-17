@@ -28,6 +28,7 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
+import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
 
@@ -67,9 +68,11 @@ export function NewTaskScreen({
       r.connectionId === null,
   );
 
-  // '' is No repo: a task in a scratch folder, for working with the project's brain.
+  // '' is No repo: a task in a scratch folder, for working with the project's brain. It starts on the repo it was
+  // opened with, else the project's default or first repo, and only then on a repo linked to no project.
   const [repoId, setRepoId] = useState(
     candidates.find((r) => r.id === initial.repoId)?.id ??
+      (projectId ? startRepoFor(repos, connections, projectId)?.id : null) ??
       candidates[0]?.id ??
       '',
   );
@@ -143,12 +146,16 @@ export function NewTaskScreen({
   const repo = repos.find((r) => r.id === repoId) ?? null;
   const connection = connectionOf(repoId);
   const connectionId = connection?.id ?? null;
+  // A GitHub issue must be picked, so the task knows its repository: no typed mode.
+  const github = connection?.provider === 'github';
   // A task without a repo has a name only, like Blank.
   const mode: Mode = noRepo
     ? 'blank'
     : rawMode === 'pick' && !connection
       ? 'typed'
-      : rawMode;
+      : rawMode === 'typed' && github
+        ? 'pick'
+        : rawMode;
 
   useEffect(() => {
     const repoChanged = lastRepo.current !== repoId;
@@ -420,7 +427,9 @@ export function NewTaskScreen({
     ...(connection && !noRepo
       ? [{ key: 'pick' as const, label: 'Work item' }]
       : []),
-    ...(noRepo ? [] : [{ key: 'typed' as const, label: 'Enter by hand' }]),
+    ...(noRepo || github
+      ? []
+      : [{ key: 'typed' as const, label: 'Enter by hand' }]),
     { key: 'blank', label: 'Blank' },
   ];
 
@@ -447,7 +456,13 @@ export function NewTaskScreen({
               key={connection.id}
               connectionId={connection.id}
               selectedId={picked?.id ?? null}
-              onPick={setPicked}
+              selectedProject={picked?.project ?? null}
+              onPick={(item, issueRepo) => {
+                setPicked(item);
+                // A GitHub issue starts in its own repository; the repo picker still allows another.
+                if (issueRepo && candidates.some((r) => r.id === issueRepo))
+                  setRepoId(issueRepo);
+              }}
             />
           ) : mode === 'typed' ? (
             <div className="form-stack">

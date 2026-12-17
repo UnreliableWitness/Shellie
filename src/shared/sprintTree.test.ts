@@ -16,6 +16,7 @@ const item = (id: number): SprintItem => ({
   assignedTo: null,
   url: `https://example/${id}`,
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

@@ -1,4 +1,6 @@
+import { itemKey } from './itemKey';
 import type { LocalItemTime } from './time';
+import type { TrackerProvider } from './trackers';
 import type { SprintRow } from './types';
 
 export type SprintTimeCell = {
@@ -16,15 +18,16 @@ const add = (a: number | null, b: number | null): number | null =>
 /**
  * Spent and estimate per sprint row. An item's own spent is its local time (when there is any), else ADO Completed
  * Work (never both); its estimate is Original Estimate, else the recorded baseline, else Remaining + Completed.
- * Parents add their descendants (found through `parentId`) to their own figures.
+ * Parents add their descendants (found through `parentId`) to their own figures. `local` is keyed by `itemKey`.
  */
 export function sprintTime(
   rows: SprintRow[],
   local: Record<string, LocalItemTime>,
+  provider: TrackerProvider,
 ): Map<string, SprintTimeCell> {
   const cells = new Map<string, SprintTimeCell>();
   for (const { item } of rows) {
-    const l = local[item.id];
+    const l = local[itemKey(provider, item.project, item.id)];
     // A local task with nothing measured or booked yet (just started, or from before time tracking) has no
     // spent figure of its own, so ADO Completed Work still shows; its baseline still counts for the estimate.
     const own = l && (l.spentSeconds > 0 || l.booked) ? l : undefined;

@@ -1,3 +1,4 @@
+import { botCostSending } from '../ledger/serverRecord';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CostRecord } from '../../shared/ledger';
 import { CostSender } from './CostSender';
@@ -84,6 +85,12 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('CostSender', () => {
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = true;
+  });
   it('never sends a dream record, even when the ledger lists it as dirty', async () => {
     const t = make(['cc:1']);
     const dream = rec('oc:dream', '2026-10-01T00:00:05Z', {
@@ -97,6 +104,42 @@ describe('CostSender', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     const ids = t.send.mock.calls.flatMap((c) => c[1].map((r) => r.id));
     expect(ids).toEqual(['cc:1']);
+    t.sender.stop();
+  });
+
+  it('a bot record is sent in the server’s words and marked sent as the ledger holds it', async () => {
+    const t = make(['cc:1']);
+    const bot = rec('oc:bot', '2026-10-01T00:00:05Z', {
+      level: 'bot',
+      organization: 'o',
+      project: 'p',
+      bot: 'triage',
+      workItemId: 7,
+      workItemTitle: 'x',
+    });
+    const gone = rec('oc:gone', '2026-10-01T00:00:06Z', {
+      level: 'bot',
+      organization: '',
+      project: '',
+      bot: 'triage',
+      workItemId: 8,
+      workItemTitle: 'y',
+    });
+    t.ledger.dirty.mockImplementation((limit: number) =>
+      [rec('cc:1'), bot, gone].slice(0, limit),
+    );
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const sentRecords = t.send.mock.calls.flatMap((c) => c[1]);
+    expect(sentRecords.map((r) => r.id)).toEqual(['cc:1', 'oc:bot']);
+    expect(sentRecords[1]!.attribution).toMatchObject({
+      level: 'task',
+      taskId: 'bot:triage:7',
+      workItemId: 7,
+    });
+    const marked = t.ledger.markSent.mock.calls.flatMap((c) => c[0]);
+    expect(marked.map((r) => r.id)).toEqual(['cc:1', 'oc:bot']);
+    expect(marked[1]).toBe(bot);
     t.sender.stop();
   });
 
@@ -237,6 +280,49 @@ describe('CostSender', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(t.sent).toEqual(new Set(['cc:1', 'cc:3']));
     expect(warn.mock.calls.flat().join(' ')).toContain('cc:bad');
+    t.sender.stop();
+    warn.mockRestore();
+  });
+
+  it('a server that refuses a bot’s record gets no more of them, and nobody sees an error', async () => {
+    const t = make(['cc:1']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bot = (id: string, at: string) =>
+      rec(id, at, {
+        level: 'bot',
+        organization: 'o',
+        project: 'p',
+        bot: 'triage',
+        workItemId: 7,
+        workItemTitle: 'x',
+      });
+    const all = [
+      rec('cc:1'),
+      bot('oc:b1', '2026-10-01T00:00:05Z'),
+      bot('oc:b2', '2026-10-01T00:00:06Z'),
+      rec('cc:9', '2026-10-01T00:00:07Z'),
+    ];
+    t.ledger.dirty.mockImplementation((limit: number) =>
+      all.filter((r) => !t.sent.has(r.id)).slice(0, limit),
+    );
+    t.send.mockImplementation(async (_c, rs) => {
+      if (rs.some((r) => r.id.startsWith('oc:')))
+        throw new CostServerError('rejected', 400);
+      return rs.length;
+    });
+    t.sender.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(t.sent).toEqual(new Set(['cc:1', 'cc:9']));
+    expect(t.sender.status().error).toBeNull();
+    // One bot record was tried alone, the other never; the next passes send none.
+    const alone = () =>
+      t.send.mock.calls.filter(
+        (c) => c[1].length === 1 && c[1][0]!.id.startsWith('oc:'),
+      ).length;
+    expect(alone()).toBe(1);
+    const calls = t.send.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(t.send.mock.calls.length).toBe(calls);
     t.sender.stop();
     warn.mockRestore();
   });

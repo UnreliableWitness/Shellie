@@ -1,3 +1,4 @@
+import { dreamKey } from './shared/ledger';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
@@ -24,15 +25,23 @@ import {
 } from 'electron';
 import started from 'electron-squirrel-startup';
 import iconUrl from '../assets/icon/png/256.png?inline';
-import { EVENT_PREFIX, type Events, type PendingUpdate } from './shared/ipc';
+import {
+  BOOT_READY_CHANNEL,
+  EVENT_PREFIX,
+  type Events,
+  type PendingUpdate,
+} from './shared/ipc';
 import {
   BRAIN_HOME_CONNECTION_ID,
   NEWER_SHELLIE,
   isJoinLink,
 } from './shared/brainShare';
-import type { UsageEvent } from './shared/usage';
+import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
 import type { Task } from './shared/types';
-import { brainAskKey, dreamAskKey } from './shared/askProgress';
+import type { PulseSnapshot } from './shared/pulse';
+import { connectionProject, taskBrainOf } from './main/brain/context';
+import { brainAgentPlugin } from './main/brain/taskAgent';
+import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import { agentReady, brainTaskId, type Brain } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
@@ -40,14 +49,20 @@ import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
 import { BrainJobRunner, brainJobEnv } from './main/brain/jobs';
 import { BrainAsks, type BrainRunDeps } from './main/brain/ask';
-import { brainCostSince, ledgerToday } from './main/brain/health';
-import { jobTelemetry } from './main/brain/brainTelemetry';
+import { brainCostSince, ledgerToday, ownFindings } from './main/brain/health';
+import { jobTelemetry, ontologyJobProps } from './main/brain/brainTelemetry';
 import { broadcastEvent, jobEvents } from './main/brain/brainEvents';
 import { createRasterizer } from './main/brain/convert/raster';
 import { createBookHooks } from './main/brain/bookPass';
 import { createReadsHooks } from './main/brain/readsHooks';
 import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
+import { createTidyHooks } from './main/brain/tidyHooks';
+import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createOntologyPass } from './main/brain/ontology/pass';
+import { RunLog } from './main/brain/runLog';
+import { createRunRecorder } from './main/brain/runRecorder';
+import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { BrainSync } from './main/brain/share/BrainSync';
@@ -59,6 +74,21 @@ import {
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { startBrainScheduler } from './main/brain/scheduler';
+import { createBrainAzure } from './main/brain/azure/service';
+import { azRunner } from './main/brain/azure/az';
+import { BotStore } from './main/bots/BotStore';
+import { testClaudeBot } from './main/bots/claudeBot';
+import {
+  botRunsFor,
+  botsDirOf,
+  startBots,
+  type Bots,
+} from './main/bots/startBots';
+import { createBotHandlers } from './main/bots/botHandlers';
+import { memberCache } from './main/bots/fix/team';
+import { createDraftStore } from './main/bots/ask/draftStore';
+import { botLimit } from './main/bots/limit';
+import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -107,7 +137,7 @@ import {
   type TokenMigration,
 } from './main/migrate/tokens';
 import { budgetMonth, VENDORS, type Vendor } from './shared/budget';
-import { sleep } from './main/async';
+import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
 import { BudgetStore } from './main/budget/BudgetStore';
@@ -122,6 +152,7 @@ import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
 import { TrackerRegistry } from './main/trackers/TrackerRegistry';
+import { createGithubReposOf } from './main/trackers/github/reposOf';
 import {
   claudeThemeFor,
   fixedScheme,
@@ -143,6 +174,15 @@ import {
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
+import { GithubDeviceFlow } from './main/github/deviceFlow';
+import { createConnectSignIn } from './main/github/connectSignIn';
+import {
+  createGithubSignIn,
+  githubApi,
+  signInEnded,
+  GithubSignInStore,
+} from './main/brain/share/githubSignIn';
+import { GITHUB_CLIENT_ID } from './shared/githubApp';
 import { loadEffectiveConfig } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
 import { opencodeModels, runProbe } from './main/services/agentDetector';
@@ -156,6 +196,29 @@ import { ClaudeRetheme } from './main/services/ClaudeRetheme';
 import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
+import { TerminalHostClient } from './main/terminalHost/client';
+import { terminalHostLocation } from './main/terminalHost/endpoint';
+import {
+  hostLauncher,
+  pruneHostCopies,
+  removeStaleFiles,
+} from './main/terminalHost/launch';
+import { processAlive } from './main/terminalHost/pidFile';
+import {
+  createQuitFlow,
+  questionParent,
+  quitAction,
+  quitQuestion,
+  stopHostForUninstall,
+  stopHostWhenIdle,
+} from './main/terminalHost/quit';
+import { reattach } from './main/terminalHost/reattach';
+import { setupFake } from './main/setup/fake';
+import { isSetupTerminal, SETUP_TERMINAL_ID } from './main/setup/SetupFixes';
+import {
+  takeBackUsagePort,
+  takeBackUsagePortOnConnect,
+} from './main/terminalHost/usagePort';
 import { TerminalFailures } from './main/services/TerminalFailures';
 import { CopilotFileTailer } from './main/usage/CopilotFileTailer';
 import { ActivityTracker } from './main/time/ActivityTracker';
@@ -216,7 +279,30 @@ import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
 import { folderPaths, userDataOverride } from './main/paths';
 
-if (started) app.quit();
+/** Process start to here (ms): Electron has started and the main bundle is loaded and evaluated. For `app.started`. */
+const entryMs = process.uptime() * 1000;
+/** Process start to Electron's `ready` (ms). */
+let appReadyMs = 0;
+
+/** Windows uninstall: the terminal host is stopped and its folder removed before Shellie quits (before-quit waits). */
+let uninstalling: Promise<void> | null = null;
+if (
+  started &&
+  process.platform === 'win32' &&
+  process.argv.includes('--squirrel-uninstall')
+) {
+  uninstalling = stopHostForUninstall({
+    files: terminalHostLocation({
+      userData: app.getPath('userData'),
+      packaged: app.isPackaged,
+      platform: process.platform,
+      env: process.env,
+    }).files,
+  }).finally(() => {
+    uninstalling = null;
+    app.quit();
+  });
+} else if (started) app.quit();
 
 // Dev only (ignored when packaged): SHELLIE_USER_DATA points the app at a separate data folder (a fresh profile);
 // set before anything reads it.
@@ -320,6 +406,8 @@ const windowIcon = process.platform === 'darwin' ? undefined : icon;
 
 let mainWindow: BrowserWindow | null = null;
 let splashWin: BrowserWindow | null = null;
+/** How long after the window shows the launch setup check starts. */
+const SETUP_CHECK_DELAY_MS = 20_000;
 /** True until the main window is revealed (stays true after a boot failure). */
 let booting = true;
 /**
@@ -361,15 +449,70 @@ function openJoinLink(link: string): void {
   w.show();
   w.focus();
 }
-/** Starts terminals and headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
+/** Runs headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
-const terminals = new TerminalManager(ptyHost);
+/**
+ * The terminal host's folder (runtime copies, token, pid, spool and log; local app data on a packaged Windows app) and
+ * its socket, token and pid files; a dev app has its own host, apart from the installed app's.
+ */
+const { root: terminalHostDir, files: terminalHostFiles } =
+  terminalHostLocation({
+    userData: app.getPath('userData'),
+    packaged: app.isPackaged,
+    platform: process.platform,
+    env: process.env,
+  });
+let terminalHostLauncher: ReturnType<typeof hostLauncher> | null = null;
+const launchTerminalHost = () =>
+  (terminalHostLauncher ??= hostLauncher({
+    platform: createPlatform(),
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appDir: app.getAppPath(),
+    userData: app.getPath('userData'),
+    hostDir: terminalHostDir,
+  }));
+/**
+ * Terminals run in the terminal host, a detached process that outlives the app, so they keep running over an update
+ * or restart and are picked up again at launch. It is started on the first spawn.
+ */
+const terminalHost = new TerminalHostClient({
+  files: terminalHostFiles,
+  launch: async () => {
+    try {
+      await launchTerminalHost()();
+    } catch (e) {
+      telemetry.event('terminalHost.connectFailed', {
+        reason: (e as { code?: string }).code ?? 'spawnFailed',
+      });
+      throw e;
+    }
+    telemetry.event('terminalHost.started');
+  },
+  onStartTimeout: () =>
+    telemetry.event('terminalHost.connectFailed', { reason: 'timeout' }),
+});
+const terminals = new TerminalManager(terminalHost);
+/** How long the launch waits for the terminal host before the window opens without its terminals. */
+const REATTACH_TIMEOUT_MS = 5000;
+/** How long the launch keeps trying the usage port while the terminal host lets go of it. */
+const RECEIVER_RETRY_MS = 3000;
 /** How long after a terminal's exit its output is read for a diagnosis (late ConPTY output, #109). */
 const EXIT_SETTLE_MS = 150;
 const DOT = String.fromCharCode(0xb7);
 let stopUsage: () => void = () => {};
+/** Set when Restart to update quits: the terminals keep running, nothing is asked. */
+let updateRestart = false;
+/** The terminals' end on quit (killed, or handed to the terminal host); will-quit waits for it, at most 3 s. */
+let terminalsQuit: Promise<unknown> | null = null;
+/** Set in boot: the quit setting, storing the question's answer, and handing the terminals to the terminal host. */
+let quitHooks: {
+  setting(): TerminalsOnQuit;
+  remember(choice: 'keep' | 'stop'): Promise<void>;
+  handOver(): Promise<void>;
+} | null = null;
 /** Ends the time tracking timers and closes the open intervals (on quit). */
 let stopTime: () => void = () => {};
 let stopBudget: () => void = () => {};
@@ -380,8 +523,18 @@ let stopBrains: () => void = () => {};
 let dreams: DreamScheduler | null = null;
 /** Set on quit: the running dream's bounded wait (at most 3 s); the next launch's sweep removes what is left. */
 let dreamsQuit: Promise<void> | null = null;
+/** The bots of this computer, once started; null before (or when they could not start). */
+let bots: Bots | null = null;
+/** Set on quit while a bot runs: its stop and the release of its claim, waited for at most 3 s; the next launch releases what is left. */
+let botsQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
 let pulseLastRefreshAt: () => number | null = () => null;
+/** The pull requests of the tasks as the pulse last saw them (set where the handlers are made). */
+let pulseSnapshot: () => Promise<PulseSnapshot> = async () => ({
+  tasks: {},
+  error: null,
+  checkedAt: null,
+});
 /** The phone reader's push: asked for whenever a brain changes, stopped on quit. */
 let readerBrainChanged: () => void = () => {};
 let stopReader: () => void = () => {};
@@ -574,6 +727,8 @@ async function boot(): Promise<void> {
         return null;
       });
   const migrationMs = performance.now() - migrationStart;
+  // Boot step timings (ms), measured around the real work, not the splash pacing.
+  const timings: Record<string, number> = {};
   const settings = new SettingsStore(path.join(userData, 'settings.json'));
   const settingsLoaded = await settings.load();
   // Before any window: the splash, the first frame and prefers-color-scheme all follow it.
@@ -582,6 +737,9 @@ async function boot(): Promise<void> {
     ? createSplashWindow(windowIcon, scheme())
     : null;
   if (splashWin) guardWindow(splashWin.webContents, isSplashPage, openLink);
+  splashWin?.once('ready-to-show', () => {
+    timings.splashMs = performance.now() - bootStart;
+  });
   const reporter = new SplashReporter(splashWin);
   ipcMain.on('splash:skip', (e) => {
     if (trustedSender(e, isSplashPage)) reporter.skip();
@@ -617,10 +775,7 @@ async function boot(): Promise<void> {
       return 'refused';
     });
   }
-  // Boot step timings (ms), measured around the real work, not the splash pacing.
-  const timings: Record<string, number> = {
-    settingsMs: performance.now() - bootStart,
-  };
+  timings.settingsMs = performance.now() - bootStart;
   let mark = performance.now();
   const lap = (key: string) => {
     const now = performance.now();
@@ -661,12 +816,41 @@ async function boot(): Promise<void> {
       { copied: migration.copied.length, ms: migrationMs },
     );
   lap('telemetryMs');
+  // The main window starts loading here, hidden, while the stores load below: starting its process and loading its
+  // page is the slowest part of a launch (1.7 s of a 2.1 s boot on Windows, median over two weeks of `app.started`),
+  // and boot used to begin it last. The page's calls wait in the preload for `boot:ready`; it gets no events and is
+  // not `mainWindow` until boot is ready for it.
+  let bootIsReady!: () => void;
+  const bootReady = new Promise<void>((resolve) => {
+    bootIsReady = resolve;
+  });
+  ipcMain.handle(BOOT_READY_CHANNEL, (e) => {
+    if (!trustedSender(e, isMainPage))
+      throw new Error('IPC from an untrusted page was rejected');
+    return bootReady;
+  });
+  const windowStart = performance.now();
+  const win = createWindow();
+  const pageLoaded = new Promise<void>((resolve) =>
+    win.webContents.once('did-finish-load', () => {
+      timings.loadMs = performance.now() - windowStart;
+      resolve();
+    }),
+  );
+  const pagePainted = new Promise<void>((resolve) =>
+    win.once('ready-to-show', () => {
+      timings.windowMs = performance.now() - windowStart;
+      resolve();
+    }),
+  );
   try {
     reporter.step('Loading tasks');
     const store = new TaskStore(path.join(userData, 'state.json'));
     /** Every dream's worktree, data and hooks: the runner makes them here and the ledger knows them by it. */
     const dreamsDir = path.join(userData, 'dreams');
     const dreamStore = new DreamStore(userData);
+    /** What bots did on this computer; loaded when they start, read by the ledger to put a bot's cost on its work item. */
+    const botStore = new BotStore(userData);
     /** Secrets at rest (tokens, the cost server key) go through Electron's safeStorage. */
     const secretCrypto = safeCrypto(safeStorage);
     const connections = new ConnectionStore(
@@ -687,6 +871,10 @@ async function boot(): Promise<void> {
       path.join(userData, 'brain-repo-tokens.json'),
       secretCrypto,
     );
+    const githubStore = new GithubSignInStore(
+      path.join(userData, 'github-sign-in.json'),
+      secretCrypto,
+    );
     const [loaded, connectionsLoaded, secretsLoaded] = await Promise.all([
       store.load(),
       connections.load(),
@@ -694,6 +882,7 @@ async function boot(): Promise<void> {
       brains.load(),
       brainHome.load(),
       repoTokens.load(),
+      githubStore.load(),
     ]);
     // Once per install: installs that already have repositories skip the first-run page and keep their tabs.
     const migrated = migrateOnboarding(
@@ -728,9 +917,44 @@ async function boot(): Promise<void> {
     const recovered = await recoverInterruptedTasks(store);
     const platform = createPlatform();
     // A brain in a repo on GitHub or another host signs in as found when it was shared or joined.
+    // Shellie's own sign-in to GitHub, for a machine with no other; not offered in a build without the app's id.
+    const githubClientId =
+      process.env.SHELLIE_GITHUB_CLIENT_ID ?? GITHUB_CLIENT_ID;
+    const githubCalls = githubApi();
+    const githubSignIn = githubClientId
+      ? createGithubSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep,
+          }),
+          store: githubStore,
+          api: githubCalls,
+          openExternal: openLink,
+          broadcast: (state) => broadcast('brain:githubSignIn', state),
+          event: (n, p) => telemetry.event(n, p),
+        })
+      : undefined;
+    // Connecting a GitHub project: the same app's device flow with the project scopes; its token is held in
+    // memory until the project is saved, and never stored on its own.
+    const githubConnect = githubClientId
+      ? createConnectSignIn({
+          flow: new GithubDeviceFlow({
+            clientId: githubClientId,
+            fetch: (...a) => fetch(...a),
+            now: Date.now,
+            sleep,
+          }),
+          login: (token) => githubCalls.login(token),
+          openExternal: openLink,
+          broadcast: (state) => broadcast('github:connect:state', state),
+        })
+      : undefined;
     const repoSignIn: RepoSignInDeps = {
       gh: ghCli(platform),
       tokens: repoTokens,
+      ...(githubSignIn ? { github: githubStore } : {}),
     };
     // Fetch and push to Azure Repos sign in with the connection's token, not a credential helper that may not start.
     const adoAuth = createGitAuth({
@@ -820,7 +1044,8 @@ async function boot(): Promise<void> {
         console.error('[attention] could not write the OpenCode plugin', err),
       );
     // `shellie run` for agents: a token per task per launch, and the shim first on agent tabs' PATH.
-    const runs = new RunHub();
+    // An agent that outlived a restart in an adopted terminal still holds its old token.
+    const runs = new RunHub({ held: () => terminals.heldTokens().run });
     const shimDir = path.join(userData, 'bin');
     let shimsReady = false;
     const shimsWritten = writeShims(shimDir)
@@ -971,7 +1196,12 @@ async function boot(): Promise<void> {
       (points) => {
         for (const p of points) keep(time.addClaudeActive(p));
       },
-      { token: attentionToken, onSignal: (id, s) => attention.signal(id, s) },
+      {
+        // Agents in terminals adopted after a restart still hold an earlier launch's token.
+        tokens: () =>
+          new Set([attentionToken, ...terminals.heldTokens().attention]),
+        onSignal: (id, s) => attention.signal(id, s),
+      },
       runs,
     );
     const copilot = new CopilotFileTailer(
@@ -1073,7 +1303,22 @@ async function boot(): Promise<void> {
       send: (c, records) => sendRecords(c, records, costServerFetch),
       hello: (c) => hello(c, costServerFetch),
     });
+    // One reader of the GitHub remotes for the app (each read once a run): the trackers, the handlers, the ledger.
+    const githubReposOf = createGithubReposOf({
+      repos: () => store.state.repos,
+      connection: (id) => connections.list().find((c) => c.id === id),
+      remoteUrl: (p) => git.remoteUrl(p, 'origin'),
+    });
+    // A task's record is attributed once, when it is written: the ledger's first pass waits for the GitHub names,
+    // so a record names its repository as GitHub does, not by Shellie's folder name.
+    const githubNamesRead = Promise.all(
+      connections
+        .list()
+        .filter((c) => c.provider === 'github')
+        .map((c) => githubReposOf(c.id).catch(() => [])),
+    );
     const ledger = new LedgerService({
+      contextReady: () => githubNamesRead,
       store: ledgerStore,
       claude: new ClaudeTranscriptReader(claudeProjectsDir()),
       openCode: openCodeRemote.reader(openCodeDbPath()),
@@ -1098,6 +1343,8 @@ async function boot(): Promise<void> {
           })),
           // Dream worktrees: their usage is a dream's, never a task's or a brain's.
           dreamsDir,
+          // A bot's run folder: its usage is the bot's, on its work item, and stays on this computer.
+          botRunsFor(botStore, userData),
         ),
       isBillable: (taskId, sessionId) => usage.isBillable(taskId, sessionId),
       billableVersion: () => usage.billableVersion(),
@@ -1157,6 +1404,14 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Tidies: the fixable findings as the job's prompt, a run counted for those it left, and the pass that queues one.
+    const tidyHooks = createTidyHooks({
+      brains,
+      runner: () => brainRunner,
+      findings: (b) => ownFindings(b.path),
+      update: (dir, change) => saveTidy(git, dir, change),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     // Long reads: the write job's prompt and record, and the automatic write when the brain has it on.
     const readsHooks = createReadsHooks({
       brains,
@@ -1164,8 +1419,31 @@ async function boot(): Promise<void> {
       git,
       tokensToday: (id) => brainToday(id).tokens,
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
+    // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
+    const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
+    // A run of a brain no longer in the store is dropped: a deleted brain's log does not come back.
+    const brainRuns = createRunRecorder({
+      log: runLog,
+      known: (id) => brains.get(id) !== undefined,
+    });
+    // Whose machine this is: a shared brain's automatic work runs on its keeper's.
     const installIdHere = await getInstallId(userData);
+    // Ontology jobs: the tree noted before a run, the checks and the commit after it, and the pass that queues
+    // a proposal or the next back-fill batch.
+    const ontologyHooks = createOntologyHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
+    const ontologyPass = createOntologyPass({
+      brains,
+      runner: () => brainRunner,
+      git,
+      automatic: (id) => {
+        const b = brains.get(id);
+        return !!b && isAutomatic(b, installIdHere);
+      },
+    });
+    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
     const brainSync = new BrainSync({
       brains,
       git,
@@ -1176,7 +1454,10 @@ async function boot(): Promise<void> {
         await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
       },
       installId: installIdHere,
+      signInEnded: (brain) =>
+        signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
     });
     const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
@@ -1230,11 +1511,19 @@ async function boot(): Promise<void> {
         brainCostSince(ledgerStore.values(), id, since),
       snapshot: async (dir) =>
         `${await git.run(dir, ['rev-parse', 'HEAD'])}\n${await git.run(dir, ['status', '--porcelain'])}`,
+      runs: brainRuns,
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
-      discard: (id) => discardJobOutput(git, brainOf(id).path),
+      discard: async (id) => {
+        await ontologyHooks.discard(id);
+        await discardJobOutput(git, brainOf(id).path);
+      },
+      progress: (_brainId, jobId, p) =>
+        broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
+        // Its own checks and its own files: never the runner's output paths.
+        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
         const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
@@ -1251,16 +1540,33 @@ async function boot(): Promise<void> {
           ? settleHooks.promptFor(j)
           : j.kind === 'write'
             ? readsHooks.promptFor(j)
-            : pictureHooks.promptFor(j),
+            : j.kind === 'tidy'
+              ? tidyHooks.promptFor(j)
+              : j.kind === 'ontology'
+                ? ontologyHooks.promptFor(j)
+                : pictureHooks.promptFor(j),
       afterJob: (j) => {
+        brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
         readsHooks.afterJob(j);
         void settleHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] settle record', err));
+        void tidyHooks
+          .afterJob(j)
+          .catch((err) => console.error('[brain] tidy record', err));
+        ontologyHooks.afterJob(j);
+        const ontologyEvent = ontologyJobProps(j);
+        if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
+        void ontologyPass
+          .afterJob(j)
+          .catch((err) => console.error('[brain] ontology record', err));
         runnerEvents.ended(j);
       },
+      waited: (j) => brainRuns.waited(j),
+      // A finished job failed by the shared-brain sync (it clashed too often): its run ends failed.
+      failedAfter: (j) => brainRuns.job(j),
       onChange: (brainId, jobs) => {
         brainJobEvents(jobs);
         runnerEvents.changed(brainId);
@@ -1288,6 +1594,23 @@ async function boot(): Promise<void> {
       brainRunner.stop();
     };
     /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
+    /**
+     * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
+     * help once, a few seconds after the start and in the helper process. Until it says yes, tabs start without it.
+     */
+    let claudeKnowsPluginDir = false;
+    setTimeout(() => {
+      ptyHost
+        .run(platform.claudeCommand(null, ['--help']), {
+          cwd: userData,
+          input: '',
+          timeoutMs: 30_000,
+        })
+        .then((help) => {
+          claudeKnowsPluginDir = help.includes('--plugin-dir');
+        })
+        .catch(() => undefined);
+    }, 5_000);
     const claudeSettings = (deny?: string[]): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
@@ -1359,8 +1682,22 @@ async function boot(): Promise<void> {
       ask: () => opencodeModels(platform, runProbe),
       now: Date.now,
     });
+    // The brain a repo's dream may update, for the runner and the setup screen alike.
+    const dreamBrainOf = (repoId: string) => {
+      const connectionId =
+        repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
+      const b = taskBrainOf(brains, connectionId, null, (id) =>
+        connectionProject(connections, id),
+      );
+      // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
+      return b && !shellieOutdated(b)
+        ? { id: b.id, dir: b.path, name: b.name }
+        : null;
+    };
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
     const dreamApi = createDreamHandlers({
+      brainOf: dreamBrainOf,
+      runs: brainRuns,
       settings,
       store: dreamStore,
       scheduler: () => dreams,
@@ -1374,27 +1711,147 @@ async function boot(): Promise<void> {
       usage: dreamLimit.usage,
       dreamsDir,
       broadcast: () => broadcast('dream:changed', {}),
+      brains,
+      // As after a job: a shared brain sends by itself once its git writes are quiet (`onBrainGitIdle` above); new
+      // pages get the book's first arrangement when it is due.
+      afterBrainCommit: (brainId) => {
+        void bookHooks
+          .bookPass(brainId)
+          .catch((e: unknown) =>
+            console.error('[brain] book pass after a dream failed', e),
+          );
+        broadcast('brain:changed', { brainId });
+      },
       progress: (repoId, p) =>
         broadcast('ask:progress', { key: dreamAskKey(repoId), ...p }),
       askEnded: (e) => broadcast('ask:ended', e),
       event: (name, props) => telemetry.event(name, props),
     });
+    // One registry for the app and its bots: saving or removing a connection drops its client for both. With a
+    // registry of their own the bots kept asking the organization a connection pointed at before it was saved.
+    const trackers = new TrackerRegistry(
+      connections,
+      timedFetch(telemetry),
+      async (id) => (await githubReposOf(id)).map((r) => r.name),
+    );
+    const botTrackers = trackers;
+    // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.
+    const botMemberCache = memberCache(Date.now);
+    const botTeamMembers = (connectionId: string) =>
+      botMemberCache(connectionId, async () => {
+        const conn = connections.list().find((c) => c.id === connectionId);
+        if (!conn) throw new Error('The project is not in Shellie any more');
+        return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
+      });
+    const botUse = botLimit({
+      reader: openCodeSessions,
+      limit: (project) => botsOf(settings.get().bots, project).limit,
+      // What Claude Code runs reported themselves: without it the page showed none of their use.
+      reported: (project, day) => botStore.reportedOn(project, day),
+      computer: {
+        projects: () => Object.keys(settings.get().bots.projects),
+        perDay: () => computerLimitOf(settings.get().bots),
+      },
+      now: Date.now,
+    });
+    const botUsage = botUse.usage;
+    const botApi = createBotHandlers({
+      store: botStore,
+      runs: brainRuns,
+      settings,
+      bots: () => bots,
+      drafts: createDraftStore(botsDirOf(userData)),
+      botsDir: botsDirOf(userData),
+      git,
+      installId: installIdHere,
+      connection: (id) => connections.list().find((c) => c.id === id) ?? null,
+      tracker: (id) => {
+        try {
+          return botTrackers.tracker(id);
+        } catch {
+          return null;
+        }
+      },
+      brainOf: (connectionId) => {
+        const b = taskBrainOf(brains, connectionId, null, (id) =>
+          connectionProject(connections, id),
+        );
+        return b && !shellieOutdated(b)
+          ? { id: b.id, name: b.name, dir: b.path, shared: b.sharing !== null }
+          : null;
+      },
+      brainOutdated: (connectionId) => {
+        const b = taskBrainOf(brains, connectionId, null, (id) =>
+          connectionProject(connections, id),
+        );
+        return !!b && shellieOutdated(b);
+      },
+      usage: botUsage,
+      computerTokens: () => botUse.computerUsage().tokens,
+      teamMembers: botTeamMembers,
+      saveComputerLimit: (perDay) =>
+        settings.updateBots((all) => ({ ...all, computerLimit: perDay })),
+      testModel: (model, project) => {
+        const claude = claudeModelOf(model);
+        return claude
+          ? testClaudeBot(
+              { platform, run: (cmd, o) => ptyHost.run(cmd, o) },
+              claude,
+              path.join(botsDirOf(userData), project, 'test'),
+            )
+          : dreamApi.testModel(model, project);
+      },
+      // As after a job: a shared brain sends by itself once its git writes are quiet.
+      afterBrainCommit: (brainId) => broadcast('brain:changed', { brainId }),
+      changed: () => broadcast('bot:changed', {}),
+      progress: (p) => broadcast('bot:progress', p),
+      now: Date.now,
+    });
+    // Azure environments in brains: the section's channels and the daily read. A shared brain sends a read's commit
+    // by itself once its git writes are quiet (onBrainGitIdle), as after a refresh; no AI run follows a read.
+    const brainAzure = createBrainAzure({
+      brains,
+      git,
+      run: azRunner(platform),
+      jobRunning: (id) => brainRunner.running(id),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      progress: (id, progress) =>
+        broadcast('brain:azure:progress', { id, progress }),
+      event: (name, props) => telemetry.event(name, props),
+      runs: brainRuns,
+    });
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
     const handlers = createHandlers({
+      githubReposOf,
+      markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
+      bots: botApi.handlers,
       opencodeModelsRead: (m) => dreamModels.seen(m),
-      pulseReady: (f) => {
+      setupFake: setupFake({
+        packaged: app.isPackaged,
+        env: process.env,
+        platform,
+      }),
+      pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
+        pulseSnapshot = snapshot;
       },
+      // A pull request may have completed: the repos' material (merged code) is known again.
+      pulseChanged: () => dreams?.materialChanged(),
       brainTerminals,
       brain: {
         store: brains,
         home: brainHome,
         signIn: repoSignIn,
+        github: githubSignIn,
         runner: brainRunner,
         asks: brainAsks,
         askThreads,
+        azure: brainAzure,
+        runs: brainRuns,
+        runLog,
+        ontology: ontologyPass,
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
@@ -1409,6 +1866,19 @@ async function boot(): Promise<void> {
       budget,
       ledgerRecords: () => ledgerStore.values(),
       ledgerReady: () => ledger.ready(),
+      ledgerLookup: () => ledger.lookup(),
+      dreamNames: () => {
+        // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).
+        const repoNames = new Map(repos.list().map((r) => [r.id, r.name]));
+        return Object.fromEntries(
+          dreamStore.journal().flatMap((e) => {
+            const repo = repoNames.get(e.repoId) ?? e.repoName;
+            return e.closed?.taskName && repo !== undefined
+              ? [[dreamKey(repo, e.dreamId), e.closed.taskName]]
+              : [];
+          }),
+        );
+      },
       costServer: {
         store: costServer,
         sender,
@@ -1420,6 +1890,19 @@ async function boot(): Promise<void> {
       },
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
+      brainAgentPlugin: (b) => {
+        // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
+        if (!claudeKnowsPluginDir) return null;
+        try {
+          return brainAgentPlugin(
+            path.join(userData, 'claude', 'brain-agents'),
+            b,
+          );
+        } catch (e) {
+          console.error('[terminals] could not write the brain agent', e);
+          return null;
+        }
+      },
       opencodeSessionTexts: (dirs, since) =>
         openCodeSessions.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>
@@ -1504,7 +1987,8 @@ async function boot(): Promise<void> {
       finishFlushMs: 2500,
       connections,
       secrets,
-      trackers: new TrackerRegistry(connections, timedFetch(telemetry)),
+      trackers,
+      githubConnect,
       telemetry,
       rememberSensitive: (values) => {
         for (const v of values) learned.add(v);
@@ -1571,6 +2055,7 @@ async function boot(): Promise<void> {
           });
         }),
       attention,
+      working: () => tabActivity.working(),
       runs,
       stopRuns: (taskId, reason) => runs.stopForTask(taskId, reason),
       terminalEnv: (def, ctx) => {
@@ -1598,6 +2083,7 @@ async function boot(): Promise<void> {
             ctx.denyPaths,
             ctx.brainDir,
             ctx.worktrees,
+            ctx.brainAgent,
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (
@@ -1612,7 +2098,9 @@ async function boot(): Promise<void> {
       },
       broadcast: (event, payload) => {
         if (event === 'tasks:changed') {
-          attention.retain(new Set(terminals.ids()));
+          const alive = new Set(terminals.ids());
+          attention.retain(alive);
+          tabActivity.retain(alive);
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
             dreams?.materialChanged(id);
@@ -1621,16 +2109,28 @@ async function boot(): Promise<void> {
       },
     });
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
-    reporter.step(
-      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
-    );
     lap('handlersMs');
-    const receiverStarted = await receiver.start(settings.get().receiverPort);
     copilot.start();
-    lap('receiverMs');
     stopUsage = () => {
       copilot.stop();
       void receiver.stop();
+    };
+    quitHooks = {
+      setting: () => settings.get().terminalsOnQuit,
+      remember: (choice) =>
+        settings
+          .update((cur) => ({ ...cur, terminalsOnQuit: choice }))
+          .then(() => undefined),
+      handOver: async () => {
+        // The receiver has let go of the port (stopUsage runs first); the host binds it, retrying until it is free.
+        // The tokens are read before detachAll forgets the terminals that hold them.
+        const sent = terminalHost.takePort(settings.get().receiverPort, [
+          attentionToken,
+          ...terminals.heldTokens().attention,
+        ]);
+        await Promise.race([sent, sleep(1000)]);
+        terminals.detachAll();
+      },
     };
     terminals.on('data', (id, data) =>
       broadcast('terminal:data', { id, data }),
@@ -1657,6 +2157,7 @@ async function boot(): Promise<void> {
     terminals.on('exit', (id) => retheme.exit(id));
     terminals.on('data', (id) => tabActivity.output(id));
     terminals.on('exit', (id) => tabActivity.exit(id));
+    tabActivity.onWorking((ids) => broadcast('activity:working', ids));
     // An agent tab's turn began or ended: its task's repo may have new material for a dream.
     tabActivity.onState((id) => {
       const t = store.state.tasks.find((x) =>
@@ -1679,6 +2180,8 @@ async function boot(): Promise<void> {
     powerMonitor.on('lock-screen', () => tracker.suspend());
     powerMonitor.on('suspend', () => tracker.suspend());
     powerMonitor.on('suspend', () => dreams?.suspend());
+    // A sleeping computer gives its item back, so another colleague's computer can take it.
+    powerMonitor.on('suspend', () => bots?.suspend());
     powerMonitor.on('unlock-screen', () => tracker.resume());
     powerMonitor.on('resume', () => tracker.resume());
     stopTime = () => {
@@ -1711,10 +2214,59 @@ async function boot(): Promise<void> {
       }
     };
 
+    // Before the window loads: the terminals that kept running while Shellie was away are its tabs' again.
+    reporter.step('Picking up running terminals');
+    await removeStaleFiles(terminalHostFiles, processAlive);
+    await reattach({
+      client: terminalHost,
+      terminals,
+      // Open tabs and brain terminals; a closed tab is not running. Neither lists the setup terminal: a fix never outlives
+      // the app that ran it.
+      claimed: (id) =>
+        store.state.tasks.some((t) => t.terminals.some((d) => d.id === id)) ||
+        brains.list().some((b) => b.terminal?.id === id),
+      timeoutMs: REATTACH_TIMEOUT_MS,
+      track: (event, props) => telemetry.event(event, props),
+    });
+    lap('reattachMs');
+    // After the reattach (the host connection): agents kept sending usage to the port while Shellie was away, and
+    // the host spooled it. It lets go of the port, the receiver binds it, then replays what was spooled.
+    reporter.step(
+      `Starting usage receiver 127.0.0.1:${settings.get().receiverPort}`,
+    );
+    const usagePort = {
+      client: terminalHost,
+      receiver,
+      port: settings.get().receiverPort,
+      spoolDir: terminalHostFiles.spool,
+      retryMs: RECEIVER_RETRY_MS,
+      log: (line: string) => console.info(line),
+    };
+    const receiverStarted = await takeBackUsagePort(usagePort);
+    // A reattach that timed out leaves the host serving the port: take it back when the host connects again.
+    if (!receiverStarted.listening)
+      takeBackUsagePortOnConnect(usagePort, () =>
+        console.info('[usage] usage receiver listening after the host let go'),
+      );
+    lap('receiverMs');
+    // Runtime copies of earlier builds no host runs from any more; this build's copy stays. After a host launch in
+    // progress, so a copy it is making or just made is never taken for an old one. Packaged only: a dev app runs
+    // from no copy and may share user data with the installed app, whose idle copy it must not remove.
+    void (async () => {
+      if (!app.isPackaged) return;
+      await terminalHost.launchSettled();
+      await pruneHostCopies({
+        root: terminalHostDir,
+        keep: (await launchTerminalHost().currentCopyDir()) ?? '',
+        alive: processAlive,
+      });
+    })().catch((err) =>
+      console.error('[terminals] could not remove old host copies', err),
+    );
     reporter.step(
       `Checking Azure DevOps ${DOT} ${connections.list().length} connection(s)`,
     );
-    mainWindow = createWindow();
+    mainWindow = win;
     // System mode follows the OS live; a Settings change lands here too.
     nativeTheme.on('updated', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1725,8 +2277,10 @@ async function boot(): Promise<void> {
           height: TITLE_BAR_HEIGHT,
         });
     });
-    const win = mainWindow;
-    win.webContents.once('did-finish-load', () => {
+    // From here the page's calls are answered: every handler is registered and the terminals are picked up.
+    timings.gateMs = performance.now() - bootStart;
+    bootIsReady();
+    void pageLoaded.then(() => {
       budget.start();
       ledger.start();
       sender.start();
@@ -1734,7 +2288,7 @@ async function boot(): Promise<void> {
       stopBrainSync = brainSync.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
-        refresh: (id) => handlers['brain:refresh'](id),
+        refresh: (id) => handlers['brain:refresh'](id, true),
         digest: (id) => {
           brainRunner.enqueue(id, 'digest');
           const at = new Date();
@@ -1753,6 +2307,12 @@ async function boot(): Promise<void> {
         bookPassRunning: bookHooks.passRunning,
         readsPass: readsHooks.readsPass,
         readsPassRunning: readsHooks.passRunning,
+        tidyPass: tidyHooks.tidyPass,
+        tidyPassRunning: tidyHooks.passRunning,
+        ontologyPass: ontologyPass.ontologyPass,
+        ontologyPassRunning: ontologyPass.passRunning,
+        azurePass: brainAzure.pass,
+        azurePassRunning: brainAzure.running,
         automatic: (id) => {
           const b = brains.get(id);
           return !!b && isAutomatic(b, installIdHere);
@@ -1779,6 +2339,9 @@ async function boot(): Promise<void> {
               { lenient: true },
             )
           ).base,
+        pulse: () => pulseSnapshot(),
+        brainDirs: () => brains.list().map((b) => b.path),
+        brainOf: dreamBrainOf,
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,
         idleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -1795,6 +2358,50 @@ async function boot(): Promise<void> {
           dreams = s;
         },
         (err) => console.error('[dreams] the scheduler did not start', err),
+      );
+      // Bots: off for every project until a colleague switches them on, and then nothing runs while a dream does.
+      startBots({
+        userData,
+        installId: installIdHere,
+        store: botStore,
+        settings,
+        git,
+        platform,
+        run: (cmd, o) => ptyHost.run(cmd, o),
+        reader: openCodeSessions,
+        trackers: botTrackers,
+        teamMembers: botTeamMembers,
+        onLine: (project, runId, line) => botApi.line(project, runId, line),
+        connections: () => connections.list(),
+        repos: () => repos.list(),
+        brainOf: (connectionId) => {
+          const b = taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          );
+          return b && !shellieOutdated(b) ? { dir: b.path } : null;
+        },
+        configBase: async (p) =>
+          (
+            await loadEffectiveConfig(
+              p,
+              { repos: () => repos.list(), tasks: () => store.state.tasks },
+              { lenient: true },
+            )
+          ).base,
+        models: dreamModels,
+        onBattery: () => powerMonitor.isOnBatteryPower(),
+        agentWorking: () =>
+          taskAgentWorking(
+            store.state.tasks,
+            (id) => tabActivity.view(id)?.state ?? null,
+          ),
+        dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
+        changed: () => broadcast('bot:changed', {}),
+      }).then(
+        (b) => {
+          bots = b;
+        },
+        (err) => console.error('[bots] the scheduler did not start', err),
       );
       void settleHooks
         .resume()
@@ -1821,22 +2428,21 @@ async function boot(): Promise<void> {
       for (const message of warnings)
         if (message) broadcast('notice', { level: 'warn', message });
     });
-    await Promise.all([
-      new Promise<void>((r) =>
-        win.once('ready-to-show', () => {
-          lap('windowMs');
-          timings.readyMs = performance.now() - bootStart;
-          r();
-        }),
-      ),
-      reporter.done(),
-    ]);
-    reporter.step('Ready');
-    await reporter.fadeOut();
+    await pagePainted;
+    timings.readyMs = performance.now() - bootStart;
+    // A splash that painted is held for its minimum; one that has not painted yet is not waited for.
+    await reporter.done();
+    // The main window fades in over the splash while the splash fades out, instead of one after the other.
     revealMain(win);
     booting = false;
-    reporter.close();
     splashWin = null;
+    // Each probe spawns a process (PowerShell on Windows), which stalls the app, so the check waits until it is quiet.
+    setTimeout(() => {
+      void handlers['setup:check']().catch((e: unknown) =>
+        console.error('[setup] the check at launch failed', e),
+      );
+    }, SETUP_CHECK_DELAY_MS);
+    void reporter.fadeOut().then(() => reporter.close());
     telemetry.event(
       'app.started',
       {
@@ -1848,7 +2454,10 @@ async function boot(): Promise<void> {
       },
       {
         ...timings,
-        // From process start to the main window shown (includes splash pacing).
+        // Process start to the main bundle evaluated, and to Electron's `ready` (boot starts right after).
+        entryMs,
+        appReadyMs,
+        // From process start to the main window shown (includes the splash's minimum).
         visibleMs: process.uptime() * 1000,
       },
     );
@@ -1900,6 +2509,8 @@ async function boot(): Promise<void> {
     powerMonitor.on('resume', () => updates?.wake());
     powerMonitor.on('unlock-screen', () => updates?.wake());
   } catch (e) {
+    // The hidden main window never opens on a half-booted app.
+    if (!win.isDestroyed()) win.destroy();
     const message = errorMessage(e);
     telemetry.exception(e, { source: 'boot' }, 'critical');
     console.error(e);
@@ -1915,18 +2526,58 @@ async function boot(): Promise<void> {
   }
 }
 
+/**
+ * The smoke check's pty goes through a terminal host of its own, in a temp user data folder: it proves the packaged
+ * runtime copies out, starts on plain Node and loads node-pty, without touching the user's host or terminals.
+ * Shut down and removed afterwards.
+ */
+async function smokeWithTerminalHost(): Promise<boolean> {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-smoke-'));
+  // The folder as the app derives it, with the temp folder as local app data: on Windows the same layout, kept apart
+  // from the user's host.
+  const { root: hostDir, files } = terminalHostLocation({
+    userData,
+    packaged: app.isPackaged,
+    platform: process.platform,
+    env: { LOCALAPPDATA: userData },
+  });
+  const client = new TerminalHostClient({
+    files,
+    launch: hostLauncher({
+      platform: createPlatform(),
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      appDir: app.getAppPath(),
+      userData,
+      hostDir,
+    }),
+    // A cold CI runner can take a while to copy the runtime and start Node.
+    connectTimeoutMs: 15_000,
+  });
+  try {
+    return await runSmoke({
+      terminals: new TerminalManager(client),
+      platform: createPlatform(),
+      log: (line) => console.error(line),
+      openCode: openCodeRemote.reader(openCodeDbPath()),
+    });
+  } finally {
+    const closed = client.closed();
+    await client.shutdown();
+    await withTimeout(closed, 5000, () =>
+      console.error('smoke: the terminal host did not close'),
+    );
+    await fs
+      .rm(userData, { recursive: true, force: true, maxRetries: 5 })
+      .catch(() => undefined);
+  }
+}
+
 if (process.env.SHELLIE_SMOKE === '1') {
   // Packaged-app smoke check for CI: one pty, then exit. No window, no stores, no single-instance lock.
   app
     .whenReady()
-    .then(() =>
-      runSmoke({
-        terminals,
-        platform: createPlatform(),
-        log: (line) => console.error(line),
-        openCode: openCodeRemote.reader(openCodeDbPath()),
-      }),
-    )
+    .then(smokeWithTerminalHost)
     .then((ok) => {
       if (ok) console.log('SHELLIE_SMOKE_OK');
       app.exit(ok ? 0 : 1);
@@ -1961,6 +2612,7 @@ if (process.env.SHELLIE_SMOKE === '1') {
   app
     .whenReady()
     .then(() => {
+      appReadyMs = process.uptime() * 1000;
       // Packaged macOS builds get the icon from the bundle; in dev the Dock shows Electron's.
       if (process.platform === 'darwin' && !app.isPackaged)
         app.dock?.setIcon(icon);
@@ -1991,15 +2643,84 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', () => {
+/** Asks whether the running terminals keep running after the quit; "Don't ask again" stores the answer. */
+async function askAboutTerminals(running: number): Promise<'keep' | 'stop'> {
+  const options = {
+    type: 'question' as const,
+    ...quitQuestion(running),
+    defaultId: 0,
+    // Escape keeps them: nothing is lost that way.
+    cancelId: 0,
+    noLink: true,
+  };
+  const parent = questionParent(mainWindow);
+  try {
+    const r = parent
+      ? await dialog.showMessageBox(parent, options)
+      : await dialog.showMessageBox(options);
+    const choice = r.response === 1 ? 'stop' : 'keep';
+    if (r.checkboxChecked)
+      await quitHooks
+        ?.remember(choice)
+        .catch((e) => console.error('[quit] could not save the answer', e));
+    return choice;
+  } catch (e) {
+    console.error('[quit] could not ask about the terminals', e);
+    return 'keep';
+  }
+}
+
+/** Ends the terminals as decided: handed to the terminal host (they keep running), or killed and waited for. */
+function endTerminals(decision: 'keep' | 'stop'): Promise<unknown> | null {
+  if (decision === 'keep') {
+    // A setup fix is never handed over: it ends with the app.
+    void terminals.kill(SETUP_TERMINAL_ID);
+    if (quitHooks) return quitHooks.handOver();
+    terminals.detachAll();
+    return null;
+  }
+  const ids = terminals.ids();
+  // Waited for, so the kills reach the host before main exits.
+  const kills = Promise.all(ids.map((id) => terminals.kill(id)));
+  // Before boot finished nothing was handed to or taken from the host: leave it be.
+  if (!quitHooks) return ids.length ? kills : null;
+  // Then the host exits now instead of idling for ten minutes, unless it runs a terminal no tab took back.
+  return kills
+    .catch(() => undefined)
+    .then(() => stopHostWhenIdle(terminalHost))
+    .catch((e) => console.error('[quit] could not stop the terminal host', e));
+}
+
+const quitFlow = createQuitFlow({
+  decide: () => {
+    // Nothing runs while booting (or on a Squirrel event quit), so nothing is asked then.
+    const running = terminals
+      .ids()
+      .filter((id) => !isSetupTerminal(id) && terminals.isRunning(id)).length;
+    const setting = quitHooks?.setting() ?? 'stop';
+    return { action: quitAction({ setting, running, updateRestart }), running };
+  },
+  ask: askAboutTerminals,
+  endTerminals,
+  quit: () => app.quit(),
+});
+
+app.on('before-quit', (e) => {
+  // The uninstall cleanup quits again once it is done.
+  if (uninstalling) return e.preventDefault();
+  if (!quitFlow.beforeQuit()) return e.preventDefault();
   // A running dream is stopped as on suspend; will-quit waits for it, at most 3 s.
   dreamsQuit ??= dreams?.quit(3000) ?? null;
   dreams?.stop();
+  // A running bot is stopped and gives its item back; one that is not running just stops looking.
+  botsQuit ??= bots?.running() ? bots.quit() : null;
+  bots?.stop();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
-  for (const id of terminals.ids()) terminals.kill(id);
+  // The receiver lets go of the port first, so a host keeping the terminals can take it.
   stopUsage();
+  terminalsQuit = quitFlow.end();
   stopBudget();
   stopLedger();
   stopBrains();
@@ -2013,7 +2734,14 @@ let quitHeld = false;
 app.on('will-quit', (e) => {
   // Hold the quit for the last time writes and one best-effort telemetry send (at most 2 s), then exit.
   const sendTelemetry = telemetry !== NoopTelemetry;
-  if (quitHeld || (!sendTelemetry && timeWrites.size === 0 && !dreamsQuit))
+  if (
+    quitHeld ||
+    (!sendTelemetry &&
+      timeWrites.size === 0 &&
+      !dreamsQuit &&
+      !botsQuit &&
+      !terminalsQuit)
+  )
     return;
   quitHeld = true;
   e.preventDefault();
@@ -2027,7 +2755,9 @@ app.on('will-quit', (e) => {
       ...timeWrites,
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
+      ...(botsQuit ? [botsQuit] : []),
+      ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit ? 3000 : 2000),
+    sleep(dreamsQuit || botsQuit || terminalsQuit ? 3000 : 2000),
   ]).finally(() => app.exit(0));
 });

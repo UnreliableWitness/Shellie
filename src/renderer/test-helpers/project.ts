@@ -17,7 +17,6 @@ export const projectOf = (id: string, project = 'Shellie'): Connection => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 
 /** The id of the project `activateProject` makes the active one. */

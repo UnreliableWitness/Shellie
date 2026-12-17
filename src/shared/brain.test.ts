@@ -4,6 +4,12 @@ import {
   BrainOptionsSchema,
   BrainSchema,
   BrainStateSchema,
+  BRAIN_JOB_KINDS,
+  findingKey,
+  TIDY_KINDS,
+  tidyReady,
+  azureReady,
+  ontologyReady,
   askPrompt,
   brainIdOf,
   brainTaskId,
@@ -12,9 +18,21 @@ import {
   opencodeReady,
   isLetter,
   isLongRead,
+  SourceTypeSchema,
+  DOCUMENT_SOURCE_TYPES,
 } from './brain';
 
 describe('brain shared types', () => {
+  it('knows the ontology from templates v18', () => {
+    expect(ontologyReady({ templatesVersion: 17 })).toBe(false);
+    expect(ontologyReady({ templatesVersion: 18 })).toBe(true);
+  });
+
+  it("'dream' parses as a source type and is no document", () => {
+    expect(SourceTypeSchema.parse('dream')).toBe('dream');
+    expect(DOCUMENT_SOURCE_TYPES.has('dream')).toBe(false);
+    expect(DOCUMENT_SOURCE_TYPES.has('sow')).toBe(true);
+  });
   it('a long read or a letter is one file name deep, with forward slashes only', () => {
     expect(isLongRead('reads/order-to-invoice.md')).toBe(true);
     expect(isLongRead('reads/letters/2026-11-10-x.md')).toBe(false);
@@ -44,6 +62,8 @@ describe('brain shared types', () => {
       syncAfterRefresh: false,
       weeklyDigest: false,
       writeLongReads: false,
+      tidyByItself: true,
+      proposeOntology: true,
       sendToPhone: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,
@@ -109,5 +129,40 @@ describe('askPrompt', () => {
     expect(askPrompt('opencode', 'who owns billing?')).toBe(
       'Load the ask skill and answer from this brain, reading only: who owns billing?',
     );
+  });
+});
+
+describe('findingKey', () => {
+  it('tells two findings on one page apart by their detail', () => {
+    const a = {
+      kind: 'broken-link',
+      page: 'wiki/a.md',
+      detail: 'x.md does not exist',
+    } as const;
+    expect(findingKey(a)).toBe(findingKey({ ...a }));
+    expect(findingKey(a)).not.toBe(
+      findingKey({ ...a, detail: 'y.md does not exist' }),
+    );
+  });
+});
+
+describe('azure', () => {
+  it('needs skills v17: older skills fold sources/azure/ into wiki pages', () => {
+    expect(azureReady({ templatesVersion: 16 })).toBe(false);
+    expect(azureReady({ templatesVersion: 17 })).toBe(true);
+  });
+});
+
+describe('tidy', () => {
+  it('needs skills v11, is on by default, and takes only what a program can name exactly', () => {
+    expect(tidyReady({ templatesVersion: 10 })).toBe(false);
+    expect(tidyReady({ templatesVersion: 11 })).toBe(true);
+    expect(BrainOptionsSchema.parse({}).tidyByItself).toBe(true);
+    expect([...TIDY_KINDS].sort()).toEqual([
+      'broken-link',
+      'frontmatter',
+      'stale',
+    ]);
+    expect(BRAIN_JOB_KINDS).toContain('tidy');
   });
 });

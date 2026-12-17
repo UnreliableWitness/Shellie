@@ -15,7 +15,6 @@ const alertsOn = { at80: true, forecastOver: true, at100: true };
 const base: AppSettings = {
   version: 1,
   receiverPort: 4319,
-  writeTimeToAdo: false,
   idleMinutes: 5,
   workHours: { start: '09:00', end: '17:00', days: [1, 2, 3, 4, 5] },
   showSplash: true,
@@ -25,16 +24,19 @@ const base: AppSettings = {
   claudeBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   copilotBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   sendTelemetry: true,
+  terminalsOnQuit: 'ask',
   prices: { own: [], usdToEur: 0.92 },
   editor: { default: null, repos: {} },
   secrets: { productionMinutes: 60 },
   dreaming: defaultDreamingAll(),
+  bots: { projects: {} },
   onboarding: {
     dismissedAt: null,
     agentsCheckedAt: null,
     tracker: null,
     brain: null,
     migrated: false,
+    setupDismissed: [],
   },
   defaultTerminals: {
     claude: true,

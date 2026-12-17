@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { brainJobKey } from '../../../shared/askProgress';
 import { useStore } from '../../store';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
-import { ShareDialog } from './ShareDialog';
+import { forgetShareWaiting, ShareDialog } from './ShareDialog';
 
 const connection = {
   id: 'c1',
@@ -21,7 +22,6 @@ const connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const company = {
   organizationUrl: 'https://dev.azure.com/acme',
@@ -30,7 +30,8 @@ const company = {
 };
 
 beforeEach(() => {
-  useStore.setState({ connections: [connection] });
+  useStore.setState({ connections: [connection], askProgress: {} });
+  forgetShareWaiting();
 });
 
 const setup = (over: FakeHandlers = {}) =>
@@ -55,6 +56,36 @@ describe('ShareDialog', () => {
     expect(
       screen.getByText(
         'Everything in Sources goes along. To keep one out, remove it first.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('offers no customer project for a GitHub project: its own repo is the way', async () => {
+    useStore.setState({
+      connections: [
+        {
+          ...connection,
+          organizationUrl: 'https://github.com/acme',
+          provider: 'github',
+        },
+      ],
+    });
+    setup();
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    expect(
+      await screen.findByRole('radio', {
+        name: 'A repo I made (GitHub or another git host)',
+        checked: true,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('radio', { name: /This customer project/ }),
+    ).toBeNull();
+    expect(
+      screen.getByText(
+        'A GitHub project cannot hold a shared brain. Share it through a repo you made.',
       ),
     ).toBeInTheDocument();
   });
@@ -316,7 +347,7 @@ describe('ShareDialog', () => {
     });
   const syncFirst = async (share: FakeHandlers['brain:share']) => {
     const a = setup({ 'brain:share': share });
-    const { rerender } = render(
+    const { rerender, unmount } = render(
       <ShareDialog
         brain={brainView({
           jobs: [brainJob({ id: 's', kind: 'sync', status: 'running' })],
@@ -331,7 +362,7 @@ describe('ShareDialog', () => {
         'Syncing first. Shellie shares when that is done…',
       ),
     ).toBeInTheDocument();
-    return { a, rerender };
+    return { a, rerender, unmount };
   };
   const shares = (a: { calls: { channel: string }[] }) =>
     a.calls.filter((c) => c.channel === 'brain:share').length;
@@ -348,7 +379,7 @@ describe('ShareDialog', () => {
       />,
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The sync before sharing failed. Look at the job, then share again.',
+      'The sync before sharing failed. Look at the job in Add, Activity, then share again.',
     );
     expect(shares(a)).toBe(1);
   });
@@ -371,5 +402,199 @@ describe('ShareDialog', () => {
     expect(
       screen.queryByText('Syncing first. Shellie shares when that is done…'),
     ).not.toBeInTheDocument();
+  });
+  it('shows the sync it waits on, and comes back with it after the card was left', async () => {
+    let n = 0;
+    const { a, unmount } = await syncFirst(() =>
+      ++n === 1
+        ? { status: 'syncing' as const }
+        : { status: 'shared' as const, joinLink: 'shellie://join?w' },
+    );
+    expect(screen.getByText(/^The sync is running/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sharing…' })).toBeDisabled();
+    // Leaving the page unmounts the card; opening the brain again brings it back, still waiting.
+    unmount();
+    const { rerender } = render(
+      <ShareDialog
+        brain={brainView({
+          jobs: [brainJob({ id: 's', kind: 'sync', status: 'queued' })],
+        })}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText('Syncing first. Shellie shares when that is done…'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('The sync is queued')).toBeInTheDocument();
+    rerender(
+      <ShareDialog
+        brain={ended('done')}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
+    );
+    expect(await screen.findByLabelText('Join link')).toHaveValue(
+      'shellie://join?w',
+    );
+    expect(shares(a)).toBe(2);
+  });
+
+  it('says when the daily token cap paused the sync, and resumes it', async () => {
+    const { a, rerender } = await syncFirst(() => ({
+      status: 'syncing' as const,
+    }));
+    rerender(
+      <ShareDialog
+        brain={brainView({
+          jobs: [brainJob({ id: 's', kind: 'sync', status: 'paused' })],
+        })}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        /The sync is paused: this brain reached its daily token cap \(12,345 of 500,000 tokens today\)/,
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(a.calls).toContainEqual({
+      channel: 'brain:resumeQueue',
+      args: ['b1'],
+    });
+  });
+
+  it('stops waiting when the sync is stopped', async () => {
+    const { a, rerender } = await syncFirst(() => ({
+      status: 'syncing' as const,
+    }));
+    rerender(
+      <ShareDialog
+        brain={brainView({
+          jobs: [
+            brainJob({
+              id: 's',
+              kind: 'sync',
+              status: 'stopped',
+              endedAt: new Date(Date.now() + 1000).toISOString(),
+            }),
+          ],
+        })}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The sync before sharing was stopped.',
+    );
+    expect(shares(a)).toBe(1);
+  });
+
+  it('Stop waiting forgets the share', async () => {
+    const first = await syncFirst(() => ({ status: 'syncing' as const }));
+    first.unmount();
+    const onClose = vi.fn();
+    const second = render(
+      <ShareDialog
+        brain={brainView({
+          jobs: [brainJob({ id: 's', kind: 'sync', status: 'running' })],
+        })}
+        onClose={onClose}
+        onSources={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Stop waiting' }));
+    expect(onClose).toHaveBeenCalled();
+    second.unmount();
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Share' }),
+    ).toBeInTheDocument();
+  });
+
+  it('Scrub them redacts what the check found, then shares again', async () => {
+    let n = 0;
+    const a = setup({
+      'brain:share': () =>
+        ++n === 1
+          ? { status: 'secrets' as const, files: ['sources/wiki/Setup.md'] }
+          : { status: 'shared' as const, joinLink: 'shellie://join?s' },
+      'brain:scrubFound': () => ({ values: 1, files: 2 }),
+    });
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Scrub them' }),
+    );
+    expect(await screen.findByLabelText('Join link')).toHaveValue(
+      'shellie://join?s',
+    );
+    expect(a.calls).toContainEqual({
+      channel: 'brain:scrubFound',
+      args: ['b1', ['sources/wiki/Setup.md']],
+    });
+  });
+
+  it('says so when Scrub them finds nothing, and does not share', async () => {
+    const a = setup({
+      'brain:share': () => ({
+        status: 'secrets' as const,
+        files: ['sources/wiki/Setup.md'],
+      }),
+      'brain:scrubFound': () => ({ values: 0, files: 0 }),
+    });
+    render(
+      <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Scrub them' }),
+    );
+    expect(
+      await screen.findByText(/Nothing to scrub was found in those files/),
+    ).toBeInTheDocument();
+    expect(a.calls.filter((c) => c.channel === 'brain:share')).toHaveLength(1);
+  });
+
+  // What App's one `ask:progress` listener does with a running job's steps.
+  const jobSteps = () =>
+    act(() =>
+      useStore.getState().setAskProgress(brainJobKey('s'), {
+        steps: [
+          { kind: 'read', label: 'Read sources/wiki/Setup.md' },
+          { kind: 'edit', label: 'Edited wiki/setup.md' },
+        ],
+        earlier: 10,
+        text: '',
+      }),
+    );
+
+  it('shows the steps of the running sync it waits on', async () => {
+    await syncFirst(() => ({ status: 'syncing' as const }));
+    jobSteps();
+    expect(await screen.findByText('Edited wiki/setup.md')).toBeInTheDocument();
+    expect(screen.getByText(/of at most 60:00 · 12 steps/)).toBeInTheDocument();
+  });
+
+  it('still shows the latest step when the card opens again mid-run', async () => {
+    const first = await syncFirst(() => ({ status: 'syncing' as const }));
+    jobSteps();
+    first.unmount();
+    render(
+      <ShareDialog
+        brain={brainView({
+          jobs: [brainJob({ id: 's', kind: 'sync', status: 'running' })],
+        })}
+        onClose={vi.fn()}
+        onSources={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('Edited wiki/setup.md')).toBeInTheDocument();
+    expect(screen.getByText(/of at most 60:00 · 12 steps/)).toBeInTheDocument();
   });
 });

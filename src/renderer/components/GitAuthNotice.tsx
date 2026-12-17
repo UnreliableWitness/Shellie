@@ -16,15 +16,18 @@ export function GitAuthNotice({
   command?: 'git fetch' | 'git push';
 }) {
   const go = useStore((s) => s.go);
-  const known = useStore((s) =>
-    s.connections.some((c) => c.id === hint.connectionId),
+  const connection = useStore((s) =>
+    s.connections.find((c) => c.id === hint.connectionId),
   );
+  const known = !!connection;
   // A connection removed since the failure cannot be updated; the terminal advice still holds.
   const shown = known ? hint : { ...hint, connectionId: null };
   return (
     <div className="check check-warn" role="alert">
       <span aria-hidden="true">{WARN}</span>
-      <div className="body">{gitAuthAdvice(shown, command)}</div>
+      <div className="body">
+        {gitAuthAdvice(shown, command, connection?.provider)}
+      </div>
       {shown.connectionId && (
         <button
           type="button"

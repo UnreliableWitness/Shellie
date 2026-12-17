@@ -268,6 +268,20 @@ button.projecttile:hover {
   border-radius: 50%;
   background: var(--accent);
 }
+/* A few words at an item's right edge (the bots: "Working", "Off here"). */
+.navitem-trail {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.navitem-work {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+}
 .is-rail .navitem-dot {
   position: absolute;
   top: 8px;
@@ -373,6 +387,69 @@ button.navmark:hover {
 }
 .navmark-merged {
   color: var(--green);
+}
+/* The glow behind a task row (rows and rail), option C of the task list motion: busy, a faint sheen drifts across the
+   row; waiting, the row warms and cools with amber for 5 minutes, then rests warm; done, the row flashes blue once,
+   then rests faintly blue; broken, a still red tint. It sits under the row's content (the row isolates, the glow is
+   z-index -1) and never moves the row or changes its size; tokens.css stills it all under reduced motion. */
+.navrow,
+.railitem {
+  isolation: isolate;
+}
+.navglow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.navglow-broken {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+.navglow-waits {
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  animation: navglow-warm 3.6s ease-in-out 83;
+}
+.navglow-done {
+  background: color-mix(in srgb, var(--link) 6%, transparent);
+  animation: navglow-flash 1.6s ease-out 1;
+}
+.navglow-busy {
+  background: linear-gradient(
+      100deg,
+      transparent 30%,
+      color-mix(in srgb, var(--text) 7%, transparent) 50%,
+      transparent 70%
+    )
+    0 0 / 250% 100% no-repeat;
+  /* The delay is set per row from the clock (TaskNav's Edge), so a row drawn again keeps the sweep where it was. */
+  animation: navglow-sweep 4.5s linear infinite;
+}
+@keyframes navglow-warm {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--warn) 4%, transparent);
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--warn) 14%, transparent);
+  }
+}
+@keyframes navglow-flash {
+  from {
+    background-color: color-mix(in srgb, var(--link) 22%, transparent);
+  }
+  to {
+    background-color: color-mix(in srgb, var(--link) 6%, transparent);
+  }
+}
+/* One sheen (no tiling: a repeated copy crossed the row and jumped back mid-row at each loop). The image is 2.5 rows
+   wide with the sheen in its middle 40%; 117% starts it just left of the row, -17% ends it just past the right. */
+@keyframes navglow-sweep {
+  from {
+    background-position: 117% 0;
+  }
+  to {
+    background-position: -17% 0;
+  }
 }
 .ibtn.nav-discard:hover:not(:disabled) {
   color: var(--red);
@@ -487,6 +564,9 @@ button.navmark:hover {
 .ws-warning svg {
   flex: none;
   color: var(--warn);
+}
+.railitem {
+  position: relative;
 }
 .railrow {
   position: relative;

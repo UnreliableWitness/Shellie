@@ -5,7 +5,7 @@ import {
   isGenerated,
   ReviewScopeSchema,
   ReviewStateSchema,
-  viewedKey,
+  reviewFileKey,
 } from './review';
 
 describe('globToRegExp', () => {
@@ -74,7 +74,12 @@ describe('schemas', () => {
   it('fills defaults for an old or empty state', () => {
     expect(ReviewStateSchema.parse({ version: 1 })).toEqual(emptyReviewState());
   });
-  it('keys viewed files by workspace and path', () => {
-    expect(viewedKey('home', 'src/a.ts')).toBe('home:src/a.ts');
+  it('reads a state from before the viewed marks were removed', () => {
+    expect(
+      ReviewStateSchema.parse({ version: 1, viewed: { 'home:a.ts': 'abc' } }),
+    ).toEqual(emptyReviewState());
+  });
+  it('keys a file by workspace and path', () => {
+    expect(reviewFileKey('home', 'src/a.ts')).toBe('home:src/a.ts');
   });
 });

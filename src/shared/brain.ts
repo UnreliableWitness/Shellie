@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AzureReadResultSchema } from './brainAzure';
 import { TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
@@ -29,6 +30,10 @@ export const BrainOptionsSchema = z.object({
   weeklyDigest: z.boolean().default(false),
   /** Long reads are written and brought up to date in the background, a few a day (skills v10). */
   writeLongReads: z.boolean().default(false),
+  /** Missing page headers, broken links and stale pages are fixed in the background (skills v11). */
+  tidyByItself: z.boolean().default(true),
+  /** Shellie proposes the brain's own ontology module from its pages, and additions later (skills v18). Not the back-fill of an accepted one. */
+  proposeOntology: z.boolean().default(true),
   /** Its long reads, letters and what they cite go to the person's phone reading site, encrypted (src/main/reader). */
   sendToPhone: z.boolean().default(false),
   dailyTokenCap: z.number().int().positive().default(500_000),
@@ -68,10 +73,12 @@ export type BrainWiki = z.infer<typeof BrainWikiSchema>;
 
 /**
  * How git signs in to a `repo` home when not as the machine's git does by itself: as an account of the GitHub CLI
- * (its token is asked from `gh` each time), or with a token typed for this brain (kept encrypted in main).
+ * (its token is asked from `gh` each time), with a token typed for this brain (kept encrypted in main), or with
+ * the machine's GitHub sign-in made inside Shellie (`user` is for display: the machine has one such sign-in).
  */
 const BrainRepoSignInSchema = z.union([
   z.object({ kind: z.literal('gh'), user: z.string() }),
+  z.object({ kind: z.literal('shellie'), user: z.string() }),
   z.object({ kind: z.literal('token') }),
 ]);
 export type BrainRepoSignIn = z.infer<typeof BrainRepoSignInSchema>;
@@ -86,6 +93,11 @@ export const BrainSharingSchema = z.object({
   homeProject: z.string(),
   /** A `repo` home's sign-in; absent or null: git as it is on the machine. */
   signIn: BrainRepoSignInSchema.nullable().optional(),
+  /**
+   * With `unauthorized` on a brain signed in through Shellie's GitHub sign-in: whether GitHub no longer takes that
+   * sign-in (true: the person signs in again) or still does (false: the account lost the repo). Absent: not known.
+   */
+  signInEnded: z.boolean().optional(),
   joinedAt: z.string(),
   lastPullAt: z.string().nullable(),
   lastPushAt: z.string().nullable(),
@@ -149,6 +161,12 @@ export const BrainSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * The last read of the brain's Azure environments on this computer (lists of names cut at 50), for the Azure
+   * section and the daily read. Machine-local like the other pass records: never in the brain. A stopped read is not
+   * kept. Null until the first read, and when a stored one does not read.
+   */
+  azureLast: AzureReadResultSchema.nullable().default(null).catch(null),
 });
 export type Brain = z.infer<typeof BrainSchema>;
 
@@ -188,6 +206,21 @@ export const WRITE_TEMPLATES = 10;
 /** Whether the brain's skills can write long reads (templates v10 or later). */
 export const writeReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= WRITE_TEMPLATES;
+/** The skills version that has `/tidy`: Shellie fixing a brain's small problems by itself needs it. */
+export const TIDY_TEMPLATES = 11;
+/** Whether the brain's skills can tidy (templates v11 or later). */
+export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= TIDY_TEMPLATES;
+/** The skills version that knows `sources/azure/`: older skills fold the Azure files into wiki pages on `/sync`. */
+export const AZURE_TEMPLATES = 17;
+/** Whether the brain may read Azure (templates v17 or later). */
+export const azureReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= AZURE_TEMPLATES;
+/** The skills version that follows `ontology/*.yaml`: older skills write pages without knowing the modules. */
+export const ONTOLOGY_TEMPLATES = 18;
+/** Whether the brain's skills follow the ontology (templates v18 or later). */
+export const ontologyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= ONTOLOGY_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -214,14 +247,25 @@ export const SourceTypeSchema = z.enum([
   'note',
   'task',
   'wiki-page',
+  /** Shellie's own note of what a dream found; never added by a person. */
+  'dream',
 ]);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
+
+/** The source types whose pages are documents someone agreed on: a contradiction with one is a conflict to settle, not a fix. */
+export const DOCUMENT_SOURCE_TYPES: ReadonlySet<SourceType> = new Set([
+  'sow',
+  'deck',
+  'doc',
+  'transcript',
+  'wiki-page',
+]);
 
 /**
  * A finding on a page: Shellie finds `broken-link`, `stale`, `uncaptured`, `frontmatter` and `picture` (on a source)
  * itself on every Health read; `/lint` writes `contradiction` and `scope-change` into state. `orphan` is a kind older lints wrote.
  */
-const BrainFindingSchema = z.object({
+export const BrainFindingSchema = z.object({
   kind: z.enum([
     'contradiction',
     'orphan',
@@ -231,6 +275,7 @@ const BrainFindingSchema = z.object({
     'scope-change',
     'frontmatter',
     'picture',
+    'ontology',
   ]),
   page: z.string(),
   detail: z.string(),
@@ -249,7 +294,18 @@ export const CONFLICT_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
 ]);
 export type ConflictKind = 'contradiction' | 'scope-change';
 
-const ConflictClaimSchema = z.object({
+/** The findings a tidy fixes without anyone: what Shellie's own check names exactly and an agent can repair. */
+export const TIDY_KINDS: ReadonlySet<BrainFinding['kind']> = new Set([
+  'frontmatter',
+  'broken-link',
+  'stale',
+]);
+/** One finding across checks (its time changes on every check): what brain/tidy.json keys its attempts by. */
+export const findingKey = (
+  f: Pick<BrainFinding, 'kind' | 'page' | 'detail'>,
+): string => `${f.kind}\u0001${f.page}\u0001${f.detail}`;
+
+export const ConflictClaimSchema = z.object({
   page: z.string().min(1),
   quote: z.string(),
   source: z.string().nullable().default(null),
@@ -325,6 +381,8 @@ export type BrainConflictRow = {
   conflict: Conflict | null;
   /** Someone's reply to the question asked, kept as a source for the settle to read. */
   answer?: { path: string; text: string } | null;
+  /** Who found it: lint (the default), or a dream that raised it. */
+  by?: 'lint' | 'dream';
 };
 export type ParkedConflictRow = BrainConflictRow & {
   question: string;
@@ -376,6 +434,10 @@ export const BRAIN_JOB_KINDS = [
   'settle',
   /** A long read written or brought up to date: runs `/write` on the job's `target`. */
   'write',
+  /** Shellie's own fixable findings repaired: runs `/tidy` with the findings as its input. */
+  'tidy',
+  /** The brain's own ontology proposed (`/ontology propose`) or applied to listed pages (`/ontology apply`). */
+  'ontology',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([
@@ -404,10 +466,28 @@ export type BrainJob = {
   model: string | null;
   /** A settle job's conflict id. */
   conflict?: string;
-  /** What a write job writes (`writeTarget`): a chapter, a topic, or the long read it brings up to date. */
+  /**
+   * What a write job writes (`writeTarget`): a chapter, a topic, or the long read it brings up to date. An ontology
+   * job's mode: `propose` or `apply`.
+   */
   target?: string;
+  /** An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). */
+  input?: string;
   /** How many times the job ran again because its output clashed with a colleague's change (shared brains). */
   replays: number;
+  /** Why it was queued, when the run log needs to know: `refresh`, a sync after a wiki refresh (its wiki channel). */
+  cause?: 'refresh';
+  /**
+   * True when a person's own action queued it (Run now, adding a source, Tidy, Write, Settle, Remove, Share); absent
+   * when Shellie queued it by itself. Not the background lane: a job of either lane can be either.
+   */
+  byHand?: boolean;
+  /**
+   * Where a failed job failed: `start` before its agent ran (the brain's folder, the pull and the commit of outside
+   * edits, the job's own preparation), `agent` in the agent's run (its process, the time limit, its result), `output`
+   * while its output was kept (the commit and a job's own checks of it). Absent on any other job.
+   */
+  failedIn?: 'start' | 'agent' | 'output';
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */
@@ -522,6 +602,8 @@ export type BrainHealth = {
   stateError: string | null;
   /** Shellie's own findings (computed now), then the lint's from state (`contradiction`, `scope-change`). */
   findings: BrainFinding[];
+  /** Where the pages and modules do not fit the ontology (kind `ontology`): report only, apart from `findings`. */
+  ontology: BrainFinding[];
   /** Pages under wiki/. */
   pages: number;
   uncaptured: number;
@@ -534,6 +616,16 @@ export type BrainHealth = {
   tokensToday: number;
   /** The pictures of all sources, summed (accepted drops and tiny images are not gaps). */
   pictures: PictureCounts;
+  tidy: BrainTidy;
+};
+/** The findings a tidy takes care of, apart from `findings` (what a person acts on). */
+export type BrainTidy = {
+  /** Waiting for a tidy, or being fixed by the one that runs. */
+  fixable: BrainFinding[];
+  /** Left as they are: two tidies did not fix them, or the person took their fix back. */
+  setAside: BrainFinding[];
+  /** The newest tidy of the last day that was not taken back; null when there is none. */
+  last: { commit: string; at: string } | null;
 };
 /** `health` (git, the ledger and the sources read) only from `brain:get`; null from the lists and the other channels. */
 export type BrainView = Brain & {
@@ -668,3 +760,9 @@ export type RefreshResult =
       warnings?: string[];
     }
   | { ok: false; message: string };
+
+/**
+ * How long a /sync may run. It reads every source captured since the last one into the wiki: the first over a whole
+ * Azure DevOps wiki ran past the 10 minutes other jobs get, and was cut off each time (2026-12-03). An hour, as a guard.
+ */
+export const SYNC_TIMEOUT_MS = 3_600_000;

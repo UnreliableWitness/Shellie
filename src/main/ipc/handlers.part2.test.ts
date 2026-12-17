@@ -22,7 +22,6 @@ import { folderPaths } from '../paths';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
-import { inProcessPtyHost } from '../test-helpers/ptyHost';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import {
   echoCmd,
@@ -37,6 +36,7 @@ import {
   brainServices,
   harness,
   routeHealthyOrg,
+  terminalHosts,
 } from './handlersHarness';
 
 /** The file's config without any repo overrides. */
@@ -116,7 +116,7 @@ describe('handlers: Claude Code sessions', () => {
     });
     // After a relaunch the new manager does not know the terminal; it still resumes.
     await hx.terminals.killAllForTask(t.id);
-    const fresh = new TerminalManager(inProcessPtyHost());
+    const fresh = new TerminalManager(terminalHosts.client());
     allTerminals.push(fresh);
     const h2 = createHandlers({ ...hx.services, terminals: fresh });
     await h2['terminals:restart'](def!.id);
@@ -532,6 +532,21 @@ describe('handlers: reopen a finished task', () => {
     );
     expect(existsSync(path.join(wt, 'stray.txt'))).toBe(true);
     expect(hx.store.state.tasks[0].status).toBe('done');
+  });
+
+  it('Finish that deletes the branch does not fail when the branch is already gone (#437)', async () => {
+    const hx = await finished(
+      { removeWorktree: false, deleteBranch: true },
+      {},
+      {
+        beforeFinish: (t) => {
+          git(t.worktreePath, 'checkout', '-q', '--detach');
+          git(t.worktreePath, 'branch', '-D', t.branch);
+        },
+      },
+    );
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    expect(existsSync(hx.t.worktreePath)).toBe(true);
   });
 
   it('Finish keeps the tabs it closed, so Reopen can bring them back', async () => {
@@ -1436,7 +1451,7 @@ describe('handlers: the brain at setup', () => {
       stateOverrides: {},
     });
     vi.spyOn(
-      hx.services.trackers.client(c.id),
+      hx.services.trackers.adoClient(c.id),
       'workItemDetails',
     ).mockResolvedValue({
       fields: {
@@ -1485,10 +1500,13 @@ describe('handlers: the brain at setup', () => {
     const flags = calls.at(-1)!.flags;
     const at = flags.indexOf('--add-dir');
     expect(flags.slice(at, at + 2)).toEqual(['--add-dir', brain.path]);
-    // Claude starts knowing to read the brain, without the user asking (#289).
+    // Claude starts knowing where the brain is and when to use it, without the user asking (#289).
     expect(calls.at(-1)!.prompt).toContain(
-      `The project's brain (Acme) is at ${brain.path}, read-only. Before answering questions about this project or starting work, read its index.md`,
+      `The project's brain (Acme) is at ${brain.path}, read-only: what the project knows`,
     );
+    // No brain agent was made here, so none is named and no plugin is passed.
+    expect(calls.at(-1)!.prompt).not.toContain('shellie:brain');
+    expect(flags).not.toContain('--plugin-dir');
     await hx.terminals.killAllForTask(t.id);
   });
 
@@ -1536,10 +1554,98 @@ describe('handlers: the brain at setup', () => {
     const context = ctxs.filter((x) => x.kind === 'opencode').at(-1)?.context;
     expect(context).toContain('The details are in .shellie/task.md.');
     expect(context).toContain(`The project's brain (Acme) is at ${brain.path}`);
-    expect(context).toBe(calls.at(-1)!.prompt);
+    // The same text, but for the name of the brain agent: OpenCode has it in its config, this Claude tab has none.
+    expect(context).toContain(
+      'For a question the brain may answer, ask the brain agent:',
+    );
+    expect(
+      context!.replace(
+        ' For a question the brain may answer, ask the brain agent: it reads the brain for you and answers with the file paths it used.',
+        '',
+      ),
+    ).toBe(calls.at(-1)!.prompt);
     // Only OpenCode gets it through its env: Claude has it in its system prompt.
     expect(
       ctxs.filter((x) => x.kind === 'claude').at(-1)?.context,
+    ).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a Claude tab gets the brain agent as a plugin folder and is told its name', async () => {
+    const made: string[] = [];
+    const { b, c, calls, create, hx } = await brainSetup({
+      brainAgentPlugin: (brain) => {
+        made.push(brain.id);
+        return `/plugins/${brain.id}`;
+      },
+    });
+    const brain = await b.add({ connectionId: c.id, project: 'Acme Project' });
+    const { t } = await create();
+    const flags = calls.at(-1)!.flags;
+    const at = flags.indexOf('--plugin-dir');
+    expect(flags.slice(at, at + 2)).toEqual([
+      '--plugin-dir',
+      `/plugins/${brain.id}`,
+    ]);
+    expect(made).toContain(brain.id);
+    expect(calls.at(-1)!.prompt).toContain(
+      'For a question the brain may answer, ask the shellie:brain agent:',
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a Claude tab starts without the brain agent when its folder could not be written', async () => {
+    const { b, c, calls, create, hx } = await brainSetup({
+      brainAgentPlugin: () => null,
+    });
+    await b.add({ connectionId: c.id, project: 'Acme Project' });
+    const { t } = await create();
+    expect(calls.at(-1)!.flags).not.toContain('--plugin-dir');
+    expect(calls.at(-1)!.prompt).not.toContain('shellie:brain');
+    expect(calls.at(-1)!.flags).toContain('--add-dir');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("a Claude tab started with the repo's own command gets no brain agent", async () => {
+    const { b, c, calls, create, hx } = await brainSetup({
+      brainAgentPlugin: () => '/plugins/x',
+    });
+    await b.add({ connectionId: c.id, project: 'Acme Project' });
+    // What the repo's own command runs may not be a Claude Code that knows the flag.
+    await hx.h['repos:setAgentCommands'](hx.added.id, {
+      claude: 'my-claude --wrapped',
+    });
+    const { t } = await create();
+    expect(calls.at(-1)!.flags).not.toContain('--plugin-dir');
+    expect(calls.at(-1)!.prompt).not.toContain('shellie:brain');
+    expect(calls.at(-1)!.flags).toContain('--add-dir');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('an OpenCode tab gets the brain agent for its config', async () => {
+    const ctxs: {
+      kind: string;
+      brainAgent?: {
+        description: string;
+        prompt: string;
+        model: string | null;
+      };
+    }[] = [];
+    const { b, c, create, hx } = await brainSetup({
+      terminalEnv: (def, ctx) => {
+        ctxs.push({ kind: def.kind, ...ctx });
+        return {};
+      },
+    });
+    const brain = await b.add({ connectionId: c.id, project: 'Acme Project' });
+    const { t } = await create({ openOpencode: true });
+    const agent = ctxs.filter((x) => x.kind === 'opencode').at(-1)?.brainAgent;
+    expect(agent?.description).toContain("the project's brain (Acme)");
+    expect(agent?.prompt).toContain(`the brain in the folder ${brain.path}`);
+    // The brain runs on Claude Code here: the helper takes the tab's own model.
+    expect(agent?.model).toBeNull();
+    expect(
+      ctxs.filter((x) => x.kind === 'claude').at(-1)?.brainAgent,
     ).toBeUndefined();
     await hx.terminals.killAllForTask(t.id);
   });

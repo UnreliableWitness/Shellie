@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { errorMessage } from '../shared/errors';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
-import { brainAskKey, type AskProgress } from '../shared/askProgress';
+import {
+  brainAskKey,
+  brainJobKey,
+  type AskProgress,
+} from '../shared/askProgress';
 import {
   askOwner,
   withQuote,
@@ -11,6 +15,7 @@ import {
 } from '../shared/brainAsk';
 import type { NewReviewComment, ReviewScope } from '../shared/review';
 import type { ReadingBrain } from '../shared/reading';
+import { GIT_MISSING_START } from '../shared/setup';
 import type { AppSettings } from '../shared/usage';
 import type {
   Connection,
@@ -20,6 +25,7 @@ import type {
   TaskView,
   WorkItemRef,
 } from '../shared/types';
+import type { TrackerProvider } from '../shared/trackers';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
 import { firstScreen } from './onboardingState';
@@ -30,6 +36,7 @@ import {
   type ComposerDraft,
 } from './components/brain/composer/draftStorage';
 import type { RepoFold } from './review/repoGroups';
+import type { SourceId } from './components/brain/sources/sourcesModel';
 import { track, trackScreen } from './telemetry';
 import {
   clampNavWidth,
@@ -159,6 +166,8 @@ export type Screen =
   | { kind: 'get-started' }
   /** The Agents step as a page (from Get started; Settings shows the same section inline). */
   | { kind: 'agents'; from: 'settings' | 'get-started' }
+  /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
+  | { kind: 'computer'; from: 'get-started' | 'home' }
   /** The brain step as a page (from Get started). */
   | { kind: 'brain-new'; from: 'get-started' }
   /** Dreams: what dreaming did and what it waits for. */
@@ -172,6 +181,18 @@ export type Screen =
       /** The proposal to open on (a sign that its ask ended leads here). */
       proposalId?: string;
     }
+  /** The active project's bots: what they did and what waits. */
+  | { kind: 'bots' }
+  /** One bot: its job and what it may touch. */
+  | { kind: 'bot'; botId: string }
+  /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
+  | { kind: 'bot-run'; runId?: string; itemId?: number }
+  /** Trying a bot on an item without posting. */
+  | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
+  /** "Let this computer run the project's bots": setting up and switching on. */
+  | { kind: 'bot-setup' }
+  /** What the bots did on every computer this week, from Azure DevOps. */
+  | { kind: 'bot-team' }
   | { kind: 'sprint' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
@@ -183,8 +204,13 @@ export type Screen =
   | {
       kind: 'brain';
       brainId: string;
-      /** Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore view. */
-      focus?: 'ask' | 'wiki' | 'drop' | 'explore';
+      /**
+       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
+       * view, `sources` its Sources view, `ontology` its Ontology view.
+       */
+      focus?: 'ask' | 'wiki' | 'drop' | 'explore' | 'sources' | 'ontology';
+      /** With `focus: 'sources'`: the source selected on open. */
+      source?: SourceId;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }
@@ -208,8 +234,16 @@ export type Screen =
       folder?: string;
       connectionId?: string;
     }
-  /** With `connectionId`, adds projects to that connection's organization with its stored token. */
-  | { kind: 'connect'; from: 'settings' | 'get-started'; connectionId?: string }
+  /**
+   * With `connectionId`, adds projects to that connection's organization with its stored token. `provider` is the
+   * tracker chosen before the page opened (Settings' picker); Azure DevOps without it.
+   */
+  | {
+      kind: 'connect';
+      from: 'settings' | 'get-started';
+      connectionId?: string;
+      provider?: 'azure-devops' | 'github';
+    }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
@@ -250,6 +284,9 @@ export type Store = {
   /** Terminals that wait on the developer, from main. */
   attention: AttentionSnapshot;
   setAttention(attention: AttentionSnapshot): void;
+  /** Terminal ids whose agent last said it is working. */
+  working: string[];
+  setWorking(ids: string[]): void;
   /** The current sprint per connection, as last fetched; `at` is when (ms). */
   sprints: Record<string, { at: number; sprint: Sprint }>;
   setSprint(connectionId: string, sprint: Sprint): void;
@@ -312,10 +349,13 @@ export type Store = {
   stopBrainAsk(taskId: string): void;
   /**
    * What the agent of each running ask is doing (`ask:progress`), by `brainAskKey` or `dreamAskKey`. Main sends an
-   * empty one when a run starts, so what an earlier run left is never shown for the next.
+   * empty one when a run starts, so what an earlier run left is never shown for the next. Running brain jobs are here
+   * too, by `brainJobKey`, until `dropJobProgress` sees them ended.
    */
   askProgress: Record<string, AskProgress>;
   setAskProgress(key: string, p: AskProgress): void;
+  /** Forgets the steps of these brain jobs (they are no longer running). */
+  dropJobProgress(jobIds: string[]): void;
   setBrainAskOpen(taskId: string, open: boolean): void;
   /** A document a terminal link asked the Docs tab to open; the nonce makes repeats count. */
   docTarget: Record<
@@ -466,8 +506,10 @@ const TRANSIENT = new Set<Screen['kind']>([
   'add-repo',
   'connect',
   'agents',
+  'computer',
   'brain-new',
   'dream-setup',
+  'bot-setup',
 ]);
 
 export const useStore = create<Store>((set, get) => ({
@@ -490,6 +532,10 @@ export const useStore = create<Store>((set, get) => ({
         ]),
       ),
     });
+  },
+  working: [],
+  setWorking: (ids) => {
+    if (!sameJson(get().working, ids)) set({ working: ids });
   },
   sprints: {},
   notices: [],
@@ -608,7 +654,19 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, action, details) => {
+  notify: (level, message, rawAction, details) => {
+    // Git missing, wherever it came from: offer the setup list.
+    const action =
+      rawAction ??
+      (`${message} ${details ?? ''}`.includes(GIT_MISSING_START)
+        ? {
+            label: 'Open setup',
+            key: 'setup',
+            // Home's setup line says it for as long as it is true.
+            fades: true,
+            run: () => get().go({ kind: 'settings', section: 'user-computer' }),
+          }
+        : undefined);
     // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
     const same = get().notices.find(
       (n) =>
@@ -868,6 +926,18 @@ export const useStore = create<Store>((set, get) => ({
   askProgress: {},
   setAskProgress: (key, p) =>
     set((s) => ({ askProgress: { ...s.askProgress, [key]: p } })),
+  dropJobProgress: (jobIds) => {
+    const keys = jobIds
+      .map(brainJobKey)
+      .filter((k) => get().askProgress[k] !== undefined);
+    // Nothing to drop: the same state, so no component renders again.
+    if (keys.length === 0) return;
+    set((s) => {
+      const rest = { ...s.askProgress };
+      for (const k of keys) delete rest[k];
+      return { askProgress: rest };
+    });
+  },
   askBrain: async (taskId, brainId, question, via, replaceId, quote) => {
     const q = question.trim();
     const all = get().brainAsksByTask[taskId] ?? [];
@@ -1110,6 +1180,16 @@ export const useTaskConnectionId = (
       : null,
   );
 
+/** The tracker of a task's project; null when it has none or the project is gone. */
+export const useTaskProvider = (
+  task: { repoId: string | null; connectionId?: string | null } | null,
+): TrackerProvider | null => {
+  const id = useTaskConnectionId(task);
+  return useStore((s) =>
+    id ? (s.connections.find((c) => c.id === id)?.provider ?? null) : null,
+  );
+};
+
 type ConnectionState = Pick<
   Store,
   'connections' | 'connectionId' | 'repos' | 'tasks' | 'selectedTaskId'
@@ -1125,6 +1205,7 @@ const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'week',
   'cost',
   'dreams',
+  'bots',
   'project',
   'settings',
   'secrets',

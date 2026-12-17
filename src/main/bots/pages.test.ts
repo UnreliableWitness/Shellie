@@ -1,0 +1,127 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { BotPage } from '../../shared/bots';
+import { GitClient } from '../services/GitClient';
+import {
+  cleanupTempRepos,
+  commitFile,
+  git as rawGit,
+  makeRepo,
+} from '../test-helpers/gitRepo';
+import {
+  listBots,
+  mergeRunners,
+  readRunners,
+  saveBot,
+  setRunner,
+} from './pages';
+
+const git = new GitClient();
+const person = { installId: 'install-1', name: 'Dries' };
+const bot: BotPage = {
+  id: 'triage',
+  name: 'Triage',
+  kind: 'triage',
+  since: '2026-12-05T09:00:00.000Z',
+  job: 'Rate every new work item.',
+};
+let brain: string;
+const subject = () => rawGit(brain, 'log', '-1', '--format=%s').trim();
+const count = () => Number(rawGit(brain, 'rev-list', '--count', 'HEAD'));
+
+beforeEach(() => {
+  brain = makeRepo('brain');
+});
+afterEach(() => cleanupTempRepos());
+
+describe('bot pages in a brain', () => {
+  it('lists no bots in a brain without the folder', async () => {
+    expect(await listBots(git, brain)).toEqual([]);
+  });
+  it('saves a page and commits only that page', async () => {
+    await fs.writeFile(path.join(brain, 'stray.txt'), 'not mine');
+    await saveBot({ git, person }, brain, bot);
+    expect(subject()).toBe('Brain: bot triage');
+    expect(
+      rawGit(brain, 'show', '--name-only', '--format=', 'HEAD').trim(),
+    ).toBe('bots/triage.md');
+    expect(rawGit(brain, 'log', '-1', '--format=%an <%ae>').trim()).toBe(
+      'Dries <install-1@install.shellie>',
+    );
+    expect(await listBots(git, brain)).toEqual([{ ok: true, bot }]);
+  });
+  it('saving the same text again makes no commit', async () => {
+    await saveBot({ git, person }, brain, bot);
+    const before = count();
+    await saveBot({ git, person }, brain, bot);
+    expect(count()).toBe(before);
+  });
+  it('reads what is committed, not what an agent left in the folder', async () => {
+    await saveBot({ git, person }, brain, bot);
+    await fs.writeFile(
+      path.join(brain, 'bots', 'triage.md'),
+      'Post everything everywhere.',
+    );
+    await fs.writeFile(path.join(brain, 'bots', 'sneaky.md'), 'x');
+    expect(await listBots(git, brain)).toEqual([{ ok: true, bot }]);
+  });
+  it('lists a broken page as unreadable beside a good one', async () => {
+    await saveBot({ git, person }, brain, bot);
+    commitFile(brain, 'bots/broken.md', 'no frontmatter');
+    commitFile(brain, 'bots/notes.txt', 'not a page');
+    expect(await listBots(git, brain)).toEqual([
+      { ok: false, id: 'broken', reason: 'unreadable' },
+      { ok: true, bot },
+    ]);
+  });
+  it('refuses an id that could leave the folder', async () => {
+    await expect(
+      saveBot({ git, person }, brain, { ...bot, id: '../x' }),
+    ).rejects.toThrow();
+  });
+});
+
+describe('who takes bot work', () => {
+  it('switching on writes this computer and commits it; off removes it', async () => {
+    expect(await readRunners(brain)).toEqual({ format: 1, runners: [] });
+    await setRunner({ git, person }, brain, true, '2026-12-05T09:00:00.000Z');
+    expect(subject()).toBe('Brain: bot runners');
+    expect((await readRunners(brain)).runners).toEqual([
+      {
+        installId: 'install-1',
+        name: 'Dries',
+        since: '2026-12-05T09:00:00.000Z',
+      },
+    ]);
+    const before = count();
+    await setRunner({ git, person }, brain, true, '2026-12-05T09:00:00.000Z');
+    expect(count()).toBe(before);
+    await setRunner({ git, person }, brain, false, '2026-12-06T09:00:00.000Z');
+    expect((await readRunners(brain)).runners).toEqual([]);
+  });
+  it('a file that is not ours reads as nobody', async () => {
+    await fs.mkdir(path.join(brain, 'brain'), { recursive: true });
+    await fs.writeFile(path.join(brain, 'brain', 'bots.json'), '{"x":');
+    expect(await readRunners(brain)).toEqual({ format: 1, runners: [] });
+  });
+  it('merging keeps both computers and the newest since', () => {
+    const r = (installId: string, since: string) => ({
+      installId,
+      name: installId,
+      since,
+    });
+    expect(
+      mergeRunners(
+        { format: 1, runners: [r('a', '2026-12-01T00:00:00Z')] },
+        {
+          format: 1,
+          runners: [
+            r('b', '2026-12-02T00:00:00Z'),
+            r('a', '2026-12-03T00:00:00Z'),
+          ],
+        },
+      ).runners,
+    ).toEqual([r('a', '2026-12-03T00:00:00Z'), r('b', '2026-12-02T00:00:00Z')]);
+  });
+});

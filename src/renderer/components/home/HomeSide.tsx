@@ -6,6 +6,8 @@ import { useHomeStats } from '../../hooks/useHomeStats';
 import { useProjectBrains } from '../../hooks/useProjectBrains';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
+import { placeLine } from '../bots/botWords';
+import { useBotsState } from '../bots/useBots';
 import { useDreamsState } from '../dreams/useDreams';
 import { navLine, waitingCount } from '../dreams/dreamWords';
 import { plural } from '../../../shared/text';
@@ -41,6 +43,7 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
   );
   const { view, project } = useDreamsState();
   const waiting = view ? waitingCount(view) : 0;
+  const { view: bots } = useBotsState();
   const open = (place: string, to: () => void) => () => {
     track('home.clicked', { band: `place-${place}` });
     to();
@@ -82,6 +85,12 @@ export function HomeSide({ today }: { today: HomeStats | null }) {
         : []),
       ...(connection
         ? [
+            {
+              key: 'bots',
+              name: 'Bots',
+              line: bots ? placeLine(bots) : undefined,
+              go: () => go({ kind: 'bots' }),
+            },
             {
               key: 'project',
               name: 'Project',

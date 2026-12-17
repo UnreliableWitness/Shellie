@@ -24,6 +24,7 @@ import {
   tookWords,
   useAskFocus,
   useAskOnScreen,
+  useSelectedQuote,
 } from '../ask';
 import { clip } from '../../../shared/text';
 
@@ -174,35 +175,9 @@ export function DreamAsk({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mine, asks.length]);
 
-  /** The selected text when it lies in the proposal's pane and not in this foot; null otherwise. */
-  const selected = (): string | null => {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
-    const at = sel.getRangeAt(0).commonAncestorContainer;
-    if (!scope.current?.contains(at) || root.current?.contains(at)) return null;
-    return sel.toString().trim().slice(0, DREAM_QUOTE_MAX).trimEnd() || null;
-  };
-  // A click in the box can clear the selection before the box has the focus: the last one seen is kept for it.
-  const lastSelected = useRef<string | null>(null);
-  const selectedNow = useRef(selected);
-  useEffect(() => {
-    selectedNow.current = selected;
-  });
-  useEffect(() => {
-    const onChange = () => {
-      const quote = selectedNow.current();
-      if (quote) lastSelected.current = quote;
-      else if (document.activeElement !== box.current)
-        lastSelected.current = null;
-    };
-    document.addEventListener('selectionchange', onChange);
-    return () => document.removeEventListener('selectionchange', onChange);
-  }, []);
-  const takeQuote = () => {
-    const quote = selected() ?? lastSelected.current;
-    lastSelected.current = null;
-    if (quote) onDraft((d) => ({ ...d, quote }));
-  };
+  const takeQuote = useSelectedQuote(scope, root, DREAM_QUOTE_MAX, (quote) =>
+    onDraft((d) => ({ ...d, quote })),
+  );
 
   const adjust = (ask: string, quote: string | null | undefined) =>
     api().invoke(

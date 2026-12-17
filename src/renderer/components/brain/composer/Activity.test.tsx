@@ -7,6 +7,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { brainJobKey } from '../../../../shared/askProgress';
 import type {
   BrainPageRow,
   BrainSourceRow,
@@ -64,7 +65,7 @@ function show(
 const runs = (a: ReturnType<typeof installFakeApi>) =>
   a.calls.filter((c) => c.channel === 'brain:run').map((c) => c.args);
 
-beforeEach(() => useStore.setState({ notices: [] }));
+beforeEach(() => useStore.setState({ notices: [], askProgress: {} }));
 afterEach(cleanup);
 
 describe('Activity', () => {
@@ -111,6 +112,36 @@ describe('Activity', () => {
     );
   });
 
+  it('names an ontology job by what it does, not by its kind', () => {
+    installFakeApi({});
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            id: 'o1',
+            kind: 'ontology',
+            source: null,
+            target: 'propose',
+            startedAt: '2026-11-01T10:00:00.000Z',
+          }),
+          brainJob({
+            id: 'o2',
+            kind: 'ontology',
+            source: null,
+            target: 'apply',
+            input: '["wiki/a.md"]',
+            startedAt: '2026-11-02T10:00:00.000Z',
+          }),
+        ],
+      }),
+    );
+    const rows = within(
+      screen.getByRole('list', { name: 'Earlier' }),
+    ).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Tagging pages');
+    expect(rows[1]).toHaveTextContent('Proposing an ontology');
+  });
+
   it('stops a job that is running or waiting', async () => {
     const a = installFakeApi({ 'brain:stopJob': () => true });
     show(
@@ -136,6 +167,25 @@ describe('Activity', () => {
         ['b1', 'j-run'],
         ['b1', 'j-wait'],
       ]),
+    );
+  });
+
+  it("shows a running job's latest step on its first render", () => {
+    installFakeApi({});
+    useStore.getState().setAskProgress(brainJobKey('j-run'), {
+      steps: [{ kind: 'edit', label: 'Edited wiki/setup.md' }],
+      earlier: 2,
+      text: '',
+    });
+    show(
+      brainView({
+        jobs: [
+          brainJob({ id: 'j-run', status: 'running', source: 'sources/a.md' }),
+        ],
+      }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '3 steps · Edited wiki/setup.md',
     );
   });
 
@@ -486,6 +536,25 @@ describe('Activity', () => {
       args: ['b1', 'chapter:Orders'],
     });
     expect(runs(a)).toEqual([]);
+  });
+
+  it('offers no Try again on a failed ontology job', () => {
+    installFakeApi();
+    show(
+      brainView({
+        jobs: [
+          brainJob({
+            id: 'o',
+            kind: 'ontology',
+            source: null,
+            status: 'failed',
+            error: 'it broke',
+          }),
+        ],
+      }),
+    );
+    expect(screen.getByText('it broke')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('says so when nothing happened yet', () => {

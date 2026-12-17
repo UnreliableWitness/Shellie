@@ -3,6 +3,7 @@ import { statusText } from '../connectionStatus';
 import { useHome } from '../hooks/useHome';
 import { chipState } from '../homeView';
 import { activeConnection, useStore } from '../store';
+import { BotsBand } from './project/BotsBand';
 import { BrainsBand } from './project/BrainsBand';
 import { ProjectFacts } from './project/ProjectFacts';
 import { RecentlyFinished } from './project/RecentlyFinished';
@@ -83,6 +84,7 @@ export function ProjectScreen() {
           </div>
           <div className="project-col">
             <BrainsBand connection={connection} />
+            <BotsBand connection={connection} />
             <ReposBand connection={connection} />
           </div>
         </div>

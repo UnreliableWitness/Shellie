@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   BrainOptionsSchema,
   BrainSchema,
+  ontologyReady,
   BrainWikiSchema,
   picturesReady,
+  tidyReady,
+  TIDY_KINDS,
+  findingKey,
   bookReady,
   isBookJob,
   SOURCE_JOB_KINDS,
@@ -32,13 +37,15 @@ import {
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
+import type { GithubSignIn } from './share/githubSignIn';
 import { dayKey } from '../../shared/time';
+import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
-import type { Tracker } from '../trackers/Tracker';
+import type { WikiPart } from '../trackers/Tracker';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
@@ -71,31 +78,62 @@ import { brainActivity, forgetBrainActivity } from './activity';
 import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
+import type { BrainAzure } from './azure/service';
+import {
+  checkDraft,
+  ontologyTextOf,
+  saveOntologyText,
+  saveOntologyYaml,
+} from './ontology/edit';
+import { pagesAddedSince, saveRecord } from './ontology/hooks';
+import { loadOntology } from './ontology/modules';
+import { PrivateMessageError } from '../telemetry/helpers';
+import {
+  ontologyMapOf,
+  ontologyStatusOf,
+  type BackfillHere,
+} from './ontology/map';
+import {
+  acceptProposal,
+  cleanQuestions,
+  dismissProposal,
+} from './ontology/accept';
+import { ontologyJobPending, type createOntologyPass } from './ontology/pass';
+import { readProposal, readRecord } from './ontology/proposal';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
 import type { createBrainTerminals } from './brainTerminal';
 import {
   imagesBucket,
   joinOutcome,
+  ontologyAcceptProps,
   pagesBucket,
   sizeBucket,
 } from './brainTelemetry';
 import { readBook } from './book';
 import { PENDING } from './bookPass';
 import { listConflicts, readConflicts, saveConflicts } from './conflicts';
-import { pageRows, relevantPages, searchBrain, taskWords } from './browse';
+import { pageRows, rankDocs, relevantPages, searchBrain } from './browse';
+import { rankWords } from './rank';
+import { claudeBrainUse } from './taskUse';
 import {
   connectionProject,
   contextBrain,
   taskBrainOf,
-  withoutContext,
+  taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
-import { brainHealth } from './health';
+import { brainHealth, ownFindings } from './health';
+import {
+  canTakeBackOntology,
+  takeBackOntology,
+  takeBackTidy,
+} from './takeBack';
+import { prune, readTidy, saveTidy, sortFindings } from './tidy';
 import { rebuildIndex } from './indexPage';
 import { listPageFiles, readPages } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
-import { absPath, relUnder } from './paths';
+import { absPath, brainRel, JOB_OUTPUT, relUnder } from './paths';
 import { refreshMirror, type MirrorAuth } from './mirror';
 import {
   DROPPED_FILE,
@@ -111,8 +149,13 @@ import {
   templateDiff,
 } from './scaffold';
 import type { Rasterize } from './convert';
-import { scrubBrain } from './scrub';
+import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
+import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
+import { recordRun, type RunRecorder } from './runRecorder';
+import type { RunLog } from './runLog';
+import { withTokens } from './runTokens';
+import type { CostRecord } from '../../shared/ledger';
 import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
@@ -143,6 +186,23 @@ type BrainChannels =
   | 'brain:addFiles'
   | 'brain:addText'
   | 'brain:refresh'
+  | 'brain:azure:status'
+  | 'brain:ontology:map'
+  | 'brain:ontology:status'
+  | 'brain:ontology:text'
+  | 'brain:ontology:check'
+  | 'brain:ontology:save'
+  | 'brain:ontology:tag'
+  | 'brain:ontology:accept'
+  | 'brain:ontology:dismiss'
+  | 'brain:ontology:proposeAgain'
+  | 'brain:ontology:takeBack'
+  | 'brain:ontology:continue'
+  | 'brain:azure:overviews'
+  | 'brain:azure:choices'
+  | 'brain:azure:save'
+  | 'brain:azure:read'
+  | 'brain:azure:stop'
   | 'brain:run'
   | 'brain:resumeQueue'
   | 'brain:stopJob'
@@ -150,6 +210,7 @@ type BrainChannels =
   | 'brain:share'
   | 'brain:joinLink'
   | 'brain:activity'
+  | 'brain:runs'
   | 'brain:stopSharing'
   | 'brain:leave'
   | 'brain:handOver'
@@ -158,6 +219,11 @@ type BrainChannels =
   | 'brain:join'
   | 'brain:discover'
   | 'brain:pendingJoin'
+  | 'brain:githubSignIn:start'
+  | 'brain:githubSignIn:cancel'
+  | 'brain:githubSignIn:openPage'
+  | 'brain:githubSignIn:signOut'
+  | 'brain:githubSignIn:acceptInvitation'
   | 'brain:sources'
   | 'brain:counts'
   | 'brain:files'
@@ -170,10 +236,14 @@ type BrainChannels =
   | 'brain:park'
   | 'brain:answer'
   | 'brain:scrub'
+  | 'brain:scrubFound'
   | 'brain:asset'
   | 'brain:terminal'
   | 'brain:templateDiff'
   | 'brain:updateTemplates'
+  | 'brain:tidy'
+  | 'brain:tidyRetry'
+  | 'brain:tidyTakeBack'
   | 'brain:openFolder'
   | 'brain:pages'
   | 'brain:book'
@@ -181,6 +251,7 @@ type BrainChannels =
   | 'brain:write'
   | 'brain:search'
   | 'brain:relevant'
+  | 'brain:taskUse'
   | 'brain:ask'
   | 'brain:askStop'
   | 'brainAsk:load'
@@ -199,6 +270,7 @@ export type BrainRunner = Pick<
   | 'held'
   | 'release'
   | 'stopJob'
+  | 'markByHand'
 >;
 
 export type BrainHandlerDeps = {
@@ -206,6 +278,8 @@ export type BrainHandlerDeps = {
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
   /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
   signIn?: RepoSignInDeps;
+  /** Shellie's own sign-in to GitHub (createGithubSignIn); absent: not offered (no GitHub app in this build, tests). */
+  github?: GithubSignIn;
   /** Converts pictures in formats the agent cannot view (createRasterizer); absent in tests. */
   rasterize?: Rasterize;
   git: GitClient;
@@ -217,13 +291,22 @@ export type BrainHandlerDeps = {
   /** The brain's Claude terminal (main); absent in tests that do not open one. */
   terminals?: Pick<ReturnType<typeof createBrainTerminals>, 'open' | 'kill'>;
   mirrorAuth: (connectionId: string, gitUrl: string) => MirrorAuth;
-  tracker: (connectionId: string) => Pick<Tracker, 'wikis' | 'wikiPages'>;
+  tracker: (connectionId: string) => {
+    wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
+  };
   connections: {
-    get(id: string): Pick<Connection, 'organizationUrl' | 'project' | 'user'>;
+    get(id: string): Pick<
+      Connection,
+      'organizationUrl' | 'project' | 'user'
+    > & {
+      provider?: TrackerProvider;
+    };
     list(): Pick<Connection, 'id' | 'organizationUrl' | 'project' | 'user'>[];
     token(id: string): Promise<string>;
   };
   task: (taskId: string) => Task;
+  /** The transcript files of the task's Claude Code sessions that were saved; absent in most tests (none). */
+  claudeSessionFiles?: (task: Task) => string[];
   repos: () => Pick<Repo, 'id' | 'connectionId'>[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
   broadcast: <K extends 'brain:changed' | 'brain:shareProgress'>(
@@ -239,8 +322,19 @@ export type BrainHandlerDeps = {
   /** Telemetry scrubs these from now on (a brain's name and path). */
   remember: (values: string[]) => void;
   event: (name: string, props?: TelemetryProps) => void;
+  /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
+  azure?: BrainAzure;
   /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
+  /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
+  /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
+  runLog?: Pick<RunLog, 'read' | 'remove'>;
+  /** The ledger's records once loaded, and a record's session (LedgerService.lookup); absent: runs cost nothing. */
+  runLedger?: () => Promise<{
+    records: Iterable<CostRecord>;
+    sessionOf: (recordId: string) => string | null;
+  }>;
   /** Creates the repo a brain is shared to, and reads one to join; tests pass a fake (default: AdoClient). */
   ado?: (
     organizationUrl: string,
@@ -248,6 +342,11 @@ export type BrainHandlerDeps = {
   ) => ReturnType<NonNullable<ShareDeps['ado']>> &
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
+  /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
+  ontology?: Pick<
+    ReturnType<typeof createOntologyPass>,
+    'queueBackfill' | 'queueTagging'
+  >;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
 };
@@ -277,26 +376,20 @@ const OPENABLE = new Set([
   '.wmf',
 ]);
 const BUSY = 'A brain job is running; try again later';
+const ONTOLOGY_BUSY =
+  'Shellie is working on the ontology; try again when that is done.';
+const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
-
-/** What a skill run writes; committed after a job succeeds so Health does not count it as an outside edit. */
-const JOB_OUTPUT = [
-  'wiki',
-  'index.md',
-  'log.md',
-  'brain/state.json',
-  'brain/pictures-skipped.json',
-  'brain/book.json',
-  'reads',
-  'brain/reads.json',
-];
 
 /** The message of the commit a job start makes of edits done outside a job; not 'Brain:', so Health keeps them. */
 export const OUTSIDE_EDIT_MESSAGE = 'Edited outside a capture';
 
 /** The job output paths git can stage: on disk, or tracked (deleted since). An adopted brain may lack some. */
-async function stageable(git: GitClient, brainDir: string): Promise<string[]> {
+async function stageable(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<string[]> {
   const tracked = (await git.run(brainDir, ['ls-files', '--', ...JOB_OUTPUT]))
     .split('\n')
     .filter(Boolean);
@@ -314,7 +407,7 @@ async function stageable(git: GitClient, brainDir: string): Promise<string[]> {
  * stages the job's output paths and commits them when anything changed, nothing else.
  */
 export function commitJobOutput(
-  git: GitClient,
+  git: Pick<GitClient, 'run'>,
   brainDir: string,
   message: string,
   brainName = 'Brain',
@@ -531,26 +624,37 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
-  /** Queues a conflict's settle, unless one for it is queued, running or paused already. */
+  /**
+   * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
+   * paused already: that one becomes the person's.
+   */
   const queueSettle = (id: string, conflictId: string) => {
     const waiting = d.runner
       .jobs(id)
-      .some(
+      .find(
         (j) =>
           j.kind === 'settle' &&
           j.conflict === conflictId &&
           PENDING.has(j.status),
       );
-    if (!waiting)
-      d.runner.enqueue(id, 'settle', null, { conflict: conflictId });
+    if (waiting) d.runner.markByHand(id, waiting.id);
+    else
+      d.runner.enqueue(id, 'settle', null, {
+        conflict: conflictId,
+        byHand: true,
+      });
   };
-  /** Queues a capture on the model asked for (Capture with), checked before anything is written; none is the brain's. */
+  /**
+   * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
+   * is written; none is the brain's.
+   */
   const captureWith = (model: string | undefined) => {
     const m = model ? checkModel(model) : null;
     return (id: string, source: string) =>
-      m
-        ? d.runner.enqueue(id, 'capture', source, { model: m })
-        : d.runner.enqueue(id, 'capture', source);
+      d.runner.enqueue(id, 'capture', source, {
+        ...(m && { model: m }),
+        byHand: true,
+      });
   };
   const changed = (brainId: string) =>
     d.broadcast('brain:changed', { brainId });
@@ -572,6 +676,8 @@ export function createBrainHandlers(
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
     forgetBrainActivity(b.path);
+    // Archiving keeps the log; only a brain gone from this computer loses it.
+    await d.runLog?.remove(id);
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
@@ -585,7 +691,17 @@ export function createBrainHandlers(
     installId: myInstall,
     ado: d.ado,
     signIn: d.signIn,
+    github: d.github,
     now: d.now,
+  };
+  const azure = (): BrainAzure => {
+    if (!d.azure) throw new Error('Azure is not set up in this build');
+    return d.azure;
+  };
+  /** Shellie's GitHub sign-in, or the words for a build that has none. */
+  const github = (): GithubSignIn => {
+    if (!d.github) throw new Error("Shellie's GitHub sign-in is not set up");
+    return d.github;
   };
   const shareDeps: ShareDeps = {
     brains: d.brains,
@@ -610,6 +726,44 @@ export function createBrainHandlers(
     const b = d.brains.get(id);
     if (!b) throw new Error(`Unknown brain ${id}`);
     return b;
+  };
+  /** Scrubs the values in one pass; a failure says what to do and nothing of a value (an error may hold a path named after it). */
+  const scrubOrSay = async (dir: string, values: string[]) => {
+    try {
+      return await scrubBrain(d.git, dir, values);
+    } catch (e) {
+      console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
+      throw new Error(
+        'The scrub stopped halfway; check the brain folder with git status and try again',
+      );
+    }
+  };
+  /** After a scrub: a shared brain held for a secret folds its unsent commits into one, so the old text never goes out. */
+  const afterScrub = async (id: string) => {
+    if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
+      await d.sync
+        .squashUnsent(id)
+        .catch((e: unknown) =>
+          console.error('[brain] fold unsent commits', errorMessage(e)),
+        );
+      void d.sync.push(id);
+    }
+    changed(id);
+  };
+  /** Whether an ontology job of the brain is queued, running or paused here. */
+  const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
+  /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
+  const backfillHere = async (b: Brain): Promise<BackfillHere> => {
+    const keptHere = isAutomatic(b, await myInstall());
+    return {
+      applyPending: ontologyJobPending(d.runner.jobs(b.id), 'apply'),
+      keptHere,
+      keeper: keptHere
+        ? null
+        : ((await keeperOf(b.path, await myInstall()).catch(() => null))
+            ?.name ?? null),
+      now: now().getTime(),
+    };
   };
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
@@ -692,12 +846,20 @@ export function createBrainHandlers(
       noted,
     });
 
+  /** The project's Azure DevOps wikis; a GitHub project has none to read into a brain. */
+  const wikiOf = (connectionId: string) => {
+    if (!azureOnly(d.connections.get(connectionId)))
+      throw new Error(
+        'A wiki can be read into a brain for Azure DevOps projects only.',
+      );
+    return d.tracker(connectionId).wiki;
+  };
   const mirror = async (b: Brain): Promise<RefreshResult> => {
     const wiki = b.wiki;
     if (!wiki) return { ok: false, message: 'This brain has no wiki' };
     try {
       const root = await rootGitItemPath(wiki, () =>
-        d.tracker(b.connectionId).wikiPages(b.project, wiki.wikiId),
+        wikiOf(b.connectionId).wikiPages(b.project, wiki.wikiId),
       );
       if (!root.ok) return root;
       const org = d.connections.get(b.connectionId).organizationUrl;
@@ -726,15 +888,43 @@ export function createBrainHandlers(
   };
   // One refresh per brain at a time (the button and the scheduler share it).
   const refreshing = new Map<string, Promise<RefreshResult>>();
-  const refresh = async (id: string): Promise<RefreshResult> => {
+  /** `byHand`: the Refresh button, not the scheduler or a task being set up. */
+  const refresh = async (
+    id: string,
+    byHand = false,
+  ): Promise<RefreshResult> => {
     const b = brainOf(id);
     // An archived brain's mirror stays as it is; the scheduler skips it, a click gets the answer.
     if (b.archived) return { ok: false, message: ARCHIVED };
+    const startedAt = now().toISOString();
+    // A brain with no wiki chosen has no wiki runs: the page shows it as not set up.
+    const logRun = (r: RefreshResult | null) =>
+      b.wiki &&
+      recordRun(d.runs, {
+        brainId: id,
+        channel: 'wiki',
+        outcome: !r?.ok
+          ? 'failed'
+          : r.added + r.changed + r.removed > 0
+            ? 'changed'
+            : 'nothing',
+        startedAt,
+        byHand,
+        counts: r?.ok
+          ? {
+              added: r.added,
+              changed: r.changed,
+              removed: r.removed,
+              pictures: r.attachments,
+            }
+          : {},
+      });
     // The mirror commits in the brain folder: never while a job runs there (the runner retries its lock).
     let locked: boolean;
     try {
       locked = await acquireLock(b.path);
     } catch (e) {
+      logRun(null);
       return { ok: false, message: errorMessage(e) };
     }
     if (!locked) return { ok: false, message: BUSY };
@@ -742,9 +932,13 @@ export function createBrainHandlers(
     let r: RefreshResult;
     try {
       r = await mirror(b);
+    } catch (e) {
+      logRun(null);
+      throw e;
     } finally {
       await releaseLock(b.path).catch(() => undefined);
     }
+    logRun(r);
     d.event('brain.refresh', {
       outcome: r.ok ? 'ok' : 'failed',
       pages: pagesBucket(r.ok ? r.pages : 0),
@@ -759,7 +953,8 @@ export function createBrainHandlers(
         b.options.syncAfterRefresh &&
         r.added + r.changed + r.removed > 0
       )
-        d.runner.enqueue(id, 'sync');
+        // Marked as the refresh's, so the run log shows it on the wiki.
+        d.runner.enqueue(id, 'sync', null, { cause: 'refresh' });
       // New or changed pictures: one re-evaluation of the mirror, which checks for gaps when it starts.
       if (automatic && r.attachments > 0 && picturesReady(b))
         d.runner.enqueue(id, 'pictures', MIRROR_SOURCE);
@@ -768,7 +963,19 @@ export function createBrainHandlers(
     return r;
   };
 
-  return {
+  const updateTemplates = async (id: string, paths: string[]) => {
+    const b = brainOf(id);
+    // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
+    if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
+    await applyTemplates(d.git, b.path, b.name, paths);
+    // On a shared brain the new version goes to everyone.
+    await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());
+    // Jobs held for skills older than OpenCode's start now.
+    d.runner.release(id);
+    changed(id);
+  };
+
+  return privateOntologyErrors({
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
     'brainHome:remove': async () => d.home.remove(),
@@ -856,10 +1063,10 @@ export function createBrainHandlers(
     },
     'brain:delete': (id, deleteFolder) => deleteBrain(id, deleteFolder),
     'brain:pickFolder': () => d.pickFolder(),
-    'brain:wikis': (connectionId, project) =>
-      d.tracker(connectionId).wikis(project),
-    'brain:wikiPages': (connectionId, project, wikiId) =>
-      d.tracker(connectionId).wikiPages(project, wikiId),
+    'brain:wikis': async (connectionId, project) =>
+      wikiOf(connectionId).wikis(project),
+    'brain:wikiPages': async (connectionId, project, wikiId) =>
+      wikiOf(connectionId).wikiPages(project, wikiId),
     'brain:addFiles': async (id, files, model) => {
       const b = live(id);
       const capture = captureWith(model);
@@ -895,13 +1102,214 @@ export function createBrainHandlers(
       changed(id);
       return r;
     },
-    'brain:refresh': (id) => {
+    'brain:refresh': (id, background) => {
       const pending = refreshing.get(id);
       if (pending) return pending;
-      const p = refresh(id).finally(() => refreshing.delete(id));
+      const p = refresh(id, background !== true).finally(() =>
+        refreshing.delete(id),
+      );
       refreshing.set(id, p);
       return p;
     },
+    'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
+    'brain:ontology:map': async (id) => {
+      const b = brainOf(id);
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+        backfillHere(b),
+      ]);
+      const addedAfterAccept = await pagesAddedSince(
+        d.git,
+        dir,
+        record.acceptedAt,
+      );
+      return ontologyMapOf(dir, {
+        proposal,
+        record,
+        canTakeBack,
+        addedAfterAccept,
+        ...here,
+      });
+    },
+    'brain:ontology:status': async (id) => {
+      const b = brainOf(id);
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+        backfillHere(b),
+      ]);
+      return ontologyStatusOf(dir, {
+        proposal,
+        record,
+        canTakeBack,
+        ...here,
+      });
+    },
+    'brain:ontology:text': async (id) => {
+      const b = brainOf(id);
+      return ontologyTextOf(b.path, b.name);
+    },
+    'brain:ontology:check': async (id, text, asYaml) => {
+      const b = brainOf(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      const dir = b.path;
+      const [proposal, record, canTakeBack, here] = await Promise.all([
+        readProposal(dir),
+        readRecord(dir),
+        canTakeBackOntology(d.git, dir),
+        backfillHere(b),
+      ]);
+      return checkDraft(
+        dir,
+        b.name,
+        text,
+        {
+          proposal,
+          record,
+          canTakeBack,
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+          ...here,
+        },
+        asYaml === true,
+      );
+    },
+    'brain:ontology:save': async (id, text, asYaml, version) => {
+      const b = live(id);
+      if (typeof text !== 'string')
+        throw new Error('The text could not be read.');
+      // A batch running here would tag its pages against the module as it was.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      await (asYaml === true ? saveOntologyYaml : saveOntologyText)(
+        b.path,
+        d.git,
+        b.name,
+        text,
+        now(),
+        typeof version === 'number' ? version : undefined,
+      );
+      const { ontology } = await loadOntology(b.path);
+      const own = (x: { module: string }) => x.module !== 'core';
+      d.event('brain.ontology', {
+        action: 'edited',
+        kinds: Object.values(ontology.types).filter(own).length,
+        relations: Object.values(ontology.relations).filter(own).length,
+      });
+      changed(id);
+    },
+    'brain:ontology:tag': async (id, which) => {
+      live(id);
+      if (which !== 'unfit' && which !== 'all')
+        throw new Error('The choice could not be read.');
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
+      if (pages === 0)
+        throw new Error(
+          'There is nothing to tag: this brain has no kinds of its own, or the pages were written after the ontology last changed, so the agent followed it already.',
+        );
+      d.event('brain.ontology', { action: 'tagAsked', which });
+      changed(id);
+    },
+    'brain:ontology:accept': async (id, decisions, proposalId) => {
+      const b = live(id);
+      const parsed = DecisionsSchema.safeParse(decisions);
+      if (!parsed.success) throw new Error('The choices could not be read.');
+      if (typeof proposalId !== 'string')
+        throw new Error('The choices could not be read.');
+      // A batch running here would tag its pages against the module as it was and count them as offered under the
+      // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
+      // brain's keeper may be running one: its batch counts under the older accept, so the merge keeps the newer lists and
+      // those pages are offered again.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const { skipped } = await acceptProposal(
+        b.path,
+        d.git,
+        b.name,
+        parsed.data,
+        proposalId,
+        now(),
+      );
+      d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));
+      changed(id);
+      // The module is committed whatever happens next: the back-fill can be continued by hand.
+      await d.ontology
+        ?.queueBackfill(id)
+        .catch((e: unknown) =>
+          console.error('[brain] ontology back-fill', errorMessage(e)),
+        );
+      return { skipped };
+    },
+    'brain:ontology:dismiss': async (id) => {
+      const b = live(id);
+      // A proposal being made would land on top of the dismissal.
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      await dismissProposal(b.path, d.git, now());
+      d.event('brain.ontology', { action: 'dismissed' });
+      changed(id);
+    },
+    'brain:ontology:proposeAgain': async (id, questions) => {
+      const b = live(id);
+      const asked = cleanQuestions(questions);
+      if (!ontologyReady(b))
+        throw new Error('Update skills to propose an ontology');
+      if (b.sharing && !isAutomatic(b, await myInstall())) {
+        const keeper = await keeperOf(b.path, await myInstall());
+        throw new Error(
+          keeper
+            ? `${keeper.name}'s Shellie keeps this brain and proposes its ontology; ask there.`
+            : 'The Shellie that keeps this brain proposes its ontology; ask there.',
+        );
+      }
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      // The waiting proposal stays until the new job writes its own: one that fails, is stopped or is refused puts
+      // the file back as it was (the propose guard), so nothing a person was reviewing is lost.
+      // A person asked: Shellie may propose by itself again after this.
+      if ((await readRecord(b.path)).proposeFailures)
+        await saveRecord(d.git, b.path, (r) => ({ ...r, proposeFailures: 0 }));
+      d.runner.enqueue(id, 'ontology', null, {
+        target: 'propose',
+        ...(asked.length ? { input: JSON.stringify(asked) } : {}),
+        byHand: true,
+      });
+      changed(id);
+    },
+    'brain:ontology:takeBack': async (id) => {
+      const b = live(id);
+      if (ontologyPending(id)) throw new Error(ONTOLOGY_BUSY);
+      const r = await takeBackOntology(d.git, b.path, now());
+      if (!r.ok) throw new Error(r.reason);
+      d.event('brain.ontology', {
+        action: 'takenBack',
+        pages: r.pages.length,
+      });
+      changed(id);
+    },
+    'brain:ontology:continue': async (id) => {
+      const b = live(id);
+      // By hand: the day's wait after a failed batch ends here (the keeper's wait is the keeper's to end).
+      if (
+        isAutomatic(b, await myInstall()) &&
+        (await readRecord(b.path)).failedAt !== null
+      )
+        await saveRecord(d.git, b.path, (r) => ({ ...r, failedAt: null }));
+      await d.ontology?.queueBackfill(id);
+      changed(id);
+    },
+    'brain:azure:overviews': (id) => azure().overviews(id),
+    'brain:azure:choices': (id, subscriptionId) =>
+      azure().choices(id, subscriptionId),
+    'brain:azure:save': (id, config) => azure().save(id, config),
+    'brain:azure:read': (id) => azure().read(id),
+    'brain:azure:stop': async (id) => azure().stop(id),
     'brain:run': async (id, kind, source, model) => {
       const b = live(id);
       // A settle runs only from its decision (brain:settle).
@@ -915,6 +1323,8 @@ export function createBrainHandlers(
         return captureWith(model)(id, source);
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
+      if (kind === 'tidy' && !tidyReady(b))
+        throw new Error('Update skills to tidy');
       // A Sync from Run now also arranges a missing book, as its own job: plain /sync leaves the book alone.
       let arrange = false;
       if (kind === 'sync' && bookReady(b)) {
@@ -922,13 +1332,18 @@ export function createBrainHandlers(
         arrange = pages.length > 0 && !(await readBook(b.path, pages));
       }
       // Judged last, in the turn that queues: a book job queued while the reads were in flight is seen.
-      if (
+      const book =
         arrange &&
-        d.runner.jobs(id).some((j) => isBookJob(j) && PENDING.has(j.status))
-      )
+        d.runner.jobs(id).find((j) => isBookJob(j) && PENDING.has(j.status));
+      if (book) {
+        // The book job already waiting becomes the person's.
+        d.runner.markByHand(id, book.id);
         arrange = false;
-      const job = d.runner.enqueue(id, kind, source ?? null);
-      if (arrange) d.runner.enqueue(id, 'sync', null, { background: true });
+      }
+      const job = d.runner.enqueue(id, kind, source ?? null, { byHand: true });
+      // The book job waits in the background lane, and is still the person's.
+      if (arrange)
+        d.runner.enqueue(id, 'sync', null, { background: true, byHand: true });
       return job;
     },
     'brain:conflicts': async (id) => {
@@ -952,6 +1367,10 @@ export function createBrainHandlers(
           conflicts: {
             ...f.conflicts,
             [decision.id]: {
+              // A dream's raised conflict keeps its record of origin.
+              ...(f.conflicts[decision.id]?.raised && {
+                raised: f.conflicts[decision.id].raised,
+              }),
               settled: {
                 at,
                 status: 'pending',
@@ -1016,10 +1435,16 @@ export function createBrainHandlers(
     },
     'brain:answer': async (id, conflictId, text) => {
       const b = live(id);
-      const { state } = await readState(b.path);
-      const f = (state?.findings ?? []).find(
-        (x) => conflictIdOf(x) === conflictId,
-      );
+      const [{ state }, saved] = await Promise.all([
+        readState(b.path),
+        readConflicts(b.path),
+      ]);
+      const f = [
+        ...(state?.findings ?? []),
+        ...(saved.conflicts[conflictId]?.raised
+          ? [saved.conflicts[conflictId].raised.finding]
+          : []),
+      ].find((x) => conflictIdOf(x) === conflictId);
       const question = f ? (conflictOf(f)?.question ?? f.detail) : 'a conflict';
       // A source the settle reads: no capture of its own.
       const r = await addSource(
@@ -1058,8 +1483,9 @@ export function createBrainHandlers(
     },
     'brain:syncNow': async (id) => {
       if (!live(id).sharing || !d.sync) return;
-      await d.sync.pull(id);
-      await d.sync.push(id);
+      // The person's Sync now: both are logged by hand.
+      await d.sync.pull(id, { byHand: true });
+      await d.sync.push(id, { byHand: true });
     },
     'brain:share': async (input) => {
       // Only the three fixed homes reach telemetry, whatever the window sent.
@@ -1093,6 +1519,25 @@ export function createBrainHandlers(
         installId: b.sharing ? await myInstall() : null,
       });
     },
+    'brain:runs': async (id) => {
+      brainOf(id);
+      // The log read and the ledger's readiness, together.
+      const [logged = [], ledger] = await Promise.all([
+        d.runLog?.read(id),
+        d.runLedger?.(),
+      ]);
+      // By end time: a rewritten line (a job turned failed) sits at the end of the file.
+      const byEnd = logged
+        .map((r) => ({ r, t: Date.parse(r.at) }))
+        .sort((a, b) => a.t - b.t)
+        .map((x) => x.r);
+      const runs = withTokens(
+        byEnd,
+        ledger?.records ?? [],
+        ledger?.sessionOf ?? (() => null),
+      );
+      return { since: runs[0]?.at ?? null, runs };
+    },
     'brain:stopSharing': async (id) => {
       brainOf(id);
       await stopSharing(shareDeps, id);
@@ -1114,7 +1559,18 @@ export function createBrainHandlers(
       keeperChange(id, (dir, me) => handOver(d.git, dir, me, target)),
     'brain:takeOver': (id) =>
       keeperChange(id, (dir, me) => takeOver(d.git, dir, me, now())),
-    'brain:previewJoin': (link, pat) => previewJoin(joinDeps, link, { pat }),
+    'brain:previewJoin': async (link, pat) => {
+      const p = await previewJoin(joinDeps, link, { pat });
+      const problem = p.github?.problem?.kind;
+      if (problem) d.event('brain.joinProblem', { problem });
+      return p;
+    },
+    'brain:githubSignIn:start': () => github().start(),
+    'brain:githubSignIn:cancel': async () => d.github?.cancel(),
+    'brain:githubSignIn:openPage': async () => d.github?.openPage(),
+    'brain:githubSignIn:signOut': async () => d.github?.signOut(),
+    'brain:githubSignIn:acceptInvitation': (id) =>
+      github().acceptInvitation(id),
     'brain:join': async (link, pat, via) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;
@@ -1172,33 +1628,37 @@ export function createBrainHandlers(
       d.runner.dropQueued(id, source);
       await removeSource(d.git, b.path, source);
       // Its claims come out of the pages; the Health check lists any link left to it meanwhile.
-      d.runner.enqueue(id, 'retract', source);
+      d.runner.enqueue(id, 'retract', source, { byHand: true });
       changed(id);
     },
     'brain:scrub': async (id, value) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
-      let r: { files: number; skipped: number };
-      try {
-        r = await scrubBrain(d.git, b.path, value);
-      } catch (e) {
-        // The error text may hold a path named after the value: nothing of it leaves main.
-        console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
-        throw new Error(
-          'The scrub stopped halfway; check the brain folder with git status and try again',
-        );
-      }
-      // A shared brain held for a secret: the unsent commits fold into one, so the scrubbed text never goes out.
-      if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
-        await d.sync
-          .squashUnsent(id)
-          .catch((e: unknown) =>
-            console.error('[brain] fold unsent commits', errorMessage(e)),
-          );
-        void d.sync.push(id);
-      }
-      changed(id);
+      const r = await scrubOrSay(b.path, [value]);
+      await afterScrub(id);
       return r;
+    },
+    'brain:scrubFound': async (id, files) => {
+      const b = brainOf(id);
+      if (d.runner.running(id)) throw new Error(BUSY);
+      // What the scan flags in those files, read here: the values never leave main.
+      const values = new Set<string>();
+      for (const f of files) {
+        const rel = brainRel(f);
+        if (!rel) continue;
+        const text = await fs
+          .readFile(absPath(b.path, rel), 'utf8')
+          .catch(() => '');
+        for (const v of secretValues(text)) values.add(v);
+      }
+      const found = [...values].filter(
+        (v) => v.trim().length >= SCRUB_MIN_LENGTH,
+      );
+      if (!found.length) return { values: 0, files: 0 };
+      // One pass and one commit for all of them; a file two values touched counts once.
+      const r = await scrubOrSay(b.path, found);
+      await afterScrub(id);
+      return { values: found.length, files: r.files };
     },
     'brain:verify': async (id, page) => {
       const b = brainOf(id);
@@ -1218,15 +1678,63 @@ export function createBrainHandlers(
       const b = brainOf(id);
       return templateDiff(b.path, b.name);
     },
-    'brain:updateTemplates': async (id, paths) => {
-      const b = brainOf(id);
-      // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
-      if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
-      await applyTemplates(d.git, b.path, b.name, paths);
-      // On a shared brain the new version goes to everyone.
-      await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());
-      // Jobs held for skills older than OpenCode's start now.
-      d.runner.release(id);
+    'brain:updateTemplates': async (id, paths) => updateTemplates(id, paths),
+    'brain:tidy': async (id) => {
+      const b = live(id);
+      // One click: skills from before /tidy are brought up to date first, every managed file that differs.
+      if (!tidyReady(b)) {
+        const differing = (await templateDiff(b.path, b.name))
+          .filter((f) => f.status !== 'same')
+          .map((f) => f.path);
+        await updateTemplates(id, differing);
+      }
+      const pending = d.runner
+        .jobs(id)
+        .find((j) => j.kind === 'tidy' && PENDING.has(j.status));
+      // A tidy already waiting (the automatic one) becomes the person's.
+      if (pending) d.runner.markByHand(id, pending.id);
+      else d.runner.enqueue(id, 'tidy', null, { byHand: true });
+    },
+    'brain:tidyRetry': async (id) => {
+      const b = live(id);
+      const file = await readTidy(b.path);
+      const aside = new Set(
+        sortFindings(await ownFindings(b.path), file).setAside.map(findingKey),
+      );
+      await saveTidy(d.git, b.path, (f) =>
+        aside.size
+          ? prune(
+              f,
+              new Set(Object.keys(f.findings).filter((k) => !aside.has(k))),
+            )
+          : f,
+      );
+      changed(id);
+    },
+    'brain:tidyTakeBack': async (id, commit) => {
+      const b = live(id);
+      const r = await takeBackTidy(d.git, b.path, String(commit));
+      if (!r.ok) throw new Error(r.reason);
+      // What the pages have again is the person's choice: no tidy fixes it a second time.
+      const pages = new Set(r.pages);
+      const back = (await ownFindings(b.path))
+        .filter((f) => TIDY_KINDS.has(f.kind) && pages.has(f.page))
+        .map(findingKey);
+      await saveTidy(d.git, b.path, (f) => ({
+        version: 1,
+        findings: {
+          ...f.findings,
+          ...Object.fromEntries(
+            back.map((k) => [
+              k,
+              {
+                attempts: f.findings[k]?.attempts ?? 0,
+                takenBack: true as const,
+              },
+            ]),
+          ),
+        },
+      }));
       changed(id);
     },
     'brain:openFolder': async (id) => {
@@ -1246,7 +1754,11 @@ export function createBrainHandlers(
         .find(
           (j) => j.kind === 'write' && j.target === t && PENDING.has(j.status),
         );
-      return waiting ?? d.runner.enqueue(id, 'write', null, { target: t });
+      if (waiting) {
+        d.runner.markByHand(id, waiting.id);
+        return waiting;
+      }
+      return d.runner.enqueue(id, 'write', null, { target: t, byHand: true });
     },
     'brain:search': async (id, query) => searchBrain(brainOf(id).path, query),
     'brain:relevant': async (id, taskId) => {
@@ -1256,11 +1768,15 @@ export function createBrainHandlers(
       const taskMd = await fs
         .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
         .catch(() => '');
-      if (taskMd)
-        texts.push(
-          withoutContext(taskMd).split(/\r?\n/).slice(0, 200).join('\n'),
-        );
-      return relevantPages(await pageRows(b.path), taskWords(texts));
+      if (taskMd) texts.push(taskWordsText(taskMd));
+      return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));
+    },
+    'brain:taskUse': async (id, taskId) => {
+      const b = brainOf(id);
+      return claudeBrainUse(
+        d.claudeSessionFiles?.(d.task(taskId)) ?? [],
+        b.path,
+      );
     },
     'brain:ask': async (id, taskId, question, resume, key, resumeAgent) => {
       brainOf(id);
@@ -1337,5 +1853,36 @@ export function createBrainHandlers(
       await acceptDrop(d.git, b.path, source, where, now());
       changed(id);
     },
-  };
+  });
+}
+
+/** What telemetry gets when a `brain:ontology:*` call fails, with its channel: never the reason itself. */
+export const ONTOLOGY_FAILED_PUBLIC =
+  'An ontology call failed; its reason can name pages, kinds or people, so it is not sent.';
+
+/**
+ * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
+ * (the brain's slug) or a colleague. The person is shown the full sentence; telemetry gets a fixed one.
+ */
+function privateOntologyErrors<H extends object>(handlers: H): H {
+  const out = handlers as Record<string, unknown>;
+  for (const [channel, fn] of Object.entries(out)) {
+    if (!channel.startsWith('brain:ontology:') || typeof fn !== 'function')
+      continue;
+    const call = fn as (...args: unknown[]) => Promise<unknown>;
+    out[channel] = async (...args: unknown[]) => {
+      try {
+        return await call(...args);
+      } catch (e) {
+        const err = new PrivateMessageError(
+          errorMessage(e),
+          ONTOLOGY_FAILED_PUBLIC,
+          { cause: e },
+        );
+        if (e instanceof Error && e.stack) err.stack = e.stack;
+        throw err;
+      }
+    };
+  }
+  return handlers;
 }

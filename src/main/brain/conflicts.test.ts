@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { GitClient } from '../services/GitClient';
 import {
   conflictIdOf,
   conflictOf,
@@ -11,6 +12,7 @@ import {
 import {
   EMPTY_CONFLICTS,
   listConflicts,
+  raiseConflicts,
   readConflicts,
   updateConflicts,
   type ConflictsFile,
@@ -300,5 +302,99 @@ describe('conflicts.json', () => {
       'a',
       'b',
     ]);
+  });
+});
+
+describe('raised conflicts', () => {
+  const raised = (id: string, over: Partial<BrainFinding> = {}) => ({
+    raised: {
+      finding: finding({ conflict: conflict(id), ...over }),
+      by: 'dream' as const,
+      at: '2026-11-10T09:00:00.000Z',
+    },
+  });
+  const file = (conflicts: ConflictsFile['conflicts']): ConflictsFile => ({
+    version: 1,
+    conflicts,
+  });
+  it('lists a raised conflict as open', () => {
+    const r = listConflicts([], file({ r1: raised('r1') }), NOW);
+    expect(r.open.map((o) => o.id)).toEqual(['r1']);
+    expect(r.open[0].by).toBe('dream');
+  });
+  it('keeps a raised conflict after a lint replaced the findings', () => {
+    const r = listConflicts(
+      [finding({ kind: 'stale', page: 'wiki/s.md' })],
+      file({ r1: raised('r1') }),
+      NOW,
+    );
+    expect(r.open.map((o) => o.id)).toEqual(['r1']);
+  });
+  it('hides a raised conflict once settled', () => {
+    const r = listConflicts(
+      [],
+      file({
+        r1: {
+          ...raised('r1'),
+          settled: {
+            at: '2026-11-10T10:00:00.000Z',
+            status: 'done',
+            decision: decision('r1'),
+            page: null,
+            error: null,
+          },
+        },
+      }),
+      NOW,
+    );
+    expect(r.open).toEqual([]);
+    expect(r.settled.map((s) => s.id)).toEqual(['r1']);
+  });
+  it('a lint finding of the same id wins', () => {
+    const r = listConflicts(
+      [finding({ conflict: conflict('r1'), detail: 'from lint' })],
+      file({
+        r1: raised('r1', {
+          detail: 'from dream',
+          at: '2026-11-11T00:00:00.000Z',
+        }),
+      }),
+      NOW,
+    );
+    expect(r.open).toHaveLength(1);
+    expect(r.open[0].detail).toBe('from lint');
+    expect(r.open[0].by).toBeUndefined();
+  });
+});
+
+describe('raiseConflicts', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'brain-raise-'));
+    await mkdir(path.join(dir, 'brain'));
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+  it('writes the finding under its conflict id and commits it', async () => {
+    const calls: string[][] = [];
+    const git = {
+      run: async (_d: string, args: string[]) => {
+        calls.push(args);
+        if (args[0] === 'diff') throw new Error('staged');
+        return '';
+      },
+    } as unknown as GitClient;
+    const f = finding({ conflict: conflict('r1') });
+    await raiseConflicts(
+      git,
+      dir,
+      [f, finding({ kind: 'stale' })],
+      'Brain: dream: x',
+    );
+    const file = await readConflicts(dir);
+    expect(Object.keys(file.conflicts)).toEqual(['r1']);
+    expect(file.conflicts.r1.raised?.by).toBe('dream');
+    expect(
+      calls.some((c) => c[0] === 'commit' && c.includes('Brain: dream: x')),
+    ).toBe(true);
   });
 });

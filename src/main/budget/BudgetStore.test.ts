@@ -409,11 +409,11 @@ describe('BudgetStore.apply', () => {
     const s = await store([]);
     await s.apply({
       ...base,
-      records: [rec({ id: 'cc:f', model: 'claude-fable-5-2' })],
+      records: [rec({ id: 'cc:f', model: 'claude-fable-5-9' })],
     });
     expect(day(s)[0].costEur).toBeNull();
     const own = {
-      model: 'claude-fable-5-2',
+      model: 'claude-fable-5-9',
       inputPerM: 1,
       outputPerM: 1,
       cachedInputPerM: 1,

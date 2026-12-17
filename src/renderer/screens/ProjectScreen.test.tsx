@@ -35,7 +35,6 @@ const connection: Connection = {
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 };
 const other: Connection = { ...connection, id: 'c2', project: 'Platform' };
 const repo = (over: Partial<Repo>): Repo => ({
@@ -79,6 +78,7 @@ const item = (
   assignedTo: 'Dries Hoebeke',
   url: `https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/${id}`,
   project: 'Shellie',
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,

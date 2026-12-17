@@ -8,7 +8,8 @@ import {
   defaultSettings,
   type AppSettings,
 } from '../../shared/usage';
-import { priceBook } from '../pricing/priceBook';
+import { botsOf, type BotsAll, type BotsSettings } from '../../shared/bots';
+import { priceBook, withoutCovered } from '../pricing/priceBook';
 import { JsonFileStore } from './JsonFileStore';
 
 /**
@@ -24,7 +25,16 @@ export class SettingsStore {
   }
   async load() {
     const r = await this.store.load();
-    priceBook.set(this.store.value.prices);
+    // A model that got an official rate since its own price was set: the own one goes (it no longer applied, yet
+    // Settings still listed it as theirs).
+    const own = this.store.value.prices.own;
+    const kept = withoutCovered(own);
+    if (kept.length < own.length)
+      await this.update((cur) => ({
+        ...cur,
+        prices: { ...cur.prices, own: withoutCovered(cur.prices.own) },
+      }));
+    else priceBook.set(this.store.value.prices);
     return r;
   }
   get(): AppSettings {
@@ -41,7 +51,8 @@ export class SettingsStore {
     const saved = await this.store.update((cur) => {
       // Taken before `fn` runs: a caller that changes the draft in place cannot get past this.
       const dreaming = structuredClone(cur.dreaming);
-      return { ...fn(cur), dreaming };
+      const bots = structuredClone(cur.bots);
+      return { ...fn(cur), dreaming, bots };
     });
     // Every cost store reads its prices from the book.
     priceBook.set(saved.prices);
@@ -63,6 +74,24 @@ export class SettingsStore {
       projects: {
         ...all.projects,
         [connectionId]: fn(dreamingOf(all, connectionId)),
+      },
+    }));
+  }
+
+  /** The only writer of `bots` (the `bot:*` handlers and the bot scheduler); `update` keeps the block as stored. */
+  updateBots(fn: (current: BotsAll) => BotsAll): Promise<AppSettings> {
+    return this.store.update((cur) => ({ ...cur, bots: fn(cur.bots) }));
+  }
+
+  updateBotsOf(
+    connectionId: string,
+    fn: (current: BotsSettings) => BotsSettings,
+  ): Promise<AppSettings> {
+    return this.updateBots((all) => ({
+      ...all,
+      projects: {
+        ...all.projects,
+        [connectionId]: fn(botsOf(all, connectionId)),
       },
     }));
   }

@@ -96,6 +96,14 @@ describe('BrainTab', () => {
     });
   });
 
+  it("says the pages were picked from the task's name when it has no work item", () => {
+    show({}, task({ workItem: null }));
+    expect(
+      screen.getByText("Picked from the task's name. No AI used."),
+    ).toBeTruthy();
+    expect(screen.queryByText(/work item's words/)).toBeNull();
+  });
+
   it('names the task when it has no work item', () => {
     show({}, task({ workItem: null }));
     expect(
@@ -289,5 +297,58 @@ describe('BrainTab', () => {
       screen.getByRole('button', { name: "Open the brain's terminal" }),
     );
     await waitFor(() => expect(onTerminal).toHaveBeenCalledWith(def));
+  });
+
+  describe('how much the agent used the brain', () => {
+    const use = {
+      reads: 0,
+      files: [],
+      fileCount: 0,
+      searches: 0,
+      asks: 0,
+      sessions: 1,
+      chars: 0,
+    };
+
+    it('says what the agent did and how much came into its conversation', async () => {
+      show({
+        'brain:taskUse': () => ({
+          ...use,
+          asks: 2,
+          reads: 5,
+          fileCount: 4,
+          files: ['wiki/a.md'],
+          chars: 9_700,
+        }),
+      });
+      expect(
+        await screen.findByText(
+          "So far this task's agent asked the brain agent 2 questions and read 4 files itself, about 2,400 tokens into its conversation.",
+          { exact: false },
+        ),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: 'Help: what this counts' }),
+      ).toBeTruthy();
+    });
+
+    it('says so when the agent has not used it', async () => {
+      show({ 'brain:taskUse': () => use });
+      expect(
+        await screen.findByText(
+          "This task's agent has not used the brain yet.",
+          { exact: false },
+        ),
+      ).toBeTruthy();
+    });
+
+    it('says nothing for a task without a Claude Code session', async () => {
+      const a = show({ 'brain:taskUse': () => ({ ...use, sessions: 0 }) });
+      await waitFor(() =>
+        expect(a.calls.some((c) => c.channel === 'brain:taskUse')).toBe(true),
+      );
+      expect(screen.queryByText(/has not used the brain/)).toBeNull();
+      expect(screen.queryByText(/So far this task's agent/)).toBeNull();
+    });
   });
 });

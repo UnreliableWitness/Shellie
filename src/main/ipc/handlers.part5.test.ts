@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { fakeGithub } from '../test-helpers/fakeGithub';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { TimeStore } from '../time/TimeStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
@@ -15,6 +16,7 @@ import {
   type DreamApi,
   type DreamToSend,
 } from '../dreams/dreamHandlers';
+import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { createHandlers } from './handlers';
 import {
   telemetryEvents,
@@ -45,7 +47,7 @@ describe('handlers: time', () => {
   });
 });
 
-describe('handlers: time booking and write-back', () => {
+describe('handlers: time booking', () => {
   const WI = '/unreliablewitness/_apis/wit/workitems/48231';
   const finishOpts = (bookedSeconds?: number) => ({
     closeTerminals: true,
@@ -56,44 +58,17 @@ describe('handlers: time booking and write-back', () => {
     bookedSeconds,
   });
 
-  async function timeTask(
-    hx: Awaited<ReturnType<typeof harness>>,
-    writeTime: boolean,
-  ) {
+  async function timeTask(hx: Awaited<ReturnType<typeof harness>>) {
     const { t, c } = await linkedTask(hx);
-    await hx.h['connections:update'](c.id, { writeTimeToAdo: writeTime });
-    hx.server.route(
-      'GET',
-      '/unreliablewitness/Shellie/_apis/wit/workitemtypes',
-      {
-        body: {
-          value: [
-            {
-              name: 'User Story',
-              fields: [
-                { referenceName: 'Microsoft.VSTS.Scheduling.RemainingWork' },
-                { referenceName: 'Microsoft.VSTS.Scheduling.CompletedWork' },
-              ],
-            },
-          ],
-        },
-      },
-    );
     hx.server.route('GET', WI, {
-      body: {
-        fields: {
-          'System.WorkItemType': 'User Story',
-          'Microsoft.VSTS.Scheduling.RemainingWork': 5,
-          'Microsoft.VSTS.Scheduling.CompletedWork': 1,
-        },
-      },
+      body: { fields: { 'System.WorkItemType': 'User Story' } },
     });
     return { t, c };
   }
-  const patches = (hx: Awaited<ReturnType<typeof harness>>) =>
-    hx.server.requests.filter((r) => r.method === 'PATCH');
+  const workItemRequests = (hx: Awaited<ReturnType<typeof harness>>) =>
+    hx.server.requests.filter((r) => r.path.includes('/_apis/wit/'));
 
-  it('books the time without writing it when time writing is off', async () => {
+  it('finishing a task books time and calls no tracker', async () => {
     const events: [string, unknown][] = [];
     const hx = await harness(fakeCrypto(), {
       telemetry: {
@@ -101,137 +76,22 @@ describe('handlers: time booking and write-back', () => {
         event: (name, props) => events.push([name, props]),
       },
     });
-    const { t } = await timeTask(hx, false);
+    const { t } = await timeTask(hx);
+    const before = workItemRequests(hx).length;
     await hx.h['tasks:finish'](t.id, finishOpts(7200));
     const task = hx.store.state.tasks[0];
     expect(task.status).toBe('done');
-    expect(task.time).toMatchObject({
-      bookedSeconds: 7200,
-      writtenHours: 0,
-      syncError: null,
-    });
+    expect(task.time).toMatchObject({ bookedSeconds: 7200 });
     expect(typeof task.time?.measuredSeconds).toBe('number');
-    expect(patches(hx)).toEqual([]);
+    expect(workItemRequests(hx).slice(before)).toEqual([]);
     expect(events).toContainEqual(['time.booked', { closest: 'custom' }]);
-    await expect(hx.h['time:sync'](t.id)).rejects.toThrow(
-      'Writing time to Azure DevOps is off for this project. Turn it on in Settings > Project > Time.',
-    );
-  });
-
-  it("time:sync throws when the task's project has write-back off even if another project has it on", async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, false);
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    routeHealthyOrg(hx.server, 'other');
-    const other = await hx.h['connections:save']({
-      organizationUrl: `${hx.server.url}/other`,
-      project: 'Shellie',
-      pat: 'p2',
-    });
-    await hx.h['connections:update'](other.id, { writeTimeToAdo: true });
-    await expect(hx.h['time:sync'](t.id)).rejects.toThrow(
-      'Writing time to Azure DevOps is off for this project',
-    );
   });
 
   it('keeps no booking when Finish has no time to book', async () => {
     const hx = await harness();
-    const { t } = await timeTask(hx, true);
+    const { t } = await timeTask(hx);
     await hx.h['tasks:finish'](t.id, finishOpts());
     expect(hx.store.state.tasks[0].time).toBeNull();
-    expect(patches(hx)).toEqual([]);
-  });
-
-  it('writes Completed and Remaining Work when time writing is on', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    expect(patches(hx)).toHaveLength(1);
-    expect(JSON.parse(patches(hx)[0].body)).toEqual([
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.CompletedWork',
-        value: 3,
-      },
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.RemainingWork',
-        value: 3,
-      },
-    ]);
-    expect(hx.store.state.tasks[0]).toMatchObject({
-      status: 'done',
-      time: { bookedSeconds: 7200, writtenHours: 2, syncError: null },
-    });
-  });
-
-  it('finishes and warns when the time write fails, then time:sync retries it', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    hx.server.route('PATCH', WI, { status: 403, body: {} });
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    const task = hx.store.state.tasks[0];
-    expect(task.status).toBe('done');
-    expect(task.time?.writtenHours).toBe(0);
-    expect(task.time?.syncError).toBe(
-      'The token cannot write work items (needs Work Items: Read & write)',
-    );
-    expect(hx.broadcasts).toContainEqual({
-      event: 'notice',
-      payload: {
-        level: 'warn',
-        message:
-          'Task finished, but the time could not be written to the work item: The token cannot write work items (needs Work Items: Read & write). Use Retry on the Done page.',
-        go: { kind: 'task', taskId: t.id },
-      },
-    });
-    hx.server.route('PATCH', WI, { body: { id: 48231 } });
-    await hx.h['time:sync'](t.id);
-    expect(hx.store.state.tasks[0].time).toMatchObject({
-      writtenHours: 2,
-      syncError: null,
-    });
-  });
-
-  it('refetches the type fields once when the cached ones lack the work item type', async () => {
-    const hx = await harness();
-    const { t } = await timeTask(hx, true);
-    const TYPES = '/unreliablewitness/Shellie/_apis/wit/workitemtypes';
-    let typeCalls = 0;
-    hx.server.route('GET', TYPES, () => {
-      typeCalls++;
-      return {
-        body: {
-          value: [
-            { name: 'Bug', fields: [] },
-            ...(typeCalls > 1
-              ? [
-                  {
-                    name: 'User Story',
-                    fields: [
-                      {
-                        referenceName:
-                          'Microsoft.VSTS.Scheduling.CompletedWork',
-                      },
-                    ],
-                  },
-                ]
-              : []),
-          ],
-        },
-      };
-    });
-    await hx.h['tasks:finish'](t.id, finishOpts(7200));
-    expect(typeCalls).toBe(2);
-    expect(patches(hx)).toHaveLength(1);
-    expect(JSON.parse(patches(hx)[0].body)).toEqual([
-      {
-        op: 'add',
-        path: '/fields/Microsoft.VSTS.Scheduling.CompletedWork',
-        value: 3,
-      },
-    ]);
-    expect(hx.store.state.tasks[0].time?.writtenHours).toBe(2);
   });
 
   it('flushes the open active interval before booking at Finish', async () => {
@@ -252,7 +112,7 @@ describe('handlers: time booking and write-back', () => {
       },
     });
     time = hx.services.time;
-    const { t } = await timeTask(hx, false);
+    const { t } = await timeTask(hx);
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
     await hx.store.update((st) => {
       st.tasks[0].createdAt = hourAgo;
@@ -296,6 +156,78 @@ describe('handlers: estimate baseline at create', () => {
     await vi.waitFor(() =>
       expect(hx.services.time.baseline(`${c.id}:48231`)).toBe(6),
     );
+  });
+
+  it('records none for a GitHub issue and never asks for its estimate', async () => {
+    const hx = await harness();
+    // Nothing reaches github.com: every call is answered 404 here.
+    const asked: string[] = [];
+    const offline: typeof fetch = async (url) => {
+      asked.push(String(url));
+      return new Response('{"message":"Not Found"}', { status: 404 });
+    };
+    hx.services.trackers = new TrackerRegistry(
+      hx.connections,
+      offline,
+      async () => ['web'],
+    );
+    const c = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    const estimate = vi.spyOn(
+      hx.services.trackers.tracker(c.id).items,
+      'estimate',
+    );
+    const done = hx.setupDone();
+    await hx.h['tasks:create'](
+      hx.input({
+        openShell: false,
+        workItem: {
+          id: '4',
+          type: 'Bug',
+          title: 'Login fails',
+          url: null,
+          project: 'web',
+        },
+        branch: 'bug/4-login-fails',
+      }),
+    );
+    await done;
+    expect(estimate).not.toHaveBeenCalled();
+    expect(hx.services.time.baseline(`${c.id}:web#4`)).toBeNull();
+    expect(asked.every((u) => u.startsWith('https://api.github.com/'))).toBe(
+      true,
+    );
+  });
+
+  it("names a GitHub project's repositories as GitHub does, and none for Azure DevOps", async () => {
+    const hx = await harness();
+    const ado = await connect(hx);
+    expect(await hx.h['repos:githubNames'](ado.id)).toEqual([]);
+    const gh = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, gh.id);
+    vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
+      'git@github.com:Acme/web-app.git',
+    );
+    expect(await hx.h['repos:githubNames'](gh.id)).toEqual([
+      { repoId: hx.added.id, name: 'web-app' },
+    ]);
   });
 
   it('still creates the task when Azure DevOps fails', async () => {
@@ -997,7 +929,7 @@ describe('handlers: dreams', () => {
       await hx.h['repos:setConnection'](hx.added.id, c.id);
       if (remote)
         vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(remote);
-      const client = hx.services.trackers.client(c.id);
+      const client = hx.services.trackers.adoClient(c.id);
       vi.spyOn(client, 'repositoryId').mockResolvedValue('repo-1');
       const findActive = vi
         .spyOn(client, 'findActivePullRequest')
@@ -1064,6 +996,49 @@ describe('handlers: dreams', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
+    it("opens a GitHub project's pull request through pulls.create, with no item", async () => {
+      const { hx, create: adoCreate } = await withPublish(
+        'git@github.com:acme/web.git',
+      );
+      const gh = await hx.connections.save({
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: '',
+        pat: 'gh-token',
+        github: { owner: 'acme', ownerKind: 'organization', board: null },
+      });
+      await hx.h['repos:setConnection'](hx.added.id, gh.id);
+      const pulls = hx.services.trackers.tracker(gh.id).pulls;
+      const findOpen = vi.spyOn(pulls, 'findOpen').mockResolvedValue(null);
+      const create = vi.spyOn(pulls, 'create').mockResolvedValue({
+        id: 5,
+        url: 'https://github.com/acme/web/pull/5',
+        repositoryId: 'web',
+        status: 'active',
+        isDraft: false,
+      });
+      expect(await hx.h['dream:prTarget'](hx.added.id)).toEqual({
+        available: true,
+        reason: null,
+      });
+      expect(await hx.h['dream:pr'](hx.added.id)).toEqual({
+        kind: 'pr',
+        id: 5,
+        url: 'https://github.com/acme/web/pull/5',
+      });
+      const repo = { place: 'web', name: 'web' };
+      expect(findOpen).toHaveBeenCalledWith(repo, dreamBranch);
+      expect(create).toHaveBeenCalledWith(repo, {
+        source: dreamBranch,
+        target: 'main',
+        title: 'Dream: A rule',
+        description: expect.stringContaining('Asked twice'),
+        item: null,
+        isDraft: false,
+      });
+      expect(adoCreate).not.toHaveBeenCalled();
+    });
+
     it('refuses to push a stored secret, without naming it, until Push anyway', async () => {
       const { hx, onOrigin, create } = await withPublish();
       await hx.h['secrets:save']({
@@ -1120,5 +1095,445 @@ describe('handlers: dreams', () => {
       expect(await hx.h['dream:pr'](hx.added.id)).toMatchObject({ kind: 'pr' });
       expect(push.mock.calls[1][3]).toEqual({ forceWithLease: true });
     });
+  });
+});
+
+describe('handlers: Finish with a pull request on GitHub', () => {
+  it('makes the pull request without a Closes line for an issue typed by hand', async () => {
+    const hx = await harness();
+    const bare = addOrigin(hx.repo);
+    const c = await hx.connections.save({
+      provider: 'github',
+      organizationUrl: 'https://github.com/acme',
+      project: '',
+      pat: 'gh-token',
+      github: { owner: 'acme', ownerKind: 'organization', board: null },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    vi.spyOn(hx.services.git, 'remoteUrl').mockResolvedValue(
+      'git@github.com:acme/web.git',
+    );
+    const pulls = hx.services.trackers.tracker(c.id).pulls;
+    vi.spyOn(pulls, 'findOpen').mockResolvedValue(null);
+    const create = vi.spyOn(pulls, 'create').mockResolvedValue({
+      id: 5,
+      url: 'https://github.com/acme/web/pull/5',
+      repositoryId: 'web',
+      status: 'active',
+      isDraft: true,
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        baseRef: 'origin/main',
+        openShell: false,
+        workItem: {
+          id: '4',
+          type: 'Bug',
+          title: 'Login fails',
+          url: null,
+          project: null,
+        },
+        branch: 'bug/4-login-fails',
+      }),
+    );
+    await done;
+    commitFile(t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      createPullRequest: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(git(bare, 'branch', '--list', t.branch).trim()).toContain(t.branch);
+    expect(create).toHaveBeenCalledWith(
+      { place: 'web', name: 'web' },
+      expect.objectContaining({ source: t.branch, item: null }),
+    );
+  });
+});
+
+describe('handlers: connecting a GitHub project', () => {
+  const BOARD = {
+    number: 3,
+    id: 'PVT_3',
+    title: 'Shellie Test',
+    statusFieldId: 'F_status',
+    iterationFieldId: 'F_sprint',
+  };
+  const START = {
+    moveToInProgress: true,
+    assignToMe: true,
+    stateOverrides: {},
+  };
+  /** A GitHub that knows anna-x, the organization acme and its board 3. */
+  const github = () =>
+    fakeGithub(
+      {
+        'GET /user': { body: { login: 'anna-x', name: 'Anna' } },
+        'GET /users/acme': { body: { login: 'acme' } },
+        'GET /user/orgs': { body: [{ login: 'acme' }] },
+      },
+      () => ({
+        body: { data: { organization: { projectV2: { id: 'PVT_3' } } } },
+      }),
+    );
+  async function setup(signInToken: string | null = null) {
+    const gh = github();
+    const tel = telemetryEvents();
+    const forget = vi.fn();
+    const hx = await harness(fakeCrypto(), {
+      githubFetch: gh.fetch,
+      telemetry: tel.telemetry,
+      githubConnect: {
+        start: vi.fn(),
+        cancel: vi.fn(),
+        openPage: vi.fn(),
+        token: () => signInToken,
+        forget,
+      },
+    });
+    // Calls through a saved connection's tracker go to the same stand-in GitHub.
+    const h = createHandlers({
+      ...hx.services,
+      trackers: new TrackerRegistry(hx.connections, gh.fetch, async () => []),
+    });
+    return { hx, h, gh, tel, forget };
+  }
+
+  it('saves the owner and board with the sign-in token, sets the status and lets the token go', async () => {
+    const t = await setup('gho_signed');
+    await t.hx.settings.update((cur) => ({
+      ...cur,
+      onboarding: { ...cur.onboarding, tracker: 'none' },
+    }));
+    const c = await t.h['github:connect:save']({
+      auth: { signIn: true },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(c).toMatchObject({
+      provider: 'github',
+      name: 'acme',
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shellie Test',
+      status: 'ok',
+      user: 'Anna',
+      userUniqueName: 'anna-x',
+      github: { owner: 'acme', ownerKind: 'organization', board: BOARD },
+    });
+    expect(await t.hx.connections.token(c.id)).toBe('gho_signed');
+    expect(t.gh.calls.every((x) => x.auth === 'Bearer gho_signed')).toBe(true);
+    expect(t.forget).toHaveBeenCalled();
+    expect(t.hx.broadcasts.some((b) => b.event === 'connections:changed')).toBe(
+      true,
+    );
+    expect(t.tel.named('connection.saved')).toEqual([
+      [
+        'connection.saved',
+        { connections: 1, provider: 'github', way: 'sign-in' },
+        undefined,
+      ],
+    ]);
+    expect(t.hx.settings.get().onboarding.tracker).toBeNull();
+    expect(JSON.stringify(t.hx.broadcasts)).not.toContain('gho_signed');
+  });
+
+  it('refuses without a sign-in and saves nothing', async () => {
+    const t = await setup(null);
+    await expect(
+      t.h['github:connect:save']({
+        auth: { signIn: true },
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow('Sign in with GitHub first.');
+    expect(t.hx.connections.list()).toEqual([]);
+  });
+
+  it('does not save a token GitHub rejects', async () => {
+    const t = await setup();
+    const bad = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    const h = createHandlers({ ...t.hx.services, githubFetch: bad.fetch });
+    await expect(
+      h['github:connect:save']({
+        auth: { pat: 'ghp_bad' },
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow(/rejected the token/);
+    expect(t.hx.connections.list()).toEqual([]);
+  });
+
+  it('keeps the stored token when the board changes, and replaces it on Update token', async () => {
+    const t = await setup();
+    const first = await t.h['github:connect:save']({
+      auth: { pat: ' ghp_first ' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    expect(first.project).toBe('acme');
+    expect(t.tel.named('connection.saved').at(-1)?.[1]).toMatchObject({
+      way: 'token',
+    });
+    const moved = await t.h['github:connect:save']({
+      auth: { connectionId: first.id },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(moved.id).toBe(first.id);
+    expect(moved.github?.board).toEqual(BOARD);
+    expect(await t.hx.connections.token(first.id)).toBe('ghp_first');
+    expect(t.tel.named('connection.saved').at(-1)?.[1]).not.toHaveProperty(
+      'way',
+    );
+    const updated = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_second' },
+      tokenFor: first.id,
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    expect(updated.id).toBe(first.id);
+    // Any save lets go of a sign-in token, whatever the auth.
+    expect(t.forget).toHaveBeenCalledTimes(3);
+    expect(t.hx.connections.list()).toHaveLength(1);
+    expect(await t.hx.connections.token(first.id)).toBe('ghp_second');
+    await expect(
+      t.h['github:connect:save']({
+        auth: { connectionId: first.id },
+        owner: 'globex',
+        ownerKind: 'organization',
+        board: null,
+        workItemOnStart: START,
+      }),
+    ).rejects.toThrow('A project keeps its owner.');
+  });
+
+  it('refuses a second Connect, or a Change board, to a board another project has', async () => {
+    const t = await setup();
+    const save = (
+      auth: { pat: string } | { connectionId: string },
+      board: typeof BOARD | null,
+      workItemOnStart = START,
+    ) =>
+      t.h['github:connect:save']({
+        auth,
+        owner: 'acme',
+        ownerKind: 'organization',
+        board,
+        workItemOnStart,
+      });
+    const onBoard = await save({ pat: 'ghp_a' }, BOARD);
+    const bare = await save({ pat: 'ghp_b' }, null);
+    const other = { ...START, moveToInProgress: false };
+    await expect(save({ pat: 'ghp_c' }, BOARD, other)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    await expect(save({ pat: 'ghp_c' }, null)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    await expect(save({ connectionId: bare.id }, BOARD)).rejects.toThrow(
+      'This board is already connected.',
+    );
+    expect(t.hx.connections.list()).toHaveLength(2);
+    expect(await t.hx.connections.token(onBoard.id)).toBe('ghp_a');
+    expect(t.hx.connections.get(onBoard.id).workItemOnStart).toEqual(START);
+    expect(t.hx.connections.get(bare.id).github?.board).toBeNull();
+    // Saving a project's own board again is not a clash.
+    expect((await save({ connectionId: onBoard.id }, BOARD)).id).toBe(
+      onBoard.id,
+    );
+  });
+
+  it('probes owners and boards with a typed token, and refuses a fine-grained one', async () => {
+    const t = await setup();
+    expect(await t.h['github:connect:probe']({ pat: 'ghp_x' })).toEqual({
+      login: 'anna-x',
+      owners: [
+        { login: 'anna-x', kind: 'user' },
+        { login: 'acme', kind: 'organization' },
+      ],
+      missingScopes: [],
+    });
+    await expect(
+      t.h['github:connect:probe']({ pat: 'github_pat_11X' }),
+    ).rejects.toMatchObject({
+      name: 'TrackerError',
+      kind: 'http',
+      message: expect.stringMatching(/fine-grained token/),
+    });
+    await expect(
+      t.h['github:connect:probe']({ signIn: true }),
+    ).rejects.toMatchObject({ name: 'TrackerError', kind: 'unauthorized' });
+    const ado = await t.hx.connections.save({
+      organizationUrl: 'https://dev.azure.com/uw',
+      project: 'P',
+      pat: 'p',
+    });
+    await expect(
+      t.h['github:connect:probe']({ connectionId: ado.id }),
+    ).rejects.toMatchObject({
+      name: 'TrackerError',
+      kind: 'http',
+      message: 'This is not a GitHub project.',
+    });
+  });
+
+  it('marks a saved GitHub project unauthorized when its probe is refused', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const revoked = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    const h = createHandlers({
+      ...t.hx.services,
+      trackers: new TrackerRegistry(
+        t.hx.connections,
+        revoked.fetch,
+        async () => [],
+      ),
+    });
+    await expect(
+      h['connections:probe']({ organizationUrl: '', connectionId: c.id }),
+    ).rejects.toThrow(/rejected the token/);
+    expect(t.hx.connections.get(c.id).status).toBe('unauthorized');
+  });
+
+  it('Update token refuses a token that cannot reach the project owner', async () => {
+    const t = await setup('gho_other');
+    const kept = await t.hx.connections.save({
+      organizationUrl: 'https://github.com/globex',
+      project: 'globex',
+      pat: 'ghp_kept',
+      provider: 'github',
+      github: { owner: 'globex', ownerKind: 'organization', board: null },
+    });
+    for (const auth of [{ pat: 'ghp_x' }, { signIn: true as const }])
+      await expect(
+        t.h['github:connect:save']({
+          auth,
+          tokenFor: kept.id,
+          owner: 'globex',
+          ownerKind: 'organization',
+          board: null,
+          workItemOnStart: START,
+        }),
+      ).rejects.toMatchObject({
+        name: 'TrackerError',
+        kind: 'unauthorized',
+        message:
+          'This token cannot reach globex. Sign in as an account that can.',
+      });
+    expect(await t.hx.connections.token(kept.id)).toBe('ghp_kept');
+    // An owner the token reaches is updated as before.
+    const acme = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const again = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_y' },
+      tokenFor: acme.id,
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    expect(again.id).toBe(acme.id);
+  });
+
+  it('asks to authorise the token for single sign-on, without marking it rejected', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      workItemOnStart: START,
+    });
+    const sso = fakeGithub({
+      'GET /user': {
+        status: 403,
+        body: {},
+        headers: {
+          'x-github-sso':
+            'required; url=https://github.com/orgs/acme/sso?authorization_request=abc',
+        },
+      },
+    });
+    const h = createHandlers({
+      ...t.hx.services,
+      trackers: new TrackerRegistry(
+        t.hx.connections,
+        sso.fetch,
+        async () => [],
+      ),
+    });
+    await expect(h['connections:verify'](c.id)).rejects.toMatchObject({
+      hint: 'sso',
+      message:
+        'Authorise this token for acme: https://github.com/orgs/acme/sso?authorization_request=abc',
+    });
+    expect(t.hx.connections.get(c.id).status).toBe('ok');
+  });
+
+  it('verifies and probes a saved GitHub project through GitHub, not Azure DevOps', async () => {
+    const t = await setup();
+    const c = await t.h['github:connect:save']({
+      auth: { pat: 'ghp_x' },
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: BOARD,
+      workItemOnStart: START,
+    });
+    await t.hx.connections.setStatus(c.id, 'unauthorized');
+    expect(await t.h['connections:verify'](c.id)).toMatchObject({
+      status: 'ok',
+      user: 'Anna',
+    });
+    expect(
+      await t.h['connections:probe']({
+        organizationUrl: 'ignored',
+        connectionId: c.id,
+      }),
+    ).toEqual({
+      user: 'Anna',
+      uniqueName: 'anna-x',
+      projects: [],
+      canListProjects: false,
+    });
+    await expect(
+      t.h['connections:saveMany']({
+        organizationUrl: 'https://github.com/acme',
+        pat: 'ghp_x',
+        projects: ['web'],
+        workItemOnStart: START,
+        provider: 'github',
+      }),
+    ).rejects.toThrow('Choose the GitHub owner');
   });
 });

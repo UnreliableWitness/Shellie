@@ -44,7 +44,6 @@ const conn = (id: string, project: string): Connection => ({
     assignToMe: true,
     stateOverrides: {},
   },
-  writeTimeToAdo: false,
 });
 const shop = conn('c1', 'Shop');
 const platform = conn('c2', 'Platform');
@@ -183,7 +182,6 @@ describe('SettingsScreen', () => {
             assignToMe: true,
             stateOverrides: {},
           },
-          writeTimeToAdo: false,
         },
       ],
       screen: repoScope,
@@ -246,7 +244,6 @@ describe('SettingsScreen', () => {
         assignToMe: true,
         stateOverrides: {},
       },
-      writeTimeToAdo: false,
     };
     const linked: Repo = { ...webshop, connectionId: 'c1' };
     const types = [
@@ -255,9 +252,9 @@ describe('SettingsScreen', () => {
         color: null,
         icon: null,
         states: [
-          { name: 'To Do', color: null, category: 'Proposed' },
-          { name: 'Doing', color: null, category: 'InProgress' },
-          { name: 'Done', color: null, category: 'Completed' },
+          { name: 'To Do', color: null, category: 'todo' },
+          { name: 'Doing', color: null, category: 'doing' },
+          { name: 'Done', color: null, category: 'done' },
         ],
       },
     ];
@@ -452,6 +449,23 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(box).not.toBeChecked());
   });
 
+  it('changing "When Shellie quits with terminals running" saves terminalsOnQuit', async () => {
+    const { calls } = installFakeApi({ 'settings:save': (next) => next });
+    render(<SettingsScreen />);
+    const select = await screen.findByRole('combobox', {
+      name: 'When Shellie quits with terminals running',
+    });
+    await waitFor(() => expect(select).toHaveValue('ask'));
+    expect(
+      [...(select as HTMLSelectElement).options].map((o) => o.text),
+    ).toEqual(['Ask', 'Keep them running', 'Stop them']);
+    await userEvent.selectOptions(select, 'Keep them running');
+    expect(
+      calls.find((c) => c.channel === 'settings:save')?.args[0],
+    ).toMatchObject({ terminalsOnQuit: 'keep' });
+    await waitFor(() => expect(select).toHaveValue('keep'));
+  });
+
   it('picks the theme, starting at System', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
@@ -485,16 +499,19 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -546,16 +563,19 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -587,16 +607,19 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,
@@ -649,16 +672,19 @@ describe('SettingsScreen', () => {
         alerts: { at80: true, forecastOver: true, at100: true },
       },
       sendTelemetry: true,
+      terminalsOnQuit: 'ask',
       prices: { own: [], usdToEur: 0.92 },
       editor: { default: null, repos: {} },
       secrets: { productionMinutes: 60 },
       dreaming: defaultDreamingAll(),
+      bots: { projects: {} },
       onboarding: {
         dismissedAt: null,
         agentsCheckedAt: '2026-10-22T09:00:00.000Z',
         tracker: null,
         brain: null,
         migrated: false,
+        setupDismissed: [],
       },
       defaultTerminals: {
         claude: true,

@@ -1,0 +1,127 @@
+/**
+ * The work item tags bots read and write. Azure DevOps keeps tags as one string, `a; b`, and matches
+ * them whatever their case; people type them by hand, so nothing here trusts case or spacing.
+ */
+export const BOT_TAGS = {
+  /** A computer is working on the item. */
+  claim: 'triaging',
+  done: 'triaged',
+  /** Tried and left alone; no computer takes the item until a person asks. */
+  failed: 'triage-failed',
+} as const;
+
+/** The Brain keeper's tags on a closed work item: the same three roles as Triage's, under names of its own. */
+export const KEEPER_TAGS = {
+  claim: 'brain-checking',
+  done: 'brain-checked',
+  failed: 'brain-check-failed',
+} as const;
+
+export type BotSize = 's' | 'm' | 'l';
+export type BotRisk = 'low' | 'medium' | 'high';
+
+const same = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export function parseTags(field: unknown): string[] {
+  if (typeof field !== 'string') return [];
+  return field
+    .split(';')
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
+}
+
+export function formatTags(tags: string[]): string {
+  return tags.join('; ');
+}
+
+export function hasTag(tags: string[], tag: string): boolean {
+  return tags.some((t) => same(t, tag));
+}
+
+const without = (tags: string[], tag: string) =>
+  tags.filter((t) => !same(t, tag));
+const withTag = (tags: string[], tag: string) =>
+  hasTag(tags, tag) ? tags : [...tags, tag];
+
+function valueOf<T extends string>(
+  tags: string[],
+  prefix: string,
+  values: readonly T[],
+): T | null {
+  for (const t of tags) {
+    const lower = t.trim().toLowerCase();
+    if (!lower.startsWith(prefix)) continue;
+    const v = values.find((x) => x === lower.slice(prefix.length));
+    if (v) return v;
+  }
+  return null;
+}
+
+export function sizeOf(tags: string[]): BotSize | null {
+  return valueOf(tags, 'size-', ['s', 'm', 'l']);
+}
+
+export function riskOf(tags: string[]): BotRisk | null {
+  return valueOf(tags, 'risk-', ['low', 'medium', 'high']);
+}
+
+export type KindTags = { claim: string; done: string; failed: string };
+
+/** A custom bot's three tags, named after the bot: `scope-guard-checking`, `-checked`, `-check-failed`. */
+export const customTags = (id: string): KindTags => ({
+  claim: `${id}-checking`,
+  done: `${id}-checked`,
+  failed: `${id}-check-failed`,
+});
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A kind's claim, done and failed tags, and what is done with them. A claim is two tags: the kind's claim tag
+ * (`triaging`), and a mark no other claim has (`triaging-3fa9c1`). The mark is what makes the claim safe: of two
+ * computers that send the very same tags at the same moment, Azure DevOps was seen to accept both (the second as
+ * "nothing to change"); with a mark each, it refuses one.
+ */
+export function tagOps(t: KindTags) {
+  const mark = new RegExp(`^${escaped(t.claim)}-[0-9a-f]{6}$`, 'i');
+  const claimMark = (token: string) => `${t.claim}-${token}`;
+  const withoutClaim = (tags: string[]) =>
+    without(tags, t.claim).filter((x) => !mark.test(x.trim()));
+  const withoutFailed = (tags: string[]) => without(tags, t.failed);
+  return {
+    tags: t,
+    claimMark,
+    withClaim: (tags: string[], token: string) => [
+      ...withTag(withoutClaim(tags), t.claim),
+      claimMark(token),
+    ],
+    withoutClaim,
+    /** Whether the claim on these tags is the one made with `token`. */
+    claimIs: (tags: string[], token: string) =>
+      hasTag(tags, t.claim) && hasTag(tags, claimMark(token)),
+    withFailed: (tags: string[]) => withTag(withoutClaim(tags), t.failed),
+    withoutFailed,
+    /** Finished: the claim and any failure come off, the done tag goes on. */
+    withDone: (tags: string[]) =>
+      withTag(withoutFailed(withoutClaim(tags)), t.done),
+  };
+}
+export type TagOps = ReturnType<typeof tagOps>;
+export const TRIAGE_OPS = tagOps(BOT_TAGS);
+export const KEEPER_OPS = tagOps(KEEPER_TAGS);
+
+export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
+
+/** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */
+export function withTriage(
+  tags: string[],
+  r: { size: BotSize; risk: BotRisk },
+): string[] {
+  let out = withTag(withoutFailed(withoutClaim(tags)), BOT_TAGS.done);
+  if (sizeOf(out) === null) out = [...out, `size-${r.size}`];
+  if (riskOf(out) === null) out = [...out, `risk-${r.risk}`];
+  return out;
+}
+
+export const { withFailed, withoutFailed } = TRIAGE_OPS;

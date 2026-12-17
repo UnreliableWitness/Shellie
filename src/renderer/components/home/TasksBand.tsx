@@ -9,7 +9,11 @@ import { taskConnectionId } from '../../../shared/workspaces';
 import { eur, formatDuration } from '../../format';
 import { useTaskCosts } from '../../hooks/useTaskCosts';
 import { daysLeft, upNext } from '../../homeView';
-import { reposForConnection, useStartTask } from '../../startTask';
+import {
+  reposForConnection,
+  startRepoFor,
+  useStartTask,
+} from '../../startTask';
 import { useStore } from '../../store';
 import { taskStatusOf } from '../../taskStatus';
 import { track } from '../../telemetry';
@@ -88,8 +92,9 @@ function UpNextRow({
   item: HomeItem;
 }) {
   const repos = useStore((s) => s.repos);
+  const connections = useStore((s) => s.connections);
   const linked = reposForConnection(repos, connectionId);
-  const repoId = linked[0]?.id ?? null;
+  const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
   const label = `${item.type} ${item.id} ${item.title}`;
   // Several repos share the project: New task asks which one.
   const { starting, start: startTask } = useStartTask(
@@ -182,6 +187,7 @@ export function TasksBand({ today }: { today?: HomeStats | null }) {
 export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
+  const connections = useStore((s) => s.connections);
   const go = useStore((s) => s.go);
   const types = useWorkItemTypes((s) => s.byConnection);
   const next = upNext(
@@ -195,6 +201,8 @@ export function UpNextBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
         : undefined;
     },
     5,
+    (connectionId) =>
+      connections.find((c) => c.id === connectionId)?.provider ?? null,
   );
   if (next.length === 0) return null;
   // The soonest sprint's name and how long it has left.

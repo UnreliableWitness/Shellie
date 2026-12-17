@@ -313,10 +313,11 @@ describe('BrainChapter', () => {
         (s, i) =>
           (s.getBoundingClientRect = () => ({ top: tops[i] }) as DOMRect),
       );
-    act(() => {
+    // The listener is attached in an effect after the reads land; a loaded runner can scroll before it is.
+    await waitFor(() => {
       main.dispatchEvent(new Event('scroll'));
+      expect(onReading).toHaveBeenLastCalledWith('wiki/two.md');
     });
-    expect(onReading).toHaveBeenLastCalledWith('wiki/two.md');
     expect(
       within(screen.getByRole('complementary'))
         .getByRole('link', { name: 'Order flow' })

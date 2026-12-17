@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExitError } from '../services/prSummary';
 import {
   abortable,
+  dreamCall,
   DreamFailed,
   runReason,
   sessionOf,
@@ -108,5 +109,49 @@ describe('taskRef', () => {
       label: 'unknown',
     });
     expect(taskRef('', tasks)).toEqual({ taskId: '', label: '' });
+  });
+});
+
+describe('dreamCall', () => {
+  it('opens the brain worktree to the run when given one', async () => {
+    const envs: Record<string, string>[] = [];
+    const run = vi.fn(
+      async (_cmd: unknown, o: { env?: Record<string, string> }) => {
+        envs.push(o.env ?? {});
+        return '';
+      },
+    );
+    const o = {
+      model: 'opencode/big-pickle',
+      what: 'propose' as const,
+      project: 'p-1',
+      worktree: '/u/dreams/r1/d1/wt',
+      dataDir: '/u/dreams/r1/d1/data',
+      prompt: 'x',
+      timeoutMs: 1000,
+      signal: new AbortController().signal,
+    };
+    const d = {
+      platform: { opencodeCommand: () => ({ command: 'opencode', args: [] }) },
+      run: run as never,
+      sessionModels: () => [],
+    };
+    await dreamCall(d, { ...o, brainWorktree: '/u/dreams/r1/d1/brain' });
+    await dreamCall(d, o);
+    const [withBrain, without] = envs.map(
+      (e) =>
+        JSON.parse(e.OPENCODE_CONFIG_CONTENT).permission as {
+          edit: Record<string, string>;
+          external_directory: Record<string, string>;
+        },
+    );
+    expect(withBrain.edit['../brain/wiki/**']).toBe('allow');
+    expect(withBrain.external_directory['/u/dreams/r1/d1/brain/**']).toBe(
+      'allow',
+    );
+    expect(without.edit).not.toHaveProperty(['../brain/wiki/**']);
+    expect(without.external_directory).not.toHaveProperty([
+      '/u/dreams/r1/d1/brain/**',
+    ]);
   });
 });

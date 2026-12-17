@@ -8,6 +8,7 @@ import {
   type BudgetTokens,
   tokensOf,
 } from '../../shared/budget';
+import { BOT_JOB_TITLE } from '../../shared/bots';
 import { DREAM_JOB_TITLE } from '../../shared/dreams';
 import { PR_JOB_TITLE } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
@@ -590,13 +591,14 @@ function taskSessions(
   since: number,
 ): { where: string; params: (string | number)[] } {
   return {
-    where: `directory IN (${dirs.map(() => '?').join(', ')}) AND time_created >= ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ?${hasParentId(db) ? ' AND parent_id IS NULL' : ''}`,
+    where: `directory IN (${dirs.map(() => '?').join(', ')}) AND time_created >= ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ? AND title NOT LIKE ?${hasParentId(db) ? ' AND parent_id IS NULL' : ''}`,
     params: [
       ...dirs,
       since,
       `${BRAIN_JOB_TITLE}%`,
       `${PR_JOB_TITLE}%`,
       `${DREAM_JOB_TITLE}%`,
+      `${BOT_JOB_TITLE}%`,
     ],
   };
 }

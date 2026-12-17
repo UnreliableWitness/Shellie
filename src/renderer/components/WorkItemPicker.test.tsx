@@ -1,7 +1,7 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WorkItemSummary } from '../../shared/types';
+import type { Connection, WorkItemSummary } from '../../shared/types';
 import { useStore } from '../store';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { WorkItemPicker } from './WorkItemPicker';
@@ -16,9 +16,10 @@ const item = (id: string, title: string, type = 'Issue'): WorkItemSummary => ({
   assignedTo: null,
   url: `https://dev.azure.com/unreliablewitness/Shellie/_workitems/edit/${id}`,
   project: 'Shellie',
+  tags: [],
 });
 
-beforeEach(() => useStore.setState({ notices: [] }));
+beforeEach(() => useStore.setState({ notices: [], connections: [] }));
 afterEach(() => vi.useRealTimers());
 
 describe('WorkItemPicker', () => {
@@ -45,7 +46,7 @@ describe('WorkItemPicker', () => {
     expect(screen.getByRole('img', { name: 'Task' })).toBeInTheDocument();
     expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
       'c1',
-      { scope: 'sprint', text: '' },
+      { scope: 'sprint', text: '', screen: 'picker' },
     ]);
     expect(
       screen.getByRole('button', { name: 'Current sprint' }),
@@ -69,7 +70,7 @@ describe('WorkItemPicker', () => {
     await waitFor(() =>
       expect(
         calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
-      ).toEqual(['c1', { scope: 'mine', text: '' }]),
+      ).toEqual(['c1', { scope: 'mine', text: '', screen: 'picker' }]),
     );
   });
 
@@ -84,7 +85,7 @@ describe('WorkItemPicker', () => {
     expect(await screen.findByText(/No current sprint/)).toBeInTheDocument();
     await waitFor(() =>
       expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual(
-        ['c1', { scope: 'mine', text: '' }],
+        ['c1', { scope: 'mine', text: '', screen: 'picker' }],
       ),
     );
     expect(
@@ -207,5 +208,125 @@ describe('WorkItemPicker', () => {
     expect(
       screen.getByRole('button', { name: 'Try again' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('WorkItemPicker for a GitHub project', () => {
+  const gh = {
+    id: 'g1',
+    name: 'Acme',
+    organizationUrl: 'https://github.com/acme',
+    project: 'Shellie Test',
+    provider: 'github',
+  } as Connection;
+  const issue = (id: string, title: string, repo: string): WorkItemSummary => ({
+    ...item(id, title),
+    state: 'Todo',
+    url: `https://github.com/acme/${repo}/issues/${id}`,
+    project: repo,
+  });
+  beforeEach(() => useStore.setState({ connections: [gh] }));
+
+  it('lists open issues by default, as repo#number, without a sprint', async () => {
+    const { calls } = installFakeApi({
+      'workItems:search': () => [issue('12', 'Save address', 'web')],
+      'repos:githubNames': () => [{ repoId: 'r1', name: 'Web' }],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={() => {}} />,
+    );
+    const row = await screen.findByRole('button', { name: /Save address/ });
+    expect(row).toHaveTextContent('web#12');
+    expect(calls.find((c) => c.channel === 'workItems:search')?.args).toEqual([
+      'g1',
+      { scope: 'open', text: '', screen: 'picker' },
+    ]);
+    expect(calls.some((c) => c.channel === 'workItems:currentIteration')).toBe(
+      false,
+    );
+    expect(screen.getByRole('button', { name: 'Open issues' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Current sprint' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/No current sprint/)).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Assigned to me' }),
+    );
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
+      ).toEqual(['g1', { scope: 'mine', text: '', screen: 'picker' }]),
+    );
+  });
+
+  it('turns to open issues when the connection is known to be GitHub only after it opened', async () => {
+    useStore.setState({ connections: [] });
+    const { calls } = installFakeApi({
+      'workItems:currentIteration': () => ({ path: 'p', name: 'S' }),
+      'workItems:search': () => [],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={() => {}} />,
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'workItems:search')).toBe(true),
+    );
+    act(() => useStore.setState({ connections: [gh] }));
+    expect(
+      await screen.findByRole('button', { name: 'Open issues' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.channel === 'workItems:search').at(-1)?.args,
+      ).toEqual(['g1', { scope: 'open', text: '', screen: 'picker' }]),
+    );
+  });
+
+  it('picks an issue with its repository', async () => {
+    const onPick = vi.fn();
+    installFakeApi({
+      'workItems:search': () => [issue('12', 'Save address', 'web')],
+      'repos:githubNames': () => [{ repoId: 'r1', name: 'web' }],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={onPick} />,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Save address/ }),
+    );
+    expect(onPick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '12', project: 'web' }),
+      'r1',
+    );
+  });
+
+  it('offers to add the repository of an issue whose repository is not added', async () => {
+    const onPick = vi.fn();
+    installFakeApi({
+      'workItems:search': () => [
+        issue('12', 'Save address', 'web'),
+        issue('3', 'Faster API', 'api'),
+      ],
+      'repos:githubNames': () => [{ repoId: 'r1', name: 'web' }],
+    });
+    render(
+      <WorkItemPicker connectionId="g1" selectedId={null} onPick={onPick} />,
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add its repository' }),
+    );
+    expect(
+      screen.queryByRole('button', { name: /Faster API/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Faster API')).toBeInTheDocument();
+    expect(onPick).not.toHaveBeenCalled();
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-repo',
+      from: 'settings',
+      connectionId: 'g1',
+    });
   });
 });

@@ -1,5 +1,12 @@
-import { readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -137,6 +144,17 @@ describe('UsageReceiver', () => {
       error: null,
     });
   });
+  it('waits for a port the terminal host is letting go of', async () => {
+    const a = await start();
+    const b = new UsageReceiver(() => {});
+    receivers.push(b);
+    setTimeout(() => void a.r.stop(), 300);
+    expect(await b.start(a.port, { retryMs: 3000 })).toEqual({
+      listening: true,
+      port: a.port,
+      error: null,
+    });
+  });
   it('rejects a small gzip body that inflates past the limit', async () => {
     const { got, port } = await start();
     const res = await fetch(`http://127.0.0.1:${port}/v1/logs`, {
@@ -200,10 +218,13 @@ describe('POST /v1/attention', () => {
   const signals: [string, unknown][] = [];
   let r: UsageReceiver;
   let base: string;
+  /** Old tokens the running terminals hold (from before a restart). */
+  const held = new Set<string>();
   beforeEach(async () => {
     signals.length = 0;
+    held.clear();
     r = new UsageReceiver(() => undefined, undefined, {
-      token: 'secret',
+      tokens: () => new Set(['secret', ...held]),
       onSignal: (id, s) => {
         if (id === 'unknown') return false;
         signals.push([id, s]);
@@ -247,6 +268,21 @@ describe('POST /v1/attention', () => {
       404,
     );
     expect(signals).toEqual([]);
+  });
+
+  it('accepts attention from an old token held by a running terminal', async () => {
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(403);
+    held.add('old');
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(200);
+    held.clear();
+    expect(
+      (await post({ terminalId: 't1', state: 'done' }, 'old')).status,
+    ).toBe(403);
+    expect(signals).toEqual([['t1', { state: 'done' }]]);
   });
 
   it('clamps the message', async () => {
@@ -404,5 +440,152 @@ describe('/v1/run', () => {
     await res;
     await vi.waitFor(() => expect(calls[0]!.signal!.aborted).toBe(true));
     release();
+  });
+});
+
+describe('replay and process', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-replay-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /** The fixture with its one api_request under another request id. */
+  const logsWith = (requestId: string) =>
+    Buffer.from(
+      fixture
+        .toString('utf8')
+        .replaceAll('req_011Cg2FQGU3L2pFc9zCDVLGu', requestId),
+    );
+  /** A file as the host's spool writes it. */
+  const spooled = (
+    at: number,
+    p: string,
+    body: Buffer,
+    o: { contentType?: string; contentEncoding?: string } = {
+      contentType: 'application/json',
+    },
+  ) => {
+    const name = `${String(at).padStart(15, '0')}-${at.toString(16)}.json`;
+    writeFileSync(
+      path.join(dir, name),
+      JSON.stringify({ path: p, ...o, body: body.toString('base64'), at }),
+    );
+    return name;
+  };
+
+  it('replay hands spooled logs to onEvents in arrival order', async () => {
+    const got: string[] = [];
+    const signals: string[] = [];
+    const r = new UsageReceiver(
+      (events) => got.push(...events.map((e) => e.id)),
+      undefined,
+      {
+        tokens: () => new Set(['secret']),
+        onSignal: (id) => {
+          signals.push(id);
+          return true;
+        },
+      },
+    );
+    // Written out of order; the names (arrival time) give the order.
+    spooled(2000, '/v1/logs', logsWith('req_B'));
+    spooled(1000, '/v1/logs', logsWith('req_A'));
+    // Attention was checked by the host when it spooled it: no token here.
+    spooled(
+      3000,
+      '/v1/attention',
+      Buffer.from('{"terminalId":"t1","state":"done"}'),
+    );
+    // A file still being written is not the replay's.
+    writeFileSync(path.join(dir, '000000000000500-x.json.tmp'), '{');
+    expect(await r.replay(dir)).toEqual({ replayed: 3, failed: 0 });
+    expect(
+      got.map((id) =>
+        id.includes('req_A') ? 'A' : id.includes('req_B') ? 'B' : id,
+      ),
+    ).toEqual(['A', 'B']);
+    expect(signals).toEqual(['t1']);
+  });
+
+  it('replay applies only the last spooled attention per terminal', async () => {
+    const signals: [string, string][] = [];
+    const r = new UsageReceiver(() => undefined, undefined, {
+      tokens: () => new Set(),
+      onSignal: (id, s) => {
+        signals.push([id, s.state]);
+        return true;
+      },
+    });
+    const signal = (terminalId: string, state: string) =>
+      Buffer.from(JSON.stringify({ terminalId, state }));
+    spooled(1000, '/v1/attention', signal('t1', 'blocked'));
+    spooled(2000, '/v1/attention', signal('t2', 'working'));
+    spooled(3000, '/v1/attention', signal('t1', 'done'));
+    expect(await r.replay(dir)).toEqual({ replayed: 3, failed: 0 });
+    expect(signals).toEqual([
+      ['t2', 'working'],
+      ['t1', 'done'],
+    ]);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('replay deletes what it replayed and keeps a file that fails', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warns = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail = true;
+    const r = new UsageReceiver(() => {
+      if (fail) throw new Error('disk full');
+    });
+    spooled(1000, '/v1/logs', logsWith('req_A'));
+    const bad = spooled(2000, '/v1/logs', Buffer.from('{nope'));
+    const ok = spooled(3000, '/v1/metrics', Buffer.from('{}'));
+    // 500 (the store failed) stays for the next launch; 400 never succeeds, so it goes.
+    expect(await r.replay(dir)).toEqual({ replayed: 1, failed: 1 });
+    const left = readdirSync(dir);
+    expect(left).toHaveLength(1);
+    expect(left).not.toContain(bad);
+    expect(left).not.toContain(ok);
+    fail = false;
+    expect(await r.replay(dir)).toEqual({ replayed: 1, failed: 0 });
+    expect(readdirSync(dir)).toEqual([]);
+    errors.mockRestore();
+    warns.mockRestore();
+  });
+
+  it('process gives the same statuses as handle', async () => {
+    const { r, port } = await start();
+    const json = { contentType: 'application/json' };
+    const cases: [
+      string,
+      { contentType?: string; contentEncoding?: string },
+      Buffer,
+    ][] = [
+      ['/v1/logs', { contentType: 'application/x-protobuf' }, Buffer.from('x')],
+      ['/v1/logs', json, Buffer.from('{nope')],
+      ['/v1/logs', json, Buffer.alloc(5 * 1024 * 1024 + 1)],
+      [
+        '/v1/logs',
+        { ...json, contentEncoding: 'gzip' },
+        gzipSync(Buffer.alloc(6 * 1024 * 1024, 0x20)),
+      ],
+      ['/v1/logs', json, fixture],
+    ];
+    const statuses: number[] = [];
+    for (const [p, h, body] of cases) {
+      const res = await fetch(`http://127.0.0.1:${port}${p}`, {
+        method: 'POST',
+        headers: {
+          ...(h.contentType ? { 'content-type': h.contentType } : {}),
+          ...(h.contentEncoding
+            ? { 'content-encoding': h.contentEncoding }
+            : {}),
+        },
+        body: new Uint8Array(body),
+      });
+      expect(r.process(p, h, body)).toBe(res.status);
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual([415, 400, 413, 413, 200]);
   });
 });

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseRepoUrl } from '../../../shared/brainShare';
 import { GitError, type GitClient } from '../../services/GitClient';
+import { GIT_MISSING } from '../../services/gitBinary';
 import {
+  cantReach,
   findSignIn,
   ghCli,
   repoBrainEnv,
@@ -77,6 +79,25 @@ describe('tokenEnv', () => {
 });
 
 describe('findSignIn', () => {
+  it('never lets git ask (no Git Credential Manager window), for git as it is and each account tried', async () => {
+    const envs: Record<string, string>[] = [];
+    const git = {
+      fetchTimeoutMs: 1000,
+      run: async (
+        _cwd: string,
+        args: string[],
+        opts: { env?: Record<string, string> } = {},
+      ) => {
+        envs.push(opts.env ?? {});
+        throw new GitError(args, NOT_FOUND, 128);
+      },
+    } as unknown as GitClient;
+    await findSignIn(deps(), git, '/', repo);
+    expect(envs).toHaveLength(3);
+    for (const env of envs) expect(env.GCM_INTERACTIVE).toBe('never');
+    expect(tokenEnv(repo, 'T').GCM_INTERACTIVE).toBe('never');
+  });
+
   it('uses git as it is on the machine when that opens the repo', async () => {
     const { git, seen } = gitFor([null]);
     expect(await findSignIn(deps(), git, '/', repo)).toEqual({
@@ -151,6 +172,98 @@ describe('findSignIn', () => {
     await expect(
       findSignIn(undefined, gitFor([]).git, '/', repo),
     ).rejects.toThrow(/can't open acme\/brain/);
+  });
+});
+
+describe("findSignIn with Shellie's own GitHub sign-in", () => {
+  const withShellie = (user: string | null = 'anna-x'): RepoSignInDeps => ({
+    ...deps(),
+    github: { user: () => user, token: async () => 'shellie-token' },
+  });
+
+  it('opens what git and the GitHub CLI cannot, tried last', async () => {
+    const { git, seen } = gitFor(['shellie-token']);
+    const found = await findSignIn(withShellie(), git, '/', repo);
+    expect(found).toMatchObject({
+      signIn: { kind: 'shellie', user: 'anna-x' },
+    });
+    expect(seen).toEqual([
+      null,
+      'token-of-personal',
+      'token-of-work',
+      'shellie-token',
+    ]);
+  });
+
+  it('is not tried for another host', async () => {
+    const gitlab = parseRepoUrl('https://gitlab.com/acme/brain.git')!;
+    const { git, seen } = gitFor(['shellie-token']);
+    const found = await findSignIn(
+      {
+        ...withShellie(),
+        gh: { accounts: async () => [], token: async () => null },
+      },
+      git,
+      '/',
+      gitlab,
+    );
+    expect(found).toMatchObject({ needsToken: true });
+    expect(seen).toEqual([null]);
+  });
+
+  it('is not tried when nobody is signed in', async () => {
+    const { git, seen } = gitFor(['shellie-token']);
+    const found = await findSignIn(withShellie(null), git, '/', repo);
+    expect(found).toMatchObject({ needsToken: true });
+    expect(seen).not.toContain('shellie-token');
+  });
+
+  it('needsToken names the Shellie account that could not open it', async () => {
+    const found = await findSignIn(withShellie(), gitFor([]).git, '/', repo);
+    expect(found).toEqual({
+      needsToken: true,
+      tried: [
+        'git as it is signed in on this machine',
+        'the GitHub CLI account personal',
+        'the GitHub CLI account work',
+        "Shellie's GitHub sign-in as anna-x",
+      ],
+    });
+  });
+
+  it('never lets git ask on that probe either', async () => {
+    const envs: Record<string, string>[] = [];
+    const git = {
+      fetchTimeoutMs: 1000,
+      run: async (
+        _cwd: string,
+        args: string[],
+        opts: { env?: Record<string, string> } = {},
+      ) => {
+        envs.push(opts.env ?? {});
+        throw new GitError(args, NOT_FOUND, 128);
+      },
+    } as unknown as GitClient;
+    await findSignIn(withShellie(), git, '/', repo);
+    expect(envs).toHaveLength(4);
+    for (const env of envs) expect(env.GCM_INTERACTIVE).toBe('never');
+  });
+
+  it("a shellie brain's env carries the stored token", async () => {
+    const brains = [
+      {
+        id: 's',
+        path: '/brains/s',
+        sharing: {
+          home: 'repo',
+          remoteUrl: repo.remoteUrl,
+          signIn: { kind: 'shellie', user: 'anna-x' },
+        } as never,
+      },
+    ];
+    expect(
+      headerOf(await repoBrainEnv(withShellie(), brains, '/brains/s')),
+    ).toBe(header('x-access-token', 'shellie-token'));
   });
 });
 
@@ -277,5 +390,13 @@ describe('RepoTokenStore and repoBrainEnv', () => {
     expect(await repoBrainEnv(d, brains, '/brains/m')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/brains/a')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/elsewhere')).toBeNull();
+  });
+});
+
+describe('cantReach', () => {
+  it('says git is missing, plainly, instead of "spawn git ENOENT"', () => {
+    expect(
+      cantReach(repo, new GitError(['ls-remote'], GIT_MISSING, null)),
+    ).toBe(GIT_MISSING);
   });
 });

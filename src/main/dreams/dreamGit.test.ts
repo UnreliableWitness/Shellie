@@ -10,8 +10,14 @@ import {
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
-import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import {
+  cleanupTempRepos,
+  commitFile,
+  git,
+  makeRepo,
+} from '../test-helpers/gitRepo';
+import {
+  addBrainWorktree,
   changedPaths,
   commitFiles,
   CHANGES_DIFF_CUT,
@@ -153,7 +159,7 @@ describe('dreamGit', () => {
     await removeDream(
       gc,
       repo,
-      { dir, worktree: wt, branch: 'dream/d1' },
+      { dir, worktree: wt, branch: 'dream/d1', brain: null },
       unattendedConfig(hooks),
     );
     expect(existsSync(dir)).toBe(false);
@@ -161,6 +167,123 @@ describe('dreamGit', () => {
     expect(
       (await gc.worktreeList(repo)).map((w) => path.basename(w.path)),
     ).toEqual(['repo']);
+  });
+
+  it('adds a brain worktree on a dream branch from HEAD', async () => {
+    const brain = makeRepo('brain');
+    // A remote that cannot be reached: a fetch would fail the call.
+    git(brain, 'remote', 'add', 'origin', path.join(brain, 'no-such-remote'));
+    git(brain, 'checkout', '-q', '-b', 'side');
+    commitFile(brain, 'wiki.md', 'side\n');
+    writeFileSync(path.join(brain, 'README.md'), 'an edit in progress\n');
+    writeFileSync(path.join(brain, 'new.md'), 'untracked\n');
+    git(brain, 'add', 'new.md');
+    const marker = hook(brain, 'post-checkout');
+    const head = git(brain, 'rev-parse', 'HEAD').trim();
+    const status = git(brain, 'status', '--porcelain');
+    const configBefore = readFileSync(
+      path.join(brain, '.git', 'config'),
+      'utf8',
+    );
+    const dir = path.join(path.dirname(brain), 'dreams', 'r1', 'd1');
+    const hooks = path.join(dir, 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    const wt = path.join(dir, 'brain');
+    const sha = await addBrainWorktree(gc, brain, {
+      branch: 'dream/2026-12-02-1',
+      path: wt,
+      config: unattendedConfig(hooks),
+    });
+    expect(sha).toBe(head);
+    expect(git(wt, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(git(wt, 'branch', '--show-current').trim()).toBe(
+      'dream/2026-12-02-1',
+    );
+    expect(existsSync(path.join(wt, 'wiki.md'))).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+    // The brain's own checkout, index and config are as they were; the branch tracks nothing.
+    expect(git(brain, 'branch', '--show-current').trim()).toBe('side');
+    expect(git(brain, 'status', '--porcelain')).toBe(status);
+    expect(readFileSync(path.join(brain, '.git', 'config'), 'utf8')).toBe(
+      configBefore,
+    );
+    expect(() =>
+      git(brain, 'config', '--get', 'branch.dream/2026-12-02-1.remote'),
+    ).toThrow();
+  });
+
+  it('removeDream removes the brain worktree and branch too', async () => {
+    const repo = makeRepo();
+    const brain = makeRepo('brain');
+    const dir = path.join(path.dirname(repo), 'dreams', 'r1', 'd1');
+    const hooks = path.join(dir, 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    const config = unattendedConfig(hooks);
+    const wt = path.join(dir, 'wt');
+    const bwt = path.join(dir, 'brain');
+    await gc.worktreeAdd(repo, {
+      branch: 'dream/d1',
+      path: wt,
+      baseRef: 'main',
+      config,
+    });
+    await addBrainWorktree(gc, brain, {
+      branch: 'dream/d1',
+      path: bwt,
+      config,
+    });
+    writeFileSync(path.join(bwt, 'wiki-page.md'), 'unsaved\n');
+    const failure = await removeDream(
+      gc,
+      repo,
+      {
+        dir,
+        worktree: wt,
+        branch: 'dream/d1',
+        brain: { dir: brain, worktree: bwt, branch: 'dream/d1' },
+      },
+      config,
+    );
+    expect(failure).toBeNull();
+    expect(existsSync(dir)).toBe(false);
+    for (const r of [repo, brain]) {
+      expect(git(r, 'branch', '--list', 'dream/*').trim()).toBe('');
+      expect((await gc.worktreeList(r)).map((w) => w.path)).toEqual([r]);
+    }
+  });
+
+  it('removeDream survives a brain folder that is gone', async () => {
+    const repo = makeRepo();
+    const dir = path.join(path.dirname(repo), 'dreams', 'r1', 'd1');
+    const hooks = path.join(dir, 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    const config = unattendedConfig(hooks);
+    const wt = path.join(dir, 'wt');
+    await gc.worktreeAdd(repo, {
+      branch: 'dream/d1',
+      path: wt,
+      baseRef: 'main',
+      config,
+    });
+    const gone = path.join(path.dirname(repo), 'gone-brain');
+    const failure = await removeDream(
+      gc,
+      repo,
+      {
+        dir,
+        worktree: wt,
+        branch: 'dream/d1',
+        brain: {
+          dir: gone,
+          worktree: path.join(dir, 'brain'),
+          branch: 'dream/d1',
+        },
+      },
+      config,
+    );
+    expect(failure).toBeNull();
+    expect(existsSync(dir)).toBe(false);
+    expect(git(repo, 'branch', '--list', 'dream/*').trim()).toBe('');
   });
 
   it('keeps the whole subject within 72 characters, on one line, without splitting a surrogate pair', () => {

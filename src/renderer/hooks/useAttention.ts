@@ -9,7 +9,7 @@ const viewOf = (s: ReturnType<typeof useStore.getState>): AttentionView =>
     : null;
 
 /**
- * Keeps the attention badges in the store, tells main which terminal tab is on screen (so it is never flagged),
+ * Keeps the attention badges and the agent tabs at work in the store, tells main which terminal tab is on screen (so it is never flagged),
  * and opens the task and tab of a clicked notification.
  */
 export function useAttention(): void {
@@ -30,8 +30,15 @@ export function useAttention(): void {
       .invoke('attention:get')
       .then((s) => useStore.getState().setAttention(s))
       .catch(() => undefined);
+    void api()
+      .invoke('activity:working')
+      .then((ids) => useStore.getState().setWorking(ids))
+      .catch(() => undefined);
     const offs = [
       api().on('attention:changed', (s) => useStore.getState().setAttention(s)),
+      api().on('activity:working', (ids) =>
+        useStore.getState().setWorking(ids),
+      ),
       api().on('attention:open', ({ taskId, terminalId }) => {
         useStore.getState().openTab(taskId, terminalId);
       }),

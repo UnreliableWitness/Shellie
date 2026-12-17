@@ -151,6 +151,7 @@ describe('DoneTaskPage', () => {
         assignedTo: null,
         url: task.workItem!.url!,
         project: null,
+        tags: [],
         originalEstimate: null,
         remainingWork: null,
         completedWork: null,
@@ -184,6 +185,7 @@ describe('DoneTaskPage', () => {
     expect(calls.find((c) => c.channel === 'workItems:get')?.args).toEqual([
       'c1',
       '1',
+      null,
     ]);
     expect(document.body.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(
@@ -458,6 +460,48 @@ describe('DoneTaskPage', () => {
         1,
       );
     });
+    it('names Azure DevOps or GitHub on the pull request and issue links, by the project', () => {
+      installFakeApi({ 'usage:task': () => usage, 'tasks:prStatus': () => pr });
+      const { unmount } = render(
+        <DoneTaskPage task={{ ...task, pullRequest: pr }} />,
+      );
+      expect(
+        screen.getByRole('button', {
+          name: 'Open pull request 7 in Azure DevOps',
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Open Issue 1 in Azure DevOps' }),
+      ).toBeInTheDocument();
+      unmount();
+      useStore.setState({
+        connections: [
+          {
+            id: 'c1',
+            name: 'acme',
+            organizationUrl: 'https://github.com/acme',
+            project: 'Shellie Test',
+            user: 'Anna',
+            status: 'ok',
+            checkedAt: null,
+            userUniqueName: 'anna-x',
+            provider: 'github',
+            workItemOnStart: {
+              moveToInProgress: true,
+              assignToMe: true,
+              stateOverrides: {},
+            },
+          },
+        ],
+      });
+      render(<DoneTaskPage task={{ ...task, pullRequest: pr }} />);
+      expect(
+        screen.getByRole('button', { name: 'Open pull request 7 on GitHub' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Open Issue 1 on GitHub' }),
+      ).toBeInTheDocument();
+    });
     it('has no PR fact without a pull request', () => {
       installFakeApi({ 'usage:task': () => usage });
       render(<DoneTaskPage task={task} />);
@@ -465,7 +509,7 @@ describe('DoneTaskPage', () => {
     });
   });
 
-  it('shows the booked time and retries a failed write', async () => {
+  it('shows the booked time', async () => {
     const booking = {
       bookedSeconds: 14400,
       measuredSeconds: 11400,
@@ -473,13 +517,10 @@ describe('DoneTaskPage', () => {
       wallClockSeconds: 20000,
       agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
       bookedAt: '2026-10-15T12:00:00Z',
-      writtenHours: 0,
-      syncError: 'boom',
     };
-    const { calls } = installFakeApi({
+    installFakeApi({
       'usage:task': () => usage,
       'time:task': (id) => ({ ...emptyTime(id), booking }),
-      'time:sync': () => undefined,
     });
     render(<DoneTaskPage task={task} />);
     await waitFor(() =>
@@ -487,9 +528,6 @@ describe('DoneTaskPage', () => {
         'booked 4h (measured 3h 10m)',
       ),
     );
-    expect(screen.getByText(/boom/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(calls.find((c) => c.channel === 'time:sync')?.args).toEqual(['a']);
   });
   it('says Not booked for a task without a booking', async () => {
     installFakeApi({ 'usage:task': () => usage });

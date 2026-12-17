@@ -2,7 +2,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { indexIntro, linkPath, rebuildIndex, renderIndex } from './indexPage';
+import { writeAzureConfig } from './azure/config';
+import {
+  indexIntro,
+  linkPath,
+  pageSummary,
+  pageSummaryOrEmpty,
+  rebuildIndex,
+  renderIndex,
+} from './indexPage';
 import { parsePage } from './pages';
 
 const page = (rel: string, fm: string, body = '') =>
@@ -73,6 +81,55 @@ describe('renderIndex', () => {
   });
 });
 
+describe('renderIndex with Azure facts', () => {
+  const pages = [page('account.md', 'title: Acme\nsummary: Who.')];
+  it('adds the Azure section after the pages, one line per environment', () => {
+    const out = renderIndex('T', [], pages, [
+      {
+        name: 'prod',
+        overview: 'sources/azure/prod/overview.md',
+        resources: 12,
+        notRefreshed: false,
+        live: true,
+      },
+      {
+        name: 'test [eu]',
+        overview: 'sources/azure/test-eu/overview.md',
+        resources: 1,
+        notRefreshed: true,
+        live: true,
+      },
+      {
+        name: 'old',
+        overview: 'sources/azure/old/overview.md',
+        resources: 3,
+        notRefreshed: false,
+        live: false,
+      },
+    ]);
+    expect(out).toBe(
+      [
+        '# T',
+        '',
+        '- [Acme](wiki/account.md): Who.',
+        '',
+        '## Azure (read from Azure, not written by anyone)',
+        '',
+        '- [prod](sources/azure/prod/overview.md): 12 resources',
+        '- [test eu](sources/azure/test-eu/overview.md): 1 resource, not refreshed',
+        '- [old](sources/azure/old/overview.md): no longer read',
+        '',
+      ].join('\n'),
+    );
+  });
+  it('is byte-equal to the pages-only index without environments', () => {
+    expect(renderIndex('T', ['Hi.'], pages, [])).toBe(
+      renderIndex('T', ['Hi.'], pages),
+    );
+    expect(renderIndex('T', [], [], [])).toBe('# T\n\n(no pages yet)\n');
+  });
+});
+
 describe('indexIntro', () => {
   it('keeps the title and the text before the first list item or section', () => {
     expect(
@@ -122,6 +179,73 @@ describe('rebuildIndex', () => {
     await fs.mkdir(path.join(dir, 'wiki'));
     expect(await rebuildIndex(dir, 'Acme')).toBe(true);
     expect(await read()).toBe('# Acme brain\n\n(no pages yet)\n');
+  });
+
+  it('lists the environments from their overviews, and keeps the intro on the next rebuild', async () => {
+    await fs.mkdir(path.join(dir, 'wiki'));
+    const env = async (slug: string, text: string) => {
+      await fs.mkdir(path.join(dir, 'sources', 'azure', slug), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        path.join(dir, 'sources', 'azure', slug, 'overview.md'),
+        text,
+      );
+    };
+    await writeAzureConfig(dir, {
+      environments: ['Prod', 'Dev', 'Odd'].map((name) => ({
+        name,
+        subscriptionId: '00000000-0000-0000-0000-000000000000',
+        subscriptionName: 'Main',
+        resourceGroups: ['rg'],
+      })),
+    });
+    await env(
+      'prod',
+      '# Azure: Prod\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### microsoft.app/containerapps\n\n- [ca-a](containerapps-ca-a.md)\n- [ca-b](containerapps-ca-b.md)\n',
+    );
+    await env(
+      'dev',
+      '# Azure: Dev\n\nNot refreshed on 2026-12-12: not signed in to Azure\nRead on 2026-12-11 17:00 UTC\n\n## Resources\n\nNo resources.\n',
+    );
+    // Not an overview Shellie wrote: left out.
+    await env('odd', 'something else\n');
+    await fs.writeFile(path.join(dir, 'index.md'), '# Acme brain\n\nIntro.\n');
+    expect(await rebuildIndex(dir, 'Acme')).toBe(true);
+    expect(await read()).toBe(
+      '# Acme brain\n\nIntro.\n\n(no pages yet)\n\n## Azure (read from Azure, not written by anyone)\n\n- [Dev](sources/azure/dev/overview.md): 0 resources, not refreshed\n- [Prod](sources/azure/prod/overview.md): 2 resources\n',
+    );
+    expect(await rebuildIndex(dir, 'Acme')).toBe(false);
+  });
+
+  it('lists an environment no longer in brain/azure.json as no longer read', async () => {
+    await fs.mkdir(path.join(dir, 'wiki'));
+    for (const [slug, name] of [
+      ['dev', 'Dev'],
+      ['qa', 'QA'],
+    ]) {
+      await fs.mkdir(path.join(dir, 'sources', 'azure', slug), {
+        recursive: true,
+      });
+      await fs.writeFile(
+        path.join(dir, 'sources', 'azure', slug, 'overview.md'),
+        `# Azure: ${name}\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### t\n\n- [a](a.md)\n`,
+      );
+    }
+    await writeAzureConfig(dir, {
+      environments: [
+        {
+          name: 'Dev',
+          subscriptionId: '00000000-0000-0000-0000-000000000000',
+          subscriptionName: 'Main',
+          resourceGroups: ['rg'],
+        },
+      ],
+    });
+    await rebuildIndex(dir, 'Acme');
+    expect(await read()).toContain(
+      '- [Dev](sources/azure/dev/overview.md): 1 resource\n- [QA](sources/azure/qa/overview.md): no longer read\n',
+    );
   });
 
   it('treats a CRLF index.md with the same content as current', async () => {
@@ -191,5 +315,16 @@ describe('summaries after the second review', () => {
     expect(renderIndex('T', [], [p])).toContain(
       '- [A](wiki/a.md): See f and r.',
     );
+  });
+});
+
+describe('pageSummaryOrEmpty', () => {
+  it('is the summary the index shows, and empty where the index says there is none', () => {
+    const p = page('a.md', 'title: A\nsummary: "One [link](x.md)\\nline."');
+    expect(pageSummaryOrEmpty(p)).toBe('One link line.');
+    expect(pageSummary(p)).toBe('One link line.');
+    const none = page('b.md', 'title: B\nsummary: "   "');
+    expect(pageSummaryOrEmpty(none)).toBe('');
+    expect(pageSummary(none)).toBe('(no summary)');
   });
 });

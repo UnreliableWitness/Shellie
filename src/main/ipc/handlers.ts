@@ -1,3 +1,4 @@
+import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -46,14 +47,23 @@ import {
   withLaunchProfile,
 } from '../secrets/inject';
 import { SecretStore } from '../secrets/SecretStore';
+import type { ItemDetails, ItemKey } from '../../shared/tracker';
 import { isAgentKind } from '../../shared/terminalFailure';
 import type {
   Events,
   Handlers,
   PendingUpdate,
   WhatsNew,
+  GithubAuth,
 } from '../../shared/ipc';
 import { claudeContext, renderTaskMd, taskSlug } from '../../shared/naming';
+import {
+  BRAIN_AGENT,
+  brainAgentDescription,
+  brainAgentPrompt,
+  CLAUDE_BRAIN_AGENT,
+} from '../../shared/brainAgent';
+import type { OpencodeBrainAgent } from '../attention/opencodePlugin';
 import {
   claudeHasSessionsIn,
   claudeProjectsDir,
@@ -82,14 +92,13 @@ import type {
   SetupSummary,
   TaskView,
   TerminalDef,
-  WorkItemDetails,
   WorkItemRef,
   WorkItemTypeMeta,
   WorkspaceAction,
   WorkspaceCheck,
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
-import { effectiveStartSettings, startOf } from '../../shared/startSettings';
+import { appliedStartSettings, startOf } from '../../shared/startSettings';
 import {
   buildSetupSummary,
   setupAgents,
@@ -111,7 +120,6 @@ import {
   UNSAVED_WORK,
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
-import { UPDATE_REPO } from '../autoUpdate';
 import { pathExists } from '../fsRetry';
 import { folderPaths, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
@@ -128,11 +136,13 @@ import {
 import { type CostServerStatus, validServerUrl } from '../../shared/costServer';
 import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
+import type { PulseSnapshot } from '../../shared/pulse';
 import {
   ReadingService,
   type ReadingWorkItem,
 } from '../reading/ReadingService';
 import { stateCategory } from '../../shared/home';
+import { itemKey } from '../../shared/itemKey';
 import {
   billableEurByTask,
   ledgerEurByTask,
@@ -153,6 +163,11 @@ import {
   runProbe,
   type ProbeRunner,
 } from '../services/agentDetector';
+import { findGit } from '../services/gitBinary';
+import type { SetupFake } from '../setup/fake';
+import { refreshPath } from '../setup/refreshPath';
+import { createSetupCheck } from '../setup/SetupCheck';
+import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
 import {
   configDiffYaml,
@@ -175,7 +190,7 @@ import { SessionDocs } from '../docs/sessionDocs';
 import type { AttentionHub } from '../attention/AttentionHub';
 import type { ActivityTracker } from '../time/ActivityTracker';
 import { baselineKey, createTimeHandlers } from '../time/timeHandlers';
-import { closestMeasure, planTimeWrite } from '../time/timeWriteBack';
+import { closestMeasure } from '../time/closestMeasure';
 import type { TimeStore } from '../time/TimeStore';
 import type { Command, Platform } from '../platform/Platform';
 import { OFFICIAL_RATES_AS_OF } from '../pricing/officialRates';
@@ -188,7 +203,17 @@ import {
   type ReportNames,
 } from '../ledger/report';
 import type { CostRecord } from '../../shared/ledger';
+import type { RecordLookup } from '../ledger/LedgerService';
+import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
+import type { CostReportQuery } from '../../shared/costReport';
+import { repoNameOnGithub } from '../ledger/attribute';
+import { workItemTasks } from '../ledger/workItemTasks';
 import { AdoClient, AdoError } from '../services/AdoClient';
+import { TrackerError } from '../trackers/TrackerError';
+import { createGithubReposOf } from '../trackers/github/reposOf';
+import { githubRepos } from '../trackers/github/repos';
+import { connectProbe } from '../github/connectProbe';
+import type { ConnectSignIn } from '../github/connectSignIn';
 import { readApmYmlTargets } from '../services/apmYml';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import {
@@ -196,12 +221,11 @@ import {
   type ConnectionStore,
 } from '../services/ConnectionStore';
 import {
-  organizationOf,
+  orgKeyOf,
   prAvailability,
   prDescription,
   prTitle,
   PR_DESCRIPTION_MAX,
-  prWebUrl,
   targetBranch,
 } from '../services/azureRepos';
 import { GitAuthError, type GitClient } from '../services/GitClient';
@@ -241,10 +265,11 @@ import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
 import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
-import { dayKey, type TimeBooking } from '../../shared/time';
+import { dayKey } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
+import { anyAzureEnvironments } from '../brain/azure/config';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
 import type { RepoSignInDeps } from '../brain/share/repoSignIn';
 import {
@@ -255,14 +280,13 @@ import {
 import { createRasterizer } from '../brain/convert/raster';
 import { mirrorAuthFor } from '../brain/wikiAccess';
 import {
-  appendContext,
+  appendBrainContext,
   appendLog,
   connectionProject,
   contextBrain,
   taskBrainOf,
   withoutContext,
   closeLine,
-  contextSection,
 } from '../brain/context';
 import { sessionDigest, type Turn } from '../brain/sessionDigest';
 import {
@@ -273,6 +297,9 @@ import {
   claudeSessionTurns as claudeTaskTurns,
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
+import { claudeSessionIds } from '../sessions/taskTabs';
+import { claudeBrainUse } from '../brain/taskUse';
+import { useTokens } from '../../shared/brainUse';
 import { askTab } from '../prDraft/askTab';
 import {
   pickSendTab,
@@ -291,6 +318,7 @@ import type { TabActivity } from '../attention/TabActivity';
 import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
 import {
+  opencodeModelArg,
   type Brain,
   type BrainJobKind,
   type RefreshResult,
@@ -307,8 +335,14 @@ import {
 import { throttleByKey } from './throttleByKey';
 
 export type Services = {
+  /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
+  githubReposOf?: (
+    connectionId: string,
+  ) => Promise<{ repoId: string; name: string }[]>;
   /** The `dream:*` handlers and what `tasks:create` asks about a task from a dream (main); absent in most tests. */
   dreams?: DreamApi;
+  /** The `bot:*` channels; absent in tests that do not care: every call fails. */
+  bots?: BotHandlers;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -322,6 +356,7 @@ export type Services = {
     home: BrainHomeStore;
     /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
     signIn?: RepoSignInDeps;
+    github?: BrainHandlerDeps['github'];
     runner: BrainRunner;
     ledgerToday: (brainId: string) => { tokens: number; costEur: number };
     userData: string;
@@ -330,10 +365,16 @@ export type Services = {
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
+    azure?: BrainHandlerDeps['azure'];
+    runs?: BrainHandlerDeps['runs'];
+    runLog?: BrainHandlerDeps['runLog'];
+    ontology?: BrainHandlerDeps['ontology'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
     Partial<Pick<AttentionHub, 'muteNextDone' | 'unmute'>>;
+  /** Terminal ids whose agent last said it is working (main); absent in tests. */
+  working?: () => string[];
   /**
    * Extra env per terminal (main: the attention URL and token, OpenCode's plugin, and for agent tabs the task's
    * `shellie run` link). `runNames`: the names agents are told about, only when the repo has a stored secret. `denyPaths`: the untracked
@@ -352,6 +393,8 @@ export type Services = {
       brainDir?: string;
       worktrees?: string[];
       context?: string;
+      /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
+      brainAgent?: OpencodeBrainAgent;
     },
   ) => Record<string, string>;
   /** `shellie run` for agents (main); handlers give it the task's tabs, config and leak watch. Absent in most tests. */
@@ -366,6 +409,10 @@ export type Services = {
   connections: ConnectionStore;
   secrets: SecretStore;
   trackers: TrackerRegistry;
+  /** The GitHub connect screen's sign-in (device flow); absent in a build without the app's id, and in tests. */
+  githubConnect?: ConnectSignIn;
+  /** The fetch GitHub connect calls use; defaults to the global one (tests pass a stand-in). */
+  githubFetch?: typeof fetch;
   openExternal: (url: string) => Promise<void>;
   /** Shows a file in Finder or Explorer (main uses shell.showItemInFolder). */
   revealFile?: (absPath: string) => void;
@@ -396,6 +443,20 @@ export type Services = {
   launch: (cmd: Command) => Promise<void>;
   /** Runs an agent probe with a timeout; defaults to `execFile` (tests inject a fake). */
   runProbe?: ProbeRunner;
+  /** Dev hand checks of setup fixes (`SHELLIE_SETUP_FAKE`): stand-ins instead of installs; absent or null: real fixes. */
+  setupFake?: SetupFake | null;
+  /** The setup fix runner; built here when absent (tests pass a stub). */
+  setupFixes?: Pick<
+    ReturnType<typeof createSetupFixes>,
+    | 'fixes'
+    | 'run'
+    | 'stop'
+    | 'kill'
+    | 'identity'
+    | 'status'
+    | 'clear'
+    | 'forgetInstallers'
+  >;
   /** Editor detection and launch; handlers build one from platform, settings and launch when absent (tests). */
   editors?: EditorService;
   broadcast: <K extends keyof Events>(event: K, payload: Events[K]) => void;
@@ -415,6 +476,11 @@ export type Services = {
    * for the task's untracked secret files, merged into the same file.
    */
   claudeThemeSettings?: (deny?: string[]) => string | null;
+  /**
+   * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
+   * could not be written. Absent in most tests: the tab then starts without the agent.
+   */
+  brainAgentPlugin?: (brain: Brain) => string | null;
   /** A Claude Code tab was started (or resumed) with the theme claudeThemeSettings gave. */
   claudeSpawned?: (terminalId: string) => void;
   /** A Claude Code or OpenCode tab was started (or resumed): its activity starts clean (TabActivity). */
@@ -435,10 +501,19 @@ export type Services = {
   home?: HomeService;
   pulse?: TaskPulseService;
   /** Told once with how to ask when the pulse last refreshed (for the focus check in main). */
-  pulseReady?: (lastRefreshAt: () => number | null) => void;
+  pulseReady?: (
+    lastRefreshAt: () => number | null,
+    snapshot: () => Promise<PulseSnapshot>,
+  ) => void;
+  /** Told when the pulse snapshot changed (a pull request completed, say). */
+  pulseChanged?: () => void;
   budget?: BudgetService;
   /** The ledger's records, for the prices it lacks; absent in tests that don't care. */
   ledgerRecords?: () => Iterable<CostRecord>;
+  /** A record's session and task for the cost report (`LedgerService.lookup`), a new one per report. */
+  ledgerLookup?: () => RecordLookup;
+  /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
+  dreamNames?: () => Record<string, string>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
@@ -504,6 +579,8 @@ export type Services = {
   expiryTimers?: ExpiryTimers;
   /** Stops the task's `shellie run` processes (RunHub.stopForTask) when Production ends or at Finish; `reason` is what the agent reads. */
   stopRuns?: (taskId: string, reason?: string) => void;
+  /** Marks the coming quit as an update restart (terminals are kept running, not stopped), or takes the mark back. */
+  markUpdateRestart?: (on: boolean) => void;
   /** Windows auto-update: the downloaded update and how to apply it. Absent in dev, on macOS and in tests. */
   update?: {
     pending(): PendingUpdate | null;
@@ -516,6 +593,36 @@ export type Services = {
   };
   /** Home's What's new card after an update (#126). Absent in dev and in tests. */
   whatsNew?: { get(): Promise<WhatsNew | null> };
+};
+
+/**
+ * The key of a task's work item: its own project is the place. Azure DevOps falls back to the connection's
+ * project; a GitHub issue without a repository has no place to look in.
+ */
+export const itemKeyOf = (
+  task: Task,
+  connection: Pick<Connection, 'provider' | 'project'>,
+): ItemKey => {
+  const own = task.workItem!.project;
+  if (connection.provider === 'github' && !own)
+    throw new TrackerError(
+      'http',
+      "This task's issue has no repository. Pick the issue again.",
+    );
+  return { place: own ?? connection.project, id: Number(task.workItem!.id) };
+};
+
+/** `itemKeyOf`, or null for a task whose item has no place (a GitHub issue typed by hand). */
+const closesKey = (
+  task: Task,
+  connection: Pick<Connection, 'provider' | 'project'>,
+): ItemKey | null => {
+  try {
+    return itemKeyOf(task, connection);
+  } catch (e) {
+    if (e instanceof TrackerError) return null;
+    throw e;
+  }
 };
 
 /** The task's open periods with a new one starting now (reopen). A task from before time tracking keeps creation to finish as its first. */
@@ -576,9 +683,14 @@ const isBranchGone = (e: unknown): e is AdoError =>
   e.status === 400 &&
   /branch no longer exists/i.test(e.message);
 
-/** The `pr.failed` properties: the error's kind, and for Azure DevOps its HTTP status and TF code. */
+/** The `pr.failed` properties: a tracker error's kind and HTTP status, and for Azure DevOps its TF code; else `git`. */
 function prFailedProps(e: unknown): Record<string, string | number> {
-  if (!(e instanceof AdoError)) return { kind: 'git' };
+  if (!(e instanceof TrackerError)) return { kind: 'git' };
+  if (!(e instanceof AdoError))
+    return {
+      kind: e.kind,
+      ...(e.status !== undefined ? { status: e.status } : {}),
+    };
   // A rewritten message keeps Azure DevOps's own error as its cause.
   const raw = e.cause instanceof Error ? e.cause.message : e.message;
   const code = /\bTF\d+\b/.exec(raw)?.[0];
@@ -616,9 +728,20 @@ export async function pruneDanglingConnectionLinks(
   return cleared;
 }
 
+const NO_ORGANIZATION =
+  'Azure DevOps has no organization with that name. Check the organization URL.';
+
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
   const dreams = s.dreams ?? noDreams();
+  /** The repositories of a GitHub project with their names on GitHub, read from their remotes. */
+  const githubReposOf =
+    s.githubReposOf ??
+    createGithubReposOf({
+      repos: () => s.repos.list(),
+      connection: (id) => s.connections.find(id) ?? undefined,
+      remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
+    });
   let agentsCache: AgentsDetected | null = null;
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
@@ -627,6 +750,12 @@ export function createHandlers(s: Services): Handlers {
   // Looked up on each call, not once: tests swap these services after the handlers are made.
   const sessionFile = (id: string) =>
     (s.claudeSessionFile ?? claudeSessionFile)(id);
+  /** The saved transcripts of the task's Claude Code sessions, open and closed tabs. */
+  const claudeSessionFilesOf = (task: Task): string[] =>
+    claudeSessionIds(task).flatMap((id) => {
+      const file = sessionFile(id);
+      return file ? [file] : [];
+    });
   const runAgent: NonNullable<Services['runAgent']> = (cmd, o) =>
     (s.runAgent ?? runWithInput)(cmd, o);
   const openPath = (absPath: string) =>
@@ -776,6 +905,21 @@ export function createHandlers(s: Services): Handlers {
     typesKnown.delete(connectionId);
   };
 
+  /** A single sign-on refusal names the connection's owner and the page that authorises the token. */
+  const hinted = (connectionId: string, e: TrackerError): TrackerError => {
+    const owner = s.connections.find(connectionId)?.github?.owner;
+    if (e.hint !== 'sso' || !owner) return e;
+    const url =
+      /https:\/\/github\.com\/\S+/.exec(e.message)?.[0] ??
+      `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
+    return new TrackerError(
+      e.kind,
+      `Authorise this token for ${owner}: ${url}`,
+      e.status,
+      e.hint,
+    );
+  };
+
   /** Runs an Azure DevOps call for a connection; a rejected token flips the status so Settings and the footer turn red. */
   const withConnection = async <T>(
     connectionId: string,
@@ -785,11 +929,13 @@ export function createHandlers(s: Services): Handlers {
     try {
       result = await run();
     } catch (e) {
+      // Single sign-on or a missing scope: the token is fine, the connection keeps its status.
+      if (e instanceof TrackerError && e.hint) throw hinted(connectionId, e);
       const status =
-        (e instanceof AdoError && e.kind === 'unauthorized') ||
+        (e instanceof TrackerError && e.kind === 'unauthorized') ||
         e instanceof TokenUnavailableError
           ? 'unauthorized'
-          : e instanceof AdoError && e.kind === 'unreachable'
+          : e instanceof TrackerError && e.kind === 'unreachable'
             ? 'unreachable'
             : null;
       if (status) {
@@ -814,12 +960,56 @@ export function createHandlers(s: Services): Handlers {
     return result;
   };
 
+  const setupCheck = createSetupCheck({
+    platform: s.platform,
+    run: s.runProbe ?? runProbe,
+    findGit: () => findGit(),
+    readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
+    home: os.homedir(),
+    detect: () => detectAgents(s.platform, s.runProbe ?? runProbe),
+    connections: () =>
+      s.connections.list().map((c) => ({
+        id: c.id,
+        name: c.name,
+        project: c.project,
+        provider: c.provider,
+      })),
+    // Read only, unlike verifyConnection: the check never writes connections.json or broadcasts a change.
+    verify: async (id) => {
+      try {
+        await s.trackers.tracker(id).repos.whoAmI();
+      } catch (e) {
+        throw e instanceof TrackerError && e.hint ? hinted(id, e) : e;
+      }
+    },
+    now: () => Date.now(),
+    // The Azure CLI is listed only for someone with a brain that reads Azure.
+    azure: () => anyAzureEnvironments(s.brain?.store.list() ?? []),
+    onChanged: (r) => s.broadcast('setup:changed', r),
+    event: (name, props) => tel.event(name, props),
+  });
+  const setupFixes =
+    s.setupFixes ??
+    createSetupFixes({
+      platform: s.platform,
+      run: s.runProbe ?? runProbe,
+      terminals: s.terminals,
+      check: setupCheck,
+      home: os.homedir(),
+      git: (args) => s.git.run(os.homedir(), args),
+      refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
+      fake: s.setupFake ?? null,
+      now: () => Date.now(),
+      onState: (state) => s.broadcast('setup:fixState', state),
+      event: (name, props) => tel.event(name, props),
+    });
+
   const home =
     s.home ??
     new HomeService({
       file: path.join(s.usageDir, 'home.json'),
       connections: () => s.connections.list(),
-      client: (id) => s.trackers.client(id),
+      client: (id) => s.trackers.adoClient(id),
       withConnection,
       onBuilt: (snapshot, info) => {
         s.broadcast('home:updated', snapshot);
@@ -838,7 +1028,7 @@ export function createHandlers(s: Services): Handlers {
   ): Promise<Connection> => {
     const c = s.connections.get(connectionId);
     const { user, uniqueName } = await withConnection(connectionId, () =>
-      s.trackers.tracker(connectionId).probe(c.project),
+      s.trackers.tracker(connectionId).repos.probe(c.project),
     );
     const updated = await s.connections.setStatus(
       connectionId,
@@ -850,14 +1040,67 @@ export function createHandlers(s: Services): Handlers {
     return updated;
   };
 
+  /** A GitHub connect call's client for its token; throws for a fine-grained or missing token. */
+  const githubProbe = async (auth: GithubAuth) => {
+    let token: string | null;
+    if ('connectionId' in auth) {
+      const c = s.connections.get(auth.connectionId);
+      if (c.provider !== 'github')
+        throw new TrackerError('http', 'This is not a GitHub project.');
+      token = await s.connections.token(c.id);
+    } else if ('pat' in auth) {
+      token = auth.pat.trim();
+      if (!token)
+        throw new TrackerError('http', 'Enter a personal access token');
+    } else {
+      token = s.githubConnect?.token() ?? null;
+      if (!token)
+        throw new TrackerError('unauthorized', 'Sign in with GitHub first.');
+    }
+    return { token, probe: connectProbe(token, s.githubFetch ?? fetch) };
+  };
+
+  /** The account a new connection's token signs in as, checked with a throwaway client before anything is written. */
+  const checkConnection = async (
+    input: ConnectionInput,
+  ): Promise<{ user: string; uniqueName: string | null }> => {
+    if (input.provider === 'github') {
+      // assertCanSave has made sure of the block.
+      const gh = input.github!;
+      const { client } = connectProbe(input.pat.trim(), s.githubFetch ?? fetch);
+      return githubRepos(client, {
+        ...gh,
+        repos: async () => [],
+      }).probe('');
+    }
+    const organizationUrl = s.connections.normalizeUrl(
+      input.organizationUrl,
+      input.provider,
+    );
+    const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
+    return probe.verify(input.project.trim()).catch((e: unknown) => {
+      // A 404 says which of the two is not there by its route: say that in words, not the route.
+      if (e instanceof AdoError && e.status === 404)
+        throw new AdoError(
+          e.kind,
+          e.path,
+          e.path.includes('/_apis/projects/')
+            ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
+            : NO_ORGANIZATION,
+          404,
+        );
+      throw e;
+    });
+  };
+
+  /** `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. */
   const saveConnection = async (
     input: ConnectionInput,
+    way?: 'sign-in' | 'token',
   ): Promise<Connection> => {
     // Verify with a throwaway client before anything is written, so a bad token never lands on disk.
     await s.connections.assertCanSave(input);
-    const organizationUrl = s.connections.normalizeUrl(input.organizationUrl);
-    const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
-    const { user, uniqueName } = await probe.verify(input.project.trim());
+    const { user, uniqueName } = await checkConnection(input);
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
@@ -871,6 +1114,8 @@ export function createHandlers(s: Services): Handlers {
     connectionsChanged();
     tel.event('connection.saved', {
       connections: s.connections.list().length,
+      provider: saved.provider,
+      ...(way && { way }),
     });
     // A tracker after all: the earlier No-tracker choice no longer holds.
     if (s.settings.get().onboarding.tracker === 'none')
@@ -882,13 +1127,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps links, and Shellie's own GitHub release pages for the What's new card (#132); not all of GitHub.
-  const releasesPath = `/${UPDATE_REPO}/releases`.toLowerCase();
+  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132).
   const allowedExternal = (url: string): boolean => {
     try {
       const u = new URL(url);
-      // new URL() has already resolved any '..' segments in the path.
-      const path = u.pathname.toLowerCase();
       return (
         u.protocol === 'https:' &&
         !u.username &&
@@ -896,8 +1138,7 @@ export function createHandlers(s: Services): Handlers {
         u.port === '' &&
         (u.hostname === 'dev.azure.com' ||
           u.hostname.endsWith('.visualstudio.com') ||
-          (u.hostname === 'github.com' &&
-            (path === releasesPath || path.startsWith(`${releasesPath}/`))))
+          u.hostname === 'github.com')
       );
     } catch {
       return false;
@@ -966,7 +1207,7 @@ export function createHandlers(s: Services): Handlers {
   const patchTask = (id: string, patch: Partial<Task>) =>
     mutateTask(id, (t) => Object.assign(t, patch));
 
-  const brain = s.brain ?? {
+  const brain: NonNullable<Services['brain']> = s.brain ?? {
     store: new BrainStore(path.join(s.usageDir, 'brains.json')),
     home: new BrainHomeStore(
       path.join(s.usageDir, 'brain-home.json'),
@@ -988,6 +1229,7 @@ export function createHandlers(s: Services): Handlers {
       held: () => false,
       release: () => undefined,
       stopJob: () => false,
+      markByHand: () => false,
     },
     ledgerToday: () => ({ tokens: 0, costEur: 0 }),
     userData: s.usageDir,
@@ -1020,7 +1262,7 @@ export function createHandlers(s: Services): Handlers {
           for (const item of sprint.items) {
             // By the state's name: the type's metadata is not kept here.
             const category = stateCategory(null, item.state);
-            if (category === 'Completed' || category === 'Removed') continue;
+            if (category === 'done' || category === 'removed') continue;
             out.push({
               connectionId: c.connectionId,
               project: item.project ?? c.project,
@@ -1038,6 +1280,7 @@ export function createHandlers(s: Services): Handlers {
     brains: brain.store,
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
+    github: 'github' in brain ? brain.github : undefined,
     rasterize: createRasterizer({ platform: s.platform, run: runWithInput }),
     git: s.git,
     runner: brain.runner,
@@ -1046,6 +1289,7 @@ export function createHandlers(s: Services): Handlers {
     tracker: (id) => s.trackers.tracker(id),
     connections: s.connections,
     task: taskById,
+    claudeSessionFiles: (task) => claudeSessionFilesOf(task),
     repos: () => s.repos.list(),
     ledgerToday: brain.ledgerToday,
     broadcast: s.broadcast,
@@ -1059,6 +1303,19 @@ export function createHandlers(s: Services): Handlers {
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
+    azure: brain.azure,
+    runs: brain.runs,
+    runLog: brain.runLog,
+    ontology: brain.ontology,
+    runLedger: s.ledgerRecords
+      ? async () => {
+          await s.ledgerReady?.();
+          return {
+            records: s.ledgerRecords?.() ?? [],
+            sessionOf: s.ledgerLookup?.().sessionOf ?? (() => null),
+          };
+        }
+      : undefined,
   });
   /**
    * The brain a new task's summary names: by the work item's project when it is known, else the connection's
@@ -1131,7 +1388,7 @@ export function createHandlers(s: Services): Handlers {
     return left;
   };
 
-  /** Where a repo's pull requests go: its connection and `origin` parsed as Azure Repos. */
+  /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
   const prTargetOf = async (repoId: string) => {
     const repo = s.repos.get(repoId);
     const connection = repo.connectionId
@@ -1144,6 +1401,7 @@ export function createHandlers(s: Services): Handlers {
     const availability = prAvailability({
       remoteUrl,
       connectionOrgUrl: connection?.organizationUrl ?? null,
+      provider: connection?.provider,
     });
     // ADO 404 messages and git push errors name them; they may differ from the connection and folder names.
     if (availability.target)
@@ -1202,16 +1460,12 @@ export function createHandlers(s: Services): Handlers {
       return { as: 'pushed' };
     try {
       const { project, repo: repoName } = availability.target;
-      const client = s.trackers.tracker(connection.id);
-      const repositoryId = await client.repositoryId(project, repoName);
-      const existing = await client.findActivePullRequest(
-        project,
-        repositoryId,
-        ready.branch,
-      );
-      const raw =
+      const pulls = s.trackers.tracker(connection.id).pulls;
+      const repo = { place: project, name: repoName };
+      const existing = await pulls.findOpen(repo, ready.branch);
+      const pr =
         existing ??
-        (await client.createPullRequest(project, repositoryId, {
+        (await pulls.create(repo, {
           source: ready.branch,
           // The repo's PR target, as a dream branches from it.
           target: targetBranch(
@@ -1220,23 +1474,12 @@ export function createHandlers(s: Services): Handlers {
           ),
           title: dreamPrTitle(ready.kept.map((p) => p.title)),
           description: dreamPrDescription(ready.kept, PR_DESCRIPTION_MAX),
-          workItemId: null,
+          item: null,
           // The owner reviewed the proposals in Shellie, and a dream has no Finish page to publish from.
           isDraft: false,
         }));
       tel.event(existing ? 'pr.linked' : 'pr.created');
-      return {
-        as: 'pr',
-        pr: {
-          id: raw.pullRequestId,
-          url: prWebUrl(
-            connection.organizationUrl,
-            project,
-            repoName,
-            raw.pullRequestId,
-          ),
-        },
-      };
+      return { as: 'pr', pr: { id: pr.id, url: pr.url } };
     } catch (e) {
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
@@ -1253,7 +1496,7 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const { connection, remotes, availability } = await prTargetOf(w.repoId);
     const taskConn = s.connections.find(taskConnectionId(task, s.repos.list()));
-    const taskOrg = taskConn ? organizationOf(taskConn.organizationUrl) : null;
+    const taskOrg = taskConn ? orgKeyOf(taskConn) : null;
     return {
       connection,
       availability,
@@ -1262,9 +1505,13 @@ export function createHandlers(s: Services): Handlers {
         Boolean(task.workItem) &&
         connection !== null &&
         taskOrg !== null &&
-        organizationOf(connection.organizationUrl) === taskOrg,
+        orgKeyOf(connection) === taskOrg,
     };
   };
+
+  /** The tracker of a connection; null for one that is gone, so callers skip that entry and never guess Azure DevOps. */
+  const providerOfConnectionOrNull = (id: string) =>
+    s.connections.find(id)?.provider ?? null;
 
   /** The connection and project of the task's work item (its own, else its home repo's), null when there is none. */
   const adoTarget = (
@@ -1277,93 +1524,13 @@ export function createHandlers(s: Services): Handlers {
       : null;
   };
 
-  /** The fields of each work item type per connection, loaded on first use (reloaded with `refresh`). Call inside `withConnection`. */
-  const typeFieldsCache = new Map<
-    string,
-    Awaited<ReturnType<AdoClient['workItemTypeFields']>>
-  >();
-  const typeFields = async (
-    connectionId: string,
-    project: string,
-    refresh = false,
-  ) => {
-    const hit = typeFieldsCache.get(connectionId);
-    if (hit && !refresh) return hit;
-    const types = await s.trackers
-      .client(connectionId)
-      .workItemTypeFields(project);
-    typeFieldsCache.set(connectionId, types);
-    return types;
-  };
-  /** Booked time goes to Azure DevOps (Completed and Remaining Work) only when the user turned it on. */
-  const writeTimeFor = (task: Task): boolean => {
-    const target = adoTarget(task);
-    return (
-      target !== null && s.connections.get(target.connectionId).writeTimeToAdo
-    );
-  };
   /** The start settings for a task's work item: its repo's own, else those of the project the work item is in. */
   const startSettingsFor = (task: Task, repo: Repo) =>
-    effectiveStartSettings(
+    appliedStartSettings(
       repo,
       s.connections.find(taskConnectionId(task, [repo])),
     );
-  const timeWrites = new Map<string, Promise<unknown>>();
-  /**
-   * Writes the difference between the task's booked hours and what was written before to its work item, one write
-   * per task at a time. Records the outcome on the booking; returns the error message, null on success.
-   */
-  const syncTime = (taskId: string): Promise<string | null> => {
-    const run = async (): Promise<string | null> => {
-      const task = taskById(taskId);
-      const booking = task.time;
-      const workItem = task.workItem;
-      const target = adoTarget(task);
-      if (!booking || !workItem || !target)
-        return 'This task has no booked time on a work item in a connected Azure DevOps project';
-      const patchBooking = async (patch: Partial<TimeBooking>) => {
-        const latest = taskById(taskId).time;
-        if (latest) await patchTask(taskId, { time: { ...latest, ...patch } });
-      };
-      try {
-        const hours = await withConnection(target.connectionId, async () => {
-          const client = s.trackers.tracker(target.connectionId);
-          const id = Number(workItem.id);
-          const current = await client.itemEstimate(id);
-          const type = (current.type || workItem.type).toLowerCase();
-          const fieldsOf = async (refresh: boolean) =>
-            (
-              await typeFields(target.connectionId, target.project, refresh)
-            ).find((t) => t.type.toLowerCase() === type)?.fields;
-          // A type missing from the cache (added or renamed since) is looked up again once before writing nothing.
-          const fields = (await fieldsOf(false)) ?? (await fieldsOf(true));
-          const plan = planTimeWrite({
-            bookedSeconds: booking.bookedSeconds,
-            writtenHours: booking.writtenHours,
-            current,
-            fields: fields ?? [],
-          });
-          if (plan) await client.updateItemFields(id, plan.patch);
-          return plan?.hours ?? booking.writtenHours;
-        });
-        await patchBooking({ writtenHours: hours, syncError: null });
-        return null;
-      } catch (e) {
-        const message = errorMessage(e);
-        await patchBooking({ syncError: message }).catch(() => undefined);
-        return message;
-      }
-    };
-    const next = (timeWrites.get(taskId) ?? Promise.resolve()).then(run);
-    const tail = next.catch(() => undefined);
-    timeWrites.set(taskId, tail);
-    void tail.then(() => {
-      if (timeWrites.get(taskId) === tail) timeWrites.delete(taskId);
-    });
-    return next;
-  };
-
-  /** Books the time chosen at Finish on a done task, then writes it to the work item when that is on. Never throws. */
+  /** Books the time chosen at Finish on a done task. Never throws. */
   const bookTime = async (taskId: string, bookedSeconds: number) => {
     try {
       // The open interval holds up to a minute of unflushed active time: write it before measuring.
@@ -1379,8 +1546,6 @@ export function createHandlers(s: Services): Handlers {
           wallClockSeconds: m.wallClockSeconds,
           agentSeconds: m.agentSeconds,
           bookedAt: new Date().toISOString(),
-          writtenHours: task.time?.writtenHours ?? 0,
-          syncError: null,
         },
       });
       tel.event('time.booked', {
@@ -1390,32 +1555,33 @@ export function createHandlers(s: Services): Handlers {
           wallClock: m.wallClockSeconds,
         }),
       });
-      if (!writeTimeFor(task) || !task.workItem) return;
-      const error = await syncTime(taskId);
-      if (error)
-        s.broadcast('notice', {
-          level: 'warn',
-          message: `Task finished, but the time could not be written to the work item: ${error}. Use Retry on the Done page.`,
-          go: { kind: 'task', taskId },
-        });
     } catch (e) {
       console.error('[time] booking on finish failed', e);
     }
   };
 
-  /** The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. */
+  /**
+   * The estimate baseline of a work item, from its live fields when a task starts on it. Never throws. A GitHub issue
+   * has no hours fields, so a GitHub task has no baseline.
+   */
   const recordBaseline = async (task: Task) => {
     const target = adoTarget(task);
     if (!task.workItem || !target) return;
     try {
+      const connection = s.connections.get(target.connectionId);
+      const provider = connection.provider;
+      if (provider === 'github') return;
       const e = await withConnection(target.connectionId, () =>
         s.trackers
           .tracker(target.connectionId)
-          .itemEstimate(Number(task.workItem!.id)),
+          .items.estimate(itemKeyOf(task, connection)),
       );
       if (e.originalEstimate === null && e.remainingWork !== null)
         await s.time.recordBaseline(
-          baselineKey(target.connectionId, task.workItem.id),
+          baselineKey(
+            target.connectionId,
+            itemKey(provider, task.workItem.project, task.workItem.id),
+          ),
           e.remainingWork + (e.completedWork ?? 0),
         );
     } catch {
@@ -1495,6 +1661,11 @@ export function createHandlers(s: Services): Handlers {
         .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
+      // The brain agent: a question about the project is answered in a conversation of its own.
+      // Not for a repo's own start command: what it runs may not be a Claude Code that knows the flag.
+      const plugin =
+        b && !own?.claude?.trim() ? (s.brainAgentPlugin?.(b) ?? null) : null;
+      if (plugin) dirs.push('--plugin-dir', plugin);
       const themeFile =
         s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
       const theme = themeFile ? ['--settings', themeFile] : [];
@@ -1512,7 +1683,15 @@ export function createHandlers(s: Services): Handlers {
         );
       return s.platform.claudeCommand(
         // Only a brain Claude can read is named in its prompt.
-        claudeContext(task, runNames, b),
+        claudeContext(
+          task,
+          runNames,
+          b && {
+            name: b.name,
+            path: b.path,
+            ...(plugin ? { agent: CLAUDE_BRAIN_AGENT } : {}),
+          },
+        ),
         [
           ...(def.sessionId ? ['--session-id', def.sessionId] : []),
           ...dirs,
@@ -1690,7 +1869,7 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * Spawns at once (no await), so a caller holding a task claim keeps it only for the spawn itself. The returned
-   * promise rejects when the pty host could not start the process; callers await it after the claim.
+   * promise rejects when the terminal host could not start the process; callers await it after the claim.
    */
   const startTerminal = (
     task: Task,
@@ -1715,7 +1894,15 @@ export function createHandlers(s: Services): Handlers {
       // OpenCode has no system prompt flag: Claude's start context goes in through its config's instructions.
       const context =
         def.kind === 'opencode'
-          ? claudeContext(task, secrets.runNames, brain)
+          ? claudeContext(
+              task,
+              secrets.runNames,
+              brain && {
+                name: brain.name,
+                path: brain.path,
+                agent: BRAIN_AGENT,
+              },
+            )
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
       started = s.terminals.spawn({
@@ -1736,6 +1923,19 @@ export function createHandlers(s: Services): Handlers {
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
             ...(brainDir ? { brainDir, worktrees: folderPaths(cwd) } : {}),
+            ...(brain
+              ? {
+                  brainAgent: {
+                    description: brainAgentDescription(brain.name),
+                    prompt: brainAgentPrompt(brain.path),
+                    // The brain's own OpenCode model when it has one; else the tab's.
+                    model:
+                      brain.options.agent === 'opencode'
+                        ? opencodeModelArg(brain.options.opencodeModel)
+                        : null,
+                  },
+                }
+              : {}),
             ...(context ? { context } : {}),
           }),
           ...cmd.env,
@@ -1915,20 +2115,12 @@ export function createHandlers(s: Services): Handlers {
     await s.ledgerReady?.();
     return s.ledgerRecords();
   };
-  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked, kept a few seconds. */
-  let weekCostMemo: {
-    key: string;
-    at: number;
-    byTask: Map<string, number[]>;
-  } | null = null;
-  const weekCost = (bounds: number[]): Map<string, number[]> => {
-    const key = bounds.join(',');
-    if (weekCostMemo?.key === key && Date.now() - weekCostMemo.at < 5_000)
-      return weekCostMemo.byTask;
+  /** Billable AI cost per task and day of a week, from the ledger: one walk per week asked. */
+  const aiByTask = async (bounds: number[]): Promise<Map<string, number[]>> => {
     const byTask = new Map<string, number[]>();
     const lo = bounds[0];
     const hi = bounds[bounds.length - 1];
-    for (const r of s.ledgerRecords?.() ?? []) {
+    for (const r of (await ledger()) ?? []) {
       const a = r.attribution;
       if (a.level !== 'task' || !r.billable || r.costEur === null) continue;
       const t = Date.parse(r.at);
@@ -1938,15 +2130,34 @@ export function createHandlers(s: Services): Handlers {
       days[day] += r.costEur;
       byTask.set(a.taskId, days);
     }
-    weekCostMemo = { key, at: Date.now(), byTask };
     return byTask;
   };
-  /** The names the cost report shows for task and brain ids. */
+  /** The tasks that still exist with their time in a cost query's period: the report's and the Work items file's. */
+  const costTasks = (q: CostReportQuery): WorkItemTask[] => {
+    const repos = s.repos.list();
+    return workItemTasks(s.store.state.tasks, {
+      connectionOf: (t) =>
+        s.connections.find(taskConnectionId(t, repos)) ?? null,
+      repoName: (t) => {
+        const home = repos.find((r) => r.id === t.repoId);
+        return home ? repoNameOnGithub(home) : '';
+      },
+      active: (id) => s.time.activeIntervals(id),
+      agent: (id) => s.time.agentIntervals(id),
+      baseline: (key) => s.time.baseline(key),
+      fromMs: Date.parse(q.from),
+      toMs: Date.parse(q.to),
+      now: Date.now(),
+    });
+  };
+  /** The names the cost report shows for task, brain and dream ids, and each record's session and task. */
   const reportNames = (): ReportNames => ({
     tasks: Object.fromEntries(
       s.store.state.tasks.map((t) => [t.id, t.name || t.branch]),
     ),
     brains: Object.fromEntries(brain.store.list().map((b) => [b.id, b.name])),
+    dreams: s.dreamNames?.() ?? {},
+    ...s.ledgerLookup?.(),
   });
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
@@ -2187,15 +2398,20 @@ export function createHandlers(s: Services): Handlers {
   const workItemDetails = async (
     task: Task,
     repo: Repo,
-  ): Promise<WorkItemDetails | undefined> => {
+  ): Promise<ItemDetails | undefined> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!task.workItem || !connectionId) return undefined;
     try {
+      const connection = s.connections.get(connectionId);
       return await withTimeout(
         s.trackers
-          .tracker(s.connections.get(connectionId).id)
-          .itemDetails(Number(task.workItem.id))
-          .then((d) => (Object.keys(d.fields).length > 0 ? d : undefined)),
+          .tracker(connection.id)
+          .items.details(itemKeyOf(task, connection))
+          .then((d) =>
+            d.headline.length + d.texts.length + d.other.length > 0
+              ? d
+              : undefined,
+          ),
         WORK_ITEM_DETAILS_TIMEOUT_MS,
         () => undefined,
       );
@@ -2212,13 +2428,11 @@ export function createHandlers(s: Services): Handlers {
   const setupBrain = async (
     task: Task,
     repo: Repo,
-    details: WorkItemDetails | undefined,
+    details: ItemDetails | undefined,
   ): Promise<SetupPlan['brain']> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!connectionId) return undefined;
-    const learned = task.workItem
-      ? details?.fields['System.TeamProject']
-      : undefined;
+    const learned = task.workItem ? details?.place : undefined;
     if (
       typeof learned === 'string' &&
       learned &&
@@ -2268,6 +2482,9 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
+  /** How long Finish waits for the count of the task's brain use. */
+  const USE_COUNT_TIMEOUT_MS = 4_000;
+
   /**
    * Finish, before the worktrees go: the task's close line in its brain's log.md and, when asked, its task.md
    * added as a source and captured. A brain that fails is logged; it never fails the finish.
@@ -2279,6 +2496,33 @@ export function createHandlers(s: Services): Handlers {
   ) => {
     const b = taskBrain(task);
     if (!b) return;
+    // How much the task's agent used the brain: counts only, so it can be seen whether a brain helps tasks at all.
+    try {
+      // Long sessions are long files: Finish waits a few seconds for the count, not longer.
+      const use = await withTimeout(
+        claudeBrainUse(claudeSessionFilesOf(task), b.path),
+        USE_COUNT_TIMEOUT_MS,
+        () => null,
+      );
+      if (!use) throw new Error('the sessions took too long to read');
+      tel.event(
+        'task.brain.use',
+        {
+          used: use.reads + use.searches + use.asks > 0,
+          canRead: Boolean(brainToRead(task)),
+        },
+        {
+          asks: use.asks,
+          files: use.fileCount,
+          reads: use.reads,
+          searches: use.searches,
+          tokens: useTokens(use),
+          sessions: use.sessions,
+        },
+      );
+    } catch (e) {
+      console.error('[brain] brain use not counted at finish', e);
+    }
     const taskMd = path.join(task.worktreePath, '.shellie', 'task.md');
     if (options.captureLessons) {
       // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.
@@ -2328,11 +2572,11 @@ export function createHandlers(s: Services): Handlers {
     b: NonNullable<SetupPlan['brain']>,
     worktreePath: string,
   ): Promise<{ detail: string; warn: boolean }> => {
-    let detail = `context from ${b.name}`;
+    let detail: string | null = null;
     let warn = false;
     if (brain.store.get(b.id)?.wiki) {
       const r = await withTimeout<RefreshResult>(
-        brainHandlers['brain:refresh'](b.id).catch((e: unknown) => ({
+        brainHandlers['brain:refresh'](b.id, true).catch((e: unknown) => ({
           ok: false,
           message: errorMessage(e),
         })),
@@ -2345,9 +2589,11 @@ export function createHandlers(s: Services): Handlers {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    await appendContext(
+    detail = await appendBrainContext(
+      b,
       path.join(worktreePath, '.shellie', 'task.md'),
-      contextSection(b.name, b.path, indexMd),
+      indexMd,
+      detail,
     );
     return { detail, warn };
   };
@@ -2539,9 +2785,9 @@ export function createHandlers(s: Services): Handlers {
             );
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
-            const id = Number(task.workItem!.id);
-            const current = await client.itemForStart(id);
-            const states = await client.typeStates(
+            const key = itemKeyOf(task, connection);
+            const current = await client.items.forStart(key);
+            const states = await client.items.typeStates(
               connection.project,
               current.type,
             );
@@ -2551,9 +2797,15 @@ export function createHandlers(s: Services): Handlers {
               user = await verifyConnection(connection.id)
                 .then((c) => c.userUniqueName)
                 .catch(() => null);
-            const plan = planStartUpdate(current, states, startSettings, user);
+            const plan = planStartUpdate(
+              current,
+              states,
+              startSettings,
+              user,
+              connection.provider,
+            );
             if (plan.state || plan.assignTo)
-              await client.updateItem(id, {
+              await client.items.update(key, {
                 ...(plan.state ? { state: plan.state } : {}),
                 ...(plan.assignTo ? { assignedTo: plan.assignTo } : {}),
               });
@@ -3358,13 +3610,9 @@ export function createHandlers(s: Services): Handlers {
     const connection = c.connection;
     const { project, repo: repoName } = c.availability.target;
     summary = await pushIfNeeded(task, w, summary, confirmLeak);
-    const client = s.trackers.tracker(connection.id);
-    const repositoryId = await client.repositoryId(project, repoName);
-    const existing = await client.findActivePullRequest(
-      project,
-      repositoryId,
-      w.branch,
-    );
+    const pulls = s.trackers.tracker(connection.id).pulls;
+    const repo = { place: project, name: repoName };
+    const existing = await pulls.findOpen(repo, w.branch);
     // baseRef is stored when the task starts; the branch may have been deleted or renamed on origin since.
     const onRemote = (branch: string) =>
       s.git.remoteBranchExists(w.worktreePath, 'origin', branch);
@@ -3373,7 +3621,7 @@ export function createHandlers(s: Services): Handlers {
     if (!existing && (await onRemote(c.target)) === false)
       throw new Error(targetGone(c.target));
     const create = () =>
-      client.createPullRequest(project, repositoryId, {
+      pulls.create(repo, {
         source: w.branch,
         target: c.target,
         title: prTitle(task),
@@ -3385,10 +3633,12 @@ export function createHandlers(s: Services): Handlers {
           summary: prSummary,
           environment: task.environment,
         }),
-        workItemId:
-          task.workItem && c.linksWorkItem ? Number(task.workItem.id) : null,
+        // The item's place is its own (its repository on GitHub), not the pull request target's.
+        // An issue typed by hand has no repository: the pull request is made without its Closes line.
+        item:
+          task.workItem && c.linksWorkItem ? closesKey(task, connection) : null,
       });
-    const raw =
+    const pr =
       existing ??
       (await create().catch(async (e: unknown) => {
         if (!isBranchGone(e)) throw e;
@@ -3414,18 +3664,13 @@ export function createHandlers(s: Services): Handlers {
       existed: existing !== null,
       summary,
       ref: {
-        id: raw.pullRequestId,
-        url: prWebUrl(
-          connection.organizationUrl,
-          project,
-          repoName,
-          raw.pullRequestId,
-        ),
-        repositoryId,
+        id: pr.id,
+        url: pr.url,
+        repositoryId: pr.repositoryId,
         project,
         repo: repoName,
-        status: raw.status,
-        isDraft: raw.isDraft,
+        status: pr.status,
+        isDraft: pr.isDraft,
       },
     };
   };
@@ -3484,11 +3729,14 @@ export function createHandlers(s: Services): Handlers {
           repo: availability.target.repo,
         };
       },
-      client: (id) => s.trackers.client(id),
+      pulls: (id) => s.trackers.tracker(id).pulls,
       link: async (taskId, workspaceId, ref) => {
         await patchWorkspace(taskId, workspaceId, { pullRequest: ref });
       },
-      onChanged: (snapshot) => s.broadcast('pulse:changed', snapshot),
+      onChanged: (snapshot) => {
+        s.broadcast('pulse:changed', snapshot);
+        s.pulseChanged?.();
+      },
       onRefreshed: (info) =>
         tel.event(
           'pulse.refreshed',
@@ -3496,7 +3744,10 @@ export function createHandlers(s: Services): Handlers {
           { durationMs: info.durationMs },
         ),
     });
-  s.pulseReady?.(() => pulse.lastRefreshAt());
+  s.pulseReady?.(
+    () => pulse.lastRefreshAt(),
+    () => pulse.get(),
+  );
 
   /**
    * Stops what runs in the task's folders: its Docs and git watchers and every terminal. Before a folder goes:
@@ -3851,6 +4102,7 @@ export function createHandlers(s: Services): Handlers {
   return {
     ...brainHandlers,
     ...dreams.handlers,
+    ...(s.bots ?? noBotHandlers()),
     'dream:prTarget': async (repoId) => {
       const { availability } = await prTargetOf(repoId);
       return {
@@ -3891,14 +4143,15 @@ export function createHandlers(s: Services): Handlers {
     ...createReviewHandlers({ taskById, review, docsWatcher, gitDirWatcher }),
     'attention:view': async (view) => s.attention?.setView(view),
     'attention:get': async () => s.attention?.snapshot() ?? {},
+    'activity:working': async () => s.working?.() ?? [],
     ...createTimeHandlers({
-      aiPerDay: (taskId, bounds) =>
-        weekCost(bounds).get(taskId) ?? bounds.slice(0, -1).map(() => 0),
+      aiByTask,
       time: s.time,
       tasks: () => s.store.state.tasks,
       task: taskById,
       settings: () => s.settings.get(),
       connectionOf: (task) => taskConnectionId(task, s.repos.list()),
+      providerOf: providerOfConnectionOrNull,
       projectOf: (task) => {
         const repos = s.repos.list();
         const id = taskConnectionId(task, repos);
@@ -3911,6 +4164,10 @@ export function createHandlers(s: Services): Handlers {
       tracker: s.tracker,
     }),
     'repos:list': async () => s.repos.list(),
+    'repos:githubNames': async (connectionId) =>
+      s.connections.find(connectionId)?.provider === 'github'
+        ? githubReposOf(connectionId)
+        : [],
     'repos:inspect': async (folder) => {
       const r = await inspectRepo(folder, {
         git: s.git,
@@ -3974,6 +4231,18 @@ export function createHandlers(s: Services): Handlers {
       });
       return result;
     },
+    'setup:check': (force) => {
+      // A forced check (Check again) also finds an installer added meanwhile.
+      if (force) setupFixes.forgetInstallers();
+      return setupCheck.check(force);
+    },
+    'setup:cached': async () => setupCheck.cached(),
+    'setup:fixes': () => setupFixes.fixes(),
+    'setup:run': (steps) => setupFixes.run(steps),
+    'setup:stop': () => setupFixes.stop(),
+    'setup:fixStatus': async () => setupFixes.status(),
+    'setup:fixClear': async () => setupFixes.clear(),
+    'setup:identity': (name, email) => setupFixes.identity(name, email),
     'agents:opencodeModels': () => {
       if (opencodeModelsRun) return opencodeModelsRun;
       const run = opencodeModels(s.platform, s.runProbe ?? runProbe);
@@ -4655,6 +4924,8 @@ export function createHandlers(s: Services): Handlers {
       if (s.terminals.has(id)) s.terminals.resize(id, cols, rows);
     },
     'terminals:kill': async (id) => {
+      // The setup terminal belongs to the fix runner: closing it stops the run, so the runner is never left waiting.
+      if (await setupFixes.kill(id)) return;
       if (await s.brainTerminals?.kill(id)) {
         leakWatch.forget(id);
         return;
@@ -4673,6 +4944,9 @@ export function createHandlers(s: Services): Handlers {
       if (def) tel.event('terminal.closed', { kind: def.kind });
     },
     'terminals:restart': async (id, options = {}) => {
+      // A fix runs again only through the runner (setup:run), never as a bare respawn of its last command.
+      if (isSetupTerminal(id))
+        throw new Error('Use Try again on the setup page');
       if (await s.brainTerminals?.restart(id)) {
         leakWatch.forget(id);
         s.terminalFailures?.clear(id);
@@ -4725,6 +4999,7 @@ export function createHandlers(s: Services): Handlers {
       });
     },
     'terminals:stop': async (id) => {
+      if (await setupFixes.kill(id)) return;
       s.runs?.tabGone(id);
       await stopTab(id);
     },
@@ -4864,13 +5139,25 @@ export function createHandlers(s: Services): Handlers {
       secretsChanged();
     },
     'connections:list': async () => s.connections.list(),
-    'connections:save': saveConnection,
+    'connections:save': (input) =>
+      saveConnection(input, input.provider === 'github' ? 'token' : undefined),
     'connections:update': async (id, patch) => {
       const updated = await s.connections.patch(id, patch);
       connectionsChanged();
       return updated;
     },
     'connections:probe': async (input) => {
+      const stored = input.connectionId
+        ? s.connections.get(input.connectionId)
+        : null;
+      // A GitHub project has no project list to pick from: its own probe says who the token is.
+      if (stored?.provider === 'github') {
+        // A refused token marks the project, as verifying it does.
+        const who = await withConnection(stored.id, () =>
+          s.trackers.tracker(stored.id).repos.probe(''),
+        );
+        return { ...who, projects: [], canListProjects: false };
+      }
       // A stored token only ever goes to its own organization, whatever URL came with it.
       const organizationUrl = input.connectionId
         ? s.connections.get(input.connectionId).organizationUrl
@@ -4881,15 +5168,21 @@ export function createHandlers(s: Services): Handlers {
       if (!pat) throw new Error('Enter a personal access token');
       const client = new AdoClient(organizationUrl, async () => pat);
       try {
-        const who = await client.whoAmI();
+        // A 404 on the sign-in call means the organization itself is not there: say that, not the API route.
+        const who = await client.whoAmI().catch((e: unknown) => {
+          if (e instanceof AdoError && e.status === 404)
+            throw new AdoError(e.kind, e.path, NO_ORGANIZATION, 404);
+          throw e;
+        });
         let projects: { id: string; name: string }[] = [];
         let canListProjects = true;
         try {
           projects = await client.projects();
         } catch (e) {
-          if (
-            !(e instanceof AdoError && (e.status === 401 || e.status === 403))
-          )
+          if (!(
+            e instanceof AdoError &&
+            (e.status === 401 || e.status === 403)
+          ))
             throw e;
           canListProjects = false;
         }
@@ -4904,7 +5197,7 @@ export function createHandlers(s: Services): Handlers {
     'connections:saveMany': async (input) => {
       const organizationUrl = input.connectionId
         ? s.connections.get(input.connectionId).organizationUrl
-        : s.connections.normalizeUrl(input.organizationUrl);
+        : s.connections.normalizeUrl(input.organizationUrl, input.provider);
       const pat = input.connectionId
         ? await s.connections.token(input.connectionId)
         : (input.pat ?? '');
@@ -4947,6 +5240,67 @@ export function createHandlers(s: Services): Handlers {
       tel.event('connection.removed');
     },
     'connections:verify': async (id) => verifyConnection(id),
+    'github:connect:start': async () => {
+      if (!s.githubConnect)
+        throw new Error(
+          "Shellie's GitHub sign-in is not set up in this build. Paste a token instead.",
+        );
+      return s.githubConnect.start();
+    },
+    'github:connect:cancel': async () => s.githubConnect?.cancel(),
+    'github:connect:openPage': async () => s.githubConnect?.openPage(),
+    'github:connect:probe': async (auth) =>
+      (await githubProbe(auth)).probe.owners(),
+    'github:connect:boards': async (auth, owner) =>
+      (await githubProbe(auth)).probe.boards(owner),
+    'github:connect:save': async (input) => {
+      const { auth, board, ownerKind, workItemOnStart } = input;
+      const owner = input.owner.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner))
+        throw new Error('Choose the GitHub owner from the list.');
+      const { token, probe } = await githubProbe(auth);
+      const ofOwner = (c: Connection) =>
+        c.provider === 'github' &&
+        c.github?.owner.toLowerCase() === owner.toLowerCase();
+      const ofBoard = (c: Connection) =>
+        ofOwner(c) &&
+        (c.github?.board?.number ?? null) === (board?.number ?? null);
+      // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
+      const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
+      const own = ownId === undefined ? null : s.connections.get(ownId);
+      if (own && !ofOwner(own))
+        throw new Error(
+          'A project keeps its owner. Connect a new project for another owner.',
+        );
+      const id = own?.id;
+      // One project per owner and board: another would silently take over its token and on-start settings.
+      if (s.connections.list().some((c) => c.id !== id && ofBoard(c)))
+        throw new Error('This board is already connected.');
+      // Another account's token would save, then fail on every call: it must reach the project's owner.
+      if (input.tokenFor !== undefined && !('connectionId' in auth)) {
+        const { owners } = await probe.owners();
+        if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
+          throw new TrackerError(
+            'unauthorized',
+            `This token cannot reach ${owner}. Sign in as an account that can.`,
+          );
+      }
+      const saved = await saveConnection(
+        {
+          id,
+          provider: 'github',
+          organizationUrl: `https://github.com/${owner}`,
+          project: board?.title ?? owner,
+          pat: token,
+          github: { owner, ownerKind, board },
+          workItemOnStart,
+        },
+        'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
+      );
+      // A project is saved: the sign-in lets go of any token it holds.
+      s.githubConnect?.forget();
+      return saved;
+    },
     'repos:setConnection': async (repoId, connectionId) => {
       if (connectionId !== null) s.connections.get(connectionId);
       const repo = await s.repos.setConnection(repoId, connectionId);
@@ -5117,7 +5471,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const raw = await s.trackers
           .tracker(connectionId)
-          .pullRequest(pr.project, pr.repositoryId, pr.id);
+          .pulls.state({ place: pr.project, name: pr.repo }, pr);
         const next = { ...pr, status: raw.status, isDraft: raw.isDraft };
         await patchWorkspace(taskId, w.id, { pullRequest: next });
         return next;
@@ -5127,25 +5481,27 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:currentIteration': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).currentIteration(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.currentIteration(c.project) : null;
+      });
     },
     'workItems:search': async (connectionId, search) => {
       const c = s.connections.get(connectionId);
       tel.event('workItems.search', {
         scope: search.scope,
         hasText: search.text.trim().length > 0,
+        screen: search.screen,
       });
       return withConnection(connectionId, async () => {
         const client = s.trackers.tracker(connectionId);
         const iteration =
-          search.scope === 'sprint'
-            ? await client.currentIteration(c.project)
+          search.scope === 'sprint' && client.sprints
+            ? await client.sprints.currentIteration(c.project)
             : null;
         if (search.scope === 'sprint' && !iteration) return [];
-        return client.searchItems({
-          project: c.project,
+        return client.items.search({
+          place: c.project,
           scope: search.scope,
           text: search.text,
           iterationPath: iteration?.path ?? null,
@@ -5154,17 +5510,19 @@ export function createHandlers(s: Services): Handlers {
     },
     'workItems:sprint': async (connectionId, iterationId, team) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers
-          .tracker(connectionId)
-          .iteration(c.project, iterationId, team),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints
+          ? sprints.iteration(c.project, iterationId, team)
+          : { iteration: null, rows: [] };
+      });
     },
     'workItems:iterations': async (connectionId) => {
       const c = s.connections.get(connectionId);
-      return withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).allIterations(c.project),
-      );
+      return withConnection(connectionId, async () => {
+        const sprints = s.trackers.tracker(connectionId).sprints;
+        return sprints ? sprints.allIterations(c.project) : [];
+      });
     },
     'workItems:types': async (connectionId) => {
       const c = s.connections.get(connectionId);
@@ -5172,12 +5530,12 @@ export function createHandlers(s: Services): Handlers {
       if (!hit) {
         const client = s.trackers.tracker(connectionId);
         hit = withConnection(connectionId, () =>
-          client.itemTypes(c.project),
+          client.items.types(c.project),
         ).then((types) =>
           Promise.all(
             types.map(async ({ iconUrl, ...t }) => ({
               ...t,
-              icon: iconUrl ? await client.iconDataUrl(iconUrl) : null,
+              icon: iconUrl ? await client.items.icon(iconUrl) : null,
             })),
           ),
         );
@@ -5196,12 +5554,12 @@ export function createHandlers(s: Services): Handlers {
       }
       return hit;
     },
-    'workItems:get': async (connectionId, id) => {
+    'workItems:get': async (connectionId, id, project) => {
       const c = s.connections.get(connectionId);
       const n = Number(id);
       if (!Number.isInteger(n) || n < 1) return null;
       const [item] = await withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).items(c.project, [n]),
+        s.trackers.tracker(connectionId).items.list(project ?? c.project, [n]),
       );
       return item ?? null;
     },
@@ -5211,17 +5569,6 @@ export function createHandlers(s: Services): Handlers {
       await s.openExternal(url);
     },
 
-    'time:sync': async (taskId) => {
-      const task = taskById(taskId);
-      if (!writeTimeFor(task))
-        throw new Error(
-          'Writing time to Azure DevOps is off for this project. Turn it on in Settings > Project > Time.',
-        );
-      if (task.status !== 'done' || !task.time)
-        throw new Error('Only a finished task with booked time can be written');
-      const error = await syncTime(taskId);
-      if (error) throw new Error(error);
-    },
     'budget:get': async (vendor, monthOffset) => {
       if (!s.budget) throw new Error('Budget is not available');
       return s.budget.view(vendor, monthOffset);
@@ -5294,6 +5641,7 @@ export function createHandlers(s: Services): Handlers {
         usage: s.usage,
         time: s.time,
         ...(records ? { ledger: records } : {}),
+        providerOf: providerOfConnectionOrNull,
         connectionOf: (organization, project) =>
           s.connections
             .list()
@@ -5325,17 +5673,21 @@ export function createHandlers(s: Services): Handlers {
     },
     'usage:receiverStatus': async () => receiverStatus(),
     'cost:report': async (q) => {
-      return costReport((await ledger()) ?? [], q, reportNames());
+      return costReport((await ledger()) ?? [], q, reportNames(), costTasks(q));
     },
     'cost:saveCsv': async (q, kind) => {
       const records = (await ledger()) ?? [];
       tel.event('cost.export', { kind });
+      const names = reportNames();
       const text =
         kind === 'summary'
-          ? reportCsv(costReport(records, q, reportNames()))
-          : requestsCsv(records, q, reportNames());
+          ? reportCsv(costReport(records, q, names, costTasks(q)))
+          : kind === 'requests'
+            ? requestsCsv(records, q, names)
+            : workItemsCsv(records, q, names, costTasks(q));
       const day = dayKey(new Date(q.from));
-      return saveCsv(`shellie-cost-${day}-${kind}.csv`, text);
+      const file = kind === 'workItems' ? 'work-items' : kind;
+      return saveCsv(`shellie-cost-${day}-${file}.csv`, text);
     },
     'file:saveCsv': (name, text) => saveCsv(name, text),
     'shell:showInFolder': async (path) => {
@@ -5360,7 +5712,12 @@ export function createHandlers(s: Services): Handlers {
         throw new Error('No update is ready to install');
       // The quit flushes telemetry (will-quit) while Squirrel's Update.exe waits to start the new version.
       tel.event('update.restart');
-      if (!s.update.install()) throw new Error('No update is ready to install');
+      // Marked before: the quit can begin inside install().
+      s.markUpdateRestart?.(true);
+      if (!s.update.install()) {
+        s.markUpdateRestart?.(false);
+        throw new Error('No update is ready to install');
+      }
     },
     'app:whatsNew': async () => (await s.whatsNew?.get()) ?? null,
     'app:info': async () => ({

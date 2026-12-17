@@ -17,12 +17,15 @@ export function LimitStep({
   limit,
   euroLimitOffered,
   model,
+  stops = 'a running dream is stopped when it is reached',
   onLimit,
   onNoLimit,
 }: {
   limit: DreamLimit | null;
   euroLimitOffered: boolean;
   model: string | null;
+  /** What reaching the limit does, after "a day"; the dream's words unless given. */
+  stops?: string;
   onLimit: (l: DreamLimit) => void;
   /** "No limit" was picked: the screen asks for the second confirmation. */
   onNoLimit: () => void;
@@ -125,49 +128,54 @@ export function LimitStep({
         <span className="muted small">
           {unsaved('tokens')
             ? 'Not saved yet: type an amount and press Enter.'
-            : 'a day · a running dream is stopped when it is reached'}
+            : `a day · ${stops}`}
         </span>
       </div>
-      <div className={`dream-limit-row${euroLimitOffered ? '' : ' dream-off'}`}>
-        <label>
-          <input
-            type="radio"
-            name="dream-limit"
-            checked={kind === 'eur'}
-            disabled={!euroLimitOffered}
-            onChange={() => setWant('eur')}
-            onClick={() => cancel('eur')}
-          />
-          <span className="dream-limit-name">Euros</span>
-        </label>
-        {euroLimitOffered ? (
-          <>
+      {/* Without a chosen model there is nothing to price yet: the line would only say "not available". */}
+      {(euroLimitOffered || model !== null) && (
+        <div
+          className={`dream-limit-row${euroLimitOffered ? '' : ' dream-off'}`}
+        >
+          <label>
             <input
-              ref={want === 'eur' ? field : undefined}
-              className="field mono dream-number"
-              aria-label="Euros a day"
-              inputMode="decimal"
-              disabled={!enabled('eur')}
-              value={euros}
-              onChange={(e) => {
-                sent.current = null;
-                setEuros(e.target.value);
-              }}
-              onBlur={commitEuros}
-              onKeyDown={enter(commitEuros)}
+              type="radio"
+              name="dream-limit"
+              checked={kind === 'eur'}
+              disabled={!euroLimitOffered}
+              onChange={() => setWant('eur')}
+              onClick={() => cancel('eur')}
             />
+            <span className="dream-limit-name">Euros</span>
+          </label>
+          {euroLimitOffered ? (
+            <>
+              <input
+                ref={want === 'eur' ? field : undefined}
+                className="field mono dream-number"
+                aria-label="Euros a day"
+                inputMode="decimal"
+                disabled={!enabled('eur')}
+                value={euros}
+                onChange={(e) => {
+                  sent.current = null;
+                  setEuros(e.target.value);
+                }}
+                onBlur={commitEuros}
+                onKeyDown={enter(commitEuros)}
+              />
+              <span className="muted small">
+                {unsaved('eur')
+                  ? 'Not saved yet: type an amount and press Enter.'
+                  : 'a day'}
+              </span>
+            </>
+          ) : (
             <span className="muted small">
-              {unsaved('eur')
-                ? 'Not saved yet: type an amount and press Enter.'
-                : 'a day'}
+              Not available: Shellie has no price for {model ?? 'the model'}
             </span>
-          </>
-        ) : (
-          <span className="muted small">
-            Not available: Shellie has no price for {model ?? 'the model'}
-          </span>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       <div className="dream-limit-row">
         <label>
           <input

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainRepoSignIn } from '../../../shared/brain';
 import { parseRepoUrl, type RepoAddress } from '../../../shared/brainShare';
+import { GITHUB_HOST } from '../../../shared/githubApp';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
 import type { Platform } from '../../platform/Platform';
 import { runProbe, type ProbeRunner } from '../../services/agentDetector';
@@ -17,10 +18,19 @@ import {
 } from '../../services/ConnectionStore';
 import { GitError, type GitClient } from '../../services/GitClient';
 import { extraHeaderEnv } from '../../services/gitAuth';
+import { GIT_MISSING } from '../../services/gitBinary';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
 
-const BATCH_SSH = { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
+/**
+ * For git run while finding or using a sign-in: nothing may ask the person. Without GCM_INTERACTIVE, Git Credential
+ * Manager (Git for Windows) opens its GitHub sign-in window on every call an account cannot open, again and again,
+ * before the GitHub CLI's accounts or a typed token are tried.
+ */
+export const NO_PROMPT = {
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  GCM_INTERACTIVE: 'never',
+};
 const GH_TIMEOUT_MS = 15_000;
 const GH_TOKEN_TTL_MS = 10 * 60_000;
 
@@ -37,13 +47,28 @@ type RepoTokens = {
   delete(brainId: string): Promise<void>;
 };
 
-export type RepoSignInDeps = { gh: GhCli; tokens: RepoTokens };
+/** The machine's GitHub sign-in made inside Shellie (`GithubSignInStore`); `user()` null: nobody is signed in. */
+type ShellieGithub = {
+  user(): string | null;
+  token(): Promise<string | null>;
+};
+
+export type RepoSignInDeps = {
+  gh: GhCli;
+  tokens: RepoTokens;
+  /** Absent: Shellie's own sign-in is not offered (no GitHub app in this build). */
+  github?: ShellieGithub;
+};
 
 /** The header's scope: every repo of that owner on that host. Null for ssh: a token is for https. */
 const scopeOf = (repo: RepoAddress): string | null =>
   /^https:\/\//i.test(repo.remoteUrl)
     ? `https://${repo.host}/${repo.owner}/`
     : null;
+
+/** Whether Shellie's own GitHub sign-in is for this repo: github.com, over https. */
+export const shellieSignInApplies = (repo: RepoAddress): boolean =>
+  repo.host.toLowerCase() === GITHUB_HOST && scopeOf(repo) !== null;
 
 /** Git's environment for a token on an https repo (GitHub and GitLab take any user name with a token as password). */
 export function tokenEnv(
@@ -52,7 +77,10 @@ export function tokenEnv(
 ): Record<string, string> {
   const scope = scopeOf(repo);
   return scope
-    ? extraHeaderEnv(scope, token, process.env, 'x-access-token')
+    ? {
+        ...extraHeaderEnv(scope, token, process.env, 'x-access-token'),
+        GCM_INTERACTIVE: 'never',
+      }
     : {};
 }
 
@@ -71,6 +99,7 @@ const isAccessFailure = (e: unknown): boolean => {
 export function cantReach(repo: RepoAddress, e: unknown): string {
   const stderr = e instanceof GitError ? e.stderr.trim() : '';
   const where = `${repo.owner}/${repo.name} on ${repo.host}`;
+  if (stderr === GIT_MISSING) return GIT_MISSING;
   if (isAccessFailure(e))
     return `Git on this machine can't open ${where}. Check the address and that you have access, and sign git in to ${repo.host} (for GitHub: "gh auth login", or Git Credential Manager).`;
   return `Can't reach ${where}: ${stderr || errorMessage(e)}`;
@@ -89,7 +118,7 @@ type NeedsToken = { needsToken: true; tried: string[] };
 
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
- * GitHub CLI account of the host. `needsToken`: an https repo nothing here can open, so the person types a token.
+ * GitHub CLI account of the host, then (github.com) the sign-in made inside Shellie. `needsToken`: an https repo nothing here can open, so the person types a token.
  * A failure that is not about access (offline, a wrong host) throws at once, as does a repo over ssh nothing opens.
  */
 export async function findSignIn(
@@ -102,7 +131,7 @@ export async function findSignIn(
   const heads = (env: Record<string, string>) =>
     git.run(cwd, ['ls-remote', '--heads', '--', repo.remoteUrl], {
       timeoutMs: git.fetchTimeoutMs,
-      env: { ...BATCH_SSH, ...env },
+      env: { ...NO_PROMPT, ...env },
     });
   const typed = token?.trim();
   const https = scopeOf(repo) !== null;
@@ -129,13 +158,30 @@ export async function findSignIn(
   const accounts = await d.gh.accounts(repo.host).catch(() => []);
   if (!accounts.length)
     tried.push(`the GitHub CLI (no account for ${repo.host} found)`);
-  for (const user of accounts) {
-    tried.push(`the GitHub CLI account ${user}`);
-    const t = await d.gh.token(repo.host, user).catch(() => null);
+  // The sign-ins that carry a token, in the order they are tried.
+  const candidates: {
+    signIn: BrainRepoSignIn;
+    label: string;
+    token: () => Promise<string | null>;
+  }[] = accounts.map((user) => ({
+    signIn: { kind: 'gh', user },
+    label: `the GitHub CLI account ${user}`,
+    token: () => d.gh.token(repo.host, user),
+  }));
+  const shellieUser = shellieSignInApplies(repo) ? d.github?.user() : null;
+  if (shellieUser && d.github)
+    candidates.push({
+      signIn: { kind: 'shellie', user: shellieUser },
+      label: `Shellie's GitHub sign-in as ${shellieUser}`,
+      token: d.github.token,
+    });
+  for (const c of candidates) {
+    tried.push(c.label);
+    const t = await c.token().catch(() => null);
     if (!t) continue;
     const env = tokenEnv(repo, t);
     try {
-      return { signIn: { kind: 'gh', user }, env, heads: await heads(env) };
+      return { signIn: c.signIn, env, heads: await heads(env) };
     } catch (e) {
       if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
     }
@@ -154,7 +200,9 @@ async function signInEnv(
   const token =
     signIn.kind === 'gh'
       ? await d.gh.token(repo.host, signIn.user).catch(() => null)
-      : await d.tokens.get(brainId).catch(() => null);
+      : signIn.kind === 'shellie'
+        ? ((await d.github?.token().catch(() => null)) ?? null)
+        : await d.tokens.get(brainId).catch(() => null);
   return token ? tokenEnv(repo, token) : {};
 }
 

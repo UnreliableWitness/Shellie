@@ -1,11 +1,20 @@
 import type { Telemetry } from './AppInsightsClient';
 
-type Outcome = 'ok' | 'failed' | 'timeout';
+type Outcome = 'ok' | 'failed' | 'timeout' | 'expected';
+
+/** Why a git command failed, from git's stderr or the fs code; never a path or a name. */
+export type ErrorClass =
+  | 'branch-in-use'
+  | 'not-found'
+  | 'ebusy'
+  | 'timeout'
+  | 'other';
 
 type Stat = {
   metric: string;
   op: string;
   outcome: Outcome;
+  errorClass?: ErrorClass;
   count: number;
   sum: number;
   min: number;
@@ -23,9 +32,15 @@ export class PerfStats {
   /** Operations kept per report at most; samples of further ones are dropped until the next report. */
   constructor(private readonly maxKeys = 300) {}
 
-  record(metric: string, op: string, ms: number, outcome: Outcome = 'ok') {
+  record(
+    metric: string,
+    op: string,
+    ms: number,
+    outcome: Outcome = 'ok',
+    errorClass?: ErrorClass,
+  ) {
     if (!Number.isFinite(ms)) return;
-    const key = `${metric}\u0000${op}\u0000${outcome}`;
+    const key = `${metric}\u0000${op}\u0000${outcome}\u0000${errorClass ?? ''}`;
     const s = this.stats.get(key);
     if (s) {
       s.count++;
@@ -39,6 +54,7 @@ export class PerfStats {
       metric,
       op,
       outcome,
+      ...(errorClass ? { errorClass } : {}),
       count: 1,
       sum: ms,
       min: ms,
@@ -46,7 +62,11 @@ export class PerfStats {
     });
   }
 
-  /** Times `fn` under `metric`/`op`; a rejection counts as `failed` (or `timeout`) and is rethrown. */
+  /**
+   * Times `fn` under `metric`/`op`; a rejection counts as `failed` (or `timeout`) and is rethrown. A failed
+   * git command also gets its `errorClass`, and `branch -D` refused for a branch that is gone or still
+   * checked out counts as `expected`: cleanup handles both, they are not git failing.
+   */
   async time<T>(metric: string, op: string, fn: () => Promise<T>): Promise<T> {
     const t0 = performance.now();
     try {
@@ -54,12 +74,14 @@ export class PerfStats {
       this.record(metric, op, performance.now() - t0);
       return out;
     } catch (e) {
-      this.record(
-        metric,
-        op,
-        performance.now() - t0,
-        isTimeout(e) ? 'timeout' : 'failed',
-      );
+      const errorClass = metric === 'git.ms' ? gitErrorClass(e) : undefined;
+      const outcome: Outcome = isTimeout(e)
+        ? 'timeout'
+        : op === 'branch' &&
+            (errorClass === 'not-found' || errorClass === 'branch-in-use')
+          ? 'expected'
+          : 'failed';
+      this.record(metric, op, performance.now() - t0, outcome, errorClass);
       throw e;
     }
   }
@@ -70,7 +92,11 @@ export class PerfStats {
       telemetry.metric(
         s.metric,
         Math.round(s.sum),
-        { op: s.op, outcome: s.outcome },
+        {
+          op: s.op,
+          outcome: s.outcome,
+          ...(s.errorClass ? { errorClass: s.errorClass } : {}),
+        },
         { count: s.count, min: Math.round(s.min), max: Math.round(s.max) },
       );
     this.stats.clear();
@@ -82,6 +108,25 @@ function isTimeout(e: unknown): boolean {
     e instanceof Error &&
     (e.name === 'TimeoutError' || /timed out/i.test(e.message))
   );
+}
+
+/** Classes a git failure by its stderr (a GitError's) or message, and the fs code on it or its cause. */
+export function gitErrorClass(e: unknown): ErrorClass {
+  if (isTimeout(e)) return 'timeout';
+  if (!(e instanceof Error)) return 'other';
+  const stderr = (e as { stderr?: unknown }).stderr;
+  const text = typeof stderr === 'string' ? stderr : e.message;
+  const codes = [e, e.cause].map(
+    (x) => (x as { code?: unknown } | null | undefined)?.code,
+  );
+  if (/used by worktree|checked out at/i.test(text)) return 'branch-in-use';
+  if (
+    codes.includes('EBUSY') ||
+    /EBUSY|being used by another process/i.test(text)
+  )
+    return 'ebusy';
+  if (/not found|does not exist/i.test(text)) return 'not-found';
+  return 'other';
 }
 
 /** The app's one instance: the git client and the IPC wrapper record here, main reports it. */

@@ -176,7 +176,8 @@ export function ConflictCard({
           {scope ? 'Scope change' : 'Contradiction'}
         </span>
         <span className="muted small">
-          Found by lint · {row.at.slice(0, 10)}
+          Found by {row.by === 'dream' ? 'a dream' : 'lint'} ·{' '}
+          {row.at.slice(0, 10)}
         </span>
         <span className="grow" />
         {position && (

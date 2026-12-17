@@ -113,3 +113,26 @@ the Shell oil scallop. On Windows the clam fills the square with no tile; the -s
   > A GitHub profile avatar for "shellie-agents", a friendly robot that triages, fixes and ships a developer tool called Shellie. Unmistakably a robot: glowing LED eyes, a visor or screen face, an antenna. Flat faceted low-poly style like the Shellie app icon, crisp flat planes in four blues, near-white (#f1f7ff), #a9d0f8, #1f56a8 and navy (#122f5c), with the eyes and glowing parts in bright ice-cyan (#7fe3ff). Centred, filling about two thirds of the square. The soft pale blue (#dbeafb) background fills the whole square edge to edge: no tile, no rounded corners, no dark corners, no border. GitHub crops it to a circle and shows it at 20 to 40 pixels, so one bold, cheerful silhouette with big simple shapes and no fine detail. No text, no letters, no numbers, no logos, no watermark.
   >
   > A tiny faceted robot hermit crab peeking out of a faceted clam shell, two glowing ice-cyan eyes on short stalks, one small claw raised in a wave, the shell bigger than the crab.
+
+## bots/*.png (the crew: a sea creature per kind of bot)
+
+- Generated 2026-12-05 with `gemini-2.5-flash-image`, 1:1, one candidate each (section "Bot avatar, sea creatures" in
+  `tools/art/prompts.md`); the pufferfish twice, because the first came back inside a rounded tile with black corners.
+- Before these: avatars drawn in code as a clam with eyes (the owner: "kinda funny but don't really convey ... a
+  shell"), then four Gemini shells (section "Bot avatar"; kept local). The owner then asked for "other funny looking
+  sea creatures that would work well with the little workers", and on seeing the eight: "cool can we use all of them
+  for different type of bots?"
+- Pick: all eight. Who gets which is Claude's proposal; only Triage exists (`BOT_KINDS` in `src/shared/bots.ts`):
+  octopus Triage (a tag in each arm); pufferfish review (it worries); anglerfish a night watch (its lure is a lamp);
+  jellyfish release notes; sea snail keeping the brain tidy; cleaner shrimp clean-up chores; crab fixing a failed
+  build; seahorse a weekly report. The crab and the seahorse are thin and get lost below 24 px: redraw them bolder
+  before a kind uses them.
+- Post-processing (`python3 tools/art/cut-bot.py <candidate.png> assets/bots/<name>.png`, needs Pillow): the flat
+  pale blue background is taken out from the edges inward, so the creature sits on either theme; cropped to the
+  creature with a 6 % margin, 256 px square PNG, 35-57 KB each. White eyes at the edge of a creature (crab, snail)
+  need a tile behind them on the light theme.
+- Candidates: `bot-sea-octopus-2026-12-05-14-31-42.png`, `bot-sea-crab-2026-12-05-14-31-48.png`,
+  `bot-sea-puffer-2026-12-05-14-34-03.png`, `bot-sea-seahorse-2026-12-05-14-32-02.png`,
+  `bot-sea-angler-2026-12-05-14-32-08.png`, `bot-sea-jelly-2026-12-05-14-32-15.png`,
+  `bot-sea-shrimp-2026-12-05-14-32-22.png`, `bot-sea-snail-2026-12-05-14-32-28.png`.
+- Prompts: the section's style block, then one line per creature, in `tools/art/prompts.md`.

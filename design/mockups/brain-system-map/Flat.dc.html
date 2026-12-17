@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>System map: what Azure runs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit}
+button:focus-visible{outline:2px solid #6cb8f6;outline-offset:2px}
+@keyframes flow{to{stroke-dashoffset:-16}}
+@media (prefers-reduced-motion: reduce){svg{animation:none !important}}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; background: #201f1e; color: rgba(255,255,255,0.9); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; overflow: hidden">
+<div style="position: absolute; left: 0; top: 0; width: 240px; height: 900px; box-sizing: border-box; background: #1b1a19; border-right: 1px solid rgba(255,255,255,0.08); padding-top: 56px">
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Home</div><div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Sprint</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.9); background: rgba(255,255,255,0.08)">Orders brain</div>
+<div style="padding: 8px 16px; color: rgba(255,255,255,0.6)">Bots</div>
+<div style="padding: 20px 16px 6px; font-size: 12px; color: rgba(255,255,255,0.6)">Tasks</div>
+<div style="padding: 8px 16px 8px 24px; color: rgba(255,255,255,0.6)">4812 Checkout total rounding</div>
+</div>
+<div style="position: absolute; left: 240px; top: 0; width: 1200px; height: 64px; box-sizing: border-box; padding: 0 32px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+<sc-for list="{{ trail }}" as="t" hint-placeholder-count="1"><button onClick="{{ t.go }}" style="border: 0; background: transparent; color: rgba(255,255,255,0.9); font-size: 20px; font-weight: 600; padding: 8px 0; cursor: pointer">{{ t.label }}</button><span aria-hidden="true" style="font-size: 20px; color: rgba(255,255,255,0.6)">›</span></sc-for>
+<span style="font-size: 20px; font-weight: 600">{{ here }}</span>
+<span style="font-size: 14px; color: rgba(255,255,255,0.6)">{{ hereKind }}</span>
+<span style="flex: 1"></span>
+<span style="font-size: 13px; color: rgba(255,255,255,0.6)">Environment</span>
+<div style="display: flex; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; overflow: hidden"><sc-for list="{{ envs }}" as="e" hint-placeholder-count="3"><button onClick="{{ e.go }}" aria-pressed="{{ e.on }}" style="height: 36px; padding: 0 14px; border: 0; border-right: 1px solid rgba(255,255,255,0.16); background: {{ e.bg }}; color: #ffffff; font-size: 13px; cursor: pointer">{{ e.label }}</button></sc-for></div>
+</div>
+<div style="position: absolute; left: 240px; top: 64px; width: 1200px; height: 676px; background: radial-gradient(circle at 50% 40%, #262523 0, #201f1e 70%)">
+<sc-for list="{{ frames }}" as="f" hint-placeholder-count="1">
+<div style="position: absolute; left: {{ f.x }}px; top: {{ f.y }}px; width: {{ f.w }}px; height: {{ f.h }}px; box-sizing: border-box; border: 1px solid {{ f.border }}; border-radius: 12px; background: rgba(255,255,255,0.03)"></div>
+<button onClick="{{ f.pick }}" style="position: absolute; left: {{ f.lx }}px; top: {{ f.ly }}px; height: 28px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: rgba(255,255,255,0.7); font-size: 13px; letter-spacing: 0.04em; cursor: pointer">{{ f.label }}</button>
+</sc-for>
+<sc-for list="{{ arrows }}" as="a" hint-placeholder-count="4">
+<svg role="img" aria-label="{{ a.aria }}" width="1200" height="676" viewBox="0 0 1200 676" style="position: absolute; left: 0; top: 0; width: 1200px; height: 676px; pointer-events: none; fill: none; stroke: {{ a.color }}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 10 6; animation: flow 1.1s linear infinite"><path d="{{ a.d }}"></path></svg>
+</sc-for>
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="6">
+<button onClick="{{ c.pick }}" style="position: absolute; left: {{ c.x }}px; top: {{ c.y }}px; width: {{ c.w }}px; height: {{ c.h }}px; box-sizing: border-box; padding: 12px 14px; display: flex; align-items: center; gap: 12px; text-align: left; background: #2b2a28; border: 1px {{ c.line }} {{ c.border }}; border-radius: 8px; color: rgba(255,255,255,0.9); opacity: {{ c.o }}; box-shadow: 0 6px 0 #161514, 0 14px 24px rgba(0,0,0,0.35); cursor: pointer"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" style="flex: none; fill: none; stroke: {{ c.color }}; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round"><path d="{{ c.icon }}"></path></svg><span style="min-width: 0"><b style="font-size: 15px; overflow-wrap: anywhere">{{ c.name }}</b><br><span style="font-size: 12px; line-height: 18px; color: rgba(255,255,255,0.6); overflow-wrap: anywhere">{{ c.sub }}</span></span></button>
+</sc-for>
+<sc-for list="{{ labels }}" as="l" hint-placeholder-count="2">
+<div style="position: absolute; left: {{ l.x }}px; top: {{ l.y }}px; width: 200px; text-align: center; font-size: 12px; line-height: 16px; color: #9fd0fa; pointer-events: none"><span style="background: #201f1e; padding: 1px 6px; border-radius: 3px">{{ l.text }}</span></div>
+</sc-for>
+<div style="position: absolute; left: 32px; top: 640px; display: flex; gap: 20px; font-size: 12px; line-height: 16px; color: rgba(255,255,255,0.6)"><span>━━ may use: a role read from Azure</span><span style="color: #6fd0bd">━━ address points at</span><span>frame: runs in</span><span>dashed card: outside this group</span><span>sample data</span></div>
+</div>
+<div style="position: absolute; left: 240px; top: 740px; width: 1200px; height: 160px; box-sizing: border-box; padding: 14px 32px; display: flex; gap: 32px; background: #1b1a19; border-top: 1px solid rgba(255,255,255,0.08)">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<div style="font-size: 18px; font-weight: 600">{{ s.title }} <span style="font-size: 13px; font-weight: 400; color: rgba(255,255,255,0.6)">{{ s.kind }}</span></div>
+<div style="font-size: 13px; font-family: Consolas, Menlo, monospace; color: rgba(255,255,255,0.75)">{{ s.where }}</div>
+<div style="font-size: 13px; line-height: 19px; color: rgba(255,255,255,0.75)">{{ s.facts }}</div>
+<div style="font-size: 13px; line-height: 19px; color: rgba(255,255,255,0.6)">{{ s.links }}</div>
+</div>
+<div style="display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; justify-content: flex-end; width: 380px">
+<sc-if value="{{ s.inside }}" hint-placeholder-val="{{ true }}"><button onClick="{{ into }}" style="height: 44px; padding: 0 16px; border: 0; border-radius: 4px; background: #0a6fc2; color: #ffffff; cursor: pointer">Look inside</button></sc-if>
+<sc-if value="{{ s.file }}" hint-placeholder-val="{{ true }}"><button style="height: 44px; padding: 0 16px; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; background: transparent; color: rgba(255,255,255,0.9); cursor: pointer">Open in the brain</button></sc-if>
+<sc-if value="{{ canBack }}" hint-placeholder-val="{{ false }}"><button onClick="{{ back }}" style="height: 44px; padding: 0 16px; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; background: transparent; color: rgba(255,255,255,0.9); cursor: pointer">Back one level</button></sc-if>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+state = { env: 'dev', gi: -1, ri: -1, sel: null };
+
+model() {
+  if (this._m) return this._m;
+  const FAM = { compute: '#5aa9ff', data: '#f2a03d', msg: '#c3a2ff', sec: '#ffe08a', api: '#45d9c8', mon: '#9fb0c6', env: '#8fb8ff', group: '#c9d6ea', sys: '#8fb8ff' };
+  const byId = {};
+  const links = [];
+  const N = (id, kind, name, sub, fam, facts, children, file) => {
+    const n = { id: id, kind: kind, name: name, sub: sub, fam: fam, color: FAM[fam], facts: facts || [], children: children || [], file: file || null, parent: null };
+    byId[id] = n;
+    n.children.forEach((c) => { c.parent = n; });
+    return n;
+  };
+  const env = (e, big) => {
+    const P = (rid, i, kind, name, facts) => N(e + '/' + rid + '#' + i, 'part', name, kind, byId[e + '/' + rid] ? byId[e + '/' + rid].fam : 'mon', facts);
+    const R = (rid, sub, fam, facts, parts, slug) => {
+      const kids = (parts || []).map((p, i) => N(e + '/' + rid + '#' + i, 'part', p[1], p[0], fam, p[2] || []));
+      return N(e + '/' + rid, 'resource', rid, sub, fam, facts, kids, 'sources/azure/' + e + '/' + slug + '-' + rid + '.md');
+    };
+    const scale = big ? '3 to 12 replicas' : '1 to 5 replicas';
+    const orders = N(e + '/rg-orders-' + e, 'group', 'rg-orders-' + e, 'resource group', 'group', [['Location', 'West Europe']], [
+      R('ca-orders-api', 'container app', 'compute', [['Sign-in', 'Easy Auth on, Microsoft Entra'], ['Ingress', 'external, port 8080, HTTPS only'], ['Scale', scale], ['Environment', 'cae-orders-' + e], ['Identity', 'system-assigned']], [
+        ['container', 'orders-api', [['Image', 'acrorders.azurecr.io/orders-api:1.4.2']]],
+        ['setting', 'ORDERS_DB', [['Value', 'name only']]],
+        ['setting', 'DB_PASSWORD', [['Value', 'secret, name only']]],
+        ['setting', 'SERVICEBUS__NS', [['Value', 'sb-orders-' + e + '.servicebus.windows.net']]],
+        ['scale rule', 'http-scale', [['Kind', 'http']]],
+        ['scale rule', 'queue-scale', [['Kind', 'azure-servicebus']]]
+      ], 'containerapps'),
+      R('ca-orders-worker', 'container app', 'compute', [['Sign-in', 'none (no ingress)'], ['Ingress', 'none'], ['Scale', big ? '2 to 20 replicas' : '0 to 4 replicas'], ['Environment', 'cae-orders-' + e], ['Identity', 'system-assigned']], [
+        ['container', 'orders-worker', [['Image', 'acrorders.azurecr.io/orders-worker:1.4.2']]],
+        ['setting', 'SERVICEBUS__NS', [['Value', 'sb-orders-' + e + '.servicebus.windows.net']]],
+        ['setting', 'EXPORT_CONTAINER', [['Value', 'exports']]],
+        ['scale rule', 'queue-scale', [['Kind', 'azure-servicebus']]]
+      ], 'containerapps'),
+      R('ca-shop-web', 'container app', 'compute', [['Sign-in', 'none'], ['Ingress', 'external, port 3000, HTTPS only'], ['Scale', scale], ['Environment', 'cae-orders-' + e], ['Identity', 'system-assigned']], [
+        ['container', 'shop-web', [['Image', 'acrorders.azurecr.io/shop-web:2.0.7']]],
+        ['setting', 'API_BASE', [['Value', 'apim-shop-' + e + '.azure-api.net']]],
+        ['scale rule', 'http-scale', [['Kind', 'http']]]
+      ], 'containerapps'),
+      R('cae-orders-' + e, 'container apps environment', 'compute', [['Read', 'general read only']], [], 'managedenvironments'),
+      R('sql-orders-' + e, 'SQL server', 'data', [['Databases', '2'], ['Firewall', 'Azure services only']], [
+        ['database', 'orders', [['Size', big ? 'GP_Gen5_8' : 'GP_S_Gen5_2']]],
+        ['database', 'orders-archive', [['Size', 'GP_S_Gen5_1']]],
+        ['firewall rule', 'AllowAzureServices', [['Range', '0.0.0.0']]]
+      ], 'servers'),
+      R('storders' + e, 'storage account', 'data', [['Containers', '2'], ['Queues', '1'], ['Public access', 'off']], [
+        ['blob container', 'invoices', []], ['blob container', 'exports', []], ['queue', 'mail-out', []]
+      ], 'storageaccounts'),
+      R('sb-orders-' + e, 'Service Bus', 'msg', [['Queues', '2'], ['Topics', '1']], [
+        ['queue', 'orders-in', []], ['queue', 'orders-dead', []], ['topic', 'order-events', []],
+        ['subscription', 'billing', [['Topic', 'order-events']]], ['subscription', 'shipping', [['Topic', 'order-events']]]
+      ], 'namespaces'),
+      R('kv-orders-' + e, 'key vault', 'sec', [['Access model', 'role-based'], ['Network', 'selected networks'], ['Secrets', 'names are not read']], [], 'vaults')
+    ]);
+    const shared = N(e + '/rg-shared-' + e, 'group', 'rg-shared-' + e, 'resource group', 'group', [['Location', 'West Europe']], [
+      R('apim-shop-' + e, 'API Management', 'api', [['APIs', '2'], ['Backends', '2']], [
+        ['API', 'orders v1', []], ['API', 'catalog v1', []],
+        ['backend', 'orders-api', [['Address', 'ca-orders-api.' + e + '.westeurope.azurecontainerapps.io']]],
+        ['backend', 'catalog', [['Address', 'catalog.contoso.example']]]
+      ], 'service'),
+      R('acrorders' + e, 'container registry', 'compute', [['Read', 'general read only']], [], 'registries'),
+      R('appi-shop-' + e, 'Application Insights', 'mon', [['Read', 'general read only']], [], 'components'),
+      R('log-shop-' + e, 'Log Analytics', 'mon', [['Read', 'general read only']], [], 'workspaces')
+    ]);
+    const L = (a, b, kind, text) => links.push({ a: e + '/' + a, b: e + '/' + b, kind: kind, text: text });
+    ['ca-orders-api', 'ca-orders-worker', 'ca-shop-web'].forEach((c) => {
+      L(c, 'cae-orders-' + e, 'in', 'runs in');
+      L(c, 'acrorders' + e, 'may', 'AcrPull on');
+    });
+    L('ca-orders-api', 'kv-orders-' + e, 'may', 'Key Vault Secrets User on');
+    L('ca-orders-api', 'sb-orders-' + e, 'may', 'Azure Service Bus Data Sender on');
+    L('ca-orders-api', 'storders' + e, 'may', 'Storage Blob Data Contributor on');
+    L('ca-orders-worker', 'sb-orders-' + e, 'may', 'Azure Service Bus Data Receiver on');
+    L('ca-orders-worker', 'storders' + e, 'may', 'Storage Blob Data Contributor on');
+    L('ca-orders-worker', 'kv-orders-' + e, 'may', 'Key Vault Secrets User on');
+    L('apim-shop-' + e, 'ca-orders-api', 'to', 'backend address points at');
+    return N(e, 'env', e, 'environment', 'env', [['Subscription', 'Contoso ' + e + ' (sample)'], ['Read on', '2026-12-14 07:12 UTC']], [orders, shared], 'sources/azure/' + e + '/overview.md');
+  };
+  const root = N('sys', 'system', 'Orders platform', 'what Azure runs for this project', 'sys', [], [env('dev', false), env('test', false), env('prod', true)]);
+  const count = (n) => (n.kind === 'resource' ? 1 : n.children.reduce((s, c) => s + count(c), 0));
+  Object.keys(byId).forEach((k) => { const n = byId[k]; n.resources = count(n); });
+  this._m = { root: root, byId: byId, links: links };
+  return this._m;
+}
+
+
+renderVals() {
+  const m = this.model();
+  const ICON = {
+    'resource group': 'M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4',
+    'container app': 'M3 7h18v10H3z M8 7v10 M12 7v10 M16 7v10',
+    'container': 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
+    'container apps environment': 'M3 18h18 M5 18v-5h5v5 M14 18V8h5v10',
+    'SQL server': 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+    'database': 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6',
+    'storage account': 'M3 5h18v4H3z M3 10h18v4H3z M3 15h18v4H3z M6 7h.01 M6 12h.01 M6 17h.01',
+    'blob container': 'M5 6h14l-2 14H7z M5 6c0-1.1 3.1-2 7-2s7 .9 7 2',
+    'Service Bus': 'M3 6h18v12H3z M3 7l9 6 9-6',
+    'queue': 'M3 9h4v6H3z M10 9h4v6h-4z M17 9h4v6h-4z',
+    'topic': 'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M12 9V4 M9.5 13.5L5 17 M14.5 13.5L19 17',
+    'subscription': 'M4 5h16l-6 7v6l-4 2v-8z',
+    'key vault': 'M4 15a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M11 12l9-9 M17 6l3 3',
+    'API Management': 'M4 20V10l8-6 8 6v10 M9 20v-6h6v6',
+    'API': 'M9 3v5 M15 3v5 M6 8h12v4a6 6 0 0 1-12 0z M12 18v3',
+    'backend': 'M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01',
+    'container registry': 'M3 3h8v8H3z M13 3h8v8h-8z M3 13h8v8H3z M13 13h8v8h-8z',
+    'Application Insights': 'M3 12h4l3-7 4 14 3-7h4',
+    'Log Analytics': 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
+    'setting': 'M4 8h16 M4 16h16 M7 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M13 16a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+    'scale rule': 'M5 20v-5 M12 20V9 M19 20V4',
+    'firewall rule': 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'
+  };
+  const COL = { compute: '#5fb0f0', data: '#4cc2a8', msg: '#e89a6c', sec: '#e0b04f', api: '#c4d86a', mon: '#b79bf5', group: '#c9d6ea', env: '#c9d6ea' };
+  const E = { dev: 'Dev', test: 'Test', prod: 'Production' };
+  const st = this.state;
+  const env = m.byId[st.env];
+  const group = st.gi >= 0 ? env.children[st.gi] : null;
+  const res = group && st.ri >= 0 ? group.children[st.ri] : null;
+  const f = res || group || env;
+  const sel = (st.sel && m.byId[st.sel]) || f;
+  const plural = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+  const SEL = '#4aa3e8', LINE = 'rgba(255,255,255,0.16)';
+  const cards = [], arrows = [], labels = [], frames = [];
+  const open = (n) => {
+    if (n.kind === 'group') this.setState({ gi: env.children.indexOf(n), ri: -1, sel: null });
+    else if (n.kind === 'resource' && n.children.length) {
+      const g = n.parent; this.setState({ gi: env.children.indexOf(g), ri: g.children.indexOf(n), sel: null });
+    }
+  };
+  const card = (n, x, y, w, h, outside) => {
+    const subOf = n.kind === 'group' ? plural(n.resources, 'resource', 'resources') : outside ? n.sub + ' · in ' + n.parent.name : n.sub;
+    const c = { n: n, x: x, y: y, w: w, h: h, name: n.name, sub: subOf, icon: ICON[n.sub] || ICON.container, color: COL[n.fam] || '#c9d6ea',
+      border: n === sel ? SEL : outside ? 'rgba(255,255,255,0.3)' : LINE, line: outside ? 'dashed' : 'solid', o: outside ? 0.75 : 1,
+      pick: () => (st.sel === n.id && !outside ? open(n) : this.setState({ sel: n.id })) };
+    cards.push(c); return c;
+  };
+  const hot = (l) => l.a === sel.id || l.b === sel.id;
+  const arrow = (l, d, lx, ly) => {
+    const on = hot(l);
+    arrows.push({ d: d, color: on ? SEL : l.kind === 'to' ? '#6fd0bd' : '#a3a19c', aria: m.byId[l.a].name + ' ' + l.text + ' ' + m.byId[l.b].name });
+    if (on) labels.push({ x: Math.round(lx - 100), y: Math.round(ly), text: l.text.replace(' on', '') });
+  };
+  const head = (x, y) => ' M ' + (x - 5) + ' ' + (y - 8) + ' L ' + x + ' ' + y + ' L ' + (x + 5) + ' ' + (y - 8);
+
+  if (!group) {
+    const pos = [[170, 250], [650, 250]];
+    env.children.forEach((g, i) => card(g, pos[i % 2][0], pos[i % 2][1] + Math.floor(i / 2) * 170, 320, 110));
+    const cross = {};
+    m.links.forEach((l) => {
+      const a = m.byId[l.a], b = m.byId[l.b];
+      if (a.parent.parent !== env || a.parent === b.parent) return;
+      const k = a.parent.id + '>' + b.parent.id; (cross[k] = cross[k] || { from: a.parent, to: b.parent, texts: {} }).texts[l.text] = (cross[k].texts[l.text] || 0) + 1;
+    });
+    Object.keys(cross).forEach((k, j) => {
+      const c = cross[k], ca = cards.find((q) => q.n === c.from), cb = cards.find((q) => q.n === c.to);
+      const ltr = ca.x < cb.x, y = ca.y + (ltr ? 36 : 78);
+      const x1 = ltr ? ca.x + ca.w : ca.x, x2 = ltr ? cb.x - 4 : cb.x + cb.w + 4;
+      const tip = ltr ? ' M ' + (x2 - 8) + ' ' + (y - 5) + ' L ' + x2 + ' ' + y + ' L ' + (x2 - 8) + ' ' + (y + 5) : ' M ' + (x2 + 8) + ' ' + (y - 5) + ' L ' + x2 + ' ' + y + ' L ' + (x2 + 8) + ' ' + (y + 5);
+      const text = Object.keys(c.texts).map((t) => (c.texts[t] > 1 ? c.texts[t] + ' × ' : '') + t.replace(' on', '')).join(', ');
+      const on = sel === c.from || sel === c.to;
+      arrows.push({ d: 'M ' + x1 + ' ' + y + ' H ' + x2 + tip, color: on ? SEL : '#a3a19c', aria: c.from.name + ' to ' + c.to.name + ': ' + text });
+      labels.push({ x: Math.round((x1 + x2) / 2 - 100), y: ltr ? y - 24 : y + 8, text: text });
+    });
+  } else if (!res) {
+    const W = 200, Hh = 88;
+    const mine = m.links.filter((l) => m.byId[l.a].parent === group || m.byId[l.b].parent === group);
+    const ins = mine.filter((l) => l.kind === 'in' && m.byId[l.a].parent === group && m.byId[l.b].parent === group);
+    const host = ins.length ? m.byId[ins[0].b] : null;
+    const members = host ? ins.filter((l) => l.b === host.id).map((l) => m.byId[l.a]) : [];
+    const rest = group.children.filter((n) => n !== host && members.indexOf(n) < 0);
+    const row = (list, y, x0, x1) => { const gap = (x1 - x0 - list.length * W) / (list.length + 1); return list.map((n, i) => card(n, Math.round(x0 + gap + i * (W + gap)), y, W, Hh)); };
+    let y = 110;
+    if (host) {
+      frames.push({ x: 40, y: 78, w: 900, h: 160, lx: 52, ly: 84, border: sel === host ? SEL : LINE, label: host.name + ' · ' + host.sub + ' · ' + plural(members.length, 'app runs', 'apps run') + ' in it', pick: () => this.setState({ sel: host.id }) });
+      row(members, 128, 40, 940); y = 350;
+    }
+    for (let i = 0; i < rest.length; i += 4) { row(rest.slice(i, i + 4), y, 40, 940); y += 130; }
+    const outs = [];
+    mine.forEach((l) => { [m.byId[l.a], m.byId[l.b]].forEach((n) => { if (n.parent !== group && outs.indexOf(n) < 0) outs.push(n); }); });
+    outs.forEach((n, i) => card(n, 985, 128 + i * 120, 190, Hh, true));
+    const at = (n) => cards.find((q) => q.n === n);
+    const inner = mine.filter((l) => l.kind !== 'in' && at(m.byId[l.a]) && at(m.byId[l.b]) && m.byId[l.a].parent === group && m.byId[l.b].parent === group)
+      .sort((p, q) => at(m.byId[p.a]).x - at(m.byId[q.a]).x || at(m.byId[p.b]).x - at(m.byId[q.b]).x);
+    const used = {};
+    const port = (c, side, n) => { const k = c.n.id + side; used[k] = (used[k] || 0) + 1; return Math.round(c.x + (used[k] * c.w) / (n + 1)); };
+    const count = (n, side) => inner.filter((l) => (side === 'b' ? l.a : l.b) === n.id).length;
+    inner.forEach((l, j) => {
+      const a = at(m.byId[l.a]), b = at(m.byId[l.b]);
+      const sx = port(a, 'b', count(a.n, 'b')), tx = port(b, 't', count(b.n, 't'));
+      const lane = (host ? 252 : a.y + a.h + 14) + j * 13, ty = b.y - 3;
+      arrow(l, 'M ' + sx + ' ' + (a.y + a.h) + ' V ' + lane + ' H ' + tx + ' V ' + ty + head(tx, ty), (sx + tx) / 2, lane - 9);
+    });
+    const outer = mine.filter((l) => m.byId[l.a].parent !== group || m.byId[l.b].parent !== group);
+    const perOut = {};
+    outer.forEach((l, j) => {
+      const a = at(m.byId[l.a]), b = at(m.byId[l.b]);
+      const inside = a.n.parent === group ? a : b, out = inside === a ? b : a;
+      const k = inside.n.id + 'top'; perOut[k] = (perOut[k] || 0) + 1;
+      const ix = inside.x + inside.w - 26 - (perOut[k] - 1) * 22;
+      const ko = out.n.id + 'side'; perOut[ko] = (perOut[ko] || 0) + 1;
+      const oy = out.y + 22 + (perOut[ko] - 1) * 18, ch = 964 - j * 7, lane = 22 + j * 11;
+      const d = a === inside ? 'M ' + ix + ' ' + inside.y + ' V ' + lane + ' H ' + ch + ' V ' + oy + ' H ' + (out.x - 3) + ' M ' + (out.x - 11) + ' ' + (oy - 5) + ' L ' + (out.x - 3) + ' ' + oy + ' L ' + (out.x - 11) + ' ' + (oy + 5)
+        : 'M ' + out.x + ' ' + oy + ' H ' + ch + ' V ' + lane + ' H ' + ix + ' V ' + (inside.y - 3) + head(ix, inside.y - 3);
+      arrow(l, d, (ix + ch) / 2, lane - 9);
+    });
+  } else {
+    frames.push({ x: 40, y: 56, w: 1120, h: 560, lx: 56, ly: 66, border: LINE, label: res.name.toUpperCase() + ' · ' + plural(res.children.length, 'PART', 'PARTS') + ' THAT WERE READ', pick: () => this.setState({ sel: null }) });
+    res.children.forEach((n, i) => card(n, 100 + (i % 4) * 255, 140 + Math.floor(i / 4) * 140, 220, 88));
+  }
+
+  const links = m.links.filter((l) => l.a === sel.id || l.b === sel.id).map((l) => (l.a === sel.id ? l.text + ' ' + m.byId[l.b].name : m.byId[l.a].name + ' ' + l.text + ' this'));
+  const facts = sel.kind === 'env' ? ['Subscription: Contoso ' + st.env + ' (sample)', 'Read on 2026-12-14 07:12 UTC', plural(sel.resources, 'resource', 'resources')]
+    : sel.kind === 'group' ? ['Location: West Europe', plural(sel.resources, 'resource', 'resources')] : sel.facts.map((p) => p[0] + ': ' + p[1]);
+  const trail = [];
+  if (group) trail.push({ label: 'Orders platform', go: () => this.setState({ gi: -1, ri: -1, sel: null }) });
+  if (res) trail.push({ label: group.name, go: () => this.setState({ ri: -1, sel: null }) });
+  return {
+    cards: cards, arrows: arrows, labels: labels, frames: frames, trail: trail,
+    here: group ? f.name : 'Orders platform', hereKind: group ? f.sub : 'what Azure runs · ' + E[st.env],
+    envs: Object.keys(E).map((k) => ({ label: E[k], on: k === st.env ? 'true' : 'false', bg: k === st.env ? '#0a6fc2' : 'transparent', go: () => this.setState({ env: k, sel: null }) })),
+    s: {
+      title: sel.name, kind: sel.kind === 'env' ? 'environment' : sel.sub,
+      where: sel.file || (sel.kind === 'group' ? 'resource group in ' + st.env : sel.kind === 'part' ? 'read from ' + sel.parent.file : ''),
+      facts: facts.join('  ·  '), links: links.length ? 'Read from Azure: ' + links.join('  ·  ') : sel.kind === 'part' || sel.kind === 'resource' ? 'No connection was read for this.' : '',
+      inside: sel !== f && sel.children.length > 0 && cards.some((c) => c.n === sel && c.o === 1), file: !!sel.file
+    },
+    into: () => open(sel),
+    canBack: !!group,
+    back: () => (res ? this.setState({ ri: -1, sel: null }) : this.setState({ gi: -1, ri: -1, sel: null }))
+  };
+}
+}
+</script>
+</body>
+</html>

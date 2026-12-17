@@ -4,6 +4,8 @@ import {
   type LocalItemTime,
   type WeekRow,
 } from '../../shared/time';
+import { itemKey } from '../../shared/itemKey';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import type { AppSettings } from '../../shared/usage';
 import type { ActivityTracker } from './ActivityTracker';
@@ -25,17 +27,19 @@ type TimeDeps = {
   settings: () => AppSettings;
   /** The connection of the task's repo, null when the repo has none (or is gone). */
   connectionOf: (task: Task) => string | null;
+  /** The tracker of a connection: what makes two items of it the same item (`itemKey`). */
+  providerOf: (connectionId: string) => TrackerProvider | null;
   /** The name the Week page groups a task under: its Azure DevOps project, else its repo; null for neither. */
   projectOf: (task: Task) => string | null;
   tracker?: Pick<ActivityTracker, 'setTask'>;
-  /** A task's billable AI cost per day of a week (`bounds`: the days' starts and the end, ms), from the ledger. */
-  aiPerDay?: (taskId: string, bounds: number[]) => number[];
+  /** Billable AI cost per task and day of a week (`bounds`: the days' starts and the end, ms), from the ledger. */
+  aiByTask?: (bounds: number[]) => Promise<Map<string, number[]>>;
   now?: () => number;
 };
 
-/** The baseline key of a work item: estimates are per connection, since ids repeat across organizations. */
-export const baselineKey = (connectionId: string, workItemId: string): string =>
-  `${connectionId}:${workItemId}`;
+/** The baseline key of a work item: estimates are per connection, since ids repeat across organizations. `key` is its `itemKey`. */
+export const baselineKey = (connectionId: string, key: string): string =>
+  `${connectionId}:${key}`;
 
 export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
   const now = d.now ?? Date.now;
@@ -52,9 +56,15 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
     'time:task': async (taskId) => {
       const task = d.task(taskId);
       const connectionId = d.connectionOf(task);
+      const provider = connectionId ? d.providerOf(connectionId) : null;
       const hours =
-        connectionId && task.workItem
-          ? d.time.baseline(baselineKey(connectionId, task.workItem.id))
+        connectionId && provider && task.workItem
+          ? d.time.baseline(
+              baselineKey(
+                connectionId,
+                itemKey(provider, task.workItem.project, task.workItem.id),
+              ),
+            )
           : null;
       return {
         ...summarize(task),
@@ -80,9 +90,11 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
     },
     'time:sprint': async (connectionId) => {
       const out: Record<string, LocalItemTime> = {};
+      const provider = d.providerOf(connectionId);
+      if (!provider) return out;
       for (const task of d.tasks()) {
         if (!task.workItem || d.connectionOf(task) !== connectionId) continue;
-        const id = task.workItem.id;
+        const id = itemKey(provider, task.workItem.project, task.workItem.id);
         const s = summarize(task);
         // Booked once finished; a reopened task adds what was measured since the reopen.
         const spent = !s.booking
@@ -113,6 +125,7 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
       const rows: WeekRow[] = [];
       // Open and finished tasks alike: a timesheet wants every task worked on that week.
       const empty = () => bounds.slice(0, -1).map(() => 0);
+      const ai = (await d.aiByTask?.(bounds)) ?? new Map<string, number[]>();
       for (const task of d.tasks()) {
         const perDay = d.time.weekSeconds(task, bounds, at);
         const totalSeconds = perDay.reduce((n, s) => n + s, 0);
@@ -124,7 +137,7 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
           booked < bounds[bounds.length - 1]
             ? bounds.findIndex((b, k) => booked >= b && booked < bounds[k + 1])
             : null;
-        const aiPerDay = d.aiPerDay?.(task.id, bounds) ?? empty();
+        const aiPerDay = ai.get(task.id) ?? empty();
         // A timesheet wants every task worked on, booked or paid for in the week.
         if (
           totalSeconds === 0 &&

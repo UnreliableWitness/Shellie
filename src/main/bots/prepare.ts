@@ -1,0 +1,394 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { workItemSection } from '../../shared/naming';
+import type { ItemDetails } from '../../shared/tracker';
+import { unattendedConfig } from '../dreams/dreamGit';
+import type { BotItem, ItemPullRequest } from '../services/AdoClient';
+import type { GitClient } from '../services/GitClient';
+import {
+  firstLines,
+  NO_BRAIN_FILES,
+  placeBrain,
+  type BrainFiles,
+} from './brainFolder';
+
+/**
+ * What a bot's agent gets to read for one work item, and where it may write:
+ *
+ *   <root>/work/item.md          the item, as a task's agent gets it
+ *   <root>/work/items.md         the project's recent items, one line each
+ *   <root>/work/brain/           index.md and wiki/**.md, copied, with ontology/*.yaml and related.md (the pages closest to the item)
+ *   <root>/work/prs/<id>.md      a Brain keeper's run only: each merged pull request with what it changed
+ *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
+ *   <root>/out/                  empty; the only place the agent may write (beside `work`, never inside it)
+ *
+ * The colleague's own checkouts are never moved: the repos are separate worktrees of them.
+ */
+export type RunFolder = {
+  work: string;
+  out: string;
+  /** The repos that are there, by folder name. */
+  repos: string[];
+  /** What the person should know: a repo that was left out or could not be fetched. */
+  notes: string[];
+  /** What of the brain is there beyond `index.md` and `wiki/`. */
+  brain: BrainFiles;
+  hasPage: (page: string) => boolean;
+  /** A brain page's text as the agent got it; null when there is no such page. */
+  pageText: (page: string) => string | null;
+  /** The pull requests whose file is there. */
+  prs: number[];
+  pageTitle: (page: string) => string;
+  /** The file's line count; null when it is not a file inside that repo. */
+  fileLines: (repo: string, file: string) => number | null;
+  hasItem: (id: number) => boolean;
+};
+
+type Git = Pick<GitClient, 'run' | 'fetch'>;
+
+/** No git call of a run folder may hang the bots of this computer: a checkout can wait on the network (LFS, a partial clone). */
+const GIT_TIMEOUT_MS = 5 * 60_000;
+const limited = { timeoutMs: GIT_TIMEOUT_MS };
+
+/** Files bigger than this are not counted line by line; any line range is taken as it is. */
+const COUNT_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A pull request's change is cut at this many characters: the agent reads the files for the rest. */
+export const PR_DIFF_MAX = 60_000;
+
+export const cfg = (config: string[]) => config.flatMap((c) => ['-c', c]);
+
+export const sha = (
+  git: Git,
+  cwd: string,
+  ref: string,
+): Promise<string | null> =>
+  git.run(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
+    (s) => s.trim() || null,
+    () => null,
+  );
+
+/** The commit of the repo's base branch: as fetched now, else as last fetched, else the local branch. */
+async function baseOf(
+  git: Git,
+  repoPath: string,
+  target: string,
+): Promise<{ sha: string; fetched: boolean } | null> {
+  const fetched = await git
+    .fetch(repoPath, `origin/${target}`, { unattended: true })
+    .then(
+      (ok) => ok !== false,
+      () => false,
+    );
+  const remote = await sha(git, repoPath, `refs/remotes/origin/${target}`);
+  if (remote && fetched) return { sha: remote, fetched: true };
+  const found =
+    remote ??
+    (await sha(git, repoPath, `refs/heads/${target}`)) ??
+    (await sha(git, repoPath, 'HEAD'));
+  return found ? { sha: found, fetched: false } : null;
+}
+
+export async function placeRepo(
+  git: Git,
+  config: string[],
+  repoPath: string,
+  dir: string,
+  commit: string,
+): Promise<void> {
+  const reuse = async () => {
+    await git.run(
+      dir,
+      [...cfg(config), 'checkout', '-q', '--detach', commit],
+      limited,
+    );
+    await git.run(dir, [...cfg(config), 'clean', '-fdxq'], limited);
+  };
+  if (fs.existsSync(path.join(dir, '.git')))
+    try {
+      // Only a worktree of this very repo knows the commit.
+      await reuse();
+      return;
+    } catch {
+      /* a folder from another repo, or a broken one: made again below */
+    }
+  await fsp.rm(dir, { recursive: true, force: true });
+  await git.run(repoPath, ['worktree', 'prune'], limited);
+  await git.run(
+    repoPath,
+    [
+      ...cfg(config),
+      'worktree',
+      'add',
+      '-q',
+      '--force',
+      '--detach',
+      dir,
+      commit,
+    ],
+    limited,
+  );
+}
+
+/** What describes a work item to the list of brain pages: its title and its section, without the folder's heading. */
+export function workItemTexts(item: ItemDetails): string[] {
+  return [item.title, firstLines(workItemSection(item, item.url))];
+}
+
+/** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
+export function inside(base: string, rel: string): string | null {
+  if (!rel || path.isAbsolute(rel) || rel.includes('\0')) return null;
+  const file = path.resolve(base, rel);
+  try {
+    const real = fs.realpathSync.native(file);
+    const root = fs.realpathSync.native(base);
+    return real !== root && real.startsWith(root + path.sep) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+const cell = (s: string) => s.replace(/\s+/g, ' ').replaceAll('|', '/').trim();
+
+function titleOf(file: string, fallback: string): string {
+  try {
+    const text = fs.readFileSync(file, 'utf8').slice(0, 4000);
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const title = front && /^title:\s*(.+)$/m.exec(front[1]);
+    if (title) return title[1].trim().replace(/^["']|["']$/g, '');
+    const heading = /^#\s+(.+)$/m.exec(text);
+    if (heading) return heading[1].trim();
+  } catch {
+    /* the name will do */
+  }
+  return fallback;
+}
+
+/**
+ * What a merged pull request changed, from whichever of the project's repos has both commits; null when none has
+ * (the repo is not on this computer, or the commits were not fetched).
+ */
+async function prDiff(
+  git: Git,
+  repoPaths: string[],
+  pr: ItemPullRequest,
+): Promise<string | null> {
+  if (!pr.base || !pr.head) return null;
+  for (const repo of repoPaths) {
+    if (!(await sha(git, repo, pr.base)) || !(await sha(git, repo, pr.head)))
+      continue;
+    const diff = await git
+      .run(
+        repo,
+        [
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--stat-width=120',
+          '--stat',
+          '--patch',
+          pr.base,
+          pr.head,
+        ],
+        limited,
+      )
+      .catch(() => null);
+    if (diff === null) continue;
+    // A fence of four backticks holds the diff: a longer run in it would end the fence early.
+    const safe = diff.replaceAll('````', '` ` ` `');
+    return safe.length > PR_DIFF_MAX
+      ? `${safe.slice(0, PR_DIFF_MAX)}\n[cut here: the change is longer; read the files in repos/ for the rest]`
+      : safe.trimEnd();
+  }
+  return null;
+}
+
+export async function prepareRun(
+  d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
+  o: {
+    /** `<userData>/bots/<connectionId>`. */
+    root: string;
+    item: ItemDetails;
+    itemId: number;
+    brainDir: string;
+    repos: { name: string; path: string }[];
+    recent: BotItem[];
+    /** A Brain keeper's run: the merged pull requests to lay beside the item. */
+    prs?: ItemPullRequest[];
+    /** A bot that may not read the brain: the folder gets none. */
+    noBrain?: boolean;
+    /** Sleep, quit or Stop: no further repo is placed. */
+    signal?: AbortSignal;
+  },
+): Promise<RunFolder> {
+  const work = path.join(o.root, 'work');
+  const out = path.join(o.root, 'out');
+  const reposDir = path.join(work, 'repos');
+  const hooks = path.join(o.root, 'no-hooks');
+  const notes: string[] = [];
+
+  await fsp.rm(out, { recursive: true, force: true });
+  await fsp.mkdir(out, { recursive: true });
+  await fsp.mkdir(hooks, { recursive: true });
+  await fsp.mkdir(reposDir, { recursive: true });
+  // Everything in `work` but the repos is written fresh.
+  for (const name of await fsp.readdir(work))
+    if (name !== 'repos')
+      await fsp.rm(path.join(work, name), { recursive: true, force: true });
+
+  const itemText = `# Work item ${o.itemId}\n\n${workItemSection(o.item, o.item.url)}\n`;
+  await fsp.writeFile(path.join(work, 'item.md'), itemText);
+  await fsp.writeFile(
+    path.join(work, 'items.md'),
+    `# The project's recent work items\n\n${o.recent
+      .map(
+        (i) =>
+          `- #${i.id} · ${cell(i.type)} · ${cell(i.state)} · ${cell(i.title)}${i.tags.length > 0 ? ` · ${i.tags.map(cell).join(', ')}` : ''}`,
+      )
+      .join('\n')}\n`,
+  );
+
+  const brain = path.join(work, 'brain');
+  await fsp.mkdir(brain, { recursive: true });
+  const brainFiles = o.noBrain
+    ? NO_BRAIN_FILES
+    : await placeBrain({
+        brainDir: o.brainDir,
+        dest: brain,
+        texts: workItemTexts(o.item),
+        prefix: 'brain/',
+      });
+
+  // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
+  // core.symlinks off git writes it as a small file holding the link's text.
+  const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
+  const placed: string[] = [];
+  const paths = new Map<string, string>();
+  for (const repo of o.repos) {
+    const base =
+      repo.name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
+    let name = base;
+    // Folders that differ only in case are one folder on macOS and Windows.
+    const taken = (x: string) =>
+      placed.some((p) => p.toLowerCase() === x.toLowerCase());
+    for (let n = 2; taken(name); n += 1) name = `${base}-${n}`;
+    if (o.signal?.aborted) throw new Error('stopped');
+    try {
+      const at = await baseOf(d.git, repo.path, await d.baseBranch(repo));
+      if (!at) throw new Error('no commit');
+      await placeRepo(
+        d.git,
+        config,
+        repo.path,
+        path.join(reposDir, name),
+        at.sha,
+      );
+      if (!at.fetched)
+        notes.push(`${repo.name} could not be fetched; read as it was`);
+      placed.push(name);
+      paths.set(name, repo.path);
+    } catch {
+      notes.push(`${repo.name} could not be read`);
+      await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
+    }
+  }
+  // A repo that left the project leaves the folder, and its repo forgets the worktree.
+  for (const name of await fsp.readdir(reposDir))
+    if (!placed.includes(name)) {
+      const dir = path.join(reposDir, name);
+      const owner = await d.git
+        .run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+        .then(
+          (s) => path.dirname(s.trim()),
+          () => null,
+        );
+      await fsp.rm(dir, { recursive: true, force: true });
+      if (owner)
+        await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
+    }
+
+  const prs: number[] = [];
+  if (o.prs && o.prs.length > 0) {
+    const dir = path.join(work, 'prs');
+    await fsp.mkdir(dir, { recursive: true });
+    for (const pr of o.prs) {
+      if (o.signal?.aborted) throw new Error('stopped');
+      const diff = await prDiff(d.git, [...paths.values()], pr);
+      if (diff === null)
+        notes.push(
+          `What pull request ${pr.id} changed could not be read on this computer`,
+        );
+      await fsp.writeFile(
+        path.join(dir, `${pr.id}.md`),
+        `# Pull request ${pr.id}: ${cell(pr.title)}
+
+Repository: ${cell(pr.repo)}
+
+## Description
+
+${pr.description.trim() || '(none)'}
+
+## What it changed
+
+${
+  diff === null
+    ? 'The change could not be read here. Go by the title, the description and the code as it is now.'
+    : `\`\`\`\`diff
+${diff}
+\`\`\`\``
+}
+`,
+      );
+      prs.push(pr.id);
+    }
+  }
+
+  const itemIds = new Set(o.recent.map((i) => i.id));
+  const page = (p: string) => {
+    const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
+    if (!real || !fs.statSync(real).isFile()) return null;
+    // The prepared list is not a page of the brain.
+    const rel = path.relative(fs.realpathSync.native(brain), real);
+    return rel.toLowerCase() === 'related.md' ? null : real;
+  };
+  return {
+    work,
+    out,
+    repos: placed,
+    notes,
+    brain: brainFiles,
+    hasPage: (p) => page(p) !== null,
+    pageText: (p) => {
+      const real = page(p);
+      // Under exactly that name: on macOS and Windows another case opens the same file, and a change stored for
+      // `wiki/Auth.md` could never be committed to `wiki/auth.md`.
+      const exact =
+        real !== null &&
+        path
+          .relative(fs.realpathSync.native(brain), real)
+          .split(path.sep)
+          .join('/') === p;
+      return exact ? fs.readFileSync(real, 'utf8') : null;
+    },
+    prs,
+    pageTitle: (p) => {
+      const real = page(p);
+      const name = path.posix.basename(p, '.md');
+      return real ? titleOf(real, name) : name;
+    },
+    fileLines: (repo, file) => {
+      if (!placed.includes(repo)) return null;
+      const real = inside(path.join(reposDir, repo), file);
+      if (!real) return null;
+      const stat = fs.statSync(real);
+      if (!stat.isFile()) return null;
+      if (stat.size > COUNT_MAX_BYTES) return Number.MAX_SAFE_INTEGER;
+      const text = fs.readFileSync(real, 'utf8');
+      const lines = text.split('\n').length;
+      return text.endsWith('\n') ? lines - 1 : lines;
+    },
+    hasItem: (id) => itemIds.has(id),
+  };
+}

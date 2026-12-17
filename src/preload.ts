@@ -1,11 +1,19 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { EVENT_PREFIX, type ShellieApi } from './shared/ipc';
+import {
+  BOOT_READY_CHANNEL,
+  EVENT_PREFIX,
+  type ShellieApi,
+} from './shared/ipc';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
 import { titleBarKind } from './shared/titleBar';
 import { errorMessage, plainRemoteMessage } from './shared/errors';
 
+// The page loads while main is still booting: its calls wait here until main has its handlers (at once after boot).
+const bootReady = ipcRenderer.invoke(BOOT_READY_CHANNEL).catch(() => undefined);
+
 const api: ShellieApi = {
   invoke: async (channel, ...args) => {
+    await bootReady;
     try {
       return await ipcRenderer.invoke(channel, ...args);
     } catch (e) {

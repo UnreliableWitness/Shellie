@@ -1,0 +1,627 @@
+import path from 'node:path';
+import { isBuildKey } from '../../shared/botFix';
+import { isPrKey } from '../../shared/botPr';
+import {
+  blocksOf,
+  botAgentOf,
+  botsAvailable,
+  botsOf,
+  botsPlace,
+  claudeModelOf,
+  computerLimitOf,
+  type BotsAll,
+  type BotsSettings,
+} from '../../shared/bots';
+import type { Connection, Repo } from '../../shared/types';
+import type { OpenCodeReader } from '../budget/openCode';
+import type { OpencodeModelList } from '../dreams/models';
+import type { BotRuns } from '../ledger/attribute';
+import type { Platform } from '../platform/Platform';
+import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
+import type { GitClient } from '../services/GitClient';
+import type { runWithInput } from '../services/prSummary';
+import type { Tracker } from '../trackers/Tracker';
+import type { BotStore } from './BotStore';
+import { dayWindow } from '../dreams/limit';
+import { agentCall } from './agentCall';
+import type { AskCall } from './ask/askBot';
+import { roomLeft, withCeiling } from './ceiling';
+import { botLimit } from './limit';
+import {
+  customItem,
+  postCustomTry,
+  tryCustom,
+  type CustomDeps,
+} from './custom/custom';
+import { BotCallFailed } from './opencodeBot';
+import {
+  keeperItem,
+  lookClosed,
+  shadowKeeper,
+  type KeeperDeps,
+} from './keeper/keeper';
+import { noteRun, readKeeper } from './keeper/store';
+import { listBots } from './pages';
+import { readTeamPause } from './teamPause';
+import { lookPrs, postPrTry, prItem, tryPr, type PrDeps } from './pr/pr';
+import {
+  lookMerged,
+  mergedItem,
+  postMergedTry,
+  tryMerged,
+  type MergedDeps,
+} from './merged/merged';
+import { preparePr } from './pr/prepare';
+import { discardFix, openFix, pushFix, type Acted } from './fix/act';
+import { fixItem, lookBuilds, tryFix, type FixDeps } from './fix/fix';
+import { collectFix, prepareFix } from './fix/prepare';
+import { prepareRun } from './prepare';
+import { createRunLogs, type RunLogs } from './runLog';
+import { startBotScheduler, type BotScheduler } from './scheduler';
+import { releaseOwnClaims } from './run/itemLock';
+import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
+
+/** Where bots run: `<userData>/bots/<connectionId>/{work,out}`. The ledger knows a bot's usage by this folder. */
+export const botsDirOf = (userData: string): string =>
+  path.join(userData, 'bots');
+
+/** What the ledger asks about bot runs: the run of a session, else the project's run that is going now. */
+export function botRunsFor(store: BotStore, userData: string): BotRuns {
+  return {
+    dir: botsDirOf(userData),
+    // A try is not a customer's cost (owner, 2026-12-07); one that was posted after all became a run.
+    triedOf: (sessionId) => {
+      const run = store.bySession(sessionId)?.run;
+      return run ? run.outcome === 'tried' || run.draft === true : null;
+    },
+    runOf: (connectionId, sessionId, ask = false) => {
+      const known = store.bySession(sessionId);
+      // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.
+      const run =
+        known?.project === connectionId
+          ? known.run
+          : known || ask
+            ? null
+            : store.unfinished().find((u) => u.project === connectionId)?.run;
+      return run
+        ? {
+            bot: run.botId,
+            // A run on a pull request or a failed build is about no work item: its cost carries the title only.
+            itemId:
+              run.pr ||
+              run.fix ||
+              run.wiki ||
+              isPrKey(run.itemId) ||
+              isBuildKey(run.itemId)
+                ? null
+                : run.itemId,
+            itemTitle:
+              (run.pr ?? run.wiki?.pr)
+                ? `Pull request ${(run.pr ?? run.wiki?.pr)?.id}: ${run.itemTitle}`
+                : run.itemTitle,
+          }
+        : null;
+    },
+  };
+}
+
+export type StartBotsDeps = {
+  userData: string;
+  /** This computer, as its commits in a brain name it. */
+  installId: string;
+  store: BotStore;
+  settings: {
+    get(): { bots: BotsAll };
+    updateBotsOf(
+      connectionId: string,
+      fn: (current: BotsSettings) => BotsSettings,
+    ): Promise<unknown>;
+  };
+  git: GitClient;
+  platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+  run: typeof runWithInput;
+  reader: Pick<OpenCodeReader, 'dreamTokens' | 'sessionModels'>;
+  trackers: { tracker(connectionId: string): Tracker };
+  connections: () => Connection[];
+  repos: () => Repo[];
+  /** The project's brain; null when it has none this Shellie can use. */
+  brainOf: (connectionId: string) => { dir: string } | null;
+  /** The base branch a repo's config names. */
+  configBase: (repoPath: string) => Promise<string>;
+  models: Pick<OpencodeModelList, 'known' | 'get'>;
+  onBattery: () => boolean;
+  agentWorking: () => boolean;
+  dreamRunning: () => boolean;
+  changed: () => void;
+  /** Another command line than plain `claude` for a Claude Code run (a fake in tests). */
+  claudeBase?: string;
+  /** A line of a run's output, as the agent prints it. */
+  onLine?: (project: string, runId: string, line: string) => void;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
+  every?: (ms: number, fn: () => Promise<void>) => () => void;
+};
+
+/**
+ * The bots of this computer, built from the app's services. Nothing runs, and nothing is asked of Azure DevOps,
+ * OpenCode or git, for a project whose bots the colleague has not switched on.
+ */
+export async function startBots(d: StartBotsDeps): Promise<
+  BotScheduler & {
+    postTry: (project: string, runId: string) => ReturnType<typeof postTry>;
+    /** What the colleague does with a fix that waits here: push it, open it as a pull request, or discard it. */
+    fixAct: (
+      project: string,
+      runId: string,
+      what: 'push' | 'open' | 'discard',
+    ) => Promise<Acted>;
+    /** What a run printed and wrote, as kept on this computer. */
+    runLog: RunLogs['read'];
+    /**
+     * The agent call of an ask about a bot: a bot's locked-down call, without the day's ceiling (an ask is the
+     * person's own doing), its use counted as the bots'.
+     */
+    askCall: (project: string) => AskCall;
+  }
+> {
+  await d.store.load();
+  const settingsOf = (project: string) =>
+    botsOf(d.settings.get().bots, project);
+  const limit = botLimit({
+    reader: d.reader,
+    limit: (project) => {
+      const s = settingsOf(project);
+      return s.enabled ? s.limit : null;
+    },
+    reported: (project, day) => d.store.reportedOn(project, day),
+    computer: {
+      projects: () => Object.keys(d.settings.get().bots.projects),
+      perDay: () => computerLimitOf(d.settings.get().bots),
+    },
+    now: Date.now,
+  });
+  const logs = createRunLogs(botsDirOf(d.userData));
+  const connection = (project: string) =>
+    d.connections().find((c) => c.id === project) ?? null;
+  const tracker = (project: string) => {
+    try {
+      return d.trackers.tracker(project);
+    } catch {
+      return null;
+    }
+  };
+  const baseBranch = async (repo: { path: string }) =>
+    targetBranch(
+      await d.configBase(repo.path),
+      await d.git.remotes(repo.path).catch(() => []),
+    );
+  let n = 0;
+  const triageDeps = (project: string): TriageDeps => {
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    // One run's own report of what it used. These deps are made anew for every job, so it is never another run's.
+    let reportedUse: { tokens: number; eur: number | null } | null = null;
+    return {
+      tracker: t,
+      store: d.store,
+      prepare: (o) => {
+        const brain = d.brainOf(project);
+        if (!brain) throw new Error('The project has no brain');
+        return prepareRun(
+          { git: d.git, baseBranch },
+          {
+            root: path.join(botsDirOf(d.userData), project),
+            brainDir: brain.dir,
+            repos: d
+              .repos()
+              .filter((r) => r.connectionId === project)
+              .map((r) => ({ name: r.name, path: r.path })),
+            ...o,
+          },
+        );
+      },
+      call: async (o) => {
+        logs.start(
+          project,
+          o.runId,
+          [
+            `started: ${new Date().toISOString()}`,
+            `model: ${o.model}`,
+            `work folder: ${o.work}`,
+            `out folder: ${o.out}`,
+            '--- the prompt',
+            o.prompt,
+          ].join('\n'),
+        );
+        try {
+          const since = Date.now();
+          // What the agent says it used as it goes (Claude Code); else OpenCode's database, by the minutes.
+          let using: { tokens: number; eur: number | null } | null = null;
+          const r = await withCeiling({
+            // The limit as it is set, also for a try on a computer whose bots are not switched on.
+            room: roomLeft(settingsOf(project).limit, limit.usage(project)),
+            // And this computer's limit for all projects, which every run and try is held to as well.
+            computer: (() => {
+              const c = limit.computerUsage();
+              return {
+                kind: 'tokens' as const,
+                left: Math.max(0, c.perDay - c.tokens),
+              };
+            })(),
+            signal: o.signal,
+            used: () => using ?? limit.between(project, since, Date.now()),
+            run: (signal) =>
+              agentCall(
+                {
+                  platform: d.platform,
+                  run: d.run,
+                  sessionModels: (id) => d.reader.sessionModels(id),
+                  claudeBase: d.claudeBase,
+                  // Whether the run ends well or not: what it used counts for the run and against the day.
+                  onUsed: (used) => {
+                    reportedUse = used;
+                    void d.store
+                      .addReported(project, dayWindow(Date.now()).day, used)
+                      .catch(() => undefined);
+                  },
+                  onUsing: (used) => {
+                    using = used;
+                  },
+                },
+                {
+                  project,
+                  ...o,
+                  signal,
+                  onLine: (line) => {
+                    logs.add(project, o.runId, line);
+                    o.onLine?.(line);
+                  },
+                },
+              ),
+          });
+          await logs.end(project, o.runId, { out: o.out });
+          return r;
+        } catch (e) {
+          await logs.end(project, o.runId, {
+            out: o.out,
+            error:
+              e instanceof BotCallFailed
+                ? [e.reason, e.detail].filter(Boolean).join('\n')
+                : String(e),
+          });
+          throw e;
+        }
+      },
+      // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
+      usage: (since, until) =>
+        reportedUse ?? limit.between(project, since, until),
+      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      random: Math.random,
+      now: Date.now,
+      newId: () => `${Date.now().toString(36)}-${(n += 1).toString(36)}`,
+      ...(d.onLine
+        ? {
+            onLine: (runId: string, line: string) =>
+              d.onLine?.(project, runId, line),
+          }
+        : {}),
+    };
+  };
+
+  /** A keeper's run rests on Triage's: the same agent call, usage and clock, with the brain's keeper file beside it. */
+  const keeperDeps = (project: string): KeeperDeps => {
+    const base = triageDeps(project);
+    const brain = d.brainOf(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!brain || !conn || !t) throw new Error('The project has no brain');
+    const person = conn.user ?? 'Shellie';
+    return {
+      ...base,
+      tracker: t,
+      // The same folder as Triage's; what a keeper adds (the pull requests) is passed through to it.
+      prepare: base.prepare,
+      brain: {
+        read: () => readKeeper(brain.dir),
+        note: (o) =>
+          noteRun(
+            { git: d.git, person: { installId: d.installId, name: person } },
+            brain.dir,
+            o,
+          ),
+      },
+      person,
+    };
+  };
+
+  /**
+   * A custom bot's run rests on Triage's too. Its folder holds what its blocks let it read: a bot that reads no code
+   * works in a folder of its own, so the repos Triage and the keeper keep are neither shown to it nor torn down.
+   */
+  const customDeps = (project: string): CustomDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      prepare: ({ reads, ...o }) => {
+        const brain = d.brainOf(project);
+        if (!brain) throw new Error('The project has no brain');
+        const code = reads.includes('repos');
+        return prepareRun(
+          { git: d.git, baseBranch },
+          {
+            root: path.join(
+              botsDirOf(d.userData),
+              project,
+              ...(code ? [] : ['plain']),
+            ),
+            brainDir: brain.dir,
+            noBrain: !reads.includes('brain'),
+            repos: code
+              ? d
+                  .repos()
+                  .filter((r) => r.connectionId === project)
+                  .map((r) => ({ name: r.name, path: r.path }))
+              : [],
+            ...o,
+          },
+        );
+      },
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
+  /** The colleague's clone of a repository of the project, by the name Azure DevOps has for it. */
+  const cloneOf = (project: string) => async (repo: string) => {
+    for (const r of d.repos().filter((x) => x.connectionId === project)) {
+      const ref = parseAzureReposRemote(
+        (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
+      );
+      if (ref && ref.repo.toLowerCase() === repo.toLowerCase()) return r.path;
+    }
+    return null;
+  };
+
+  /** A failed-build bot's run: Triage's agent call and clock, a worktree the agent may edit, the build's mark. */
+  const fixDeps = (project: string): FixDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: cloneOf(project),
+      mainBranch: async (repoPath) =>
+        (await baseBranch({ path: repoPath })).replace(/^origin\//, ''),
+      prepare: (o) =>
+        prepareFix(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'fix'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      collect: (o) => collectFix({ git: d.git }, o),
+      person: conn.user ?? 'Shellie',
+      // Not wired: no pull request's build is taken, as when the list cannot be read.
+      members: () =>
+        d.teamMembers
+          ? d.teamMembers(project)
+          : Promise.reject(new Error('The team’s members are not read here')),
+    };
+  };
+
+  /** A pull request bot's run: Triage's agent call and clock, the pull request's own folder and lock. */
+  const prDeps = (project: string): PrDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: cloneOf(project),
+      prepare: (o) =>
+        preparePr(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'pr'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
+  /** A wiki bot's run: the pull request's folder as what landed, in a folder of its own, and the mark as its lock. */
+  const mergedDeps = (project: string): MergedDeps => {
+    const base = triageDeps(project);
+    const conn = connection(project);
+    const t = tracker(project);
+    if (!conn || !t)
+      throw new Error('The Azure DevOps connection is not there');
+    return {
+      ...base,
+      tracker: t,
+      clone: cloneOf(project),
+      prepare: (o) =>
+        preparePr(
+          { git: d.git },
+          {
+            root: path.join(botsDirOf(d.userData), project, 'merged'),
+            brainDir: d.brainOf(project)?.dir ?? null,
+            ...o,
+          },
+        ),
+      person: conn.user ?? 'Shellie',
+    };
+  };
+
+  const scheduler = startBotScheduler({
+    settings: () => d.settings.get().bots,
+    noteSince: async (project, since) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        acceptedSince: { ...since, ...s.acceptedSince },
+      }));
+    },
+    notePlace: async (project, place) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        onFor: s.onFor ?? place,
+      }));
+    },
+    forgetSwitchOn: async (project) => {
+      await d.settings.updateBotsOf(project, (s) => ({
+        ...s,
+        enabled: false,
+        accepted: {},
+        acceptedSince: {},
+        onFor: null,
+      }));
+    },
+    store: d.store,
+    project: (project) => {
+      const conn = connection(project);
+      // A GitHub project has no bots yet: the scheduler sees it as off and never looks.
+      return conn && botsAvailable(conn)
+        ? {
+            adoProject: conn.project,
+            brainDir: d.brainOf(project)?.dir ?? null,
+            place: botsPlace(conn),
+          }
+        : null;
+    },
+    listBots: (brainDir) => listBots(d.git, brainDir),
+    teamPaused: async (brainDir) =>
+      (await readTeamPause(d.git, brainDir)) !== null,
+    tracker,
+    modelKnown: (model) => {
+      // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
+      if (botAgentOf(model) === 'claude') return claudeModelOf(model) !== null;
+      const list = d.models.known();
+      // Not asked yet in this session: ask, and the next minute knows.
+      if (list === null) void d.models.get().catch(() => null);
+      return list?.includes(model) ?? false;
+    },
+    hasRoom: (project) => limit.hasRoom(project),
+    computerHasRoom: () => limit.computerHasRoom(),
+    agentWorking: d.agentWorking,
+    onBattery: d.onBattery,
+    dreamRunning: d.dreamRunning,
+    triage: (job) => triageItem(triageDeps(job.project), job),
+    keeper: (job) => keeperItem(keeperDeps(job.project), job),
+    shadowKeeper: (job) => shadowKeeper(keeperDeps(job.project), job),
+    keeperLook: (o) => lookClosed(keeperDeps(o.project), o),
+    custom: (job) => customItem(customDeps(job.project), job),
+    tryCustom: (job) => tryCustom(customDeps(job.project), job),
+    tryItem: (job) => tryItem(triageDeps(job.project), job),
+    pr: (job) => prItem(prDeps(job.project), job),
+    tryPr: (job) => tryPr(prDeps(job.project), job),
+    prLook: (o) => lookPrs(prDeps(o.project), o),
+    merged: (job) => mergedItem(mergedDeps(job.project), job),
+    tryMerged: (job) => tryMerged(mergedDeps(job.project), job),
+    mergedLook: (o) => lookMerged(mergedDeps(o.project), o),
+    fix: (job) => fixItem(fixDeps(job.project), job),
+    tryFix: (job) => tryFix(fixDeps(job.project), job),
+    fixLook: (o) => lookBuilds(fixDeps(o.project), o),
+    releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
+    now: Date.now,
+    every:
+      d.every ??
+      ((ms, fn) => {
+        const timer = setInterval(() => void fn(), ms);
+        timer.unref();
+        return () => clearInterval(timer);
+      }),
+    changed: d.changed,
+  });
+  return {
+    ...scheduler,
+    runLog: (project, runId) => logs.read(project, runId),
+    askCall: (project) => (o) =>
+      agentCall(
+        {
+          platform: d.platform,
+          run: d.run,
+          sessionModels: (id) => d.reader.sessionModels(id),
+          claudeBase: d.claudeBase,
+          onUsed: (used) => {
+            void d.store
+              .addReported(project, dayWindow(Date.now()).day, used)
+              .catch(() => undefined);
+          },
+        },
+        { project, ...o },
+      ),
+    fixAct: async (project, runId, what) => {
+      const conn = connection(project);
+      const t = tracker(project);
+      if (!conn || !t)
+        return {
+          ok: false as const,
+          reason: 'The Azure DevOps connection is not there',
+        };
+      const act = {
+        git: d.git,
+        tracker: t,
+        store: d.store,
+        clone: cloneOf(project),
+      };
+      const about = { project, adoProject: conn.project, runId };
+      return what === 'push'
+        ? pushFix(act, about)
+        : what === 'open'
+          ? openFix(act, about)
+          : discardFix(act, about);
+    },
+    postTry: (project, runId) => {
+      const conn = connection(project);
+      if (!conn)
+        return Promise.resolve({
+          ok: false as const,
+          reason: 'The Azure DevOps connection is not there',
+        });
+      const about = { project, adoProject: conn.project, runId };
+      const run = d.store.run(project, runId);
+      if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
+      const onPr = run.pr !== undefined;
+      // A custom bot's try is posted as the bot is now: under its name, with the tags it may still set.
+      const brain = d.brainOf(project);
+      return (brain ? listBots(d.git, brain.dir) : Promise.resolve([])).then(
+        (pages) => {
+          const page = pages.find((p) => p.ok && p.bot.id === run.botId);
+          if (!page?.ok || page.bot.kind !== 'custom')
+            return {
+              ok: false as const,
+              reason: 'That bot is not in the brain',
+            };
+          if (run.wiki !== undefined)
+            return postMergedTry(mergedDeps(project), {
+              ...about,
+              bot: page.bot,
+            });
+          return onPr
+            ? postPrTry(prDeps(project), { ...about, bot: page.bot })
+            : postCustomTry(customDeps(project), {
+                ...about,
+                bot: { ...page.bot, blocks: blocksOf(page.bot) },
+              });
+        },
+      );
+    },
+  };
+}
+export type Bots = Awaited<ReturnType<typeof startBots>>;

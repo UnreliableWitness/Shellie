@@ -13,9 +13,11 @@ const signedInAs = (sharing: BrainSharing): string =>
     ? ''
     : sharing.signIn?.kind === 'gh'
       ? `, signed in as ${sharing.signIn.user} (GitHub CLI)`
-      : sharing.signIn?.kind === 'token'
-        ? ', signed in with the token you entered'
-        : ', signed in as git is on this machine';
+      : sharing.signIn?.kind === 'shellie'
+        ? `, signed in as ${sharing.signIn.user} (Shellie)`
+        : sharing.signIn?.kind === 'token'
+          ? ', signed in with the token you entered'
+          : ', signed in as git is on this machine';
 
 export const asksHandOver = (brain: BrainView): boolean =>
   !!brain.sharing && !!brain.keeper?.me && brain.keeper.members.length > 0;

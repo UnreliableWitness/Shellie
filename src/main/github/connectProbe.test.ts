@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
+import { TrackerError } from '../trackers/TrackerError';
+import { connectProbe } from './connectProbe';
+
+const ME = { 'GET /user': { body: { login: 'anna-x', name: 'Anna' } } };
+
+const board = (
+  number: number,
+  title: string,
+  fields: unknown[],
+  closed = false,
+) => ({
+  number,
+  id: `PVT_${number}`,
+  title,
+  closed,
+  fields: { nodes: fields },
+});
+const STATUS = {
+  __typename: 'ProjectV2SingleSelectField',
+  id: 'F_status',
+  name: 'Status',
+};
+const SPRINT = {
+  __typename: 'ProjectV2IterationField',
+  id: 'F_sprint',
+  name: 'Sprint',
+};
+
+const boardsOf = (nodes: unknown[]) => (): FakeAnswer => ({
+  body: {
+    data: {
+      repositoryOwner: {
+        __typename: 'Organization',
+        projectsV2: { nodes },
+      },
+    },
+  },
+});
+
+describe('connectProbe', () => {
+  it('refuses a fine-grained token before asking GitHub anything', () => {
+    const gh = fakeGithub(ME);
+    let thrown: unknown;
+    try {
+      connectProbe('github_pat_11ABC', gh.fetch);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(TrackerError);
+    expect(thrown).toMatchObject({
+      kind: 'http',
+      message:
+        'This is a fine-grained token. Shellie needs a classic token, because fine-grained tokens cannot reach every Projects board.',
+    });
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('a revoked token is an error for the boards, not a note', async () => {
+    const gh = fakeGithub(ME, () => ({ status: 401, body: {} }));
+    await expect(
+      connectProbe('ghp_x', gh.fetch).boards('acme'),
+    ).rejects.toMatchObject({ kind: 'unauthorized' });
+  });
+
+  it('lists the user first, then the organizations, with the token on every call', async () => {
+    const gh = fakeGithub({
+      ...ME,
+      'GET /user/orgs': { body: [{ login: 'acme' }, { login: 'globex' }] },
+    });
+    expect(await connectProbe('ghp_x', gh.fetch).owners()).toEqual({
+      login: 'anna-x',
+      owners: [
+        { login: 'anna-x', kind: 'user' },
+        { login: 'acme', kind: 'organization' },
+        { login: 'globex', kind: 'organization' },
+      ],
+      missingScopes: [],
+    });
+    expect(gh.calls.every((c) => c.auth === 'Bearer ghp_x')).toBe(true);
+  });
+
+  it('says which scopes the token lacks', async () => {
+    const gh = fakeGithub({ ...ME, 'GET /user/orgs': { body: [] } });
+    gh.token.scopes = 'repo, read:project';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual(['project', 'read:org']);
+  });
+
+  it('asks read:org when the scopes lack it, even when the organizations were listed', async () => {
+    const gh = fakeGithub({ ...ME, 'GET /user/orgs': { body: [] } });
+    gh.token.scopes = 'repo, project';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual(['read:org']);
+    gh.token.scopes = 'repo, project, admin:org';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual([]);
+    gh.token.scopes = 'repo, project, write:org';
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual([]);
+  });
+
+  it('asks read:org when listing organizations was refused, and still lists the user', async () => {
+    const gh = fakeGithub({
+      ...ME,
+      'GET /user/orgs': { status: 403, body: { message: 'Forbidden' } },
+    });
+    gh.token.scopes = 'repo, project';
+    expect(await connectProbe('ghp_x', gh.fetch).owners()).toEqual({
+      login: 'anna-x',
+      owners: [{ login: 'anna-x', kind: 'user' }],
+      missingScopes: ['read:org'],
+    });
+  });
+
+  it('finds nothing missing when GitHub names no scopes', async () => {
+    const gh = fakeGithub({ ...ME, 'GET /user/orgs': { body: [] } });
+    gh.token.scopes = null;
+    expect(
+      (await connectProbe('ghp_x', gh.fetch).owners()).missingScopes,
+    ).toEqual([]);
+  });
+
+  it('a rejected token is an error, not an empty list', async () => {
+    const gh = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    await expect(connectProbe('ghp_x', gh.fetch).owners()).rejects.toThrow(
+      /rejected the token/,
+    );
+  });
+
+  it("lists the owner's open boards with their Status and iteration fields", async () => {
+    let asked: Record<string, unknown> = {};
+    const gh = fakeGithub(ME, (_q, v) => {
+      asked = v;
+      return boardsOf([
+        board(3, 'Shellie Test', [
+          { __typename: 'ProjectV2Field' },
+          SPRINT,
+          { ...SPRINT, id: 'F_later', name: 'Later' },
+          STATUS,
+        ]),
+        board(4, 'Old', [STATUS], true),
+        board(5, 'Plain', [{ ...STATUS, id: 'F_prio', name: 'Priority' }]),
+        null,
+      ])();
+    });
+    expect(await connectProbe('ghp_x', gh.fetch).boards('acme')).toEqual({
+      boards: [
+        {
+          number: 3,
+          id: 'PVT_3',
+          title: 'Shellie Test',
+          statusFieldId: 'F_status',
+          iterationFieldId: 'F_sprint',
+        },
+        {
+          number: 5,
+          id: 'PVT_5',
+          title: 'Plain',
+          statusFieldId: null,
+          iterationFieldId: null,
+        },
+      ],
+      note: null,
+    });
+    expect(asked).toEqual({ login: 'acme' });
+  });
+
+  it('says to authorise the token when single sign-on refuses it', async () => {
+    const gh = fakeGithub(ME, () => ({
+      body: {
+        data: { repositoryOwner: null },
+        errors: [
+          {
+            type: 'FORBIDDEN',
+            message:
+              'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.',
+          },
+        ],
+      },
+    }));
+    expect(await connectProbe('ghp_x', gh.fetch).boards('acme')).toEqual({
+      boards: [],
+      note: 'Authorise this token for acme, then try again: https://github.com/orgs/acme/sso',
+    });
+  });
+
+  it('uses the address GitHub gives for single sign-on', async () => {
+    const gh = fakeGithub(ME, () => ({
+      status: 403,
+      body: { message: 'Forbidden' },
+      headers: {
+        'x-github-sso':
+          'required; url=https://github.com/orgs/acme/sso?authorization_request=abc',
+      },
+    }));
+    expect((await connectProbe('ghp_x', gh.fetch).boards('acme')).note).toBe(
+      'Authorise this token for acme, then try again: https://github.com/orgs/acme/sso?authorization_request=abc',
+    );
+  });
+
+  it("gives GitHub's message for another refusal", async () => {
+    const gh = fakeGithub(ME, () => ({
+      body: {
+        data: null,
+        errors: [
+          {
+            type: 'INSUFFICIENT_SCOPES',
+            message:
+              "Your token has not been granted the required scopes to execute this query. The 'projectsV2' field requires one of the following scopes: ['read:project'].",
+          },
+        ],
+      },
+    }));
+    expect(await connectProbe('ghp_x', gh.fetch).boards('acme')).toEqual({
+      boards: [],
+      note: 'The token is missing these scopes: read:project. Make a token with them, then update it.',
+    });
+  });
+
+  it('an unreachable GitHub is an error, not a note', async () => {
+    const fetchImpl = (async () => {
+      throw new Error('offline');
+    }) as unknown as typeof fetch;
+    await expect(
+      connectProbe('ghp_x', fetchImpl).boards('acme'),
+    ).rejects.toThrow(/Could not reach GitHub/);
+  });
+});

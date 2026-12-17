@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { botLimit } from './limit';
+
+describe('this computer’s limit for all projects', () => {
+  const reader = (byProject: Record<string, number>) => ({
+    dreamTokens: (_since: number, _until: number, prefix: string) => {
+      const project = Object.keys(byProject).find((p) => prefix.includes(p));
+      return { tokens: project ? byProject[project] : 0, byModel: {} };
+    },
+  });
+
+  it('adds up every project’s bots, also what Claude Code runs reported, and stops them all at the limit', () => {
+    const l = botLimit({
+      reader: reader({ c1: 300_000, c2: 450_000 }),
+      reported: (project) =>
+        project === 'c2'
+          ? { tokens: 250_000, eur: null }
+          : { tokens: 0, eur: 0 },
+      limit: () => ({ kind: 'tokens', perDay: 500_000 }),
+      computer: { projects: () => ['c1', 'c2'], perDay: () => 1_000_000 },
+      now: () => Date.parse('2026-12-07T12:00:00Z'),
+    });
+    expect(l.computerUsage()).toEqual({ tokens: 1_000_000, perDay: 1_000_000 });
+    expect(l.computerHasRoom()).toBe(false);
+    // The project's own limit still says what it says: c1 has room of its own.
+    expect(l.hasRoom('c1')).toBe(true);
+  });
+
+  it('under the limit there is room; without one, nothing holds the computer', () => {
+    const l = botLimit({
+      reader: reader({ c1: 10 }),
+      limit: () => null,
+      computer: { projects: () => ['c1'], perDay: () => 1_000_000 },
+      now: Date.now,
+    });
+    expect(l.computerHasRoom()).toBe(true);
+    const free = botLimit({
+      reader: reader({}),
+      limit: () => null,
+      now: Date.now,
+    });
+    expect(free.computerHasRoom()).toBe(true);
+  });
+});

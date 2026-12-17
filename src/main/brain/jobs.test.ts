@@ -83,13 +83,19 @@ function runner(over: Partial<BrainJobDeps> = {}) {
   return r;
 }
 
+// More than waitFor's 1 s: 55 jobs in a row (each takes and frees the brain's lock) passed it on a loaded CI runner.
 const idle = (r: BrainJobRunner, id: string) =>
-  vi.waitFor(() => {
-    expect(r.running(id)).toBe(false);
-    expect(
-      r.jobs(id).every((j) => j.status !== 'queued' && j.status !== 'running'),
-    ).toBe(true);
-  });
+  vi.waitFor(
+    () => {
+      expect(r.running(id)).toBe(false);
+      expect(
+        r
+          .jobs(id)
+          .every((j) => j.status !== 'queued' && j.status !== 'running'),
+      ).toBe(true);
+    },
+    { timeout: 15_000 },
+  );
 
 beforeEach(async () => {
   dirs = { b1: await mk('1'), b2: await mk('2') };
@@ -123,11 +129,15 @@ describe('BrainJobRunner', () => {
     expect(calls[0].cmd.args).toEqual([
       '-p',
       '--output-format',
-      'json',
+      'stream-json',
+      '--verbose',
       '--model',
       'sonnet',
       '--permission-mode',
       'acceptEdits',
+      // The six tools a skill uses, not Claude Code's whole set.
+      '--tools',
+      'Read,Glob,Grep,Write,Edit,Bash',
       '--strict-mcp-config',
     ]);
     expect(calls[0].cwd).toBe(dirs.b1);
@@ -201,6 +211,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'index.lock exists',
+      failedIn: 'start',
     });
     expect(calls).toHaveLength(0);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
@@ -218,6 +229,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'index.lock exists',
+      failedIn: 'output',
     });
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
   });
@@ -245,6 +257,7 @@ describe('BrainJobRunner', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'exit 1: boom',
+      failedIn: 'agent',
     });
     expect(commits).toEqual([]);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
@@ -554,6 +567,7 @@ describe('pictures jobs and the runner hooks', () => {
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'failed',
       error: 'no statuses',
+      failedIn: 'start',
     });
     expect(calls).toHaveLength(0);
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
@@ -590,6 +604,60 @@ describe('pictures jobs and the runner hooks', () => {
     await idle(r, 'b1');
     expect(r.jobs('b1')[0].status).toBe('paused');
     expect(seen).toEqual([]);
+  });
+
+  it('calls waited when the daily budget is reached, and not afterJob', async () => {
+    tokens = 600_000;
+    const waited: string[] = [];
+    const ended: string[] = [];
+    const r = runner({
+      waited: (job) => waited.push(`${job.kind}:${job.status}`),
+      afterJob: (job) => ended.push(job.status),
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(waited).toEqual(['sync:paused']);
+    expect(ended).toEqual([]);
+    // Resumed while still over the budget: it waits again, and is told again.
+    r.resume('b1');
+    await idle(r, 'b1');
+    expect(waited).toEqual(['sync:paused', 'sync:paused']);
+    tokens = 0;
+    r.resume('b1');
+    await vi.waitFor(() => expect(ended).toEqual(['done']));
+    expect(waited).toHaveLength(2);
+  });
+
+  it('a waited that throws does not break the queue', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    tokens = 600_000;
+    const r = runner({
+      waited: () => {
+        throw new Error('listener broke');
+      },
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0].status).toBe('paused');
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('does not call waited for a job held back for skills', async () => {
+    const waited = vi.fn();
+    const r = runner({ ready: () => false, waited });
+    r.enqueue('b1', 'sync');
+    expect(r.held('b1')).toBe(true);
+    // Held during beforeJob too: the job goes back to the queue, not to the budget.
+    let checks = 0;
+    const r2 = runner({
+      ready: () => ++checks < 2,
+      waited,
+    });
+    r2.enqueue('b2', 'sync');
+    await vi.waitFor(() => expect(r2.held('b2')).toBe(true));
+    expect(r2.jobs('b2')[0].status).toBe('queued');
+    expect(waited).not.toHaveBeenCalled();
   });
 
   it('a pictures job needs a source', async () => {
@@ -716,6 +784,39 @@ describe('jobs on the brain agent', () => {
     expect(commits.at(-1)?.[1]).toBe('Brain: sync');
   });
 
+  it('tells the steps of a running job as its agent streams them, and takes the result from the stream', async () => {
+    const said: { jobId: string; labels: string[] }[] = [];
+    run = (async (
+      _cmd: unknown,
+      o: { onLine?: (l: string) => void; cwd: string },
+    ) => {
+      const call = (name: string, input: object) =>
+        JSON.stringify({
+          type: 'assistant',
+          message: { content: [{ type: 'tool_use', name, input }] },
+        });
+      const lines = [
+        call('Read', { file_path: `${o.cwd}/sources/wiki/Setup.md` }),
+        call('Edit', { file_path: `${o.cwd}/wiki/setup.md` }),
+        ok('s9'),
+      ];
+      for (const l of lines) o.onLine?.(l);
+      // The collected output may be cut short on a long run: the result line seen in the stream counts.
+      return lines.slice(0, 2).join('\n');
+    }) as never;
+    const r = runner({
+      progress: (_b, jobId, p) =>
+        said.push({ jobId, labels: p.steps.map((x) => x.label) }),
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0]).toMatchObject({ status: 'done', sessionId: 's9' });
+    expect(said[0]).toEqual({
+      jobId: job.id,
+      labels: ['Read sources/wiki/Setup.md'],
+    });
+  });
+
   it('a write job keeps its target, runs on the prompt it is handed, gets twice the time, and its commit gets the job', async () => {
     const timeouts: (number | undefined)[] = [];
     run = (async (_cmd: unknown, o: { timeoutMs?: number }) => {
@@ -741,7 +842,8 @@ describe('jobs on the brain agent', () => {
       '/write chapter:Orders',
       '/sync',
     ]);
-    expect(timeouts).toEqual([1_200_000, 600_000]);
+    // A sync gets an hour: the first over a whole wiki runs long.
+    expect(timeouts).toEqual([1_200_000, 3_600_000]);
     expect(committed).toEqual([
       'Brain: write chapter:Orders <- chapter:Orders',
       'Brain: sync <- undefined',
@@ -1047,6 +1149,71 @@ describe('a model of its own', () => {
     expect(ended).toEqual(['done']);
     expect(r.fail('b1', 'gone', 'x')).toBe(false);
   });
+
+  it('tells failedAfter once when a finished job is turned to failed', async () => {
+    const later: string[] = [];
+    const r = runner({ failedAfter: (j) => later.push(`${j.id}:${j.status}`) });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(later).toEqual([]);
+    expect(r.fail('b1', job.id, 'Ran again')).toBe(true);
+    expect(later).toEqual([`${job.id}:failed`]);
+    expect(r.fail('b1', 'gone', 'x')).toBe(false);
+    expect(later).toHaveLength(1);
+  });
+
+  it('a failedAfter that throws does not break fail', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r = runner({
+      failedAfter: () => {
+        throw new Error('listener broke');
+      },
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.fail('b1', job.id, 'Ran again')).toBe(true);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('keeps why a job was queued', async () => {
+    const r = runner();
+    const refresh = r.enqueue('b1', 'sync', null, { cause: 'refresh' });
+    const plain = r.enqueue('b1', 'sync');
+    expect(refresh.cause).toBe('refresh');
+    expect(plain.cause).toBeUndefined();
+    await idle(r, 'b1');
+    // The prompt does not change.
+    expect(calls.map((c) => c.input)).toEqual(['/sync', '/sync']);
+  });
+
+  it('a job is by hand only when queued so, whatever its lane', async () => {
+    const r = runner();
+    // The scheduler's digest: queued without the flag, not by hand.
+    const digest = r.enqueue('b1', 'digest');
+    // Run now's book job: a person's action in the background lane.
+    const book = r.enqueue('b1', 'sync', null, {
+      background: true,
+      byHand: true,
+    });
+    expect(digest.byHand).toBeUndefined();
+    expect(book.byHand).toBe(true);
+    expect(book.background).toBe(true);
+    await idle(r, 'b1');
+  });
+
+  it('markByHand marks a waiting or running job by hand, never one that ended', async () => {
+    const r = runner();
+    const first = r.enqueue('b1', 'digest');
+    const waiting = r.enqueue('b1', 'tidy');
+    expect(r.markByHand('b1', waiting.id)).toBe(true);
+    expect(waiting.byHand).toBe(true);
+    await idle(r, 'b1');
+    expect(first.status).toBe('done');
+    expect(r.markByHand('b1', first.id)).toBe(false);
+    expect(first.byHand).toBeUndefined();
+    expect(r.markByHand('b1', 'nope')).toBe(false);
+  });
 });
 
 describe('stopJob', () => {
@@ -1078,6 +1245,107 @@ describe('stopJob', () => {
     // Stopped already, or done: nothing more to stop.
     expect(r.stopJob('b', waiting.id)).toBe(false);
     expect(r.stopJob('b', 'no such job')).toBe(false);
+  });
+
+  it('a tidy that fails leaves nothing behind: its folder is put back; a failed capture keeps its work', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      promptFor: async (j) => (j.kind === 'tidy' ? '/tidy []' : undefined),
+    });
+    r.enqueue('b', 'capture', 'sources/a.md');
+    await idle(r, 'b');
+    expect(discarded).toEqual([]);
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual(['b']);
+  });
+
+  it('runs an ontology job with its mode and input, under its own commit subject', async () => {
+    const r = runner();
+    r.enqueue('b1', 'ontology', null, { background: true, target: 'propose' });
+    const apply = r.enqueue('b1', 'ontology', null, {
+      background: true,
+      target: 'apply',
+      input: '["wiki/a.md","wiki/b c.md"]',
+    });
+    expect(apply).toMatchObject({
+      target: 'apply',
+      input: '["wiki/a.md","wiki/b c.md"]',
+      source: null,
+    });
+    await idle(r, 'b1');
+    expect(calls.map((c) => c.input)).toEqual([
+      '/ontology propose',
+      '/ontology apply ["wiki/a.md","wiki/b c.md"]',
+    ]);
+    expect(commits.map((c) => c[1])).toEqual([
+      'Brain: ontology proposal',
+      'Brain: ontology apply (2 pages)',
+    ]);
+  });
+
+  it('an ontology job on OpenCode gets its mode and input as the command’s argument', async () => {
+    const r = runner({ agent: () => 'opencode' });
+    run = async () =>
+      JSON.stringify({
+        type: 'text',
+        sessionID: 's1',
+        part: { type: 'text', text: 'done' },
+      });
+    r.enqueue('b1', 'ontology', null, {
+      target: 'apply',
+      input: '["wiki/a.md"]',
+    });
+    await idle(r, 'b1');
+    expect(calls[0].cmd.args).toEqual(
+      expect.arrayContaining(['--command', 'ontology']),
+    );
+    expect(calls[0].input).toBe('apply ["wiki/a.md"]');
+  });
+
+  it('an ontology job that fails after its agent started is put back, as a tidy is', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      commit: () =>
+        Promise.reject(
+          new Error(
+            'The ontology run changed the text of wiki/a.md; nothing was kept.',
+          ),
+        ),
+    });
+    const j = r.enqueue('b', 'ontology', null, { target: 'propose' });
+    await idle(r, 'b');
+    expect(r.jobs('b').find((x) => x.id === j.id)).toMatchObject({
+      status: 'failed',
+      error:
+        'The ontology run changed the text of wiki/a.md; nothing was kept.',
+    });
+    expect(discarded).toEqual(['b']);
+  });
+
+  it('a tidy that fails before its agent started puts nothing back: a hand edit not yet committed stays', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+      beforeJob: () => Promise.reject(new Error('no network')),
+    });
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual([]);
   });
 
   it('stops a running job: its run ends, nothing is committed, its folder is put back, the next job runs', async () => {

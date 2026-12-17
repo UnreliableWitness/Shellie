@@ -279,6 +279,34 @@ describe('a notice with an action', () => {
     expect(screen.queryByText('The brain answered “Why?”')).toBeNull();
   });
 
+  it('leaves after half a minute when what it says has a lasting place, unless the pointer is on it', () => {
+    render(<Notices />);
+    act(() =>
+      useStore.getState().notify('warn', 'AI usage capture is off', {
+        label: 'Open Settings',
+        run: () => undefined,
+        fades: true,
+      }),
+    );
+    act(() => {
+      vi.advanceTimersByTime(12_000);
+    });
+    expect(screen.getByText('AI usage capture is off')).toBeInTheDocument();
+    const el = screen
+      .getByText('AI usage capture is off')
+      .closest('.notice') as HTMLElement;
+    act(() => void fireEvent.mouseEnter(el));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.getByText('AI usage capture is off')).toBeInTheDocument();
+    act(() => void fireEvent.mouseLeave(el));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(screen.queryByText('AI usage capture is off')).toBeNull();
+  });
+
   it('still goes by itself without one', () => {
     render(<Notices />);
     act(() => useStore.getState().notify('info', 'Saved'));

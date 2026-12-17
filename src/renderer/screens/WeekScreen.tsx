@@ -444,9 +444,9 @@ function TimesheetView({ week }: { week: WeekTime }) {
       </div>
       <p className="muted week-note">
         Measured is what Shellie saw this week (you, and agents alone, overlap
-        once). Booked is what was written to the work item at Finish: a task's
-        whole time, counted in the week it was finished. Hours in quarters; the
-        totals add the rounded hours.
+        once). Booked is the time you chose at Finish: a task's whole time,
+        counted in the week it was finished. Hours in quarters; the totals add
+        the rounded hours.
       </p>
     </div>
   );
@@ -479,7 +479,14 @@ export function WeekScreen() {
     reload,
   } = useLiveQuery(
     () => api().invoke('time:week', weekStart),
-    (refetch) => api().on('time:changed', refetch),
+    (refetch) => {
+      const offs = [
+        api().on('time:changed', refetch),
+        // AI cost comes from the ledger: its load, new records, price changes.
+        api().on('ledger:changed', refetch),
+      ];
+      return () => offs.forEach((off) => off());
+    },
     [weekStart],
     { throttleMs: TIME_REFRESH_MS },
   );

@@ -11,6 +11,7 @@ import {
   pageGroups,
   pinnedPages,
   sourceGroup,
+  sourceTypeLabel,
   unplaced,
 } from './brainTree';
 
@@ -88,6 +89,17 @@ describe('sourceGroup', () => {
     expect(g?.subgroups?.[1].items).toEqual([
       { path: 'sources/2026-11-01-note-a.md', label: 'note-a' },
     ]);
+  });
+
+  it('names a dream\u2019s note Dream note', () => {
+    const g = sourceGroup([
+      src('sources/2026-11-20-dream-portal-1.md', 'dream'),
+    ]);
+    expect(g?.subgroups?.map((s) => [s.key, s.label])).toEqual([
+      ['dream', 'Dream note'],
+    ]);
+    expect(sourceTypeLabel('dream')).toBe('Dream note');
+    expect(sourceTypeLabel('sow')).toBe('sow');
   });
 
   it('has no DevOps wiki subgroup without wiki sources', () => {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { TimeBooking } from '../../shared/time';
+import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { TimeStore } from './TimeStore';
@@ -64,11 +65,15 @@ const booking = (bookedSeconds: number): TimeBooking => ({
   wallClockSeconds: bookedSeconds,
   agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
   bookedAt: new Date(NOW).toISOString(),
-  writtenHours: 0,
-  syncError: null,
 });
 
-async function setup(tasks: Task[]) {
+const aiA = async () => new Map([['a', [12.5, 0, 0, 0, 0, 0, 0]]]);
+
+async function setup(
+  tasks: Task[],
+  aiByTask: (bounds: number[]) => Promise<Map<string, number[]>> = aiA,
+  provider: TrackerProvider | null = 'azure-devops',
+) {
   const time = new TimeStore(
     path.join(mkdtempSync(path.join(tmpdir(), 'time-h-')), 'time.json'),
   );
@@ -88,10 +93,10 @@ async function setup(tasks: Task[]) {
     },
     settings: defaultSettings,
     connectionOf: (t) => repoConnection[t.repoId!] ?? null,
+    providerOf: () => provider,
     projectOf: (t) => ({ r1: 'Alpha', r2: 'Beta' })[t.repoId!] ?? null,
     tracker: { setTask: (id) => focused.push(id) },
-    aiPerDay: (taskId) =>
-      taskId === 'a' ? [12.5, 0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0, 0],
+    aiByTask,
     now: () => NOW,
   });
   return { h, time, focused };
@@ -145,6 +150,40 @@ describe('time handlers', () => {
     const r = await h['time:task']('t1');
     expect(r.estimate).toEqual({ hours: 6, source: 'baseline' });
     expect(r.booking?.bookedSeconds).toBe(1800);
+  });
+
+  it('keeps Azure DevOps baseline keys as they were stored', async () => {
+    const { h, time } = await setup([task({ id: 't1' })]);
+    await time.recordBaseline('c1:12', 8);
+    expect((await h['time:task']('t1')).estimate).toEqual({
+      hours: 8,
+      source: 'baseline',
+    });
+  });
+
+  it('keeps two GitHub issues with one number apart in time:sprint', async () => {
+    const wi = (project: string) => ({
+      id: '42',
+      type: 'Issue',
+      title: 'Forty-two',
+      url: null,
+      project,
+    });
+    const a = task({ id: 'a', workItem: wi('web') });
+    const b = task({ id: 'b', workItem: wi('api') });
+    const { h, time } = await setup([a, b], aiA, 'github');
+    await time.recordBaseline('c1:api#42', 3);
+    const out = await h['time:sprint']('c1');
+    expect(Object.keys(out).sort()).toEqual(['api#42', 'web#42']);
+    expect(out['api#42'].baselineHours).toBe(3);
+    expect(out['web#42'].baselineHours).toBeNull();
+  });
+
+  it('answers nothing, and does not throw, for a connection that is gone', async () => {
+    const t = task({ id: 't1' });
+    const { h } = await setup([t], aiA, null);
+    expect(await h['time:sprint']('c1')).toEqual({});
+    expect((await h['time:task']('t1')).estimate).toBeNull();
   });
 
   it('time:exportCsv gives one row for the task', async () => {
@@ -284,8 +323,6 @@ describe('time handlers', () => {
       wallClockSeconds: 7200,
       agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
       bookedAt: new Date(at).toISOString(),
-      writtenHours: 0,
-      syncError: null,
     });
     const now = task({
       id: 'a',
@@ -329,8 +366,6 @@ describe('time handlers', () => {
         wallClockSeconds: 7200,
         agentSeconds: { 'claude-code': 0, 'copilot-cli': 0, opencode: 0 },
         bookedAt: new Date(day(15, 17)).toISOString(),
-        writtenHours: 0,
-        syncError: null,
       },
     });
     const { h } = await setup([t]);
@@ -340,6 +375,53 @@ describe('time handlers', () => {
       totalSeconds: 0,
       bookedSeconds: 7200,
       bookedDay: 3,
+    });
+  });
+
+  it('time:week asks the AI cost once for the week and puts each task’s days on its row', async () => {
+    const day = (d: number, h: number) => new Date(2026, 9, d, h).getTime();
+    const created = new Date(day(1, 0)).toISOString();
+    const asked: number[][] = [];
+    const { h, time } = await setup(
+      ['a', 'b', 'c'].map((id) => task({ id, createdAt: created })),
+      async (bounds) => {
+        asked.push(bounds);
+        return new Map([
+          ['a', [1, 0, 0, 0, 0, 0, 0]],
+          ['b', [0, 2, 0, 0, 0, 0, 0]],
+        ]);
+      },
+    );
+    for (const id of ['a', 'b', 'c'])
+      await time.addActive(id, [day(12, 9), day(12, 10)]);
+    const r = await h['time:week']('2026-10-12');
+    expect(asked).toHaveLength(1);
+    expect(asked[0][0]).toBe(day(12, 0));
+    expect(r.rows.map((x) => [x.taskId, x.aiPerDay])).toEqual([
+      ['a', [1, 0, 0, 0, 0, 0, 0]],
+      ['b', [0, 2, 0, 0, 0, 0, 0]],
+      ['c', [0, 0, 0, 0, 0, 0, 0]],
+    ]);
+  });
+
+  it('time:week waits for the AI cost, and lists a task that only had AI cost', async () => {
+    const created = new Date(2026, 9, 1).toISOString();
+    const { h } = await setup(
+      [task({ id: 'paid', createdAt: created })],
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve(new Map([['paid', [0, 0, 3.2, 0, 0, 0, 0]]])),
+            5,
+          ),
+        ),
+    );
+    const r = await h['time:week']('2026-10-12');
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).toMatchObject({
+      taskId: 'paid',
+      totalSeconds: 0,
+      aiPerDay: [0, 0, 3.2, 0, 0, 0, 0],
     });
   });
 

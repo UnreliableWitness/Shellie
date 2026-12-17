@@ -54,6 +54,46 @@ describe('citedSources', () => {
   });
 });
 
+describe('checkBrain ontology findings', () => {
+  it('makes one ontology finding per issue, the record in front of its detail', async () => {
+    const out = await checkBrain(
+      {
+        brainDir: os.tmpdir(),
+        pages: [],
+        sources: [],
+        indexMd: null,
+        ontology: {
+          issues: [
+            { page: 'wiki/a.md', record: null, detail: 'no such type' },
+            { page: 'wiki/a.md', record: 'f1', detail: 'missing text' },
+          ],
+          counts: {},
+          answers: {},
+          kindIssues: {},
+          used: [],
+          nodes: {},
+          edges: [],
+        },
+      },
+      new Date('2026-11-04T10:00:00Z'),
+    );
+    expect(out).toEqual([
+      {
+        kind: 'ontology',
+        page: 'wiki/a.md',
+        detail: 'no such type',
+        at: '2026-11-04T10:00:00.000Z',
+      },
+      {
+        kind: 'ontology',
+        page: 'wiki/a.md',
+        detail: 'f1: missing text',
+        at: '2026-11-04T10:00:00.000Z',
+      },
+    ]);
+  });
+});
+
 describe('checkBrain', () => {
   let dir: string;
   const now = new Date('2026-11-04T10:00:00Z');
@@ -138,19 +178,20 @@ describe('checkBrain', () => {
       '---\ntitle: E\nsummary: S\nsources: []\n---\n',
     );
     const out = await run([], null);
+    // An empty list is an answer (the page rests on no source), a missing field is a gap.
     expect(out.map((f) => [f.page, f.detail])).toEqual([
-      ['wiki/empty.md', 'missing sources'],
       ['wiki/none.md', 'no frontmatter'],
       ['wiki/thin.md', 'missing summary, sources'],
     ]);
     expect(out.every((f) => f.kind === 'frontmatter')).toBe(true);
   });
 
-  it('reports uncaptured sources outside the wiki mirror', async () => {
+  it('reports uncaptured sources outside the wiki mirror and the Azure files', async () => {
     const out = await run(
       [
         row('sources/a.md', '2026-11-01T00:00:00Z', false),
         row('sources/wiki/Page.md', '2026-11-01T00:00:00Z', false),
+        row('sources/azure/prod/overview.md', '2026-11-01T00:00:00Z', false),
         row('sources/b.md', '2026-11-01T00:00:00Z', true),
       ],
       null,

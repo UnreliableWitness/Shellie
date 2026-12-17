@@ -5,6 +5,7 @@ import {
   chipState,
   connectionNote,
   sprintTotals,
+  taskForItem,
   upNext,
   daysLeft,
 } from './homeView';
@@ -45,6 +46,7 @@ const hi = (id: string, state = 'To Do'): HomeItem => ({
   assignedTo: 'Me',
   url: `https://x/${id}`,
   project: null,
+  tags: [],
   remainingWork: null,
   originalEstimate: null,
   completedWork: null,
@@ -82,13 +84,18 @@ const repos = [{ id: 'r1', connectionId: 'c1' }] as Repo[];
 const noMeta = () => undefined;
 
 describe('upNext', () => {
+  it('skips a connection that is gone instead of guessing its tracker', () => {
+    const s = snap([hi('1')]);
+    expect(upNext(s, [], repos, noMeta, 3, () => null)).toEqual([]);
+  });
+
   it('takes not-started items, at most three', () => {
     const s = snap([hi('1'), hi('2', 'Doing'), hi('3'), hi('4'), hi('5')]);
-    expect(upNext(s, [], repos, noMeta).map((u) => u.item.id)).toEqual([
-      '1',
-      '3',
-      '4',
-    ]);
+    expect(
+      upNext(s, [], repos, noMeta, 3, () => 'azure-devops').map(
+        (u) => u.item.id,
+      ),
+    ).toEqual(['1', '3', '4']);
   });
   it('drops an item once it has a task', () => {
     const s = snap([hi('1'), hi('3')]);
@@ -101,9 +108,11 @@ describe('upNext', () => {
         status: 'setting-up',
       },
     ] as TaskView[];
-    expect(upNext(s, tasks, repos, noMeta).map((u) => u.item.id)).toEqual([
-      '3',
-    ]);
+    expect(
+      upNext(s, tasks, repos, noMeta, 3, () => 'azure-devops').map(
+        (u) => u.item.id,
+      ),
+    ).toEqual(['3']);
   });
   it('an item with the same id on another connection still counts', () => {
     const s = snap([hi('1')]);
@@ -116,12 +125,32 @@ describe('upNext', () => {
         status: 'ready',
       },
     ] as TaskView[];
-    expect(upNext(s, tasks, repos, noMeta)).toHaveLength(1);
+    expect(
+      upNext(s, tasks, repos, noMeta, 3, () => 'azure-devops'),
+    ).toHaveLength(1);
   });
   it('uses the type metadata category', () => {
     const s = snap([hi('1', 'Approved by PO')]);
-    expect(upNext(s, [], repos, () => 'Proposed')).toHaveLength(1);
-    expect(upNext(s, [], repos, () => 'InProgress')).toHaveLength(0);
+    expect(
+      upNext(
+        s,
+        [],
+        repos,
+        () => 'todo',
+        3,
+        () => 'azure-devops',
+      ),
+    ).toHaveLength(1);
+    expect(
+      upNext(
+        s,
+        [],
+        repos,
+        () => 'doing',
+        3,
+        () => 'azure-devops',
+      ),
+    ).toHaveLength(0);
   });
 });
 
@@ -140,7 +169,9 @@ describe('sprintTotals', () => {
     ],
   };
   it('counts my items by state category, without removed ones', () => {
-    expect(sprintTotals(sprint, {}, () => undefined)).toMatchObject({
+    expect(
+      sprintTotals(sprint, {}, () => undefined, 'azure-devops'),
+    ).toMatchObject({
       todo: 1,
       doing: 1,
       done: 1,
@@ -156,14 +187,18 @@ describe('sprintTotals', () => {
         baselineHours: null,
       },
     };
-    expect(sprintTotals(sprint, local, () => undefined)).toMatchObject({
+    expect(
+      sprintTotals(sprint, local, () => undefined, 'azure-devops'),
+    ).toMatchObject({
       spentSeconds: 3600 + 3600,
       estimateHours: 6,
     });
   });
   it('has no estimate when no item has one', () => {
     const bare = { ...sprint, items: [hi('9')] };
-    expect(sprintTotals(bare, {}, () => undefined).estimateHours).toBeNull();
+    expect(
+      sprintTotals(bare, {}, () => undefined, 'azure-devops').estimateHours,
+    ).toBeNull();
   });
 });
 
@@ -245,5 +280,42 @@ describe('daysLeft', () => {
   it('is null without a finish date or with one that is no date', () => {
     expect(at('2026-10-25T10:00:00Z', null)).toBeNull();
     expect(at('2026-10-25T10:00:00Z', 'soon')).toBeNull();
+  });
+});
+
+describe('taskForItem', () => {
+  const task = (project: string) =>
+    ({
+      id: 't',
+      repoId: 'r1',
+      connectionId: null,
+      status: 'ready',
+      workItem: { id: '42', project },
+    }) as TaskView;
+  it('does not match a task to a GitHub issue of another repository', () => {
+    expect(
+      taskForItem(
+        { id: '42', project: 'web' },
+        'c1',
+        'github',
+        [task('api')],
+        repos,
+      ),
+    ).toBeNull();
+  });
+  it('matches the same GitHub issue, and an Azure DevOps id whatever its project', () => {
+    const t = task('api');
+    expect(
+      taskForItem({ id: '42', project: 'api' }, 'c1', 'github', [t], repos),
+    ).toBe(t);
+    expect(
+      taskForItem(
+        { id: '42', project: 'web' },
+        'c1',
+        'azure-devops',
+        [t],
+        repos,
+      ),
+    ).toBe(t);
   });
 });

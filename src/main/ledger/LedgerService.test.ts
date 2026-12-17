@@ -1,3 +1,4 @@
+import { botCostSending } from './serverRecord';
 import { priceBook } from '../pricing/priceBook';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -82,6 +83,10 @@ function setup(
     versioned?: boolean;
     /** The dreams folder, as main passes it. */
     dreamsDir?: string;
+    /** The bots folder and its runs, as main passes them. */
+    bots?: Parameters<typeof attributionContext>[6];
+    /** What a pass waits for before it reads the context, as main passes it. */
+    contextReady?: () => Promise<unknown>;
   } = {},
 ) {
   const state = {
@@ -131,12 +136,14 @@ function setup(
         (id) => state.usageSessions[id] ?? [],
         state.brains,
         o.dreamsDir,
+        o.bots,
       ),
     isBillable: (taskId, sessionId) =>
       !state.notBillable.has(`${taskId}/${sessionId}`),
     developer: () => state.developer,
     ...(o.versioned ? { billableVersion: () => state.billableVersion } : {}),
     version: '9.9.0',
+    ...(o.contextReady ? { contextReady: o.contextReady } : {}),
     toUsage,
     changed,
     telemetry,
@@ -159,6 +166,30 @@ function setup(
 afterEach(() => priceBook.set({ own: [], usdToEur: 0.92 }));
 
 describe('LedgerService', () => {
+  beforeEach(() => {
+    botCostSending.on = true;
+  });
+  afterEach(() => {
+    botCostSending.on = true;
+  });
+  it('waits for what the context needs read first before it attributes a record', async () => {
+    let release!: () => void;
+    const read = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = setup({
+      claude: [[rec({ id: 'cc:1' })]],
+      contextReady: () => read,
+    });
+    const pass = s.svc.pass();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.claudeRead).not.toHaveBeenCalled();
+    expect(s.store.get('cc:1')).toBeUndefined();
+    release();
+    await pass;
+    expect(s.store.get('cc:1')).toBeDefined();
+  });
+
   it('never sends a dream record: the setup test call and a dream under a symlinked user data folder', async () => {
     const real = path.join(await fs.realpath(dir), 'real');
     await fs.mkdir(path.join(real, 'dreams'), { recursive: true });
@@ -186,9 +217,173 @@ describe('LedgerService', () => {
     expect(s.store.get('oc:dream')!.attribution).toEqual({
       level: 'dream',
       repo: 'web',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      dreamId: '2026-11-20-1',
     });
+    // A dream is the project's billable cost; the setup's model test is the team's own.
+    expect(s.store.get('oc:dream')!.billable).toBe(true);
+    expect(s.store.get('oc:test')!.billable).toBe(false);
     expect(s.store.dirty(10)).toEqual([]);
     expect(s.store.dirtyCount()).toBe(0);
+  });
+  it('a dream record stored before dreams knew their project gets it, and becomes billable', async () => {
+    const dreams = path.join(await fs.realpath(dir), 'dreams');
+    await fs.mkdir(dreams, { recursive: true });
+    const first = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:old',
+            tool: 'opencode',
+            cwd: path.join(dreams, 'r1', '2026-11-20-1', 'wt'),
+          }),
+          rec({
+            id: 'oc:torn',
+            tool: 'opencode',
+            cwd: path.join(dreams, 'r1', '2026-11-21-1', 'wt'),
+          }),
+        ],
+      ],
+      dreamsDir: dreams,
+    });
+    await first.svc.pass();
+    // As an earlier Shellie stored them: the repo only, not billable; one lost its input line.
+    const old = { level: 'dream' as const, repo: 'web' };
+    await first.store.upsert(
+      ['oc:old', 'oc:torn'].map((id) => ({
+        ...first.store.get(id)!,
+        attribution: old,
+        billable: false,
+      })),
+    );
+    const inputs = path.join(dir, 'inputs.jsonl');
+    const lines = (await fs.readFile(inputs, 'utf8')).split('\n');
+    await fs.writeFile(
+      inputs,
+      lines.filter((l) => !l.includes('oc:torn')).join('\n'),
+    );
+    // A repo removed since: the stored name stays, with the dream's id.
+    const gone = setup({ dreamsDir: dreams });
+    gone.state.repos = [];
+    await gone.svc.pass();
+    expect(gone.store.get('oc:old')!.attribution).toEqual({
+      level: 'dream',
+      repo: 'web',
+      dreamId: '2026-11-20-1',
+    });
+    const s = setup({ dreamsDir: dreams });
+    await s.svc.pass();
+    expect(s.store.get('oc:old')).toMatchObject({
+      billable: true,
+      attribution: {
+        level: 'dream',
+        repo: 'web',
+        organization: 'https://dev.azure.com/acme',
+        project: 'Shop',
+        dreamId: '2026-11-20-1',
+      },
+    });
+    expect(s.store.get('oc:torn')).toMatchObject({
+      billable: false,
+      attribution: old,
+    });
+    expect(s.store.dirty(10)).toEqual([]);
+  });
+  it('a bot record is billable and sent, on its work item', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:bot',
+            tool: 'opencode',
+            sessionId: 'ses_bot',
+            cwd: path.join(bots, 'c1', 'work'),
+          }),
+        ],
+      ],
+      bots: {
+        dir: bots,
+        runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+      },
+    });
+    await s.svc.pass();
+    const stored = s.store.get('oc:bot')!;
+    expect(stored.attribution).toMatchObject({ level: 'bot', workItemId: 7 });
+    expect(stored.billable).toBe(true);
+    expect(s.store.dirty(10).map((r) => r.id)).toEqual(['oc:bot']);
+    // A later pass, with the run forgotten, leaves the record as it is.
+    await s.svc.pass();
+    expect(s.store.get('oc:bot')!.attribution).toEqual(stored.attribution);
+  });
+  it('an ask about a bot or a model test is the team’s own: asked for as the ask folder’s, and not billable', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'ask', 'work'), { recursive: true });
+    const asked: (boolean | undefined)[] = [];
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:ask',
+            tool: 'opencode',
+            sessionId: 'ses_ask',
+            cwd: path.join(bots, 'c1', 'ask', 'work'),
+          }),
+        ],
+      ],
+      bots: {
+        dir: bots,
+        runOf: (_c: string, _s: string, ask?: boolean) => {
+          asked.push(ask);
+          return null;
+        },
+      },
+    });
+    await s.svc.pass();
+    expect(asked).toContain(true);
+    expect(s.store.get('oc:ask')).toMatchObject({
+      billable: false,
+      attribution: { level: 'bot', bot: '' },
+    });
+  });
+  it('a bot record kept as not billable before becomes billable at the first pass after an update', async () => {
+    const bots = path.join(await fs.realpath(dir), 'bots');
+    await fs.mkdir(path.join(bots, 'c1', 'work'), { recursive: true });
+    let tried: boolean | null = false;
+    const run = {
+      dir: bots,
+      runOf: () => ({ bot: 'triage', itemId: 7, itemTitle: 'Export fails' }),
+      triedOf: () => tried,
+    };
+    const s = setup({
+      openCode: [
+        [
+          rec({
+            id: 'oc:bot',
+            tool: 'opencode',
+            sessionId: 'ses_bot',
+            cwd: path.join(bots, 'c1', 'work'),
+          }),
+        ],
+      ],
+      bots: run,
+    });
+    await s.svc.pass();
+    await s.store.upsert([{ ...s.store.get('oc:bot')!, billable: false }]);
+    // The app starts again: a new service over the same ledger, readers with nothing new.
+    const again = setup({ bots: run });
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(true);
+    // A try is the team's own cost, not the customer's.
+    tried = true;
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(false);
+    // A run this computer no longer knows keeps what was stored.
+    tried = null;
+    await again.svc.pass();
+    expect(again.store.get('oc:bot')!.billable).toBe(false);
   });
   it('counts a brain transcript record by cwd: brain level, not billable, not dirty', async () => {
     const s = setup({ claude: [[rec({ cwd: '/brains/shop/notes' })]] });
@@ -460,14 +655,14 @@ describe('LedgerService', () => {
 
   it('prices what was recorded without a price once the person sets one, on the next pass', async () => {
     const s = setup({
-      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-9' })]],
     });
     await s.svc.pass();
     expect(s.store.get('cc:f1')!.costEur).toBeNull();
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -478,7 +673,7 @@ describe('LedgerService', () => {
     });
     await s.svc.pass();
     expect(s.store.get('cc:f1')).toMatchObject({
-      rateId: 'own:claude-fable-5-2',
+      rateId: 'own:claude-fable-5-9',
       costUsd: 0.022,
       costEur: 0.02024,
     });
@@ -486,12 +681,12 @@ describe('LedgerService', () => {
 
   it('a corrected price prices those records again, and a removed one leaves them without a price', async () => {
     const s = setup({
-      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-2' })]],
+      claude: [[rec({ id: 'cc:f1', model: 'claude-fable-5-9' })]],
     });
     priceBook.set({
       own: [
         {
-          model: 'claude-fable-5-2',
+          model: 'claude-fable-5-9',
           inputPerM: 2,
           outputPerM: 10,
           cachedInputPerM: 0.2,
@@ -506,7 +701,7 @@ describe('LedgerService', () => {
       own: [
         {
           ...{
-            model: 'claude-fable-5-2',
+            model: 'claude-fable-5-9',
             inputPerM: 2,
             outputPerM: 10,
             cachedInputPerM: 0.2,
@@ -587,6 +782,29 @@ describe('LedgerService', () => {
     s.state.notBillable.clear();
     await s.svc.pass();
     expect(s.store.get('cc:m1')!.billable).toBe(true);
+  });
+
+  it('answers the session and the task of a record for the report', async () => {
+    const s = setup({
+      claude: [
+        [
+          rec({ sessionId: 'S1', cwd: '/wt/t1' }),
+          rec({ id: 'cc:m2', sessionId: 'OTHER', cwd: '/src/web' }),
+        ],
+      ],
+    });
+    // A task without a connection: its record is stored at repo level, and is still the task's.
+    s.state.repos = [{ ...repos[0], connectionId: null }];
+    s.state.tasks = [task1];
+    await s.svc.pass();
+    const look = s.svc.lookup();
+    expect(look.sessionOf('cc:m1')).toBe('S1');
+    expect(look.taskOf('cc:m1')).toBe('t1');
+    expect(look.sessionOf('cc:m2')).toBe('OTHER');
+    expect(look.taskOf('cc:m2')).toBeNull();
+    // No input line (a torn file), or no such record.
+    expect(look.sessionOf('cc:none')).toBeNull();
+    expect(look.taskOf('cc:none')).toBeNull();
   });
 
   it('stamps the saved email on every record, also a changed one, and keeps it after a disconnect', async () => {
@@ -732,6 +950,7 @@ describe('LedgerService', () => {
     expect(name).toBe('ledger.records');
     expect(Object.keys(props).sort()).toEqual(
       [
+        'bot',
         'brain',
         'claudeCode',
         'copilotCli',

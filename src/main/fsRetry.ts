@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { sleep } from './async';
 
@@ -96,6 +96,20 @@ export async function writeAtomic(
   const tmp = `${file}${tmpSuffix}`;
   await fs.writeFile(tmp, text, 'utf8');
   await renameWithRetry(tmp, file);
+}
+
+/**
+ * `writeAtomic` for code that must not yield (the terminal host's start), without the retry. `mode` is the file's
+ * permission bits: the rename keeps the temp file's.
+ */
+export function writeAtomicSync(
+  file: string,
+  text: string,
+  o: { mode?: number; tmpSuffix?: string } = {},
+): void {
+  const tmp = `${file}${o.tmpSuffix ?? '.tmp'}`;
+  writeFileSync(tmp, text, { encoding: 'utf8', mode: o.mode });
+  renameSync(tmp, file);
 }
 
 /**

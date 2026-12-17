@@ -1,4 +1,5 @@
 import type { BrainJob, BrainSourceRow } from '../../../shared/brain';
+import { isAzureFile } from '../../../shared/brainAzure';
 
 export type WaitReason = {
   kind: 'queued' | 'running' | 'failed' | 'paused' | 'stopped' | 'none';
@@ -7,10 +8,13 @@ export type WaitReason = {
 
 const CAP_TEXT = 'paused: daily token cap';
 
-/** The sources the Add view lists as waiting: not captured yet, not a DevOps wiki mirror page. */
+/** The sources the Add view lists as waiting: not captured yet, not a DevOps wiki mirror page, not read from Azure. */
 export function waitingSources(sources: BrainSourceRow[]): BrainSourceRow[] {
   return sources.filter(
-    (s) => !s.captured && !s.path.startsWith('sources/wiki/'),
+    (s) =>
+      !s.captured &&
+      !s.path.startsWith('sources/wiki/') &&
+      !isAzureFile(s.path),
   );
 }
 

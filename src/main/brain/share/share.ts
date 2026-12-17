@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import type { BrainSharing } from '../../../shared/brain';
+import { AZURE_DIR } from '../../../shared/brainAzure';
 import {
   isKeeper,
   joinLink,
@@ -15,12 +16,13 @@ import {
   sharedFactsOf,
   type RepoAddress,
 } from '../../../shared/brainShare';
+import { azureOnly, type TrackerProvider } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient } from '../../services/AdoClient';
 import { parseAzureReposRemote } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
-import { LEAVE_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
+import { LEAVE_MESSAGE, SCRUB_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isSyncCommit, outsideEdits, uncommittedWikiEdits } from '../health';
@@ -65,10 +67,12 @@ export type ShareDeps = {
   git: GitClient;
   home: Pick<BrainHomeStore, 'get' | 'token'>;
   connections: {
-    get(id: string): Pick<Connection, 'organizationUrl' | 'user'>;
+    get(id: string): Pick<Connection, 'organizationUrl' | 'user'> & {
+      provider?: TrackerProvider;
+    };
     token(id: string): Promise<string>;
   };
-  runner: Pick<BrainJobRunner, 'enqueue' | 'jobs' | 'running'>;
+  runner: Pick<BrainJobRunner, 'enqueue' | 'jobs' | 'running' | 'markByHand'>;
   installId: () => Promise<string>;
   /** The Azure DevOps client of an organization; tests pass a fake. */
   ado?: (
@@ -115,6 +119,9 @@ export type ShareResult =
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
+/** What /sync reads: sources/ and wiki/, not the Azure files (Shellie's own facts, never folded into pages). */
+const SYNC_PATHS = ['sources/', 'wiki/', `:(exclude)${AZURE_DIR}/`];
+
 /**
  * True when a /sync must run before the share: outside edits Health lists, or commits to sources/ or wiki/ since
  * `lastSyncCommit` other than a /sync's own (any capture at all when there is none). The shared history starts
@@ -131,7 +138,7 @@ async function needsSync(
 ): Promise<boolean> {
   if (syncedAt !== null && !(await uncommittedWikiEdits(dir, git)).length) {
     const last = await git
-      .run(dir, ['log', '-1', '--format=%ct', '--', 'sources/', 'wiki/'])
+      .run(dir, ['log', '-1', '--format=%ct', '--', ...SYNC_PATHS])
       .catch(() => '');
     const at = Number(last.trim()) * 1000;
     if (Number.isFinite(at) && at <= syncedAt) return false;
@@ -141,20 +148,21 @@ async function needsSync(
   const last = state?.lastSyncCommit ?? null;
   if (!last) return Object.keys(state?.captured ?? {}).length > 0;
   const log = await git
-    .run(dir, [
-      'log',
-      '--format=%s',
-      `${last}..HEAD`,
-      '--',
-      'sources/',
-      'wiki/',
-    ])
+    .run(dir, ['log', '--format=%s', `${last}..HEAD`, '--', ...SYNC_PATHS])
     .catch(() => null);
   // A lastSyncCommit git does not know: a /sync sets a good one.
   if (log === null) return true;
-  return log
-    .split('\n')
-    .some((subject) => subject.trim() && !isSyncCommit(subject));
+  return (
+    log
+      .split('\n')
+      // A scrub only redacts: nothing in it for /sync to fold in (and it may be the one Share asked for).
+      .some(
+        (subject) =>
+          subject.trim() &&
+          !isSyncCommit(subject) &&
+          subject.trim() !== SCRUB_MESSAGE,
+      )
+  );
 }
 
 /** When the brain's last /sync job that ended well ended (epoch ms), null when there was none this session. */
@@ -189,6 +197,10 @@ export async function shareBrain(
   const b = d.brains.get(i.brainId);
   if (!b) throw new Error(`Unknown brain ${i.brainId}`);
   if (b.sharing) throw new Error('Already shared');
+  if (i.home === 'customer' && !azureOnly(d.connections.get(b.connectionId)))
+    throw new Error(
+      'A GitHub project cannot hold a shared brain. Share it through a repo you made instead.',
+    );
   const own =
     i.home === 'repo' ? (d.parseRepo ?? parseRepoUrl)(i.repoUrl ?? '') : null;
   if (i.home === 'repo' && !own)
@@ -224,8 +236,10 @@ export async function shareBrain(
   if (await needsSync(d.git, dir, lastSyncDone(d, b.id))) {
     const waiting = d.runner
       .jobs(b.id)
-      .some((j) => j.kind === 'sync' && PENDING.has(j.status));
-    if (!waiting) d.runner.enqueue(b.id, 'sync');
+      .find((j) => j.kind === 'sync' && PENDING.has(j.status));
+    // The person's Share asked for it: by hand, also a sync already waiting.
+    if (waiting) d.runner.markByHand(b.id, waiting.id);
+    else d.runner.enqueue(b.id, 'sync', null, { byHand: true });
     return { status: 'syncing' };
   }
   const scanned = await headOf(d.git, dir);

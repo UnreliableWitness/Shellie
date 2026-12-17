@@ -1,5 +1,5 @@
 import { execFile, type ExecFileOptions } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { GitSummary, TaskSummary } from '../../shared/types';
@@ -19,6 +19,7 @@ import {
 } from '../../shared/gitAuth';
 import { errorMessage } from '../../shared/errors';
 import type { GitAuth, GitAuthEnv } from './gitAuth';
+import { GIT_MISSING, gitCommand } from './gitBinary';
 import { gitOperation, perf } from '../telemetry/perf';
 
 const execFileAsync = promisify(execFile);
@@ -200,7 +201,7 @@ export class GitClient {
         windowsHide: true,
       };
       if (opts.timeoutMs === undefined)
-        return (await execFileAsync('git', args, options)).stdout;
+        return (await execFileAsync(gitCommand(), args, options)).stdout;
       return await execWithTimeout(
         args,
         options,
@@ -214,6 +215,14 @@ export class GitClient {
         code?: number | string;
         message: string;
       };
+      // Node says ENOENT both when git is missing and when the folder it runs in is.
+      if (err.code === 'ENOENT')
+        throw new GitError(
+          args,
+          existsSync(cwd) ? GIT_MISSING : `The folder ${cwd} does not exist.`,
+          null,
+          e,
+        );
       const code = typeof err.code === 'number' ? err.code : null;
       const stderr = (err.stderr ?? '').trim() || err.message;
       throw new GitError(args, stderr, code, e);
@@ -409,20 +418,25 @@ export class GitClient {
 
   /** The checked-out branch, or null when detached. */
   async currentBranch(cwd: string): Promise<string | null> {
-    const args = ['branch', '--show-current'];
     try {
-      return await perf.time('git.ms', gitOperation(args), async () => {
-        try {
-          return (await this.run(cwd, args, { timed: false })).trim() || null;
-        } catch (e) {
-          // A worktree that is gone has no branch; that answer is not a failure of git.
-          if (!(await pathExists(cwd))) return null;
-          throw e;
-        }
-      });
+      return await this.showCurrent(cwd);
     } catch {
       return null;
     }
+  }
+
+  /** `branch --show-current`: null when detached or when the folder is gone; other failures throw. */
+  private async showCurrent(cwd: string): Promise<string | null> {
+    const args = ['branch', '--show-current'];
+    return perf.time('git.ms', gitOperation(args), async () => {
+      try {
+        return (await this.run(cwd, args, { timed: false })).trim() || null;
+      } catch (e) {
+        // A worktree that is gone has no branch; that answer is not a failure of git.
+        if (!(await pathExists(cwd))) return null;
+        throw e;
+      }
+    });
   }
 
   /** Runs a worktree step with `worktreeTimeoutMs`; a hang fails with `<step> timed out after <s> s`. */
@@ -586,7 +600,9 @@ export class GitClient {
     await this.run(cwd, ['-c', 'core.longpaths=true', 'worktree', 'prune']);
   }
 
+  /** Deletes a local branch; one that is already gone is done, without asking git to fail at it. */
   async deleteBranch(cwd: string, branch: string): Promise<void> {
+    if (!(await this.branchExists(cwd, branch))) return;
     await this.run(cwd, ['branch', '-D', branch]);
   }
 
@@ -704,12 +720,8 @@ export class GitClient {
     const head = lines.shift() ?? '';
     const m = /^## (\S+?)(?:\.\.\.(\S+))?(?: \[([^\]]+)\])?$/.exec(head);
     let branch = m?.[1] ?? '';
-    if (!m || branch === 'HEAD') {
-      const current = (
-        await this.run(worktree, ['branch', '--show-current'])
-      ).trim();
-      branch = current || 'HEAD';
-    }
+    if (!m || branch === 'HEAD')
+      branch = (await this.showCurrent(worktree)) ?? 'HEAD';
     const upstream = m?.[2];
     const track = m?.[3] ?? '';
     const num = (re: RegExp) => Number(re.exec(track)?.[1] ?? 0);
@@ -1032,7 +1044,7 @@ function execWithTimeout(
   return new Promise((resolve, reject) => {
     let timedOut = false;
     const child = execFile(
-      'git',
+      gitCommand(),
       args,
       { ...options, windowsHide: true },
       (err, stdout, stderr) => {

@@ -5,34 +5,37 @@ import type {
   SprintItem,
   SprintIteration,
   WorkItemDetails,
-  WorkItemStateMeta,
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
+import {
+  BOT_TAGS,
+  formatTags,
+  hasTag,
+  KEEPER_TAGS,
+  type KindTags,
+  parseTags,
+} from '../../shared/botTags';
+import { TrackerError, type TrackerErrorKind } from '../trackers/TrackerError';
 
-type AdoErrorKind =
-  | 'unauthorized'
-  | 'not-found'
-  | 'unreachable'
-  | 'conflict'
-  | 'http';
-
-export class AdoError extends Error {
+export class AdoError extends TrackerError {
   constructor(
-    public readonly kind: AdoErrorKind,
+    kind: TrackerErrorKind,
     public readonly path: string,
     message: string,
-    public readonly status?: number,
+    status?: number,
   ) {
-    super(message);
+    super(kind, message, status);
     this.name = 'AdoError';
   }
 }
 
 const API = 'api-version=7.1';
+/** The most teams of a project whose members are read. */
+export const TEAMS_READ = 20;
 const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
 const FIELDS = [
   'System.Id',
@@ -42,6 +45,7 @@ const FIELDS = [
   'System.AreaPath',
   'System.IterationPath',
   'System.AssignedTo',
+  'System.Tags',
 ];
 const REMAINING_WORK = 'Microsoft.VSTS.Scheduling.RemainingWork';
 const ORIGINAL_ESTIMATE = 'Microsoft.VSTS.Scheduling.OriginalEstimate';
@@ -90,11 +94,264 @@ export function buildWiql(opts: {
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
 }
 
+/** A work item as a bot needs it: what it is, its tags, and the revision a tag write is tested against. */
+export type BotItem = {
+  id: number;
+  rev: number;
+  project: string;
+  type: string;
+  title: string;
+  state: string;
+  tags: string[];
+  createdDate: string;
+  changedDate: string;
+  changedBy: string | null;
+  /** When the item was closed; null while it is open. */
+  closedDate: string | null;
+};
+
+const BOT_FIELDS = [
+  'System.TeamProject',
+  'System.WorkItemType',
+  'System.Title',
+  'System.State',
+  'System.Tags',
+  'System.CreatedDate',
+  'System.ChangedDate',
+  'System.ChangedBy',
+  'Microsoft.VSTS.Common.ClosedDate',
+];
+/** How many items a bot looks at in one go. */
+const BOT_LOOK = 20;
+const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
+
+/** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
+function wiqlTime(iso: string): string {
+  return wiqlString(strictTime(iso).toISOString());
+}
+
+/** An ISO UTC time and nothing else; Date.parse alone takes far too much for something that goes into a query. */
+function strictTime(iso: string): Date {
+  const at = new Date(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(iso) ? iso : NaN,
+  );
+  if (Number.isNaN(at.getTime())) throw new Error(`Not a date: ${iso}`);
+  return at;
+}
+
+const sameProject = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
+/**
+ * New, open work items no bot has touched, oldest first. Tags match whole tags, whatever their case.
+ * `excludeIds` are items the asking computer is leaving alone for now, so they cannot fill the look and hide newer ones.
+ */
+export function buildBotLookWiql(
+  sinceIso: string,
+  excludeIds: number[] = [],
+  tags: KindTags = BOT_TAGS,
+): string {
+  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
+    throw new Error('Not work item ids');
+  const skipped =
+    excludeIds.length > 0
+      ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
+      : '';
+  const untouched = [tags.done, tags.claim, tags.failed]
+    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
+    .join(' AND ');
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${skipped} ORDER BY [System.CreatedDate] ASC`;
+}
+
+/** Open work items a computer is working on, the longest untouched first. */
+export function buildStaleClaimWiql(
+  sinceIso: string,
+  tags: KindTags = BOT_TAGS,
+): string {
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
+}
+
+function botItem(w: {
+  id?: unknown;
+  rev?: unknown;
+  fields?: Json;
+}): BotItem | null {
+  const f = w.fields ?? {};
+  if (typeof w.id !== 'number' || typeof w.rev !== 'number') return null;
+  const by = f['System.ChangedBy'] as Json | string | undefined;
+  const name = typeof by === 'string' ? by : by?.displayName;
+  return {
+    id: w.id,
+    rev: w.rev,
+    project: String(f['System.TeamProject'] ?? ''),
+    type: String(f['System.WorkItemType'] ?? ''),
+    title: String(f['System.Title'] ?? ''),
+    state: String(f['System.State'] ?? ''),
+    tags: parseTags(f['System.Tags']),
+    createdDate: String(f['System.CreatedDate'] ?? ''),
+    changedDate: String(f['System.ChangedDate'] ?? ''),
+    changedBy: typeof name === 'string' && name ? name : null,
+    closedDate:
+      typeof f['Microsoft.VSTS.Common.ClosedDate'] === 'string'
+        ? f['Microsoft.VSTS.Common.ClosedDate']
+        : null,
+  };
+}
+
+const CLOSED_DATE = '[Microsoft.VSTS.Common.ClosedDate]';
+const idsLeftOut = (excludeIds: number[]): string => {
+  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
+    throw new Error('Not work item ids');
+  return excludeIds.length > 0
+    ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
+    : '';
+};
+
+/**
+ * Work items closed since `sinceIso` that the Brain keeper has not touched, oldest closed first. "Closed" is what
+ * has a closing time: the state's name differs by process (Basic says Done), the field does not (seen 2026-12-06,
+ * `tools/ado/keeper-facts-check.mjs`).
+ */
+export function buildKeeperLookWiql(
+  sinceIso: string,
+  excludeIds: number[] = [],
+  tags: KindTags = KEEPER_TAGS,
+): string {
+  const untouched = [tags.done, tags.claim, tags.failed]
+    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
+    .join(' AND ');
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND ${untouched}${idsLeftOut(excludeIds)} ORDER BY ${CLOSED_DATE} ASC`;
+}
+
+/** Closed work items a computer's keeper is working on, the longest untouched first. */
+export function buildStaleKeeperClaimWiql(
+  sinceIso: string,
+  tags: KindTags = KEEPER_TAGS,
+): string {
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
+}
+
+/** A pull request linked to a work item, as the Brain keeper needs it. */
+export type ItemPullRequest = {
+  id: number;
+  /** The repository's name, and its id. */
+  repo: string;
+  repoId: string;
+  title: string;
+  description: string;
+  /** Completed: its change is in the target branch. An abandoned or open one is not evidence of anything. */
+  merged: boolean;
+  closedDate: string | null;
+  /**
+   * The target branch as it was before the merge, and the commit the merge made on it: what the pull request
+   * changed is the difference between the two, and both stay on the target branch after the source branch is gone.
+   */
+  base: string | null;
+  head: string | null;
+};
+
+/** An open pull request as a bot that starts on one sees it. */
+export type BotPr = {
+  id: number;
+  repo: string;
+  repoId: string;
+  title: string;
+  description: string;
+  author: string;
+  /** Branch names, without `refs/heads/`. */
+  source: string;
+  target: string;
+  isDraft: boolean;
+  createdAt: string;
+  /** When it was completed or abandoned; absent while it is open. */
+  closedAt?: string;
+  /**
+   * There for a completed pull request: the commit the merge left on the target branch, and the target's tip right
+   * before it (what the merge brought is the difference of the two). Null when Azure DevOps did not name one.
+   */
+  merged?: { commit: string | null; onto: string | null };
+  url: string;
+};
+/** A wiki page with its text, and the ETag a save must name so it lands on this text and no other. */
+export type BotWikiPage = {
+  path: string;
+  content: string;
+  etag: string;
+  url: string | null;
+};
+/** A pushed version of a pull request: the bot runs once per version. */
+export type BotPrVersion = {
+  id: number;
+  createdAt: string;
+  /** The source branch's tip, and where it left the target branch. */
+  head: string | null;
+  base: string | null;
+};
+/** A status on a pull request: what a bot's claim and its mark are kept in. */
+export type BotPrStatus = {
+  id: number;
+  genre: string;
+  name: string;
+  state: string;
+  description: string;
+  /** The version it was posted for; null when for none. */
+  version: number | null;
+  createdAt: string;
+};
+
+/** A build that failed, as a bot that starts on one needs it. */
+export type BotBuild = {
+  id: number;
+  /** The build's own name, as Azure Pipelines shows it (`20261206.3`). */
+  number: string;
+  pipelineId: number;
+  pipeline: string;
+  repo: string;
+  repoId: string;
+  /** The branch it built, without `refs/heads/`; for a pull request's build the pull request's source branch. */
+  branch: string;
+  /** The commit it built; for a pull request's build the tip of the source branch it merged, not the merge. */
+  commit: string;
+  /** The pull request it validated; null for a build of a branch. */
+  prId: number | null;
+  /** The identity id of the pull request's author; null for a build of a branch, or when Azure DevOps names none. */
+  prAuthorId: string | null;
+  finishedAt: string;
+  url: string;
+};
+/** A step of a build that failed. */
+export type BotBuildStep = {
+  name: string;
+  /** Null when the step left no log. */
+  logId: number | null;
+  /** What Azure Pipelines itself says went wrong. */
+  issues: string[];
+};
+
+/** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
+const PR_LINK =
+  /^vstfs:\/\/\/Git\/PullRequestId\/([^%/]+)%2f([^%/]+)%2f(\d+)$/i;
+const wikiPagesUrl = (project: string, wikiId: string): string =>
+  `/${encodeURIComponent(project)}/_apis/wiki/wikis/${encodeURIComponent(wikiId)}/pages`;
+
+const commitOf = (v: unknown): string | null => {
+  const id = (v as { commitId?: unknown } | undefined)?.commitId;
+  return typeof id === 'string' && /^[0-9a-f]{40}$/i.test(id) ? id : null;
+};
+
 export const WRITE_DENIED =
   'The token cannot write work items (needs Work Items: Read & write)';
 
 export const CODE_READ_DENIED =
   'The token cannot read repositories or pull requests (needs Code: Read & write)';
+
+export const BUILD_READ_DENIED =
+  'The token cannot read builds (needs Build: Read)';
+
+export const WIKI_READ_DENIED =
+  'The token cannot read the wiki (needs Wiki: Read)';
+export const WIKI_WRITE_DENIED =
+  'The token cannot change the wiki (needs Wiki: Read & write)';
 
 export const CODE_WRITE_DENIED =
   'The token cannot create pull requests (needs Code: Read & write)';
@@ -162,13 +419,24 @@ export type RawHomePr = {
 type Json = Record<string, unknown>;
 type RawWorkItem = { id: number; fields: Json; _links?: Json };
 type RawState = { name?: string; color?: string; category?: string };
+
+/** A state as Azure DevOps words it: `category` is Proposed, InProgress, Resolved, Completed or Removed. */
+export type AdoStateMeta = {
+  name: string;
+  color: string | null;
+  category: string | null;
+};
+/** A work item type as Azure DevOps words it. */
+export type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+  iconUrl: string | null;
+  states: AdoStateMeta[];
+};
 /** A work item type as `/_apis/wit/workitemtypes` lists it. */
 type RawWorkItemType = {
   name: string;
   color?: string;
   isDisabled?: boolean;
   icon?: { url?: string };
-  fields?: { referenceName: string }[];
   states?: RawState[];
 };
 
@@ -185,6 +453,16 @@ const estimatesOf = (f: Json) => ({
   completedWork: hoursOf(f[COMPLETED_WORK]),
 });
 
+const repoPath = (project: string, repositoryId: string) =>
+  `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}`;
+
+/** The line (new side) a thread on a pull request is on; null for a thread on the whole pull request. */
+const lineOf = (context: unknown): number | null => {
+  const start = (context as Json | undefined)?.rightFileStart as
+    | Json
+    | undefined;
+  return typeof start?.line === 'number' ? start.line : null;
+};
 const prPath = (project: string, repositoryId: string) =>
   `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests`;
 
@@ -212,7 +490,7 @@ function toRawPr(data: unknown, path: string): RawPr {
   };
 }
 
-/** Read calls and three write calls (work item fields, comment, type field listing) against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
+/** Read and write calls against one Azure DevOps organization. The token provider is called per request so a re-entered PAT takes effect immediately. */
 export class AdoClient {
   constructor(
     private readonly organizationUrl: string,
@@ -389,6 +667,29 @@ export class AdoClient {
     );
   }
 
+  /**
+   * The identity ids of the members of the project's teams: of every team, at most `TEAMS_READ` of them, each read
+   * once. A member that is a group counts as the group's id only (its own members are not opened). The bots compare a
+   * pull request's author by this id, never by name.
+   */
+  async teamMemberIds(project: string): Promise<string[]> {
+    const teams = await this.request<{ value?: { id?: string }[] }>(
+      `/_apis/projects/${encodeURIComponent(project)}/teams?$top=${TEAMS_READ}&${API}`,
+    );
+    const ids = new Set<string>();
+    for (const t of (teams.value ?? []).slice(0, TEAMS_READ)) {
+      if (!t.id) continue;
+      const members = await this.request<{
+        value?: { identity?: { id?: string } }[];
+      }>(
+        `/_apis/projects/${encodeURIComponent(project)}/teams/${encodeURIComponent(t.id)}/members?$top=1000&${API}`,
+      );
+      for (const m of members.value ?? [])
+        if (m.identity?.id) ids.add(m.identity.id);
+    }
+    return [...ids];
+  }
+
   /** Ids of open and closed work items assigned to me in any of the iteration paths, at most 200. */
   async assignedInIterations(
     project: string,
@@ -400,10 +701,20 @@ export class AdoClient {
   }
 
   /** Ids of the work items a WIQL query matches, in the query's order. */
-  private async wiqlIds(project: string, query: string): Promise<number[]> {
+  private async wiqlIds(
+    project: string,
+    query: string,
+    opts: {
+      /** Dates in the query carry a time; Azure DevOps refuses one without this. */
+      timePrecision?: boolean;
+      /** The most ids wanted. Without it Azure DevOps refuses a query that matches more than 20 000 items. */
+      top?: number;
+    } = {},
+  ): Promise<number[]> {
+    const params = `${opts.timePrecision ? 'timePrecision=true&' : ''}${opts.top ? `$top=${opts.top}&` : ''}`;
     const result = await this.send<{ workItems?: { id: number }[] }>(
       'POST',
-      `/${encodeURIComponent(project)}/_apis/wit/wiql?${API}`,
+      `/${encodeURIComponent(project)}/_apis/wit/wiql?${params}${API}`,
       { query },
     );
     return (result.workItems ?? []).map((w) => w.id);
@@ -526,6 +837,7 @@ export class AdoClient {
         `${this.organizationUrl}/${encodeURIComponent(project)}/_workitems/edit/${w.id}`,
       // Every query here is scoped to the project (`[System.TeamProject] = @project`).
       project,
+      tags: parseTags(f['System.Tags']),
     };
   }
 
@@ -551,21 +863,10 @@ export class AdoClient {
     return (data.value ?? []).filter((t) => !t.isDisabled);
   }
 
-  async workItemTypeFields(
-    project: string,
-  ): Promise<{ type: string; fields: string[] }[]> {
-    return (await this.rawWorkItemTypes(project)).map((t) => ({
-      type: t.name,
-      fields: (t.fields ?? []).map((f) => f.referenceName),
-    }));
-  }
-
   /** The enabled work item types with their color, icon URL and states (from the list, or per type when the list leaves them out). */
-  async workItemTypes(
-    project: string,
-  ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]> {
+  async workItemTypes(project: string): Promise<AdoTypeMeta[]> {
     const types = await this.rawWorkItemTypes(project);
-    const states = (raw: RawState[]): WorkItemStateMeta[] =>
+    const states = (raw: RawState[]): AdoStateMeta[] =>
       raw.flatMap((st) =>
         st.name
           ? [
@@ -664,21 +965,275 @@ export class AdoClient {
     return (ownOrg ? await get(true) : null) ?? get(false);
   }
 
-  async updateWorkItemFields(
+  /** A work item of the project as a bot needs it; null when it is gone, moved to another project, or cannot be read as one. */
+  async workItemForBot(project: string, id: number): Promise<BotItem | null> {
+    try {
+      const item = botItem(
+        await this.request<{ id?: unknown; rev?: unknown; fields?: Json }>(
+          `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(',')}&${API}`,
+        ),
+      );
+      return item && sameProject(item.project, project) ? item : null;
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Replaces a work item's tags, but only while its revision is still `rev`: this is how one computer
+   * among several claims an item. `moved` when someone changed the item first (Azure DevOps answers 412
+   * to the failed revision test), `gone` when the item no longer exists. Anything else throws.
+   */
+  async updateWorkItemTags(
     id: number,
-    fields: Record<string, number>,
-  ): Promise<void> {
-    await this.send<Json>(
-      'PATCH',
-      `/_apis/wit/workitems/${id}?${API}`,
-      Object.entries(fields).map(([name, value]) => ({
-        op: 'add',
-        path: `/fields/${name}`,
-        value,
-      })),
-      { write: true },
-      'application/json-patch+json',
+    rev: number,
+    tags: string[],
+  ): Promise<'ok' | 'moved' | 'gone'> {
+    try {
+      await this.send<Json>(
+        'PATCH',
+        `/_apis/wit/workitems/${id}?${API}`,
+        [
+          { op: 'test', path: '/rev', value: rev },
+          // `replace`, never `add`: on the real Azure DevOps `add` only ever adds tags to the ones that are there
+          // (seen 2026-12-05: `keep; triaged` added over `keep; triaging` left `triaging` on, and an empty value
+          // changed nothing), so a claim never came off. `replace` also works on an item without tags.
+          {
+            op: 'replace',
+            path: '/fields/System.Tags',
+            value: formatTags(tags),
+          },
+        ],
+        { write: true },
+        'application/json-patch+json',
+      );
+      return 'ok';
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return 'gone';
+      // VS403351 is the failed revision test; no other 412 means a lost claim. The loser of two patches sent at
+      // the same moment is told 409 TF26071 instead (seen on the real Azure DevOps, 2026-12-05).
+      if (
+        e instanceof AdoError &&
+        ((e.status === 412 && e.message.includes('VS403351')) ||
+          (e.status === 409 && e.message.includes('TF26071')))
+      )
+        return 'moved';
+      throw e;
+    }
+  }
+
+  /** Bot items by id in the order of `ids`, those of another project left out. */
+  private async botItems(project: string, ids: number[]): Promise<BotItem[]> {
+    const raw = (await this.fetchWorkItems(ids, BOT_FIELDS)) as {
+      id?: unknown;
+      rev?: unknown;
+      fields?: Json;
+    }[];
+    return raw.flatMap((w) => {
+      const item = botItem(w);
+      return item && sameProject(item.project, project) ? [item] : [];
+    });
+  }
+
+  /** New, open items of the project created since `sinceIso` that no bot has touched: oldest first, at most 20. */
+  async botCandidates(
+    project: string,
+    sinceIso: string,
+    excludeIds: number[] = [],
+    /** The bot's three tags; BOT_TAGS's when left out. */
+    tags: KindTags = BOT_TAGS,
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(
+      project,
+      buildBotLookWiql(sinceIso, excludeIds, tags),
+      { timePrecision: true, top: BOT_LOOK },
     );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    // The query and the read are two moments; a tag may have landed in between.
+    return items.filter(
+      (i) =>
+        !hasTag(i.tags, tags.done) &&
+        !hasTag(i.tags, tags.claim) &&
+        !hasTag(i.tags, tags.failed),
+    );
+  }
+
+  /** Items a computer claimed and has not touched since `olderThanIso`: the longest untouched first, at most 20. */
+  async staleBotClaims(
+    project: string,
+    sinceIso: string,
+    olderThanIso: string,
+    tags: KindTags = BOT_TAGS,
+  ): Promise<BotItem[]> {
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(
+      project,
+      buildStaleClaimWiql(sinceIso, tags),
+      {
+        timePrecision: true,
+        top: BOT_LOOK,
+      },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    return items.filter(
+      (i) =>
+        hasTag(i.tags, tags.claim) && new Date(i.changedDate).getTime() < mark,
+    );
+  }
+
+  /** Closed items of the project the Brain keeper has not touched, closed since `sinceIso`: oldest closed first, at most 20. */
+  async keeperCandidates(
+    project: string,
+    sinceIso: string,
+    excludeIds: number[] = [],
+    /** The bot's three tags; KEEPER_TAGS's when left out. */
+    tags: KindTags = KEEPER_TAGS,
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(
+      project,
+      buildKeeperLookWiql(sinceIso, excludeIds, tags),
+      { timePrecision: true, top: BOT_LOOK },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    // The query and the read are two moments; a tag may have landed in between.
+    return items.filter(
+      (i) =>
+        i.closedDate !== null &&
+        !hasTag(i.tags, tags.done) &&
+        !hasTag(i.tags, tags.claim) &&
+        !hasTag(i.tags, tags.failed),
+    );
+  }
+
+  /** Closed items a computer's keeper claimed and has not touched since `olderThanIso`; at most 20. */
+  async staleKeeperClaims(
+    project: string,
+    sinceIso: string,
+    olderThanIso: string,
+    tags: KindTags = KEEPER_TAGS,
+  ): Promise<BotItem[]> {
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(
+      project,
+      buildStaleKeeperClaimWiql(sinceIso, tags),
+      { timePrecision: true, top: BOT_LOOK },
+    );
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    return items.filter(
+      (i) =>
+        hasTag(i.tags, tags.claim) && new Date(i.changedDate).getTime() < mark,
+    );
+  }
+
+  /**
+   * The pull requests linked to a work item, each once, in the order of the item's links. One that is gone is left
+   * out; any other failure throws, so "could not read" is never taken for "has none".
+   */
+  async itemPullRequests(
+    project: string,
+    id: number,
+  ): Promise<ItemPullRequest[]> {
+    let item: {
+      fields?: Json;
+      relations?: { rel?: unknown; url?: unknown }[];
+    };
+    try {
+      item = await this.request(
+        `/_apis/wit/workitems/${id}?$expand=relations&${API}`,
+      );
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return [];
+      throw e;
+    }
+    if (
+      !sameProject(String(item.fields?.['System.TeamProject'] ?? ''), project)
+    )
+      return [];
+    const seen = new Set<string>();
+    const out: ItemPullRequest[] = [];
+    for (const r of item.relations ?? []) {
+      const m = PR_LINK.exec(typeof r.url === 'string' ? r.url : '');
+      if (r.rel !== 'ArtifactLink' || !m) continue;
+      const [, projectId, repoId, prId] = m;
+      const key = `${repoId.toLowerCase()}/${prId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let pr: Json;
+      try {
+        pr = await this.request<Json>(
+          `${prPath(projectId, repoId)}/${prId}?${API}`,
+          {},
+          { code: true },
+        );
+      } catch (e) {
+        if (e instanceof AdoError && e.kind === 'not-found') continue;
+        throw e;
+      }
+      const repo = pr.repository as { name?: unknown } | undefined;
+      out.push({
+        id: Number(prId),
+        repo: typeof repo?.name === 'string' ? repo.name : '',
+        repoId,
+        title: typeof pr.title === 'string' ? pr.title : '',
+        description: typeof pr.description === 'string' ? pr.description : '',
+        merged: pr.status === 'completed',
+        closedDate: typeof pr.closedDate === 'string' ? pr.closedDate : null,
+        base: commitOf(pr.lastMergeTargetCommit),
+        head: pr.status === 'completed' ? commitOf(pr.lastMergeCommit) : null,
+      });
+    }
+    return out;
+  }
+
+  /** The project's most recently changed work items, open or closed, newest first; at most 200. */
+  async recentWorkItems(project: string, top: number): Promise<BotItem[]> {
+    const n = Math.max(0, Math.min(Math.floor(top), BATCH));
+    if (n === 0) return [];
+    const ids = await this.wiqlIds(
+      project,
+      'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC',
+      { top: n },
+    );
+    return this.botItems(project, ids.slice(0, n));
+  }
+
+  /**
+   * The newest 200 comments of a work item, oldest first; none when they cannot be read, unless `strict`: a bot
+   * decides from them whether its comment is already there, and must not take "could not read" for "none".
+   */
+  async workItemComments(
+    project: string,
+    id: number,
+    opts: { strict?: boolean } = {},
+  ): Promise<{ author: string; createdDate: string; text: string }[]> {
+    try {
+      const c = await this.request<{
+        comments?: {
+          text?: unknown;
+          createdBy?: { displayName?: unknown };
+          createdDate?: unknown;
+        }[];
+      }>(
+        `/${encodeURIComponent(project)}/_apis/wit/workItems/${id}/comments?format=markdown&order=desc&$top=200&api-version=7.1-preview.4`,
+      );
+      return (c.comments ?? [])
+        .flatMap((x) =>
+          typeof x.text === 'string'
+            ? [
+                {
+                  author: String(x.createdBy?.displayName ?? 'Someone'),
+                  createdDate: String(x.createdDate ?? ''),
+                  text: x.text,
+                },
+              ]
+            : [],
+        )
+        .reverse();
+    } catch (e) {
+      if (opts.strict) throw e;
+      return [];
+    }
   }
 
   async addComment(
@@ -1068,6 +1623,658 @@ export class AdoClient {
     });
   }
 
+  /** The project's open pull requests that are not drafts, newest first, at most 100. */
+  async openPullRequests(project: string): Promise<BotPr[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=active&$top=100&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((d) =>
+      d.isDraft === true ? [] : this.botPr(project, d),
+    );
+  }
+
+  /** The project's pull requests completed or abandoned since `since`, newest first, at most 50. */
+  async closedPullRequests(project: string, since: string): Promise<BotPr[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.status=all&searchCriteria.queryTimeRangeType=closed&searchCriteria.minTime=${encodeURIComponent(since)}&$top=50&${API}`,
+      {},
+      { code: true },
+    );
+    // Checked here too: an older server that ignores the time range answers with any pull request.
+    return (data.value ?? []).flatMap((d) =>
+      this.botPr(project, d).filter(
+        (p) => p.closedAt !== undefined && p.closedAt >= since,
+      ),
+    );
+  }
+
+  /** One pull request of the project by its number, whatever its state; null when there is none. */
+  async botPullRequest(project: string, prId: number): Promise<BotPr | null> {
+    try {
+      const d = await this.request<Json>(
+        `/${encodeURIComponent(project)}/_apis/git/pullrequests/${prId}?${API}`,
+        {},
+        { code: true },
+      );
+      return this.botPr(project, d)[0] ?? null;
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
+  private botPr(project: string, d: Json): BotPr[] {
+    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    const repo = (d.repository ?? {}) as Json;
+    const repoId = str(repo.id);
+    if (typeof d.pullRequestId !== 'number' || !repoId) return [];
+    const name = str(repo.name) ?? repoId;
+    const closed = str(d.closedDate);
+    return [
+      {
+        id: d.pullRequestId,
+        repo: name,
+        repoId,
+        title: str(d.title) ?? '',
+        description: str(d.description) ?? '',
+        author: str((d.createdBy as Json | undefined)?.displayName) ?? '',
+        source: branch(d.sourceRefName),
+        target: branch(d.targetRefName),
+        isDraft: d.isDraft === true,
+        createdAt: str(d.creationDate) ?? '',
+        ...(closed && str(d.status) !== 'active' ? { closedAt: closed } : {}),
+        ...(str(d.status) === 'completed'
+          ? {
+              merged: {
+                commit: commitOf(d.lastMergeCommit),
+                onto: commitOf(d.lastMergeTargetCommit),
+              },
+            }
+          : {}),
+        url: prWebUrl(this.organizationUrl, project, name, d.pullRequestId),
+      },
+    ];
+  }
+
+  /** One page of a wiki with its text and ETag; null when the wiki has no page there. */
+  async wikiPage(
+    project: string,
+    wikiId: string,
+    path: string,
+  ): Promise<BotWikiPage | null> {
+    let etag = '';
+    try {
+      const page = await this.request<Json>(
+        `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&includeContent=true&${API}`,
+        {},
+        { wiki: true, headers: (h) => (etag = h.get('etag') ?? '') },
+      );
+      return {
+        path: str(page.path) ?? path,
+        content: str(page.content) ?? '',
+        etag,
+        url: str(page.remoteUrl) ?? null,
+      };
+    } catch (e) {
+      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      throw e;
+    }
+  }
+
+  /**
+   * Saves a wiki page: over the text `etag` names, or as a new page when `etag` is null. `changed`: the page is no
+   * longer that text (someone saved it meanwhile), or a page is already there where a new one was to be made;
+   * nothing was written. Azure DevOps answers a save on an older text with 412, and with 400 when two saves land
+   * at once; of saves that land at once more than one may be taken (`tools/ado/wiki-facts-check.mjs`, 2026-12-16),
+   * so this is no lock: one writer per page is the caller's to see to.
+   */
+  async saveWikiPage(
+    project: string,
+    wikiId: string,
+    path: string,
+    content: string,
+    o: { etag: string | null; comment: string },
+  ): Promise<{ saved: true; url: string | null } | { saved: false }> {
+    try {
+      const page = await this.request<Json>(
+        `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&comment=${encodeURIComponent(o.comment.slice(0, 300))}&${API}`,
+        {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            ...(o.etag ? { 'if-match': o.etag } : {}),
+          },
+          body: JSON.stringify({ content }),
+        },
+        { wiki: true, write: true },
+      );
+      return { saved: true, url: str(page.remoteUrl) ?? null };
+    } catch (e) {
+      if (
+        e instanceof AdoError &&
+        e.kind === 'http' &&
+        (e.status === 412 ||
+          e.status === 409 ||
+          (e.status === 400 && o.etag !== null) ||
+          (o.etag === null && /already exists/i.test(e.message)))
+      )
+        return { saved: false };
+      throw e;
+    }
+  }
+
+  /** A pull request's pushed versions (iterations), oldest first. */
+  async pullRequestVersions(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrVersion[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/iterations?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((i) =>
+      typeof i.id === 'number'
+        ? [
+            {
+              id: i.id,
+              createdAt: str(i.createdDate) ?? '',
+              head: commitOf(i.sourceRefCommit),
+              base: commitOf(i.commonRefCommit),
+            },
+          ]
+        : [],
+    );
+  }
+
+  /** The ids of the work items a pull request is linked to. */
+  async pullRequestWorkItems(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<number[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/workitems?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? [])
+      .map((w) => Number(w.id))
+      .filter((n) => Number.isInteger(n) && n > 0);
+  }
+
+  /** Every status on a pull request, with its id: ids only grow, which is what a bot's claim rests on. */
+  async botPrStatuses(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<BotPrStatus[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/statuses?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((s) => {
+      const c = (s.context ?? {}) as Json;
+      return typeof s.id === 'number'
+        ? [
+            {
+              id: s.id,
+              genre: str(c.genre) ?? '',
+              name: str(c.name) ?? '',
+              state: str(s.state) ?? '',
+              description: str(s.description) ?? '',
+              version: typeof s.iterationId === 'number' ? s.iterationId : null,
+              createdAt: str(s.creationDate) ?? '',
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** Posts a status on a version of a pull request; gives its id. */
+  async addPrStatus(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    status: {
+      genre: string;
+      name: string;
+      state: 'pending' | 'succeeded' | 'notApplicable';
+      description: string;
+      version: number;
+    },
+  ): Promise<number> {
+    const data = await this.send<Json>(
+      'POST',
+      `${prPath(project, repositoryId)}/${prId}/statuses?${API}`,
+      {
+        state: status.state,
+        description: status.description,
+        context: { genre: status.genre, name: status.name },
+        iterationId: status.version,
+      },
+      { write: true, code: true },
+    );
+    if (typeof data.id !== 'number')
+      throw new Error('Azure DevOps gave the status no id');
+    return data.id;
+  }
+
+  async deletePrStatus(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    statusId: number,
+  ): Promise<void> {
+    await this.request<unknown>(
+      `${prPath(project, repositoryId)}/${prId}/statuses/${statusId}?${API}`,
+      { method: 'DELETE' },
+      { write: true, code: true },
+    );
+  }
+
+  /**
+   * The project's builds that failed and finished after `since`, newest first, at most 50: those of a pull request
+   * (its source branch and tip, as the build's trigger names them) and those of a branch.
+   */
+  async failedBuilds(project: string, since: string): Promise<BotBuild[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?resultFilter=failed&statusFilter=completed&minTime=${encodeURIComponent(since)}&queryOrder=finishTimeDescending&$top=50&${API}`,
+      {},
+      { build: true },
+    );
+    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    const out: BotBuild[] = [];
+    // An older failed build of the same pipeline on the same branch is never the one to fix.
+    const seen = new Set<string>();
+    for (const b of data.value ?? []) {
+      const repo = (b.repository ?? {}) as Json;
+      const def = (b.definition ?? {}) as Json;
+      const repoId = str(repo.id);
+      const ref = str(b.sourceBranch) ?? '';
+      const built = str(b.sourceVersion);
+      if (typeof b.id !== 'number' || typeof def.id !== 'number' || !repoId)
+        continue;
+      // Only Azure Repos: a build of a repository elsewhere has no clone Shellie can match.
+      if (str(repo.type) !== 'TfsGit' || !built) continue;
+      if (seen.has(`${def.id} ${ref}`)) continue;
+      seen.add(`${def.id} ${ref}`);
+      const pr = /^refs\/pull\/(\d+)\/merge$/.exec(ref);
+      // A pull request's build ran on a merge Azure DevOps made: the branch and its commit are the pull request's.
+      const from = pr
+        ? await this.prBuildSource(project, repoId, Number(pr[1]), built)
+        : { branch: branch(ref), commit: built, author: null };
+      // A tag's build, or another ref's: there is no branch to put a fix on.
+      if (!from || !from.branch || from.branch.startsWith('refs/')) continue;
+      out.push({
+        id: b.id,
+        number: str(b.buildNumber) ?? String(b.id),
+        pipelineId: def.id,
+        pipeline: str(def.name) ?? '',
+        repo: str(repo.name) ?? repoId,
+        repoId,
+        branch: from.branch,
+        commit: from.commit,
+        prId: pr ? Number(pr[1]) : null,
+        prAuthorId: from.author,
+        finishedAt: str(b.finishTime) ?? '',
+        url:
+          str(
+            ((b._links as Json | undefined)?.web as Json | undefined)?.href,
+          ) ??
+          `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The branch of an open pull request and the commit of it a build ran on: the second parent of the merge the
+   * build checked out. Null when the pull request is over, or either cannot be read.
+   */
+  private async prBuildSource(
+    project: string,
+    repoId: string,
+    prId: number,
+    merge: string,
+  ): Promise<{ branch: string; commit: string; author: string | null } | null> {
+    try {
+      const base = `${repoPath(project, repoId)}`;
+      const pr = await this.request<Json>(
+        `${base}/pullrequests/${prId}?${API}`,
+        {},
+        { code: true },
+      );
+      // A fork's branch is not in this repository: there is nowhere here to put a fix.
+      if (str(pr.status) !== 'active' || pr.forkSource) return null;
+      const made = await this.request<{ parents?: unknown }>(
+        `${base}/commits/${encodeURIComponent(merge)}?${API}`,
+        {},
+        { code: true },
+      );
+      const parents = Array.isArray(made.parents) ? made.parents : [];
+      const commit = str(parents[1]);
+      const source = (str(pr.sourceRefName) ?? '').replace(
+        /^refs\/heads\//,
+        '',
+      );
+      return commit && parents.length === 2 && source
+        ? {
+            branch: source,
+            commit,
+            author: str((pr.createdBy as Json | undefined)?.id) ?? null,
+          }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether the newest finished build of a pipeline on a branch (or of a pull request) is `buildId`. */
+  async isNewestBuild(
+    project: string,
+    o: { pipelineId: number; ref: string; buildId: number },
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?definitions=${o.pipelineId}&branchName=${encodeURIComponent(o.ref)}&statusFilter=completed&queryOrder=finishTimeDescending&$top=1&${API}`,
+      {},
+      { build: true },
+    );
+    return data.value?.[0]?.id === o.buildId;
+  }
+
+  /** The file a pipeline is defined in, as its repository has it; null when Azure DevOps names none. */
+  async pipelineFile(
+    project: string,
+    pipelineId: number,
+  ): Promise<string | null> {
+    const data = await this.request<{ process?: Json }>(
+      `/${encodeURIComponent(project)}/_apis/build/definitions/${pipelineId}?${API}`,
+      {},
+      { build: true },
+    );
+    return str(data.process?.yamlFilename) ?? null;
+  }
+
+  /** The steps of a build that failed, in the order they ran. */
+  async failedBuildSteps(
+    project: string,
+    buildId: number,
+  ): Promise<BotBuildStep[]> {
+    const data = await this.request<{ records?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds/${buildId}/timeline?${API}`,
+      {},
+      { build: true },
+    );
+    return (data.records ?? [])
+      .filter((r) => r.type === 'Task' && r.result === 'failed')
+      .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
+      .map((r) => ({
+        name: str(r.name) ?? 'A step',
+        logId:
+          typeof (r.log as Json | undefined)?.id === 'number'
+            ? ((r.log as Json).id as number)
+            : null,
+        issues: (Array.isArray(r.issues) ? (r.issues as Json[]) : []).flatMap(
+          (i) => (str(i.message) ? [str(i.message) as string] : []),
+        ),
+      }));
+  }
+
+  /** A step's log, a line each, as Azure Pipelines kept it. */
+  async buildLog(
+    project: string,
+    buildId: number,
+    logId: number,
+  ): Promise<string[]> {
+    const data = await this.request<{ value?: unknown[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds/${buildId}/logs/${logId}?${API}`,
+      {},
+      { build: true },
+    );
+    return (data.value ?? []).filter((l): l is string => typeof l === 'string');
+  }
+
+  /**
+   * Makes a git ref that must not be there yet, at `commit`. True when this call made it; false when it was there.
+   * Of several at once exactly one is answered true (`tools/ado/build-claim-check.mjs`, 2026-12-06).
+   */
+  async createRef(
+    project: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?${API}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([
+          { name, oldObjectId: '0'.repeat(40), newObjectId: commit },
+        ]),
+      },
+      { write: true, code: true },
+    );
+    const status = str(data.value?.[0]?.updateStatus);
+    if (status === 'succeeded') return true;
+    if (status === 'staleOldObjectId') return false;
+    throw new Error(
+      `Azure DevOps did not make the mark (${status ?? 'no answer'})`,
+    );
+  }
+
+  /**
+   * Deletes a ref, but only while it still points at `commit` (what this computer wrote): Azure DevOps checks the
+   * old value as it does for a create. False when the ref holds something else or is gone.
+   */
+  async deleteRef(
+    project: string,
+    repositoryId: string,
+    name: string,
+    commit: string,
+  ): Promise<boolean> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?${API}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([
+          { name, oldObjectId: commit, newObjectId: '0'.repeat(40) },
+        ]),
+      },
+      { write: true, code: true },
+    );
+    const status = str(data.value?.[0]?.updateStatus);
+    if (status === 'succeeded') return true;
+    if (status === 'staleOldObjectId') return false;
+    throw new Error(
+      `Azure DevOps did not take the mark back (${status ?? 'no answer'})`,
+    );
+  }
+
+  /** The names of the refs under a prefix (`shellie/bots/ci-fixer/`, without `refs/`), each without `refs/`. */
+  async refsUnder(
+    project: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<string[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?filter=${encodeURIComponent(prefix)}&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((r) =>
+      str(r.name) ? [(str(r.name) as string).replace(/^refs\//, '')] : [],
+    );
+  }
+
+  /** The refs under a prefix (without `refs/`), each with who made it as Azure DevOps names them. */
+  async refsWithCreator(
+    project: string,
+    repositoryId: string,
+    prefix: string,
+  ): Promise<{ name: string; creator: string | null }[]> {
+    const data = await this.request<{ value?: Json[] }>(
+      `${repoPath(project, repositoryId)}/refs?filter=${encodeURIComponent(prefix)}&${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((r) => {
+      const name = str(r.name);
+      return name
+        ? [
+            {
+              name: name.replace(/^refs\//, ''),
+              creator:
+                str((r.creator as Json | undefined)?.displayName) ?? null,
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** Builds by their ids (at most 100), with what a person knows them by. */
+  async buildsByIds(
+    project: string,
+    ids: number[],
+  ): Promise<
+    {
+      id: number;
+      number: string;
+      pipeline: string;
+      finishedAt: string;
+      url: string;
+    }[]
+  > {
+    const wanted = ids.filter((n) => Number.isSafeInteger(n) && n > 0);
+    if (wanted.length === 0) return [];
+    const data = await this.request<{ value?: Json[] }>(
+      `/${encodeURIComponent(project)}/_apis/build/builds?buildIds=${wanted.slice(0, 100).join(',')}&${API}`,
+      {},
+      { build: true },
+    );
+    return (data.value ?? []).flatMap((b) =>
+      typeof b.id === 'number'
+        ? [
+            {
+              id: b.id,
+              number: str(b.buildNumber) ?? String(b.id),
+              pipeline: str((b.definition as Json | undefined)?.name) ?? '',
+              finishedAt: str(b.finishTime) ?? '',
+              url:
+                str(
+                  ((b._links as Json | undefined)?.web as Json | undefined)
+                    ?.href,
+                ) ??
+                `${this.organizationUrl}/${encodeURIComponent(project)}/_build/results?buildId=${b.id}`,
+            },
+          ]
+        : [],
+    );
+  }
+
+  /**
+   * Work items of the project changed since `since` that carry any of the tags (the bots' done marks), newest
+   * change first, at most 50: one query and one read.
+   */
+  async markedItems(
+    project: string,
+    tags: string[],
+    since: string,
+  ): Promise<BotItem[]> {
+    if (tags.length === 0) return [];
+    const any = tags
+      .map((t) => `[System.Tags] CONTAINS ${wiqlString(t)}`)
+      .join(' OR ');
+    const ids = await this.wiqlIds(
+      project,
+      `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.ChangedDate] >= ${wiqlTime(since)} AND (${any}) ORDER BY [System.ChangedDate] DESC`,
+      { timePrecision: true, top: 50 },
+    );
+    return this.botItems(project, ids.slice(0, 50));
+  }
+
+  /** The first comment of every thread on a pull request that is not deleted, with the file it is on. */
+  async prThreadTexts(
+    project: string,
+    repositoryId: string,
+    prId: number,
+  ): Promise<
+    { id: number; text: string; file: string | null; line: number | null }[]
+  > {
+    const data = await this.request<{ value?: Json[] }>(
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {},
+      { code: true },
+    );
+    return (data.value ?? []).flatMap((t) => {
+      const first = (
+        Array.isArray(t.comments) ? (t.comments as Json[]) : []
+      )[0];
+      if (typeof t.id !== 'number' || t.isDeleted === true || !first) return [];
+      return [
+        {
+          id: t.id,
+          text: str(first.content) ?? '',
+          file: str((t.threadContext as Json | undefined)?.filePath),
+          line: lineOf(t.threadContext),
+        },
+      ];
+    });
+  }
+
+  /**
+   * A comment thread on a pull request: on the pull request as a whole, or on a line of a file as a version has
+   * it. Azure DevOps takes a thread on any file and line, also ones the pull request does not have (seen
+   * 2026-12-06): what is passed here must have been checked against the change.
+   */
+  async addPrThread(
+    project: string,
+    repositoryId: string,
+    prId: number,
+    thread: {
+      content: string;
+      /** Closed: it says something and asks for nothing. Active otherwise. */
+      closed: boolean;
+      at?: { file: string; line: number; version: number };
+    },
+  ): Promise<number> {
+    const data = await this.send<Json>(
+      'POST',
+      `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
+      {
+        comments: [
+          { parentCommentId: 0, content: thread.content, commentType: 1 },
+        ],
+        status: thread.closed ? 4 : 1,
+        ...(thread.at
+          ? {
+              threadContext: {
+                filePath: `/${thread.at.file.replace(/^\/+/, '')}`,
+                rightFileStart: { line: thread.at.line, offset: 1 },
+                rightFileEnd: { line: thread.at.line, offset: 1 },
+              },
+              pullRequestThreadContext: {
+                iterationContext: {
+                  firstComparingIteration: thread.at.version,
+                  secondComparingIteration: thread.at.version,
+                },
+              },
+            }
+          : {}),
+      },
+      { write: true, code: true },
+    );
+    if (typeof data.id !== 'number')
+      throw new Error('Azure DevOps gave the thread no id');
+    return data.id;
+  }
+
   async policyEvaluations(
     project: string,
     projectId: string,
@@ -1214,7 +2421,15 @@ export class AdoClient {
   private async request<T>(
     path: string,
     init: RequestInit = {},
-    opts: { write?: boolean; code?: boolean; retried?: boolean } = {},
+    opts: {
+      write?: boolean;
+      code?: boolean;
+      build?: boolean;
+      wiki?: boolean;
+      retried?: boolean;
+      /** Handed the answer's headers (a wiki page's ETag is one). */
+      headers?: (h: Headers) => void;
+    } = {},
   ): Promise<T> {
     const url = `${this.organizationUrl}${path}`;
     const authorization = await this.authHeader();
@@ -1253,12 +2468,19 @@ export class AdoClient {
       throw new AdoError(
         'unauthorized',
         path,
-        (res.status === 401 || res.status === 403) && (opts.code || opts.write)
-          ? opts.code
+        (res.status === 401 || res.status === 403) &&
+          (opts.code || opts.write || opts.build || opts.wiki)
+          ? opts.wiki
             ? opts.write
-              ? CODE_WRITE_DENIED
-              : CODE_READ_DENIED
-            : WRITE_DENIED
+              ? WIKI_WRITE_DENIED
+              : WIKI_READ_DENIED
+            : opts.build
+              ? BUILD_READ_DENIED
+              : opts.code
+                ? opts.write
+                  ? CODE_WRITE_DENIED
+                  : CODE_READ_DENIED
+                : WRITE_DENIED
           : 'Azure DevOps rejected the token (check that it is valid and has Work Items read scope)',
         res.status,
       );
@@ -1293,6 +2515,9 @@ export class AdoClient {
         res.status,
       );
     }
+    opts.headers?.(res.headers);
+    // A delete that worked says nothing.
+    if (res.status === 204) return undefined as T;
     try {
       return JSON.parse(text) as T;
     } catch {

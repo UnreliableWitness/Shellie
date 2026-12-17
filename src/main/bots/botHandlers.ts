@@ -1,0 +1,1882 @@
+import {
+  buildKey,
+  buildMark,
+  buildMarks,
+  FIX_LIMITS,
+  isBuildKey,
+  type FixResult,
+} from '../../shared/botFix';
+import { STALE_CLAIM_MS } from './run/itemLock';
+import { isPrKey, prKey } from '../../shared/botPr';
+import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
+import { PR_FAILURES, prState } from './pr/lock';
+import { forgivePr } from './pr/pr';
+import { forgiveMerged } from './merged/merged';
+import { notTheTeams } from './fix/fix';
+import {
+  blocksOf,
+  botGrant,
+  botSeen,
+  checkBlocks,
+  NEW_BOT,
+  newBotId,
+  starterBlocks,
+  botsOf,
+  BOTS_NOT_YET,
+  botsAvailable,
+  botsPlace,
+  claudeModelOf,
+  computerLimitOf,
+  isBotModel,
+  READY_BOTS,
+  readyBot,
+  BotsSettingsSchema,
+  waitingForTick,
+  type BotBlocks,
+  type BotPage,
+  type BotsAll,
+  type BotsSettings,
+} from '../../shared/bots';
+import {
+  BOT_ASK_MAX,
+  BOT_JOB_MAX,
+  BOT_NAME_MAX,
+  BOT_QUOTE_MAX,
+  EditedTextSchema,
+  HAND_EDIT,
+  redoAt,
+  sameText,
+  spend,
+  undoAt,
+  type BotAskRow,
+  type BotDraft,
+  type BotText,
+} from '../../shared/botAsk';
+import { isTriageComment } from '../../shared/botComment';
+import {
+  BOT_TAGS,
+  customTags,
+  hasTag,
+  KEEPER_TAGS,
+  riskOf,
+  sizeOf,
+  tagOps,
+  type KindTags,
+} from '../../shared/botTags';
+import {
+  BOT_REFUSALS,
+  type BotCard,
+  type BotCardState,
+  type BotPick,
+  type BotRunDetail,
+  type BotRunRow,
+  type BotsView,
+  type BotTeam,
+  type BotTeamWeek,
+} from '../../shared/botView';
+import {
+  applyProposal,
+  emptyKeeper,
+  type KeeperFile,
+} from '../../shared/botKeeper';
+import type { DreamUsage } from '../../shared/dreams';
+import type { Handlers } from '../../shared/ipc';
+import type { Connection } from '../../shared/types';
+import path from 'node:path';
+import { recordRun, type RunRecorder } from '../brain/runRecorder';
+import type { BotItem } from '../services/AdoClient';
+import type { GitClient } from '../services/GitClient';
+import type {
+  BuildsPart,
+  ItemsPart,
+  MarksPart,
+  PullsPart,
+  ReposPart,
+} from '../trackers/Tracker';
+import type { BotRun, BotStore } from './BotStore';
+import {
+  answerProposal,
+  answerQuestion,
+  readKeeper,
+  safePage,
+} from './keeper/store';
+import { askBot, type AskEnd } from './ask/askBot';
+import type { DraftStore } from './ask/draftStore';
+import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { readTeamPause, setTeamPause } from './teamPause';
+import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
+import { hasPrice } from '../dreams/limit';
+import { stepOf } from './progress';
+import type { Bots } from './startBots';
+
+type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
+export type BotHandlers = Pick<Handlers, BotChannel>;
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
+/** A new item that no computer has taken for this long counts as waiting. */
+export const WAITING_AFTER_MS = 30 * 60_000;
+const RUNS_SHOWN = 50;
+const RECENT = 100;
+const JOB_MAX = BOT_JOB_MAX;
+/** How many of a bot's runs an ask is told about. */
+const ASK_RUNS = 5;
+
+export type BotHandlerDeps = {
+  store: BotStore;
+  settings: {
+    get(): { bots: BotsAll };
+    updateBotsOf(
+      connectionId: string,
+      fn: (current: BotsSettings) => BotsSettings,
+    ): Promise<unknown>;
+  };
+  /** The scheduler; null until it has started. */
+  bots: () => Bots | null;
+  /** The drafts of bots and what was asked about them, on this computer. */
+  drafts: DraftStore;
+  /** Where bots run (`<userData>/bots`): an ask runs in `<botsDir>/<project>/ask`. */
+  botsDir: string;
+  git: GitClient;
+  installId: string;
+  connection: (connectionId: string) => Connection | null;
+  tracker: (connectionId: string) => {
+    items: Pick<ItemsPart, 'recent' | 'forBot' | 'comments' | 'link'>;
+    marks: Pick<
+      MarksPart,
+      | 'botCandidates'
+      | 'updateItemTags'
+      | 'prStatuses'
+      | 'deletePrStatus'
+      | 'refsUnder'
+      | 'deleteRef'
+      | 'refsWithCreator'
+      | 'markedItems'
+    >;
+    pulls: Pick<PullsPart, 'open' | 'versions' | 'closed' | 'forBot'>;
+    builds: Pick<BuildsPart, 'failedBuilds' | 'buildsByIds'>;
+    repos: Pick<ReposPart, 'list'>;
+  } | null;
+  /** The project's brain; null when it has none this Shellie can use. */
+  brainOf: (
+    connectionId: string,
+  ) => { id: string; name: string; dir: string; shared: boolean } | null;
+  /** Whether the project has a brain only a newer Shellie can use. */
+  brainOutdated?: (connectionId: string) => boolean;
+  /** Today's bot usage of the project on this computer. */
+  usage: (connectionId: string) => DreamUsage;
+  /** Today's bot tokens on this computer over all projects. */
+  computerTokens?: () => number;
+  /** The identity ids of the project's team members (cached); throws when they cannot be read. */
+  teamMembers?: (connectionId: string) => Promise<Set<string>>;
+  /** Only `bot:computerLimit` writes this computer's limit for all projects. */
+  saveComputerLimit?: (perDay: number) => Promise<unknown>;
+  /** One small call with the model, as dreams test theirs: null when the model alone answered. */
+  testModel: (
+    model: string,
+    connectionId: string,
+  ) => Promise<{ message: string } | null>;
+  /** A page or the runners file was committed to the brain: a shared brain sends it. */
+  afterBrainCommit: (brainId: string) => void;
+  /** The brain's run log (createRunRecorder): a keeper proposal answered. Absent in tests that log no runs. */
+  runs?: Pick<RunRecorder, 'record'>;
+  changed: () => void;
+  progress: (p: {
+    project: string;
+    runId: string | null;
+    step: string;
+  }) => void;
+  now: () => number;
+};
+
+export type BotApi = {
+  handlers: BotHandlers;
+  /** A line of the running run's output (the engine's `onLine`). */
+  line: (project: string, runId: string, line: string) => void;
+};
+
+const rowOf = (r: BotRun): BotRunRow => ({
+  id: r.id,
+  botId: r.botId,
+  itemId: r.itemId,
+  itemTitle: r.itemTitle,
+  startedAt: r.startedAt,
+  endedAt: r.endedAt,
+  outcome: r.outcome,
+  reason: r.reason,
+  tokens: r.tokens,
+  size: r.report?.size ?? null,
+  risk: r.report?.risk ?? null,
+  feedback: r.feedback,
+  keeper: r.keeper?.result ?? null,
+  custom: r.custom ?? null,
+  draft: r.draft === true,
+  shadow: r.shadow === true,
+  pr: r.pr ?? null,
+  fix: r.fix ? withoutDiff(r.fix) : null,
+  wiki: r.wiki
+    ? {
+        ...r.wiki,
+        change: r.wiki.change && {
+          page: r.wiki.change.page,
+          kind: r.wiki.change.kind,
+          why: r.wiki.change.why,
+        },
+      }
+    : null,
+});
+
+const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
+
+const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
+  ...rowOf(r),
+  model: r.model,
+  eur: r.eur,
+  report: r.report,
+  comment: r.comment,
+  notes: r.notes,
+  read: r.read.length > 0 ? r.read : read,
+  posted: r.posted,
+  fixDiff: r.fix?.diff ?? null,
+  wikiChange: r.wiki?.change ?? null,
+});
+
+const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
+  !s.enabled
+    ? 'not-on'
+    : s.off.includes(b.id)
+      ? 'off-here'
+      : waitingForTick(s, [b]).length > 0
+        ? 'needs-tick'
+        : 'on';
+
+/** Runs a model's average is told from: fewer say too little. */
+export const MODEL_COST_RUNS = 3;
+
+/** What a run with this model cost on this computer so far, on average; null with fewer priced runs than three. */
+export function modelCost(
+  runs: Pick<BotRun, 'model' | 'eur' | 'outcome'>[],
+  model: string,
+): { runs: number; eur: number } | null {
+  const priced = runs.filter(
+    (r) => r.model === model && r.outcome !== 'running' && r.eur !== null,
+  );
+  if (priced.length < MODEL_COST_RUNS) return null;
+  return {
+    runs: priced.length,
+    eur: priced.reduce((n, r) => n + r.eur!, 0) / priced.length,
+  };
+}
+
+export function createBotHandlers(d: BotHandlerDeps): BotApi {
+  const settingsOf = (project: string) =>
+    botsOf(d.settings.get().bots, project);
+  const update = async (
+    project: string,
+    fn: (s: BotsSettings) => BotsSettings,
+  ): Promise<BotsSettings> => {
+    await d.settings.updateBotsOf(project, fn);
+    d.changed();
+    return settingsOf(project);
+  };
+  const connectionOf = (project: string): Connection => {
+    const c = d.connection(project);
+    if (!c) throw new Error('The project is not in Shellie any more');
+    if (!botsAvailable(c)) throw new Error(BOTS_NOT_YET);
+    return c;
+  };
+  const writer = (c: Connection) => ({
+    git: d.git,
+    person: { installId: d.installId, name: c.user ?? 'Shellie' },
+  });
+  const trackerOf = (project: string) => {
+    const t = d.tracker(project);
+    if (!t) throw new Error('The connection is not there');
+    return t;
+  };
+  // A link is only a convenience: a connection without a tracker gives none, and never fails a view.
+  const urlOf = (c: Connection, id: number): string | null => {
+    try {
+      return trackerOf(c.id).items.link({ place: c.project, id });
+    } catch {
+      return null;
+    }
+  };
+  const pagesOf = async (project: string) => {
+    const brain = d.brainOf(project);
+    const pages = brain ? await listBots(d.git, brain.dir) : [];
+    return {
+      brain,
+      bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
+      broken: pages.flatMap((p) =>
+        p.ok ? [] : [{ id: p.id, reason: p.reason }],
+      ),
+    };
+  };
+  /**
+   * The bot that is being made here, before anyone said what it should do: no name, no job, the least a bot can be.
+   * Its draft (kept under `NEW_BOT`) is laid over this as any draft is over a page.
+   */
+  const blankBot = (bots: BotPage[]): BotPage => ({
+    id: NEW_BOT,
+    kind: 'custom',
+    name: '',
+    job: '',
+    since: new Date(d.now()).toISOString(),
+    blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
+  });
+  /** A custom bot's comment is known by the bot's name: two bots with one name would take each other's for their own. */
+  const nameFree = (bots: BotPage[], id: string, name: string): void => {
+    const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
+      throw new Error(
+        `The crew already has a bot called ${name}. Ask for another name first.`,
+      );
+  };
+  /** A bot of the project by id, or the one being made here. */
+  const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
+    botId === NEW_BOT ? blankBot(bots) : bots.find((b) => b.id === botId);
+  /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
+  const madeBot = async (
+    project: string,
+    bots: BotPage[],
+    broken: { id: string }[] = [],
+  ): Promise<BotPage | null> => {
+    const blank = blankBot(bots);
+    const text = fitted(await d.drafts.get(project, NEW_BOT), blank).text;
+    if (!text) return null;
+    return {
+      ...blank,
+      id: newBotId(
+        text.name,
+        [...bots, ...broken].map((b) => b.id),
+      ),
+      name: text.name,
+      job: text.job,
+      blocks: text.blocks ?? blank.blocks,
+    };
+  };
+  const scheduler = (): Bots => {
+    const b = d.bots();
+    if (!b) throw new Error(BOT_REFUSALS.notStarted);
+    return b;
+  };
+
+  /** What the bots did on every computer this week, per project, kept for a few minutes (`bot:teamWeek`). */
+  const weeks = new Map<string, BotTeamWeek>();
+
+  /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
+  const tries = new Map<string, { itemId: number; botId: string }>();
+  const tried = new Map<
+    string,
+    { itemId: number; runId: string | null; reason: string | null }
+  >();
+  /** The ask about a bot that is going or waits its turn, one per project. */
+  type Asking = {
+    botId: string;
+    ask: string;
+    quote: string | null;
+    startedAt: number;
+    waits: boolean;
+    abort: AbortController;
+    end: (end: AskEnd) => Promise<void>;
+  };
+  const asks = new Map<string, Asking>();
+  let askN = 0;
+  /**
+   * A draft as it holds for the bot's page now: of a bot made of blocks every text has blocks (a draft from before
+   * drafts carried them gets the page's), and of Triage or the Brain keeper none has.
+   */
+  const fitted = <T extends BotDraft | undefined>(
+    draft: T,
+    bot: BotPage,
+  ): T => {
+    if (!draft) return draft;
+    const fit = (t: BotText | null): BotText | null =>
+      t === null
+        ? null
+        : bot.kind === 'custom'
+          ? { ...t, blocks: t.blocks ?? blocksOf(bot) }
+          : { name: t.name, job: t.job };
+    return { ...draft, text: fit(draft.text), base: fit(draft.base) };
+  };
+  const textOf = (b: BotPage): BotText => ({
+    name: b.name,
+    job: b.job,
+    // A bot made of blocks is drafted with them: an ask may change what it is made of.
+    ...(b.kind === 'custom' ? { blocks: blocksOf(b) } : {}),
+  });
+  /** A bot's last runs as an ask is told them: what the item was, how it went, what the bot said. */
+  const runsFor = (project: string, botId: string) =>
+    d.store
+      .runs(project)
+      .filter((r) => r.botId === botId && r.outcome !== 'running')
+      .slice(0, ASK_RUNS)
+      .map((r) => ({
+        title: r.itemTitle,
+        outcome:
+          r.outcome === 'posted'
+            ? r.keeper
+              ? `checked, came to: ${r.keeper.result}`
+              : 'posted a comment'
+            : r.outcome === 'tried'
+              ? 'a try, nothing posted'
+              : `${r.outcome}${r.reason ? ` (${r.reason})` : ''}`,
+        said: r.comment,
+      }));
+  /**
+   * Projects whose drafts are being decided right now: an ask that is starting, or a save on its way to the brain.
+   * Nothing else may change a draft meanwhile, or it would land on a text that is no longer the one shown.
+   */
+  const held = new Set<string>();
+  const hold = async <T>(project: string, fn: () => Promise<T>): Promise<T> => {
+    if (held.has(project)) throw new Error(BOT_REFUSALS.asking);
+    held.add(project);
+    try {
+      return await fn();
+    } finally {
+      held.delete(project);
+    }
+  };
+  /** Changes a bot's draft, unless an ask about that bot is going: its result would land on something else. */
+  const changeDraft = async (
+    project: string,
+    botId: string,
+    fn: Parameters<DraftStore['update']>[2],
+  ): Promise<void> => {
+    connectionOf(project);
+    if (asks.get(project)?.botId === botId)
+      throw new Error(BOT_REFUSALS.asking);
+    return hold(project, async () => {
+      await d.drafts.update(project, botId, fn);
+      d.changed();
+    });
+  };
+  const standing = (a: BotAskRow) =>
+    a.outcome === 'changed' && !a.undone && !a.saved;
+
+  /** What the running run does and opened, by run id; kept until the run is read once after it ended. */
+  const steps = new Map<
+    string,
+    { project: string; step: string; read: string[] }
+  >();
+  // What a run opened is kept with the run once it has ended.
+  d.store.onChange(() => {
+    for (const [id, s] of steps) {
+      const run = d.store.run(s.project, id);
+      if (!run) steps.delete(id);
+      else if (run.outcome !== 'running') {
+        steps.delete(id);
+        if (run.read.length === 0 && s.read.length > 0)
+          void d.store
+            .finish(s.project, id, { read: s.read })
+            .catch(() => undefined);
+      }
+    }
+  });
+
+  const lastChange = async (dir: string, id: string) => {
+    const out = await d.git
+      .run(dir, [
+        '--literal-pathspecs',
+        'log',
+        '-1',
+        '--format=%an%x00%aI',
+        '--',
+        `bots/${id}.md`,
+      ])
+      .catch(() => '');
+    const [by, at] = out.trim().split('\0');
+    return by && at ? { by, at: new Date(at).toISOString() } : null;
+  };
+
+  const lookFailedOf = (project: string, botId: string) => {
+    const why = d
+      .bots()
+      ?.status(project)
+      .lookFailed?.find((f) => f.id === botId)?.reason;
+    return why ? { lookFailed: why } : {};
+  };
+  const cardOf = async (
+    project: string,
+    dir: string,
+    s: BotsSettings,
+    bot: BotPage,
+    keeper: KeeperFile,
+    draft: BotDraft | undefined,
+  ): Promise<BotCard> => {
+    const since = d.now() - WEEK_MS;
+    const mine = d.store
+      .runs(project)
+      .filter((r) => r.botId === bot.id && Date.parse(r.startedAt) >= since);
+    const posted = mine.filter((r) => r.outcome === 'posted');
+    const came = (...to: string[]) =>
+      posted.filter((r) => r.keeper && to.includes(r.keeper.result)).length;
+    const eur = mine.reduce<number | null>(
+      (sum, r) => (r.eur === null ? sum : (sum ?? 0) + r.eur),
+      null,
+    );
+    draft = fitted(draft, bot);
+    return {
+      bot,
+      draft: draft
+        ? {
+            // A draft that says what the page says is no draft.
+            text:
+              draft.text && !sameText(draft.text, textOf(bot))
+                ? draft.text
+                : null,
+            base: draft.base,
+            asks: draft.asks,
+          }
+        : null,
+      creature: blocksOf(bot).creature,
+      state: stateOf(s, bot),
+      shadowRuns: d.store
+        .runs(project)
+        .filter((r) => r.botId === bot.id && r.shadow === true).length,
+      ...lookFailedOf(project, bot.id),
+      changed: await lastChange(dir, bot.id),
+      week: {
+        posted: posted.length,
+        failed: mine.filter((r) => r.outcome === 'failed').length,
+        highRisk: posted.filter((r) => r.report?.risk === 'high').length,
+        tokens: mine.reduce((sum, r) => sum + (r.tokens ?? 0), 0),
+        eur,
+      },
+      ...(bot.kind === 'keeper'
+        ? {
+            keeper: {
+              checked: posted.length,
+              proposed: came('proposal'),
+              covered: came('nothing', 'skipped', 'duplicate'),
+              asked: came('question'),
+              accepted: keeper.proposals.filter((p) => p.state === 'accepted')
+                .length,
+              declined: keeper.proposals.filter((p) => p.state === 'declined')
+                .length,
+            },
+          }
+        : {}),
+    };
+  };
+
+  const runningOf = (project: string): BotsView['running'] => {
+    const now = d.bots()?.running() ?? null;
+    if (!now || now.project !== project) return null;
+    const run = now.runId ? d.store.run(project, now.runId) : null;
+    const asked = tries.get(project);
+    return {
+      runId: now.runId,
+      botId: run?.botId ?? null,
+      itemId: now.itemId,
+      itemTitle: run?.itemTitle ?? null,
+      startedAt: run?.startedAt ?? null,
+      kind: asked?.itemId === now.itemId ? 'try' : 'run',
+      step: (now.runId ? steps.get(now.runId)?.step : null) ?? null,
+    };
+  };
+
+  const getView = async (project: string): Promise<BotsView> => {
+    const c = connectionOf(project);
+    const s = settingsOf(project);
+    const { brain, bots, broken } = await pagesOf(project);
+    const runners = brain ? (await readRunners(brain.dir)).runners : [];
+    const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
+    // A keeper file a newer Shellie wrote is shown as nothing, and said so.
+    const keeper = brain
+      ? await readKeeper(brain.dir).catch(() => null)
+      : emptyKeeper();
+    const file = keeper ?? emptyKeeper();
+    const proposals = brain
+      ? await Promise.all(
+          file.proposals
+            .filter((p) => p.state === 'open')
+            .map(async (p) => {
+              const page = await safePage(brain.dir, p.page).catch(() => null);
+              return {
+                ...p,
+                pageTitle:
+                  (page?.now && /^#\s+(.+)$/m.exec(page.now)?.[1].trim()) ||
+                  null,
+                itemUrl: urlOf(c, p.itemId),
+                fits: page !== null && applyProposal(page.now, p) !== 'stale',
+              };
+            }),
+        )
+      : [];
+    const running = runningOf(project);
+    const asked = tries.get(project);
+    const drafts: Record<string, BotDraft> = await d.drafts
+      .all(project)
+      .catch(() => ({}));
+    const asking = asks.get(project);
+    // The bot that is being made here: a card like any bot's, so the same page parts show it.
+    const made = brain ? await madeBot(project, bots, broken) : null;
+    const making: BotsView['making'] = brain
+      ? {
+          ...(await cardOf(
+            project,
+            brain.dir,
+            s,
+            { ...(made ?? blankBot(bots)), id: NEW_BOT },
+            emptyKeeper(),
+            undefined,
+          )),
+          ...(made ? { asId: made.id } : {}),
+          state: 'not-on',
+          changed: null,
+          draft: fitted(drafts[NEW_BOT], blankBot(bots)) ?? null,
+        }
+      : null;
+    return {
+      asking: asking
+        ? {
+            botId: asking.botId,
+            ask: asking.ask,
+            quote: asking.quote,
+            startedAt: asking.startedAt,
+            waits: asking.waits,
+          }
+        : null,
+      project: c.project,
+      brain: brain
+        ? { id: brain.id, name: brain.name, shared: brain.shared }
+        : null,
+      brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
+      settings: s,
+      // Claude's three families are all priced; a run of a model without a price counts as over a euro limit.
+      euroLimitOffered:
+        s.model !== null &&
+        (claudeModelOf(s.model) !== null || hasPrice(s.model)),
+      wait:
+        d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
+      off: d.store.setup(project).off,
+      teamPause: paused
+        ? {
+            by: paused.by,
+            at: paused.at,
+            reason: paused.reason,
+            me: paused.installId !== '' && paused.installId === d.installId,
+          }
+        : null,
+      broken,
+      bots: brain
+        ? await Promise.all(
+            bots.map((b) =>
+              cardOf(project, brain.dir, s, b, file, drafts[b.id]),
+            ),
+          )
+        : [],
+      runners: runners.map((r) => ({
+        name: r.name,
+        since: r.since,
+        me: r.installId === d.installId,
+      })),
+      running,
+      queuedTry:
+        asked && !(running?.kind === 'try') ? { itemId: asked.itemId } : null,
+      tried: tried.get(project) ?? null,
+      usage: {
+        tokens: d.usage(project).tokens,
+        eur: d.usage(project).eur,
+        limit: s.limit,
+      },
+      computer: {
+        tokens: d.computerTokens?.() ?? 0,
+        perDay: computerLimitOf(d.settings.get().bots),
+      },
+      modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
+      runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
+      signedInAs: c.user,
+      making,
+      // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
+      addable: brain
+        ? READY_BOTS.filter(
+            (r) =>
+              !bots.some(
+                (b) =>
+                  b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
+              ) && !broken.some((b) => b.id === r.id),
+          ).map((r) => r.id)
+        : [],
+      fixes: d.store
+        .runs(project)
+        .filter(
+          (r) =>
+            r.fix?.commit &&
+            // A shadow run's fix stays on its own run page: the waiting list is for what a live bot made.
+            r.shadow !== true &&
+            (r.fix.state === 'waiting' || r.fix.state === 'stale'),
+        )
+        .map((r) => ({
+          ...(r.fix as FixResult),
+          runId: r.id,
+          botId: r.botId,
+          at: r.endedAt ?? r.startedAt,
+        }))
+        .reverse(),
+      proposals,
+      questions: file.questions
+        .filter((q) => q.state === 'open')
+        .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId) })),
+      keeperUnreadable: keeper === null,
+    };
+  };
+
+  const pickOf = (i: BotItem, tags: KindTags = BOT_TAGS): BotPick => ({
+    id: i.id,
+    title: i.title,
+    type: i.type,
+    state: hasTag(i.tags, tags.claim)
+      ? 'claimed'
+      : hasTag(i.tags, tags.done)
+        ? 'triaged'
+        : hasTag(i.tags, tags.failed)
+          ? 'left'
+          : 'new',
+    changedAt: i.changedDate,
+    by: i.changedBy,
+    size: sizeOf(i.tags),
+    risk: riskOf(i.tags),
+  });
+
+  /** The bot when it starts there (also one that is being made here); else null. */
+  const startBotOf = async (
+    project: string,
+    botId: unknown,
+    starts: BotBlocks['starts'],
+  ): Promise<BotPage | null> => {
+    if (typeof botId !== 'string') return null;
+    const { bots, broken } = await pagesOf(project);
+    const bot =
+      botId === NEW_BOT
+        ? await madeBot(project, bots, broken)
+        : bots.find((b) => b.id === botId);
+    return bot && blocksOf(bot).starts === starts ? bot : null;
+  };
+
+  /** The newest failed builds a failed-build bot can be tried on, each under its `buildKey`. */
+  const buildPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|build ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    // A try is for seeing what the bot does: builds from before it was added count too.
+    const since = new Date(
+      d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
+    ).toISOString();
+    const failed = (await t.builds.failedBuilds(c.project, since)).filter(
+      (b) => {
+        const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
+        return number
+          ? b.id === Number(number[1])
+          : words.every((w) => title.includes(w));
+      },
+    );
+    const marks = new Map<string, string[]>();
+    const out: BotPick[] = [];
+    const shown = failed.slice(0, 20);
+    // A try works on any build; the list says which a real run would leave alone.
+    const team = shown.some((b) => b.prId !== null)
+      ? await (d.teamMembers?.(c.id) ?? Promise.reject(new Error())).catch(
+          () => null,
+        )
+      : null;
+    for (const b of shown) {
+      if (!marks.has(b.repoId))
+        marks.set(
+          b.repoId,
+          await t.marks
+            .refsUnder(c.project, b.repoId, buildMarks(bot.id))
+            .catch(() => []),
+        );
+      out.push({
+        id: buildKey(b.id),
+        title: `${b.pipeline} ${b.number} on ${b.branch}`,
+        type: b.repo,
+        state: marks
+          .get(b.repoId)
+          ?.includes(buildMark(bot.id, b.id).replace(/^refs\//, ''))
+          ? 'triaged'
+          : 'new',
+        changedAt: b.finishedAt,
+        by: null,
+        size: null,
+        risk: null,
+        ...(notTheTeams(b, team) ? { notTeam: true } : {}),
+      });
+    }
+    return out;
+  };
+
+  /** The open pull requests a pull request bot can be tried on, each under its `prKey`. */
+  const prPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    const open = (await t.pulls.open(c.project))
+      .filter((p) =>
+        number
+          ? p.id === Number(number[1])
+          : words.every((w) => p.title.toLowerCase().includes(w)),
+      )
+      .slice(0, 20);
+    const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
+    return Promise.all(
+      open.map(async (p) => {
+        const versions = await t.pulls
+          .versions(c.project, p.repoId, p.id)
+          .catch(() => []);
+        const version = Math.max(0, ...versions.map((v) => v.id));
+        const state = prState(
+          await t.marks.prStatuses(c.project, p.repoId, p.id).catch(() => []),
+          { botId: bot.id, version },
+          staleBefore,
+        );
+        return {
+          id: prKey(p.id),
+          title: p.title,
+          type: p.repo,
+          state: state.done
+            ? ('triaged' as const)
+            : state.claim
+              ? ('claimed' as const)
+              : state.failures >= PR_FAILURES
+                ? ('left' as const)
+                : ('new' as const),
+          changedAt:
+            versions.find((v) => v.id === version)?.createdAt ?? p.createdAt,
+          by: p.author,
+          size: null,
+          risk: null,
+        };
+      }),
+    );
+  };
+
+  /** The newest merged pull requests a wiki bot can be tried on, each under its `prKey`. */
+  const mergedPicks = async (
+    c: Connection,
+    t: ReturnType<typeof trackerOf>,
+    bot: BotPage,
+    query: unknown,
+  ): Promise<BotPick[]> => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    const since = new Date(
+      d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
+    ).toISOString();
+    const merged = (await t.pulls.closed(c.project, since))
+      .filter(
+        (p) =>
+          p.merged?.commit &&
+          (number
+            ? p.id === Number(number[1])
+            : words.every((w) => p.title.toLowerCase().includes(w))),
+      )
+      .slice(0, 20);
+    const marks = new Map<string, Set<string>>();
+    for (const p of merged)
+      if (!marks.has(p.repoId))
+        marks.set(
+          p.repoId,
+          new Set(
+            await t.marks
+              .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
+              .catch(() => []),
+          ),
+        );
+    return merged.map((p) => ({
+      id: prKey(p.id),
+      title: p.title,
+      type: p.repo,
+      state: marks
+        .get(p.repoId)
+        ?.has(mergedMark(bot.id, p.id).replace(/^refs\//, ''))
+        ? ('triaged' as const)
+        : ('new' as const),
+      changedAt: p.closedAt ?? p.createdAt,
+      by: p.author,
+      size: null,
+      risk: null,
+    }));
+  };
+
+  /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
+  const tagsOfBot = async (
+    project: string,
+    botId: unknown,
+  ): Promise<KindTags> => {
+    if (typeof botId !== 'string') return BOT_TAGS;
+    const { bots, broken } = await pagesOf(project);
+    const bot =
+      botId === NEW_BOT
+        ? await madeBot(project, bots, broken)
+        : bots.find((b) => b.id === botId);
+    // A run of a bot that has no page (a try of a bot that was being made) is nobody's to act on as Triage.
+    if (!bot) throw new Error(BOT_REFUSALS.gone);
+    return bot.kind === 'custom'
+      ? customTags(bot.id)
+      : bot.kind === 'keeper'
+        ? KEEPER_TAGS
+        : BOT_TAGS;
+  };
+
+  const handlers: BotHandlers = {
+    'bot:get': getView,
+
+    'bot:team': async (project): Promise<BotTeam> => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const { bots } = await pagesOf(project);
+      const mine = runningOf(project);
+      const recent = await t.items.recent(c.project, RECENT);
+      const since = d.now() - TEAM_DAYS_MS;
+      const first = bots.map((b) => b.since).sort()[0];
+      const waiting = first
+        ? (await t.marks.botCandidates(c.project, first)).filter(
+            (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
+          ).length
+        : 0;
+      return {
+        claims: recent
+          .filter(
+            (i) =>
+              hasTag(i.tags, BOT_TAGS.claim) &&
+              !(mine?.kind === 'run' && mine.itemId === i.id),
+          )
+          .map((i) => ({
+            itemId: i.id,
+            title: i.title,
+            by: i.changedBy,
+            since: i.changedDate,
+          })),
+        triaged: recent
+          .filter(
+            (i) =>
+              hasTag(i.tags, BOT_TAGS.done) &&
+              Date.parse(i.changedDate) >= since,
+          )
+          .map((i) => ({
+            itemId: i.id,
+            title: i.title,
+            by: i.changedBy,
+            at: i.changedDate,
+            size: sizeOf(i.tags),
+            risk: riskOf(i.tags),
+          })),
+        waiting,
+      };
+    },
+
+    'bot:teamWeek': async (project) => {
+      const c = connectionOf(project);
+      const kept = weeks.get(project);
+      if (kept && d.now() - Date.parse(kept.readAt) < TEAM_WEEK_KEEP_MS)
+        return kept;
+      const { bots } = await pagesOf(project);
+      const week = await readTeamWeek(trackerOf(project), {
+        adoProject: c.project,
+        bots,
+        now: d.now(),
+        itemUrl: (id) => urlOf(c, id),
+      });
+      weeks.set(project, week);
+      return week;
+    },
+
+    'bot:add': async (project, which = 'triage') => {
+      const c = connectionOf(project);
+      const ready = typeof which === 'string' ? readyBot(which) : undefined;
+      if (!ready) throw new Error(BOT_REFUSALS.kind);
+      const { brain, bots, broken } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      // One of each: under its own id, and for Triage and the Brain keeper one per kind.
+      if (
+        bots.some(
+          (b) =>
+            b.id === ready.id ||
+            (ready.kind !== 'custom' && b.kind === ready.kind),
+        ) ||
+        broken.some((b) => b.id === ready.id)
+      )
+        throw new Error(BOT_REFUSALS.exists);
+      // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
+      await saveBot(writer(c), brain.dir, {
+        id: ready.id,
+        name: ready.name,
+        kind: ready.kind,
+        since: new Date(d.now()).toISOString(),
+        job: ready.job,
+        ...(ready.blocks ? { blocks: ready.blocks } : {}),
+        shadow: true,
+      });
+      d.afterBrainCommit(brain.id);
+      d.changed();
+    },
+
+    'bot:proposal': async (project, id, answer) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const a = (answer ?? {}) as {
+        accept?: unknown;
+        after?: unknown;
+        reason?: unknown;
+      };
+      const accept = a.accept === true;
+      const at = new Date(d.now()).toISOString();
+      const result = await answerProposal(writer(c), brain.dir, {
+        id: String(id),
+        accept,
+        at,
+        ...(typeof a.after === 'string' ? { after: a.after } : {}),
+        ...(typeof a.reason === 'string'
+          ? { reason: a.reason.slice(0, 300) }
+          : {}),
+      });
+      // The answer, and an accepted page, go to the colleagues with the brain's next sync.
+      if (result === 'ok') {
+        d.afterBrainCommit(brain.id);
+        // Only an accepted proposal changes a page; a declined one is the keeper's file alone.
+        recordRun(d.runs, {
+          brainId: brain.id,
+          channel: 'keeper',
+          outcome: accept ? 'changed' : 'nothing',
+          startedAt: at,
+          byHand: true,
+          counts: accept ? { accepted: 1 } : { declined: 1 },
+        });
+      }
+      d.changed();
+      return result;
+    },
+
+    'bot:question': async (project, id, answer) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const said =
+        answer && 'answer' in answer && typeof answer.answer === 'string'
+          ? answer.answer.slice(0, 2000)
+          : null;
+      const result = await answerQuestion(writer(c), brain.dir, {
+        id: String(id),
+        at: new Date(d.now()).toISOString(),
+        answer: said,
+      });
+      if (result === 'ok') d.afterBrainCommit(brain.id);
+      d.changed();
+      return result;
+    },
+
+    'bot:saveJob': async (project, botId, job) => {
+      const c = connectionOf(project);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      const text = typeof job === 'string' ? job.trim() : '';
+      if (text === '') throw new Error(BOT_REFUSALS.emptyJob);
+      if (text.length > JOB_MAX) throw new Error('The job is too long');
+      await saveBot(writer(c), brain.dir, { ...bot, job: text });
+      d.afterBrainCommit(brain.id);
+      // Written by hand: whatever draft text was left (one that said what the page said) must not come back over it.
+      await d.drafts
+        .update(project, botId, (cur) =>
+          cur.asks.length > 0 ? { ...cur, text: null, base: null } : null,
+        )
+        .catch(() => undefined);
+      d.changed();
+    },
+
+    'bot:test': async (project, model) => {
+      connectionOf(project);
+      if (typeof model !== 'string' || !isBotModel(model))
+        return {
+          ok: false,
+          message: `${String(model)} is not a model a bot can run with`,
+        };
+      const failure = await d.testModel(model, project);
+      if (failure) return { ok: false, message: failure.message };
+      await d.store.clearOff(project);
+      await update(project, (s) => ({ ...s, model, testedModel: model }));
+      return { ok: true };
+    },
+
+    'bot:save': async (project, next) => {
+      connectionOf(project);
+      const saved = BotsSettingsSchema.pick({
+        limit: true,
+        when: true,
+        mainsOnly: true,
+      }).parse(next);
+      return update(project, (s) => ({
+        ...s,
+        limit: saved.limit,
+        when: saved.when,
+        mainsOnly: saved.mainsOnly,
+      }));
+    },
+
+    'bot:computerLimit': async (perDay) => {
+      if (
+        typeof perDay !== 'number' ||
+        !Number.isSafeInteger(perDay) ||
+        perDay <= 0
+      )
+        throw new Error('Use a whole number of tokens above zero');
+      if (!d.saveComputerLimit)
+        throw new Error('This computer’s limit cannot be saved here');
+      await d.saveComputerLimit(perDay);
+      d.changed();
+      return computerLimitOf(d.settings.get().bots);
+    },
+
+    'bot:switchOn': async (project, seen) => {
+      const c = connectionOf(project);
+      if (typeof seen !== 'object' || seen === null || Array.isArray(seen))
+        throw new Error(BOT_REFUSALS.tick);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
+      const cur = settingsOf(project);
+      if (!cur.model || cur.testedModel !== cur.model)
+        throw new Error(BOT_REFUSALS.model);
+      await setRunner(
+        writer(c),
+        brain.dir,
+        true,
+        new Date(d.now()).toISOString(),
+      );
+      d.afterBrainCommit(brain.id);
+      await d.store.clearOff(project);
+      // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
+      // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
+      const ticked = bots.filter(
+        (b) => !cur.off.includes(b.id) && seen[b.id] === botSeen(b),
+      );
+      const next = await update(project, (s) => ({
+        ...s,
+        enabled: true,
+        paused: false,
+        onFor: botsPlace(c),
+        accepted: {
+          ...s.accepted,
+          ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
+        },
+        acceptedSince: {
+          ...s.acceptedSince,
+          ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
+        },
+      }));
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+      return next;
+    },
+
+    'bot:accept': async (project, botId, seen) => {
+      connectionOf(project);
+      if (typeof seen !== 'string') throw new Error(BOT_REFUSALS.tick);
+      const { bots } = await pagesOf(project);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      if (seen !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
+      return update(project, (s) => ({
+        ...s,
+        accepted: { ...s.accepted, [bot.id]: botGrant(bot) },
+        acceptedSince: { ...s.acceptedSince, [bot.id]: bot.since },
+      }));
+    },
+
+    'bot:switchOff': async (project) => {
+      const c = connectionOf(project);
+      const next = await update(project, (s) => ({ ...s, enabled: false }));
+      const now = d.bots()?.running() ?? null;
+      if (now?.project === project) await d.bots()?.stopRun();
+      // The courtesy list: best effort, the brain may be gone.
+      const brain = d.brainOf(project);
+      if (brain) {
+        try {
+          await setRunner(
+            writer(c),
+            brain.dir,
+            false,
+            new Date(d.now()).toISOString(),
+          );
+          d.afterBrainCommit(brain.id);
+        } catch (e) {
+          console.error('[bots] this computer stays on the runners list', e);
+        }
+      }
+      d.changed();
+      return next;
+    },
+
+    'bot:pause': async (project, paused) => {
+      connectionOf(project);
+      return update(project, (s) => ({ ...s, paused: paused === true }));
+    },
+
+    'bot:teamPause': async (project, pause) => {
+      const c = connectionOf(project);
+      const brain = d.brainOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const reason =
+        pause && typeof pause.reason === 'string' ? pause.reason : null;
+      await setTeamPause(
+        writer(c),
+        brain.dir,
+        pause ? { at: new Date(d.now()).toISOString(), reason } : null,
+      );
+      // A shared brain sends the commit by itself once its git writes are quiet; colleagues have it at their next pull.
+      d.afterBrainCommit(brain.id);
+      // This computer's own run stops now; a try by the person goes on.
+      if (pause && runningOf(project)?.kind === 'run')
+        await d.bots()?.stopRun();
+      d.changed();
+    },
+
+    'bot:shadow': async (project, botId, shadow) => {
+      const c = connectionOf(project);
+      const { brain, bots } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      const bot = bots.find((b) => b.id === botId);
+      if (!bot) throw new Error(BOT_REFUSALS.gone);
+      const { shadow: _was, ...live } = bot;
+      // Nothing it may do changes (`botGrant` leaves shadow out), so nobody ticks again.
+      await saveBot(
+        writer(c),
+        brain.dir,
+        shadow === true ? { ...live, shadow: true } : live,
+      );
+      d.afterBrainCommit(brain.id);
+      d.changed();
+    },
+
+    'bot:botOff': async (project, botId, off) => {
+      connectionOf(project);
+      return update(project, (s) => ({
+        ...s,
+        off:
+          off === true
+            ? [...new Set([...s.off, botId])]
+            : s.off.filter((id) => id !== botId),
+      }));
+    },
+
+    'bot:items': async (project, query, botId) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const prBot = await startBotOf(project, botId, 'pull-request');
+      if (prBot) return prPicks(c, t, prBot, query);
+      const wikiBot = await startBotOf(project, botId, 'merged-pull-request');
+      if (wikiBot) return mergedPicks(c, t, wikiBot, query);
+      const fixBot = await startBotOf(project, botId, 'failed-build');
+      if (fixBot) return buildPicks(c, t, fixBot, query);
+      const tags = await tagsOfBot(project, botId);
+      const pick = (i: BotItem) => pickOf(i, tags);
+      const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+      const recent = await t.items.recent(c.project, RECENT);
+      const number = /^#?(\d{1,9})$/.exec(q);
+      if (number) {
+        const id = Number(number[1]);
+        const found =
+          recent.find((i) => i.id === id) ??
+          (await t.items.forBot(c.project, id).catch(() => null));
+        return found ? [pick(found)] : [];
+      }
+      const words = q.split(/\s+/).filter(Boolean);
+      return recent
+        .filter((i) => {
+          const title = i.title.toLowerCase();
+          return words.every((w) => title.includes(w));
+        })
+        .slice(0, 30)
+        .map(pick);
+    },
+
+    'bot:ask': async (project, botId, askText, quoteText) => {
+      connectionOf(project);
+      const s = settingsOf(project);
+      const model = s.model;
+      if (!model || s.testedModel !== model)
+        throw new Error(BOT_REFUSALS.model);
+      const ask = typeof askText === 'string' ? askText.trim() : '';
+      if (ask === '') throw new Error('Type what should change first');
+      if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
+      const quote =
+        (typeof quoteText === 'string'
+          ? quoteText.trim().slice(0, BOT_QUOTE_MAX)
+          : '') || null;
+      if (asks.has(project)) throw new Error(BOT_REFUSALS.asking);
+      // Held from here to the moment the ask has its place: a second ask, an Undo or a save cannot slip in between.
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = botOf(bots, botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        const b = scheduler();
+        const draft = fitted(await d.drafts.get(project, botId), bot);
+        const page = textOf(bot);
+        // The ask is about the bot as the person sees it: their draft when there is one.
+        const now = draft.text ?? page;
+        const abort = new AbortController();
+        const state: Asking = {
+          botId,
+          ask,
+          quote,
+          startedAt: d.now(),
+          waits: b.busy(),
+          abort,
+          end: async (end) => {
+            // Stopped while it waited: the turn that comes later has nothing left to say.
+            if (asks.get(project) !== state) return;
+            asks.delete(project);
+            const stopped = 'stopped' in end;
+            const changed = end.ok && end.kind === 'changed' ? end.text : null;
+            const row: BotAskRow = {
+              id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
+              at: new Date(d.now()).toISOString(),
+              ask,
+              quote,
+              outcome: end.ok ? end.kind : stopped ? 'stopped' : 'failed',
+              note: end.ok ? end.note : stopped ? '' : end.reason,
+              ...(changed ? { before: now, after: changed } : {}),
+              tookMs: state.waits
+                ? null
+                : Math.max(0, d.now() - state.startedAt),
+            };
+            await d.drafts
+              .update(project, botId, (cur) => {
+                if (!changed) return { ...cur, asks: [...cur.asks, row] };
+                // The draft begins on the page as it was when the ask was made.
+                const base = cur.text ? cur.base : page;
+                // Asked back to what the page says: there is no draft any more.
+                const back = base !== null && sameText(changed, base);
+                return {
+                  text: back ? null : changed,
+                  base: back ? null : base,
+                  // What was taken back before stood on another text than this change leaves.
+                  asks: [...spend(cur.asks), row],
+                };
+              })
+              .catch(() => undefined);
+            d.changed();
+          },
+        };
+        asks.set(project, state);
+        d.changed();
+        void b
+          .alone(project, abort, async () => {
+            if (abort.signal.aborted) return;
+            state.waits = false;
+            state.startedAt = d.now();
+            d.changed();
+            await state.end(
+              await askBot(
+                {
+                  call: b.askCall(project),
+                  root: path.join(d.botsDir, project, 'ask'),
+                },
+                {
+                  // A bot that is being made has no id yet: its blocks are checked under one that any bot may have.
+                  id: bot.id === NEW_BOT ? 'new-bot' : bot.id,
+                  blocks: now.blocks ?? blocksOf(bot),
+                  custom: bot.kind === 'custom',
+                  make: bot.id === NEW_BOT && now.job === '',
+                  taken: bots.filter((o) => o.id !== bot.id).map((o) => o.name),
+                  now,
+                  ask,
+                  quote,
+                  earlier: draft.asks,
+                  runs: runsFor(project, botId),
+                  model,
+                  signal: abort.signal,
+                },
+              ),
+            );
+          })
+          .catch((e: unknown) =>
+            state.end({
+              ok: false,
+              reason: e instanceof Error ? e.message : String(e),
+            }),
+          );
+      });
+    },
+
+    'bot:askStop': async (project) => {
+      const a = asks.get(project);
+      if (!a) return;
+      a.abort.abort();
+      // A waiting ask has no run to end: it is over now.
+      if (a.waits) await a.end({ ok: false, reason: 'stopped', stopped: true });
+    },
+
+    'bot:askUndo': (project, botId) =>
+      changeDraft(project, botId, (cur) => {
+        const at = undoAt(cur.asks);
+        if (at === -1) return cur;
+        const before = cur.asks[at].before ?? null;
+        // Back on the page the draft began on: there is no draft any more.
+        const back =
+          before === null || (cur.base !== null && sameText(before, cur.base));
+        return {
+          text: back ? null : before,
+          base: back ? null : cur.base,
+          asks: cur.asks.map((a, i) => (i === at ? { ...a, undone: true } : a)),
+        };
+      }),
+
+    'bot:askRedo': (project, botId) =>
+      changeDraft(project, botId, (cur) => {
+        const at = redoAt(cur.asks);
+        const row = cur.asks[at];
+        if (at === -1 || !row.after) return cur;
+        return {
+          text: row.after,
+          // The draft begins again on what this change was made from.
+          base: cur.text ? cur.base : (row.before ?? null),
+          asks: cur.asks.map((a, i) => {
+            if (i !== at) return a;
+            const { undone: _, ...rest } = a;
+            return rest;
+          }),
+        };
+      }),
+
+    'bot:draftEdit': async (project, botId, raw) => {
+      connectionOf(project);
+      const parsed = EditedTextSchema.safeParse(raw);
+      if (!parsed.success) throw new Error('This cannot be kept as a bot');
+      if (asks.get(project)?.botId === botId)
+        throw new Error(BOT_REFUSALS.asking);
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = botOf(bots, botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        // Triage's and the Brain keeper's parts are Shellie's: only a bot made of blocks has a form.
+        if (bot.kind !== 'custom') throw new Error(BOT_REFUSALS.fixed);
+        const page = textOf(bot);
+        const face = blocksOf(bot).creature;
+        const edited: BotText = {
+          name: parsed.data.name.replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX),
+          job: parsed.data.job.replaceAll('\r\n', '\n'),
+          blocks: {
+            ...(parsed.data.blocks ?? blocksOf(bot)),
+            // A bot in the crew keeps its face; one that is being made has the face its form shows.
+            ...(bot.id === NEW_BOT ? {} : { creature: face }),
+          },
+        };
+        await d.drafts.update(project, botId, (cur0) => {
+          const cur = fitted(cur0, bot);
+          const now = cur.text ?? page;
+          if (sameText(edited, now)) return cur0;
+          const base = cur.text ? cur.base : page;
+          // Edited back to what the page says: there is no draft any more.
+          const back = base !== null && sameText(edited, base);
+          const last = cur.asks.at(-1);
+          // Typing is one change, not one per letter: the edit before this one, still standing, grows with it.
+          const grows = !!last && !!last.hand && standing(last);
+          const row: BotAskRow = grows
+            ? { ...last, at: new Date(d.now()).toISOString(), after: edited }
+            : {
+                id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
+                at: new Date(d.now()).toISOString(),
+                ask: HAND_EDIT,
+                quote: null,
+                outcome: 'changed',
+                note: '',
+                hand: true,
+                before: now,
+                after: edited,
+                tookMs: null,
+              };
+          return {
+            text: back ? null : edited,
+            base: back ? null : base,
+            asks: grows
+              ? [...cur.asks.slice(0, -1), row]
+              : [...spend(cur.asks), row],
+          };
+        });
+        d.changed();
+      });
+    },
+
+    'bot:draftSave': async (project, botId) => {
+      const c = connectionOf(project);
+      if (asks.get(project)?.botId === botId)
+        throw new Error(BOT_REFUSALS.asking);
+      // Held until the rows are marked: an Undo that lands while the page is written would be lost on the team.
+      await hold(project, async () => {
+        const { brain, bots } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = bots.find((b) => b.id === botId);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        const { text, base } = fitted(await d.drafts.get(project, botId), bot);
+        if (!text) throw new Error(BOT_REFUSALS.noDraft);
+        const name = text.name.replace(/\s+/g, ' ').trim();
+        const job = text.job.trim();
+        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+        if (job.length > JOB_MAX) throw new Error('The job is too long');
+        nameFree(bots, bot.id, name);
+        let blocks = bot.blocks;
+        // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
+        const untouched =
+          base !== null &&
+          sameText({ ...text, ...base, blocks: text.blocks }, base);
+        if (bot.kind === 'custom' && text.blocks && !untouched) {
+          // Checked once more: this is the page every colleague's computer will run.
+          const checked = checkBlocks(bot.id, text.blocks);
+          if (!checked.ok) throw new Error(checked.why);
+          blocks = { ...checked.blocks, creature: blocksOf(bot).creature };
+        }
+        await saveBot(writer(c), brain.dir, {
+          ...bot,
+          name,
+          job,
+          ...(blocks ? { blocks } : {}),
+        });
+        d.afterBrainCommit(brain.id);
+        // What the team has cannot be taken back from here.
+        await d.drafts.update(project, botId, (cur) => ({
+          text: null,
+          base: null,
+          asks: cur.asks.map((a) => ({ ...a, saved: true })),
+        }));
+        d.changed();
+      });
+    },
+
+    'bot:addMade': async (project) => {
+      const c = connectionOf(project);
+      if (asks.get(project)?.botId === NEW_BOT)
+        throw new Error(BOT_REFUSALS.asking);
+      return hold(project, async () => {
+        const { brain, bots, broken } = await pagesOf(project);
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        const bot = await madeBot(project, bots, broken);
+        if (!bot) throw new Error(BOT_REFUSALS.noDraft);
+        const name = bot.name.replace(/\s+/g, ' ').trim();
+        const job = bot.job.trim();
+        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+        if (job.length > JOB_MAX) throw new Error('The job is too long');
+        // A bot's comments are known by its name: two bots with one name would take each other's for their own.
+        nameFree(bots, bot.id, name);
+        // The face was picked when the first ask was made: the crew may have taken it since.
+        const faces = bots.map((b) => blocksOf(b).creature);
+        const drafted = bot.blocks ?? starterBlocks(faces);
+        const blocks = faces.includes(drafted.creature)
+          ? { ...drafted, creature: starterBlocks(faces).creature }
+          : drafted;
+        // Checked once more, under the id it gets: this is the page every colleague's computer will run.
+        const checked = checkBlocks(bot.id, blocks);
+        if (!checked.ok) throw new Error(checked.why);
+        await saveBot(writer(c), brain.dir, {
+          ...bot,
+          name,
+          job,
+          blocks: checked.blocks,
+          // Made here, new to the crew: it starts in shadow like a ready-made one.
+          shadow: true,
+        });
+        d.afterBrainCommit(brain.id);
+        await d.drafts.update(project, NEW_BOT, () => null);
+        d.changed();
+        return bot.id;
+      });
+    },
+
+    'bot:draftDrop': (project, botId) =>
+      changeDraft(project, botId, (cur) => {
+        // The asks of the draft go with it; what led to the team's page stays as its history.
+        const asked = cur.asks.filter((a) => a.saved);
+        return asked.length > 0
+          ? { text: null, base: null, asks: asked }
+          : null;
+      }),
+
+    'bot:try': async (project, botId, itemId, withDraft) => {
+      connectionOf(project);
+      const s = settingsOf(project);
+      if (!s.model || s.testedModel !== s.model)
+        throw new Error(BOT_REFUSALS.model);
+      const { brain, bots, broken } = await pagesOf(project);
+      if (!brain) throw new Error(BOT_REFUSALS.brain);
+      // A bot that is being made is tried as its draft, under the id it would get.
+      const made =
+        botId === NEW_BOT ? await madeBot(project, bots, broken) : undefined;
+      const bot = made ?? bots.find((b) => b.id === botId);
+      if (!bot)
+        throw new Error(
+          made === null ? BOT_REFUSALS.noDraft : BOT_REFUSALS.gone,
+        );
+      if (tries.has(project))
+        throw new Error('A try is already going or waiting');
+      const draft = made
+        ? textOf(made)
+        : withDraft
+          ? fitted(await d.drafts.get(project, botId), bot).text
+          : undefined;
+      if (draft === null) throw new Error(BOT_REFUSALS.noDraft);
+      if (draft && draft.job.trim() === '')
+        throw new Error(BOT_REFUSALS.emptyJob);
+      // What runs is checked like a page, also when it is only this computer's draft.
+      if (draft?.blocks) {
+        const checked = checkBlocks(bot.id, draft.blocks);
+        if (!checked.ok) throw new Error(checked.why);
+      }
+      const b = scheduler();
+      const queued = b.running() !== null;
+      tries.set(project, { itemId, botId });
+      tried.delete(project);
+      d.changed();
+      void b
+        .tryItem(project, bot.id, itemId, draft, made ?? undefined)
+        .then(
+          (r) => ({
+            runId: r.runId,
+            reason:
+              r.outcome === 'tried'
+                ? null
+                : 'reason' in r && r.reason
+                  ? r.reason
+                  : r.outcome === 'stopped'
+                    ? 'Stopped'
+                    : 'The try did not finish',
+          }),
+          (e: unknown) => ({
+            runId: null,
+            reason: e instanceof Error ? e.message : String(e),
+          }),
+        )
+        .then((end) => {
+          tries.delete(project);
+          tried.set(project, { itemId, ...end });
+          d.changed();
+        });
+      return { queued };
+    },
+
+    'bot:stop': async (project) => {
+      const b = d.bots();
+      if (b?.running()?.project === project) await b.stopRun();
+    },
+
+    'bot:run': async (project, runId) => {
+      const c = connectionOf(project);
+      const run = d.store.run(project, runId);
+      if (!run) return null;
+      const { bots } = await pagesOf(project);
+      return {
+        run: detailOf(run, steps.get(run.id)?.read ?? []),
+        bot: bots.find((b) => b.id === run.botId) ?? null,
+        itemUrl: run.pr
+          ? run.pr.url
+          : run.wiki
+            ? run.wiki.pr.url
+            : urlOf(c, run.itemId),
+      };
+    },
+
+    'bot:log': async (project, runId) =>
+      (await d.bots()?.runLog(project, runId)) ?? {
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      },
+
+    'bot:teamRun': async (project, itemId) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      const item = await t.items.forBot(c.project, itemId);
+      if (!item) throw new Error('The work item is gone');
+      const comments = await t.items.comments(
+        { place: c.project, id: itemId },
+        {
+          strict: true,
+        },
+      );
+      const found = [...comments]
+        .reverse()
+        .find((x) => isTriageComment(x.text));
+      return {
+        itemId,
+        title: item.title,
+        comment: found?.text ?? null,
+        by: found?.author ?? null,
+        at: found?.createdDate ?? null,
+        tags: item.tags,
+        itemUrl: urlOf(c, itemId),
+      };
+    },
+
+    'bot:postTry': async (project, runId) => {
+      connectionOf(project);
+      const r = await scheduler().postTry(project, runId);
+      d.changed();
+      return r;
+    },
+
+    'bot:fix': async (project, runId, what) => {
+      connectionOf(project);
+      if (what !== 'push' && what !== 'open' && what !== 'discard')
+        throw new Error('Not something to do with a fix');
+      const r = await scheduler().fixAct(project, runId, what);
+      d.changed();
+      return r;
+    },
+
+    'bot:dropTry': async (project, runId) => {
+      // A try's fix is a commit kept in the clone: it goes with the try.
+      const dropped = d.store.run(project, runId);
+      const fix = dropped?.outcome === 'tried' ? dropped.fix : undefined;
+      if (fix?.commit && (fix.state === 'waiting' || fix.state === 'stale'))
+        await scheduler().fixAct(project, runId, 'discard');
+      await d.store.dropTry(project, runId);
+      if (tried.get(project)?.runId === runId) tried.delete(project);
+      d.changed();
+    },
+
+    'bot:feedback': async (project, runId, right, note) => {
+      const run = d.store.run(project, runId);
+      if (!run) throw new Error('That run is not kept any more');
+      await d.store.setFeedback(project, runId, {
+        right: right === true,
+        note: (typeof note === 'string' ? note : '').trim().slice(0, 2000),
+      });
+      d.changed();
+    },
+
+    'bot:retry': async (project, itemId, botId) => {
+      const c = connectionOf(project);
+      const t = trackerOf(project);
+      // A build is tried once across computers; here it is only this computer that forgets it left it.
+      if (isBuildKey(itemId)) {
+        await d.store.clearItem(project, itemId);
+        d.changed();
+        return;
+      }
+      // A pull request has no tag to take off: the bot's failed marks come off its newest version.
+      if (isPrKey(itemId)) {
+        if (typeof botId === 'string') {
+          // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
+          if (await startBotOf(project, botId, 'merged-pull-request'))
+            await forgiveMerged(
+              { tracker: t },
+              { adoProject: c.project, itemId, botId },
+            );
+          else
+            await forgivePr(
+              { tracker: t },
+              { adoProject: c.project, itemId, botId },
+            );
+        }
+        await d.store.clearItem(project, itemId);
+        d.changed();
+        void d
+          .bots()
+          ?.lookNow(project)
+          .catch(() => undefined);
+        return;
+      }
+      const tags = await tagsOfBot(project, botId);
+      const item = await t.items.forBot(c.project, itemId);
+      if (item && hasTag(item.tags, tags.failed)) {
+        const r = await t.marks.updateItemTags(
+          item.id,
+          item.rev,
+          tagOps(tags).withoutFailed(item.tags),
+        );
+        if (r === 'moved')
+          throw new Error('The item changed just now; try again');
+      }
+      await d.store.clearItem(project, itemId);
+      d.changed();
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+    },
+  };
+
+  return {
+    handlers,
+    line(project, runId, line) {
+      const s = stepOf(line);
+      if (!s) return;
+      const cur = steps.get(runId) ?? { project, step: '', read: [] };
+      if (s.read && !cur.read.includes(s.read)) cur.read.push(s.read);
+      const moved = cur.step !== s.step;
+      cur.step = s.step;
+      steps.set(runId, cur);
+      if (moved) d.progress({ project, runId, step: s.step });
+    },
+  };
+}
+
+const BOT_CHANNELS = [
+  'bot:get',
+  'bot:team',
+  'bot:teamWeek',
+  'bot:add',
+  'bot:proposal',
+  'bot:question',
+  'bot:saveJob',
+  'bot:test',
+  'bot:save',
+  'bot:computerLimit',
+  'bot:switchOn',
+  'bot:accept',
+  'bot:switchOff',
+  'bot:pause',
+  'bot:teamPause',
+  'bot:shadow',
+  'bot:botOff',
+  'bot:items',
+  'bot:try',
+  'bot:ask',
+  'bot:askStop',
+  'bot:askUndo',
+  'bot:askRedo',
+  'bot:draftEdit',
+  'bot:draftSave',
+  'bot:addMade',
+  'bot:draftDrop',
+  'bot:stop',
+  'bot:run',
+  'bot:log',
+  'bot:teamRun',
+  'bot:postTry',
+  'bot:fix',
+  'bot:dropTry',
+  'bot:feedback',
+  'bot:retry',
+] as const satisfies readonly BotChannel[];
+
+/** The handlers when bots are not wired (tests that do not care): every call fails. */
+export function noBotHandlers(): BotHandlers {
+  const no = async (): Promise<never> => {
+    throw new Error('Bots are not available');
+  };
+  return Object.fromEntries(
+    BOT_CHANNELS.map((c) => [c, no]),
+  ) as unknown as BotHandlers;
+}

@@ -36,8 +36,8 @@ export type NeedRow = {
 };
 
 export type NeedsInput = {
-  /** Connections whose token Azure DevOps refused. */
-  refused: { id: string; name: string; project: string }[];
+  /** Connections whose token their tracker refused; `github` for a GitHub project. */
+  refused: { id: string; name: string; project: string; github?: boolean }[];
   /** The sentence that says AI usage is not being measured, and why; null while it is. */
   captureOff: string | null;
   /** Open tasks that wait for the owner (the nav's mark), with what they wait for. */
@@ -85,7 +85,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
     ...i.refused.map((c): NeedRow => ({
       key: `refused:${c.id}`,
       kind: 'shellie',
-      text: `Azure DevOps refused the token for ${c.name}/${c.project}`,
+      text: `${c.github ? 'GitHub' : 'Azure DevOps'} refused the token for ${c.name}/${c.project}`,
       since: null,
       action: 'Update the token',
       to: { kind: 'settings', connectionId: c.id },

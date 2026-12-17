@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSecrets, secretMessage } from './secrets';
+import { findSecrets, secretMessage, secretValues } from './secrets';
 
 describe('findSecrets', () => {
   it('finds the common credential shapes, once per kind, with the first line', () => {
@@ -146,5 +146,37 @@ describe('findSecrets', () => {
     ];
     for (const line of lines) expect(findSecrets(line), line).toEqual([]);
     expect(findSecrets(lines.join('\n'))).toEqual([]);
+  });
+});
+
+describe('secretValues', () => {
+  it('gives the values themselves, not the words around them, longest first', () => {
+    const gh = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0';
+    const text = [
+      `token ${gh} here`,
+      'Server=db;User Id=sa;Password=Zx9!Qw7#Lk2p;',
+      'Authorization: Bearer abcDEF123456ghiJKL789012mnoPQR345678',
+      'https://x.blob.core.windows.net/c?sv=2020&sig=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789%2B%3D',
+    ].join('\n');
+    expect(secretValues(text)).toEqual(
+      [
+        'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789%2B%3D',
+        gh,
+        'abcDEF123456ghiJKL789012mnoPQR345678',
+        'Zx9!Qw7#Lk2p',
+      ].sort((a, b) => b.length - a.length),
+    );
+  });
+
+  it('leaves placeholders out and takes a private key as its whole block', () => {
+    const key =
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nIBAAKC\n-----END RSA PRIVATE KEY-----';
+    expect(secretValues(`Password=<your-password>\n\n${key}\nafter`)).toEqual([
+      key,
+    ]);
+  });
+
+  it('finds nothing in a clean text', () => {
+    expect(secretValues('Nothing to see.\nPassword: ********')).toEqual([]);
   });
 });

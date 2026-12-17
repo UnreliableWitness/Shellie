@@ -22,6 +22,8 @@ export function TimePanel({ taskId }: { taskId: string }) {
     connectionId,
     task?.workItem?.id ?? null,
     time,
+    true,
+    task?.workItem?.project ?? null,
   );
   const exportCsv = async () => {
     const csv = await tryInvoke(
