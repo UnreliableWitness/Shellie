@@ -42,6 +42,13 @@ describe('createReposOf', () => {
     expect(await reposOf('nope')).toEqual([]);
   });
 
+  it('does not remember a repository without origin', async () => {
+    const { reposOf, remoteUrl } = setup({ '/p/a': null });
+    await reposOf('g1');
+    await reposOf('g1');
+    expect(remoteUrl.mock.calls.filter(([p]) => p === '/p/a')).toHaveLength(2);
+  });
+
   it('reads each path once, and again after a failed read', async () => {
     const { reposOf, remoteUrl } = setup({
       '/p/a': 'https://github.com/Acme/web',

@@ -1,5 +1,5 @@
 /**
- * Signs git in to Azure Repos with the connection's PAT, so fetch and push do not depend on a credential helper
+ * Signs git in to Azure Repos and GitHub with the connection's PAT, so fetch and push do not depend on a credential helper
  * that may not start from Shellie's console-less git. The token goes in an `http.<url>.extraHeader` given through
  * `GIT_CONFIG_*` environment variables, never on the command line, so it is not in GitError messages or logs.
  */

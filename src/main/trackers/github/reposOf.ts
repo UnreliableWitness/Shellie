@@ -4,7 +4,7 @@ import { parseGithubRemote } from './remote';
 /**
  * The names of the repositories added to Shellie for a GitHub connection: those linked to it whose `origin` is a
  * github.com repository of the connection's owner (any casing). A remote is read once per path for the life of the
- * process; a read that fails leaves the repository out and is tried again next time.
+ * process; a read that fails or finds no origin leaves the repository out and is tried again next time.
  */
 export function createReposOf(deps: {
   repos: () => Repo[];
@@ -20,7 +20,7 @@ export function createReposOf(deps: {
       } catch {
         return null;
       }
-      remembered.set(path, url);
+      if (url) remembered.set(path, url);
     }
     return url ? (parseGithubRemote(url)?.name ?? null) : null;
   };

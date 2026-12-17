@@ -48,4 +48,18 @@ describe('parseGithubRemote', () => {
     expect(parseGithubRemote('https://github.com/Acme')).toBeNull();
     expect(parseGithubRemote('/local/repo.git')).toBeNull();
   });
+
+  it('is not fooled by a look-alike host', () => {
+    expect(parseGithubRemote('https://github.com@evil.example/a/b')).toBeNull();
+    expect(parseGithubRemote('https://github.com.evil.example/a/b')).toBeNull();
+    expect(parseGithubRemote('https://notgithub.com/a/b')).toBeNull();
+    expect(parseGithubRemote('git@notgithub.com:a/b.git')).toBeNull();
+  });
+
+  it('reads http as a GitHub remote; the sign-in never sends a token over it', () => {
+    expect(parseGithubRemote('http://github.com/a/b')).toEqual({
+      owner: 'a',
+      name: 'b',
+    });
+  });
 });

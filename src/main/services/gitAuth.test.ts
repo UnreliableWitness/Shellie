@@ -314,6 +314,19 @@ describe('createGitAuth for github.com', () => {
     expect(asked).toEqual([]);
   });
 
+  it.each([
+    'https://github.com.evil.example/Acme/web.git',
+    'https://github.com@evil.example/Acme/web.git',
+    'http://github.com/Acme/web.git',
+  ])('gives no header to %s', async (url) => {
+    const { auth, asked } = make([gh('g1', 'Acme')], null);
+    expect(await auth({ cwd: '/r', remote: 'origin', url })).toEqual({
+      env: {},
+      connectionId: null,
+    });
+    expect(asked).toEqual([]);
+  });
+
   it('gives no header to an ssh remote', async () => {
     const { auth } = make([gh('g1', 'Acme')], null);
     const r = await auth({
