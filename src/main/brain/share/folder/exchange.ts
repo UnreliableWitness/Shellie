@@ -344,10 +344,11 @@ async function headBefore(
 }
 
 /**
- * After a reset to `line` that failed, HEAD and the index are still `from`, but git may have written some of the
- * line's files. The look found every path the line changes clean (or `same`, an ignored file that stays), so a path
- * that now holds exactly the line's text, or is gone where the line deletes it, was written by git: it goes back to
- * `from`. A path that holds anything else is the person's and stays.
+ * After a reset to `line` that failed, HEAD is still `from`, but git may have written some of the line's files, and
+ * when it failed only at moving the branch (a lock left over) the index too. The look found every path the line
+ * changes clean (or `same`, an ignored file that stays), so a path that now holds exactly the line's text, or is gone
+ * where the line deletes it, was written by git: it goes back to `from`. A path that holds anything else is the
+ * person's and stays.
  */
 async function undoHalfMove(
   b: FolderBrain,
@@ -366,22 +367,22 @@ async function undoHalfMove(
       '--',
     ]),
   );
-  const back: string[] = [];
+  const changed: string[] = [];
   const added: string[] = [];
+  const deleted: string[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [status, rel] = [fields[i], fields[i + 1]];
     if (same.includes(rel)) continue;
-    if (status === 'D') {
-      const st = await fs.lstat(path.join(b.dir, rel)).catch(() => null);
-      if (!st) back.push(rel);
-    } else if (await sameAsLine(b, rel, line))
-      (status === 'A' ? added : back).push(rel);
+    if (status === 'D') deleted.push(rel);
+    else if (await sameAsLine(b, rel, line))
+      (status === 'A' ? added : changed).push(rel);
   }
-  for (const batch of batches(
-    back.map((p) => `:(literal)${p}`),
-    STATUS_BATCH,
-  ))
-    await b.git.run(b.dir, ['checkout', '-q', from, '--', ...batch]);
+  const literal = (rels: string[]) =>
+    batches(
+      rels.map((p) => `:(literal)${p}`),
+      STATUS_BATCH,
+    );
+  // added files first: on a disk that ignores case one can be a deleted page under a new case, which comes back below
   for (const rel of added) {
     await fs.rm(path.join(b.dir, rel), { force: true });
     // the folders git made for it, while empty
@@ -394,6 +395,15 @@ async function undoHalfMove(
       )
         break;
   }
+  // out of the index too, where git wrote it
+  for (const batch of literal(added))
+    await b.git.run(b.dir, ['reset', '-q', from, '--', ...batch]);
+  const gone: string[] = [];
+  for (const rel of deleted)
+    if (!(await fs.lstat(path.join(b.dir, rel)).catch(() => null)))
+      gone.push(rel);
+  for (const batch of literal([...changed, ...gone]))
+    await b.git.run(b.dir, ['checkout', '-q', from, '--', ...batch]);
 }
 
 /**

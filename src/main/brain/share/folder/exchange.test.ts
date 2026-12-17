@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -709,6 +710,9 @@ describe('uncommitted files', () => {
   });
 });
 
+/** Whether this machine's temporary folder ignores case, as macOS and Windows disks do. */
+const caseless = existsSync(os.tmpdir().toUpperCase());
+
 describe('a move that fails half-way', () => {
   /** A's brain with `locked/y.md` and `wiki/gone.md`; B's line changes both, x.md, and adds wiki/new.md. */
   async function halfWay() {
@@ -783,6 +787,58 @@ describe('a move that fails half-way', () => {
       }
     },
   );
+
+  // a read-only folder makes the move fail (none on Windows); where the disk tells case apart there is no clash to undo
+  it.skipIf(process.platform === 'win32' || !caseless)(
+    'a page renamed only in case stays on a disk that ignores case',
+    async () => {
+      const a = await starter();
+      await write(a, 'locked/y.md', 'y0\n');
+      await git.run(a.dir, ['add', '--', 'locked/y.md']);
+      await commit(a, 'wiki/Foo.md', 'foo\n');
+      await sync(a);
+      const b = await joiner('b');
+      await write(b, 'locked/y.md', 'y1\n');
+      await git.run(b.dir, ['add', '--', 'locked/y.md']);
+      await git.run(b.dir, ['mv', 'wiki/Foo.md', 'wiki/foo.md']);
+      await commit(b, 'wiki/x.md', 'from b\n');
+      await sync(b);
+      await locked(a, 0o555);
+      try {
+        await expect(sync(a)).rejects.toBeInstanceOf(GitError);
+        expect(await git.run(a.dir, ['status', '--porcelain'])).toBe('');
+        expect(await read(a, 'wiki/Foo.md')).toBe('foo\n');
+      } finally {
+        await locked(a, 0o755);
+      }
+      expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+      expect(await read(a, 'wiki/foo.md')).toBe('foo\n');
+    },
+  );
+
+  it('a branch git cannot move leaves no page staged and gone', async () => {
+    const a = await halfWay();
+    // a lock a crashed git left: the reset writes the index and files, then cannot move the branch
+    const lock = path.resolve(
+      a.dir,
+      (
+        await git.run(a.dir, [
+          'rev-parse',
+          '--git-path',
+          'refs/heads/main.lock',
+        ])
+      ).trim(),
+    );
+    await fs.writeFile(lock, '');
+    await expect(sync(a)).rejects.toBeInstanceOf(GitError);
+    expect(await git.run(a.dir, ['status', '--porcelain'])).toBe('');
+    expect(await read(a, 'wiki/x.md')).toBe('x0\n');
+    expect(await read(a, 'wiki/gone.md')).toBe('gone\n');
+    expect(await read(a, 'wiki/new.md')).toBeNull();
+    await fs.rm(lock);
+    expect(await sync(a)).toMatchObject({ outcome: 'ok', moved: true });
+    expect(await read(a, 'wiki/x.md')).toBe('from b\n');
+  });
 });
 
 describe('history', () => {

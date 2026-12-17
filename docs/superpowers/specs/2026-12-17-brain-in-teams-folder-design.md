@@ -404,6 +404,9 @@ Each step is usable and released on its own.
 - Two versions that write `index.md` differently can answer each other with `Brain: index` commits, as `refreshIndex`
   makes a commit that is sent.
 - Check that git is at least 2.33 at share and join.
+- A new `schemaVersion` of a brain file must also raise the folder's format in `brain.json`. An older Shellie now lets
+  a `state.json` it cannot read lose a clash instead of stopping, so without that it would drop a newer one's
+  bookkeeping.
 
 **Safety**
 

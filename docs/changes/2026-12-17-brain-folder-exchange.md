@@ -54,8 +54,7 @@ The full test run also found that the time-limited git with a process group of i
 ## Known gaps
 
 - The git way's scrub has a fault today, which this change leaves as it is: a scrub of a line that holds the value twice yields only the span between the two, so a colleague's page that holds the value once wins the clash and brings the value back. The folder's line looks for each value; the git way does not, as its behaviour must not change here.
-- The test of a move that fails half-way uses a read-only folder, which Windows does not have, so it is skipped there. The listing of an install folder that reads as a link is tested with a junction on Windows, never with a real OneDrive placeholder.
-
+- The tests of a move that fails half-way on a read-only folder are skipped on Windows, which has no such folder; the one with a branch lock left over runs there. The listing of an install folder that reads as a link is tested with a junction on Windows, never with a real OneDrive placeholder.
 - Never run through a real OneDrive folder. Hard links and files that are not downloaded yet (placeholders) were never tried there, nor whether OneDrive uploads a file put in place with a hard link.
 - Never run on Windows outside CI. The time limit that stops a hanging git was not tried on Windows. How long the three seeds take on the Windows CI runner is not known yet.
 - A large starting point on a slow OneDrive may need more than the 60 seconds a file gets, and then wait on every try.
