@@ -379,6 +379,26 @@ describe('readAzure', () => {
     expect(status()).toBe('');
   });
 
+  it('says in the commit body what changed, per environment', async () => {
+    const body = () => git(brain, 'log', '-1', '--format=%b').trim();
+    await read();
+    expect(body()).toBe('dev: 2 new resources\nQA: 1 new resource');
+    az.world.lists['rg-orders-dev'] = [CA];
+    az.world.shows[QA_ID] = {
+      ...generic(QA_LOGS),
+      properties: { retentionInDays: 90 },
+    };
+    await read();
+    expect(git(brain, 'log', '-1', '--format=%s').trim()).toBe(AZURE_MESSAGE);
+    expect(body()).toBe(
+      'dev: logs-dev removed\nQA: details changed on logs-qa',
+    );
+    // Only the overviews: no body.
+    const r = await read({ now: () => new Date('2026-12-13T06:00:00Z') });
+    expect(r.committed).toBe(true);
+    expect(body()).toBe('');
+  });
+
   it('leaves the overviews alone on a quiet read the same day', async () => {
     await read();
     const before = head();
