@@ -16,10 +16,19 @@ const idsKey = (connections: { id: string }[]) =>
 const old = (s: HomeSnapshot | null) =>
   !s || Date.now() - Date.parse(s.builtAt) > HOME_MAX_AGE_MS;
 
+/** Every token is rejected: a rebuild would only be refused again, so Home waits for a fix or a manual Refresh. */
+const allRejected = () => {
+  const { connections } = useStore.getState();
+  return (
+    connections.length > 0 &&
+    connections.every((c) => c.status === 'unauthorized')
+  );
+};
+
 /**
  * Home's snapshot: the cached one at once, rebuilt when old, every 5 minutes while the window has focus, and on
  * demand. A failed rebuild sets `failed` (Home says so in place, once) and keeps the snapshot it had: no notice per
- * poll. Offline, main's rebuild itself succeeds with each project's error in it (Home's notes and PrBand say those).
+ * poll. While every token is rejected it does not poll. Offline, main's rebuild itself succeeds with each project's error in it (Home's notes and PrBand say those).
  */
 export function useHome(): {
   snapshot: HomeSnapshot | null;
@@ -74,11 +83,11 @@ export function useHome(): {
       refresh();
     });
     const onFocus = () => {
-      if (old(current.current)) refresh();
+      if (old(current.current) && !allRejected()) refresh();
     };
     window.addEventListener('focus', onFocus);
     const poll = setInterval(() => {
-      if (document.hasFocus()) refresh();
+      if (document.hasFocus() && !allRejected()) refresh();
     }, HOME_POLL_MS);
     return () => {
       live = false;

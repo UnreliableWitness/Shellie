@@ -6,7 +6,8 @@ import {
   type BrainJob,
 } from '../../shared/brain';
 import { PENDING } from './bookPass';
-import type { BrainJobRunner } from './jobs';
+import { NOTHING_TO_TIDY } from './jobResults';
+import type { BrainJobRunner, JobPrompt } from './jobs';
 import {
   countAttempt,
   prune,
@@ -66,13 +67,13 @@ export function createTidyHooks(d: {
   return {
     sorted,
 
-    promptFor: async (job: BrainJob): Promise<string | null | undefined> => {
+    promptFor: async (job: BrainJob): Promise<JobPrompt> => {
       if (job.kind !== 'tidy') return undefined;
       const b = d.brains.get(job.brainId);
-      if (!b) return null;
+      if (!b) return { skip: NOTHING_TO_TIDY };
       const { fixable } = await sorted(b, await d.findings(b));
       const batch = fixable.slice(0, TIDY_BATCH);
-      if (!batch.length) return null;
+      if (!batch.length) return { skip: NOTHING_TO_TIDY };
       given.set(job.id, batch.map(findingKey));
       return `/tidy ${JSON.stringify(
         batch.map(({ kind, page, detail }) => ({ kind, page, detail })),
