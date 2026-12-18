@@ -22,16 +22,33 @@ export const buildKey = (buildId: number): number => BUILD_KEY + buildId;
 export const isBuildKey = (n: number): boolean => n > BUILD_KEY;
 export const buildOfKey = (n: number): number => n - BUILD_KEY;
 
+/** Where every bot's marks are, as a ref without `refs/`. */
+export const BOT_MARKS_PREFIX = 'shellie/bots/';
+
 /** The mark a bot leaves on a build it took: a git ref in the build's repository, made once. */
 export const buildMark = (botId: string, buildId: number): string =>
-  `refs/shellie/bots/${botId}/build-${buildId}`;
+  `refs/${buildMarks(botId)}${buildId}`;
 export const buildMarks = (botId: string): string =>
-  `shellie/bots/${botId}/build-`;
+  `${BOT_MARKS_PREFIX}${botId}/build-`;
+
+const MARK = /^(?:refs\/)?shellie\/bots\/([a-z][a-z0-9-]*)\/build-(\d+)$/;
+/** The bot and build of a `buildMark`, with or without `refs/`; null for any other name. */
+export function parseBuildMark(
+  ref: string,
+): { botId: string; buildId: number } | null {
+  const m = MARK.exec(ref);
+  return m ? { botId: m[1], buildId: Number(m[2]) } : null;
+}
 
 /** Where a fix's commit is kept reachable in the colleague's clone while it waits. */
 export const fixRef = (runId: string): string => `refs/shellie/fixes/${runId}`;
 /** The branch a fix for a main branch's build is pushed to. */
 export const fixBranch = (buildId: number): string => `bot/ci-fix-${buildId}`;
+/** The build a `fixBranch` names; null for any other branch. */
+export function buildOfFixBranch(branch: string): number | null {
+  const m = /^bot\/ci-fix-(\d+)$/.exec(branch);
+  return m ? Number(m[1]) : null;
+}
 
 export type FixState =
   /** It waits for the colleague whose computer made it. */
