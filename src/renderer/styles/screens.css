@@ -1887,3 +1887,32 @@
   flex: none;
   border-radius: 8px;
 }
+
+/* Brain guides: a step card with its body under the title. */
+.guide {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-step {
+  align-items: flex-start;
+}
+.guide-step.is-now,
+.guide-step.is-problem {
+  border-color: var(--accent);
+}
+.guide-step.is-problem {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+.guide-step.is-todo {
+  opacity: 0.6;
+}
+.step-mark.is-problem {
+  border: 0;
+  background: var(--warn);
+  color: var(--on-accent);
+}
