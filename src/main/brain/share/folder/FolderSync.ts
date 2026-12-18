@@ -10,6 +10,7 @@ import { isFolderHome } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { samePath } from '../../../paths';
 import type { OneDriveState } from '../../../platform/Platform';
+import { JOB_OUTPUT } from '../../paths';
 import { TICK_MS } from '../../scheduler';
 import { withBrainLock } from '../../state';
 import type { BrainSyncDeps } from '../BrainSync';
@@ -43,6 +44,7 @@ import {
   nextTry,
   pausedUntil,
 } from './waits';
+import { gitDirOf, scrubUnfinished } from './scrubMarker';
 import { afterWorkingDay } from './workingDay';
 
 export { MAX_REDO } from './redo';
@@ -74,6 +76,8 @@ type Last = {
   waiting: SyncResult['waiting'];
   /** When (milliseconds) a sync is worth it though nothing changed. */
   again: number;
+  /** Whether a scrub was unfinished then. */
+  scrub: boolean;
   /** When outside edits were last looked for. */
   lookedAt: number;
 };
@@ -297,6 +301,7 @@ export class FolderSync {
     const now = this.now();
     if (
       (await this.headNow(id, dir)) !== last.head ||
+      (await this.scrubOpen(id)) !== last.scrub ||
       now.getTime() >= last.again
     )
       return 'sync';
@@ -308,6 +313,12 @@ export class FolderSync {
     return now.getTime() - last.lookedAt >= TICK_MS ? 'look' : 'nothing';
   }
 
+  /** Whether a scrub of the brain broke off: then nothing is sent. Known once the brain was made ready. */
+  private async scrubOpen(id: string): Promise<boolean> {
+    const gitDir = this.gitDirs.get(id);
+    return !!gitDir && (await scrubUnfinished(gitDir));
+  }
+
   private async headNow(id: string, dir: string): Promise<string | null> {
     const gitDir = this.gitDirs.get(id);
     return (
@@ -317,14 +328,17 @@ export class FolderSync {
   }
 
   /**
-   * Commits edits made outside a job, only when a file changed: committing rebuilds index.md, and two versions of
-   * Shellie that write it differently would otherwise answer each other for ever.
+   * Commits edits made outside a job, only when a file that is committed this way changed: committing rebuilds index.md,
+   * and two laptops that write it differently (another version, a page one of them ignores) would otherwise answer each
+   * other for ever over a file nobody commits.
    */
   private async commitOutside(id: string, dir: string): Promise<void> {
     const changed = await this.d.git.run(dir, [
       '--no-optional-locks',
       'status',
       '--porcelain',
+      '--',
+      ...JOB_OUTPUT,
     ]);
     if (changed.trim()) await this.d.commitOutsideEdits(id);
   }
@@ -336,10 +350,7 @@ export class FolderSync {
       dir,
       (await this.d.git.run(dir, ['rev-parse', '--git-common-dir'])).trim(),
     );
-    const own = path.resolve(
-      dir,
-      (await this.d.git.run(dir, ['rev-parse', '--git-dir'])).trim(),
-    );
+    const own = await gitDirOf(this.d.git, dir);
     await clearOldPacks(gitDir, this.now());
     // a loss is redone on the machine whose commits carry its id
     if (this.d.installId)
@@ -398,10 +409,16 @@ export class FolderSync {
     const clean = this.scannedClean.get(id) ?? new Set<string>();
     this.scannedClean.set(id, clean);
     let hit: string | null = null;
+    let scrub = await this.scrubOpen(id);
+    const scan = mayStillSendOf(dir, clean, (file) => (hit = file));
     const r = await syncFolder(b, {
       me: { installId: this.d.installId ?? '', keeper: this.isKeeper(id) },
       now,
-      mayStillSend: mayStillSendOf(dir, clean, (file) => (hit = file)),
+      // asked each time: a scrub can have begun since
+      mayStillSend: async (range) => {
+        scrub ||= await this.scrubOpen(id);
+        return !scrub && (await scan(range));
+      },
       signal: this.stopping.signal,
       skip: async (f: ChangeFile) => {
         if (byHand) return false;
@@ -430,7 +447,8 @@ export class FolderSync {
     const after = await readRecord(git, dir);
     await writeRecord(git, dir, { ...after, timedOut });
 
-    const held = r.outcome === 'held';
+    // also with nothing to send now: what comes next is held
+    const held = r.outcome === 'held' || scrub;
     const unsent = held ? 0 : (await unsentOf(b)).length;
     const status = unsent ? 'pending' : 'ok';
     const shown = held ? 'held' : await this.tell.statusOf(status);
@@ -446,7 +464,7 @@ export class FolderSync {
       again: nextTry(r, {
         now: this.now(),
         retry: !follow.ok || !!r.wholeError || this.redo.owes(id),
-        unchecked: held && hit === null,
+        unchecked: held && !scrub && hit === null,
         timedOut,
         tooBig,
         // asked again: a hand-over can have come in with this sync
@@ -456,6 +474,7 @@ export class FolderSync {
               .map(([, seen]) => afterWorkingDay(new Date(seen)).getTime())
           : [],
       }),
+      scrub,
       lookedAt: now.getTime(),
     });
     await this.tell.patch(
@@ -463,7 +482,13 @@ export class FolderSync {
       {
         status: shown,
         heldFile: held ? hit : null,
-        heldReason: held ? (hit === null ? 'unchecked' : 'secret') : null,
+        heldReason: !held
+          ? null
+          : scrub
+            ? 'scrub'
+            : hit === null
+              ? 'unchecked'
+              : 'secret',
         ...(r.sent > 0 && { lastPushAt: at }),
         ...(r.read > 0 && { lastPullAt: at }),
       },
@@ -476,8 +501,9 @@ export class FolderSync {
       },
     );
     this.tell.event(id, {
-      outcome:
-        r.outcome !== 'ok'
+      outcome: held
+        ? 'held'
+        : r.outcome !== 'ok'
           ? r.outcome
           : shown === 'noOneDrive'
             ? 'noOneDrive'
@@ -505,6 +531,7 @@ export class FolderSync {
       status: null,
       waiting: [],
       again: Infinity,
+      scrub: false,
       lookedAt: this.now().getTime(),
     });
     await this.tell.patch(
@@ -539,6 +566,7 @@ export class FolderSync {
       status: null,
       waiting: [],
       again: this.now().getTime() + TICK_MS,
+      scrub: await this.scrubOpen(id),
       lookedAt: this.now().getTime(),
     });
     if (s.b.sharing?.status !== 'held')

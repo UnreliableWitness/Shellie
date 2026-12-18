@@ -47,6 +47,10 @@ describe('SharedStatus', () => {
       { status: 'held' as const, heldReason: 'unchecked' as const },
       "Held: the changes couldn't be checked for secrets",
     ],
+    [
+      { status: 'held' as const, heldReason: 'scrub' as const },
+      'Nothing is sent until you remove the secret again',
+    ],
   ])('says it for %j', (over, expected) => {
     text(over);
     expect(screen.getByRole('status')).toHaveTextContent(expected);

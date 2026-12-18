@@ -12,6 +12,7 @@ import type {
   Origin,
   ShareStep,
 } from '../../../../shared/brainShare';
+import { SCRUB_AGAIN } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { withRetry } from '../../../fsRetry';
 import { samePath } from '../../../paths';
@@ -50,6 +51,7 @@ import {
   type SharedFolderInfo,
 } from './layout';
 import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
+import { gitDirOf, scrubUnfinished } from './scrubMarker';
 import { canAddTo, teamsBrain } from './teams';
 
 export type FolderShareDeps = Pick<
@@ -240,6 +242,10 @@ async function share(
     throw new Error(
       "This is a brain's own folder. Choose the channel's folder it is in.",
     );
+
+  // the brain's first file is sent whole, with whatever the scrub did not get to
+  if (await scrubUnfinished(await gitDirOf(d.git, b.path)))
+    throw new Error(`${SCRUB_AGAIN}.`);
 
   const step = (s: ShareStep) => d.progress?.(b.id, s);
   step('checking');

@@ -29,6 +29,8 @@ const TEXT = new Set([
   '.yml',
   '.yaml',
 ]);
+/** git pathspecs that take in every file whose text a scrub reads. */
+export const TEXT_SPECS = [...TEXT].map((ext) => `:(icase)*${ext}`);
 /** A bigger text file is left alone, and counted as skipped. */
 export const MAX_SCRUB_FILE = 20 * 1024 * 1024;
 /** The brain's own files a scrub reads, besides its folders. */

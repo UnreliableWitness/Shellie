@@ -56,6 +56,20 @@ const dated = async (who: string, at: Date) => {
     if (f.installDir.startsWith(who))
       await fs.utimes(path.join(folder, CHANGES_DIR, f.rel), at, at);
 };
+/** When the keeper's newest commit was made. */
+const committed = async () =>
+  1000 *
+  Number(
+    (
+      await git.run(bert.dir, [
+        'log',
+        '-1',
+        '--format=%ct',
+        `--author=${ANNA}`,
+        'HEAD',
+      ])
+    ).trim(),
+  );
 const take = (at: number, oneDrive = ON) =>
   takeOverFolder(git, bert, BERT, new Date(at), oneDrive);
 const keeper = async (b: FolderBrain) => (await readOrigin(b.dir))?.keeper.name;
@@ -83,7 +97,8 @@ afterEach(() =>
 );
 
 it('takes over once the newest file of the keeper is older than 14 days', async () => {
-  const t = now.getTime();
+  const t = (await committed()) + DAY;
+  await dated('anna', new Date(t));
   await expect(take(t + 14 * DAY)).rejects.toThrow(ACTIVE);
   expect(await keeper(bert)).toBe('Anna');
   await take(t + 14 * DAY + 60_000);
@@ -101,17 +116,7 @@ it('takes over once the newest file of the keeper is older than 14 days', async 
 });
 
 it('goes by what the file reaches when it has no time, and by the keeper’s commits when it is gone', async () => {
-  const at = Number(
-    (
-      await git.run(bert.dir, [
-        'log',
-        '-1',
-        '--format=%ct',
-        `--author=${ANNA}`,
-        'HEAD',
-      ])
-    ).trim(),
-  );
+  const at = (await committed()) / 1000;
   await dated('anna', new Date(0));
   await expect(take(at * 1000 + 14 * DAY)).rejects.toThrow(ACTIVE);
   for (const f of await listChangeFiles(folder))
@@ -119,6 +124,33 @@ it('goes by what the file reaches when it has no time, and by the keeper’s com
       await fs.rm(path.join(folder, CHANGES_DIR, f.rel));
   await expect(take(at * 1000 + 14 * DAY)).rejects.toThrow(ACTIVE);
   await take(at * 1000 + 15 * DAY);
+  expect(await keeper(bert)).toBe('Bert');
+});
+
+it('goes by the keeper’s newest commit when its files look older', async () => {
+  const t = await committed();
+  await dated('anna', new Date(t - 30 * DAY));
+  await expect(take(t + 14 * DAY)).rejects.toThrow(ACTIVE);
+  await take(t + 14 * DAY + 60_000);
+  expect(await keeper(bert)).toBe('Bert');
+});
+
+it('ignores a time of more than a day ahead: a clock that was wrong is no sign of life', async () => {
+  const env = (at: number) => ({
+    GIT_AUTHOR_DATE: new Date(at).toISOString(),
+    GIT_COMMITTER_DATE: new Date(at).toISOString(),
+  });
+  const t = (await committed()) + 20 * DAY;
+  await fs.writeFile(path.join(anna.dir, 'wiki/x.md'), 'ahead\n');
+  await git.run(anna.dir, ['commit', '-qam', 'ahead'], {
+    env: env(t + 300 * DAY),
+  });
+  await sync(anna);
+  await sync(bert);
+  await dated('anna', new Date(t + 23 * 3600 * 1000));
+  await expect(take(t)).rejects.toThrow(ACTIVE);
+  await dated('anna', new Date(t + 25 * 3600 * 1000));
+  await take(t);
   expect(await keeper(bert)).toBe('Bert');
 });
 

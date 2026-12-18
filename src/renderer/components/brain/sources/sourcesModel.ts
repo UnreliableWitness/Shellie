@@ -12,7 +12,11 @@ import {
 } from '../../../../shared/brainRuns';
 import type { BotsView } from '../../../../shared/botView';
 import type { DreamView } from '../../../../shared/dreams';
-import { homeLabel, NEWER_SHELLIE } from '../../../../shared/brainShare';
+import {
+  homeLabel,
+  NEWER_SHELLIE,
+  SCRUB_AGAIN,
+} from '../../../../shared/brainShare';
 import { dayStart } from '../../../../shared/time';
 import { compact, hhmm, plural, shortDate } from '../../../format';
 import { keeperElsewhere } from '../sharing';
@@ -423,7 +427,9 @@ function teamProblem(
         needs: told(
           sharing.heldReason === 'unchecked'
             ? "Sending is held: the changes couldn't be checked for secrets."
-            : `Sending is held: possible secret in ${sharing.heldFile ?? 'a file'}. Open Health to scrub it.`,
+            : sharing.heldReason === 'scrub'
+              ? `${SCRUB_AGAIN}.`
+              : `Sending is held: possible secret in ${sharing.heldFile ?? 'a file'}. Open Health to scrub it.`,
         ),
       };
     case 'unreachable':

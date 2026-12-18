@@ -6,6 +6,7 @@ import {
   NEWER_SHELLIE,
   parseRepoUrl,
   repoFullName,
+  SCRUB_AGAIN,
 } from '../../../shared/brainShare';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
@@ -46,7 +47,9 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
     held:
       s.heldReason === 'unchecked'
         ? "Held: the changes couldn't be checked for secrets"
-        : `Held: possible secret in ${s.heldFile ?? 'a file'}`,
+        : s.heldReason === 'scrub'
+          ? SCRUB_AGAIN
+          : `Held: possible secret in ${s.heldFile ?? 'a file'}`,
   }[s.status];
   // Only while it is on, or for an hour after it ended.
   const ranAgain = brain.jobs.some(

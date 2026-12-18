@@ -218,16 +218,15 @@ export async function handOver(
 }
 
 /**
- * The time of the keeper's newest commit in `ref`, by default the server's branch (told by its author email), or of
- * the share commit (the root) when it made none; null before the server has a main.
+ * The time of the keeper's newest commit on the server (told by its author email), or of the share commit (the
+ * root) when it made none; null before the server has a main.
  */
 async function keeperLastSent(
   git: GitClient,
   dir: string,
   keeperId: string,
-  ref = SERVER,
 ): Promise<number | null> {
-  if (!(await git.commitExists(dir, ref))) return null;
+  if (!(await git.commitExists(dir, SERVER))) return null;
   const own = (
     await git.run(dir, [
       'log',
@@ -235,12 +234,12 @@ async function keeperLastSent(
       '--format=%ct',
       '--fixed-strings',
       `--author=<${installEmail(keeperId)}>`,
-      ref,
+      SERVER,
     ])
   ).trim();
   if (own) return Number(own) * 1000;
   const roots = (
-    await git.run(dir, ['log', '--max-parents=0', '--format=%ct', ref])
+    await git.run(dir, ['log', '--max-parents=0', '--format=%ct', SERVER])
   )
     .split('\n')
     .filter(Boolean)
@@ -301,38 +300,50 @@ async function becomeKeeper(
   await commitKeeper(git, dir, { installId, name });
 }
 
+/** A time further ahead than this comes from a clock that was wrong, and says nothing. */
+const AHEAD_MS = 24 * 3600 * 1000;
+
 /**
- * When the keeper's Shellie last put a change file in the folder: the newest of its files by their times, else by the
- * commit the last one reaches. Without a file (somebody emptied the folder) its newest commit tells, as on a server.
+ * When the keeper's Shellie last gave a sign of life: the latest of its change files' times (without one, the commit
+ * its last file reaches) and its own commits here. With neither (somebody emptied the folder, and it made no commit)
+ * the share commit counts. Null when nothing can be told.
  */
 async function keeperLastInFolder(
   git: GitClient,
   b: FolderBrain,
   files: ChangeFile[],
   keeperId: string,
+  now: Date,
 ): Promise<number | null> {
   const own = files.filter((f) => f.installDir.endsWith(installTag(keeperId)));
-  let newest = 0;
-  for (const f of own) {
-    const st = await fs
-      .stat(path.join(b.folder, CHANGES_DIR, f.rel))
-      .catch(() => null);
-    newest = Math.max(newest, st?.mtimeMs ?? 0);
-  }
-  if (newest) return newest;
+  const known = (ms: number) => ms > 0 && ms <= now.getTime() + AHEAD_MS;
+  const latest = (times: number[]) =>
+    times.filter(known).reduce((a, t) => Math.max(a, t), 0);
+  const commits = async (args: string[]) =>
+    latest(
+      (await git.run(b.dir, ['log', '--format=%ct', ...args, '--']))
+        .split('\n')
+        .map((l) => Number(l) * 1000),
+    );
+  const times: number[] = [];
+  for (const f of own)
+    times.push(
+      await fs.stat(path.join(b.folder, CHANGES_DIR, f.rel)).then(
+        (s) => s.mtimeMs,
+        () => 0,
+      ),
+    );
   const last = own.reduce<ChangeFile | null>(
     (a, f) => (a && a.seq > f.seq ? a : f),
     null,
   );
-  if (last)
-    return (
-      Number(
-        (
-          await git.run(b.dir, ['log', '-1', '--format=%ct', last.tip, '--'])
-        ).trim(),
-      ) * 1000
-    );
-  return keeperLastSent(git, b.dir, keeperId, 'HEAD');
+  const file = latest(times) || (last ? await commits(['-1', last.tip]) : 0);
+  const by = ['--fixed-strings', `--author=<${installEmail(keeperId)}>`];
+  return (
+    Math.max(file, await commits([...by, 'HEAD'])) ||
+    (await commits(['--max-parents=0', 'HEAD'])) ||
+    null
+  );
 }
 
 /**
@@ -378,6 +389,7 @@ export async function takeOverFolder(
       b,
       files,
       origin.keeper.installId,
+      now,
     );
     if (last === null || now.getTime() - last <= TAKE_OVER_MS)
       throw new Error(STILL_ACTIVE);

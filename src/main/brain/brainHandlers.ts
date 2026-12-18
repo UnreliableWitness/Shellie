@@ -81,6 +81,7 @@ import {
   joinLink,
   NEWER_SHELLIE,
   repoJoinLink,
+  SCRUB_AGAIN,
   type FolderShareResult,
 } from '../../shared/brainShare';
 import type { Platform } from '../platform/Platform';
@@ -172,6 +173,7 @@ import {
 import type { Rasterize } from './convert';
 import { SCRUB_MIN_LENGTH } from './scrub';
 import { scrubWithUnsent, type ScrubResult } from './share/folder/scrubUnsent';
+import { gitDirOf, scrubUnfinished } from './share/folder/scrubMarker';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
@@ -447,16 +449,18 @@ async function stageable(
 
 /**
  * The runner's `commit` (and, with OUTSIDE_EDIT_MESSAGE, its `beforeJob`): rebuilds index.md from the pages, then
- * stages the job's output paths and commits them when anything changed, nothing else.
+ * stages the job's output paths and commits them when anything changed, nothing else. `onlyForPages`: as `refreshIndex`.
  */
 export function commitJobOutput(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
   message: string,
   brainName = 'Brain',
+  o: { onlyForPages?: boolean } = {},
 ): Promise<void> {
   return withBrainGit(brainDir, async () => {
-    await rebuildIndex(brainDir, brainName);
+    if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
+      await rebuildIndex(brainDir, brainName);
     const paths = await stageable(git, brainDir);
     if (!paths.length) return;
     await git.run(brainDir, ['add', '-A', '--', ...paths]);
@@ -515,7 +519,10 @@ export function discardJobOutput(
 }
 
 /** Whether what index.md lists differs from what it was when index.md was last committed. */
-async function pagesMoved(git: GitClient, dir: string): Promise<boolean> {
+async function pagesMoved(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+): Promise<boolean> {
   const at = (
     await git.run(dir, ['log', '-1', '--format=%H', '--', 'index.md'])
   ).trim();
@@ -525,12 +532,14 @@ async function pagesMoved(git: GitClient, dir: string): Promise<boolean> {
     return true;
   const added = await git.run(dir, [
     'ls-files',
+    '-z',
     '--others',
     '--exclude-standard',
     '--',
     ...listed,
   ]);
-  return added.trim() !== '';
+  // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
+  return added.split('\0').some((f) => f.endsWith('.md'));
 }
 
 /**
@@ -834,15 +843,21 @@ export function createBrainHandlers(
     let r: ScrubResult = { files: 0, skipped: 0 };
     // Under the brain's lock: no sync or job is half-way while commits are made again.
     await whenFree(b.path, async () => {
-      r = await saidPlainly(scrub);
+      r = await saidPlainly(scrub, b.path);
     });
     return r.sentBefore ? { ...r, note: SENT_BEFORE } : r;
   };
-  const saidPlainly = async (scrub: () => Promise<ScrubResult>) => {
+  /** `folder`: the brain's folder when it is in a Teams folder, where a scrub that broke off holds it. */
+  const saidPlainly = async (
+    scrub: () => Promise<ScrubResult>,
+    folder?: string,
+  ) => {
     try {
       return await scrub();
     } catch (e) {
       console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
+      if (folder && (await scrubUnfinished(await gitDirOf(d.git, folder))))
+        throw new Error(`The scrub stopped halfway. ${SCRUB_AGAIN}.`);
       throw new Error(
         'The scrub stopped halfway; check the brain folder with git status and try again',
       );

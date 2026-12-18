@@ -115,8 +115,11 @@ export const BrainSharingSchema = z.object({
     'newer',
   ]),
   heldFile: z.string().nullable(),
-  /** Why a push is held: a possible secret in `heldFile`, or a scan that could not run (`unchecked`). */
-  heldReason: z.enum(['secret', 'unchecked']).nullable().optional(),
+  /**
+   * Why a push is held: a possible secret in `heldFile`, a scan that could not run (`unchecked`), or on a `folder` home
+   * the removal of a secret that did not finish (`scrub`).
+   */
+  heldReason: z.enum(['secret', 'unchecked', 'scrub']).nullable().optional(),
   /** Commits not yet on the server (`origin/main..HEAD`). Filled in when a view is built; never stored. */
   ahead: z.number().int().optional(),
   /** Only on a `folder` home. */

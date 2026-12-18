@@ -624,6 +624,9 @@ describe('team row', () => {
     expect(text({ status: 'held', heldReason: 'unchecked' })).toBe(
       "Sending is held: the changes couldn't be checked for secrets.",
     );
+    expect(text({ status: 'held', heldReason: 'scrub' })).toBe(
+      'Nothing is sent until you remove the secret again.',
+    );
     expect(text({ status: 'unreachable', ahead: 2 })).toBe(
       "Shellie can't reach acme; 2 changes wait to be sent.",
     );

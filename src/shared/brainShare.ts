@@ -26,6 +26,9 @@ export function orgName(url: string): string {
 export const isFolderHome = (s: BrainSharing | null): boolean =>
   s?.home === 'folder';
 
+/** A brain in a Teams folder where removing a secret did not finish (`heldReason: 'scrub'`). */
+export const SCRUB_AGAIN = 'Nothing is sent until you remove the secret again';
+
 /** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */
 export const homeLabel = (s: BrainSharing): string =>
   s.home === 'folder' ? 'Teams' : orgName(s.homeOrganizationUrl);

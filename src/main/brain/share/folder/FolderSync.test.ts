@@ -23,6 +23,8 @@ import { FolderSync, LOOK_MS, WAIT_SAY_MS } from './FolderSync';
 import { CHANGES_DIR, listChangeFiles, MARKER } from './layout';
 import { jobKey, openLosses } from './losses';
 import { readRecord, writeRecord } from './record';
+import { beginScrub } from './scrubMarker';
+import { scrubWithUnsent } from './scrubUnsent';
 import {
   commit,
   git as plainGit,
@@ -490,6 +492,120 @@ describe('the status', () => {
       status: 'ok',
       heldFile: null,
       heldReason: null,
+    });
+  });
+
+  describe('a scrub that did not finish', () => {
+    // no check knows this for a secret
+    const VALUE = 'the cellar door opens with bluebird';
+    const OTHER = 'ask for marmalade at the desk';
+    const scrub = (a: Laptop, value = VALUE, g = plainGit) =>
+      scrubWithUnsent(g, a.b.dir, [value], { folder: true });
+    /** The scrub, with a git that cannot make commits again. */
+    const broken = (a: Laptop, value = VALUE) => {
+      const g = new GitClient();
+      const real = g.run.bind(g);
+      vi.spyOn(g, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('commit-tree')
+          ? Promise.reject(new Error('git is in trouble'))
+          : real(cwd, args, o),
+      );
+      return expect(scrub(a, value, g)).rejects.toThrow('git is in trouble');
+    };
+    const held = {
+      status: 'held',
+      heldFile: null,
+      heldReason: 'scrub',
+    };
+    const markerFile = (a: Laptop) =>
+      path.join(a.b.dir, '.git', 'shellie-scrub.json');
+
+    it('holds the brain, also after a restart, until the same value is scrubbed', async () => {
+      const a = await laptop(await starter());
+      await commit(a.b, 'wiki/p.md', `${VALUE}\n${OTHER}\n`);
+      await broken(a);
+      await a.sync.pull('x');
+      expect(a.sharing()).toMatchObject(held);
+      expect(await files()).toHaveLength(1);
+
+      const again = a.make();
+      await again.pull('x');
+      await again.pull('x', { byHand: true });
+      expect(a.sharing()).toMatchObject(held);
+      expect(await files()).toHaveLength(1);
+
+      // another value's scrub ends nothing but its own
+      await scrub(a, OTHER);
+      await again.pull('x');
+      expect(a.sharing()).toMatchObject(held);
+      expect(await files()).toHaveLength(1);
+
+      await scrub(a, ` ${VALUE} `);
+      await again.pull('x');
+      expect(a.sharing()).toMatchObject({ status: 'ok', heldReason: null });
+      expect(await files()).toHaveLength(2);
+      const b = await joiner('b');
+      const all = await plainGit.run(b.dir, ['log', '-p', 'HEAD']);
+      expect(all).not.toContain(VALUE);
+      expect(all).not.toContain(OTHER);
+    });
+
+    it('the note it leaves never holds the value, and has each value once', async () => {
+      const a = await laptop(await starter());
+      await commit(a.b, 'wiki/p.md', `${VALUE}\n${OTHER}\n`);
+      await broken(a);
+      await broken(a);
+      await broken(a, OTHER);
+      const text = await fs.readFile(markerFile(a), 'utf8');
+      for (const v of [VALUE, OTHER])
+        for (const form of [
+          v,
+          encodeURIComponent(v),
+          Buffer.from(v).toString('base64'),
+          Buffer.from(v).toString('hex'),
+        ])
+          expect(text).not.toContain(form);
+      const { values } = JSON.parse(text) as { values: { salt: string }[] };
+      expect(new Set(values.map((v) => v.salt)).size).toBe(2);
+      expect(values).toHaveLength(2);
+    });
+
+    it('a crash in the middle, or a note that cannot be read, holds it too', async () => {
+      const a = await laptop(await starter());
+      await a.sync.pull('x');
+      expect(a.sharing().status).toBe('ok');
+      // Shellie died right after it began: nothing else changed
+      await beginScrub(plainGit, a.b.dir, [VALUE], true);
+      await a.sync.pull('x');
+      expect(a.sharing()).toMatchObject(held);
+      await commit(a.b, 'wiki/p.md', `${VALUE}\n`);
+      await a.sync.pull('x');
+      expect(await files()).toHaveLength(1);
+      await scrub(a);
+      await a.sync.pull('x');
+      expect(a.sharing().status).toBe('ok');
+      expect(await files()).toHaveLength(2);
+
+      await fs.writeFile(markerFile(a), '{ half');
+      await commit(a.b, 'wiki/q.md', 'q\n');
+      await a.sync.pull('x');
+      expect(a.sharing()).toMatchObject(held);
+      expect(await files()).toHaveLength(2);
+    });
+
+    it('leaves no note when nothing was waiting to be sent', async () => {
+      const a = await laptop(await starter());
+      await commit(a.b, 'wiki/p.md', `${VALUE}\n`);
+      await a.sync.pull('x');
+      const g = new GitClient();
+      const real = g.run.bind(g);
+      vi.spyOn(g, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('git is in trouble'))
+          : real(cwd, args, o),
+      );
+      await expect(scrub(a, VALUE, g)).rejects.toThrow();
+      await expect(fs.readFile(markerFile(a))).rejects.toThrow('ENOENT');
     });
   });
 

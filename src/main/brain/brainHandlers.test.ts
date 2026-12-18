@@ -2585,6 +2585,34 @@ describe('brain handlers', () => {
       await sync.pull(id);
     });
 
+    it('a scrub that stops halfway says that nothing is sent, and the brain is not shared anew before it is done', async () => {
+      const { id, dir } = await shared();
+      await page(dir, 'sources/a.md', `a ${SECRET}\n`);
+      const bad = new GitClient();
+      const real = bad.run.bind(bad);
+      vi.spyOn(bad, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('commit-tree')
+          ? Promise.reject(new Error(`no ${SECRET}`))
+          : real(cwd, args, o),
+      );
+      h = createBrainHandlers({ ...work, git: bad });
+      await expect(h['brain:scrub'](id, SECRET)).rejects.toThrow(
+        'The scrub stopped halfway. Nothing is sent until you remove the secret again.',
+      );
+      h = createBrainHandlers(work);
+      await h['brain:stopSharing'](id);
+      await fs.rm(path.join(parent, 'Shellie brain - Acme'), {
+        recursive: true,
+      });
+      await expect(
+        h['brain:shareFolder']({ brainId: id, parent }),
+      ).rejects.toThrow('Nothing is sent until you remove the secret again');
+      await h['brain:scrub'](id, SECRET);
+      expect(
+        (await h['brain:shareFolder']({ brainId: id, parent })).status,
+      ).not.toBe('secrets');
+    });
+
     it('a scrub waits for a sync that holds the brain', async () => {
       const { id, dir } = await shared();
       await acquireLock(dir);

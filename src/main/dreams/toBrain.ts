@@ -15,6 +15,7 @@ import {
 } from '../../shared/dreams';
 import { oneLine } from '../../shared/text';
 import { dayKey } from '../../shared/time';
+import { isFolderHome } from '../../shared/brainShare';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brain/brainHandlers';
 import type { BrainStore } from '../brain/BrainStore';
 import { DREAM_PREFIX } from '../brain/brainCommits';
@@ -178,7 +179,9 @@ export async function addToBrain(
     dir,
     async () => {
       try {
-        await commitJobOutput(d.git, dir, OUTSIDE_EDIT_MESSAGE, brain.name);
+        await commitJobOutput(d.git, dir, OUTSIDE_EDIT_MESSAGE, brain.name, {
+          onlyForPages: isFolderHome(brain.sharing),
+        });
       } catch (e) {
         console.error(
           '[dreams] the brain’s own edits could not be committed',

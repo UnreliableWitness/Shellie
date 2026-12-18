@@ -186,6 +186,63 @@ describe('a scrub of a brain in a Teams folder', () => {
     );
   });
 
+  it('a set-aside commit of a brain shared anew is left with its old history unless that holds the value', async () => {
+    for (let i = 0; i < 3; i++) await commit(a, 'wiki/old.md', `old ${i}\n`);
+    await git.run(a.dir, ['rm', '-q', 'wiki/old.md']);
+    await git.run(a.dir, ['commit', '-q', '-m', 'old gone']);
+    const aside = await stray(a, 'mine\n', 'aside');
+    const anew = async () => {
+      const tree = (await git.run(a.dir, ['write-tree'])).trim();
+      const c = (
+        await git.run(a.dir, ['commit-tree', tree, '-m', 'Brain: shared'])
+      ).trim();
+      await git.run(a.dir, ['reset', '-q', '--hard', c]);
+      for (const r of await refs(a, 'refs/shellie/heads'))
+        await git.run(a.dir, ['update-ref', '-d', r.split(' ')[0]]);
+      await git.run(a.dir, ['update-ref', `refs/shellie/heads/${c}`, c]);
+    };
+    await anew();
+    const g = new GitClient();
+    const run = vi.spyOn(g, 'run');
+    await scrub(a, { g });
+    expect(await refs(a, 'refs/shellie/aside')).toEqual([
+      `refs/shellie/aside/${aside} ${aside}`,
+    ]);
+    // the old commits are not looked into one by one
+    expect(run.mock.calls.filter((c) => c[1].includes('ls-tree'))).toEqual([]);
+    expect(
+      await scrubWithUnsent(git, a.dir, ['old 1'.padEnd(6)], {
+        folder: true,
+      }).catch((e: Error) => e.message),
+    ).toContain('Give at least');
+    // in an old commit only, gone since
+    await scrubWithUnsent(git, a.dir, ['old gone'], { folder: true });
+    const [ref] = await refs(a, 'refs/shellie/aside');
+    expect(ref).not.toContain(aside);
+    expect(await subjects(a, ref.split(' ')[1])).toContain(REDACTED);
+  });
+
+  it.each([
+    ['a text', 'wiki/h.md', `${VALUE}\n`],
+    ['a name', `wiki/${VALUE}.md`, 'x\n'],
+  ])(
+    'finds the value in %s of a set-aside commit’s past',
+    async (_, rel, text) => {
+      const at = await head(a.dir);
+      await commit(a, rel, text);
+      await git.run(a.dir, ['rm', '-q', '--', `:(literal)${rel}`]);
+      await git.run(a.dir, ['commit', '-q', '-m', 'gone']);
+      const aside = await stray(a, 'mine\n', 'aside');
+      await git.run(a.dir, ['reset', '-q', '--hard', at]);
+      await scrub(a);
+      const [ref] = await refs(a, 'refs/shellie/aside');
+      const id = ref.split(' ')[1];
+      expect(id).not.toBe(aside);
+      for (const c of lines(await git.run(a.dir, ['rev-list', id])))
+        expect(await allOf(a, c)).not.toContain(VALUE);
+    },
+  );
+
   it('never rewrites a sent commit: it says so, and scrubs on top of it first', async () => {
     await commit(a, 'wiki/p.md', `sent ${VALUE}\n`);
     await sync(a);

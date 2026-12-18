@@ -16,11 +16,13 @@ import {
   scrubsName,
   scrubsText,
   scrubValues,
+  TEXT_SPECS,
 } from '../../scrub';
 import { headOf, lines, READ_FLAGS, withPrivateIndex } from '../gitUtil';
 import { HEADS } from './changeFiles';
 import { ASIDE, KEPT } from './exchange';
 import { LINE_MERGER } from './layout';
+import { beginScrub } from './scrubMarker';
 
 export type ScrubResult = {
   files: number;
@@ -33,6 +35,8 @@ export type ScrubResult = {
 const BATCH = 100;
 /** Looking for the value in all that was sent gives up after this long. */
 const SENT_MS = 120_000;
+
+type Values = ReturnType<typeof scrubValues>;
 
 type Commit = {
   id: string;
@@ -51,7 +55,8 @@ const replaceAll = (text: string, values: string[]) =>
 /**
  * Scrubs the brain's files (`scrubBrain`) and, in the same turn of its git queue so that no sync can send in between,
  * the commits that were not sent: those of a brain in a Teams folder (`folder`), and on every brain the ones set aside
- * when sharing stopped. A rewrite that fails leaves the brain as it was before it, and can be done again.
+ * when sharing stopped. A rewrite that fails leaves the brain as it was before it, and nothing is sent until the same
+ * scrub was done again (`beginScrub`).
  */
 export async function scrubWithUnsent(
   git: GitClient,
@@ -60,8 +65,16 @@ export async function scrubWithUnsent(
   o: { folder: boolean },
 ): Promise<ScrubResult> {
   const r = await withBrainGit(dir, async () => {
+    const rewrite = new Rewrite(git, dir, values);
+    const finish = await beginScrub(
+      git,
+      dir,
+      values,
+      o.folder && (await rewrite.waiting()),
+    );
     const done = await scrubBrainHeld(git, dir, values);
-    await new Rewrite(git, dir, values).run(o.folder);
+    await rewrite.run(o.folder);
+    await finish();
     return done;
   });
   if (!o.folder) return r;
@@ -77,8 +90,22 @@ async function wasSent(
   values: string[],
 ): Promise<boolean> {
   const heads = await refsUnder(git, dir, HEADS);
-  if (!heads.length) return false;
-  const { names, texts } = scrubValues(values);
+  return heads.length > 0 && bringsIn(git, dir, heads, [], scrubValues(values));
+}
+
+/**
+ * Whether a commit up to `tips` that `not` lacks brought a value in, by a file's text or its name: one pass over what
+ * each commit changed. `only`: the files whose text counts (pathspecs), read as text whatever git takes them for.
+ */
+async function bringsIn(
+  git: GitClient,
+  dir: string,
+  tips: string[],
+  not: string[],
+  { names, texts }: Values,
+  only: string[] = [],
+): Promise<boolean> {
+  const range = [...tips, ...not.map((c) => `^${c}`)];
   const specs = names
     .filter((v) => !/[\r\n]/.test(v))
     .map((v) => `*${v.replace(/[*?[\]\\]/g, '\\$&')}*`);
@@ -87,7 +114,7 @@ async function wasSent(
     const named = await git.run(
       dir,
       ['rev-list', '--full-history', '-n1', '--stdin'],
-      { input: `${[...heads, '--', ...specs].join('\n')}\n` },
+      { input: `${[...range, '--', ...specs].join('\n')}\n` },
     );
     if (named.trim()) return true;
   }
@@ -106,8 +133,10 @@ async function wasSent(
       '-U0',
       '--src-prefix=a/',
       '--dst-prefix=b/',
-      ...heads,
+      ...(only.length ? ['--text', '--full-history'] : []),
+      ...range,
       '--',
+      ...only,
     ],
     {
       match: (text) => texts.some((v) => text.includes(v)),
@@ -148,38 +177,109 @@ class Rewrite {
     this.texts = v.texts;
   }
 
+  /** Whether anything that a sync would send could hold the value: a commit, or a file a scrub or a sync commits. */
+  async waiting(): Promise<boolean> {
+    const { git, dir } = this;
+    const changed = await git.run(dir, [
+      'status',
+      '--porcelain',
+      '--',
+      'sources',
+      'wiki',
+      'reads',
+      'index.md',
+      'log.md',
+      'brain',
+    ]);
+    if (changed.trim()) return true;
+    const tips = [await headOf(git, dir), ...(await refsUnder(git, dir, KEPT))];
+    const { todo } = await this.unsent(tips, await refsUnder(git, dir, HEADS));
+    return todo.length > 0;
+  }
+
+  /**
+   * The commits up to `tips` that were not sent, each after its parents; `sent` with the line's own merges, which are
+   * of sent commits only. Every machine makes the same merge: another id would fork the line.
+   */
+  private async unsent(
+    tips: string[],
+    sent: string[],
+  ): Promise<{ todo: Commit[]; sent: string[] }> {
+    const todo = await this.commits(tips, sent);
+    const line = todo.filter(
+      (c) => c.parents.length > 1 && c.author[1] === LINE_MERGER.email,
+    );
+    if (!line.length) return { todo, sent };
+    const all = [...sent, ...line.map((c) => c.id)];
+    return { todo: await this.commits(tips, all), sent: all };
+  }
+
+  /**
+   * Whether a set-aside commit, or one before it that was not sent, holds the value. Of a brain shared anew that is
+   * its whole old history, so this looks at what each commit changed, never at every file of each.
+   */
+  private async holds(tip: string, sent: string[]): Promise<boolean> {
+    const range = await this.unsent([tip], sent);
+    const values = { names: this.names, texts: this.texts };
+    // a value of several lines can come together over several commits
+    if (this.texts.some((v) => /[\r\n]/.test(v))) return true;
+    if (range.todo.some((c) => this.texts.some((v) => c.message.includes(v))))
+      return true;
+    // what it started from: held from before, so no commit brings it in
+    const below = this.below(range.todo);
+    if ((await this.grep(below, this.texts)).size) return true;
+    for (const c of below) {
+      const names = await this.git.run(this.dir, [
+        'ls-tree',
+        '-r',
+        '-z',
+        '--full-tree',
+        '--name-only',
+        c,
+      ]);
+      if (this.names.some((v) => names.includes(v))) return true;
+    }
+    return bringsIn(
+      this.git,
+      this.dir,
+      [tip],
+      range.sent,
+      values,
+      TEXT_SPECS,
+    ).catch(() => true); // when it cannot be told, the rewrite finds out
+  }
+
+  /** The parents of `commits` that are not among them. */
+  private below(commits: Commit[]): string[] {
+    const ids = new Set(commits.map((c) => c.id));
+    return [
+      ...new Set(commits.flatMap((c) => c.parents).filter((p) => !ids.has(p))),
+    ];
+  }
+
   /**
    * Makes the unsent commits again, oldest first, and moves the branch and the refs at once. Everything up to that is
    * new objects only.
    */
   async run(folder: boolean): Promise<void> {
     const { git, dir } = this;
-    const [kept, aside] = await Promise.all([
+    const [kept, setAside] = await Promise.all([
       folder ? refsUnder(git, dir, KEPT) : [],
       refsUnder(git, dir, ASIDE),
     ]);
-    if (!folder && !aside.length) return;
+    if (!folder && !setAside.length) return;
     const head = await headOf(git, dir);
-    const tips = [...(folder ? [head] : []), ...kept, ...aside];
     // Not shared any more: what was sent is in the history, which a scrub leaves alone.
     const sent = folder ? await refsUnder(git, dir, HEADS) : [head];
-    let todo = await this.commits(tips, sent);
-    // The line's own merges are of sent commits only, and every machine makes the same: another id would fork it.
-    const line = todo.filter(
-      (c) => c.parents.length > 1 && c.author[1] === LINE_MERGER.email,
-    );
-    if (line.length)
-      todo = await this.commits(tips, [...sent, ...line.map((c) => c.id)]);
+    const aside: string[] = [];
+    for (const c of setAside) if (await this.holds(c, sent)) aside.push(c);
+    const tips = [...(folder ? [head] : []), ...kept, ...aside];
+    if (!tips.length) return;
+    const { todo } = await this.unsent(tips, sent);
     if (!todo.length) return;
     this.old = new Map(todo.map((c) => [c.id, c]));
     const ids = [...this.old.keys()];
-    const below = todo
-      .flatMap((c) => c.parents)
-      .filter((p) => !this.old.has(p));
-    this.withValue = await this.grep(
-      [...new Set([...ids, ...below])],
-      this.texts,
-    );
+    this.withValue = await this.grep([...ids, ...this.below(todo)], this.texts);
     this.withId = await this.grep(
       ids,
       ids.map((c) => c.slice(0, 7)),

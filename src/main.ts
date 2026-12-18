@@ -34,6 +34,7 @@ import {
 import {
   BRAIN_HOME_CONNECTION_ID,
   NEWER_SHELLIE,
+  isFolderHome,
   isJoinLink,
 } from './shared/brainShare';
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
@@ -1442,6 +1443,13 @@ async function boot(): Promise<void> {
         return !!b && isAutomatic(b, installIdHere);
       },
     });
+    /** Commits what a job or a person changed; in a Teams folder the index goes with changed pages only. */
+    const commitOutput = async (id: string, message: string) => {
+      const b = brainOf(id);
+      await commitJobOutput(git, b.path, message, b.name, {
+        onlyForPages: isFolderHome(b.sharing),
+      });
+    };
     // A folder brain's scratch files, outside the brain and the Teams folder: the syncer, share and join use the same.
     const brainWorkDir = (id: string) => path.join(userData, 'brain-work', id);
     // Shared brains, through git or a Teams folder: synced before each job, every few minutes and after each commit.
@@ -1450,10 +1458,7 @@ async function boot(): Promise<void> {
       git,
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
-      commitOutsideEdits: async (id) => {
-        const b = brainOf(id);
-        await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
-      },
+      commitOutsideEdits: (id) => commitOutput(id, OUTSIDE_EDIT_MESSAGE),
       installId: installIdHere,
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
@@ -1530,14 +1535,12 @@ async function boot(): Promise<void> {
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
-        const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
-        await commitJobOutput(git, b.path, message, b.name);
+        await commitOutput(id, message);
       },
       beforeJob: async (id) => {
-        const b = brainOf(id);
-        await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
+        await commitOutput(id, OUTSIDE_EDIT_MESSAGE);
         // After the outside edits are committed, so the merge runs on a clean tree; the job runs on the server's latest.
         await brainSyncing.beforeJob(id);
       },
