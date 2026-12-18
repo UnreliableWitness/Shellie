@@ -1,7 +1,7 @@
 import { writeReady, type Brain, type BrainJob } from '../../shared/brain';
 import { dayKey } from '../../shared/budget';
 import type { GitClient } from '../services/GitClient';
-import { PENDING } from './bookPass';
+import { anyPending, PENDING } from './bookPass';
 import type { BrainJobRunner } from './jobs';
 import { nextToWrite, stampReads, writePrompt, written } from './reads';
 
@@ -80,11 +80,6 @@ export function createReadsHooks(d: {
         else settling.delete(id);
       });
   };
-  const anyPending = (id: string) =>
-    d
-      .runner()
-      .jobs(id)
-      .some((j) => PENDING.has(j.status));
 
   const readsPass = async (id: string) => {
     if (checking.has(id) || settling.has(id)) return;
@@ -93,7 +88,7 @@ export function createReadsHooks(d: {
       const b = d.brains.get(id);
       if (!b || b.archived || !b.options.writeLongReads || !writeReady(b))
         return;
-      if (anyPending(id)) return;
+      if (anyPending(d.runner(), id)) return;
       if (d.tokensToday(id) >= b.options.dailyTokenCap / 2) return;
       const day = dayKey(now());
       const started = b.readsPass?.day === day ? b.readsPass.started : 0;
@@ -103,7 +98,7 @@ export function createReadsHooks(d: {
         .map(([t]) => t);
       const target = await nextToWrite(b.path, new Set(failed));
       // Judged after the reads and queued in the same turn, so nothing queues in between.
-      if (!target || anyPending(id) || settling.has(id)) return;
+      if (!target || anyPending(d.runner(), id) || settling.has(id)) return;
       d.runner().enqueue(id, 'write', null, { background: true, target });
       settle(
         id,
