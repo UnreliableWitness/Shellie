@@ -9,6 +9,7 @@ import {
   type BrainFinding,
   type BrainJob,
 } from '../../shared/brain';
+import type { JobPrompt } from './jobs';
 import { readTidy } from './tidy';
 import { createTidyHooks, TIDY_RETRY_MS } from './tidyHooks';
 
@@ -48,8 +49,10 @@ const make = () =>
     now: () => now,
   });
 
-const input = (prompt: string | null | undefined): BrainFinding[] =>
-  JSON.parse((prompt ?? '').replace(/^\/tidy /, '')) as BrainFinding[];
+const input = (prompt: JobPrompt): BrainFinding[] =>
+  JSON.parse(
+    (typeof prompt === 'string' ? prompt : '').replace(/^\/tidy /, ''),
+  ) as BrainFinding[];
 const end = (j: BrainJob, status: BrainJob['status']): BrainJob => ({
   ...j,
   status,
@@ -114,7 +117,9 @@ describe('the tidy job', () => {
 
   it('has nothing to do when nothing is fixable', async () => {
     found = [];
-    expect(await make().promptFor(tidyJob('j1'))).toBeNull();
+    expect(await make().promptFor(tidyJob('j1'))).toEqual({
+      skip: 'Nothing to tidy',
+    });
   });
 
   it('a finding two runs left standing is set aside: the third run does not get it', async () => {
@@ -128,7 +133,9 @@ describe('the tidy job', () => {
     expect((await readTidy(dir)).findings).toEqual({
       [findingKey(finding(2))]: { attempts: 2 },
     });
-    expect(await h.promptFor(tidyJob('j3'))).toBeNull();
+    expect(await h.promptFor(tidyJob('j3'))).toEqual({
+      skip: 'Nothing to tidy',
+    });
     expect((await h.sorted(brain, found)).setAside).toEqual([finding(2)]);
     expect(changed).toEqual(['b1', 'b1']);
   });

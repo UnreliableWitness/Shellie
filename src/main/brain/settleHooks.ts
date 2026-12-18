@@ -5,7 +5,8 @@ import {
   updateConflicts,
   type ConflictsFile,
 } from './conflicts';
-import type { BrainJobRunner } from './jobs';
+import { NOTHING_TO_REEVALUATE } from './jobResults';
+import type { BrainJobRunner, JobPrompt } from './jobs';
 import { writeState } from './state';
 
 const NO_DECISION = 'The settle wrote no decision page';
@@ -34,12 +35,14 @@ export function createSettleHooks(d: {
   const now = d.now ?? (() => new Date());
   const update = d.update ?? ((dir, change) => updateConflicts(dir, change));
   return {
-    promptFor: async (job: BrainJob): Promise<string | null | undefined> => {
+    promptFor: async (job: BrainJob): Promise<JobPrompt> => {
       if (job.kind !== 'settle') return undefined;
       const dir = d.brainDir(job.brainId);
-      if (!dir || !job.conflict) return null;
+      if (!dir || !job.conflict) return { skip: NOTHING_TO_REEVALUATE };
       const rec = (await readConflicts(dir)).conflicts[job.conflict]?.settled;
-      return rec ? `/settle ${JSON.stringify(rec.decision)}` : null;
+      return rec
+        ? `/settle ${JSON.stringify(rec.decision)}`
+        : { skip: NOTHING_TO_REEVALUATE };
     },
 
     afterJob: async (job: BrainJob): Promise<void> => {
