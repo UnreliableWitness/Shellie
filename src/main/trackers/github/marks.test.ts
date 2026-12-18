@@ -83,6 +83,44 @@ describe('githubMarks.updateItemTags', () => {
     ]);
   });
 
+  it("does not put a claim beside another computer's live claim, and writes nothing", async () => {
+    const { marks, calls } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: ghIssue('web', 3, {
+          labels: [{ name: 'triaging' }, { name: 'triaging-0a0b0c' }],
+        }),
+      },
+    });
+    await expect(
+      marks.updateItemTags(
+        3,
+        Date.parse(UPDATED),
+        ['triaging', 'triaging-3fa9c1'],
+        'web',
+      ),
+    ).resolves.toBe('moved');
+    expect(calls.map((c) => c.method)).toEqual(['GET']);
+  });
+
+  it('claims beside a lone mark with no claim tag: no claim is live', async () => {
+    const { marks } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: ghIssue('web', 3, { labels: [{ name: 'triaging-0a0b0c' }] }),
+      },
+      'POST /repos/acme/web/labels': { body: {} },
+      'PUT /repos/acme/web/issues/3/labels': { body: [] },
+      'DELETE /repos/acme/web/labels/triaging-0a0b0c': { status: 204 },
+    });
+    await expect(
+      marks.updateItemTags(
+        3,
+        Date.parse(UPDATED),
+        ['triaging', 'triaging-3fa9c1'],
+        'web',
+      ),
+    ).resolves.toBe('ok');
+  });
+
   it('is moved when the issue changed since the read, and writes nothing', async () => {
     const { marks, calls } = make({
       'GET /repos/acme/web/issues/3': {

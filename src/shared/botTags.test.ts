@@ -8,6 +8,7 @@ import {
   riskOf,
   sizeOf,
   claimIs,
+  TRIAGE_OPS,
   withClaim,
   withFailed,
   withTriage,
@@ -51,6 +52,16 @@ describe('bot tags', () => {
     expect(claimIs(['triaging', 'triaging-00c1a1'], '00c1a1')).toBe(true);
     expect(claimIs(['triaging', 'triaging-beef00'], '00c1a1')).toBe(false);
     expect(claimIs(['triaging-00c1a1'], '00c1a1')).toBe(false);
+    // Two computers' marks on one item: the smallest wins, in whatever order they are.
+    const both = ['triaging', 'triaging-beef00', 'Triaging-00C1A1'];
+    expect(claimIs(both, '00c1a1')).toBe(true);
+    expect(claimIs(both, 'beef00')).toBe(false);
+    expect(claimIs([...both].reverse(), '00c1a1')).toBe(true);
+    expect(claimIs([...both].reverse(), 'beef00')).toBe(false);
+    expect(TRIAGE_OPS.withoutMark(both, 'beef00')).toEqual([
+      'triaging',
+      'Triaging-00C1A1',
+    ]);
   });
   it('finishes a triage', () => {
     expect(withTriage(['a', 'triaging'], { size: 'm', risk: 'high' })).toEqual([

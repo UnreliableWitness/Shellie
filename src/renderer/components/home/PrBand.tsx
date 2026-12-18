@@ -22,13 +22,15 @@ const VOTE: Record<string, string> = {
   '-10': 'Rejected',
 };
 
-function votesText(v: HomePr['votes']): string {
+function votesText(v: HomePr['votes'], github: boolean): string {
   const parts = [
     v.approved && `${v.approved} approved`,
     v.waiting && `${v.waiting} waiting`,
     v.rejected && `${v.rejected} rejected`,
   ].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'No votes yet';
+  if (parts.length) return parts.join(', ');
+  // GitHub has reviews where Azure DevOps has votes.
+  return github ? 'No reviews yet' : 'No votes yet';
 }
 
 function PrRow({ row, kind }: { row: Row; kind: Kind }) {
@@ -62,8 +64,11 @@ function PrRow({ row, kind }: { row: Row; kind: Kind }) {
       {pr.isDraft && <span className="home-badge">Draft</span>}
       {pr.conflicts && <span className="home-badge is-red">Conflicts</span>}
       <span className="muted small">
-        {pr.repo} · {kind === 'my-pr' ? votesText(pr.votes) : pr.author} ·{' '}
-        {ago(pr.createdAt)}
+        {pr.repo} ·{' '}
+        {kind === 'my-pr'
+          ? votesText(pr.votes, connection.provider === 'github')
+          : pr.author}{' '}
+        · {ago(pr.createdAt)}
         {vote && ` · ${vote}`}
       </span>
     </button>

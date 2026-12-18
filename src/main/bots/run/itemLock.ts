@@ -23,6 +23,8 @@ import type { Held, Lock } from './lock';
  *             the bot wrote on the item itself: then the claim always comes off
  */
 export const CLAIM_JITTER_MS = 20_000;
+/** How long a claim that won beside another mark waits for its loser to take that mark off. */
+const LOSER_WAIT_MS = 1000;
 /** A claim nobody finished in this long is taken over: its computer went to sleep. */
 export const STALE_CLAIM_MS = 30 * 60_000;
 /** Failures of one item on this computer after which it is left alone. */
@@ -128,13 +130,37 @@ async function claimTags(
   if (claimed !== 'ok') return null;
   // GitHub tests the revision and writes in two calls: wait until a claim that raced this one has landed too.
   const settle = d.tracker.marks.claimSettleMs;
-  if (settle) await new Promise((resolve) => setTimeout(resolve, settle));
-  const mine = await d.tracker.items
-    .forBot(o.place, o.itemId, o.repo)
-    .catch(() => null);
+  const wait = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+  if (settle) await wait(settle);
+  const readBack = () =>
+    d.tracker.items.forBot(o.place, o.itemId, o.repo).catch(() => null);
+  let mine = await readBack();
   // The read failed: the write was accepted, and that is all there is to go on.
   if (!mine) return item.rev + 1;
-  return ops.claimIs(mine.tags, token) ? mine.rev : null;
+  // Lost (to a smaller mark): this computer's own mark comes off, never the winner's. Left on, it goes at takeover.
+  const lose = async (tags: string[]) => {
+    if (hasTag(tags, ops.claimMark(token)))
+      await writeTags(d, o, (t) => ops.withoutMark(t, token)).catch(
+        () => undefined,
+      );
+    return null;
+  };
+  if (!ops.claimIs(mine.tags, token)) return lose(mine.tags);
+  // Won, beside another computer's mark: its computer takes that off now. The revision kept for the release is the
+  // one after, or the release would find the item changed and leave the claim on.
+  for (
+    let tries = 0;
+    tries < 3 && ops.claimMarks(mine.tags).length > 1;
+    tries += 1
+  ) {
+    await wait(Math.max(settle ?? 0, LOSER_WAIT_MS));
+    const again = await readBack();
+    if (!again) break;
+    if (!ops.claimIs(again.tags, token)) return lose(again.tags);
+    mine = again;
+  }
+  return mine.rev;
 }
 
 /** A work item lock under a kind's tags. The target is the item as `forBot` read it just before. */

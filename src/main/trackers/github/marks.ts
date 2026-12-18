@@ -75,9 +75,11 @@ export function githubMarks(
   return {
     /**
      * Labels the tags need are made first; then the issue is read and, while its `updated_at` is still `rev`, its
-     * labels are replaced whole at once, so the window between the test and the write is one read. Two computers
-     * whose reads both land in it both get `ok`: the item lock waits `claimSettleMs` before its read-back, so by then
-     * the later write has landed and only its computer finds its own claim mark.
+     * labels are replaced whole at once, so the window between the test and the write is one read. A claim is not
+     * written beside another computer's live claim already on the issue. Two computers whose reads both land in the
+     * window both get `ok`, and GitHub was seen to merge their two label sets (both marks on the issue, 9 rounds in
+     * 10 on the test repo): the item lock waits `claimSettleMs` before its read-back, and there the smallest mark
+     * wins (`claimIs`); the other computer takes its own mark off.
      */
     async updateItemTags(id, rev, tags, repo) {
       if (repo === null) return 'gone';
@@ -94,8 +96,23 @@ export function githubMarks(
           ),
         };
       };
+      // A claim this write puts on: a mark in `tags` with its claim tag beside it, not on the issue yet.
+      const adding = tags.flatMap((l) => {
+        const m = /^(.+)-[0-9a-f]{6}$/i.exec(l.trim());
+        return m && hasTag(tags, m[1]) ? [{ claim: m[1], mark: l }] : [];
+      });
+      // Another computer's live claim (its claim tag and its mark) is on the issue already: ours does not go beside
+      // it. Same revision or not, GitHub may show the issue as it was before that write.
+      const rival = (has: string[]) =>
+        adding.some(
+          (a) =>
+            !hasTag(has, a.mark) &&
+            hasTag(has, a.claim) &&
+            has.some((l) => isClaimMark(l, [a.claim]) && !hasTag(tags, l)),
+        );
       let now = await read();
       if (typeof now === 'string') return now;
+      if (rival(now.has)) return 'moved';
       const path = repoPath(owner, now.repo);
       const has = now.has;
       const missing = tags.filter((t) => !hasTag(has, t));
@@ -111,6 +128,7 @@ export function githubMarks(
       if (missing.length > 0) {
         now = await read();
         if (typeof now === 'string') return now;
+        if (rival(now.has)) return 'moved';
       }
       try {
         await client.rest('PUT', `${path}/issues/${id}/labels`, {

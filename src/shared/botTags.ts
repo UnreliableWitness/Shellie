@@ -97,9 +97,24 @@ export function tagOps(t: KindTags) {
       claimMark(token),
     ],
     withoutClaim,
-    /** Whether the claim on these tags is the one made with `token`. */
-    claimIs: (tags: string[], token: string) =>
-      hasTag(tags, t.claim) && hasTag(tags, claimMark(token)),
+    /** The claim marks of this kind on these tags, as written. */
+    claimMarks: (tags: string[]) => tags.filter((x) => mark.test(x.trim())),
+    /**
+     * Whether the claim on these tags is the one made with `token`. Two computers' marks can both be on an item
+     * (GitHub merges two label writes at the same moment; Azure DevOps was seen to accept both): of those the
+     * smallest wins, which every computer works out the same from the same tags.
+     */
+    claimIs: (tags: string[], token: string) => {
+      if (!hasTag(tags, t.claim)) return false;
+      const marks = tags
+        .filter((x) => mark.test(x.trim()))
+        .map((x) => x.trim().toLowerCase())
+        .sort();
+      return marks[0] === claimMark(token).toLowerCase();
+    },
+    /** Only this computer's mark comes off: the claim tag and the winner's mark stay. */
+    withoutMark: (tags: string[], token: string) =>
+      without(tags, claimMark(token)),
     withFailed: (tags: string[]) => withTag(withoutClaim(tags), t.failed),
     withoutFailed,
     /** Finished: the claim and any failure come off, the done tag goes on. */
