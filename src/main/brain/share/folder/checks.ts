@@ -22,7 +22,7 @@ export async function requireGit(git: GitRun, dir: string): Promise<void> {
   const out = (await git.run(dir, ['--version'])).trim();
   const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(out);
   if (!m)
-    throw new OldGitError(
+    throw new Error(
       `Shellie could not read the git version for a Teams folder ("${out.slice(0, 80)}").`,
     );
   const [major, minor] = [Number(m[1]), Number(m[2])];

@@ -63,9 +63,9 @@ describe('requireGit', () => {
   });
 
   it('throws when the version cannot be read', async () => {
-    await expect(requireGit(fake('nonsense'), dir)).rejects.toThrow(
-      /could not read the git version/,
-    );
+    const run = requireGit(fake('nonsense'), dir);
+    await expect(run).rejects.toThrow(/could not read the git version/);
+    await expect(run).rejects.not.toBeInstanceOf(OldGitError);
   });
 });
 

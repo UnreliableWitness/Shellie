@@ -148,6 +148,45 @@ describe('unsentSecretFile with merges', () => {
     return { base, side, main, tip };
   };
 
+  /** Like `conflicted`, but the side's line holds the secret; the resolution is written by hand. */
+  const conflictedKeeping = async (resolution: string, sideLine: string) => {
+    const base = await commit({ 'f.md': 'one\ntwo\nthree\n' }, 'base');
+    await git.run(dir, ['checkout', '-q', '-b', 'side']);
+    const side = await commit({ 'f.md': `one\n${sideLine}\nthree\n` }, 'side');
+    await git.run(dir, ['checkout', '-q', 'main']);
+    const main = await commit({ 'f.md': 'one\nMAIN\nthree\n' }, 'main');
+    await git.run(dir, ['merge', 'side']).catch(() => undefined);
+    await fs.writeFile(path.join(dir, 'f.md'), resolution);
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '--no-edit']);
+    const tip = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    return { base, side, main, tip };
+  };
+
+  it('does not report a kept side line secret next to a new clean line', async () => {
+    const { base, side, main, tip } = await conflictedKeeping(
+      `one\ntoken ${TOKEN}\nclean new\nthree\n`,
+      `token ${TOKEN}`,
+    );
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, new Set([side, main]), {
+        merges: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('finds a new secret line written next to a kept side line', async () => {
+    const { base, side, main, tip } = await conflictedKeeping(
+      `one\nside text\nnew ${TOKEN}\nthree\n`,
+      'side text',
+    );
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, new Set([side, main]), {
+        merges: true,
+      }),
+    ).toBe('f.md');
+  });
+
   it('finds what a hand-resolved merge adds itself, only in the merge mode', async () => {
     const { base, tip } = await conflicted(`one\ntoken ${TOKEN}\nthree\n`);
     expect(await unsentSecretFile(dir, `${base}..${tip}`)).toBeNull();

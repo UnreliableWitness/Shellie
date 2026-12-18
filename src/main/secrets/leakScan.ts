@@ -64,12 +64,7 @@ class DiffReader {
   ) {}
 
   line(line: string): void {
-    if (line.startsWith('diff --git ')) {
-      this.fileEnd();
-      this.file = null;
-      this.inHunk = false;
-      this.combined = '';
-    } else if (line.startsWith('diff --cc ')) {
+    if (line.startsWith('diff --git ') || line.startsWith('diff --cc ')) {
       this.fileEnd();
       this.file = null;
       this.inHunk = false;
