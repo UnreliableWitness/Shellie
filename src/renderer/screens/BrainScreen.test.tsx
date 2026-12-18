@@ -1216,6 +1216,19 @@ describe('BrainScreen of a brain in a Teams folder', () => {
     expect(await screen.findByText(note)).toBeInTheDocument();
     expect(said().join()).not.toContain('Done');
   });
+  it('the scrub form speaks of the Teams folder, not of a server', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    expect(
+      screen.getByText(
+        "This brain is shared. Files already sent stay in the Teams folder and in SharePoint's history; a real secret that got out must be changed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/The server keeps/)).not.toBeInTheDocument();
+  });
   it('what stays in Teams after a scrub is said until the person closes it', async () => {
     const note = 'Files already sent stay in the Teams folder.';
     await doScrub({ files: 1, sentBefore: true, note });

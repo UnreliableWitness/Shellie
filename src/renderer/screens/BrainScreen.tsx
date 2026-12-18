@@ -23,6 +23,7 @@ import {
   useShareEndedUnseen,
 } from '../components/brain/share/shareWait';
 import { FolderStatus } from '../components/brain/FolderStatus';
+import { sharedWarning } from '../components/brain/sharing';
 import { SharedStatus } from '../components/brain/SharedStatus';
 import {
   refreshWiki,
@@ -631,7 +632,7 @@ export function BrainScreen({
             jobs={brain.jobs}
             skillsReady={picturesReady(brain)}
             canWrite={writeReady(brain)}
-            shared={brain.sharing !== null}
+            sharedWarning={sharedWarning(brain.sharing)}
             conflicts={conflicts.open}
             onSettle={(id) => openSettle(id, 'read')}
             onExplore={() => {

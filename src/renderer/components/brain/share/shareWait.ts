@@ -10,6 +10,7 @@ import {
 import { errorMessage } from '../../../../shared/errors';
 import type { Channels } from '../../../../shared/ipc';
 import { api } from '../../../api';
+import { guideRunEnded, shareKey } from '../guide/guideCount';
 
 export type Where = 'company' | 'customer' | 'repo';
 type Folder = { path: string; name: string };
@@ -82,7 +83,10 @@ const forget = (brainId: string) => {
 const patch = (brainId: string, id: number, change: Partial<Run>): boolean => {
   const run = runs.get(brainId);
   if (run?.id !== id) return false;
-  runs.set(brainId, { ...run, ...change });
+  const next = { ...run, ...change };
+  runs.set(brainId, next);
+  if (run.phase !== 'ended' && next.phase === 'ended')
+    guideRunEnded(shareKey(brainId), isShared(next));
   emit();
   return true;
 };
@@ -139,6 +143,7 @@ function listen(brainId: string, id: number): () => void {
           const keep = b && !b.archived && (b.sharing || !wasShared);
           if (keep || runs.get(brainId)?.id !== id) return;
           forget(brainId);
+          guideRunEnded(shareKey(brainId), false);
           emit();
         },
         () => undefined,

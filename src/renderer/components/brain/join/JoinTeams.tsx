@@ -10,6 +10,7 @@ import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { BusyBar } from '../BusyBar';
 import { Guide } from '../guide/Guide';
+import { useGuideCount } from '../guide/guideCount';
 import { joinTeamsSteps, type GuideStep } from '../guide/guideSteps';
 import {
   AddFolderLines,
@@ -25,6 +26,7 @@ import { useStepFocus } from '../share/useStepFocus';
 import { JoinedBrain, joinedSteps } from './JoinedBrain';
 import {
   isBrainOf,
+  joinKey,
   placeToOpen,
   startJoin,
   theBrain,
@@ -164,6 +166,14 @@ export function JoinTeams({
   );
   const steps = joined ? joinedSteps(checked) : checked;
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
+  useGuideCount({
+    way: 'teams',
+    kind: 'join',
+    step: open?.id,
+    key: place && joinKey(place),
+    under: joining,
+    over: joined !== undefined,
+  });
   const { guide, pressed } = useStepFocus(
     // What there is to do first shows with the first look: the press that opened the guide counts until then.
     open && `${open.id}${look ? '' : ':looking'}`,

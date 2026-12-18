@@ -147,6 +147,12 @@
   border-top: 1px solid var(--line);
   color: var(--warn);
 }
+/* In a narrow window the question takes a row of its own, so no button is pushed out of view. */
+@media (max-width: 1099px) {
+  .conn-confirm {
+    flex-wrap: wrap;
+  }
+}
 .rates {
   width: 100%;
   border-collapse: collapse;
@@ -1908,8 +1914,9 @@
   border-color: var(--warn);
   background: var(--warn-bg);
 }
-.guide-step.is-todo {
-  opacity: 0.6;
+/* Quieter than the open step, and still readable: no opacity, which took the note under 3:1. */
+.guide-step.is-todo h3 {
+  color: var(--muted);
 }
 .step-mark.is-problem {
   border: 1px solid var(--warn);

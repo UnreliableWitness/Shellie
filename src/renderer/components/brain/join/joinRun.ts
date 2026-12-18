@@ -6,6 +6,7 @@ import { pathTextKey } from '../../../../shared/samePath';
 import { api } from '../../../api';
 import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
+import { guideRunEnded } from '../guide/guideCount';
 import { lastPart } from '../guide/TeamsParts';
 
 /** What is joined: the brain in a Teams folder, or the one a link or repo address leads to. */
@@ -49,7 +50,7 @@ const guides = new Set<{ key: string; joined: (brain: Brain) => void }>();
 type Follower = { stop: () => void; restart: () => void; project?: Project };
 const followers = new Map<string, Follower>();
 
-const keyOf = (p: JoinPlace) =>
+export const joinKey = (p: JoinPlace) =>
   p.way === 'teams' ? `teams:${pathTextKey(p.folder)}` : `git:${p.link.trim()}`;
 
 const set = (key: string, run: JoinRun | null) => {
@@ -106,6 +107,7 @@ const giveUp = (key: string, error: string) => {
   unfollow(key);
   const run = runs.get(key);
   if (run) set(key, { ...run, error, seen: false, lost: true });
+  guideRunEnded(key, false);
 };
 
 /** It ended well: the guide that shows it goes on, and who is elsewhere is told. */
@@ -113,6 +115,7 @@ const succeed = (key: string, brain: Brain) => {
   unfollow(key);
   ended.add(key);
   set(key, null);
+  guideRunEnded(key, true);
   const guide = [...guides].find((g) => g.key === key);
   if (guide) guide.joined(brain);
   else
@@ -163,7 +166,7 @@ function follow(key: string, place: JoinPlace, project?: Project) {
 export const followJoins = (): (() => void) =>
   api().on('brain:joinProgress', ({ folder, read, of }) => {
     const place: JoinPlace = { way: 'teams', folder };
-    const key = keyOf(place);
+    const key = joinKey(place);
     const run = runs.get(key);
     if (run ? run.error !== null && !run.lost : ended.has(key)) return;
     set(key, {
@@ -197,7 +200,7 @@ export function useJoinRun(
   place: JoinPlace | null,
   joined: (brain: Brain) => void,
 ): JoinRun | undefined {
-  const key = place && keyOf(place);
+  const key = place && joinKey(place);
   const run = useSyncExternalStore(subscribe, () =>
     key === null ? undefined : runs.get(key),
   );
@@ -237,7 +240,7 @@ export async function startJoin(
   project: Project | null,
   call: () => Promise<Brain>,
 ): Promise<void> {
-  const key = keyOf(place);
+  const key = joinKey(place);
   if (runs.get(key)?.error === null) return;
   unfollow(key);
   ended.delete(key);
@@ -253,6 +256,7 @@ export async function startJoin(
     else {
       ended.add(key);
       set(key, { ...(runs.get(key) ?? fresh), error });
+      guideRunEnded(key, false);
       // Who was refused because of this join waits for nothing now. Where the project is not known trying again is
       // safe: main joins a project once at a time.
       for (const [k, f] of followers)

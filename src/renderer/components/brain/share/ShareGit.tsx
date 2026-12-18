@@ -8,6 +8,7 @@ import { useSetup } from '../../setup/useSetup';
 import { CopyField } from '../CopyField';
 import { GitMissing, gitStep } from '../guide/gitStep';
 import { Guide } from '../guide/Guide';
+import { shareKey, useGuideCount } from '../guide/guideCount';
 import { ordered } from '../guide/guideSteps';
 import { orgName } from '../sharing';
 import { ShareFooter, ShareNow, SourcesLine } from './ShareParts';
@@ -116,6 +117,14 @@ export function ShareGit({
     },
   ]);
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
+  useGuideCount({
+    way: 'git',
+    kind: 'share',
+    step: open?.id,
+    key: shareKey(brain.id),
+    under,
+    over: shared !== null,
+  });
   const { guide, pressed } = useStepFocus(
     // The token field is new to the person, as another step is.
     asksToken && open ? `${open.id}:token` : open?.id,

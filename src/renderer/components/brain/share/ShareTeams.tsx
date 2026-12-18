@@ -10,6 +10,7 @@ import { api, tryInvoke } from '../../../api';
 import { useCopied } from '../../../hooks/useCopied';
 import { useStore } from '../../../store';
 import { Guide } from '../guide/Guide';
+import { shareKey, useGuideCount } from '../guide/guideCount';
 import {
   shareTeamsSteps,
   type GuideStep,
@@ -159,6 +160,14 @@ export function ShareTeams({
     }
   });
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
+  useGuideCount({
+    way: 'teams',
+    kind: 'share',
+    step: open?.id,
+    key: shareKey(brain.id),
+    under,
+    over: shared !== null,
+  });
   const { guide, pressed } = useStepFocus(
     open?.id,
     entered,

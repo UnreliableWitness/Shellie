@@ -50,6 +50,8 @@ export type TeamsStatus = {
 
 /** A person's file in the way of a sync is named after this long: until then they are just editing. */
 const DIRTY_SAY_MS = 15 * 60_000;
+/** A first sync that says nothing for this long is not well. */
+const FIRST_SYNC_MS = 10 * 60_000;
 /** How long a brain says that it just sent. */
 const SENT_SAY_MS = 10 * 60_000;
 
@@ -155,6 +157,15 @@ export function teamsStatus(
     return warn(
       waitingWords(f.waiting, { now: o.now, people: o.people ?? [] }),
     );
+  // Sharing and joining end before the first sync says how it is.
+  const first =
+    s.status === 'pending' &&
+    !s.ahead &&
+    !f?.dirtySince &&
+    !f?.failedSince &&
+    [s.lastPullAt, s.lastPushAt].every((t) => !t || t === s.joinedAt) &&
+    ago(s.joinedAt) < FIRST_SYNC_MS;
+  if (first) return well('First sync with the Teams folder…');
   if ((s.status !== 'ok' && !s.ahead) || f?.dirtySince || f?.failedSince)
     return warn(
       `Not in sync yet · trying again${s.ahead ? ` · ${plural(s.ahead, 'change')} waiting` : ''}`,

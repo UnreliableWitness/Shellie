@@ -83,12 +83,42 @@
   }
 }
 /* A brain in a Teams folder: in the header a line that shortens before it moves the tabs, under it what is wrong. */
+.page.brain-page
+  > .pagehead-inline
+  .pagehead-title:has(> .folder-line:not(:empty))
+  > h1 {
+  flex-shrink: 0;
+  max-width: 30%;
+}
 .page.brain-page > .pagehead-inline .pagehead-title > .folder-line {
-  flex: 0 4 auto;
+  /* before the commands, which would push the ⋯ menu into the margin */
+  flex: 0 1000 auto;
   min-width: 0;
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@media (min-width: 1280px) {
+  .page.brain-page > .pagehead-inline .pagehead-title > .folder-line {
+    max-width: 380px;
+  }
+}
+/* In a 960 px window the arrival chip takes the line's place; the line stays for a screen reader. */
+@media (max-width: 1099px) {
+  .page.brain-page
+    > .pagehead-inline
+    .pagehead-title:has(> .brain-arrived)
+    > .folder-line {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .page.brain-page
+    > .pagehead-inline
+    .pagehead-title:has(> .folder-line):has(> .brain-arrived)
+    > h1 {
+    flex-shrink: 1;
+    max-width: none;
+  }
 }
 .folder-strip {
   flex: none;

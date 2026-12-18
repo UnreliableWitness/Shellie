@@ -8,12 +8,14 @@ import { BusyBar } from '../BusyBar';
 import { GithubSignIn } from '../GithubSignIn';
 import { GitMissing, gitStep } from '../guide/gitStep';
 import { Guide } from '../guide/Guide';
+import { useGuideCount } from '../guide/guideCount';
 import { ordered, type GuideStep } from '../guide/guideSteps';
 import { OpenProjectBrains } from '../guide/TeamsParts';
 import { useStepFocus } from '../share/useStepFocus';
 import { JoinedBrain, joinedSteps } from './JoinedBrain';
 import {
   dropSeenJoins,
+  joinKey,
   startJoin,
   useJoinedBrain,
   useJoinRun,
@@ -144,6 +146,14 @@ export function JoinGit({
         }))
       : checked;
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
+  useGuideCount({
+    way: 'git',
+    kind: 'join',
+    step: open?.id,
+    key: place && joinKey(place),
+    under: joining,
+    over: joined !== undefined,
+  });
   const { guide, pressed } = useStepFocus(
     open && `${open.id}${looking ? ':looking' : ''}`,
     entered,

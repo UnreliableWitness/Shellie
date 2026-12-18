@@ -334,6 +334,34 @@ describe('a folder home', () => {
         expect(says(over, folder)?.text).toBe(steps[i][3]);
       }
     });
+    it.each([
+      ['just shared', { joinedAt: at(1), lastPushAt: at(1) }, {}, true],
+      ['just joined', { joinedAt: at(1), lastPullAt: at(1) }, {}, true],
+      [
+        'it failed',
+        { joinedAt: at(1), lastPushAt: at(1) },
+        { failedSince: at(1) },
+        false,
+      ],
+      [
+        'it takes too long',
+        { joinedAt: at(11), lastPushAt: at(11) },
+        {},
+        false,
+      ],
+      [
+        'one got through before',
+        { joinedAt: at(5), lastPushAt: at(1) },
+        {},
+        false,
+      ],
+    ])('the first sync is no trouble: %s', (_, over, folder, well) => {
+      expect(says({ status: 'pending', ...over }, folder)).toMatchObject(
+        well
+          ? { text: 'First sync with the Teams folder…', warn: false }
+          : { text: 'Not in sync yet · trying again', warn: true },
+      );
+    });
     it('an old reason on a brain that is not held is not said', () => {
       expect(says({ heldReason: 'scrub' })).toMatchObject({
         text: 'Shared through Teams · up to date',

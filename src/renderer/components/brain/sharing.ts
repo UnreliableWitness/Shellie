@@ -1,5 +1,9 @@
-import type { BrainView } from '../../../shared/brain';
-import { teamsStatus, type TeamsStatus } from '../../../shared/brainShare';
+import type { BrainSharing, BrainView } from '../../../shared/brain';
+import {
+  isFolderHome,
+  teamsStatus,
+  type TeamsStatus,
+} from '../../../shared/brainShare';
 
 export { orgName } from '../../../shared/brainShare';
 
@@ -20,5 +24,10 @@ export const teamsStatusOf = (
     people: brain.keeper ? [brain.keeper, ...brain.keeper.members] : [],
   });
 
-export const SHARED_WARNING =
-  'This brain is shared. The server keeps what was already sent in its history; a real secret that got out must be changed.';
+/** What taking something out of a shared brain cannot undo; null for a local one. */
+export const sharedWarning = (sharing: BrainSharing | null): string | null =>
+  !sharing
+    ? null
+    : isFolderHome(sharing)
+      ? "This brain is shared. Files already sent stay in the Teams folder and in SharePoint's history; a real secret that got out must be changed."
+      : 'This brain is shared. The server keeps what was already sent in its history; a real secret that got out must be changed.';

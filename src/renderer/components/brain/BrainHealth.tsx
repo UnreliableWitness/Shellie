@@ -18,7 +18,7 @@ import { dateTime } from '../../format';
 import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
 import { findingSentence, pageName, tidyCount } from './findingWords';
-import { keeperElsewhere, SHARED_WARNING } from './sharing';
+import { keeperElsewhere, sharedWarning } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
 
@@ -261,7 +261,7 @@ export function BrainHealth({
       )}
       <ScrubForm
         brainId={brain.id}
-        shared={brain.sharing !== null}
+        warning={sharedWarning(brain.sharing)}
         ask={scrubAsk}
       />
     </section>
@@ -712,11 +712,12 @@ function SetAside({
  */
 function ScrubForm({
   brainId,
-  shared,
+  warning,
   ask = 0,
 }: {
   brainId: string;
-  shared: boolean;
+  /** The brain is shared: what a scrub cannot undo. */
+  warning: string | null;
   /** Asked for from elsewhere: opens it and puts the cursor in it, again with each number. */
   ask?: number;
 }) {
@@ -790,7 +791,7 @@ function ScrubForm({
           </button>
         </div>
       )}
-      {open && shared && <p className="small muted">{SHARED_WARNING}</p>}
+      {open && warning && <p className="small muted">{warning}</p>}
       {open && (
         <form className="brain-ask" onSubmit={(e) => void submit(e)}>
           <input
