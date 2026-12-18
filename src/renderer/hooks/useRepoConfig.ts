@@ -37,11 +37,15 @@ export function useRepoConfig(repoId: string | null) {
     if (hit) setValue(hit);
     else {
       setValue(null);
-      void fetchConfig();
+      // Tasks keep the id of a removed repo (#531): nothing to ask for.
+      if (useStore.getState().repos.some((r) => r.id === repoId))
+        void fetchConfig();
     }
     // Keeps the last value on screen while the new one loads.
-    const off = api().on('repos:changed', () => {
+    const off = api().on('repos:changed', (repos) => {
       cache.delete(repoId);
+      // A removed repo (#531): tasks keep its id, but there is no config to ask for.
+      if (!repos.some((r) => r.id === repoId)) return setValue(null);
       void fetchConfig();
     });
     return () => {

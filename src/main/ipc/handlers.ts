@@ -4607,7 +4607,15 @@ export function createHandlers(s: Services): Handlers {
         const leftovers: { repoPath: string; path: string }[] = [];
         let via: string | null = null;
         for (const w of active) {
-          const repoPath = () => s.repos.get(w.repoId).path;
+          // Asked only when the folder must be made again: a kept worktree reopens without its repo.
+          const repoPath = () => {
+            const repo = s.repos.find(w.repoId);
+            if (!repo)
+              throw new Error(
+                'The repo of this task was removed from Shellie; add it again to reopen the task',
+              );
+            return repo.path;
+          };
           if (
             (await pathExists(w.worktreePath)) &&
             !(await pathExists(path.join(w.worktreePath, '.git')))
@@ -5154,8 +5162,11 @@ export function createHandlers(s: Services): Handlers {
       // Several screens ask at once (the manager, a task bar per task): one computation answers them all.
       const running = statusRuns.get(repoId);
       if (running) return running;
-      const run = (async () => {
-        const repo = s.repos.get(repoId);
+      const run = (async (): Promise<SecretsStatus> => {
+        // A removed repo's id can still be on a screen (tasks keep it): nothing to show, and no error notice.
+        const repo = s.repos.find(repoId);
+        if (!repo)
+          return { state: 'empty', reasons: [], given: [], secrets: 0 };
         return computeStatus({
           repoId,
           repoPath: repo.path,
@@ -5409,7 +5420,9 @@ export function createHandlers(s: Services): Handlers {
       return repo;
     },
     'repos:copyEntries': async (repoId) => {
-      const repo = s.repos.get(repoId);
+      // Read-only, like secrets:status: a removed repo answers empty.
+      const repo = s.repos.find(repoId);
+      if (!repo) return { entries: [], suggestions: [] };
       const copy = await copyOf(repo.path);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,

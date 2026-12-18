@@ -469,6 +469,21 @@ describe('handlers: repos', () => {
     expect(t.named('settings.copyEntries')).toHaveLength(1);
   });
 
+  it('read-only repo channels answer empty for a removed repo (#531)', async () => {
+    const { h, added } = await harness();
+    await h['repos:remove'](added.id);
+    expect(await h['repos:copyEntries'](added.id)).toEqual({
+      entries: [],
+      suggestions: [],
+    });
+    expect(await h['secrets:status'](added.id)).toEqual({
+      state: 'empty',
+      reasons: [],
+      given: [],
+      secrets: 0,
+    });
+  });
+
   it('repos:config returns sources and file values', async () => {
     const { h, added } = await harness();
     await h['repos:setOverride'](added.id, 'setup', ['pnpm i']);
