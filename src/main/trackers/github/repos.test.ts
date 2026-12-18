@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TrackerError } from '../TrackerError';
+import {
+  TrackerError,
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { githubRepos } from './repos';
@@ -96,7 +100,65 @@ describe('githubRepos', () => {
     );
   });
 
-  it('memberIds is empty', async () => {
-    expect(await setup().repos.memberIds('')).toEqual([]);
+  it('memberIds is the collaborators of every project repository, once each', async () => {
+    const { client, repos } = setup({ repos: async () => ['web', 'api'] });
+    client.restAll
+      .mockResolvedValueOnce([{ login: 'ann' }, { login: 'bo' }])
+      .mockResolvedValueOnce([{ login: 'bo' }, { login: 'cy' }]);
+    expect(await repos.memberIds('')).toEqual(['ann', 'bo', 'cy']);
+    expect(client.restAll.mock.calls).toEqual([
+      ['/repos/Acme/web/collaborators'],
+      ['/repos/Acme/api/collaborators'],
+    ]);
+  });
+
+  it('memberIds says why nobody counts as team when GitHub refuses the list', async () => {
+    const { client, repos } = setup({ repos: async () => ['web'] });
+    client.restAll.mockRejectedValueOnce(
+      new TrackerError(
+        'http',
+        'Must have push access to view repository collaborators.',
+        403,
+      ),
+    );
+    await expect(repos.memberIds('')).rejects.toBeInstanceOf(TrackerTeamUnread);
+    client.restAll.mockRejectedValueOnce(
+      new TrackerError('http', 'Must have push access.', 403),
+    );
+    await expect(repos.memberIds('')).rejects.toThrow(
+      'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+    );
+    // Another failure, a request limit included, keeps its own meaning.
+    const limited = new TrackerRateLimited(
+      'GitHub’s request limit is reached.',
+      403,
+    );
+    client.restAll.mockRejectedValueOnce(limited);
+    await expect(repos.memberIds('')).rejects.toBe(limited);
+  });
+
+  it('myId is the signed-in login', async () => {
+    const { client, repos } = setup();
+    client.rest.mockResolvedValueOnce({ login: 'dries', name: 'Dries H' });
+    expect(await repos.myId()).toBe('dries');
+    expect(client.rest).toHaveBeenCalledWith('GET', '/user');
+  });
+
+  it('myTeams are my teams of the owner organization, any casing, by org/slug', async () => {
+    const { client, repos } = setup();
+    client.restAll.mockResolvedValueOnce([
+      { name: 'Web team', slug: 'web-team', organization: { login: 'acme' } },
+      { name: 'Other', slug: 'other', organization: { login: 'elsewhere' } },
+    ]);
+    expect(await repos.myTeams('web')).toEqual([
+      { id: 'acme/web-team', name: 'Web team' },
+    ]);
+    expect(client.restAll).toHaveBeenCalledWith('/user/teams');
+  });
+
+  it('a user owner has no teams, and none are asked for', async () => {
+    const { client, repos } = setup({ ownerKind: 'user' });
+    expect(await repos.myTeams('web')).toEqual([]);
+    expect(client.restAll).not.toHaveBeenCalled();
   });
 });

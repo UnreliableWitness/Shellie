@@ -299,7 +299,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
           person: 'the owner',
           members: async () => new Set(await tracker.repos.memberIds(PROJECT)),
         };
-        const about = { project: 'real', adoProject: PROJECT, bot, skip: [] };
+        const about = { project: 'real', place: PROJECT, bot, skip: [] };
         const all = await tracker.builds.failedBuilds(PROJECT, since);
         const found = await lookBuilds(deps, about);
         if (process.env.SHELLIE_REAL_BOT_OUT)
@@ -322,9 +322,10 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
         marks.push(buildMark(bot.id, first.id));
         const result = await fixItem(deps, {
           project: 'real',
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           itemId: buildKey(first.id),
+          repo: null,
           model: MODEL,
           signal: new AbortController().signal,
         });

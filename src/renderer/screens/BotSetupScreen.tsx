@@ -15,7 +15,7 @@ import { api } from '../api';
 import { defaultBrainAgent } from '../brainAgent';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import { mayWords } from '../components/bots/botWords';
+import { mayWords, trackerWords } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { LimitStep } from '../components/dreams/LimitStep';
@@ -144,6 +144,7 @@ function Setup({
 }) {
   const go = useStore((s) => s.go);
   const s = view.settings;
+  const words = trackerWords(view);
   const { run, busy, error } = useBotActions(project);
   const [ticked, setTicked] = useState(false);
   const [confirmNoLimit, setConfirmNoLimit] = useState(false);
@@ -435,12 +436,12 @@ function Setup({
             <Step n={4} title="In your name">
               <p>
                 What a bot posts from this computer is posted as{' '}
-                <strong>{name}</strong> in Azure DevOps. The comment says it is
-                from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
+                <strong>{name}</strong> in {words.tracker}. The comment says it
+                is from a bot, and which: &ldquo;Triage, by Shellie&rdquo;.
               </p>
               <p className="muted small">
-                What a run costs is kept with the work item it was for, and
-                counts as that work item&rsquo;s AI cost. If you connected a
+                What a run costs is kept with the {words.item} it was for, and
+                counts as that {words.item}&rsquo;s AI cost. If you connected a
                 cost server, it is sent there like your own. A try is not
                 billed.
               </p>
@@ -456,8 +457,8 @@ function Setup({
                 <BotAvatar creature={b.creature} size={40} />
                 <div className="bot-panel-words">
                   <strong>{b.bot.name}</strong>
-                  <span>{mayWords(b.bot).reads}</span>
-                  <span>{mayWords(b.bot).writes}</span>
+                  <span>{mayWords(b.bot, words).reads}</span>
+                  <span>{mayWords(b.bot, words).writes}</span>
                   <button
                     type="button"
                     className="link"

@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { emptyKeeper, type KeeperProposal } from '../../../shared/botKeeper';
+import {
+  emptyKeeper,
+  mergeKeeper,
+  type KeeperProposal,
+} from '../../../shared/botKeeper';
 import { GitClient } from '../../services/GitClient';
 import {
   cleanupTempRepos,
@@ -62,6 +66,29 @@ describe('what a keeper run leaves in the brain', () => {
     expect(file.proposals.map((p) => p.id)).toEqual(['p1']);
     expect(subject()).toBe('Brain: bot keeper record');
     expect(changed()).toEqual(['brain/keeper.json']);
+  });
+
+  it('keeps a GitHub project’s pull requests under their repository, sorted after the numbers', async () => {
+    await noteRun(d, brain, {
+      itemId: 3,
+      prs: [8, 8],
+      prKeys: ['web#8', 'api#8'],
+      at: AT,
+      proposal: null,
+    });
+    await noteRun(d, brain, { itemId: 7, prs: [9], at: AT, proposal: null });
+    const file = await readKeeper(brain);
+    expect(file.prs).toEqual({
+      'web#8': { item: 3, at: AT },
+      'api#8': { item: 3, at: AT },
+      '9': { item: 7, at: AT },
+    });
+    // A merge writes them in one order on every computer.
+    expect(Object.keys(mergeKeeper(file, emptyKeeper()).prs)).toEqual([
+      '9',
+      'api#8',
+      'web#8',
+    ]);
   });
 
   it('a run without a proposal still notes its pull requests; a first reading is kept', async () => {
