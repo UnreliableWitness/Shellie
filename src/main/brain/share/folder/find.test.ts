@@ -1,0 +1,103 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { OneDriveAccount } from '../../../platform/Platform';
+import {
+  brainFolderName,
+  channelFolders,
+  findBrainFolders,
+  isSynced,
+} from './find';
+
+let tmp: string;
+beforeEach(() => {
+  tmp = mkdtempSync(path.join(os.tmpdir(), 'shellie-find-'));
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+const mk = (...p: string[]) =>
+  mkdirSync(path.join(tmp, ...p), { recursive: true });
+
+describe('brainFolderName', () => {
+  it('names the folder after the brain, safe for Windows', () => {
+    expect(brainFolderName('Webshop')).toBe('Shellie brain - Webshop');
+    expect(brainFolderName('a/b:c?  d. ')).toBe('Shellie brain - a b c d');
+  });
+});
+
+describe('channelFolders', () => {
+  it('lists the top-level folders of work accounts only', async () => {
+    mk('work', 'Team - General');
+    mk('work', '.hidden');
+    writeFileSync(path.join(tmp, 'work', 'file.txt'), 'x');
+    mk('me', 'Documents');
+    const accounts: OneDriveAccount[] = [
+      { kind: 'work', name: 'Contoso', root: path.join(tmp, 'work') },
+      { kind: 'personal', name: 'Personal', root: path.join(tmp, 'me') },
+    ];
+    expect(await channelFolders(accounts)).toEqual([
+      {
+        name: 'Team - General',
+        path: path.join(tmp, 'work', 'Team - General'),
+        account: 'Contoso',
+      },
+    ]);
+  });
+  it('skips an account whose folder is missing', async () => {
+    expect(
+      await channelFolders([
+        { kind: 'work', name: 'X', root: path.join(tmp, 'gone') },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('findBrainFolders', () => {
+  it('finds a brain folder two levels down, not a file or a fourth level', async () => {
+    mk('r', 'Team', 'Shellie brain - Webshop');
+    writeFileSync(
+      path.join(tmp, 'r', 'Team', 'Shellie brain - Webshop (1).txt'),
+      'x',
+    );
+    mk('r', 'a', 'b', 'c', 'Shellie brain - Deep');
+    expect(await findBrainFolders([path.join(tmp, 'r')])).toEqual([
+      {
+        path: path.join(tmp, 'r', 'Team', 'Shellie brain - Webshop'),
+        name: 'Webshop',
+      },
+    ]);
+  });
+  it('finds a brain folder on the third level', async () => {
+    mk('r', 'a', 'b', 'Shellie brain - Three');
+    expect(
+      (await findBrainFolders([path.join(tmp, 'r')])).map((f) => f.name),
+    ).toEqual(['Three']);
+  });
+  it('skips a root that cannot be listed', async () => {
+    expect(await findBrainFolders([path.join(tmp, 'gone')])).toEqual([]);
+  });
+  it('visits at most 2000 folders per root', async () => {
+    for (let i = 0; i < 2100; i++) mk('r', `Shellie brain - ${i}`);
+    expect(await findBrainFolders([path.join(tmp, 'r')])).toHaveLength(2000);
+  });
+});
+
+describe('isSynced', () => {
+  it('is true inside a root reached through a symlink, false outside', () => {
+    mk('real', 'Team');
+    mk('other');
+    symlinkSync(path.join(tmp, 'real'), path.join(tmp, 'link'));
+    const accounts: OneDriveAccount[] = [
+      { kind: 'work', name: 'X', root: path.join(tmp, 'real') },
+    ];
+    expect(isSynced(path.join(tmp, 'link', 'Team'), accounts)).toBe(true);
+    expect(isSynced(path.join(tmp, 'real'), accounts)).toBe(true);
+    expect(isSynced(path.join(tmp, 'other'), accounts)).toBe(false);
+  });
+});

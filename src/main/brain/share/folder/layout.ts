@@ -120,7 +120,7 @@ export async function writeMarker(
 }
 
 /** Whether `p` leads to a folder; false for a link to nowhere. Any other trouble rejects, so it never reads as empty. */
-async function isFolder(p: string): Promise<boolean> {
+export async function isFolder(p: string): Promise<boolean> {
   try {
     return (await fs.stat(p)).isDirectory();
   } catch (e) {

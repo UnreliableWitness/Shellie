@@ -1,7 +1,15 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { Command, Platform } from './Platform';
+import {
+  ONEDRIVE_TIMEOUT_MS,
+  type Command,
+  type OneDriveAccount,
+  type Platform,
+  type RunCommand,
+} from './Platform';
+import { run as execRun } from './run';
 import { spawnDetached } from './spawnDetached';
 import { npmWay, scriptWay, wingetWay } from './setupWays';
 import type { SetupWay } from '../../shared/setup';
@@ -79,14 +87,79 @@ export const windowsKillTree: Platform['killTree'] = (pid, kill, done) => {
   );
 };
 
+/**
+ * The accounts in `reg query HKCU\Software\Microsoft\OneDrive\Accounts /s`: a `Business<n>` key with a
+ * `UserFolder` is a work account (named by `DisplayName`), `Personal` the personal one. Keys without a folder are skipped.
+ */
+export function parseOneDriveAccounts(out: string): OneDriveAccount[] {
+  const accounts: OneDriveAccount[] = [];
+  let key: string | null = null;
+  let values: Record<string, string> = {};
+  const flush = () => {
+    const folder = values.UserFolder;
+    if (key && folder) {
+      const personal = /^personal$/i.test(key);
+      accounts.push({
+        kind: personal ? 'personal' : 'work',
+        name: personal
+          ? 'Personal'
+          : values.DisplayName || path.win32.basename(folder),
+        root: folder,
+      });
+    }
+  };
+  for (const raw of out.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const k = /^HKEY_\w+\\.*\\Accounts\\([^\\]+)$/i.exec(line);
+    if (k) {
+      flush();
+      key = k[1];
+      values = {};
+      continue;
+    }
+    if (/^HKEY_/i.test(line)) {
+      flush();
+      key = null;
+      values = {};
+      continue;
+    }
+    const v = /^\s+(\w+)\s+REG_\w+\s+(.*)$/.exec(line);
+    if (v && key) values[v[1]] = v[2];
+  }
+  flush();
+  return accounts;
+}
+
 /** Windows: PowerShell 7 if installed, else Windows PowerShell 5.1. */
 export function windowsPlatform(
   env: NodeJS.ProcessEnv,
   deps: {
     which: (name: string) => string | null;
     exists?: (p: string) => boolean;
+    run?: RunCommand;
   },
 ): Platform {
+  const run = deps.run ?? execRun;
+  const t = { timeoutMs: ONEDRIVE_TIMEOUT_MS };
+  const localAppData =
+    env.LOCALAPPDATA ??
+    path.win32.join(env.USERPROFILE ?? os.homedir(), 'AppData', 'Local');
+  const oneDriveExe = path.win32.join(
+    localAppData,
+    'Microsoft',
+    'OneDrive',
+    'OneDrive.exe',
+  );
+  const start = async (target: string) =>
+    (await run('cmd', ['/c', 'start', '', target], t)).code === 0;
+  const oneDriveAccounts = async (): Promise<OneDriveAccount[]> => {
+    const r = await run(
+      'reg',
+      ['query', 'HKCU\\Software\\Microsoft\\OneDrive\\Accounts', '/s'],
+      t,
+    );
+    return r.code === 0 ? parseOneDriveAccounts(r.stdout) : [];
+  };
   const exists = deps.exists ?? existsSync;
   const shell = deps.which('pwsh') ?? 'powershell.exe';
   const ps = (command: string): Command => ({
@@ -265,5 +338,25 @@ export function windowsPlatform(
       vscode([wt, '-g', `${f}:${line ?? 1}:${col ?? 1}`]),
     killTree: windowsKillTree,
     spawnDetached,
+    oneDrive: async () => {
+      const accounts = await oneDriveAccounts();
+      const tasks = await run(
+        'tasklist',
+        ['/FI', 'IMAGENAME eq OneDrive.exe', '/NH', '/FO', 'CSV'],
+        t,
+      );
+      return {
+        installed: accounts.length > 0 || exists(oneDriveExe),
+        running: tasks.code === 0 && /"OneDrive\.exe"/i.test(tasks.stdout),
+        accounts,
+      };
+    },
+    openTeams: async () => {
+      if (!(await start('msteams:')))
+        await start('https://teams.microsoft.com');
+    },
+    openOneDrive: async () => {
+      await start(oneDriveExe);
+    },
   };
 }

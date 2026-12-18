@@ -8,6 +8,27 @@ export type Command = {
   env?: Record<string, string>;
 };
 
+export type OneDriveAccount = {
+  kind: 'work' | 'personal';
+  name: string;
+  root: string;
+};
+export type OneDriveState = {
+  installed: boolean;
+  running: boolean;
+  accounts: OneDriveAccount[];
+};
+
+/** Runs a program and waits; never rejects: a failure to start or a timeout reads as a non-zero `code`. */
+export type RunCommand = (
+  command: string,
+  args: string[],
+  o: { timeoutMs: number },
+) => Promise<{ code: number; stdout: string }>;
+
+/** The OneDrive and Teams probes give each command this long. */
+export const ONEDRIVE_TIMEOUT_MS = 5000;
+
 export interface Platform {
   /** Short name shown on the shell tab, e.g. "zsh" or "PowerShell". */
   shellLabel: string;
@@ -118,4 +139,10 @@ export interface Platform {
     args: string[],
     o: { cwd: string; env: Record<string, string> },
   ): void;
+  /** Whether OneDrive is installed and running, and the accounts it syncs (with their folders). Never rejects. */
+  oneDrive(): Promise<OneDriveState>;
+  /** Open the Teams app, else https://teams.microsoft.com in the browser. */
+  openTeams(): Promise<void>;
+  /** Start the OneDrive app. */
+  openOneDrive(): Promise<void>;
 }
