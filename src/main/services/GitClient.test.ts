@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import {
@@ -26,7 +27,12 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { GitAuthError, GitClient, GitError } from './GitClient';
+import {
+  GitAbortedError,
+  GitAuthError,
+  GitClient,
+  GitError,
+} from './GitClient';
 import { extraHeaderEnv } from './gitAuth';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { perf } from '../telemetry/perf';
@@ -632,6 +638,35 @@ describe('GitClient', () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toContain('rejected');
     expect((err as Error).message).not.toMatch(/^git push/);
+  });
+});
+
+describe('GitClient run with a signal', () => {
+  it.skipIf(process.platform === 'win32').each([true, false])(
+    'an abort kills a running git at once (own group: %s)',
+    async (ownGroup) => {
+      const stop = new AbortController();
+      let begun: () => void = () => undefined;
+      const started = new Promise<void>((r) => (begun = r));
+      const run = client.run(
+        os.tmpdir(),
+        ['-c', 'alias.hang=!echo on >&2; exec sleep 978', 'hang'],
+        { timeoutMs: 60_000, ownGroup, signal: stop.signal, onStderr: begun },
+      );
+      const failed = expect(run).rejects.toThrow(GitAbortedError);
+      await started;
+      stop.abort();
+      await failed;
+    },
+  );
+
+  it('does not start git once aborted', async () => {
+    await expect(
+      client.run(os.tmpdir(), ['--version'], {
+        timeoutMs: 60_000,
+        signal: AbortSignal.abort(),
+      }),
+    ).rejects.toThrow(GitAbortedError);
   });
 });
 

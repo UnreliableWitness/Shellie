@@ -25,6 +25,9 @@ const empty: FolderRecord = {
   waiting: {},
   started: [],
   seenLosses: {},
+  redone: {},
+  redoneAt: {},
+  timedOut: {},
 };
 
 describe('folder record', () => {
@@ -41,6 +44,12 @@ describe('folder record', () => {
     };
     await writeRecord(git, dir, r);
     expect(await readRecord(git, dir)).toEqual(r);
+  });
+
+  it('reads a record written before redone and timedOut', async () => {
+    const { redone: _r, redoneAt: _a, timedOut: _t, ...old } = empty;
+    await writeRecord(git, dir, { ...old, lastSeq: 7 } as FolderRecord);
+    expect(await readRecord(git, dir)).toEqual({ ...empty, lastSeq: 7 });
   });
 
   it('gives the empty record for broken JSON', async () => {

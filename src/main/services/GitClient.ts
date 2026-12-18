@@ -39,6 +39,9 @@ const BATCH_SSH = 'ssh -o BatchMode=yes';
 /** git ran past its time limit and was killed. */
 export class GitTimeoutError extends Error {}
 
+/** git was stopped by its caller's signal (Shellie quits), or never started for it. */
+export class GitAbortedError extends Error {}
+
 class WorktreeStepTimeout extends Error {}
 
 export class GitError extends Error {
@@ -189,6 +192,8 @@ export class GitClient {
       ownGroup?: boolean;
       /** The app's own `GIT_` variables (GIT_DIR, GIT_INDEX_FILE…) are not passed on; `env` still is. */
       withoutGitEnv?: boolean;
+      /** Only with `timeoutMs`: an abort kills git as the time limit does, and the call rejects (`GitAbortedError`). */
+      signal?: AbortSignal;
     } = {},
   ): Promise<string> {
     if (opts.timed === false) return this.runGit(cwd, args, opts);
@@ -206,6 +211,7 @@ export class GitClient {
       onStderr?: (text: string) => void;
       ownGroup?: boolean;
       withoutGitEnv?: boolean;
+      signal?: AbortSignal;
     },
   ): Promise<string> {
     try {
@@ -222,15 +228,22 @@ export class GitClient {
       if (opts.timeoutMs === undefined)
         return (await execFileAsync(gitCommand(), args, options)).stdout;
       if (opts.ownGroup && ownGroupSpawn)
-        return await spawnInGroup(args, options, opts.timeoutMs, opts.onStderr);
+        return await spawnInGroup(
+          args,
+          options,
+          opts.timeoutMs,
+          opts.onStderr,
+          opts.signal,
+        );
       return await execWithTimeout(
         args,
         options,
         opts.timeoutMs,
         opts.onStderr,
+        opts.signal,
       );
     } catch (e) {
-      if (e instanceof GitTimeoutError) throw e;
+      if (e instanceof GitTimeoutError || e instanceof GitAbortedError) throw e;
       const err = e as {
         stderr?: string;
         code?: number | string;
@@ -1061,31 +1074,49 @@ function execWithTimeout(
   options: ExecFileOptions,
   timeoutMs: number,
   onStderr?: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    let timedOut = false;
+    if (signal?.aborted) return reject(aborted(args));
+    let killed = false;
     const child = execFile(
       gitCommand(),
       args,
       { ...options, windowsHide: true },
       (err, stdout, stderr) => {
         clearTimeout(timer);
-        if (timedOut) return;
+        signal?.removeEventListener('abort', onAbort);
+        if (killed) return;
         if (err) reject(Object.assign(err, { stderr: String(stderr) }));
         else resolve(String(stdout));
       },
     );
     if (onStderr) child.stderr?.on('data', (d) => onStderr(String(d)));
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const stop = (why: Error) => {
+      if (killed) return;
+      killed = true;
       child.stdout?.destroy();
       child.stderr?.destroy();
-      const fail = () =>
-        reject(new GitTimeoutError(`git ${args[0]} timed out`));
-      killTree(child.pid, () => child.kill(), fail);
-    }, timeoutMs);
+      killTree(
+        child.pid,
+        () => child.kill(),
+        () => reject(why),
+      );
+    };
+    const timer = setTimeout(
+      () => stop(new GitTimeoutError(`git ${args[0]} timed out`)),
+      timeoutMs,
+    );
+    const onAbort = () => {
+      clearTimeout(timer);
+      stop(aborted(args));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
+
+const aborted = (args: string[]) =>
+  new GitAbortedError(`git ${args[0]} was stopped`);
 
 /**
  * `execWithTimeout` with git in a process group of its own (execFile cannot start one): the time limit kills the
@@ -1096,13 +1127,16 @@ function spawnInGroup(
   options: { cwd: string; env: NodeJS.ProcessEnv },
   timeoutMs: number,
   onStderr?: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(aborted(args));
     let settled = false;
     const settle = (fn: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       fn();
     };
     const child = spawn(gitCommand(), args, {
@@ -1132,18 +1166,21 @@ function spawnInGroup(
           );
       }),
     );
+    const stop = (why: Error) =>
+      settle(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        killGroup(
+          child.pid,
+          () => child.kill('SIGKILL'),
+          () => reject(why),
+        );
+      });
     const timer = setTimeout(
-      () =>
-        settle(() => {
-          child.stdout.destroy();
-          child.stderr.destroy();
-          killGroup(
-            child.pid,
-            () => child.kill('SIGKILL'),
-            () => reject(new GitTimeoutError(`git ${args[0]} timed out`)),
-          );
-        }),
+      () => stop(new GitTimeoutError(`git ${args[0]} timed out`)),
       timeoutMs,
     );
+    const onAbort = () => stop(aborted(args));
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }

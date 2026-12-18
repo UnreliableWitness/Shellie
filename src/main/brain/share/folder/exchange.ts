@@ -43,12 +43,16 @@ export type SyncResult = {
   moved: boolean;
   line: string | null;
   waiting: { file: ChangeFile; since: string }[];
+  /** files that ran past the reading time now */
+  timedOut: ChangeFile[];
   /** files this machine read that are gone from the folder */
   missing: number;
   /** due on this machine now */
   losses: Loss[];
   /** The sync worked, but the keeper's starting point could not be written: it is tried again at the next sync. */
   wholeError?: string;
+  /** With `dirty`: the first uncommitted file in the way. */
+  dirtyFile?: string;
 };
 
 export type SyncOptions = {
@@ -63,6 +67,12 @@ export type SyncOptions = {
    * scan skips merges: step 2 supplies the check). False holds the brain.
    */
   mayStillSend: (range: string) => Promise<boolean>;
+  /** A change file to leave waiting without opening it (one that keeps running out of time, or is too big). */
+  skip?: (f: ChangeFile) => boolean | Promise<boolean>;
+  /** When the keeper runs another machine's loss it first saw at `seen`; a working day later when left out. */
+  keeperDue?: (seen: Date) => Date;
+  /** Stops git while it reads a change file: the sync then rejects. */
+  signal?: AbortSignal;
 };
 
 /** A keeper writes a starting point when the folder has more than this many files since the last. */
@@ -145,10 +155,10 @@ function batches(items: string[], limit: number): string[][] {
 }
 
 /**
- * What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones, `same`
- * the ignored ones that already hold what the line brings and stay.
+ * What is on disk where the move writes: `dirty` the first person's file in the way (else null), `aside` the ignored
+ * ones, `same` the ignored ones that already hold what the line brings and stay.
  */
-type Look = { dirty: boolean; aside: string[]; same: string[] };
+type Look = { dirty: string | null; aside: string[]; same: string[] };
 
 /** Whether git takes `A.md` and `a.md` as one file in this repo. */
 async function ignoresCase(b: FolderBrain): Promise<boolean> {
@@ -185,7 +195,7 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       '--',
     ]),
   );
-  if (!changed.length) return { dirty: false, aside: [], same: [] };
+  if (!changed.length) return { dirty: null, aside: [], same: [] };
   const caseless = await ignoresCase(b);
   const fold = caseless ? (p: string) => p.toLowerCase() : (p: string) => p;
   const targets = changed.map(fold);
@@ -231,12 +241,16 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       (c) => c === p || c.startsWith(`${p}/`) || p.startsWith(`${c}/`),
     );
   });
-  if (hits.some((h) => !h.ignored)) return { dirty: true, aside: [], same: [] };
+  const dirty = hits
+    .filter((h) => !h.ignored)
+    .map((h) => h.path)
+    .sort()[0];
+  if (dirty !== undefined) return { dirty, aside: [], same: [] };
   const aside: string[] = [];
   const same: string[] = [];
   for (const h of hits)
     ((await sameAsLine(b, h.path, to)) ? same : aside).push(h.path);
-  return { dirty: false, aside, same };
+  return { dirty: null, aside, same };
 }
 
 /** Whether the file at `rel` holds exactly what `line` has at that path. */
@@ -407,7 +421,7 @@ async function undoHalfMove(
 }
 
 /**
- * Moves HEAD from `from` to `line`: 'dirty' when a person's file is in the way, 'again' when HEAD is no longer
+ * Moves HEAD from `from` to `line`: `{ dirty }` when that person's file is in the way, 'again' when HEAD is no longer
  * `from` (a commit made meanwhile, which is never dropped). Any other failure throws, with the files put back.
  */
 async function move(
@@ -415,9 +429,9 @@ async function move(
   from: string,
   line: string,
   now: Date,
-): Promise<'moved' | 'dirty' | 'again'> {
+): Promise<'moved' | { dirty: string } | 'again'> {
   const seen = await look(b, from, line);
-  if (seen.dirty) return 'dirty';
+  if (seen.dirty !== null) return { dirty: seen.dirty };
   if ((await headOf(b.git, b.dir)) !== from) return 'again';
   // last, right before the reset, so a move that does not happen has taken nothing away
   const aside = await putAside(b, seen.aside, now);
@@ -437,8 +451,10 @@ async function move(
     );
     await putBack(aside).catch(() => undefined);
     // a file saved since the look above: refused for it, so it is the person's
-    if (e instanceof GitError && (await look(b, from, line)).dirty)
-      return 'dirty';
+    if (e instanceof GitError) {
+      const { dirty } = await look(b, from, line);
+      if (dirty !== null) return { dirty };
+    }
     throw e;
   }
   const was = await headBefore(b, line);
@@ -500,7 +516,9 @@ async function writeWhole(b: FolderBrain, commit: string): Promise<ChangeFile> {
 }
 
 /** A pass ends in a result, or in starting over with what it sent and read so far. */
-type Try = SyncResult | { again: true; sent: number; read: number };
+type Try =
+  | SyncResult
+  | { again: true; sent: number; read: number; timedOut: ChangeFile[] };
 
 /** One pass: send, read, compute the line, move. Starts over when HEAD changed after it was taken. */
 async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
@@ -539,11 +557,16 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
     } else held = true;
   }
 
-  const got = await readChangeFiles(b, { now: o.now });
+  const got = await readChangeFiles(b, {
+    now: o.now,
+    skip: o.skip,
+    signal: o.signal,
+  });
   const base = {
     sent,
     read: got.read.length,
     waiting: got.waiting,
+    timedOut: got.timedOut,
     missing: await missingOf(b),
     losses: [] as Loss[],
   };
@@ -551,14 +574,25 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
 
   const line = await computeLine(b);
   if (!line) return { ...base, outcome: 'ok', moved: false, line };
-  const again = { again: true as const, sent: base.sent, read: base.read };
+  const again = {
+    again: true as const,
+    sent: base.sent,
+    read: base.read,
+    timedOut: base.timedOut,
+  };
   if ((await headOf(b.git, b.dir)) !== sha) return again;
   let moved = false;
   if (line !== sha) {
     const how = await move(b, sha, line, o.now);
     if (how === 'again') return again;
-    if (how === 'dirty')
-      return { ...base, outcome: 'dirty', moved: false, line };
+    if (how !== 'moved')
+      return {
+        ...base,
+        outcome: 'dirty',
+        moved: false,
+        line,
+        dirtyFile: how.dirty,
+      };
     moved = true;
   }
 
@@ -568,6 +602,7 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
     o.me,
     await readRecord(b.git, b.dir),
     o.now,
+    o.keeperDue,
   );
   await writeRecord(b.git, b.dir, due.record);
   const done: SyncResult = {
@@ -605,13 +640,19 @@ export function syncFolder(
 ): Promise<SyncResult> {
   return withBrainGit(b.dir, async () => {
     await checkMarker(b);
-    const before = { sent: 0, read: 0 };
+    const before = { sent: 0, read: 0, timedOut: [] as ChangeFile[] };
     for (let i = 0; i < MAX_TRIES; i++) {
       const r = await syncOnce(b, o);
       if (!('again' in r))
-        return { ...r, sent: r.sent + before.sent, read: r.read + before.read };
+        return {
+          ...r,
+          sent: r.sent + before.sent,
+          read: r.read + before.read,
+          timedOut: [...before.timedOut, ...r.timedOut],
+        };
       before.sent += r.sent;
       before.read += r.read;
+      before.timedOut.push(...r.timedOut);
     }
     throw new Error(
       'The brain kept changing during the sync: it is tried again at the next sync.',

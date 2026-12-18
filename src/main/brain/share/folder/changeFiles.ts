@@ -290,6 +290,7 @@ async function onFile(
   b: FolderBrain,
   args: string[],
   deadline: number,
+  signal?: AbortSignal,
 ): Promise<'ok' | 'timeout' | GitError> {
   const left = deadline - Date.now();
   if (left <= 0) return 'timeout';
@@ -298,6 +299,7 @@ async function onFile(
     await b.git.run(b.dir, args, {
       timeoutMs: left,
       ownGroup: true,
+      signal,
       env: { LC_ALL: 'C' },
     });
     return 'ok';
@@ -318,11 +320,12 @@ async function readOne(
   b: FolderBrain,
   file: string,
   ms: number,
+  signal?: AbortSignal,
 ): Promise<Outcome> {
   // one deadline for the verify and the fetch, so a file costs at most one limit
   const deadline = Date.now() + ms;
   const verify = ['bundle', 'verify', '--quiet', file];
-  const verified = await onFile(b, verify, deadline);
+  const verified = await onFile(b, verify, deadline, signal);
   if (verified === 'timeout') return 'timeout';
   if (verified !== 'ok') {
     await repoWorks(b);
@@ -353,6 +356,7 @@ async function readOne(
         `+${OUT}:${IN}`,
       ],
       deadline,
+      signal,
     );
     if (fetched === 'timeout') return 'timeout';
     if (fetched !== 'ok') {
@@ -387,15 +391,23 @@ async function readOne(
  * whose tip is already inside a head counts as read unopened. Passes repeat until one reads nothing new, so the
  * order files arrive in does not matter. A file that cannot be read yet waits (with when it first could not); a
  * foreign one (not built on `root`) is never tried again. One bad file never stops the others; trouble on this
- * machine rejects, after keeping what was read; so does a folder that cannot be listed.
+ * machine rejects, after keeping what was read; so does a folder that cannot be listed. A file `skip` says yes to
+ * is not opened and waits; `timedOut` names those that ran past the limit. `signal` stops git while it reads a file,
+ * and rejects.
  */
 export async function readChangeFiles(
   b: FolderBrain,
-  o: { now: Date; timeoutMs?: number },
+  o: {
+    now: Date;
+    timeoutMs?: number;
+    skip?: (f: ChangeFile) => boolean | Promise<boolean>;
+    signal?: AbortSignal;
+  },
 ): Promise<{
   read: ChangeFile[];
   waiting: { file: ChangeFile; since: string }[];
   foreign: ChangeFile[];
+  timedOut: ChangeFile[];
 }> {
   const ms = o.timeoutMs ?? READ_LIMIT_MS;
   const record = await readRecord(b.git, b.dir);
@@ -425,6 +437,8 @@ export async function readChangeFiles(
 
   const read: ChangeFile[] = [];
   const foreign: ChangeFile[] = [];
+  const timedOut = new Set<ChangeFile>();
+  const skipped = new Set<ChangeFile>();
   /** After trouble on this machine, files keep the waiting they had: their own trouble was not seen. */
   const save = (failed: boolean) =>
     writeRecord(b.git, b.dir, {
@@ -443,7 +457,6 @@ export async function readChangeFiles(
     });
 
   try {
-    const timedOut = new Set<string>();
     let known = await insideHeads(b);
     for (let progress = true; progress;) {
       progress = false;
@@ -453,7 +466,16 @@ export async function readChangeFiles(
           read.push(f);
           continue;
         }
-        if (timedOut.has(f.rel) || timedOut.size >= MAX_TIMEOUTS) {
+        if (
+          skipped.has(f) ||
+          timedOut.has(f) ||
+          timedOut.size >= MAX_TIMEOUTS
+        ) {
+          left.push(f);
+          continue;
+        }
+        if (await o.skip?.(f)) {
+          skipped.add(f);
           left.push(f);
           continue;
         }
@@ -462,6 +484,7 @@ export async function readChangeFiles(
           b,
           path.resolve(b.folder, CHANGES_DIR, f.rel),
           ms,
+          o.signal,
         );
         if (outcome === 'read') {
           read.push(f);
@@ -469,7 +492,7 @@ export async function readChangeFiles(
           known = await insideHeads(b);
         } else if (outcome === 'foreign') foreign.push(f);
         else {
-          if (outcome === 'timeout') timedOut.add(f.rel);
+          if (outcome === 'timeout') timedOut.add(f);
           left.push(f);
         }
       }
@@ -488,5 +511,6 @@ export async function readChangeFiles(
       since: record.waiting[file.rel] ?? o.now.toISOString(),
     })),
     foreign,
+    timedOut: [...timedOut],
   };
 }

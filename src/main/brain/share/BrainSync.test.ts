@@ -782,11 +782,13 @@ describe('BrainSync telemetry', () => {
     sent = [];
   });
 
-  it('sends one brain.sync for a push, with only outcome and replays', async () => {
+  it('sends one brain.sync for a push, with only the home, outcome and replays', async () => {
     await write(a, 'sources/n.md', 'a note\n');
     await commit(a, 'Brain: add source n.md');
     await tracked().push('a');
-    expect(sent).toEqual([['brain.sync', { outcome: 'pushed', replays: 0 }]]);
+    expect(sent).toEqual([
+      ['brain.sync', { home: 'company', outcome: 'pushed', replays: 0 }],
+    ]);
   });
 
   it('sends nothing for a pull or push with nothing to do', async () => {
@@ -808,7 +810,9 @@ describe('BrainSync telemetry', () => {
     await commit(b, 'Brain: capture sources/b.md');
     await pushB();
     await tracked().pull('a');
-    expect(sent).toEqual([['brain.sync', { outcome: 'merged', replays: 1 }]]);
+    expect(sent).toEqual([
+      ['brain.sync', { home: 'company', outcome: 'merged', replays: 1 }],
+    ]);
   });
 
   it('sends one event for a push that merged first, counting its replays', async () => {
@@ -819,14 +823,18 @@ describe('BrainSync telemetry', () => {
     await commit(b, 'Brain: capture sources/b.md');
     await pushB();
     await tracked().push('a');
-    expect(sent).toEqual([['brain.sync', { outcome: 'pushed', replays: 1 }]]);
+    expect(sent).toEqual([
+      ['brain.sync', { home: 'company', outcome: 'pushed', replays: 1 }],
+    ]);
   });
 
   it('sends held for a push with a secret', async () => {
     await write(a, 'sources/s.md', `token ${TOKEN}\n`);
     await commit(a, 'Brain: add source s.md');
     await tracked().push('a');
-    expect(sent).toEqual([['brain.sync', { outcome: 'held', replays: 0 }]]);
+    expect(sent).toEqual([
+      ['brain.sync', { home: 'company', outcome: 'held', replays: 0 }],
+    ]);
   });
 
   it('sends unreachable and unauthorized for a server that fails', async () => {
@@ -847,8 +855,8 @@ describe('BrainSync telemetry', () => {
     }
     await tracked({ git: new NoSignIn() }).push('a');
     expect(sent).toEqual([
-      ['brain.sync', { outcome: 'unreachable', replays: 0 }],
-      ['brain.sync', { outcome: 'unauthorized', replays: 0 }],
+      ['brain.sync', { home: 'company', outcome: 'unreachable', replays: 0 }],
+      ['brain.sync', { home: 'company', outcome: 'unauthorized', replays: 0 }],
     ]);
   });
 });

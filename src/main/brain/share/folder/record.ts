@@ -14,6 +14,12 @@ export type FolderRecord = {
   waiting: Record<string, string>;
   started: string[];
   seenLosses: Record<string, string>;
+  /** How often this machine started each job again after a loss, by `jobKey`. */
+  redone: Record<string, number>;
+  /** When a loss of each job in `redone` was last open; a job without one for a week is forgotten. */
+  redoneAt: Record<string, string>;
+  /** Files that ran past the reading time: how often, and when last. */
+  timedOut: Record<string, { tries: number; at: string }>;
 };
 
 const shape = z.object({
@@ -24,6 +30,11 @@ const shape = z.object({
   waiting: z.record(z.string(), z.string()),
   started: z.array(z.string()),
   seenLosses: z.record(z.string(), z.string()),
+  redone: z.record(z.string(), z.number()).default({}),
+  redoneAt: z.record(z.string(), z.string()).default({}),
+  timedOut: z
+    .record(z.string(), z.object({ tries: z.number(), at: z.string() }))
+    .default({}),
 });
 
 /** A record of nothing read or sent: a machine new to a folder. */
@@ -35,6 +46,9 @@ export const emptyRecord = (): FolderRecord => ({
   waiting: {},
   started: [],
   seenLosses: {},
+  redone: {},
+  redoneAt: {},
+  timedOut: {},
 });
 
 /** Where the record lives: the git dir is asked from git, as a worktree's is not `.git`. */

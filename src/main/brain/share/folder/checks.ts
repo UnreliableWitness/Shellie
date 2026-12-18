@@ -17,7 +17,7 @@ export class OldGitError extends Error {
   }
 }
 
-/** Throws `OldGitError` when git is older than `MIN_GIT`, or when its version cannot be read. */
+/** Throws `OldGitError` when git is older than `MIN_GIT`, and a plain Error when its version cannot be read. */
 export async function requireGit(git: GitRun, dir: string): Promise<void> {
   const out = (await git.run(dir, ['--version'])).trim();
   const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(out);

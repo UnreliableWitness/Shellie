@@ -36,7 +36,8 @@ const NOT_UP_TO_DATE =
 type FactsPatch = Partial<Omit<SharedFacts, 'format' | 'updatedAt'>>;
 
 /** Which machine made a commit: the author email a shared brain's clone is set up with at share and join. */
-const installEmail = (installId: string) => `${installId}@install.shellie`;
+export const installEmail = (installId: string) =>
+  `${installId}@install.shellie`;
 
 /** Sets the clone's commit identity: the install's email (which machine made a commit) and the person's name. */
 export async function setCommitIdentity(
