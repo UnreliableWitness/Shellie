@@ -10,7 +10,11 @@ import {
   type BrainJobKind,
 } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
-import { GitClient, GitTimeoutError } from '../../../services/GitClient';
+import {
+  GitClient,
+  GitError,
+  GitTimeoutError,
+} from '../../../services/GitClient';
 import { REDONE_MESSAGE } from '../../brainCommits';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../../brainHandlers';
 import { BrainStore } from '../../BrainStore';
@@ -463,6 +467,43 @@ describe('the status', () => {
     expect(b.sharing().status).toBe('ok');
     expect(b.folder().missing).toBe(0);
     expect(await head((await joiner('d')).dir)).toBe(await head(a.b.dir));
+  });
+
+  it('a fill that fails says so in plain words, with the original as cause', async () => {
+    const a = await laptop(await starter());
+    await a.sync.pull('x');
+    for (const f of await files()) await fs.rm(inShared(f));
+    const said = async () => {
+      const e = (await a.sync.fillAgain('x').catch((x) => x)) as Error;
+      return [e.message, e.cause];
+    };
+    const full = Object.assign(new Error(`ENOSPC: '${shared}'`), {
+      code: 'ENOSPC',
+    });
+    const copy = vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(full);
+    expect(await said()).toEqual([
+      'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.',
+      full,
+    ]);
+    copy.mockRestore();
+
+    const own =
+      "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
+    const locked = Object.assign(new Error('EACCES'), {
+      code: 'EACCES',
+      path: path.join(a.b.dir, '.git', 'x'),
+    });
+    for (const trouble of [
+      new GitError(['bundle'], `fatal: '${a.b.dir}'`, 128),
+      locked,
+    ]) {
+      a.run.mockImplementation((cwd, args, o) =>
+        args[0] === 'bundle'
+          ? Promise.reject(trouble)
+          : plainGit.run(cwd, args, o),
+      );
+      expect(await said()).toEqual([own, trouble]);
+    }
   });
 
   it('a folder of a newer Shellie says so', async () => {

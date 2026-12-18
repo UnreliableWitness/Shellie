@@ -1715,9 +1715,26 @@ export function createBrainHandlers(
       if (!b.sharing || isFolderHome(b.sharing))
         await whenFree(b.path, async () => {
           try {
-            released = await withBrainGit(b.path, () =>
-              dropScrubNote(d.git, b.path),
-            );
+            released = await withBrainGit(b.path, async () => {
+              const s = d.brains.get(id)?.sharing;
+              // The person was asked about another hold than the note's: the next sync tells them of it.
+              if (s?.status === 'held' && s.heldReason !== 'scrub')
+                throw new Error(
+                  'This brain is held for another reason now. Press Sync now and look again.',
+                );
+              if (!(await dropScrubNote(d.git, b.path))) return false;
+              // At once: the sync after this may fail, and leaves a held brain as it is.
+              if (s?.status === 'held')
+                await d.brains.patch(id, {
+                  sharing: {
+                    ...s,
+                    status: 'pending',
+                    heldReason: null,
+                    heldFile: null,
+                  },
+                });
+              return true;
+            });
           } catch (e) {
             console.error('[brain] hold not released', errorMessage(e));
             throw plainError(e, OWN_FOLDER);

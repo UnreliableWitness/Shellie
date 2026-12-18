@@ -59,6 +59,11 @@ const oldMarker = (over = {}) => ({
   sharedAt: now.toISOString(),
   ...over,
 });
+const OWN_ONLY =
+  "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
+const OWN = `${OWN_ONLY} Nothing was shared.`;
+const TEAMS =
+  'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.';
 /** A file-system error as Node gives it. */
 const fsError = (code: string) =>
   Object.assign(new Error(`${code}: no, '${target}'`), { code });
@@ -226,14 +231,20 @@ describe('shareBrainToFolder', () => {
       }),
     );
     const e = (await share({ ...anna.deps, git: g }).catch((x) => x)) as Error;
-    expect(e.message).toBe(
-      'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again. Nothing was shared.',
-    );
+    expect(e.message).toBe(OWN);
     expect(e.cause).toBeInstanceOf(GitError);
   });
 
-  const OWN =
-    "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again. Nothing was shared.";
+  it('a system error while the folder is written is said of the Teams folder', async () => {
+    const full = fsError('ENOSPC');
+    vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(full);
+    const e = (await share().catch((x) => x)) as Error;
+    expect([e.message, e.cause]).toEqual([
+      `${TEAMS} Nothing was shared.`,
+      full,
+    ]);
+  });
+
   /** A git of which the calls `bad` picks fail in git's own words. */
   const gitFails = (bad: (args: string[]) => boolean) => {
     const g = new GitClient();
@@ -707,6 +718,29 @@ describe('restoreMarker', () => {
       "Can't find the Teams folder",
     );
     await expect(fs.access(parent)).rejects.toThrow();
+  });
+
+  it('says trouble in plain words, with the original as cause', async () => {
+    await share();
+    await fs.rm(file());
+    const said = async (d = anna.deps) => {
+      const e = (await restoreMarker(d, brain()).catch((x) => x)) as Error;
+      return [e.message, e.cause];
+    };
+    const g = new GitClient();
+    const bad = new GitError(['rev-list'], `fatal: '${dir}'`, 128);
+    vi.spyOn(g, 'run').mockRejectedValue(bad);
+    expect(await said({ ...anna.deps, git: g })).toEqual([OWN_ONLY, bad]);
+
+    const full = fsError('ENOSPC');
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(full);
+    expect(await said()).toEqual([TEAMS, full]);
+    rename.mockRestore();
+
+    await fs.writeFile(file(), '{ half');
+    expect((await said())[0]).toBe(
+      "This folder's brain file is damaged. Ask the person who shared it.",
+    );
   });
 
   it('needs to know where the brain came from', async () => {

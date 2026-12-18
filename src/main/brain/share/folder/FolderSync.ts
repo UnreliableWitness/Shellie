@@ -17,7 +17,14 @@ import type { BrainSyncDeps } from '../BrainSync';
 import { headOf } from '../gitUtil';
 import { isAutomatic, setCommitIdentity } from '../keeper';
 import { unsentOf, type FolderBrain } from './changeFiles';
-import { clearOldPacks, MAX_FILE_BYTES, mayStillSendOf } from './checks';
+import {
+  clearOldPacks,
+  MAX_FILE_BYTES,
+  mayStillSendOf,
+  OWN_FOLDER,
+  plainError,
+  whoseTrouble,
+} from './checks';
 import { fillAgain, syncFolder, type SyncResult } from './exchange';
 import {
   CHANGES_DIR,
@@ -220,8 +227,13 @@ export class FolderSync {
       const b = this.folderBrain(id);
       if (found === 'noFolder' || !b)
         throw new Error("Can't find the Teams folder of this brain.");
-      await fillAgain(b, found);
-      await this.tell.patch(id, {}, { missing: 0 });
+      await fillAgain(b, found).catch((e: unknown) => {
+        console.error('[brain] fill again', errorMessage(e));
+        throw plainError(e, whoseTrouble(e, s.dir));
+      });
+      await this.tell.patch(id, {}, { missing: 0 }).catch((e: unknown) => {
+        throw plainError(e, OWN_FOLDER);
+      });
       await this.turn(id, { byHand: true });
     });
   }

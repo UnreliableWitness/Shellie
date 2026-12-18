@@ -16,7 +16,7 @@ import {
   type JoinDeps,
 } from '../join';
 import { setCommitIdentity } from '../keeper';
-import { codeOf, plainError, requireGit } from './checks';
+import { codeOf, DAMAGED, plainError, requireGit } from './checks';
 import { joinFolder } from './exchange';
 import { installDirName, NewerFormatError } from './layout';
 import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
@@ -73,10 +73,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
     .catch((e: unknown) => {
       if (e instanceof NotHereYetError || e instanceof NewerFormatError)
         throw e;
-      throw new Error(
-        "This folder's brain file is damaged. Ask the person who shared it.",
-        { cause: e },
-      );
+      throw new Error(DAMAGED, { cause: e });
     });
   if (!marker) throw new Error('This folder holds no shared brain.');
   if (await hasCopy(folder))

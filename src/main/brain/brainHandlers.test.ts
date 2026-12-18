@@ -2657,9 +2657,54 @@ describe('brain handlers', () => {
       };
       expect(brains.get(id)?.sharing).toMatchObject(held);
       await expect(h['brain:releaseHold'](id)).rejects.toThrow(
-        'This brain has no unfinished removal of a secret',
+        'This brain is held for another reason now',
       );
       expect(brains.get(id)?.sharing).toMatchObject(held);
+    });
+
+    it('a hold for another reason is not released with a note the person was not asked about', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+      await page(dir, 'sources/a.md', `a ${token}\n`);
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('secret');
+      // a scrub that broke off, before a sync saw it
+      await fs.writeFile(note(dir), '{ half');
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain is held for another reason now',
+      );
+      expect(await isFile(note(dir))).toBe(true);
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('scrub');
+      await h['brain:releaseHold'](id);
+      expect(await isFile(note(dir))).toBe(false);
+    });
+
+    it('a released brain is not held any more when the sync after it fails', async () => {
+      const { id, dir } = await shared();
+      let away = false;
+      const markers = new MarkerReads((folder) =>
+        away
+          ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' }))
+          : readMarker(folder),
+      );
+      work = { ...work, teams: { ...work.teams!, markers } };
+      const sync = withSync();
+      await page(dir, 'sources/a.md', 'a\n');
+      await fs.writeFile(note(dir), '{ half');
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('scrub');
+      away = true;
+      await h['brain:releaseHold'](id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'pending',
+        heldReason: null,
+        heldFile: null,
+      });
+      away = false;
+      await sync.pull(id, { byHand: true });
+      expect(brains.get(id)?.sharing?.status).toBe('ok');
     });
 
     it('a brain that stopped sharing is released without a sync, and can be shared anew', async () => {

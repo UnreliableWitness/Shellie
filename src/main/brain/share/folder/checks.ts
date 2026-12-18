@@ -11,6 +11,7 @@ import {
   GitError,
   GitTimeoutError,
 } from '../../../services/GitClient';
+import { isInside } from '../../../paths';
 import type { GitRun } from '../gitUtil';
 import { unsentSecretFile } from '../secretScan';
 
@@ -24,16 +25,36 @@ export const codeOf = (e: unknown): string => {
 export const OWN_FOLDER =
   "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
 
+/** Said when the brain could not be put in its Teams folder. */
+const NOT_WRITTEN =
+  'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.';
+
+/** Said of a brain file in a Teams folder that was read, and makes no sense. */
+export const DAMAGED =
+  "This folder's brain file is damaged. Ask the person who shared it.";
+
+const isGitError = (e: unknown): boolean =>
+  e instanceof GitError ||
+  e instanceof GitTimeoutError ||
+  e instanceof GitAbortedError;
+
+/**
+ * Whose trouble it is while the Teams folder is written: git runs in the brain's own folder (`dir`) only, so its errors
+ * and the system's about a file in there are never the Teams folder's.
+ */
+export function whoseTrouble(e: unknown, dir: string): string {
+  const at = (e as { path?: unknown } | null)?.path;
+  return isGitError(e) || (typeof at === 'string' && isInside(dir, at))
+    ? OWN_FOLDER
+    : NOT_WRITTEN;
+}
+
 /**
  * The error as a person is told it: git's and the system's own words name commands and paths, so `said` goes in their
  * place, with the original as `cause`. Any other error is in plain words already, and stays.
  */
 export function plainError(e: unknown, said: string): unknown {
-  const git =
-    e instanceof GitError ||
-    e instanceof GitTimeoutError ||
-    e instanceof GitAbortedError;
-  if (!git && !codeOf(e)) return e;
+  if (!isGitError(e) && !codeOf(e)) return e;
   const missing = e instanceof GitError && e.stderr === GIT_MISSING;
   return new Error(missing ? GIT_MISSING : said, { cause: e });
 }

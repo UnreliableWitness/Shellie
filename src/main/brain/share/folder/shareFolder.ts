@@ -33,11 +33,13 @@ import {
 } from '../share';
 import {
   codeOf,
+  DAMAGED,
   OldGitError,
   OWN_FOLDER,
   plainError,
   plainly,
   requireGit,
+  whoseTrouble,
 } from './checks';
 import { forgetFolder, keepStartConfig, startFolderHeld } from './exchange';
 import { brainFolderName } from './find';
@@ -48,6 +50,7 @@ import {
   listInstallDirs,
   MARKER,
   markerNames,
+  NewerFormatError,
   parseChangeFileName,
   writeMarker,
   type SharedFolderInfo,
@@ -80,8 +83,6 @@ const notNow = (e: unknown): never => {
   );
 };
 
-const NOT_WRITTEN =
-  'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.';
 const NOTHING = 'Nothing was shared.';
 
 /** What the person pastes in the channel: there is no link, as the folder is elsewhere on each laptop. */
@@ -288,8 +289,8 @@ async function share(
   const changes = path.join(target, CHANGES_DIR);
   const own = path.join(changes, installDir);
   const made: Made = { id: randomUUID(), root: null, folders: [] };
-  /** What git or system trouble at this point means. */
-  let trouble = OWN_FOLDER;
+  /** Whether the Teams folder is being written: only then can trouble be its own. */
+  let writing = false;
 
   /** In the brain's git queue: the commit, the folder and the record are one. */
   const start = async () => {
@@ -302,7 +303,7 @@ async function share(
     try {
       fresh = await freshShareCommit(d, b, origin, { scanned, now });
       step('creating');
-      trouble = NOT_WRITTEN;
+      writing = true;
       // again: OneDrive may have brought a colleague's start meanwhile
       await checkFree(d, target, installDir);
       made.root = fresh.commit;
@@ -351,7 +352,7 @@ async function share(
           left: 0,
         },
       };
-      trouble = OWN_FOLDER;
+      writing = false;
       await d.brains.patch(b.id, { sharing: record });
     } catch (e) {
       // the store keeps in memory what it could not save
@@ -380,7 +381,8 @@ async function share(
   } catch (e) {
     if (made.root) await takeBack(d, target, own, made).catch(restoreFailed);
     console.error('[brain] share to a folder failed', errorMessage(e));
-    throw new Error(plainly(e, trouble, NOTHING), { cause: e });
+    const said = writing ? whoseTrouble(e, dir) : OWN_FOLDER;
+    throw new Error(plainly(e, said, NOTHING), { cause: e });
   }
   return {
     status: 'shared',
@@ -392,9 +394,20 @@ async function share(
 /**
  * Writes the marker of a brain's Teams folder again when somebody deleted it, from what the brain knows of itself.
  * Leaves one of this brain alone, and refuses when another brain's is there, or when the place of the folder is gone
- * (a OneDrive that was signed out: making it again would reach nobody).
+ * (a OneDrive that was signed out: making it again would reach nobody). A failure is in plain words.
  */
 export async function restoreMarker(
+  d: Pick<FolderShareDeps, 'git' | 'markers' | 'markerMs'>,
+  b: Brain,
+): Promise<void> {
+  try {
+    await writeLostMarker(d, b);
+  } catch (e) {
+    throw plainError(e, whoseTrouble(e, b.path));
+  }
+}
+
+async function writeLostMarker(
   d: Pick<FolderShareDeps, 'git' | 'markers' | 'markerMs'>,
   b: Brain,
 ): Promise<void> {
@@ -403,9 +416,13 @@ export async function restoreMarker(
     throw new Error('This brain is not shared through a Teams folder');
   if (!(await isFolder(path.dirname(folder.path))))
     throw new Error("Can't find the Teams folder of this brain.");
-  const there = await d.markers.read(folder.path, d.markerMs ?? MARKER_MS, {
-    first: true,
-  });
+  const there = await d.markers
+    .read(folder.path, d.markerMs ?? MARKER_MS, { first: true })
+    .catch((e: unknown) => {
+      if (e instanceof NotHereYetError || e instanceof NewerFormatError)
+        throw e;
+      throw new Error(DAMAGED, { cause: e });
+    });
   if (there?.id === folder.id) return;
   if (there) throw new Error('This folder has another shared brain now.');
   const origin = await readOrigin(b.path);
