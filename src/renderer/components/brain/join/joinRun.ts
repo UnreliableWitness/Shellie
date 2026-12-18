@@ -1,15 +1,26 @@
-import { useSyncExternalStore } from 'react';
-import type { Brain } from '../../../../shared/brain';
+import { useEffect, useSyncExternalStore } from 'react';
+import type { Brain, BrainView } from '../../../../shared/brain';
+import { parseJoinLink, parseRepoJoin } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
+import { pathTextKey } from '../../../../shared/samePath';
 import { api } from '../../../api';
+import { useActiveBrains } from '../../../hooks/useBrains';
+import { useStore } from '../../../store';
+import { lastPart } from '../guide/TeamsParts';
+
+/** What is joined: the brain in a Teams folder, or the one a link or repo address leads to. */
+export type JoinPlace =
+  | { way: 'teams'; folder: string }
+  | { way: 'git'; link: string };
+type Way = JoinPlace['way'];
 
 /**
- * A join of the brain in a Teams folder, from the press until it ended. It belongs to the folder, not to the screen:
- * leaving changes nothing about it, and a guide that opens shows it. One that failed is kept until a guide showed why.
- * Memory only.
+ * A join, from the press until it ended. It belongs to its place, not to the screen: leaving changes nothing about it,
+ * and a guide that opens shows it. One that failed is kept until a guide showed why. Memory only; a typed token is
+ * never in it.
  */
 export type JoinRun = {
-  folder: string;
+  place: JoinPlace;
   /** The brain's name, for a guide that opens before it looked. */
   name: string;
   read: number;
@@ -17,15 +28,31 @@ export type JoinRun = {
   /** Why it failed; null while it is at work. */
   error: string | null;
   seen: boolean;
+  /** Nothing was heard for too long of a join this window has no call for. */
+  lost?: true;
 };
+type Project = { connectionId: string; project: string };
+
+/** What main says when that project's brain is being joined already (`joinOnce`). */
+const JOINING_ALREADY = 'This brain is being joined already';
+/** As long as main gives a clone. */
+const SILENCE_MS = 10 * 60_000;
+const LOST = 'Shellie did not hear how this join ended. Try again.';
 
 const runs = new Map<string, JoinRun>();
+/** The joins that ended in this window: progress that comes in after the end starts nothing. */
+const ended = new Set<string>();
 const listeners = new Set<() => void>();
-const onJoined = new Set<(folder: string, brain: Brain) => void>();
+const guides = new Set<{ key: string; joined: (brain: Brain) => void }>();
+/** What stops following a join this window has no call for. */
+const offs = new Map<string, () => void>();
 
-const set = (folder: string, run: JoinRun | null) => {
-  if (run) runs.set(folder, run);
-  else runs.delete(folder);
+const keyOf = (p: JoinPlace) =>
+  p.way === 'teams' ? `teams:${pathTextKey(p.folder)}` : `git:${p.link.trim()}`;
+
+const set = (key: string, run: JoinRun | null) => {
+  if (run) runs.set(key, run);
+  else runs.delete(key);
   for (const f of listeners) f();
 };
 const subscribe = (f: () => void) => {
@@ -34,54 +61,185 @@ const subscribe = (f: () => void) => {
     listeners.delete(f);
   };
 };
-
-export const useJoinRun = (folder: string | null): JoinRun | undefined =>
-  useSyncExternalStore(subscribe, () =>
-    folder === null ? undefined : runs.get(folder),
-  );
-
-/** The folder a guide that opens without one goes on with. A failure that was seen does not come back. */
-export const folderToOpen = (): string | null => {
-  for (const r of runs.values())
-    if (r.error !== null && r.seen) runs.delete(r.folder);
-  return runs.keys().next().value ?? null;
+const unfollow = (key: string) => {
+  offs.get(key)?.();
+  offs.delete(key);
 };
-export const joinSeen = (folder: string) => {
-  const run = runs.get(folder);
-  if (run?.error != null && !run.seen) set(folder, { ...run, seen: true });
+
+/** "the Webshop brain", also for a brain whose name says brain already. */
+export const theBrain = (name: string): string =>
+  `the ${/\bbrain$/i.test(name) ? name : `${name} brain`}`;
+
+const sameRepo = (a: string, b: string): boolean => {
+  const x = parseRepoJoin(a);
+  const y = parseRepoJoin(b);
+  const id = (r: NonNullable<typeof x>) =>
+    `${r.host}/${r.owner}/${r.name}`.toLowerCase();
+  return x !== null && y !== null && id(x) === id(y);
 };
-/** Tells who still shows the folder's guide that its brain is here. */
-export const whenJoined = (
-  f: (folder: string, brain: Brain) => void,
-): (() => void) => {
-  onJoined.add(f);
-  return () => {
-    onJoined.delete(f);
+
+/** Whether `b` is the brain of that place, joined. */
+export const isBrainOf = (
+  b: Pick<BrainView, 'sharing' | 'archived'>,
+  place: JoinPlace,
+): boolean => {
+  const s = b.sharing;
+  if (!s || b.archived) return false;
+  if (place.way === 'teams')
+    return (
+      !!s.folder && pathTextKey(s.folder.path) === pathTextKey(place.folder)
+    );
+  const id = parseJoinLink(place.link)?.repositoryId;
+  return id
+    ? id.toLowerCase() === s.repositoryId.toLowerCase()
+    : sameRepo(place.link, s.remoteUrl);
+};
+
+/** It ended well: the guide that shows it goes on, and who is elsewhere is told. */
+const succeed = (key: string, brain: Brain) => {
+  unfollow(key);
+  ended.add(key);
+  set(key, null);
+  const guide = [...guides].find((g) => g.key === key);
+  if (guide) guide.joined(brain);
+  else
+    useStore
+      .getState()
+      .notify('info', `You have joined ${theBrain(brain.name)}.`);
+};
+
+/**
+ * Follows a join main works on that this window has no call for (it was reloaded, or the project's brain is being
+ * joined from elsewhere): it ended when the brain is there. Main tells nothing of one that failed, so silence ends it.
+ */
+function follow(key: string, place: JoinPlace, project?: Project) {
+  unfollow(key);
+  const look = () =>
+    void api()
+      .invoke('brain:list')
+      .then(
+        (brains) => {
+          const made = brains.find(
+            (b) =>
+              isBrainOf(b, place) ||
+              (project &&
+                !b.archived &&
+                b.connectionId === project.connectionId &&
+                b.project.toLowerCase() === project.project.toLowerCase()),
+          );
+          if (made && offs.get(key) === stop) succeed(key, made);
+        },
+        () => undefined,
+      );
+  const off = api().on('brain:changed', look);
+  const timer = setTimeout(() => {
+    const run = runs.get(key);
+    unfollow(key);
+    if (run) set(key, { ...run, error: LOST, seen: false, lost: true });
+  }, SILENCE_MS);
+  const stop = () => {
+    off();
+    clearTimeout(timer);
   };
-};
-/** Tests only. */
-export const forgetJoins = () => runs.clear();
+  offs.set(key, stop);
+  look();
+}
 
-/** The person's Join. One join of a folder at a time. */
-export async function startJoin(
-  folder: string,
-  name: string,
-  via: 'card' | 'folder',
-): Promise<void> {
-  if (runs.get(folder)?.error === null) return;
-  set(folder, { folder, name, read: 0, of: 0, error: null, seen: false });
-  const off = api().on('brain:joinProgress', (e) => {
-    const run = runs.get(folder);
-    if (e.folder === folder && run)
-      set(folder, { ...run, read: e.read, of: e.of });
+/** Hears how far the joins from Teams folders are, and takes up one this window did not start. */
+export const followJoins = (): (() => void) =>
+  api().on('brain:joinProgress', ({ folder, read, of }) => {
+    const place: JoinPlace = { way: 'teams', folder };
+    const key = keyOf(place);
+    const run = runs.get(key);
+    if (run ? run.error !== null && !run.lost : ended.has(key)) return;
+    set(key, {
+      place,
+      name: run?.name ?? lastPart(folder).replace(/^Shellie brain - /i, ''),
+      read,
+      of,
+      error: null,
+      seen: false,
+    });
+    // Heard of again: the wait on it starts over.
+    if (!run || run.lost || offs.has(key)) follow(key, place);
   });
+
+/** For a guide that opens: a failure that was seen does not come back. */
+export const dropSeenJoins = () => {
+  for (const [key, r] of runs) if (r.error !== null && r.seen) runs.delete(key);
+};
+/** The place a guide that opens without one goes on with. */
+export const placeToOpen = <W extends Way>(
+  way: W,
+): Extract<JoinPlace, { way: W }> | null => {
+  dropSeenJoins();
+  for (const { place } of runs.values())
+    if (place.way === way) return place as Extract<JoinPlace, { way: W }>;
+  return null;
+};
+
+/** The join of the place a guide shows; `joined` runs when it ends well meanwhile. */
+export function useJoinRun(
+  place: JoinPlace | null,
+  joined: (brain: Brain) => void,
+): JoinRun | undefined {
+  const key = place && keyOf(place);
+  const run = useSyncExternalStore(subscribe, () =>
+    key === null ? undefined : runs.get(key),
+  );
+  useEffect(followJoins, []);
+  useEffect(() => {
+    if (key === null) return;
+    const me = { key, joined };
+    guides.add(me);
+    return () => {
+      guides.delete(me);
+    };
+  }, [key, joined]);
+  useEffect(() => {
+    if (key !== null && run && run.error !== null && !run.seen)
+      set(key, { ...run, seen: true });
+  }, [key, run]);
+  return run;
+}
+
+/** The person's own brain that is the one of the place: they joined it. */
+export function useJoinedBrain(place: JoinPlace | null): BrainView | undefined {
+  const brains = useActiveBrains();
+  return place ? brains.find((b) => isBrainOf(b, place)) : undefined;
+}
+
+/** Tests only. */
+export const forgetJoins = () => {
+  for (const key of offs.keys()) unfollow(key);
+  runs.clear();
+  ended.clear();
+};
+
+/** The person's Join: `call` asks main. One join of a place at a time. */
+export async function startJoin(
+  place: JoinPlace,
+  name: string,
+  project: Project | null,
+  call: () => Promise<Brain>,
+): Promise<void> {
+  const key = keyOf(place);
+  if (runs.get(key)?.error === null) return;
+  unfollow(key);
+  ended.delete(key);
+  const fresh = { place, name, read: 0, of: 0, error: null, seen: false };
+  set(key, fresh);
+  const off = followJoins();
   try {
-    const brain = await api().invoke('brain:joinFolder', { folder, via });
-    set(folder, null);
-    for (const f of onJoined) f(folder, brain);
+    succeed(key, await call());
   } catch (e) {
-    const run = runs.get(folder);
-    if (run) set(folder, { ...run, error: errorMessage(e) });
+    const error = errorMessage(e);
+    if (error.includes(JOINING_ALREADY))
+      follow(key, place, project ?? undefined);
+    else {
+      ended.add(key);
+      set(key, { ...(runs.get(key) ?? fresh), error });
+    }
   } finally {
     off();
   }

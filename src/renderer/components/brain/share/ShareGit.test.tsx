@@ -105,6 +105,15 @@ describe('the git guide', () => {
     expect(screen.queryByText('Git is installed')).toBeNull();
   });
 
+  it('does not wait for the setup report, nor ticks git without it', async () => {
+    open({ 'setup:check': () => new Promise(() => undefined) });
+    expect(
+      await screen.findByRole('button', { name: 'Continue' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Looking…')).toBeInTheDocument();
+    expect(step(/^1?✓?Git/)).not.toHaveTextContent('(Done)');
+  });
+
   it('Check again moves the focus on; a check that comes by itself does not', async () => {
     let state: SetupState = 'missing';
     const a = open({ 'setup:check': () => report(state, null) });

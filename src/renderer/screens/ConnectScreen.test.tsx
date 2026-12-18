@@ -476,7 +476,7 @@ describe('ConnectScreen opened to add the project of a brain to join', () => {
     'goes back to the guide when the project was added, and on Back (%s)',
     async (from) => {
       open(from);
-      useStore.setState({ previous: join });
+      useStore.setState({ screen: { kind: 'connect', from, returnTo: join } });
       installFakeApi({
         'connections:probe': () => probe(),
         'connections:saveMany': () => [conn],
@@ -491,10 +491,21 @@ describe('ConnectScreen opened to add the project of a brain to join', () => {
       expect(useStore.getState().connections).toEqual([conn]);
       unmount();
       open(from);
-      useStore.setState({ previous: join });
+      useStore.setState({ screen: { kind: 'connect', from, returnTo: join } });
       render(<ConnectScreen />);
       await userEvent.click(screen.getByRole('button', { name: 'Back' }));
       expect(useStore.getState().screen).toEqual(join);
     },
   );
+  it('a join page visited before does not bring the person back to it', async () => {
+    open('settings');
+    useStore.setState({ previous: join });
+    installFakeApi();
+    render(<ConnectScreen />);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'settings',
+      section: 'ado',
+    });
+  });
 });

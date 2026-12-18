@@ -5,6 +5,7 @@ import {
   useTeamsSharing,
 } from '../components/brain/join/JoinChoice';
 import { JoinGit } from '../components/brain/join/JoinGit';
+import { placeToOpen } from '../components/brain/join/joinRun';
 import { JoinTeams } from '../components/brain/join/JoinTeams';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
@@ -32,17 +33,23 @@ export function BrainJoinScreen({
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
   const offered = useTeamsSharing();
-  // The person changed over here by a press: the focus follows.
-  const [pressed, setPressed] = useState(false);
+  // A route with a way was opened by the press that chose it, here or on another page: the focus follows.
+  const [pressed, setPressed] = useState(way !== undefined);
+  // A git join under way, or whose end was not seen, for who comes back without its link.
+  const [held, setHeld] = useState(() =>
+    link || folder ? null : (placeToOpen('git')?.link ?? null),
+  );
   const to = (next: 'teams' | 'git') => () => {
     setPressed(true);
+    setHeld(placeToOpen('git')?.link ?? null);
     go({ kind: 'brain-join', way: next, ...(from && { from }) });
   };
-  /** To where the person came from; after "Add project" that is not known any more. */
-  const leave = () =>
-    useStore.getState().previous || !from
-      ? back()
-      : go({ kind: 'get-started' });
+  /** To where the person came from; after "Add project" the store only knows this screen. */
+  const leave = () => {
+    const { previous } = useStore.getState();
+    if (previous && previous.kind !== 'brain-join') back();
+    else go({ kind: from ? 'get-started' : 'home' });
+  };
   const toTeams = offered ? to('teams') : null;
 
   const body = () => {
@@ -58,11 +65,12 @@ export function BrainJoinScreen({
           onGit={to('git')}
         />
       );
-    if (link)
+    const at = link ?? (offered && !way ? null : held);
+    if (at)
       return (
         <JoinGit
-          key={link}
-          link={link}
+          key={at}
+          link={at}
           via={via ?? 'link'}
           from={from}
           entered={pressed}

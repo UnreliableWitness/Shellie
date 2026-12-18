@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { JoinPreview } from '../../../../shared/brainShare';
+import { useEffect, useMemo, useState } from 'react';
+import { archiveFirst, type JoinPreview } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
@@ -8,8 +8,17 @@ import { BusyBar } from '../BusyBar';
 import { GithubSignIn } from '../GithubSignIn';
 import { GitMissing, gitStep } from '../guide/gitStep';
 import { Guide } from '../guide/Guide';
-import { ordered } from '../guide/guideSteps';
+import { ordered, type GuideStep } from '../guide/guideSteps';
+import { OpenProjectBrains } from '../guide/TeamsParts';
 import { useStepFocus } from '../share/useStepFocus';
+import { JoinedBrain, joinedSteps } from './JoinedBrain';
+import {
+  dropSeenJoins,
+  startJoin,
+  useJoinedBrain,
+  useJoinRun,
+  type JoinPlace,
+} from './joinRun';
 import { useAfterJoin } from './useAfterJoin';
 
 /**
@@ -46,13 +55,11 @@ export function JoinGit({
   const [asked, setAsked] = useState(0);
   /** Main is being asked again: the sign-in block says so instead of offering its buttons. */
   const [checking, setChecking] = useState(false);
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
+  useState(dropSeenJoins);
+  const place = useMemo((): JoinPlace => ({ way: 'git', link }), [link]);
+  const run = useJoinRun(place, after);
+  const joining = run?.error === null;
+  const joined = useJoinedBrain(joining ? null : place);
 
   useEffect(() => {
     let live = true;
@@ -86,30 +93,32 @@ export function JoinGit({
     }
   };
 
-  const join = async () => {
-    setBusy(true);
+  const join = () => {
+    if (!known) return;
     setError(null);
-    try {
-      const token = pat.trim() || undefined;
-      const brain = await api().invoke('brain:join', link, token, via);
-      if (here.current) after(brain);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const token = pat.trim() || undefined;
+    void startJoin(
+      place,
+      known.name,
+      known.connectionId
+        ? { connectionId: known.connectionId, project: known.project }
+        : null,
+      () => api().invoke('brain:join', link, token, via),
+    );
   };
 
   const known = preview && !preview.needsToken ? preview : null;
   /** Shellie's own GitHub sign-in is offered for this repo, and nothing opens it yet. */
   const github = preview?.needsToken ? preview.github : undefined;
-  const joining = busy && known !== null;
-  const steps = ordered([
-    gitStep(setup, joining),
+  const failed = joining || joined ? null : (run?.error ?? null);
+  const looking = !preview && !error;
+  const checked = ordered([
+    // A repo address is opened with git: one that was read proves it works. Another link is asked of Azure DevOps.
+    gitStep(setup, joining, known?.own === true),
     {
       id: 'signin',
       title: 'Sign in',
-      ...(!preview && !error ? { note: 'Looking…' } : {}),
+      ...(looking ? { note: 'Looking…' } : {}),
       ok: known !== null,
     },
     {
@@ -124,12 +133,24 @@ export function JoinGit({
     },
     { id: 'join', title: 'Join', ok: false },
   ]);
+  // A join under way, or how it ended before the preview answers, is not hidden by what is looked at meanwhile.
+  const steps = joined
+    ? joinedSteps(checked)
+    : joining || (failed !== null && looking)
+      ? checked.map((s): GuideStep => ({
+          id: s.id,
+          title: s.title,
+          state: s.state === 'done' ? 'done' : s.id === 'join' ? 'now' : 'todo',
+        }))
+      : checked;
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
   const { guide, pressed } = useStepFocus(
-    open?.id,
+    open && `${open.id}${looking ? ':looking' : ''}`,
     entered,
-    busy || checking || setup.checking,
+    busy || joining || checking || setup.checking || (entered && looking),
   );
+
+  const shownError = joining ? null : (error ?? failed);
 
   const body = (id: string) => {
     switch (id) {
@@ -213,7 +234,13 @@ export function JoinGit({
         );
       case 'project':
         return known?.alreadyHave ? (
-          <p>You already have a brain for this project.</p>
+          <>
+            <p>You already have a brain for this project.</p>
+            <p>{archiveFirst(known.project)}</p>
+            {known.connectionId && (
+              <OpenProjectBrains connectionId={known.connectionId} />
+            )}
+          </>
         ) : (
           known && (
             <>
@@ -223,7 +250,16 @@ export function JoinGit({
                   type="button"
                   className="btn"
                   onClick={() =>
-                    go({ kind: 'connect', from: from ?? 'settings' })
+                    go({
+                      kind: 'connect',
+                      from: from ?? 'settings',
+                      returnTo: {
+                        kind: 'brain-join',
+                        link,
+                        ...(via === 'card' && { via }),
+                        ...(from && { from }),
+                      },
+                    })
                   }
                 >
                   Add project
@@ -233,22 +269,14 @@ export function JoinGit({
           )
         );
       default:
-        return (
-          <>
-            {busy && (
-              <BusyBar text="Downloading the brain… A large one can take a few minutes." />
-            )}
-            <div className="share-row">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void join()}
-              >
-                {busy ? 'Joining…' : 'Join'}
-              </button>
-            </div>
-          </>
+        return joining ? (
+          <BusyBar text="Downloading the brain… A large one can take a few minutes." />
+        ) : (
+          <div className="share-row">
+            <button type="button" className="btn btn-primary" onClick={join}>
+              {failed !== null ? 'Try again' : 'Join'}
+            </button>
+          </div>
         );
     }
   };
@@ -269,22 +297,27 @@ export function JoinGit({
         {(s) => (
           <div className="share-step">
             {body(s.id)}
-            {error && (
+            {shownError && (
               <p role="alert" className="conn-status-bad">
-                {error}
+                {shownError}
               </p>
             )}
           </div>
         )}
       </Guide>
+      {joined && <JoinedBrain brainId={joined.id} />}
       <div className="share-row">
         <button type="button" className="btn btn-ghost" onClick={onBack}>
-          {from ? 'Back' : 'Not now'}
+          {joining ? 'Leave' : from ? 'Back' : 'Not now'}
         </button>
-        {onTeams && !joining && (
-          <button type="button" className="link small" onClick={onTeams}>
-            Join through Teams instead
-          </button>
+        {joining ? (
+          <span className="small muted">The join goes on.</span>
+        ) : (
+          onTeams && (
+            <button type="button" className="link small" onClick={onTeams}>
+              Join through Teams instead
+            </button>
+          )
         )}
       </div>
     </div>

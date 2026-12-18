@@ -539,7 +539,7 @@ describe('BrainJoinScreen from Get started', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add project' }),
     );
-    expect(useStore.getState().screen).toEqual({
+    expect(useStore.getState().screen).toMatchObject({
       kind: 'connect',
       from: 'get-started',
     });
@@ -551,7 +551,7 @@ describe('BrainJoinScreen from Get started', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add project' }),
     );
-    expect(useStore.getState().screen).toEqual({
+    expect(useStore.getState().screen).toMatchObject({
       kind: 'connect',
       from: 'settings',
     });

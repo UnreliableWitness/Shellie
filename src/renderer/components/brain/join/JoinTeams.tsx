@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   alreadyHaveBrain,
   type FolderInspect,
   type TeamsBrain,
 } from '../../../../shared/brainShare';
 import { api, tryInvoke } from '../../../api';
+import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { BusyBar } from '../BusyBar';
 import { Guide } from '../guide/Guide';
@@ -20,24 +21,29 @@ import {
 import { useTeamsLook } from '../guide/useTeamsLook';
 import { OpenSetup } from '../share/ShareParts';
 import { useStepFocus } from '../share/useStepFocus';
+import { JoinedBrain, joinedSteps } from './JoinedBrain';
 import {
-  folderToOpen,
-  joinSeen,
+  isBrainOf,
+  placeToOpen,
   startJoin,
+  theBrain,
+  useJoinedBrain,
   useJoinRun,
-  whenJoined,
+  type JoinPlace,
 } from './joinRun';
 import { useAfterJoin } from './useAfterJoin';
 
 /** What can be told of a brain before it is picked. */
-const about = (b: TeamsBrain) => {
+const about = (b: TeamsBrain, joined: boolean) => {
   const what = !b.ready
     ? 'OneDrive is still bringing its files'
     : !b.project
       ? 'Its project could not be read'
-      : b.alreadyHave
-        ? `${b.project} · you already have a brain for it`
-        : b.project;
+      : joined
+        ? `${b.project} · joined`
+        : b.alreadyHave
+          ? `${b.project} · you already have a brain for it`
+          : b.project;
   return `${what} · ${channelOf(b.path)}`;
 };
 
@@ -93,8 +99,8 @@ export function JoinTeams({
   const after = useAfterJoin(from);
   /** The folder the guide is for; null: none was picked yet. */
   const [chosen, setChosen] = useState<string | null>(() => {
-    const open = folderToOpen();
-    return folder ?? open;
+    const open = placeToOpen('teams');
+    return folder ?? open?.folder ?? null;
   });
   /** The radio that is on. */
   const [radio, setRadio] = useState<string | null>(null);
@@ -120,26 +126,22 @@ export function JoinTeams({
           ? (brains.find((b) => b.path === saw.brain?.path) ?? saw.brain)
           : null));
   const target = brain?.path ?? chosen;
-  const run = useJoinRun(target);
+  const place = useMemo(
+    (): JoinPlace | null =>
+      target === null ? null : { way: 'teams', folder: target },
+    [target],
+  );
+  const run = useJoinRun(place, after);
   const joining = run?.error === null;
+  const own = useActiveBrains();
+  const joined = useJoinedBrain(joining ? null : place);
   // Nothing is looked for while it joins, but for the first look of a guide that opens meanwhile.
   const pause = joining && look !== null;
   useEffect(() => setPaused(pause), [pause]);
-  const failed = run?.error ?? null;
-  useEffect(() => {
-    if (target && failed !== null) joinSeen(target);
-  }, [target, failed]);
-  useEffect(
-    () =>
-      whenJoined((at, made) => {
-        if (at === target) after(made);
-      }),
-    [target, after],
-  );
-
+  const failed = joined ? null : (run?.error ?? null);
   // A join under way, or how it ended before the first look answers, is not hidden by what the look says.
   const forced = joining || (failed !== null && !look);
-  const steps = joinTeamsSteps({ look, brain, joined: false }).map(
+  const checked = joinTeamsSteps({ look, brain, joined: false }).map(
     (s): GuideStep => {
       const step: GuideStep =
         !forced || s.state === 'done'
@@ -159,8 +161,14 @@ export function JoinTeams({
       return step;
     },
   );
+  const steps = joined ? joinedSteps(checked) : checked;
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
-  const { guide, pressed } = useStepFocus(open?.id, entered, joining);
+  const { guide, pressed } = useStepFocus(
+    // What there is to do first shows with the first look: the press that opened the guide counts until then.
+    open && `${open.id}${look ? '' : ':looking'}`,
+    entered,
+    joining || (entered && !look),
+  );
 
   const chooseMyself = () =>
     void tryInvoke(async () => {
@@ -172,15 +180,18 @@ export function JoinTeams({
       pressed();
     }, notify);
   const addProject = () => {
-    // The guide comes back to this screen: with the folder it is for.
-    if (brain)
-      go({
+    if (!brain) return;
+    go({
+      kind: 'connect',
+      from: from ?? 'settings',
+      // With the folder the guide is for.
+      returnTo: {
         kind: 'brain-join',
         folder: brain.path,
         ...(via === 'card' && { via }),
         ...(from && { from }),
-      });
-    go({ kind: 'connect', from: from ?? 'settings' });
+      },
+    });
   };
   const change = via !== 'card' && chosen !== null && (
     <button
@@ -220,7 +231,14 @@ export function JoinTeams({
                     />
                     <span>
                       {b.name}
-                      <span className="small muted">{about(b)}</span>
+                      <span className="small muted">
+                        {about(
+                          b,
+                          own.some((o) =>
+                            isBrainOf(o, { way: 'teams', folder: b.path }),
+                          ),
+                        )}
+                      </span>
                     </span>
                   </label>
                 ))}
@@ -328,7 +346,13 @@ export function JoinTeams({
                 if (!brain) return;
                 // Kept to this one, whatever else the next look finds.
                 setChosen(brain.path);
-                void startJoin(brain.path, brain.name, via);
+                const { path, name, connectionId, project } = brain;
+                void startJoin(
+                  { way: 'teams', folder: path },
+                  name,
+                  connectionId && project ? { connectionId, project } : null,
+                  () => api().invoke('brain:joinFolder', { folder: path, via }),
+                );
               }}
             >
               {failed !== null ? 'Try again' : 'Join'}
@@ -342,11 +366,7 @@ export function JoinTeams({
   const name = brain?.name ?? run?.name;
   return (
     <div className="share-guide" ref={guide} tabIndex={-1}>
-      <h2>
-        {name
-          ? `Join the ${/\bbrain$/i.test(name) ? name : `${name} brain`}`
-          : 'Join through Teams'}
-      </h2>
+      <h2>{name ? `Join ${theBrain(name)}` : 'Join through Teams'}</h2>
       <p className="small muted">
         Your team keeps this brain in a Teams channel. Shellie checks each step
         itself.
@@ -366,6 +386,7 @@ export function JoinTeams({
           </div>
         )}
       </Guide>
+      {joined && <JoinedBrain brainId={joined.id}>{change}</JoinedBrain>}
       <div className="share-row">
         <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
           {joining ? 'Leave' : 'Back'}

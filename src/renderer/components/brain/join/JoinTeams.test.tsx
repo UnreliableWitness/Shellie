@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Brain } from '../../../../shared/brain';
+import type { Brain, BrainSharing } from '../../../../shared/brain';
 import type {
   FolderInspect,
   TeamsBrain,
@@ -11,12 +11,12 @@ import type { Connection, Repo } from '../../../../shared/types';
 import { defaultSettings } from '../../../../shared/usage';
 import { BrainJoinScreen } from '../../../screens/BrainJoinScreen';
 import { useStore, type Screen } from '../../../store';
-import { brainView } from '../../../test-helpers/brainFixture';
+import { brainView, listedBrain } from '../../../test-helpers/brainFixture';
 import {
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
-import { forgetJoins } from './joinRun';
+import { followJoins, forgetJoins } from './joinRun';
 
 const FOLDER = '/od/Webshop - General/Shellie brain - Webshop';
 const brain = (over: Partial<TeamsBrain> = {}): TeamsBrain => ({
@@ -67,6 +67,32 @@ const open = (route: Partial<Join> = {}, over: FakeHandlers = {}) => {
   return { a, ...render(<Host />) };
 };
 const card = { folder: FOLDER, via: 'card' } as const;
+const sharedIn = (folder: string): BrainSharing => ({
+  home: 'folder',
+  remoteUrl: '',
+  repositoryId: '',
+  homeOrganizationUrl: '',
+  homeProject: '',
+  joinedAt: '2026-12-18T09:00:00.000Z',
+  lastPullAt: null,
+  lastPushAt: null,
+  status: 'ok',
+  heldFile: null,
+  folder: {
+    path: folder,
+    id: 'f1',
+    installDir: 'anna',
+    waiting: [],
+    dirtySince: null,
+    dirtyFile: null,
+    missing: 0,
+    wholeError: null,
+    left: 0,
+  },
+});
+const joinedBrain = (folder = FOLDER) =>
+  listedBrain({ id: 'joined', project: 'Webshop', sharing: sharedIn(folder) });
+const notices = () => useStore.getState().notices.map((n) => n.message);
 const button = (name: string) => screen.getByRole('button', { name });
 const click = async (name: string) =>
   userEvent.click(await screen.findByRole('button', { name }));
@@ -285,14 +311,21 @@ describe('joining through Teams', () => {
       screen.getByText('Webshop is not connected on this computer yet.'),
     ).toBeInTheDocument();
     await click('Add project');
-    expect(useStore.getState().screen).toEqual({
+    const at = useStore.getState().screen;
+    expect(at).toEqual({
       kind: 'connect',
       from: 'get-started',
+      returnTo: { kind: 'brain-join', folder: FOLDER, from: 'get-started' },
     });
     look = { ...look, brains: [other(), brain()] };
-    act(() => useStore.getState().back());
+    act(() =>
+      useStore.getState().go(at.kind === 'connect' ? at.returnTo! : at),
+    );
     expect(await screen.findByRole('button', { name: 'Join' })).toBeEnabled();
     expect(useStore.getState().screen).toMatchObject({ folder: FOLDER });
+    // Not to the guide itself, which the store has as the screen before.
+    await click('Back');
+    expect(useStore.getState().screen).toEqual({ kind: 'get-started' });
   });
   it('a brain this Shellie cannot read is joined to learn why', async () => {
     look.brains = [brain({ project: null, connectionId: null })];
@@ -432,6 +465,7 @@ describe('joining through Teams', () => {
       await click('Leave');
       await act(async () => h.done(brainView({ id: 'joined' })));
       expect(useStore.getState().screen).toEqual({ kind: 'sprint' });
+      expect(notices()).toEqual(['You have joined the Acme brain.']);
       expect(argsOf(a, 'brain:joinFolder')).toHaveLength(1);
     });
     it('opens the brain when the person is back on the guide', async () => {
@@ -445,6 +479,7 @@ describe('joining through Teams', () => {
         kind: 'brain',
         brainId: 'joined',
       });
+      expect(notices()).toEqual([]);
     });
     it('says why it failed as main says it, also to one who left; Try again joins', async () => {
       const h = held();
@@ -499,6 +534,142 @@ describe('joining through Teams', () => {
         }),
       );
     });
+  });
+
+  describe('the brain the person joined', () => {
+    it('after a join, Back in setup shows it as joined, with the way to it', async () => {
+      const s = defaultSettings();
+      useStore.setState({
+        connections: [{ id: 'c1' } as Connection],
+        settings: {
+          ...s,
+          teamsSharing: true,
+          onboarding: { ...s.onboarding, agentsCheckedAt: '2026-10-22' },
+        },
+      });
+      let mine: ReturnType<typeof joinedBrain>[] = [];
+      open(
+        { ...card, from: 'get-started' },
+        {
+          'brain:list': () => mine,
+          'brain:joinFolder': () => {
+            mine = [joinedBrain()];
+            look = { ...look, brains: [brain({ alreadyHave: true })] };
+            return mine[0];
+          },
+        },
+      );
+      await click('Join');
+      await waitFor(() =>
+        expect(useStore.getState().screen.kind).toBe('add-repo'),
+      );
+      act(() => useStore.getState().back());
+      expect(
+        await screen.findByText('You have joined this brain.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/archive your own/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+      await click('Open the brain');
+      expect(useStore.getState().screen).toEqual({
+        kind: 'brain',
+        brainId: 'joined',
+      });
+    });
+    it('is a radio that says joined, whatever the case and separators on Windows', async () => {
+      const at = 'C:\\Users\\An\\Webshop - General\\Shellie brain - Webshop';
+      look.brains = [
+        brain({ path: at, alreadyHave: true }),
+        other({ alreadyHave: true }),
+      ];
+      open(
+        { way: 'teams' },
+        {
+          'brain:list': () => [
+            joinedBrain(
+              'c:/users/an/Webshop - General/Shellie brain - Webshop/',
+            ),
+          ],
+        },
+      );
+      expect(
+        await screen.findByRole('radio', { name: /Webshop · joined/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('radio', { name: /you already have a brain for it/ }),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('radio', { name: /joined/ }));
+      await click('Use this brain');
+      expect(button('Open the brain')).toHaveFocus();
+      expect(button('Choose another brain')).toBeInTheDocument();
+    });
+  });
+
+  describe('a join this window did not start', () => {
+    it('is taken up from its progress, and opens the brain when that is there', async () => {
+      let mine: ReturnType<typeof joinedBrain>[] = [];
+      const { a } = open(card, { 'brain:list': () => mine });
+      await screen.findByRole('button', { name: 'Join' });
+      act(() =>
+        a.emit('brain:joinProgress', { folder: FOLDER, read: 2, of: 9 }),
+      );
+      expect(screen.getByText('2 of 9')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+      mine = [joinedBrain()];
+      await act(async () => a.emit('brain:changed', { brainId: 'joined' }));
+      await waitFor(() =>
+        expect(useStore.getState().screen).toEqual({
+          kind: 'brain',
+          brainId: 'joined',
+        }),
+      );
+    });
+    it('a last word about a join that ended does not start it again', async () => {
+      const { a } = open(card);
+      await click('Join');
+      await waitFor(() =>
+        expect(useStore.getState().screen.kind).toBe('brain'),
+      );
+      const off = followJoins();
+      act(() =>
+        a.emit('brain:joinProgress', { folder: FOLDER, read: 9, of: 9 }),
+      );
+      off();
+      act(() => useStore.getState().go({ kind: 'brain-join', ...card }));
+      expect(
+        await screen.findByRole('button', { name: 'Join' }),
+      ).toBeInTheDocument();
+    });
+    it("main's refusal is a running join, not an error; silence ends it", async () => {
+      open(card, {
+        'brain:joinFolder': () => {
+          throw new Error('This brain is being joined already');
+        },
+      });
+      await screen.findByRole('button', { name: 'Join' });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await act(async () => button('Join').click());
+      expect(screen.getByText('Joining…')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Shellie did not hear how this join ended. Try again.',
+      );
+      expect(button('Try again')).toBeInTheDocument();
+    });
+  });
+
+  it('the way chosen on another page gives the first control the focus', async () => {
+    look.brains = [];
+    open({ way: 'teams' });
+    expect(
+      await screen.findByRole('button', { name: 'Open Teams' }),
+    ).toHaveFocus();
+  });
+  it('git chosen on another page gives the field the focus', () => {
+    open({ way: 'git' });
+    expect(screen.getByRole('textbox')).toHaveFocus();
   });
 
   it('Back goes to where the person came from', async () => {

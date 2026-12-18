@@ -261,6 +261,8 @@ export type Screen =
       from: 'settings' | 'get-started';
       connectionId?: string;
       provider?: 'azure-devops' | 'github';
+      /** The guide that asked for a project: adding one and Back go to it. */
+      returnTo?: Screen;
     }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the

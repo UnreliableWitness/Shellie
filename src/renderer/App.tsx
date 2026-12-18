@@ -16,6 +16,7 @@ import { DreamScreen } from './screens/DreamScreen';
 import { DreamsScreen } from './screens/DreamsScreen';
 import { DreamSetupScreen } from './screens/DreamSetupScreen';
 import { BrainNewScreen } from './screens/BrainNewScreen';
+import { followJoins } from './components/brain/join/joinRun';
 import { BrainJoinScreen } from './screens/BrainJoinScreen';
 import { BrainScreen } from './screens/BrainScreen';
 import { useReadingFeed } from './hooks/useReadingFeed';
@@ -246,6 +247,7 @@ export function App() {
   useAttention();
   useReadingFeed();
   useAskThreads();
+  useEffect(followJoins, []);
 
   useEffect(() => {
     void load().catch((e: Error) => notify('error', e.message));

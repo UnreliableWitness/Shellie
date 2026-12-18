@@ -5,30 +5,35 @@ import type { Check } from './guideSteps';
 
 type Setup = ReturnType<typeof useSetup>;
 
-/** The "Git is installed" step of both git guides; `under`: what it guards is under way, or done, and stays in view. */
-export function gitStep(setup: Setup, under: boolean): Check {
+/**
+ * The "Git is installed" step of both git guides. Only a report that says git is missing stops a guide: one that is not
+ * in yet, or never comes, does not, and the step stays unticked. `under`: what git is needed for is under way, or done,
+ * and stays in view. `proven`: git was used, and worked.
+ */
+export function gitStep(setup: Setup, under: boolean, proven = false): Check {
   const git = setup.report?.checks.find((c) => c.id === 'git');
   const looking = !setup.report && !setup.failed;
-  const hasGit = git?.state === 'ok';
-  const noGit = git !== undefined && isProblem(git.state);
+  const ok = proven || git?.state === 'ok';
+  const missing = !ok && git !== undefined && isProblem(git.state);
   return {
     id: 'git',
-    title: hasGit
+    title: ok
       ? 'Git is installed'
-      : noGit
+      : missing
         ? "Git isn't installed"
         : looking
           ? 'Git'
           : 'Git could not be checked',
-    ...(looking
-      ? { note: 'Looking…' }
-      : hasGit && git.detail
+    ...(ok
+      ? git?.state === 'ok' && git.detail
         ? { note: `git ${git.detail}` }
+        : {}
+      : looking
+        ? { note: 'Looking…' }
         : {}),
-    ok: hasGit,
-    problem: noGit,
-    // Without an answer the guide goes on; and the check never hides what is under way, or its result.
-    skip: (!looking && !noGit) || under,
+    ok,
+    problem: missing,
+    skip: !missing || under,
   };
 }
 
