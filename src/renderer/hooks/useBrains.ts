@@ -9,6 +9,7 @@ import {
 import type { BrainView } from '../../shared/brain';
 import { api } from '../api';
 import { useStore } from '../store';
+import { useLiveQuery } from './useLiveQuery';
 
 /** Bursts of `brain:changed` (a capture writes many files) collapse into one refetch. */
 const DEBOUNCE_MS = 200;
@@ -29,6 +30,25 @@ export function useBrainChanged(brainId: string | null, run: () => void): void {
       clearTimeout(timer);
     };
   }, [brainId]);
+}
+
+/**
+ * A `useLiveQuery` read of the brain `brainId`: `load` runs on mount and again (throttled like `useBrainChanged`)
+ * when that brain changes. A null `load` asks nothing; the value resets when `brainId` changes or `load` turns null.
+ */
+export function useBrainQuery<T>(
+  load: (() => Promise<T>) | null,
+  brainId: string,
+): { value: T | null; error: boolean; reload: () => void } {
+  return useLiveQuery(
+    load,
+    (refetch) =>
+      api().on('brain:changed', (e) => {
+        if (e.brainId === brainId) refetch();
+      }),
+    [brainId, load === null],
+    { throttleMs: DEBOUNCE_MS },
+  );
 }
 
 type BrainList = { brains: BrainView[]; loaded: boolean };
