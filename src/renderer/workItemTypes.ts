@@ -2,8 +2,9 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { WorkItemStateMeta, WorkItemTypeMeta } from '../shared/types';
 import { api } from './api';
+import { useStore } from './store';
 
-/** After a failed load, wait this long before asking main again. */
+/** After a failed load, wait this long before asking main again (while the token is rejected: until `forget`). */
 const RETRY_MS = 60_000;
 
 type Entry =
@@ -14,10 +15,16 @@ type Entry =
 type TypesStore = {
   byConnection: Record<string, Entry>;
   load(connectionId: string): void;
-  /** Forgets connections that are gone and failed loads, so a fixed connection loads again. */
+  /** Forgets connections that are gone. Keeps failed loads: main sends the list after every failed call. */
   prune(connectionIds: string[]): void;
+  /** Forgets one connection's failed load, so a fixed connection loads again at once. */
+  forget(connectionId: string): void;
   reset(): void;
 };
+
+const rejected = (connectionId: string) =>
+  useStore.getState().connections.find((c) => c.id === connectionId)?.status ===
+  'unauthorized';
 
 /** The project's work item types (real icons, type and state colors) per connection, loaded once per session. */
 export const useWorkItemTypes = create<TypesStore>((set, get) => ({
@@ -26,7 +33,9 @@ export const useWorkItemTypes = create<TypesStore>((set, get) => ({
     const entry = get().byConnection[connectionId];
     if (
       entry &&
-      (entry.status !== 'failed' || Date.now() - entry.at < RETRY_MS)
+      (entry.status !== 'failed' ||
+        Date.now() - entry.at < RETRY_MS ||
+        rejected(connectionId))
     )
       return;
     const put = (e: Entry) =>
@@ -51,12 +60,14 @@ export const useWorkItemTypes = create<TypesStore>((set, get) => ({
   prune: (connectionIds) => {
     const keep = new Set(connectionIds);
     const next = Object.fromEntries(
-      Object.entries(get().byConnection).filter(
-        ([id, e]) => keep.has(id) && e.status !== 'failed',
-      ),
+      Object.entries(get().byConnection).filter(([id]) => keep.has(id)),
     );
     if (Object.keys(next).length !== Object.keys(get().byConnection).length)
       set({ byConnection: next });
+  },
+  forget: (connectionId) => {
+    const { [connectionId]: entry, ...rest } = get().byConnection;
+    if (entry?.status === 'failed') set({ byConnection: rest });
   },
   reset: () => set({ byConnection: {} }),
 }));
