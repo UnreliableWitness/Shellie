@@ -1535,16 +1535,22 @@ async function boot(): Promise<void> {
         // After the outside edits are committed, so the merge runs on a clean tree; the job runs on the server's latest.
         await brainSync.pull(id, { lockHeld: true });
       },
-      promptFor: (j) =>
-        j.kind === 'settle'
-          ? settleHooks.promptFor(j)
-          : j.kind === 'write'
-            ? readsHooks.promptFor(j)
-            : j.kind === 'tidy'
-              ? tidyHooks.promptFor(j)
-              : j.kind === 'ontology'
-                ? ontologyHooks.promptFor(j)
-                : pictureHooks.promptFor(j),
+      // Each hook answers for its own kind only (undefined for the others): the first answer is the job's.
+      promptFor: async (j) => {
+        for (const h of [
+          settleHooks,
+          readsHooks,
+          tidyHooks,
+          ontologyHooks,
+          pictureHooks,
+        ]) {
+          const p = await h.promptFor(j);
+          if (p !== undefined) return p;
+        }
+        return undefined;
+      },
+      // A tidy or an ontology job runs unattended, and what it changes can be taken back.
+      unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
       afterJob: (j) => {
         brainRuns.job(j);
         pictureHooks.afterJob(j);

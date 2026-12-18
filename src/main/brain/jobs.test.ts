@@ -544,14 +544,15 @@ describe('pictures jobs and the runner hooks', () => {
     ]);
   });
 
-  it('a null prompt finishes the job without running claude', async () => {
-    const r = runner({ promptFor: async () => null });
+  it('a skip finishes the job with its text, without running claude', async () => {
+    const r = runner({ promptFor: async () => ({ skip: 'Nothing here' }) });
     r.enqueue('b1', 'pictures', 'sources/a.md');
     await idle(r, 'b1');
     expect(calls.length).toBe(0);
+    expect(commits).toHaveLength(0);
     expect(r.jobs('b1')[0]).toMatchObject({
       status: 'done',
-      result: 'Nothing to re-evaluate',
+      result: 'Nothing here',
     });
     expect(existsSync(path.join(dirs.b1, 'brain', 'lock'))).toBe(false);
   });
@@ -1255,6 +1256,7 @@ describe('stopJob', () => {
       discard: async (id) => {
         discarded.push(id);
       },
+      unattended: (j) => j.kind === 'tidy',
       promptFor: async (j) => (j.kind === 'tidy' ? '/tidy []' : undefined),
     });
     r.enqueue('b', 'capture', 'sources/a.md');
@@ -1264,6 +1266,21 @@ describe('stopJob', () => {
     await idle(r, 'b');
     expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
     expect(discarded).toEqual(['b']);
+  });
+
+  it('a failed job is put back only when unattended says so', async () => {
+    dirs = { b: await mk('b') };
+    const discarded: string[] = [];
+    run = () => Promise.reject(new Error('timed out'));
+    const r = runner({
+      discard: async (id) => {
+        discarded.push(id);
+      },
+    });
+    const tidy = r.enqueue('b', 'tidy', null);
+    await idle(r, 'b');
+    expect(r.jobs('b').find((j) => j.id === tidy.id)?.status).toBe('failed');
+    expect(discarded).toEqual([]);
   });
 
   it('runs an ontology job with its mode and input, under its own commit subject', async () => {
@@ -1316,6 +1333,7 @@ describe('stopJob', () => {
       discard: async (id) => {
         discarded.push(id);
       },
+      unattended: (j) => j.kind === 'ontology',
       commit: () =>
         Promise.reject(
           new Error(
@@ -1340,6 +1358,7 @@ describe('stopJob', () => {
       discard: async (id) => {
         discarded.push(id);
       },
+      unattended: (j) => j.kind === 'tidy',
       beforeJob: () => Promise.reject(new Error('no network')),
     });
     const tidy = r.enqueue('b', 'tidy', null);

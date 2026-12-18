@@ -28,7 +28,6 @@ import {
   progressLog,
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
-import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
@@ -130,6 +129,9 @@ function opencodeInput(kind: string, input: string): string {
   return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
 }
 
+/** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
+export type JobPrompt = string | { skip: string } | undefined;
+
 export type BrainJobDeps = {
   platform: Pick<Platform, 'claudeCommand' | 'opencodeCommand'>;
   run: typeof runWithInput;
@@ -155,10 +157,15 @@ export type BrainJobDeps = {
    */
   beforeJob: (brainId: string) => Promise<void>;
   /**
-   * Runs with the lock held, after beforeJob: undefined keeps the default prompt, a string replaces it, null ends the
-   * job done without running Claude. A throw fails the job.
+   * Runs with the lock held, after beforeJob: undefined keeps the default prompt, a string replaces it, `{ skip }` ends
+   * the job done with that text as its result, without running the agent. A throw fails the job.
    */
-  promptFor?: (job: BrainJob) => Promise<string | null | undefined>;
+  promptFor?: (job: BrainJob) => Promise<JobPrompt>;
+  /**
+   * True for a job that runs unattended and whose changes can be taken back: when it fails after its agent started,
+   * its folder is put back (`discard`). Absent: no job is.
+   */
+  unattended?: (job: BrainJob) => boolean;
   /** Called once per finished job (done or failed); a throw is logged, never breaks the queue. */
   afterJob?: (job: BrainJob) => void;
   /** Called each time a job is paused at the daily budget; a throw is logged, never breaks the queue. */
@@ -596,10 +603,9 @@ export class BrainJobRunner {
         heldBack = true;
       } else {
         const input = await d.promptFor?.(job);
-        if (input === null) {
+        if (typeof input === 'object') {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
-          job.result =
-            job.kind === 'tidy' ? NOTHING_TO_TIDY : NOTHING_TO_REEVALUATE;
+          job.result = input.skip;
         } else {
           agentRan = true;
           await this.runSkill(
@@ -635,9 +641,9 @@ export class BrainJobRunner {
         job.status = 'failed';
         job.error = errorMessage(e);
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
-        // A tidy or an ontology job runs unattended and what it changes can be taken back: half of one would
-        // instead be committed by the next job as a hand edit, with no Take back.
-        if ((job.kind === 'tidy' || job.kind === 'ontology') && agentRan)
+        // An unattended job's changes can be taken back: half of one would instead be committed by the next job as a
+        // hand edit, with no Take back.
+        if (agentRan && d.unattended?.(job))
           await d
             .discard?.(brainId)
             .catch((err: unknown) =>
