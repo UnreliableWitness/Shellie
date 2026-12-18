@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { botGrant, defaultBots, type BotsAll } from '../../shared/bots';
 import { BotStore } from './BotStore';
 import { buildKey } from '../../shared/botFix';
-import { botRunsFor, botsDirOf, startBots } from './startBots';
+import { botRunsFor, botsDirOf, remoteRepoName, startBots } from './startBots';
 
 let dir: string;
 let store: BotStore;
@@ -100,7 +100,7 @@ describe('starting bots', () => {
     expect(s.status('c1').wait).toBe('no-brain');
     expect(asked).toEqual(['brain']);
   });
-  it('skips a GitHub project switched on: off, and nothing asked of anyone', async () => {
+  it('takes a GitHub project switched on like any: without a brain it waits for one', async () => {
     bots = {
       projects: {
         g1: {
@@ -123,8 +123,8 @@ describe('starting bots', () => {
       ],
     });
     await tick();
-    expect(s.status('g1').wait).toBe('off');
-    expect(asked).toEqual([]);
+    expect(s.status('g1').wait).toBe('no-brain');
+    expect(asked).toEqual(['brain']);
   });
   it('tells the ledger which run a session was, and the running one before its session is known', async () => {
     await store.load();
@@ -173,5 +173,16 @@ describe('starting bots', () => {
     });
     await store.finish('c1', 'r2', { outcome: 'posted', sessionId: 'ses_2' });
     expect(runs.runOf('c1', 'ses_2')?.itemId).toBeNull();
+  });
+});
+
+describe('remoteRepoName', () => {
+  it('names the repository of an Azure Repos remote and of a GitHub one', () => {
+    expect(
+      remoteRepoName('https://dev.azure.com/org/Shellie/_git/fenix%20export'),
+    ).toBe('fenix export');
+    expect(remoteRepoName('git@github.com:acme/web.git')).toBe('web');
+    expect(remoteRepoName('https://github.com/acme/api')).toBe('api');
+    expect(remoteRepoName('https://gitlab.com/acme/web.git')).toBeNull();
   });
 });

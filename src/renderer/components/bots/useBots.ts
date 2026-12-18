@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { botsAvailable } from '../../../shared/bots';
 import type { BotsView, BotTeam } from '../../../shared/botView';
 import { api } from '../../api';
 import { createProjectViewStore } from '../../hooks/createProjectViewStore';
 import { activeConnection, useStore } from '../../store';
+import { trackerWords, type TrackerWords } from './botWords';
 
 /**
  * Bots belong to a project (a connection): one view per project for every mounted consumer of it (the project page's
@@ -25,6 +25,15 @@ const useBotView = createProjectViewStore<BotsView>({
     ),
 });
 
+/**
+ * What the bot screens call the active project's tracker and its items: "GitHub" and "issue" for a GitHub
+ * project, "Azure DevOps" and "work item" otherwise.
+ */
+export function useTrackerWords(): TrackerWords {
+  const github = useStore((s) => activeConnection(s)?.provider === 'github');
+  return trackerWords(github ? { provider: 'github' } : null);
+}
+
 /** The project the shell shows: the one whose bots the screens show. */
 const useBotProject = (): string | null =>
   useStore((s) => activeConnection(s)?.id ?? null);
@@ -39,16 +48,10 @@ export function useBotsState(of?: string): {
   failed: boolean;
   retry: () => void;
   project: string | null;
-  /** The project has no bots yet (a GitHub project): nothing is asked, and the screens say so. */
-  notYet: boolean;
 } {
   const active = useBotProject();
   const project = of ?? active;
-  const notYet = useStore((s) => {
-    const c = s.connections.find((x) => x.id === project);
-    return c !== undefined && !botsAvailable(c);
-  });
-  return { ...useBotView(notYet ? null : project), project, notYet };
+  return { ...useBotView(project), project };
 }
 
 /** The view alone; null while loading, when it could not be loaded, or without a project. */

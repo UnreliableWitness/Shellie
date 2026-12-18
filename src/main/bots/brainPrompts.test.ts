@@ -27,7 +27,7 @@ const prompts = (brain?: typeof both) => ({
     prs: [],
     brain,
   }),
-  keeper: keeperPrompt({ job: 'j', out: '/o', repos: [], prs: [], brain }),
+  keeper: keeperPrompt({ job: 'j', out: '/o', repos: [], prFiles: [], brain }),
   pr: prPrompt({
     name: 'n',
     job: 'j',
@@ -70,5 +70,20 @@ describe('what each bot is told of the brain', () => {
     expect(prompts().fix).toContain(
       '`.shellie-build/brain/wiki/`: what the team knows and decided.\n',
     );
+  });
+});
+
+describe('the Brain keeper’s pull request files', () => {
+  it('are named as the folder has them', () => {
+    const p = keeperPrompt({
+      job: 'j',
+      out: '/o',
+      repos: [],
+      prFiles: ['web-8.md', 'api-8.md'],
+    });
+    expect(p).toContain('`prs/web-8.md`, `prs/api-8.md`');
+    expect(
+      keeperPrompt({ job: 'j', out: '/o', repos: [], prFiles: ['8.md'] }),
+    ).toContain('`prs/8.md`');
   });
 });

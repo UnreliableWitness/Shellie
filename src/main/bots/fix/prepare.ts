@@ -9,7 +9,7 @@ import {
   commitSubject,
   unattendedConfig,
 } from '../../dreams/dreamGit';
-import type { BotBuild } from '../../services/AdoClient';
+import type { BotBuild } from '../../../shared/botTracker';
 import type { GitClient } from '../../services/GitClient';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';

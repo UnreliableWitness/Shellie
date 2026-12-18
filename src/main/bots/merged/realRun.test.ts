@@ -278,27 +278,25 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
         };
-        const look = () =>
-          lookMerged(deps, { adoProject: PROJECT, bot, skip: [] });
+        const look = () => lookMerged(deps, { place: PROJECT, bot, skip: [] });
         const found = await look();
         expect(found.found.map((f) => f.itemId)).toContain(prKey(prId));
         const result = await mergedItem(deps, {
           project: 'real',
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           itemId: prKey(prId),
+          repo: null,
           model: MODEL,
           signal: new AbortController().signal,
         });
         const run = store.run('real', 'real-wiki-1');
         const page = await tracker.wiki.wikiPage(PROJECT, wiki.id, pagePath);
-        const marks = (
-          await tracker.marks.refsUnder(
-            PROJECT,
-            repo.id,
-            mergedMarks('wiki-keeper'),
-          )
-        ).map((r) => r.name);
+        const marks = await tracker.marks.refsUnder(
+          PROJECT,
+          repo.id,
+          mergedMarks('wiki-keeper'),
+        );
         const again = await look();
         if (process.env.SHELLIE_REAL_BOT_OUT)
           fs.writeFileSync(

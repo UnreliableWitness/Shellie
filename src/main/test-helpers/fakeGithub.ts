@@ -13,6 +13,12 @@ export function fakeGithub(
   ) => FakeAnswer = () => ({
     status: 500,
   }),
+  /** Asked before `rest`: answers for paths a map cannot name, or that change as the test writes; undefined passes. */
+  route?: (
+    method: string,
+    path: string,
+    body: unknown,
+  ) => FakeAnswer | undefined,
 ) {
   const calls: { method: string; path: string; auth: string | null }[] = [];
   /** What `x-oauth-scopes` says on every answer; null leaves the header out (a fine-grained or app token). */
@@ -20,7 +26,7 @@ export function fakeGithub(
     scopes: 'repo, project, workflow, read:org' as string | null,
   };
   const answer = (a: FakeAnswer) =>
-    new Response(a.body === undefined ? '' : JSON.stringify(a.body), {
+    new Response(a.body === undefined ? null : JSON.stringify(a.body), {
       status: a.status ?? 200,
       headers: {
         ...(token.scopes !== null && { 'x-oauth-scopes': token.scopes }),
@@ -43,6 +49,12 @@ export function fakeGithub(
       };
       return answer(graphql(b.query, b.variables ?? {}));
     }
+    const routed = route?.(
+      method,
+      url.pathname + url.search,
+      init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+    );
+    if (routed) return answer(routed);
     const hit =
       rest[`${method} ${url.pathname}${url.search}`] ??
       rest[`${method} ${url.pathname}`];

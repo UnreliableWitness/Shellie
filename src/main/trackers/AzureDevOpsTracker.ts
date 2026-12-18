@@ -1,4 +1,5 @@
 import type { AdoClient } from '../services/AdoClient';
+import { placeIds } from '../../shared/botTracker';
 import type {
   BuildsPart,
   ItemsPart,
@@ -10,6 +11,7 @@ import type {
   WikiPart,
 } from './Tracker';
 import { azureItems } from './azure/items';
+import { azurePrLock } from './azure/prLock';
 import { azurePulls } from './azure/pulls';
 import { azureRepos } from './azure/repos';
 
@@ -23,6 +25,30 @@ export class AzureDevOpsTracker implements Tracker {
     this.items = azureItems(client, organizationUrl);
     this.pulls = azurePulls(client, organizationUrl);
     this.repos = azureRepos(client);
+    this.marks = {
+      updateItemTags: (id, rev, tags) =>
+        client.updateWorkItemTags(id, rev, tags),
+      // Work item ids are the organization's: a key with a repository is never one of them.
+      botCandidates: (place, since, skip, tags) =>
+        client.botCandidates(place, since, skip && placeIds(skip), tags),
+      staleBotClaims: (...a) => client.staleBotClaims(...a),
+      keeperCandidates: (place, since, skip, tags) =>
+        client.keeperCandidates(place, since, skip && placeIds(skip), tags),
+      staleKeeperClaims: (...a) => client.staleKeeperClaims(...a),
+      markedItems: (...a) => client.markedItems(...a),
+      ...azurePrLock(client),
+      createRef: (...a) => client.createRef(...a),
+      deleteRef: (...a) => client.deleteRef(...a),
+      refsUnder: async (...a) =>
+        (await client.refsUnder(...a)).map((r) => r.name),
+      // Azure DevOps names who made each ref in the one list: `pick` costs nothing to apply afterwards.
+      refsWithCreator: async (place, repositoryId, prefix, pick) => {
+        const all = await client.refsUnder(place, repositoryId, prefix);
+        if (!pick) return all;
+        const kept = new Set(pick(all.map((r) => r.name)));
+        return all.filter((r) => kept.has(r.name));
+      },
+    };
   }
 
   readonly items: ItemsPart;
@@ -51,20 +77,7 @@ export class AzureDevOpsTracker implements Tracker {
     buildsByIds: (...a) => this.#client.buildsByIds(...a),
   };
 
-  readonly marks: MarksPart = {
-    updateItemTags: (...a) => this.#client.updateWorkItemTags(...a),
-    botCandidates: (...a) => this.#client.botCandidates(...a),
-    staleBotClaims: (...a) => this.#client.staleBotClaims(...a),
-    keeperCandidates: (...a) => this.#client.keeperCandidates(...a),
-    staleKeeperClaims: (...a) => this.#client.staleKeeperClaims(...a),
-    markedItems: (...a) => this.#client.markedItems(...a),
-    prStatuses: (...a) => this.#client.botPrStatuses(...a),
-    addPrStatus: (...a) => this.#client.addPrStatus(...a),
-    deletePrStatus: (...a) => this.#client.deletePrStatus(...a),
-    createRef: (...a) => this.#client.createRef(...a),
-    deleteRef: (...a) => this.#client.deleteRef(...a),
-    refsUnder: (...a) => this.#client.refsUnder(...a),
-  };
+  readonly marks: MarksPart;
 
   readonly wiki: WikiPart = {
     wikis: (...a) => this.#client.wikis(...a),

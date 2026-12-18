@@ -336,6 +336,7 @@ describe('openSprintItems', () => {
     connectionId,
     name: connectionId,
     project,
+    provider: 'azure-devops',
     status: 'ok',
     error: null,
     fetchedAt: null,

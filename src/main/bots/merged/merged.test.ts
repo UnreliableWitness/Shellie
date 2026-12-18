@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import { prKey } from '../../../shared/botPr';
 import { mergedMark } from '../../../shared/botWiki';
-import type { BotPr } from '../../services/AdoClient';
+import type { BotPr } from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
 import {
   addOrigin,
@@ -65,6 +65,7 @@ const pr = (over: Partial<BotPr> = {}): BotPr => ({
   id: 8,
   repo: 'api',
   repoId: 'r1',
+  keyRepo: null,
   title: 'Retry uploads three times',
   description: 'Twice was not enough.',
   author: 'Bram',
@@ -111,8 +112,7 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
         refsUnder: async (_p, _r, prefix) =>
           refs
             .map((r) => r.replace(/^refs\//, ''))
-            .filter((r) => r.startsWith(prefix))
-            .map((name) => ({ name, creator: null })),
+            .filter((r) => r.startsWith(prefix)),
       },
       wiki: {
         wikis: async () =>
@@ -174,9 +174,10 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot: keeper,
   itemId: prKey(8),
+  repo: null,
   model: 'claude-code:haiku',
   signal: stop.signal,
   ...over,
@@ -230,14 +231,16 @@ describe('the look for merged pull requests', () => {
       pr({ id: 9, merged: undefined, closedAt: '2026-12-16T11:00:00Z' }),
       pr({ id: 10, repo: 'web', repoId: 'r2' }),
     );
-    const o = { adoProject: 'Shellie', bot: keeper, skip: [] };
+    const o = { place: 'Shellie', bot: keeper, skip: [] };
     expect(await lookMerged(deps(), o)).toEqual({
       found: [{ itemId: prKey(8), takeOver: false }],
     });
     refs.push(MARK);
     expect(await lookMerged(deps(), o)).toEqual({ found: [] });
     refs = [];
-    expect(await lookMerged(deps(), { ...o, skip: [prKey(8)] })).toEqual({
+    expect(
+      await lookMerged(deps(), { ...o, skip: [String(prKey(8))] }),
+    ).toEqual({
       found: [],
     });
   });
@@ -246,7 +249,7 @@ describe('the look for merged pull requests', () => {
     wikis = [];
     expect(
       await lookMerged(deps(), {
-        adoProject: 'Shellie',
+        place: 'Shellie',
         bot: keeper,
         skip: [],
       }),
@@ -367,8 +370,9 @@ describe('a run on a merged pull request', () => {
     expect(saved).toEqual([]);
     // "Try again" takes the mark off.
     await forgiveMerged(deps(), {
-      adoProject: 'Shellie',
+      place: 'Shellie',
       itemId: prKey(8),
+      repo: null,
       botId: 'wiki-keeper',
     });
     expect(refs).toEqual([]);
@@ -442,7 +446,7 @@ describe('a try, and a run in shadow', () => {
     expect(
       await postMergedTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: r.runId as string,
         bot: keeper,
       }),
@@ -463,7 +467,7 @@ describe('a try, and a run in shadow', () => {
     const post = (runId: string | null) =>
       postMergedTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: runId as string,
         bot: keeper,
       });

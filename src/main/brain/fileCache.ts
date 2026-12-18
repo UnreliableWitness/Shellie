@@ -4,6 +4,7 @@
  * A file whose size and modified time are as they were is not opened again.
  */
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 type Kept<T> = { mtimeMs: number; size: number; value: T };
 
@@ -13,6 +14,8 @@ const AT_ONCE = 24;
 type FileCache<T> = {
   /** What `parse` made of the file's text, read again only when the file changed. Rejects as `fs.stat` or `fs.readFile` do. */
   read(file: string, parse: (text: string) => T): Promise<T>;
+  /** Drops what was kept of every file under `dir`: a folder that is gone for good (a scratch worktree). */
+  forget(dir: string): void;
 };
 
 export function fileCache<T>(): FileCache<T> {
@@ -26,6 +29,11 @@ export function fileCache<T>(): FileCache<T> {
       const value = parse(await fs.readFile(file, 'utf8'));
       kept.set(file, { mtimeMs: st.mtimeMs, size: st.size, value });
       return value;
+    },
+    forget(dir) {
+      const under = path.join(dir, path.sep);
+      for (const file of kept.keys())
+        if (file.startsWith(under)) kept.delete(file);
     },
   };
 }

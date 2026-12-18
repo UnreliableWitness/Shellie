@@ -8,7 +8,7 @@ import {
   type BotSize,
 } from '../../shared/botTags';
 import type { ItemDetails } from '../../shared/tracker';
-import type { BotItem } from '../services/AdoClient';
+import { botItemKey, type BotItem } from '../../shared/botTracker';
 import type { ItemsPart, MarksPart } from '../trackers/Tracker';
 import type { RunFolder } from './prepare';
 import { triagePrompt } from './prompt';
@@ -59,7 +59,8 @@ export type TriageDeps = RunDeps & {
     recent: BotItem[];
     signal: AbortSignal;
   }) => Promise<RunFolder>;
-  workItemUrl: (id: number) => string;
+  /** An item's address; `repo` is the repository its number counts in (null on Azure DevOps). */
+  workItemUrl: (id: number, repo: string | null) => string;
   /** Six hex characters no other claim has; random when left out. */
   claimToken?: () => string;
 };
@@ -74,7 +75,7 @@ async function existingTriage(
 ): Promise<{ comment: string; size: BotSize; risk: BotRisk } | null> {
   // Strict: a read that failed must never pass for "no comment yet".
   const comments = await d.tracker.items.comments(
-    { place: o.adoProject, id: o.itemId },
+    botItemKey(o.place, o.repo, o.itemId),
     {
       strict: true,
     },
@@ -87,18 +88,18 @@ async function existingTriage(
 }
 
 /**
- * The bot's path through the driver. `adoProject` is the project every target is in. Also the shape the other work
+ * The bot's path through the driver. `place` is the project every target is in. Also the shape the other work
  * item bots take their item, its lock and its folder from.
  */
 function triagePath(
   d: TriageDeps,
-  adoProject: string,
+  place: string,
 ): BotPath<BotItem, RunFolder, Made> {
-  const at = (item: BotItem) => ({ adoProject, itemId: item.id });
+  const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
   return {
-    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.place, o.itemId, o.repo),
     gone: 'The work item is gone',
-    lock: itemLock(d, adoProject, TRIAGE_OPS),
+    lock: itemLock(d, place, TRIAGE_OPS),
     about: (item) => ({ title: item.title }),
     async already(item) {
       const there = await existingTriage(d, at(item));
@@ -111,8 +112,8 @@ function triagePath(
     },
     async prepare(item, job) {
       const [details, recent] = await Promise.all([
-        d.tracker.items.details({ place: adoProject, id: item.id }),
-        d.tracker.items.recent(adoProject, RECENT_ITEMS),
+        d.tracker.items.details(botItemKey(place, item.repo, item.id)),
+        d.tracker.items.recent(place, RECENT_ITEMS),
       ]);
       return {
         folder: await d.prepare({
@@ -142,7 +143,8 @@ function triagePath(
       return {
         report,
         comment: renderComment(report, {
-          workItemUrl: d.workItemUrl,
+          // An item the report names is one of the item's own repository, as `#12` reads in a comment there.
+          workItemUrl: (id) => d.workItemUrl(id, item.repo),
           pageTitle: folder.pageTitle,
         }),
         notes:
@@ -160,7 +162,7 @@ function triagePath(
       const there = await existingTriage(d, at(item));
       if (!there) {
         await d.tracker.items.addComment(
-          { place: adoProject, id: item.id },
+          botItemKey(place, item.repo, item.id),
           made.comment,
         );
         wrote();
@@ -186,14 +188,14 @@ function triagePath(
 }
 
 export const triageItem = (d: TriageDeps, o: TriageJob): Promise<BotResult> =>
-  runBot(d, triagePath(d, o.adoProject), o);
+  runBot(d, triagePath(d, o.place), o);
 
 /** Runs the bot on any item and posts nothing: what it would say, kept as a run with outcome `tried`. */
 export const tryItem = (d: TriageDeps, o: TriageJob): Promise<BotResult> =>
-  tryBot(d, triagePath(d, o.adoProject), o);
+  tryBot(d, triagePath(d, o.place), o);
 
 /** Posts what a try produced: it then counts as the item's triage. Fails plainly when the item was triaged meanwhile. */
 export const postTry = (
   d: TriageDeps,
-  o: { project: string; adoProject: string; runId: string },
-) => postTried(d, triagePath(d, o.adoProject), o);
+  o: { project: string; place: string; runId: string },
+) => postTried(d, triagePath(d, o.place), o);

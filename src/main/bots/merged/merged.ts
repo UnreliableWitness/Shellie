@@ -12,7 +12,14 @@ import {
 import type { AdoWiki } from '../../../shared/brain';
 import type { ItemDetails } from '../../../shared/tracker';
 import { findSecrets } from '../../brain/secrets';
-import type { BotPr, BotPrVersion } from '../../services/AdoClient';
+import {
+  botItemKey,
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotPr,
+  type BotPrVersion,
+} from '../../../shared/botTracker';
 import type {
   ItemsPart,
   MarksPart,
@@ -84,9 +91,9 @@ type Wiki = Pick<AdoWiki, 'id' | 'name'>;
 /** The wiki a bot changes: the project's own, or the first one published from a repository. */
 export async function wikiOf(
   d: { tracker: { wiki: Pick<WikiPart, 'wikis'> } },
-  adoProject: string,
+  place: string,
 ): Promise<Wiki | null> {
-  const all = await d.tracker.wiki.wikis(adoProject);
+  const all = await d.tracker.wiki.wikis(place);
   const wiki = all.find((w) => w.type === 'projectWiki') ?? all[0];
   return wiki ? { id: wiki.id, name: wiki.name } : null;
 }
@@ -99,22 +106,23 @@ const isMerged = (pr: BotPr): pr is Merged =>
 export async function lookMerged(
   d: Pick<MergedDeps, 'tracker' | 'clone'>,
   o: {
-    adoProject: string;
+    place: string;
     bot: Pick<BotPage, 'id' | 'since'>;
-    /** Keys (`prKey`) this computer leaves for now. */
-    skip: number[];
+    /** Keys (`jobKey` of a `prKey`) this computer leaves for now. */
+    skip: string[];
   },
-): Promise<{ found: { itemId: number; takeOver: boolean }[]; note?: string }> {
-  if (!(await wikiOf(d, o.adoProject))) return { found: [], note: NO_WIKI };
-  const closed = (await d.tracker.pulls.closed(o.adoProject, o.bot.since))
+): Promise<{ found: BotFound[]; note?: string }> {
+  if (!(await wikiOf(d, o.place))) return { found: [], note: NO_WIKI };
+  const closed = (await d.tracker.pulls.closed(o.place, o.bot.since))
     .filter(isMerged)
     .slice(0, MERGED_LOOKED)
     .reverse();
-  const found: { itemId: number; takeOver: boolean }[] = [];
+  const found: BotFound[] = [];
   const clones = new Map<string, string | null>();
   const marks = new Map<string, Set<string>>();
   for (const pr of closed) {
-    if (o.skip.includes(prKey(pr.id))) continue;
+    if (o.skip.includes(jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) })))
+      continue;
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
@@ -122,13 +130,11 @@ export async function lookMerged(
       marks.set(
         pr.repoId,
         new Set(
-          (
-            await d.tracker.marks.refsUnder(
-              o.adoProject,
-              pr.repoId,
-              mergedMarks(o.bot.id),
-            )
-          ).map((r) => r.name),
+          await d.tracker.marks.refsUnder(
+            o.place,
+            pr.repoId,
+            mergedMarks(o.bot.id),
+          ),
         ),
       );
     if (
@@ -137,12 +143,16 @@ export async function lookMerged(
         ?.has(mergedMark(o.bot.id, pr.id).replace(/^refs\//, ''))
     )
       continue;
-    found.push({ itemId: prKey(pr.id), takeOver: false });
+    found.push({
+      itemId: prKey(pr.id),
+      takeOver: false,
+      ...withRepo(pr.keyRepo),
+    });
   }
   return { found };
 }
 
-type Found = { pr: Merged; wiki: Wiki; adoProject: string };
+type Found = { pr: Merged; wiki: Wiki; place: string };
 type Folder = PrFolder & { wiki: WikiFolder };
 type Made = { result: WikiResult; notes: string[] };
 
@@ -158,7 +168,7 @@ function mergedLock(
       // Of the computers that try, one makes it.
       if (
         !(await d.tracker.marks.createRef(
-          f.adoProject,
+          f.place,
           f.pr.repoId,
           mark,
           f.pr.merged.commit,
@@ -171,7 +181,7 @@ function mergedLock(
         release: async (wrote) => {
           if (!wrote)
             await d.tracker.marks
-              .deleteRef(f.adoProject, f.pr.repoId, mark, f.pr.merged.commit)
+              .deleteRef(f.place, f.pr.repoId, mark, f.pr.merged.commit)
               .catch(() => false);
         },
         failed: async () => undefined,
@@ -194,10 +204,14 @@ function mergedPath(
 ): BotPath<Found, Folder, Made> {
   return {
     async find(o) {
-      const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
+      const pr = await d.tracker.pulls.forBot(
+        o.place,
+        prOfKey(o.itemId),
+        o.repo,
+      );
       if (!pr || !isMerged(pr)) return null;
-      const wiki = await wikiOf(d, o.adoProject);
-      return wiki ? { pr, wiki, adoProject: o.adoProject } : null;
+      const wiki = await wikiOf(d, o.place);
+      return wiki ? { pr, wiki, place: o.place } : null;
     },
     gone: 'The pull request was not completed, or the project has no wiki in Azure DevOps',
     lock: mergedLock(d, bot.id),
@@ -211,11 +225,11 @@ function mergedPath(
         );
       const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
-        for (const id of (
-          await d.tracker.pulls.workItems(job.adoProject, f.pr.repoId, f.pr.id)
+        for (const { repo, id } of (
+          await d.tracker.pulls.workItems(job.place, f.pr.repoId, f.pr.id)
         ).slice(0, 5)) {
           const details = await d.tracker.items
-            .details({ place: job.adoProject, id })
+            .details(botItemKey(job.place, repo, id))
             .catch(() => null);
           if (details) items.push({ id, details });
         }
@@ -244,10 +258,10 @@ function mergedPath(
       const wiki = await placeWiki(
         {
           paths: async () =>
-            (await d.tracker.wiki.wikiPages(job.adoProject, f.wiki.id)).map(
+            (await d.tracker.wiki.wikiPages(job.place, f.wiki.id)).map(
               (p) => p.path,
             ),
-          page: (p) => d.tracker.wiki.wikiPage(job.adoProject, f.wiki.id, p),
+          page: (p) => d.tracker.wiki.wikiPage(job.place, f.wiki.id, p),
         },
         { work: folder.work, wikiName: f.wiki.name, signal: job.signal },
       );
@@ -317,11 +331,7 @@ function mergedPath(
       const c = made.result.change;
       if (!c) return {};
       // Read here, right before the save: the change is made on the page as it is now, and the save names that text.
-      const now = await d.tracker.wiki.wikiPage(
-        f.adoProject,
-        f.wiki.id,
-        c.page,
-      );
+      const now = await d.tracker.wiki.wikiPage(f.place, f.wiki.id, c.page);
       const fits = applyWikiChange(now?.content ?? null, c);
       // The page moved under the change since the run read it: the pull request's own matter, said on its run.
       if (!fits.ok)
@@ -329,7 +339,7 @@ function mergedPath(
           `The page ${c.page} is no longer what the bot read: ${fits.why}`,
         );
       const saved = await d.tracker.wiki.saveWikiPage(
-        f.adoProject,
+        f.place,
         f.wiki.id,
         c.page,
         fits.content,
@@ -346,7 +356,7 @@ function mergedPath(
         // Someone saved the page in between: the pull request is read again later. The same text still there means
         // Azure DevOps will not take this save at all, and trying again every hour would change nothing.
         const after = await d.tracker.wiki
-          .wikiPage(f.adoProject, f.wiki.id, c.page)
+          .wikiPage(f.place, f.wiki.id, c.page)
           .catch(() => undefined);
         if (
           after !== undefined &&
@@ -386,7 +396,7 @@ export const postMergedTry = (
   d: MergedDeps,
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     runId: string;
     bot: Pick<BotPage, 'id' | 'name'>;
   },
@@ -400,12 +410,12 @@ export async function forgiveMerged(
       marks: Pick<MarksPart, 'deleteRef'>;
     };
   },
-  o: { adoProject: string; itemId: number; botId: string },
+  o: { place: string; itemId: number; repo: string | null; botId: string },
 ): Promise<void> {
-  const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
+  const pr = await d.tracker.pulls.forBot(o.place, prOfKey(o.itemId), o.repo);
   if (!pr || !isMerged(pr)) return;
   await d.tracker.marks.deleteRef(
-    o.adoProject,
+    o.place,
     pr.repoId,
     mergedMark(o.botId, pr.id),
     pr.merged.commit,
