@@ -50,6 +50,12 @@ export async function wikiPages(dir: string): Promise<string[]> {
 const isPagePath = (f: string) =>
   f.startsWith('wiki/') && f.toLowerCase().endsWith('.md');
 
+/** The pages added found per brain folder, by the HEAD and time they were found for: read again only when either moved. */
+const keptAdded = new Map<
+  string,
+  { head: string; secs: number; added: ReadonlySet<string> }
+>();
+
 /**
  * Wiki pages first committed after `at` (the record's `acceptedAt`): a skill that already follows the module wrote
  * them, so they are not the back-fill's. Judged by the author time of the commit that added the file, so a sync that
@@ -64,6 +70,24 @@ export async function pagesAddedSince(
   const from = at ? Date.parse(at) : NaN;
   if (!Number.isFinite(from)) return new Set();
   const secs = Math.floor(from / 1000);
+  // No HEAD (an empty repo, a missing folder): nothing is kept.
+  const head = (
+    await git.run(dir, ['rev-parse', 'HEAD']).catch(() => '')
+  ).trim();
+  const last = keptAdded.get(dir);
+  if (head && last?.head === head && last.secs === secs)
+    return new Set(last.added);
+  const added = await readPagesAddedSince(git, dir, secs);
+  if (head) keptAdded.set(dir, { head, secs, added: new Set(added) });
+  else keptAdded.delete(dir);
+  return added;
+}
+
+async function readPagesAddedSince(
+  git: Git,
+  dir: string,
+  secs: number,
+): Promise<Set<string>> {
   const out = await git.run(dir, [
     '-c',
     'core.quotePath=false',
