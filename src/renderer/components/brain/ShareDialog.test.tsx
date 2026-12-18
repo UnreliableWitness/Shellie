@@ -400,9 +400,9 @@ describe('ShareDialog', () => {
     expect(shares(a)).toBe(1);
   });
 
-  it('asks again only once: a second Syncing shows a message, not another sync', async () => {
-    const { a, rerender } = await syncFirst(() => ({
-      status: 'syncing' as const,
+  it('asks again only once, and says so when the brain changed meanwhile: never another sync', async () => {
+    const { a, rerender } = await syncFirst((input) => ({
+      status: input.afterSync ? ('changed' as const) : ('syncing' as const),
     }));
     rerender(
       <ShareDialog

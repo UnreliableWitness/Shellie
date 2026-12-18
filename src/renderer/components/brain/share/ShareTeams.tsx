@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
-import { alreadyShared } from '../../../../shared/brainShare';
+import { alreadyShared, STILL_BRINGING } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { api, tryInvoke } from '../../../api';
 import { useCopied } from '../../../hooks/useCopied';
@@ -274,6 +274,9 @@ export function ShareTeams({
       case 'pick':
         return (
           <>
+            {look?.brains.some((b) => !b.ready) && (
+              <p className="small">{STILL_BRINGING}</p>
+            )}
             <fieldset className="brain-share-where">
               <legend className="small muted">Channel folder</legend>
               {folders.map((f) => (

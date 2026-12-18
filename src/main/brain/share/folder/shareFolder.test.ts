@@ -462,6 +462,19 @@ describe('shareBrainToFolder', () => {
     expect(anna.brains.get('a')?.sharing).toBeNull();
   });
 
+  it('asked after the sync, a brain that needs another is changed, and nothing is queued', async () => {
+    await fs.writeFile(path.join(dir, 'wiki/mine.md'), '# Mine\n');
+    expect(
+      await shareBrainToFolder(anna.deps, {
+        brainId: 'a',
+        parent,
+        afterSync: true,
+      }),
+    ).toEqual({ status: 'changed' });
+    expect(anna.jobs).toEqual([]);
+    expect(await fs.readdir(parent)).toEqual([]);
+  });
+
   it('refuses a brain that is shared, unknown or busy, and a folder that is gone', async () => {
     await expect(share(anna.deps, 'nope')).rejects.toThrow('Unknown brain');
     await expect(

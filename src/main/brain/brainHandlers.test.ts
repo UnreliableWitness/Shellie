@@ -2337,9 +2337,18 @@ describe('brain handlers', () => {
     await expect(
       h['brain:share']({ brainId: v.id, home: 'customer', repoName: 'r' }),
     ).resolves.toEqual({ status: 'syncing' });
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'customer',
+        repoName: 'r',
+        afterSync: true,
+      }),
+    ).resolves.toEqual({ status: 'changed' });
     expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
       ['brain.share', { home: 'company', outcome: 'failed' }],
       ['brain.share', { home: 'customer', outcome: 'syncing' }],
+      ['brain.share', { home: 'customer', outcome: 'changed' }],
     ]);
   });
 

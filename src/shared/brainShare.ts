@@ -327,6 +327,10 @@ export type TeamsLook = {
 export const alreadyShared = (project: string): string =>
   `This channel already has a brain for ${project}, shared by your team. To use it, archive your own brain first (Settings › ${project} › Brains), then join.`;
 
+/** Said while a brain folder was found whose file OneDrive has not brought down: whose brain it is, is not known. */
+export const STILL_BRINGING =
+  "OneDrive is still bringing a brain folder's files. Share when they are here, or if it is not this project's.";
+
 /** A folder picked by hand (`brain:teams:inspect`): `brain` is the one it is, or else one right inside it. */
 export type FolderInspect = {
   synced: boolean;
@@ -340,6 +344,8 @@ export type FolderShareResult =
   /** `text`: what to paste in the channel. */
   | { status: 'shared'; folder: string; text: string }
   | { status: 'syncing' }
+  /** Asked with `afterSync`: the brain needs a /sync again, and none was queued. */
+  | { status: 'changed' }
   | { status: 'secrets'; files: string[] }
   /** The folder holds a brain for this project: join that one instead. */
   | { status: 'hasBrain'; brain: TeamsBrain }

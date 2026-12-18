@@ -1,9 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BrainView } from '../../../../shared/brain';
-import type {
-  FolderInspect,
-  FolderShareResult,
-  ShareStep,
+import {
+  STILL_BRINGING,
+  type FolderInspect,
+  type FolderShareResult,
+  type ShareStep,
+  type TeamsLook,
 } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import type { Channels } from '../../../../shared/ipc';
@@ -27,7 +29,7 @@ export type Target =
 
 type Answer = Channels['brain:share']['result'] | FolderShareResult;
 type Result =
-  | Exclude<Answer, { status: 'syncing' }>
+  | Exclude<Answer, { status: 'syncing' } | { status: 'changed' }>
   /** Looked at once more after the sync: the team has a brain of this project in one of its folders. */
   | { status: 'teamBrain' };
 
@@ -126,12 +128,16 @@ function listen(brainId: string, id: number): () => void {
   });
   const changed = api().on('brain:changed', (e) => {
     if (e.brainId !== brainId) return;
+    // Asked when it was shared already: a list from before the end of the share says nothing.
+    const asked = runs.get(brainId);
+    const wasShared = asked?.phase === 'ended' && isShared(asked);
     api()
       .invoke('brain:list')
       .then(
         (brains) => {
           const b = brains.find((x) => x.id === brainId);
-          if ((b && !b.archived) || runs.get(brainId)?.id !== id) return;
+          const keep = b && !b.archived && (b.sharing || !wasShared);
+          if (keep || runs.get(brainId)?.id !== id) return;
           forget(brainId);
           emit();
         },
@@ -144,9 +150,17 @@ function listen(brainId: string, id: number): () => void {
   };
 }
 
-const send = (brainId: string, t: Target): Promise<Answer> =>
+const send = (
+  brainId: string,
+  t: Target,
+  after: { afterSync?: true },
+): Promise<Answer> =>
   t.way === 'teams'
-    ? api().invoke('brain:shareFolder', { brainId, parent: t.folder.path })
+    ? api().invoke('brain:shareFolder', {
+        brainId,
+        parent: t.folder.path,
+        ...after,
+      })
     : api().invoke('brain:share', {
         brainId,
         home: t.where,
@@ -157,9 +171,44 @@ const send = (brainId: string, t: Target): Promise<Answer> =>
               ...(t.repoToken.trim() ? { repoToken: t.repoToken.trim() } : {}),
             }
           : {}),
+        ...after,
       });
 
-/** Asks main to share. `again`: the one re-call after the sync; a second `syncing` stops there. */
+const LOOK_MS = 30_000;
+const LOOK_AGAIN_MS = 3000;
+const LOOKS_AGAIN = 5;
+
+/** One look at the Teams folders; it fails when main does not answer in time. */
+function lookOnce(): Promise<TeamsLook> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(
+      () =>
+        no(new Error('Shellie could not look at the Teams folders in time.')),
+      LOOK_MS,
+    );
+  });
+  return Promise.race([api().invoke('brain:teams:look'), late]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
+/**
+ * Whether the team has a brain of the run's project in one of its folders. A brain folder OneDrive still brings cannot
+ * tell: it is looked at a few times more, and fails when it is still not there. Stops when the run is gone.
+ */
+async function teamHasOne(brainId: string, run: Run): Promise<boolean> {
+  for (let again = 0; ; again++) {
+    const { brains } = await lookOnce();
+    if (brains.some((b) => b.connectionId === run.connectionId)) return true;
+    if (brains.every((b) => b.ready)) return false;
+    if (again === LOOKS_AGAIN) throw new Error(STILL_BRINGING);
+    await new Promise((r) => setTimeout(r, LOOK_AGAIN_MS));
+    if (runs.get(brainId)?.id !== run.id) return false;
+  }
+}
+
+/** Asks main to share. `again`: the one re-call after the sync; main never queues a second sync for it. */
 async function share(brainId: string, id: number, again: boolean) {
   const since = Date.now();
   const begun = patch(brainId, id, {
@@ -179,23 +228,22 @@ async function share(brainId: string, id: number, again: boolean) {
   try {
     if (again && run.target.way === 'teams') {
       // A colleague can have shared during the sync, in any of the folders: the person is not here to see it.
-      const look = await api().invoke('brain:teams:look');
-      if (look.brains.some((b) => b.connectionId === run.connectionId)) {
+      if (await teamHasOne(brainId, run)) {
         end({ result: { status: 'teamBrain' } });
         return;
       }
       if (runs.get(brainId)?.id !== id) return;
     }
-    const r = await send(brainId, run.target);
+    const r = await send(brainId, run.target, again ? { afterSync: true } : {});
     if (r.status === 'syncing') {
-      // Never a second paid /sync on its own: the person decides.
-      if (again)
-        end({
-          opened: true,
-          error: 'The brain changed while it synced. Share again.',
-        });
-      else
-        patch(brainId, id, { phase: 'syncing', byPress: false, opened: true });
+      patch(brainId, id, { phase: 'syncing', byPress: false, opened: true });
+      return;
+    }
+    if (r.status === 'changed') {
+      end({
+        opened: true,
+        error: 'The brain changed while it synced. Share again.',
+      });
       return;
     }
     end({

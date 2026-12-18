@@ -199,14 +199,14 @@ const sharing = new Set<string>();
  */
 export async function shareBrainToFolder(
   d: FolderShareDeps,
-  i: { brainId: string; parent: string },
+  i: { brainId: string; parent: string; afterSync?: true },
 ): Promise<FolderShareResult> {
   const b = d.brains.get(i.brainId);
   if (!b) throw new Error(`Unknown brain ${i.brainId}`);
   if (sharing.has(b.id)) throw new Error('This brain is being shared already');
   sharing.add(b.id);
   try {
-    return await share(d, b, path.resolve(i.parent));
+    return await share(d, b, path.resolve(i.parent), i.afterSync);
   } catch (e) {
     // the checks said trouble with the Teams folder themselves: what is left is the brain's own
     if (plainError(e, OWN_FOLDER) === e) throw e;
@@ -221,6 +221,7 @@ async function share(
   d: FolderShareDeps,
   b: Brain,
   parent: string,
+  afterSync?: true,
 ): Promise<FolderShareResult> {
   const now = (d.now ?? (() => new Date()))();
   const dir = b.path;
@@ -273,7 +274,8 @@ async function share(
     };
   await checkFree(d, target, installDir);
 
-  if (await syncFirst(d, b)) return { status: 'syncing' };
+  const first = await syncFirst(d, b, afterSync);
+  if (first) return first;
   const scanned = await headOf(d.git, dir);
   const files = await treeSecretFiles(dir, scanned);
   if (files.length) return { status: 'secrets', files };

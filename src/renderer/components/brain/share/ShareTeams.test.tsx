@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   FolderInspect,
   FolderShareResult,
@@ -551,7 +551,7 @@ describe('waiting for the sync, through Teams', () => {
       },
       {
         channel: 'brain:shareFolder',
-        args: [{ brainId: 'b1', parent: webshop.path }],
+        args: [{ brainId: 'b1', parent: webshop.path, afterSync: true }],
       },
     ]);
     await click('Done');
@@ -560,7 +560,8 @@ describe('waiting for the sync, through Teams', () => {
 
   it('never asks for a second sync by itself', async () => {
     const { a, rerender } = await toCheck({
-      'brain:shareFolder': () => syncing,
+      'brain:shareFolder': (input) =>
+        input.afterSync ? { status: 'changed' } : syncing,
     });
     await click('Share in Webshop - General');
     await screen.findByText('Syncing first. Shellie shares when that is done…');
@@ -663,6 +664,108 @@ describe('a share belongs to the brain, not to the card', () => {
     expect(count(a, 'brain:shareFolder')).toBe(1);
     await click('Share in Webshop - General');
     expect(await screen.findByText('Pasted')).toBeInTheDocument();
+  });
+
+  const LINE =
+    "OneDrive is still bringing a brain folder's files. Share when they are here, or if it is not this project's.";
+  const notReady: TeamsBrain = {
+    ...teamBrain,
+    project: null,
+    connectionId: null,
+    alreadyHave: false,
+    ready: false,
+  };
+  const after = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  /** The card opens after the sync ended, on a clock of the test's own; `answer` is what the looks say from here on. */
+  const openAfterSync = async (
+    answer: () => TeamsLook | Promise<TeamsLook>,
+  ) => {
+    let opened = false;
+    const { a } = await waitClosed({
+      'brain:teams:look': () => (opened ? answer() : look),
+    });
+    opened = true;
+    vi.useFakeTimers();
+    render(card(synced('done')));
+    await after(0);
+    return a;
+  };
+  const shares = (a: { calls: { channel: string }[] }) =>
+    count(a, 'brain:shareFolder');
+
+  describe('a brain folder OneDrive still brings', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is looked at again, and shares once it turns out to be another project', async () => {
+      let brains = [notReady];
+      const a = await openAfterSync(() => ({ ...look, brains }));
+      await after(6000);
+      expect(shares(a)).toBe(1);
+      brains = [{ ...notReady, ready: true, project: 'Other' }];
+      await after(3000);
+      expect(shares(a)).toBe(2);
+      expect(screen.getByText('Pasted')).toBeInTheDocument();
+    });
+
+    it('is looked at again, and stops the share when it is the team brain', async () => {
+      let brains = [notReady];
+      const a = await openAfterSync(() => ({ ...look, brains }));
+      brains = [teamBrain];
+      await after(3000);
+      expect(shares(a)).toBe(1);
+      expect(screen.getByText(ALREADY)).toBeInTheDocument();
+    });
+
+    it('still not there after five more looks: leaves it to the person', async () => {
+      const a = await openAfterSync(() => ({ ...look, brains: [notReady] }));
+      await after(14_000);
+      expect(screen.queryByText(LINE)).toBeNull();
+      await after(1000);
+      expect(screen.getByText(LINE)).toBeInTheDocument();
+      expect(button('Share in Webshop - General')).toBeEnabled();
+      await after(60_000);
+      expect(shares(a)).toBe(1);
+    });
+
+    it('a look that does not answer in 30 s ends as a failed one', async () => {
+      const a = await openAfterSync(() => new Promise<TeamsLook>(() => {}));
+      await after(29_000);
+      expect(screen.queryByRole('alert')).toBeNull();
+      await after(1000);
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Shellie could not look at the Teams folders in time.',
+      );
+      expect(button('Share in Webshop - General')).toBeEnabled();
+      expect(shares(a)).toBe(1);
+    });
+  });
+
+  it('the guide says it too, where the folder is picked', async () => {
+    look = { ...look, brains: [notReady] };
+    await openTeams();
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    expect(button('Use this folder')).toBeEnabled();
+    look = { ...look, brains: [] };
+    await lookAgain();
+    await lookAgain();
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  it('a shared result goes when the brain is no longer shared', async () => {
+    let sharing: BrainView['sharing'] = {} as never;
+    const { a } = await toCheck({
+      'brain:shareFolder': () => shared,
+      'brain:list': () => [brainView({ sharing })],
+    });
+    await click('Share in Webshop - General');
+    await screen.findByText('Pasted');
+    await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    expect(shareWaiting('b1')).toBe(true);
+    sharing = null;
+    await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    expect(shareWaiting('b1')).toBe(false);
   });
 
   it('while main works the card only closes; opened again it shows the same share, and starts no second one', async () => {

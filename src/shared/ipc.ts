@@ -1161,12 +1161,15 @@ export type Channels = {
         repoUrl?: string;
         /** A token typed for that repo, after `needsToken`; kept encrypted in main, for this brain. */
         repoToken?: string;
+        /** The call that follows the /sync: it never queues another one, and answers `changed` when one is needed. */
+        afterSync?: true;
       },
     ];
     result:
       | { status: 'shared'; joinLink: string }
       | { status: 'secrets'; files: string[] }
       | { status: 'syncing' }
+      | { status: 'changed' }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
       | { status: 'needsToken'; host: string; tried: string[] };
   };
@@ -1187,7 +1190,7 @@ export type Channels = {
   'brain:teams:open': { args: [what: 'teams' | 'onedrive']; result: void };
   /** Shares a local brain through a folder of its own in `parent`, a Teams channel's folder; results as `brain:share`. */
   'brain:shareFolder': {
-    args: [input: { brainId: string; parent: string }];
+    args: [input: { brainId: string; parent: string; afterSync?: true }];
     result: FolderShareResult;
   };
   /** Joins the brain in a Teams folder; `via` (telemetry only): the folder in the guide, or the "Your team has a brain" card. */
