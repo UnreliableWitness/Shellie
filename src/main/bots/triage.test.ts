@@ -94,9 +94,10 @@ const deps = (): TriageDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot,
   itemId: 7,
+  repo: null,
   model: MODEL,
   signal: stop.signal,
   ...over,
@@ -455,7 +456,7 @@ describe('one triage', () => {
     expect(
       await postTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: tried.runId!,
       }),
     ).toEqual({ ok: true });
@@ -478,7 +479,7 @@ describe('one triage', () => {
     expect(
       await postTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: tried.runId!,
       }),
     ).toEqual({
@@ -496,7 +497,7 @@ describe('one triage', () => {
     expect(
       await postTry(deps(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: tried.runId!,
       }),
     ).toEqual({ ok: false, reason: 'The item was triaged in the meantime' });
@@ -534,7 +535,7 @@ describe('one triage', () => {
       claimRev: 1,
     });
     await store.finish('c1', 'left', { claimRev: ado.items.get(7)!.rev });
-    await releaseOwnClaims(d, { project: 'c1', adoProject: 'Shellie' });
+    await releaseOwnClaims(d, { project: 'c1', place: 'Shellie' });
     expect(ado.tags(7)).toEqual(['urgent']);
     expect(store.run('c1', 'left')).toMatchObject({ outcome: 'stopped' });
     expect(store.unfinished()).toEqual([]);

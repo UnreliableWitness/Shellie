@@ -59,6 +59,7 @@ const snap = (items: HomeItem[]): HomeSnapshot => ({
       connectionId: 'c1',
       name: 'uw',
       project: 'P',
+      provider: 'azure-devops',
       status: 'ok',
       error: null,
       fetchedAt: '',

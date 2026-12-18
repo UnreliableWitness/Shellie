@@ -37,6 +37,7 @@ import type { BotCard } from '../../../shared/botView';
 import { api } from '../../api';
 import { BotAvatar } from './BotAvatar';
 import { botError } from './useBotActions';
+import { useTrackerWords } from './useBots';
 
 /** How long after the last key a change is kept on this computer. */
 const KEEP_AFTER_MS = 400;
@@ -287,6 +288,7 @@ export function BotForm({
   facesTaken: readonly BotCreature[];
   jobRef: RefObject<HTMLDivElement | null>;
 }) {
+  const words = useTrackerWords();
   const blocks = text.blocks as BotBlocks;
   const menu = menuFor(blocks.starts);
   const set = (b: Partial<BotBlocks>) =>
@@ -418,9 +420,7 @@ export function BotForm({
             aria-label="The job"
             rows={10}
             maxLength={BOT_JOB_MAX}
-            placeholder={
-              'Look at every new work item.\n\nSay whether another open item asks for the same thing, and which.\n\nIf none does, say nothing.'
-            }
+            placeholder={`Look at every new ${words.item}.\n\nSay whether another open item asks for the same thing, and which.\n\nIf none does, say nothing.`}
             value={text.job}
             disabled={disabled}
             onChange={(e) => onChange({ ...text, job: e.target.value })}

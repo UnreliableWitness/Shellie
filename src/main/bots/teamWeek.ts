@@ -1,8 +1,7 @@
 import { blocksOf, type BotPage } from '../../shared/bots';
-import { PR_GENRE } from '../../shared/botPr';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
-import type { BotPr } from '../services/AdoClient';
+import type { BotPr } from '../../shared/botTracker';
 import type {
   BuildsPart,
   MarksPart,
@@ -15,7 +14,7 @@ import type {
  * Only when a person opens the view, never on a timer, and kept for a few minutes. The requests are bounded:
  *
  *   open pull requests (1) and pull requests closed this week (1)
- *   the statuses of at most `PRS_READ` of them (each 1): the reviewer's `checked` marks, and whose computer
+ *   the bots' marks on at most `PRS_READ` of them (each 1): the reviewer's `checked` marks, and whose computer
  *   the project's repositories (1), and the bots' build marks in at most `REPOS_READ` of them (each 1)
  *   the marked builds (1): their pipeline, number and date
  *   the work items the work item bots marked this week: one query and one read (2)
@@ -33,20 +32,29 @@ export const TEAM_WEEK_KEEP_MS = 5 * 60_000;
 
 type Reads = {
   pulls: Pick<PullsPart, 'open' | 'closed'>;
-  marks: Pick<MarksPart, 'prStatuses' | 'refsWithCreator' | 'markedItems'>;
+  marks: Pick<MarksPart, 'prMarks' | 'refsWithCreator' | 'markedItems'>;
   repos: Pick<ReposPart, 'list'>;
   builds: Pick<BuildsPart, 'buildsByIds'>;
-};
-
-/** "checked · Anna Peeters’s computer" gives "Anna Peeters". */
-const personOf = (description: string): string | null => {
-  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
-  return m ? m[1].trim() : null;
 };
 
 const MARK = /^shellie\/bots\/([a-z][a-z0-9-]*)\/build-(\d+)$/;
 /** The branch an opened fix is pushed to names its build (`fixBranch`). */
 const FIX_BRANCH = /^bot\/ci-fix-(\d+)$/;
+
+/** A pull request by its number, with its repository where numbers count per repository (GitHub). */
+const prName = (p: BotPr): string =>
+  p.keyRepo === null ? String(p.id) : `${p.keyRepo}#${p.id}`;
+
+/** Of a repository's refs under the bots' folder, the build marks, newest build first, at most `BUILDS_READ`. */
+export const newestMarks = (names: string[]): string[] =>
+  names
+    .flatMap((n) => {
+      const x = MARK.exec(n);
+      return x ? [{ n, build: Number(x[2]) }] : [];
+    })
+    .sort((a, b) => b.build - a.build)
+    .slice(0, BUILDS_READ)
+    .map((m) => m.n);
 
 /** Runs `fn` over `list`, a few at a time: a burst of requests at Azure DevOps helps nobody. */
 async function inTurns<T, R>(
@@ -63,10 +71,13 @@ async function inTurns<T, R>(
 export async function readTeamWeek(
   t: Reads,
   o: {
-    adoProject: string;
+    place: string;
+    /** The tracker's name (`trackerName`), for what is said when nothing could be read. */
+    trackerName: string;
     bots: BotPage[];
     now: number;
-    itemUrl: (id: number) => string | null;
+    /** An item's address; `repo` is the repository its number counts in (null on Azure DevOps). */
+    itemUrl: (id: number, repo: string | null) => string | null;
   },
 ): Promise<BotTeamWeek> {
   const since = new Date(o.now - TEAM_WEEK_MS).toISOString();
@@ -88,12 +99,14 @@ export async function readTeamWeek(
   let prs: BotPr[] = [];
   await part('pull requests', async () => {
     const [open, closed] = await Promise.all([
-      t.pulls.open(o.adoProject),
-      t.pulls.closed(o.adoProject, since),
+      t.pulls.open(o.place),
+      t.pulls.closed(o.place, since),
     ]);
-    const seen = new Set<number>();
+    // A pull request is its number in its repository: `#3` of two GitHub repositories are two.
+    const seen = new Set<string>();
+    const keyOf = (p: BotPr) => `${p.repoId}#${p.id}`;
     prs = [...closed, ...open]
-      .filter((p) => !seen.has(p.id) && (seen.add(p.id), true))
+      .filter((p) => !seen.has(keyOf(p)) && (seen.add(keyOf(p)), true))
       .sort((a, b) =>
         (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt),
       );
@@ -103,29 +116,25 @@ export async function readTeamWeek(
           at: p.createdAt,
           botId: null,
           kind: 'fix-opened',
-          what: `pull request ${p.id}: ${p.title}`,
+          what: `pull request ${prName(p)}: ${p.title}`,
           by: p.author || null,
           url: p.url,
         });
     const reviewed = o.bots.some((b) => blocksOf(b).starts === 'pull-request');
     if (!reviewed) return;
-    const statuses = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
+    const marks = await inTurns(prs.slice(0, PRS_READ), async (p) => ({
       p,
-      s: await t.marks.prStatuses(o.adoProject, p.repoId, p.id),
+      m: await t.marks.prMarks(o.place, p.repoId, p.id, null),
     }));
-    for (const { p, s } of statuses)
-      for (const x of s)
-        if (
-          x.genre === PR_GENRE &&
-          x.description.startsWith('checked') &&
-          x.createdAt >= since
-        )
+    for (const { p, m } of marks)
+      for (const x of m)
+        if (x.state === 'checked' && x.at >= since)
           did.push({
-            at: x.createdAt,
-            botId: x.name,
+            at: x.at,
+            botId: x.botId,
             kind: 'reviewed',
-            what: `pull request ${p.id}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
-            by: personOf(x.description),
+            what: `pull request ${prName(p)}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
+            by: x.person,
             url: p.url,
           });
   });
@@ -133,10 +142,12 @@ export async function readTeamWeek(
   // Failed builds a bot took: its mark in the build's repository, with who made it.
   if (o.bots.some((b) => blocksOf(b).starts === 'failed-build'))
     await part('failed builds', async () => {
-      const repos = (await t.repos.list(o.adoProject)).slice(0, REPOS_READ);
+      const repos = (await t.repos.list(o.place)).slice(0, REPOS_READ);
+      // Only the build marks, the newest of each repository: on GitHub each one named costs a read of its tag, and
+      // the pull request lock's claims live under the same folder.
       const marks = (
         await inTurns(repos, (r) =>
-          t.marks.refsWithCreator(o.adoProject, r.id, 'shellie/bots/'),
+          t.marks.refsWithCreator(o.place, r.id, 'shellie/bots/', newestMarks),
         )
       ).flat();
       // Build ids only grow: the newest marks first, so the week's are the ones kept when there are more than 100.
@@ -151,7 +162,7 @@ export async function readTeamWeek(
       const builds = new Map(
         (
           await t.builds.buildsByIds(
-            o.adoProject,
+            o.place,
             taken.map((m) => m.build),
           )
         ).map((b) => [b.id, b]),
@@ -194,11 +205,7 @@ export async function readTeamWeek(
       const tags = new Map(
         itemBots.map((b) => [doneOf(b).toLowerCase(), b.id]),
       );
-      const items = await t.marks.markedItems(
-        o.adoProject,
-        [...tags.keys()],
-        since,
-      );
+      const items = await t.marks.markedItems(o.place, [...tags.keys()], since);
       for (const i of items)
         for (const tag of i.tags) {
           const botId = tags.get(tag.toLowerCase());
@@ -207,16 +214,16 @@ export async function readTeamWeek(
               at: i.changedDate,
               botId,
               kind: 'item-checked',
-              what: `#${i.id}: ${i.title}`,
+              what: `${i.repo ?? ''}#${i.id}: ${i.title}`,
               // Who changed the item last: not always the computer that marked it, so it is not said.
               by: null,
-              url: o.itemUrl(i.id),
+              url: o.itemUrl(i.id, i.repo ?? null),
             });
         }
     });
 
   if (parts > 0 && failedParts === parts)
-    throw new Error('Azure DevOps could not be asked what the bots did');
+    throw new Error(`${o.trackerName} could not be asked what the bots did`);
   return {
     // A mark of a bot no longer in the brain is still the team's: kept, under its id.
     did: did.sort((a, b) => b.at.localeCompare(a.at)),

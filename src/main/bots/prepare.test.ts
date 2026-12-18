@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { toItemDetails } from '../trackers/azure/details';
-import type { BotItem } from '../services/AdoClient';
+import type { BotItem } from '../../shared/botTracker';
 import { GitClient } from '../services/GitClient';
 import {
   addOrigin,
@@ -36,6 +36,7 @@ const recent: BotItem[] = [
     id: 412,
     rev: 3,
     project: 'Shellie',
+    repo: null,
     type: 'Issue',
     title: 'Show progress | while an export runs',
     state: 'Done',
@@ -311,6 +312,7 @@ relations:
       'The change could not be read here.',
     );
     expect(f.prs).toEqual([8, 9, 10]);
+    expect(f.prFiles).toEqual(['8.md', '9.md', '10.md']);
     expect(f.notes).toEqual([
       'What pull request 9 changed could not be read on this computer',
       'What pull request 10 changed could not be read on this computer',
@@ -319,6 +321,32 @@ relations:
     const again = await prep();
     expect(again.prs).toEqual([]);
     expect(fs.existsSync(path.join(again.work, 'prs'))).toBe(false);
+  });
+  it('on GitHub names each pull request file with its repository: #8 of two repositories are two files', async () => {
+    const pr = {
+      id: 8,
+      repo: 'web',
+      repoId: 'web',
+      title: 'Upload in parts',
+      description: '',
+      merged: true,
+      closedDate: null,
+      base: null,
+      head: null,
+    };
+    const f = await prep({
+      prs: [pr, { ...pr, repo: 'api', repoId: 'api', title: 'Retry' }],
+      prsByRepo: true,
+    });
+    expect(f.prFiles).toEqual(['web-8.md', 'api-8.md']);
+    expect(f.prs).toEqual([8, 8]);
+    expect(read(f.work, 'prs', 'web-8.md')).toContain(
+      '# Pull request web#8: Upload in parts',
+    );
+    expect(read(f.work, 'prs', 'api-8.md')).toContain(
+      '# Pull request api#8: Retry',
+    );
+    expect(fs.existsSync(path.join(f.work, 'prs', '8.md'))).toBe(false);
   });
   it('cuts a long change and says so', async () => {
     const base = git(repo, 'rev-parse', 'HEAD').trim();

@@ -88,9 +88,10 @@ function Page() {
     case 'bot-run':
       return (
         <BotRunScreen
-          key={`${screen.runId ?? ''}:${screen.itemId ?? ''}`}
+          key={`${screen.runId ?? ''}:${screen.repo ?? ''}#${screen.itemId ?? ''}`}
           runId={screen.runId}
           itemId={screen.itemId}
+          repo={screen.repo}
         />
       );
     case 'bot-try':

@@ -2,19 +2,28 @@ import { linesOf } from '../../../shared/botCustom';
 import { randomBytes } from 'node:crypto';
 import { blocksOf, type BotPage, type BotRead } from '../../../shared/bots';
 import {
-  PR_GENRE,
   PR_LIMITS,
   isPrFinding,
+  isPrFree,
   isPrSummary,
   prKey,
   prQuietMs,
   prOfKey,
+  prState,
   renderPrFinding,
   renderPrSummary,
+  reviewedVersions,
   type PrFinding,
 } from '../../../shared/botPr';
 import type { ItemDetails } from '../../../shared/tracker';
-import type { BotPr, BotPrVersion } from '../../services/AdoClient';
+import {
+  botItemKey,
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotPr,
+  type BotPrVersion,
+} from '../../../shared/botTracker';
 import type { ItemsPart, MarksPart, PullsPart } from '../../trackers/Tracker';
 import type { BotRun } from '../BotStore';
 import {
@@ -29,13 +38,7 @@ import {
   type RunDeps,
 } from '../run/driver';
 import { STALE_CLAIM_MS } from '../run/itemLock';
-import {
-  prLock,
-  prState,
-  reviewedVersions,
-  isFree,
-  type PrWhere,
-} from './lock';
+import { prLock, type PrWhere } from './lock';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
 import { prPrompt } from './prompt';
 import { checkPrReport, isPrReport } from './report';
@@ -68,7 +71,10 @@ export type PrDeps = RunDeps & {
       PullsPart,
       'open' | 'versions' | 'workItems' | 'threadTexts' | 'addThread'
     >;
-    marks: Pick<MarksPart, 'prStatuses' | 'addPrStatus' | 'deletePrStatus'>;
+    marks: Pick<
+      MarksPart,
+      'prMarks' | 'prClaim' | 'prRelease' | 'prMark' | 'prForgive'
+    >;
     items: Pick<ItemsPart, 'details'>;
   };
   /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
@@ -97,61 +103,69 @@ const latest = (versions: BotPrVersion[]): BotPrVersion | null =>
     null,
   );
 
-/** A pull request's newest version as a look found it, by pull request number, for the head it had then. */
-export type PrSeen = Map<number, { head: string; version: BotPrVersion }>;
+/** A pull request's newest version as a look found it, by its key (`jobKey` of a `prKey`), for the head it had then. */
+export type PrSeen = Map<string, { head: string; version: BotPrVersion }>;
 
 /** The pull requests the bot should run on now, oldest first. */
 export async function lookPrs(
   d: Pick<PrDeps, 'tracker' | 'clone' | 'now'>,
   o: {
-    adoProject: string;
+    place: string;
     bot: Pick<BotPage, 'id' | 'since'>;
-    /** Keys (`prKey`) this computer leaves for now. */
-    skip: number[];
+    /** Keys (`jobKey` of a `prKey`) this computer leaves for now. */
+    skip: string[];
     /** What earlier looks of this bot found: the versions are asked again only when the head moved. */
     seen?: PrSeen;
   },
-): Promise<{ itemId: number; takeOver: boolean }[]> {
-  const open = (await d.tracker.pulls.open(o.adoProject))
+): Promise<BotFound[]> {
+  const open = (await d.tracker.pulls.open(o.place))
     .slice(0, PRS_LOOKED)
     .reverse();
-  if (o.seen)
-    for (const id of o.seen.keys())
-      if (!open.some((p) => p.id === id)) o.seen.delete(id);
-  const out: { itemId: number; takeOver: boolean }[] = [];
+  const keyOf = (pr: BotPr) =>
+    jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) });
+  if (o.seen) {
+    const keys = new Set(open.map(keyOf));
+    for (const key of o.seen.keys()) if (!keys.has(key)) o.seen.delete(key);
+  }
+  const out: BotFound[] = [];
   const clones = new Map<string, string | null>();
   for (const pr of open) {
-    if (o.skip.includes(prKey(pr.id))) continue;
+    const key = keyOf(pr);
+    if (o.skip.includes(key)) continue;
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
-    const known = o.seen?.get(pr.id);
+    const known = o.seen?.get(key);
     let version: BotPrVersion | null;
     if (pr.head !== null && known?.head === pr.head) version = known.version;
     else {
       version = latest(
-        await d.tracker.pulls.versions(o.adoProject, pr.repoId, pr.id),
+        await d.tracker.pulls.versions(o.place, pr.repoId, pr.id),
       );
       // Kept only when the newest version is that head: a push whose version is not listed yet is asked again.
       if (pr.head !== null && version?.head === pr.head)
-        o.seen?.set(pr.id, { head: pr.head, version });
-      else o.seen?.delete(pr.id);
+        o.seen?.set(key, { head: pr.head, version });
+      else o.seen?.delete(key);
     }
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
-    // Too fresh even for a first review is too fresh for any later one: its statuses can wait.
+    // Too fresh even for a first review is too fresh for any later one: its marks can wait.
     if (!isQuiet(version, 0, d.now())) continue;
-    const statuses = await d.tracker.marks.prStatuses(
-      o.adoProject,
+    const marks = await d.tracker.marks.prMarks(
+      o.place,
       pr.repoId,
       pr.id,
+      o.bot.id,
     );
     const w = { botId: o.bot.id, version: version.id };
-    if (!isQuiet(version, reviewedVersions(statuses, w).length, d.now()))
-      continue;
-    if (isFree(prState(statuses, w, staleBefore(d))))
-      out.push({ itemId: prKey(pr.id), takeOver: false });
+    if (!isQuiet(version, reviewedVersions(marks, w).length, d.now())) continue;
+    if (isPrFree(prState(marks, w, staleBefore(d))))
+      out.push({
+        itemId: prKey(pr.id),
+        takeOver: false,
+        ...withRepo(pr.keyRepo),
+      });
   }
   return out;
 }
@@ -180,32 +194,29 @@ async function find(
   d: {
     tracker: {
       pulls: Pick<PullsPart, 'open' | 'versions'>;
-      marks: Pick<MarksPart, 'prStatuses'>;
+      marks: Pick<MarksPart, 'prMarks'>;
     };
   },
-  o: Pick<BotJob, 'adoProject' | 'itemId'> & { bot: Pick<BotPage, 'id'> },
+  o: Pick<BotJob, 'place' | 'itemId' | 'repo'> & { bot: Pick<BotPage, 'id'> },
 ): Promise<Found | null> {
   const id = prOfKey(o.itemId);
-  const pr = (await d.tracker.pulls.open(o.adoProject)).find(
-    (p) => p.id === id,
+  const pr = (await d.tracker.pulls.open(o.place)).find(
+    (p) => p.id === id && p.keyRepo === o.repo,
   );
   if (!pr) return null;
-  const versions = await d.tracker.pulls.versions(
-    o.adoProject,
-    pr.repoId,
-    pr.id,
-  );
+  const versions = await d.tracker.pulls.versions(o.place, pr.repoId, pr.id);
   const version = latest(versions);
   if (!version) return null;
   const where = {
-    adoProject: o.adoProject,
+    place: o.place,
     repoId: pr.repoId,
     prId: pr.id,
     version: version.id,
+    head: version.head,
     botId: o.bot.id,
   };
   const reviewed = reviewedVersions(
-    await d.tracker.marks.prStatuses(o.adoProject, pr.repoId, pr.id),
+    await d.tracker.marks.prMarks(o.place, pr.repoId, pr.id, o.bot.id),
     where,
   );
   const lastId = reviewed.at(-1);
@@ -295,11 +306,11 @@ function prPath(
         );
       const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
-        for (const id of (
-          await d.tracker.pulls.workItems(job.adoProject, f.pr.repoId, f.pr.id)
+        for (const { repo, id } of (
+          await d.tracker.pulls.workItems(job.place, f.pr.repoId, f.pr.id)
         ).slice(0, 5)) {
           const details = await d.tracker.items
-            .details({ place: job.adoProject, id })
+            .details(botItemKey(job.place, repo, id))
             .catch(() => null);
           if (details) items.push({ id, details });
         }
@@ -355,11 +366,7 @@ function prPath(
         // A later review says only what is new: what this bot said before on the pull request is left out, then three at most.
         const fresh = newFindings(
           findings,
-          await d.tracker.pulls.threadTexts(
-            job.adoProject,
-            f.pr.repoId,
-            f.pr.id,
-          ),
+          await d.tracker.pulls.threadTexts(job.place, f.pr.repoId, f.pr.id),
           job.bot.name,
         );
         const kept = fresh.slice(0, PR_LIMITS.followUpFindings);
@@ -432,7 +439,7 @@ function prPath(
           : null,
       async lost(f) {
         const state = await d.tracker.marks
-          .prStatuses(f.where.adoProject, f.where.repoId, f.where.prId)
+          .prMarks(f.where.place, f.where.repoId, f.where.prId, f.where.botId)
           .then((x) => prState(x, f.where, staleBefore(d)))
           .catch(() => null);
         return state && !state.done && !state.claim
@@ -451,22 +458,22 @@ async function post(
   made: { summary: string | null; findings: PrFinding[] },
 ): Promise<boolean> {
   if (made.summary === null) return false;
-  const { adoProject, repoId, prId } = f.where;
+  const { place, repoId, prId } = f.where;
   // Asked here, after the run: a computer that lost its claim may have posted meanwhile.
-  const threads = await d.tracker.pulls.threadTexts(adoProject, repoId, prId);
+  const threads = await d.tracker.pulls.threadTexts(place, repoId, prId);
   if (threads.some((t) => isPrSummary(t.text, bot.name, f.version.id)))
     return false;
   // The comments on lines first, the summary last: a post that broke off halfway has no summary yet, and the next
   // run adds only the comments that are missing.
   for (const x of newFindings(made.findings, threads, bot.name)) {
     const content = renderPrFinding(x.says, bot.name);
-    await d.tracker.pulls.addThread(adoProject, repoId, prId, {
+    await d.tracker.pulls.addThread(place, repoId, prId, {
       content,
       closed: false,
       at: { file: x.file, line: x.line, version: f.version.id },
     });
   }
-  await d.tracker.pulls.addThread(adoProject, repoId, prId, {
+  await d.tracker.pulls.addThread(place, repoId, prId, {
     content: made.summary,
     closed: true,
   });
@@ -493,22 +500,15 @@ export async function forgivePr(
   d: {
     tracker: {
       pulls: Pick<PullsPart, 'open' | 'versions'>;
-      marks: Pick<MarksPart, 'prStatuses' | 'deletePrStatus'>;
+      marks: Pick<MarksPart, 'prMarks' | 'prForgive'>;
     };
   },
-  o: { adoProject: string; itemId: number; botId: string },
+  o: { place: string; itemId: number; repo: string | null; botId: string },
 ): Promise<void> {
   const f = await find(d, { ...o, bot: { id: o.botId } });
   if (!f) return;
-  const { adoProject, repoId, prId } = f.where;
-  for (const s of await d.tracker.marks.prStatuses(adoProject, repoId, prId))
-    if (
-      s.genre === PR_GENRE &&
-      s.name === o.botId &&
-      s.version === f.version.id &&
-      s.description.startsWith('failed')
-    )
-      await d.tracker.marks.deletePrStatus(adoProject, repoId, prId, s.id);
+  const { place, repoId, prId } = f.where;
+  await d.tracker.marks.prForgive(place, repoId, prId, o.botId, f.version.id);
 }
 
 /** Posts what a try produced, when the pull request still has the version it read. */
@@ -516,7 +516,7 @@ export const postPrTry = (
   d: PrDeps,
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     runId: string;
     bot: Pick<BotPage, 'id' | 'name'>;
   },

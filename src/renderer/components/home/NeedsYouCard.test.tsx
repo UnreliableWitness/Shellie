@@ -31,6 +31,7 @@ const snapshot = (reviews: { id: number; url: string }[]): HomeSnapshot =>
         connectionId: 'c1',
         name: 'acme',
         project: 'Shop',
+        provider: 'azure-devops',
         status: 'ok',
         error: null,
         fetchedAt: null,

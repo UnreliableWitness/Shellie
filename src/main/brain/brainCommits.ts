@@ -14,6 +14,8 @@ export const INDEX_MESSAGE = 'Brain: index';
 export const SCRUB_MESSAGE = 'Brain: scrub';
 export const VERIFIED_PREFIX = 'Brain: verified ';
 export const MERGE_MESSAGE = 'Brain: merge from colleagues';
+/** Shellie's empty commit that closes losses of a clash: its body has a `Redone: <commit>` line for each. */
+export const REDONE_MESSAGE = 'Brain: redone after a clash';
 export const SHARED_FACTS_MESSAGE = 'Brain: shared facts';
 export const KEEPER_MESSAGE = 'Brain: keeper';
 export const JOIN_MESSAGE = 'Brain: joined';
@@ -155,6 +157,7 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   CREATED_MESSAGE,
   INDEX_MESSAGE,
   MERGE_MESSAGE,
+  REDONE_MESSAGE,
   SHARED_FACTS_MESSAGE,
   KEEPER_MESSAGE,
   JOIN_MESSAGE,

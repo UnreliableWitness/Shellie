@@ -16,13 +16,14 @@ describe('GitHubTracker stand-ins', () => {
       repos: async () => [],
     },
   );
-  it('says the wiki comes, and that bots come', async () => {
+  it('says the wiki comes; builds are there', async () => {
     await expect(tracker.wiki.wikis('x')).rejects.toThrow(
       'The wiki for GitHub projects comes in a later release.',
     );
-    await expect(tracker.builds.failedBuilds('x', 'y')).rejects.toThrow(
-      'Bots for GitHub projects come in a later release.',
-    );
+    // No repositories: no runs, and nothing asked.
+    expect(
+      await tracker.builds.failedBuilds('x', '2026-12-01T00:00:00Z'),
+    ).toEqual([]);
   });
 });
 

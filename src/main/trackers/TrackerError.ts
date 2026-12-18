@@ -23,3 +23,23 @@ export class TrackerError extends Error {
     this.name = 'TrackerError';
   }
 }
+
+/**
+ * The tracker's request limit is reached (GitHub's 403 with no requests left, or 429): a call of kind `http` that
+ * works again later. Nothing about the target or the token is wrong, so a bot run that meets it is a setup failure.
+ */
+export class TrackerRateLimited extends TrackerError {
+  constructor(message: string, status?: number) {
+    super('http', message, status);
+  }
+}
+
+/**
+ * The tracker would not say who the team is, for a reason worth showing as it is (GitHub lists a repository's
+ * collaborators only to someone with push access). Nobody counts as team; the message says why.
+ */
+export class TrackerTeamUnread extends TrackerError {
+  constructor(message: string, status?: number) {
+    super('http', message, status);
+  }
+}
