@@ -17,7 +17,8 @@ import { CopyField } from '../components/brain/CopyField';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
-import { ShareDialog, shareWaiting } from '../components/brain/ShareDialog';
+import { ShareDialog } from '../components/brain/ShareDialog';
+import { shareWaiting } from '../components/brain/share/shareWait';
 import { SharedStatus } from '../components/brain/SharedStatus';
 import {
   refreshWiki,

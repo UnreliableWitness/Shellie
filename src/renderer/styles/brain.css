@@ -3046,6 +3046,100 @@ button.brain-reads-row:hover {
   margin-bottom: 4px;
 }
 
+/* The two ways to share, side by side; one under the other when there is no room. */
+.share-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.share-way {
+  flex: 1 1 280px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.share-way p,
+.share-way ul {
+  margin: 0;
+}
+.share-way ul {
+  padding-left: 18px;
+}
+.share-way .btn {
+  margin-top: auto;
+  align-self: flex-start;
+}
+/* A guide in the share card, and the body of its open step. */
+.share-guide,
+.share-step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.brain-share > p,
+.share-guide > p {
+  margin: 0;
+}
+.share-guide:focus {
+  outline: none;
+}
+.share-step {
+  margin-top: 10px;
+}
+.share-step p,
+.share-step ol {
+  margin: 0;
+}
+.share-step > ol {
+  padding-left: 20px;
+}
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.share-folder {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+}
+.share-folder:has(:checked) {
+  border-color: var(--accent);
+}
+.share-folder input {
+  accent-color: var(--accent);
+  margin: 3px 0 0;
+}
+.share-folder > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.share-folder .muted {
+  display: block;
+}
+.share-warning {
+  padding: 10px 12px;
+  background: var(--warn-bg);
+  border-radius: var(--radius-card);
+}
+.share-text {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* What a question is about, under it: as wide as the answer column. */
 .brain-qa > .ask-chip-text {
   max-width: 640px;

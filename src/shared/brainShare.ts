@@ -323,6 +323,10 @@ export type TeamsLook = {
   brains: TeamsBrain[];
 };
 
+/** Said where a project's brain is in a channel's folder already: a second one beside it is never made. */
+export const alreadyShared = (project: string): string =>
+  `This channel already has a brain for ${project}, shared by your team. To use it, archive your own brain first (Settings › ${project} › Brains), then join.`;
+
 /** A folder picked by hand (`brain:teams:inspect`): `brain` is the one it is, or else one right inside it. */
 export type FolderInspect = {
   synced: boolean;

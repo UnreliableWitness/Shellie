@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BrainSchema, BrainSharingSchema } from './brain';
 import {
+  alreadyShared,
   homeLabel,
   isFolderHome,
   isJoinLink,
@@ -212,5 +213,13 @@ describe('a folder home', () => {
     expect(isFolderHome(null)).toBe(false);
     expect(homeLabel(folder)).toBe('Teams');
     expect(homeLabel(repo)).toBe('acme');
+  });
+});
+
+describe('alreadyShared', () => {
+  it('names the project, and the way to join instead', () => {
+    expect(alreadyShared('Webshop')).toBe(
+      'This channel already has a brain for Webshop, shared by your team. To use it, archive your own brain first (Settings › Webshop › Brains), then join.',
+    );
   });
 });

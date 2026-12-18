@@ -162,6 +162,7 @@ describe('SettingsStore', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {
@@ -204,6 +205,7 @@ describe('SettingsStore', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
       claudeBudget: {

@@ -1,0 +1,598 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  FolderInspect,
+  FolderShareResult,
+  TeamsBrain,
+  TeamsLook,
+} from '../../../../shared/brainShare';
+import type { BrainView } from '../../../../shared/brain';
+import { defaultSettings } from '../../../../shared/usage';
+import { useStore } from '../../../store';
+import { brainJob, brainView } from '../../../test-helpers/brainFixture';
+import {
+  installFakeApi,
+  type FakeHandlers,
+} from '../../../test-helpers/fakeApi';
+import { ShareDialog } from '../ShareDialog';
+import { forgetShareWaiting, shareWaiting } from './shareWait';
+
+const webshop = {
+  name: 'Webshop - General',
+  path: '/od/Webshop - General',
+  account: 'Contoso',
+};
+const intranet = {
+  name: 'Intranet - Development',
+  path: '/od/Intranet - Development',
+  account: 'Contoso',
+};
+const teamBrain: TeamsBrain = {
+  path: '/od/Webshop - General/Shellie brain - Something else',
+  name: 'Something else',
+  project: 'Shellie',
+  connectionId: 'c1',
+  alreadyHave: true,
+  ready: true,
+};
+const ALREADY =
+  'This channel already has a brain for Shellie, shared by your team. To use it, archive your own brain first (Settings › Shellie › Brains), then join.';
+const WARNING =
+  'Everyone in this channel can read and change the brain, customers and guests included. Pick a channel that fits what the brain holds.';
+
+let look: TeamsLook;
+const setTeams = (teamsSharing: boolean) =>
+  useStore.setState({ settings: { ...defaultSettings(), teamsSharing } });
+
+beforeEach(() => {
+  look = {
+    oneDrive: 'ok',
+    git: 'ok',
+    gitVersion: '2.47.1',
+    folders: [webshop],
+    brains: [],
+  };
+  forgetShareWaiting();
+  setTeams(true);
+  useStore.setState({ connections: [], askProgress: {} });
+});
+
+const api = (over: FakeHandlers = {}) =>
+  installFakeApi({
+    'brain:teams:look': () => look,
+    'brain:shareFolder': () => ({
+      status: 'shared',
+      folder: '/x',
+      text: 'We keep the Acme brain in this channel now.\n1. Update Shellie.',
+    }),
+    ...over,
+  });
+const card = (brain: BrainView = brainView(), onClose = vi.fn()) => (
+  <ShareDialog brain={brain} onClose={onClose} onSources={vi.fn()} />
+);
+const button = (name: string) => screen.getByRole('button', { name });
+const click = async (name: string) =>
+  userEvent.click(await screen.findByRole('button', { name }));
+const openStep = () =>
+  screen
+    .getAllByRole('listitem')
+    .filter((i) => i.getAttribute('aria-current') === 'step');
+/** The window shows again: the guide looks at once instead of after 3 s. */
+const lookAgain = () =>
+  act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+const openTeams = async (over: FakeHandlers = {}) => {
+  const a = api(over);
+  const r = render(card());
+  await click('Share through Teams');
+  return { a, ...r };
+};
+const toCheck = async (over: FakeHandlers = {}) => {
+  const r = await openTeams(over);
+  await click('Use this folder');
+  return r;
+};
+const count = (a: { calls: { channel: string }[] }, channel: string) =>
+  a.calls.filter((c) => c.channel === channel).length;
+const synced = (status: 'running' | 'done' | 'failed') =>
+  brainView({
+    jobs: [
+      brainJob({
+        id: 's',
+        kind: 'sync',
+        status,
+        ...(status === 'running'
+          ? {}
+          : { endedAt: new Date(Date.now() + 1000).toISOString() }),
+      }),
+    ],
+  });
+
+describe('the choice', () => {
+  it('shows both ways and what each needs, and no field', async () => {
+    api();
+    const onClose = vi.fn();
+    render(card(brainView(), onClose));
+    expect(
+      screen.getByRole('heading', { name: 'Share the Acme brain' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("A folder in your project's Teams channel."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('A repo on GitHub, Azure DevOps or another git host.'),
+    ).toBeInTheDocument();
+    expect(button('Share through Teams')).toHaveClass('btn-primary');
+    expect(button('Share through git')).not.toHaveClass('btn-primary');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    await click('Not now');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('with the setting off opens on the git guide, with no word of Teams', async () => {
+    setTeams(false);
+    const a = api();
+    render(card());
+    await screen.findByRole('button', { name: 'Continue' });
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/Teams|OneDrive/);
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(count(a, 'brain:teams:look')).toBe(0);
+  });
+
+  it('the git guide has one link to the other way, and Back', async () => {
+    api();
+    render(card());
+    await click('Share through git');
+    await screen.findByRole('button', { name: 'Continue' });
+    const text = screen.getByRole('dialog').textContent ?? '';
+    expect(text.match(/Teams/g)).toHaveLength(1);
+    expect(text).not.toMatch(/OneDrive|channel/);
+    await click('Share through Teams instead');
+    expect(
+      screen.getByRole('heading', { name: 'Share through Teams' }),
+    ).toBeInTheDocument();
+    await click('Back');
+    expect(button('Share through git')).toBeInTheDocument();
+  });
+
+  it('a way the person is in keeps when the setting changes', async () => {
+    await openTeams();
+    act(() => setTeams(false));
+    expect(
+      screen.getByRole('heading', { name: 'Share through Teams' }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('the Teams guide', () => {
+  it('has no field or word of git but the one link', async () => {
+    await toCheck();
+    const text = screen.getByRole('dialog').textContent ?? '';
+    expect(text.match(/\bgit\b/gi)).toHaveLength(1);
+    expect(text).not.toMatch(/\brepo\b|join link|token/i);
+    await click('Share through git instead');
+    expect(
+      screen.getByRole('heading', { name: 'Share through git' }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['stopped', "OneDrive isn't running", true],
+    ['missing', "OneDrive isn't installed", false],
+    [
+      'personalOnly',
+      'OneDrive is signed in to a personal account only. Sign in to your work account.',
+      true,
+    ],
+  ] as const)(
+    'OneDrive %s: says so, and what to do',
+    async (oneDrive, title, opens) => {
+      look = { ...look, oneDrive };
+      const { a } = await openTeams();
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      if (opens) {
+        await click('Open OneDrive');
+        expect(a.calls).toContainEqual({
+          channel: 'brain:teams:open',
+          args: ['onedrive'],
+        });
+      } else
+        expect(
+          screen.getByText(
+            'Install OneDrive from Microsoft, sign in to your work account, and come back here.',
+          ),
+        ).toBeInTheDocument();
+    },
+  );
+
+  it('a failed look shows its message, and the guide goes on asking', async () => {
+    let fail = true;
+    await openTeams({
+      'brain:teams:look': () => {
+        if (fail) throw new Error('No answer from OneDrive');
+        return look;
+      },
+    });
+    expect(
+      await screen.findByText('No answer from OneDrive'),
+    ).toBeInTheDocument();
+    fail = false;
+    await lookAgain();
+    expect(await screen.findByText('Use this folder')).toBeInTheDocument();
+    expect(screen.queryByText('No answer from OneDrive')).toBeNull();
+  });
+
+  it('says how to add the folder, opens Teams, and goes on by itself without taking the focus', async () => {
+    look = { ...look, folders: [] };
+    const { a } = await openTeams();
+    expect(
+      await screen.findByText('Looking for the folder…'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Wait here. Shellie sees the folder/),
+    ).toBeInTheDocument();
+    await click('Open Teams');
+    expect(a.calls).toContainEqual({
+      channel: 'brain:teams:open',
+      args: ['teams'],
+    });
+    look = { ...look, folders: [webshop] };
+    await lookAgain();
+    const use = await screen.findByRole('button', { name: 'Use this folder' });
+    expect(openStep()).toHaveLength(1);
+    expect(openStep()[0]).not.toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    expect(use).toBeEnabled();
+  });
+
+  it('lists the folders as radios, with the warning before the button', async () => {
+    look = { ...look, folders: [webshop, intranet] };
+    await openTeams();
+    const use = await screen.findByRole('button', { name: 'Use this folder' });
+    const group = screen.getByRole('group', { name: 'Channel folder' });
+    expect(within(group).getAllByRole('radio')).toHaveLength(2);
+    expect(
+      screen.getByText('OneDrive - Contoso › Webshop - General'),
+    ).toBeInTheDocument();
+    const warning = screen.getByText(
+      (_, e) => e?.tagName === 'P' && e.textContent === WARNING,
+    );
+    expect(
+      warning.compareDocumentPosition(use) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // With more than one, none is picked for the person.
+    expect(use).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole('radio', { name: /Intranet - Development/ }),
+    );
+    await click('Use this folder');
+    expect(button('Share in Intranet - Development')).toBeInTheDocument();
+  });
+
+  it('Use this folder only picks it; the share runs on its own button, and the focus follows', async () => {
+    const { a } = await toCheck();
+    expect(count(a, 'brain:shareFolder')).toBe(0);
+    expect(
+      screen.getByText(
+        'Everything in Sources goes along. To keep one out, remove it first.',
+      ),
+    ).toBeInTheDocument();
+    expect(openStep()[0]).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await click('Share in Webshop - General');
+    expect(a.calls).toContainEqual({
+      channel: 'brain:shareFolder',
+      args: [{ brainId: 'b1', parent: webshop.path }],
+    });
+  });
+
+  it('shared: the text to paste, Copy the text, Open the channel, Done; and it stops looking', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    const { a } = await toCheck();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    await click('Share in Webshop - General');
+    expect(
+      await screen.findByText(/We keep the Acme brain in this channel now/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Shared. Tell your colleagues')).toBeVisible();
+    await click('Copy the text');
+    expect(writeText).toHaveBeenCalledWith(
+      'We keep the Acme brain in this channel now.\n1. Update Shellie.',
+    );
+    await click('Open the channel');
+    expect(a.calls).toContainEqual({
+      channel: 'brain:teams:open',
+      args: ['teams'],
+    });
+    const looks = count(a, 'brain:teams:look');
+    await lookAgain();
+    expect(count(a, 'brain:teams:look')).toBe(looks);
+    expect(button('Done')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Share through git instead' }),
+    ).toBeNull();
+  });
+
+  it('shows the progress in the check step, in words of its own, and does not look meanwhile', async () => {
+    let done: (r: FolderShareResult) => void = () => undefined;
+    const { a } = await toCheck({
+      'brain:shareFolder': () =>
+        new Promise<FolderShareResult>((r) => (done = r)),
+    });
+    await click('Share in Webshop - General');
+    act(() =>
+      a.emit('brain:shareProgress', {
+        brainId: 'b1',
+        step: 'creating',
+        percent: null,
+      }),
+    );
+    expect(screen.getByText('Getting the brain ready…')).toBeInTheDocument();
+    expect(openStep()[0]).toHaveTextContent('Check the brain');
+    const looks = count(a, 'brain:teams:look');
+    await lookAgain();
+    expect(count(a, 'brain:teams:look')).toBe(looks);
+    await act(async () => done({ status: 'syncing' }));
+    expect(
+      screen.getByText('Syncing first. Shellie shares when that is done…'),
+    ).toBeInTheDocument();
+  });
+
+  it('possible secrets: scrubs them and shares again', async () => {
+    let n = 0;
+    const { a } = await toCheck({
+      'brain:shareFolder': () =>
+        ++n === 1
+          ? { status: 'secrets', files: ['sources/a.md'] }
+          : { status: 'shared', folder: '/x', text: 'Pasted' },
+      'brain:scrubFound': () => ({ values: 1, files: 1 }),
+    });
+    await click('Share in Webshop - General');
+    expect(await screen.findByText('sources/a.md')).toBeInTheDocument();
+    await click('Scrub them');
+    expect(await screen.findByText('Pasted')).toBeInTheDocument();
+    expect(count(a, 'brain:shareFolder')).toBe(2);
+  });
+
+  it('old git: the setup help', async () => {
+    await toCheck({
+      'brain:shareFolder': () => ({ status: 'oldGit', version: '2.30.0' }),
+    });
+    await click('Share in Webshop - General');
+    expect(
+      await screen.findByText(
+        'This is git 2.30.0. Shellie needs 2.33 or newer.',
+      ),
+    ).toBeInTheDocument();
+    await click('Open setup');
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'settings',
+      section: 'user-computer',
+    });
+  });
+
+  it('an error shows in the step, and another folder can be chosen', async () => {
+    await toCheck({
+      'brain:shareFolder': () => {
+        throw new Error("Can't find that folder any more. Choose it again.");
+      },
+    });
+    await click('Share in Webshop - General');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Can't find that folder any more.",
+    );
+    await click('Choose another folder');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Use this folder')).toBeInTheDocument();
+  });
+
+  it('a folder that has the brain already says so, for that folder only', async () => {
+    look = { ...look, folders: [webshop, intranet] };
+    await openTeams({
+      'brain:shareFolder': () => ({
+        status: 'hasBrain',
+        brain: { ...teamBrain, connectionId: null },
+      }),
+    });
+    await userEvent.click(
+      await screen.findByRole('radio', { name: /Webshop - General/ }),
+    );
+    await click('Use this folder');
+    await click('Share in Webshop - General');
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Share in/ })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Use this folder' }),
+    ).toBeNull();
+    await userEvent.click(
+      screen.getByRole('radio', { name: /Intranet - Development/ }),
+    );
+    expect(screen.queryByText(ALREADY)).toBeNull();
+    expect(button('Use this folder')).toBeEnabled();
+  });
+
+  it('a team brain under another folder name is told before picking, with the way to the brains', async () => {
+    look = { ...look, folders: [webshop, intranet], brains: [teamBrain] };
+    await openTeams();
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Use this folder' }),
+    ).toBeNull();
+    await click("Open the project's brains");
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'settings',
+      scope: 'project',
+      connectionId: 'c1',
+      section: 'project-brains',
+    });
+  });
+
+  it('a team brain that shows up after the pick takes the Share button away', async () => {
+    await toCheck();
+    look = { ...look, brains: [teamBrain] };
+    await lookAgain();
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Share in/ })).toBeNull();
+  });
+
+  const byHand = async (
+    inspect: Partial<FolderInspect>,
+    path = '/else/Own',
+  ) => {
+    look = { ...look, folders: [] };
+    const r = await openTeams({
+      'brain:pickFolder': () => path,
+      'brain:teams:inspect': () => ({
+        synced: true,
+        brain: null,
+        duplicateMarker: false,
+        writable: true,
+        ...inspect,
+      }),
+    });
+    await click('Choose the folder myself');
+    return r;
+  };
+
+  it('a folder outside OneDrive needs two presses', async () => {
+    const { a } = await byHand({ synced: false });
+    expect(a.calls).toContainEqual({
+      channel: 'brain:teams:inspect',
+      args: ['/else/Own'],
+    });
+    const says =
+      'Nothing seems to sync this folder. Colleagues only get the brain if something does.';
+    expect(await screen.findByRole('radio', { name: /Own/ })).toBeChecked();
+    expect(screen.queryByText(says)).toBeNull();
+    await click('Use this folder');
+    expect(screen.getByText(says)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Share in Own' })).toBeNull();
+    await click('Use this folder');
+    expect(button('Share in Own')).toBeInTheDocument();
+  });
+
+  it('a synced folder chosen by hand needs one press', async () => {
+    await byHand({});
+    await click('Use this folder');
+    expect(button('Share in Own')).toBeInTheDocument();
+  });
+
+  it('a folder chosen by hand that holds the team brain says so', async () => {
+    await byHand({ brain: teamBrain });
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Use this folder' }),
+    ).toBeNull();
+  });
+
+  it('a folder chosen by hand that takes no files cannot be used', async () => {
+    await byHand({ writable: false });
+    expect(
+      await screen.findByText(/You can't add files to that folder/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Use this folder' }),
+    ).toBeNull();
+  });
+
+  it('"I added another one" waits for a new folder; Cancel goes back', async () => {
+    await openTeams();
+    await click('I added another one');
+    expect(screen.getByText('Waiting for another folder…')).toBeInTheDocument();
+    await click('Cancel');
+    expect(button('Use this folder')).toBeInTheDocument();
+    await click('I added another one');
+    look = { ...look, folders: [webshop, intranet] };
+    await lookAgain();
+    expect(
+      await screen.findByRole('radio', { name: /Intranet - Development/ }),
+    ).toBeChecked();
+  });
+});
+
+describe('waiting for the sync, through Teams', () => {
+  const syncing = { status: 'syncing' } as const;
+
+  it('survives leaving the page and the setting, opens on the same way, and shares when the sync ends', async () => {
+    let n = 0;
+    const { a, unmount } = await toCheck({
+      'brain:shareFolder': () =>
+        ++n === 1
+          ? syncing
+          : { status: 'shared', folder: '/x', text: 'Pasted' },
+    });
+    await click('Share in Webshop - General');
+    await screen.findByText('Syncing first. Shellie shares when that is done…');
+    unmount();
+    expect(shareWaiting('b1')).toBe(true);
+    setTeams(false);
+    const { rerender } = render(card(synced('running')));
+    expect(
+      screen.getByText('Syncing first. Shellie shares when that is done…'),
+    ).toBeInTheDocument();
+    expect(openStep()).toHaveLength(1);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(
+      'Share through git instead',
+    );
+    rerender(card(synced('done')));
+    expect(await screen.findByText('Pasted')).toBeInTheDocument();
+    expect(a.calls.filter((c) => c.channel === 'brain:shareFolder')).toEqual([
+      {
+        channel: 'brain:shareFolder',
+        args: [{ brainId: 'b1', parent: webshop.path }],
+      },
+      {
+        channel: 'brain:shareFolder',
+        args: [{ brainId: 'b1', parent: webshop.path }],
+      },
+    ]);
+    expect(shareWaiting('b1')).toBe(false);
+  });
+
+  it('never asks for a second sync by itself', async () => {
+    const { a, rerender } = await toCheck({
+      'brain:shareFolder': () => syncing,
+    });
+    await click('Share in Webshop - General');
+    await screen.findByText('Syncing first. Shellie shares when that is done…');
+    rerender(card(synced('done')));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The brain changed while it synced. Share again.',
+    );
+    expect(count(a, 'brain:shareFolder')).toBe(2);
+    expect(shareWaiting('b1')).toBe(false);
+  });
+
+  it('does not share when the team got a brain meanwhile', async () => {
+    const { a, rerender } = await toCheck({
+      'brain:shareFolder': () => syncing,
+    });
+    await click('Share in Webshop - General');
+    await screen.findByText('Syncing first. Shellie shares when that is done…');
+    look = { ...look, brains: [teamBrain] };
+    await lookAgain();
+    rerender(card(synced('done')));
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+  });
+
+  it('Stop waiting forgets it', async () => {
+    const onClose = vi.fn();
+    api({ 'brain:shareFolder': () => syncing });
+    render(card(brainView(), onClose));
+    await click('Share through Teams');
+    await click('Use this folder');
+    await click('Share in Webshop - General');
+    await click('Stop waiting');
+    expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(shareWaiting('b1')).toBe(false));
+  });
+});
