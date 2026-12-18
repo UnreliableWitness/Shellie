@@ -111,12 +111,16 @@ type ShareInput = {
   repoUrl?: string;
   /** A token typed for that repo, after `needsToken`. */
   repoToken?: string;
+  /** The call that follows the /sync a share asked for: another one is never queued for it (`changed`). */
+  afterSync?: true;
 };
 
 export type ShareResult =
   | { status: 'shared'; joinLink: string }
   | { status: 'secrets'; files: string[] }
   | { status: 'syncing' }
+  /** With `afterSync`: the brain needs a /sync again, and none was queued. */
+  | { status: 'changed' }
   /** Nothing on this machine opens the repo (the `repo` home): ask again with a token for `host`. */
   | { status: 'needsToken'; host: string; tried: string[] };
 
@@ -183,19 +187,24 @@ const lastSyncDone = (
   return at;
 };
 
-/** Whether changes /sync has not seen must go through one before the share: then a `/sync` is queued, or waits already. */
+/**
+ * Whether changes /sync has not seen must go through one before the share: then a `/sync` is queued, or waits already.
+ * Null when there are none. With `afterSync` nothing is queued: a second paid /sync is the person's to ask for.
+ */
 export async function syncFirst(
   d: Pick<ShareDeps, 'git' | 'runner'>,
   b: Brain,
-): Promise<boolean> {
-  if (!(await needsSync(d.git, b.path, lastSyncDone(d, b.id)))) return false;
+  afterSync = false,
+): Promise<{ status: 'syncing' } | { status: 'changed' } | null> {
+  if (!(await needsSync(d.git, b.path, lastSyncDone(d, b.id)))) return null;
+  if (afterSync) return { status: 'changed' };
   const waiting = d.runner
     .jobs(b.id)
     .find((j) => j.kind === 'sync' && PENDING.has(j.status));
   // The person's Share asked for it: by hand, also a sync already waiting.
   if (waiting) d.runner.markByHand(b.id, waiting.id);
   else d.runner.enqueue(b.id, 'sync', null, { byHand: true });
-  return true;
+  return { status: 'syncing' };
 }
 
 const localConfig = (git: GitClient, dir: string, key: string) =>
@@ -255,7 +264,8 @@ export async function shareBrain(
   }
 
   step('checking');
-  if (await syncFirst(d, b)) return { status: 'syncing' };
+  const first = await syncFirst(d, b, i.afterSync);
+  if (first) return first;
   const scanned = await headOf(d.git, dir);
   const files = await treeSecretFiles(dir, scanned);
   if (files.length) return { status: 'secrets', files };

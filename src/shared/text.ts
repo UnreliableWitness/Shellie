@@ -26,3 +26,14 @@ export const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 /** An amount in euros with two decimals, such as "€1.50"; rounds half up. */
 export const eur = (n: number): string =>
   `${String.fromCharCode(0x20ac)}${(Math.round((n + Number.EPSILON) * 100) / 100).toFixed(2)}`;
+
+/** A name as a file's or folder's: lower case words joined by dashes, without its extension, at most 60 characters. */
+export function slugify(name: string): string {
+  const base = name.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+  const slug = base
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join('-');
+  return slug.slice(0, 60).replace(/-+$/, '');
+}

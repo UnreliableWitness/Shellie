@@ -383,6 +383,37 @@ describe('Get started texts', () => {
     });
   });
 
+  it('a team brain in a Teams folder opens its guide', async () => {
+    open({ ...settings(), teamsSharing: true }, [conn]);
+    installFakeApi({
+      'brain:teams:look': () => ({
+        oneDrive: 'ok',
+        git: 'ok',
+        gitVersion: null,
+        folders: [],
+        brains: [
+          {
+            path: '/od/General/Shellie brain - x',
+            name: 'x',
+            project: conn.project,
+            connectionId: conn.id,
+            alreadyHave: false,
+            ready: true,
+          },
+        ],
+      }),
+    });
+    render(<Shell />);
+    const c = within(card(BRAIN));
+    await userEvent.click(await c.findByRole('button', { name: 'Join' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      folder: '/od/General/Shellie brain - x',
+      via: 'card',
+      from: 'get-started',
+    });
+  });
+
   it('names the second project when its team has the brain', async () => {
     open(settings(), [conn, conn2]);
     installFakeApi({

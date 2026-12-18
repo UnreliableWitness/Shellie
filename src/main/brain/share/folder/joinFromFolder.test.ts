@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient } from '../../../services/GitClient';
+import { GitClient, GitError } from '../../../services/GitClient';
 import { JOIN_MESSAGE } from '../../brainCommits';
 import { readMembers } from '../files';
 import { NoConnectionError } from '../join';
@@ -57,6 +57,11 @@ afterEach(() =>
 );
 
 describe('joinBrainFromFolder', () => {
+  it('keeps whether something syncs the folder', async () => {
+    const b = await join({ ...bert.deps, synced: async (p) => p !== folder });
+    expect(b.sharing?.folder?.synced).toBe(false);
+  });
+
   it('gives a second machine the same files, its own identity and a members line', async () => {
     const there = await filesUnder(folder);
     const b = await join();
@@ -239,6 +244,53 @@ describe('joinBrainFromFolder', () => {
     await nothing();
     await join();
     expect(bert.brains.list()).toHaveLength(1);
+  });
+
+  const HERE =
+    'The brain could not be made on this computer. Check that there is room on the disk, then try again.';
+
+  it.each([
+    ['before it', '--version'],
+    ['inside joinFolder', 'init'],
+    ['after it', 'commit'],
+  ])('git trouble %s is said in plain words', async (_, bad) => {
+    const g = new GitClient();
+    const real = g.run.bind(g);
+    const trouble = new GitError([bad], `fatal: '${bert.userData}'`, 128);
+    vi.spyOn(g, 'run').mockImplementation((cwd, args, o) =>
+      args[0] === bad ? Promise.reject(trouble) : real(cwd, args, o),
+    );
+    const e = (await join({ ...bert.deps, git: g }).catch((x) => x)) as Error;
+    expect([e.message, e.cause]).toEqual([HERE, trouble]);
+    await nothing();
+  });
+
+  it("a system error inside joinFolder is this computer's, or the Teams folder's", async () => {
+    const full = Object.assign(new Error(`ENOSPC: '${bert.userData}'`), {
+      code: 'ENOSPC',
+      path: bert.userData,
+    });
+    const mkdir = vi.spyOn(fs, 'mkdir').mockRejectedValueOnce(full);
+    const e = (await join().catch((x) => x)) as Error;
+    mkdir.mockRestore();
+    expect([e.message, e.cause]).toEqual([HERE, full]);
+
+    const at = path.join(folder, CHANGES_DIR, 'anna-a1a1a1');
+    const away = Object.assign(new Error(`EIO: '${at}'`), {
+      code: 'EIO',
+      path: at,
+    });
+    const real = fs.readdir as (p: unknown, o?: unknown) => Promise<never>;
+    const readdir = vi
+      .spyOn(fs, 'readdir')
+      .mockImplementation((p: unknown, o?: unknown) =>
+        String(p) === at ? Promise.reject(away) : real(p, o),
+      );
+    const late = (await join().catch((x) => x)) as Error;
+    readdir.mockRestore();
+    expect(late.message).toContain('OneDrive has not brought the files');
+    expect(late.cause).toBe(away);
+    await nothing();
   });
 
   it('gives up on a brain file that does not come down', async () => {

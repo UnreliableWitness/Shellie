@@ -29,8 +29,12 @@ export type ScrubResult = {
   skipped: number;
   /** The value is in commits that are in the Teams folder already (or that could not be told). */
   sentBefore?: true;
+  /** Text files too large to scan in what waits to be sent: the brain stays held, as one can hold the value. */
+  unscanned?: number;
 };
 
+/** What a scrub or a sync commits by itself. */
+const COMMITTED = ['sources', 'wiki', 'reads', 'index.md', 'log.md', 'brain'];
 /** Commit ids named in one `git grep`: far below Windows' 32k command line. */
 const BATCH = 100;
 /** Looking for the value in all that was sent gives up after this long. */
@@ -56,7 +60,7 @@ const replaceAll = (text: string, values: string[]) =>
  * Scrubs the brain's files (`scrubBrain`) and, in the same turn of its git queue so that no sync can send in between,
  * the commits that were not sent: those of a brain in a Teams folder (`folder`), and on every brain the ones set aside
  * when sharing stopped. A rewrite that fails leaves the brain as it was before it, and nothing is sent until the same
- * scrub was done again (`beginScrub`).
+ * scrub was done again (`beginScrub`). Nor is anything while a text file too large to scan waits to be sent.
  */
 export async function scrubWithUnsent(
   git: GitClient,
@@ -74,8 +78,9 @@ export async function scrubWithUnsent(
     );
     const done = await scrubBrainHeld(git, dir, values);
     await rewrite.run(o.folder);
-    await finish();
-    return done;
+    const unscanned = o.folder ? await rewrite.tooLarge() : 0;
+    if (!unscanned) await finish();
+    return unscanned ? { ...done, unscanned } : done;
   });
   if (!o.folder) return r;
   // when it cannot be told, the warning is the safe answer
@@ -178,6 +183,52 @@ class Rewrite {
     this.texts = v.texts;
   }
 
+  /** How many text files a scrub leaves alone for their size are in commits that were not sent, or wait to be committed. */
+  async tooLarge(): Promise<number> {
+    const { git, dir } = this;
+    const found = new Set<string>();
+    const tips = [await headOf(git, dir), ...(await refsUnder(git, dir, KEPT))];
+    const sent = await refsUnder(git, dir, HEADS);
+    // each line an object's id, and for a file or a folder its path
+    const texts = lines(
+      await git.run(
+        dir,
+        ['-c', 'core.quotePath=off', 'rev-list', '--objects', '--stdin'],
+        { input: `${[...tips, ...sent.map((c) => `^${c}`)].join('\n')}\n` },
+      ),
+    )
+      .map((l) => ({ id: l.split(' ', 1)[0], path: l.slice(41) }))
+      .filter((f) => scrubsText(f.path));
+    if (texts.length) {
+      const sizes = lines(
+        await git.run(
+          dir,
+          ['cat-file', '--batch-check=%(objecttype) %(objectsize)'],
+          { input: `${texts.map((f) => f.id).join('\n')}\n` },
+        ),
+      );
+      texts.forEach((f, i) => {
+        const [type, size] = (sizes[i] ?? '').split(' ');
+        if (type === 'blob' && Number(size) > MAX_SCRUB_FILE) found.add(f.path);
+      });
+    }
+    const changed = await git.run(dir, [
+      'status',
+      '--porcelain',
+      '-z',
+      '--no-renames',
+      '-uall',
+      '--',
+      ...COMMITTED,
+    ]);
+    for (const rel of changed.split('\0').map((r) => r.slice(3))) {
+      if (!scrubsText(rel)) continue;
+      const size = (await fs.stat(absPath(dir, rel)).catch(() => null))?.size;
+      if (size && size > MAX_SCRUB_FILE) found.add(rel);
+    }
+    return found.size;
+  }
+
   /** Whether anything that a sync would send could hold the value: a commit, or a file a scrub or a sync commits. */
   async waiting(): Promise<boolean> {
     const { git, dir } = this;
@@ -185,12 +236,7 @@ class Rewrite {
       'status',
       '--porcelain',
       '--',
-      'sources',
-      'wiki',
-      'reads',
-      'index.md',
-      'log.md',
-      'brain',
+      ...COMMITTED,
     ]);
     if (changed.trim()) return true;
     const tips = [await headOf(git, dir), ...(await refsUnder(git, dir, KEPT))];

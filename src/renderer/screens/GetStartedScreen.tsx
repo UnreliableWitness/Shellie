@@ -10,7 +10,7 @@ import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
-import { useTeamBrains } from '../hooks/useTeamBrains';
+import { joinScreenOf, useTeamBrains } from '../hooks/useTeamBrains';
 import { stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
@@ -205,12 +205,7 @@ export function StepCards({ band }: { band?: boolean }) {
   const run = (k: OnboardingStep) =>
     k !== 'brain' || brainDoes === 'create'
       ? k === 'brain' && team
-        ? go({
-            kind: 'brain-join',
-            link: team.brain.joinLink,
-            via: 'card',
-            from: 'get-started',
-          })
+        ? go(joinScreenOf(team, 'get-started'))
         : actions[k]()
       : brainDoes === 'open'
         ? actions.brainSettings()

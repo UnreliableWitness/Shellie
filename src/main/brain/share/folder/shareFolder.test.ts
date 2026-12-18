@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain } from '../../../../shared/brain';
 import { GitClient, GitError } from '../../../services/GitClient';
+import { GIT_MISSING } from '../../../services/gitBinary';
 import { LEAVE_MESSAGE, SHARE_MESSAGE } from '../../brainCommits';
 import { acquireLock, readState, releaseLock, writeState } from '../../state';
 import { readMembers, readOrigin, readShared, writeOrigin } from '../files';
@@ -21,6 +22,7 @@ import {
   machineIn,
   now,
   ORG,
+  withHungLooks,
   type Machine,
 } from './testHelpers';
 
@@ -57,6 +59,11 @@ const oldMarker = (over = {}) => ({
   sharedAt: now.toISOString(),
   ...over,
 });
+const OWN_ONLY =
+  "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
+const OWN = `${OWN_ONLY} Nothing was shared.`;
+const TEAMS =
+  'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.';
 /** A file-system error as Node gives it. */
 const fsError = (code: string) =>
   Object.assign(new Error(`${code}: no, '${target}'`), { code });
@@ -106,9 +113,11 @@ describe('shareBrainToFolder', () => {
       status: 'shared',
       folder: target,
       text: `We keep the Webshop brain in this channel now.
-1. Update Shellie.
-2. In Teams: open this channel's Files and choose "Add shortcut to OneDrive".
-3. In Shellie: Settings › Webshop › Brains › Join a shared brain.`,
+1. Update Shellie, and add the Webshop project if it is not there yet.
+2. In Shellie: turn on Settings › Appearance › Try sharing a brain through Teams.
+3. In Teams: open this channel's Files and choose "Add shortcut to OneDrive".
+4. In Shellie: Settings › Webshop › Brains › Join a shared brain › Through Teams.`,
+      synced: true,
     });
     expect(anna.steps).toEqual(['checking', 'creating', 'uploading']);
     const root = await head(dir);
@@ -144,6 +153,20 @@ describe('shareBrainToFolder', () => {
     // the history from before the share is let go, as the git way does once it is shared
     expect(await refs()).toEqual([`refs/shellie/heads/${root}`]);
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('keeps and says that nothing syncs the folder', async () => {
+    const asked: string[] = [];
+    const r = await share({
+      ...anna.deps,
+      synced: async (p) => {
+        asked.push(p);
+        return false;
+      },
+    });
+    expect(r).toMatchObject({ status: 'shared', synced: false });
+    expect(anna.brains.get('a')?.sharing?.folder?.synced).toBe(false);
+    expect(asked).toEqual([parent]);
   });
 
   it('offers the brain this project has there already', async () => {
@@ -224,10 +247,82 @@ describe('shareBrainToFolder', () => {
       }),
     );
     const e = (await share({ ...anna.deps, git: g }).catch((x) => x)) as Error;
-    expect(e.message).toBe(
-      'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again. Nothing was shared.',
-    );
+    expect(e.message).toBe(OWN);
     expect(e.cause).toBeInstanceOf(GitError);
+  });
+
+  it('a system error while the folder is written is said of the Teams folder', async () => {
+    const full = fsError('ENOSPC');
+    vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(full);
+    const e = (await share().catch((x) => x)) as Error;
+    expect([e.message, e.cause]).toEqual([
+      `${TEAMS} Nothing was shared.`,
+      full,
+    ]);
+  });
+
+  /** A git of which the calls `bad` picks fail in git's own words. */
+  const gitFails = (bad: (args: string[]) => boolean) => {
+    const g = new GitClient();
+    const real = g.run.bind(g);
+    vi.spyOn(g, 'run').mockImplementation((cwd, args, o) =>
+      bad(args)
+        ? Promise.reject(new GitError(args, `fatal: '${dir}'`, 128))
+        : real(cwd, args, o),
+    );
+    return g;
+  };
+
+  it.each([
+    ['the version', (a: string[]) => a[0] === '--version'],
+    ['the git dir', (a: string[]) => a.includes('--git-dir')],
+    ['the head', (a: string[]) => a.join(' ') === 'rev-parse HEAD'],
+    ['the fresh commit', (a: string[]) => a[0] === 'commit-tree'],
+  ])(
+    "git trouble in the brain's own folder (%s) is plain, and not the Teams folder's",
+    async (_, bad) => {
+      const e = (await share({ ...anna.deps, git: gitFails(bad) }).catch(
+        (x) => x,
+      )) as Error;
+      expect(e.message).toBe(OWN);
+      expect(e.cause).toBeInstanceOf(GitError);
+      expect(anna.brains.get('a')?.sharing).toBeNull();
+    },
+  );
+
+  it('a system error before the lock, or with the record, is plain too', async () => {
+    const trouble = fsError('EACCES');
+    const installId = () => Promise.reject(trouble);
+    const e = (await share({ ...anna.deps, installId }).catch(
+      (x) => x,
+    )) as Error;
+    expect([e.message, e.cause]).toEqual([OWN, trouble]);
+    vi.spyOn(anna.brains, 'patch').mockRejectedValueOnce(trouble);
+    const late = (await share().catch((x) => x)) as Error;
+    expect([late.message, late.cause]).toEqual([OWN, trouble]);
+  });
+
+  it('a share, a join and a marker written again go on while the looks of a guide hang', async () => {
+    const markers = withHungLooks();
+    const markerMs = 5000;
+    expect((await share({ ...anna.deps, markers, markerMs })).status).toBe(
+      'shared',
+    );
+    const bert = await machineIn(tmp, 'Bert', 'b2b2b2bb-2222');
+    await joinBrainFromFolder(
+      { ...bert.deps, markers, markerMs },
+      { folder: target },
+    );
+    await restoreMarker({ git, markers, markerMs }, anna.brains.get('a')!);
+  });
+
+  it('a git that is not there is said as it is', async () => {
+    const g = new GitClient();
+    vi.spyOn(g, 'run').mockRejectedValue(
+      new GitError(['--version'], GIT_MISSING, null),
+    );
+    const e = (await share({ ...anna.deps, git: g }).catch((x) => x)) as Error;
+    expect(e.message).toBe(`${GIT_MISSING} Nothing was shared.`);
   });
 
   it('a change file that stays locked leaves no folder that looks shared', async () => {
@@ -381,6 +476,19 @@ describe('shareBrainToFolder', () => {
     expect(await share()).toEqual({ status: 'secrets', files: ['wiki/x.md'] });
     expect(await fs.readdir(parent)).toEqual([]);
     expect(anna.brains.get('a')?.sharing).toBeNull();
+  });
+
+  it('asked after the sync, a brain that needs another is changed, and nothing is queued', async () => {
+    await fs.writeFile(path.join(dir, 'wiki/mine.md'), '# Mine\n');
+    expect(
+      await shareBrainToFolder(anna.deps, {
+        brainId: 'a',
+        parent,
+        afterSync: true,
+      }),
+    ).toEqual({ status: 'changed' });
+    expect(anna.jobs).toEqual([]);
+    expect(await fs.readdir(parent)).toEqual([]);
   });
 
   it('refuses a brain that is shared, unknown or busy, and a folder that is gone', async () => {
@@ -639,6 +747,29 @@ describe('restoreMarker', () => {
       "Can't find the Teams folder",
     );
     await expect(fs.access(parent)).rejects.toThrow();
+  });
+
+  it('says trouble in plain words, with the original as cause', async () => {
+    await share();
+    await fs.rm(file());
+    const said = async (d = anna.deps) => {
+      const e = (await restoreMarker(d, brain()).catch((x) => x)) as Error;
+      return [e.message, e.cause];
+    };
+    const g = new GitClient();
+    const bad = new GitError(['rev-list'], `fatal: '${dir}'`, 128);
+    vi.spyOn(g, 'run').mockRejectedValue(bad);
+    expect(await said({ ...anna.deps, git: g })).toEqual([OWN_ONLY, bad]);
+
+    const full = fsError('ENOSPC');
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(full);
+    expect(await said()).toEqual([TEAMS, full]);
+    rename.mockRestore();
+
+    await fs.writeFile(file(), '{ half');
+    expect((await said())[0]).toBe(
+      "This folder's brain file is damaged. Ask the person who shared it.",
+    );
   });
 
   it('needs to know where the brain came from', async () => {

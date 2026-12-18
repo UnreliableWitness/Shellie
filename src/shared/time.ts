@@ -25,6 +25,34 @@ export function dayKey(d: Date): string {
 export const dayStart = (d: Date, shift = 0): Date =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate() + shift);
 
+/** A local date as "4 Nov": a `YYYY-MM-DD` day (local), an ISO moment, epoch ms or a Date; a string that is no date as it is. */
+export const shortDate = (when: string | number | Date): string => {
+  const day =
+    typeof when === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(when) : null;
+  const d = day
+    ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
+    : new Date(when);
+  return Number.isNaN(d.getTime())
+    ? String(when)
+    : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+
+/** A local time of day as "14:05", 24-hour whatever the locale. */
+export const hhmm = (when: string | number | Date): string => {
+  const d = new Date(when);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+/** A moment as short as it stays clear: "11:05" today, "Tuesday 11:05" in the six days before, else "9 Dec". */
+export function momentWords(iso: string, now: Date): string {
+  const t = new Date(iso);
+  if (dayKey(t) === dayKey(now)) return hhmm(t);
+  return t < now && t >= dayStart(now, -6)
+    ? `${t.toLocaleDateString('en-GB', { weekday: 'long' })} ${hhmm(t)}`
+    : shortDate(t);
+}
+
 /** [startMs, endMs] as epoch milliseconds. */
 export type Interval = [startMs: number, endMs: number];
 
@@ -34,7 +62,7 @@ export const TOOL_LABEL: Record<AgentTool, string> = {
   opencode: 'OpenCode est.',
 };
 
-const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 /** Minutes since midnight of an `HH:MM` time. */
 export const minutesOf = (t: string): number =>
   Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -42,8 +70,8 @@ export const minutesOf = (t: string): number =>
 /** Local working hours; days: 0 = Sunday … 6 = Saturday. */
 export const WorkHoursSchema = z
   .object({
-    start: hhmm,
-    end: hhmm,
+    start: clockTime,
+    end: clockTime,
     days: z.array(z.number().int().min(0).max(6)),
   })
   .refine((w) => minutesOf(w.end) > minutesOf(w.start), {

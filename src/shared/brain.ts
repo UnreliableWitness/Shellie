@@ -137,8 +137,12 @@ export const BrainSharingSchema = z.object({
       dirtyFile: z.string().nullable().default(null),
       missing: z.number().int().default(0),
       wholeError: z.string().nullable().default(null),
+      /** Since when syncs fail; a sync that gets through clears it. */
+      failedSince: z.string().nullable().default(null),
       /** Losses closed without a redo. */
       left: z.number().int().default(0),
+      /** Whether OneDrive synced the folder when it was chosen; the person can have taken one it does not. */
+      synced: z.boolean().default(true),
     })
     .optional(),
 });

@@ -110,7 +110,7 @@ export function BrainRead({
   jobs,
   skillsReady,
   canWrite = false,
-  shared = false,
+  sharedWarning,
   conflicts = [],
   onSettle,
   onAdd,
@@ -131,8 +131,8 @@ export function BrainRead({
   skillsReady?: boolean;
   /** Whether the brain's skills can write long reads (`writeReady`). */
   canWrite?: boolean;
-  /** The brain is shared: removing a source warns about the server's history. */
-  shared?: boolean;
+  /** The brain is shared: what removing a source cannot undo. */
+  sharedWarning?: string | null;
   /** Opens the Explore view, from the sky on the front page; absent: no sky there. */
   onExplore?: () => void;
   /** Open conflicts: a page in one says so above it, with Settle. */
@@ -326,7 +326,7 @@ export function BrainRead({
             onRemoved={nav.home}
             jobs={jobs}
             skillsReady={skillsReady}
-            shared={shared}
+            sharedWarning={sharedWarning}
           />
         ) : special === 'recent' ? (
           recent.length ? (

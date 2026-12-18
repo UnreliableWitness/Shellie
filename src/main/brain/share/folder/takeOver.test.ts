@@ -21,7 +21,12 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const DAY = 24 * 3600 * 1000;
 const ANNA = 'a1a1a1aa-1111';
 const BERT = 'b2b2b2bb-2222';
-const ON: OneDriveState = { installed: true, running: true, accounts: [] };
+const ON: OneDriveState = {
+  installed: true,
+  running: true,
+  accounts: [],
+  libraries: [],
+};
 const WAITS = /have not arrived/;
 const ACTIVE = "The keeper's Shellie sent changes in the last 14 days";
 

@@ -1,7 +1,8 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
 import { recordedDays } from '../../../../shared/brainRuns';
 import { shortDate } from '../../../format';
+import { useClock } from '../../../hooks/useClock';
 import { HelpTip } from '../../ui';
 import { Loading } from '../../ui/LoadState';
 import { SourceDetail } from './SourceDetail';
@@ -85,6 +86,7 @@ export function BrainSources({
   initial,
   onAction,
   onRefreshAll,
+  onTeamsShown,
 }: {
   brain: BrainView;
   lessonPages: number;
@@ -93,6 +95,8 @@ export function BrainSources({
   initial?: SourceId;
   onAction: (action: SourceAction, row: SourceId) => Promise<void> | void;
   onRefreshAll: () => Promise<void> | void;
+  /** Whether the panel shows the trouble of a brain in a Teams folder now. */
+  onTeamsShown?: (shown: boolean) => void;
 }) {
   const fetched = useBrainSources(brain, active);
   const { run, pending } = useOnce();
@@ -116,7 +120,10 @@ export function BrainSources({
   }
   const inputs = last.current?.brainId === brain.id ? last.current : null;
 
+  // What the rows say of time (a brain in Teams that just sent) follows the clock.
+  const tick = useClock(30_000);
   const model = useMemo(() => {
+    void tick;
     if (!inputs) return null;
     const input: SourcesInput = {
       brain,
@@ -129,7 +136,7 @@ export function BrainSources({
       now: new Date(),
     };
     return { rows: sourceRows(input), tiles: tiles(input), now: input.now };
-  }, [inputs, brain, lessonPages, conflicts]);
+  }, [inputs, brain, lessonPages, conflicts, tick]);
 
   // The selection is kept by id (and per brain) across refetches; chosen once, when the rows first arrive: the row a
   // link asked for, else the first that needs you, else the first.
@@ -147,6 +154,15 @@ export function BrainSources({
     if (picked?.brainId !== brain.id) setPicked({ brainId: brain.id, id });
     selected = rows.find((r) => r.id === id) ?? rows[0];
   }
+
+  const teamsShown = selected?.teams !== undefined;
+  const tellShown = useRef(onTeamsShown);
+  tellShown.current = onTeamsShown;
+  useEffect(() => {
+    if (!teamsShown) return;
+    tellShown.current?.(true);
+    return () => tellShown.current?.(false);
+  }, [teamsShown]);
 
   const act = (action: SourceAction, row: SourceId) =>
     run(`${row}:${action}`, () => onAction(action, row));

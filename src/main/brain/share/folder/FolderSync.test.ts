@@ -10,7 +10,11 @@ import {
   type BrainJobKind,
 } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
-import { GitClient, GitTimeoutError } from '../../../services/GitClient';
+import {
+  GitClient,
+  GitError,
+  GitTimeoutError,
+} from '../../../services/GitClient';
 import { REDONE_MESSAGE } from '../../brainCommits';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../../brainHandlers';
 import { BrainStore } from '../../BrainStore';
@@ -37,6 +41,7 @@ import {
   read,
   starterIn,
   T0,
+  withHungLooks,
   write,
 } from './testHelpers';
 
@@ -157,6 +162,7 @@ async function laptop(b: FolderBrain, over: Over = {}) {
     installed: true,
     running: true,
     accounts: [],
+    libraries: [],
   };
   const changed: string[] = [];
   const events: unknown[] = [];
@@ -196,6 +202,7 @@ async function laptop(b: FolderBrain, over: Over = {}) {
   };
   return {
     b,
+    brains,
     sync: make(),
     make,
     git,
@@ -426,6 +433,64 @@ describe('the status', () => {
     expect(await files()).toHaveLength(2);
   });
 
+  it('a folder that moved is chosen again, also by its channel: stored, then synced', async () => {
+    const a = await laptop(await starter());
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    const channel = path.join(tmp, 'Webshop - General');
+    const moved = path.join(channel, path.basename(shared));
+    await fs.mkdir(channel);
+    await fs.rename(shared, moved);
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('noFolder');
+
+    await fs.mkdir(path.join(tmp, 'empty'));
+    await expect(a.sync.relink('x', path.join(tmp, 'empty'))).rejects.toThrow(
+      'There is no shared brain in this folder.',
+    );
+    expect(a.folder().path).toBe(shared);
+    expect(a.sharing().status).toBe('noFolder');
+
+    await a.sync.relink('x', channel);
+    expect(a.folder().path).toBe(moved);
+    expect(a.sharing().status).toBe('ok');
+    expect(await listChangeFiles(moved)).toHaveLength(2);
+  });
+
+  it('a folder chosen again is looked at again for whether something syncs it', async () => {
+    const a = await laptop(await starter());
+    expect(a.folder().synced).toBe(true);
+    const to = (synced: boolean) =>
+      a.make({ synced: async () => synced }).relink('x', shared);
+    await to(false);
+    expect(a.folder().synced).toBe(false);
+    await to(true);
+    expect(a.folder().synced).toBe(true);
+  });
+
+  it('lost jobs the person saw are forgotten, one counted meanwhile is not', async () => {
+    const a = await laptop(await starter());
+    const set = (left: number) => {
+      const sharing = a.sharing();
+      return a.brains.patch('x', {
+        sharing: { ...sharing, folder: { ...sharing.folder!, left } },
+      });
+    };
+    let give: (m: null) => void = () => {};
+    const gate = new Promise<null>((r) => (give = r));
+    const s = a.make({ markers: new MarkerReads(() => gate) });
+    await set(2);
+    // the syncer is busy when the person presses
+    const busy = s.relink('x', shared).catch(() => undefined);
+    const dismissed = s.dismissLeft('x');
+    await set(3);
+    give(null);
+    await Promise.all([busy, dismissed]);
+    expect(a.folder().left).toBe(1);
+    await s.dismissLeft('x');
+    expect(a.folder().left).toBe(0);
+    expect(a.run).not.toHaveBeenCalled();
+  });
+
   it('a folder of another brain gets nothing', async () => {
     const a = await laptop(await starter());
     await commit(a.b, 'wiki/a.md', 'a\n');
@@ -449,8 +514,16 @@ describe('the status', () => {
     await commit(a.b, 'wiki/a.md', 'a\n');
     await a.sync.pull('x', { byHand: true });
     expect(await files()).toEqual([]);
-    expect(a.sharing().status).toBe('noFolder');
+    // it is there, so nothing says that it cannot be found: its files are gone
+    expect(a.sharing().status).toBe('pending');
     expect(a.folder().missing).toBe(1);
+    // nothing syncs, but the status follows OneDrive
+    a.oneDrive.running = false;
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('noOneDrive');
+    a.oneDrive.running = true;
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('pending');
 
     await a.sync.fillAgain('x');
     // the whole brain, and the commit that waited
@@ -462,6 +535,81 @@ describe('the status', () => {
     expect(b.sharing().status).toBe('ok');
     expect(b.folder().missing).toBe(0);
     expect(await head((await joiner('d')).dir)).toBe(await head(a.b.dir));
+  });
+
+  it('an emptied folder does not hide a hold, and is not filled during one', async () => {
+    const a = await laptop(await starter());
+    await a.sync.pull('x');
+    for (const f of await files()) await fs.rm(inShared(f));
+    const VALUE = 'the cellar door opens with bluebird';
+    const finish = await beginScrub(plainGit, a.b.dir, [VALUE], true);
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({
+      status: 'held',
+      heldReason: 'scrub',
+      folder: { missing: 1 },
+    });
+    await expect(a.sync.fillAgain('x')).rejects.toThrow(
+      'Nothing is sent until you remove the secret again.',
+    );
+    expect(await files()).toEqual([]);
+
+    // done: seen by the next look, though the folder is as it was
+    await finish();
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({ status: 'pending', heldReason: null });
+
+    await commit(a.b, 'wiki/s.md', `token ${TOKEN}\n`);
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({
+      status: 'held',
+      heldReason: 'secret',
+      heldFile: 'wiki/s.md',
+    });
+    await expect(a.sync.fillAgain('x')).rejects.toThrow(
+      'Held: possible secret in wiki/s.md.',
+    );
+    expect(await files()).toEqual([]);
+    await scrubWithUnsent(plainGit, a.b.dir, [TOKEN], { folder: true });
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({ status: 'pending', heldFile: null });
+  });
+
+  it('a fill that fails says so in plain words, with the original as cause', async () => {
+    const a = await laptop(await starter());
+    await a.sync.pull('x');
+    for (const f of await files()) await fs.rm(inShared(f));
+    const said = async () => {
+      const e = (await a.sync.fillAgain('x').catch((x) => x)) as Error;
+      return [e.message, e.cause];
+    };
+    const full = Object.assign(new Error(`ENOSPC: '${shared}'`), {
+      code: 'ENOSPC',
+    });
+    const copy = vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(full);
+    expect(await said()).toEqual([
+      'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again.',
+      full,
+    ]);
+    copy.mockRestore();
+
+    const own =
+      "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
+    const locked = Object.assign(new Error('EACCES'), {
+      code: 'EACCES',
+      path: path.join(a.b.dir, '.git', 'x'),
+    });
+    for (const trouble of [
+      new GitError(['bundle'], `fatal: '${a.b.dir}'`, 128),
+      locked,
+    ]) {
+      a.run.mockImplementation((cwd, args, o) =>
+        args[0] === 'bundle'
+          ? Promise.reject(trouble)
+          : plainGit.run(cwd, args, o),
+      );
+      expect(await said()).toEqual([own, trouble]);
+    }
   });
 
   it('a folder of a newer Shellie says so', async () => {
@@ -505,6 +653,15 @@ describe('the status', () => {
       heldFile: null,
       heldReason: null,
     });
+  });
+
+  it('syncs while the looks of a guide hang', async () => {
+    const a = await laptop(await starter(), {
+      markers: withHungLooks(),
+      markerMs: 5000,
+    });
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('ok');
   });
 
   describe('a scrub that did not finish', () => {
@@ -673,6 +830,7 @@ describe('the status', () => {
     await a.sync.pull('x');
     log.mockRestore();
     expect(a.sharing().status).toBe('pending');
+    expect(a.folder().failedSince).toBe(clock.toISOString());
     expect(outcomes(a)).toEqual(['idle', 'failed']);
     a.run.mockClear();
     await a.sync.pull('x');
@@ -680,6 +838,7 @@ describe('the status', () => {
     later(15 * MIN);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
+    expect(a.folder().failedSince).toBeNull();
   });
 
   it("a keeper's starting point that failed is said, and tried again by itself", async () => {

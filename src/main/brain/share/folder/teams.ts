@@ -10,14 +10,21 @@ import type {
 import type { OneDriveState } from '../../../platform/Platform';
 import type { BrainStore } from '../../BrainStore';
 import { connectionFor, haveBrain, type JoinDeps } from '../join';
-import { gitAge } from './checks';
+import { NEWER_SHELLIE, TWO_BRAIN_FILES } from '../../../../shared/brainShare';
+import { DAMAGED, gitAge } from './checks';
 import {
   brainNameOf,
   channelFolders,
   findBrainFolders,
   isSynced,
 } from './find';
-import { isFolder, MARKER, markerNames, type SharedFolderInfo } from './layout';
+import {
+  isFolder,
+  MARKER,
+  markerNames,
+  NewerFormatError,
+  type SharedFolderInfo,
+} from './layout';
 import { NotHereYetError, notHereYet, type MarkerReads } from './markers';
 
 /** How long a look waits for a marker: the guide asks again in a few seconds. */
@@ -93,8 +100,11 @@ export async function lookAtTeams(d: TeamsDeps): Promise<TeamsLook> {
   const [state, git] = await Promise.all([d.oneDrive(), d.git()]);
   const work = state.accounts.filter((a) => a.kind === 'work');
   const [folders, found] = await Promise.all([
-    channelFolders(work),
-    findBrainFolders(work.map((a) => a.root)),
+    channelFolders(work, state.libraries),
+    findBrainFolders([
+      ...work.map((a) => a.root),
+      ...state.libraries.map((l) => l.path),
+    ]),
   ]);
   return {
     oneDrive: oneDriveOf(state),
@@ -103,6 +113,14 @@ export async function lookAtTeams(d: TeamsDeps): Promise<TeamsLook> {
     brains: await Promise.all(found.map((at) => readBrain(d, at))),
   };
 }
+
+/** Asks whether OneDrive syncs a folder. */
+export const syncedBy =
+  (oneDrive: TeamsDeps['oneDrive']) =>
+  async (folder: string): Promise<boolean> => {
+    const { accounts, libraries } = await oneDrive();
+    return isSynced(folder, accounts, libraries);
+  };
 
 /** Whether `p` is a folder this person may add files to, as far as the system tells. */
 export const canAddTo = (p: string): Promise<boolean> =>
@@ -117,6 +135,50 @@ async function brainsAt(p: string): Promise<At[]> {
   if (name !== null || (await markerNames(p)).includes(MARKER))
     return [{ path: p, name: name ?? path.basename(p) }];
   return findBrainFolders([p], 1);
+}
+
+const NONE = 'There is no shared brain in this folder.';
+const ANOTHER = 'This folder holds another brain.';
+const COPIES =
+  'There are two copies of this brain in that folder. Choose the folder of the brain itself.';
+
+/**
+ * Where the brain `id` is when the person picked `picked`: that folder, or the one right inside it. Rejects with why it
+ * is not there, or cannot be told, in plain words.
+ */
+export async function folderOfBrain(
+  markers: MarkerReads,
+  picked: string,
+  id: string,
+  ms: number,
+): Promise<string> {
+  const p = path.resolve(picked);
+  if (!(await isFolder(p).catch(notHereYet))) throw new Error(NONE);
+  const at = await brainsAt(p).catch(notHereYet);
+  const read = await Promise.allSettled(
+    at.map((b) => markers.read(b.path, ms, { first: true })),
+  );
+  const failed = read.flatMap((r): unknown[] =>
+    r.status === 'rejected' ? [r.reason] : [],
+  );
+  const here = at.filter((_, i) => {
+    const r = read[i];
+    return r.status === 'fulfilled' && r.value?.id === id;
+  });
+  if (here.length > 1) throw new Error(COPIES);
+  // it may be the brain, or a copy of the one that was found
+  const unread = failed.find((e) => e instanceof NotHereYetError);
+  if (unread) throw unread;
+  if (here.length) {
+    if (await hasCopy(here[0].path)) throw new Error(TWO_BRAIN_FILES);
+    return here[0].path;
+  }
+  const newer = failed.find((e) => e instanceof NewerFormatError);
+  if (newer) throw new Error(NEWER_SHELLIE, { cause: newer });
+  if (failed.length) throw new Error(DAMAGED, { cause: failed[0] });
+  throw new Error(
+    read.some((r) => r.status === 'fulfilled' && r.value) ? ANOTHER : NONE,
+  );
 }
 
 export async function inspectFolder(
@@ -144,7 +206,7 @@ export async function inspectFolder(
   // whether there is a copy cannot be told: then the brain is not ready either
   const copy = brain ? await hasCopy(brain.path).catch(() => null) : false;
   return {
-    synced: isSynced(p, state.accounts),
+    synced: isSynced(p, state.accounts, state.libraries),
     brain: brain && copy === null ? { ...brain, ready: false } : brain,
     duplicateMarker: copy ?? false,
     writable,

@@ -5,7 +5,8 @@ import { brainJobKey } from '../../../shared/askProgress';
 import { useStore } from '../../store';
 import { brainJob, brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
-import { forgetShareWaiting, ShareDialog } from './ShareDialog';
+import { forgetShareWaiting } from './share/shareWait';
+import { ShareDialog } from './ShareDialog';
 
 const connection = {
   id: 'c1',
@@ -37,6 +38,13 @@ beforeEach(() => {
 const setup = (over: FakeHandlers = {}) =>
   installFakeApi({ 'brainHome:get': () => null, ...over });
 
+/** "Where the repo lives" is answered: the guide goes on to the check. */
+const goOn = async () => {
+  const button = await screen.findByRole('button', { name: 'Continue' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+};
+
 describe('ShareDialog', () => {
   it('defaults to the customer project when no company home is set', async () => {
     setup();
@@ -53,6 +61,7 @@ describe('ShareDialog', () => {
     expect(
       screen.getByText('Everyone with access to customerorg sees this name.'),
     ).toBeInTheDocument();
+    await goOn();
     expect(
       screen.getByText(
         'Everything in Sources goes along. To keep one out, remove it first.',
@@ -104,6 +113,7 @@ describe('ShareDialog', () => {
         checked: true,
       }),
     ).toBeInTheDocument();
+    await goOn();
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     await waitFor(() =>
       expect(a.calls).toContainEqual({
@@ -130,11 +140,12 @@ describe('ShareDialog', () => {
       }),
     );
     expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     await userEvent.type(
       screen.getByLabelText('Repo address'),
       ' https://github.com/acme/brain ',
     );
+    await goOn();
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     await waitFor(() =>
       expect(a.calls).toContainEqual({
@@ -182,6 +193,7 @@ describe('ShareDialog', () => {
       screen.getByLabelText('Repo address'),
       'https://github.com/acme/brain',
     );
+    await goOn();
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     expect(
       await screen.findByText(
@@ -220,6 +232,7 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(
       await screen.findByText(
@@ -244,6 +257,7 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(await screen.findByText('Starting…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sharing…' })).toBeDisabled();
@@ -305,6 +319,7 @@ describe('ShareDialog', () => {
     const { rerender } = render(
       <ShareDialog brain={running} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(
       await screen.findByText(
@@ -356,6 +371,7 @@ describe('ShareDialog', () => {
         onSources={vi.fn()}
       />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     expect(
       await screen.findByText(
@@ -384,9 +400,9 @@ describe('ShareDialog', () => {
     expect(shares(a)).toBe(1);
   });
 
-  it('asks again only once: a second Syncing shows a message, not another sync', async () => {
-    const { a, rerender } = await syncFirst(() => ({
-      status: 'syncing' as const,
+  it('asks again only once, and says so when the brain changed meanwhile: never another sync', async () => {
+    const { a, rerender } = await syncFirst((input) => ({
+      status: input.afterSync ? ('changed' as const) : ('syncing' as const),
     }));
     rerender(
       <ShareDialog
@@ -510,6 +526,7 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     expect(
       await screen.findByRole('button', { name: 'Share' }),
     ).toBeInTheDocument();
@@ -527,6 +544,7 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Scrub them' }),
@@ -551,6 +569,7 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
+    await goOn();
     await userEvent.click(await screen.findByRole('button', { name: 'Share' }));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Scrub them' }),

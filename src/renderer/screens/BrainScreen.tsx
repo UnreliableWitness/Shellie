@@ -17,7 +17,13 @@ import { CopyField } from '../components/brain/CopyField';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
-import { ShareDialog, shareWaiting } from '../components/brain/ShareDialog';
+import { ShareDialog } from '../components/brain/ShareDialog';
+import {
+  shareWaiting,
+  useShareEndedUnseen,
+} from '../components/brain/share/shareWait';
+import { FolderStatus } from '../components/brain/FolderStatus';
+import { sharedWarning } from '../components/brain/sharing';
 import { SharedStatus } from '../components/brain/SharedStatus';
 import {
   refreshWiki,
@@ -172,8 +178,16 @@ export function BrainScreen({
   };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
-  // Open again while a share waits on its sync, so leaving the page does not lose it.
+  /** Sources' panel shows the trouble of the Teams folder: it is not said twice. */
+  const [teamsShown, setTeamsShown] = useState(false);
+  /** Counts the times the scrub form was asked for from the brain's status. */
+  const [scrubAsk, setScrubAsk] = useState(0);
+  // Open again while a share is under way or its end was not seen, so leaving the page does not lose it.
   const [sharing, setSharing] = useState(() => shareWaiting(brainId));
+  const shareEnded = useShareEndedUnseen(brainId);
+  useEffect(() => {
+    if (shareEnded) setSharing(true);
+  }, [shareEnded]);
   // The join link of a shared brain, shown in a card to copy; null while closed.
   const [joinLink, setJoinLink] = useState<string | null>(null);
   const activity = useBrainActivity(brainId);
@@ -255,6 +269,12 @@ export function BrainScreen({
     setSettle({ target });
     choose('add');
   };
+  /** Health's scrub form, with the cursor in it. */
+  const openScrub = () => {
+    setSettle(null);
+    choose('add');
+    setScrubAsk((n) => n + 1);
+  };
   const openBrainSettings = () =>
     go({
       kind: 'settings',
@@ -310,6 +330,8 @@ export function BrainScreen({
   };
   const sourceAction = async (action: SourceAction, row: SourceId) => {
     if (action === 'none') return;
+    // counted by its own button
+    if (action === 'scrub') return openScrub();
     trackBrain('sources-action', { step: action, source: row });
     switch (action) {
       case 'refresh-wiki':
@@ -552,6 +574,13 @@ export function BrainScreen({
       {brainFailed && (
         <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
       )}
+      {isFolderHome(brain.sharing) && (
+        <FolderStatus
+          brain={brain}
+          elsewhere={teamsShown}
+          onScrub={openScrub}
+        />
+      )}
       <div className="brain-body">
         {sharing && (
           <ShareDialog
@@ -603,7 +632,7 @@ export function BrainScreen({
             jobs={brain.jobs}
             skillsReady={picturesReady(brain)}
             canWrite={writeReady(brain)}
-            shared={brain.sharing !== null}
+            sharedWarning={sharedWarning(brain.sharing)}
             conflicts={conflicts.open}
             onSettle={(id) => openSettle(id, 'read')}
             onExplore={() => {
@@ -678,6 +707,7 @@ export function BrainScreen({
               initial={source}
               onAction={sourceAction}
               onRefreshAll={refreshAll}
+              onTeamsShown={setTeamsShown}
             />
           </div>
         )}
@@ -732,6 +762,7 @@ export function BrainScreen({
               }}
               ontology={ontologyStatus.status}
               onOntologyChanged={ontologyStatus.reload}
+              scrubAsk={scrubAsk}
             />
           </div>
         </div>

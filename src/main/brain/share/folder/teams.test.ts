@@ -6,7 +6,13 @@ import { BrainSchema, type Brain } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
 import { CHANGES_DIR, MARKER, readMarker, writeMarker } from './layout';
 import { MarkerReads } from './markers';
-import { gitOnce, inspectFolder, lookAtTeams, type TeamsDeps } from './teams';
+import {
+  folderOfBrain,
+  gitOnce,
+  inspectFolder,
+  lookAtTeams,
+  type TeamsDeps,
+} from './teams';
 
 let tmp: string;
 let work: string;
@@ -55,6 +61,7 @@ beforeEach(async () => {
     installed: true,
     running: true,
     accounts: [{ kind: 'work', name: 'Contoso', root: work }],
+    libraries: [],
   };
   d = {
     brains: { list: () => brains },
@@ -121,6 +128,18 @@ describe('lookAtTeams', () => {
     });
   });
 
+  it('a library added with Sync is a channel folder, and is searched', async () => {
+    const at = path.join(tmp, 'Contoso', 'Webshop - General');
+    await brain('../Contoso/Webshop - General/Shellie brain - Webshop');
+    state.libraries = [{ name: 'Webshop - General', path: at }];
+    const l = await lookAtTeams(d);
+    expect(l.folders).toEqual([
+      { name: 'Webshop - General', path: at, account: 'Contoso' },
+    ]);
+    expect(l.brains).toMatchObject([{ project: 'webshop', ready: true }]);
+    expect((await inspectFolder(d, at)).synced).toBe(true);
+  });
+
   it('an archived brain of the project is not one the person has; a project not added has no connection', async () => {
     await brain('Shellie brain - Webshop');
     await brain('Shellie brain - Z', { project: 'Elsewhere' });
@@ -144,13 +163,14 @@ describe('lookAtTeams', () => {
       installed: true,
       running: true,
       accounts: [{ kind: 'personal', name: 'Personal', root: work }],
+      libraries: [],
     };
     expect(await lookAtTeams(d)).toMatchObject({
       oneDrive: 'personalOnly',
       folders: [],
       brains: [],
     });
-    state = { installed: false, running: false, accounts: [] };
+    state = { installed: false, running: false, accounts: [], libraries: [] };
     expect((await lookAtTeams(d)).oneDrive).toBe('missing');
   });
 
@@ -290,5 +310,70 @@ describe('inspectFolder', () => {
       duplicateMarker: false,
       brain: null,
     });
+  });
+});
+
+describe('folderOfBrain', () => {
+  const of = (picked: string, id: string, ms = 3000) =>
+    folderOfBrain(d.markers, picked, id, ms);
+
+  it('is the folder, or the one of this brain right inside it', async () => {
+    const one = await brain('General/Shellie brain - One');
+    const two = await brain('General/Shellie brain - Two');
+    const id = 'General/Shellie brain - Two';
+    expect(await of(two, id)).toBe(two);
+    expect(await of(path.join(work, 'General'), id)).toBe(two);
+    await expect(of(one, id)).rejects.toThrow(
+      'This folder holds another brain.',
+    );
+  });
+  it('takes none of two copies, nor one while another is not here yet', async () => {
+    const id = 'General/Shellie brain - One';
+    const one = await brain(id);
+    const copy = path.join(work, 'General', 'Shellie brain - One (1)');
+    await fs.cp(one, copy, { recursive: true });
+    const channel = path.join(work, 'General');
+    await expect(of(channel, id)).rejects.toThrow(
+      'There are two copies of this brain in that folder. Choose the folder of the brain itself.',
+    );
+    expect(await of(copy, id)).toBe(copy);
+    const half = new MarkerReads((folder) =>
+      folder === copy ? new Promise(() => undefined) : readMarker(folder),
+    );
+    await expect(folderOfBrain(half, channel, id, 20)).rejects.toThrow(
+      'OneDrive has not brought the files',
+    );
+  });
+  it('refuses a brain whose file OneDrive made a copy of', async () => {
+    const at = await brain('Shellie brain - One');
+    const file = path.join(at, CHANGES_DIR, MARKER);
+    await fs.copyFile(file, file.replace(/\.json$/, '-PC.json'));
+    await expect(of(work, 'Shellie brain - One')).rejects.toThrow(
+      'This folder has two brain files. Ask the person who shared it to remove the copy.',
+    );
+  });
+  it('says when there is none', async () => {
+    await mk('OneDrive-Contoso', 'General');
+    const none = 'There is no shared brain in this folder.';
+    await expect(of(path.join(work, 'General'), 'x')).rejects.toThrow(none);
+    await expect(of(path.join(work, 'gone'), 'x')).rejects.toThrow(none);
+  });
+  it('says when OneDrive has not brought it yet, or it cannot be used', async () => {
+    const at = await brain('Shellie brain - One');
+    const hangs = new MarkerReads(() => new Promise(() => undefined));
+    await expect(folderOfBrain(hangs, at, 'x', 20)).rejects.toThrow(
+      'OneDrive has not brought the files of this folder to this computer yet.',
+    );
+    const file = path.join(at, CHANGES_DIR, MARKER);
+    const text = await fs.readFile(file, 'utf8');
+    await fs.writeFile(
+      file,
+      JSON.stringify({ ...JSON.parse(text), format: 2 }),
+    );
+    await expect(of(at, 'x')).rejects.toThrow('update Shellie');
+    await fs.writeFile(file, '{ half');
+    await expect(of(at, 'x')).rejects.toThrow(
+      "This folder's brain file is damaged. Ask the person who shared it.",
+    );
   });
 });

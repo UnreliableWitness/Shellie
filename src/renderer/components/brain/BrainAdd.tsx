@@ -30,6 +30,7 @@ export function BrainAdd({
   onOntology,
   ontology = null,
   onOntologyChanged,
+  scrubAsk,
 }: {
   brain: BrainView;
   /** The brain's pages, sources and log, loaded once by the screen. */
@@ -50,6 +51,8 @@ export function BrainAdd({
   /** The ontology's status, for Health: the pages tagging was unsure about, and Take back. */
   ontology?: OntologyStatus | null;
   onOntologyChanged?: () => void;
+  /** Opens Health's scrub form with the cursor in it; another number asks again. */
+  scrubAsk?: number;
 }) {
   const composer = useComposer(brain);
   const [expanded, setExpanded] = useState(true);
@@ -109,6 +112,7 @@ export function BrainAdd({
           onOntology={onOntology}
           ontology={ontology}
           onOntologyChanged={onOntologyChanged}
+          scrubAsk={scrubAsk}
           onSettle={onSettle ? (id) => onSettle(id, 'health') : undefined}
         />
       </div>

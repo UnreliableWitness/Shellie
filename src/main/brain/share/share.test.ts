@@ -376,6 +376,20 @@ describe('shareBrain', () => {
     expect(enqueued).toEqual([['a', 'sync', { byHand: true }]]);
   });
 
+  it('asked after the sync, a brain that needs another is changed, and nothing is queued', async () => {
+    await write('wiki/y.md', '# Y\n\nEdited.\n');
+    expect(
+      await shareBrain(deps(), {
+        brainId: 'a',
+        home: 'company',
+        repoName: 'x',
+        afterSync: true,
+      }),
+    ).toEqual({ status: 'changed' });
+    expect(enqueued).toEqual([]);
+    expect(made).toEqual([]);
+  });
+
   it('needs no sync for a scrub after the last sync', async () => {
     const synced = await head();
     await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));

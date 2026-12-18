@@ -233,6 +233,9 @@ const defaults: FakeHandlers = {
   'brain:teams:open': () => undefined,
   'brain:shareFolder': () => ({ status: 'syncing' }),
   'brain:fillFolderAgain': () => undefined,
+  'brain:relinkFolder': () => undefined,
+  'brain:dismissLeft': () => undefined,
+  'brain:releaseHold': () => undefined,
   'brain:joinLink': () => 'shellie://join?org=o&project=p&repo=r',
   'brain:activity': () => [],
   'brain:stopSharing': () => undefined,
@@ -269,6 +272,7 @@ const defaults: FakeHandlers = {
     showSplash: true,
     notifyOnDone: true,
     readingNudges: true,
+    teamsSharing: false,
     theme: 'system',
     claudeBudget: {
       monthlyEur: null,

@@ -14,13 +14,13 @@ import type { BotsView } from '../../../../shared/botView';
 import type { DreamView } from '../../../../shared/dreams';
 import {
   homeLabel,
-  NEWER_SHELLIE,
   SCRUB_AGAIN,
-  teamsSyncText,
+  type TeamsAction,
+  teamsSentences,
 } from '../../../../shared/brainShare';
 import { dayStart } from '../../../../shared/time';
 import { compact, hhmm, plural, shortDate } from '../../../format';
-import { keeperElsewhere } from '../sharing';
+import { keeperElsewhere, teamsStatusOf } from '../sharing';
 
 export type SourceId =
   | 'wiki'
@@ -38,6 +38,7 @@ export type SourceAction =
   | 'add-files'
   | 'open-dreams'
   | 'sync'
+  | 'scrub'
   | 'open-bots'
   | 'open-settle'
   | 'update-skills'
@@ -72,6 +73,8 @@ export type SourceRow = {
   elsewhere: string | null;
   story: string;
   needs: { text: string; button: string; action: SourceAction } | null;
+  /** What helps a brain in a Teams folder: the screen shows its button (`FolderHelp`). */
+  teams?: TeamsAction | null;
   lines: SourceLine[];
   /** The panel's main action. */
   action: { button: string; action: SourceAction } | null;
@@ -463,24 +466,6 @@ function teamProblem(
         state: `Can't sign in to ${org}`,
         needs: settings(`Shellie can't sign in to ${org}.`),
       };
-    case 'noOneDrive':
-      return {
-        tone: 'warn',
-        state: "OneDrive isn't running",
-        needs: told("OneDrive isn't running; changes will go when it does."),
-      };
-    case 'noFolder':
-      return {
-        tone: 'bad',
-        state: "Can't find the Teams folder",
-        needs: told("Shellie can't find the Teams folder."),
-      };
-    case 'newer':
-      return {
-        tone: 'warn',
-        state: 'A newer Shellie',
-        needs: told(NEWER_SHELLIE),
-      };
     default:
       return null;
   }
@@ -561,7 +546,18 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
     lines,
     action: { button: 'Sync now', action: 'sync' },
   };
-  const problem = teamProblem(sharing);
+  const teams = teamsStatusOf(brain, now);
+  if (teams?.warn)
+    return {
+      ...base,
+      tone: teams.action === 'relink' ? 'bad' : 'warn',
+      state: teams.text,
+      needs: { text: teamsSentences(teams), button: '', action: 'none' },
+      teams: teams.action,
+    };
+  if (teams && brain.archived)
+    return { ...base, tone: 'off', state: teams.text, action: null };
+  const problem = teams ? null : teamProblem(sharing);
   if (problem)
     return {
       ...base,
@@ -580,15 +576,11 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
         action: 'open-settle',
       },
     };
-  const teams = teamsSyncText(sharing);
   if (teams)
     return {
       ...base,
+      tone: sharing.ahead ? 'run' : 'ok',
       state: teams.text,
-      ...(teams.warn && {
-        tone: 'warn',
-        needs: { text: `${teams.text}.`, button: '', action: 'none' },
-      }),
     };
   if (sharing.status === 'pending')
     return { ...base, tone: 'run', state: 'Sending changes' };

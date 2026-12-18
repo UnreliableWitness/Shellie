@@ -68,6 +68,16 @@ describe('channelFolders', () => {
       },
     ]);
   });
+  it('lists a library as a channel folder of the folder it is in', async () => {
+    mk('Contoso', 'Webshop - General', 'Docs');
+    const at = path.join(tmp, 'Contoso', 'Webshop - General');
+    const library = { name: 'Webshop - General', path: at };
+    expect(await channelFolders([], [library])).toEqual([
+      { ...library, account: 'Contoso' },
+    ]);
+    expect(isSynced(path.join(at, 'Docs'), [], [library])).toBe(true);
+    expect(isSynced(path.join(tmp, 'Contoso'), [], [library])).toBe(false);
+  });
   it('skips an account whose folder is missing', async () => {
     expect(
       await channelFolders([

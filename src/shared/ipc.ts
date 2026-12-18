@@ -893,6 +893,8 @@ export type Channels = {
       skipped: number;
       sentBefore?: boolean;
       note?: string;
+      /** This scrub ended the hold of one that did not finish. */
+      released?: true;
     };
   };
   /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
@@ -1161,12 +1163,15 @@ export type Channels = {
         repoUrl?: string;
         /** A token typed for that repo, after `needsToken`; kept encrypted in main, for this brain. */
         repoToken?: string;
+        /** The call that follows the /sync: it never queues another one, and answers `changed` when one is needed. */
+        afterSync?: true;
       },
     ];
     result:
       | { status: 'shared'; joinLink: string }
       | { status: 'secrets'; files: string[] }
       | { status: 'syncing' }
+      | { status: 'changed' }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
       | { status: 'needsToken'; host: string; tried: string[] };
   };
@@ -1187,7 +1192,7 @@ export type Channels = {
   'brain:teams:open': { args: [what: 'teams' | 'onedrive']; result: void };
   /** Shares a local brain through a folder of its own in `parent`, a Teams channel's folder; results as `brain:share`. */
   'brain:shareFolder': {
-    args: [input: { brainId: string; parent: string }];
+    args: [input: { brainId: string; parent: string; afterSync?: true }];
     result: FolderShareResult;
   };
   /** Joins the brain in a Teams folder; `via` (telemetry only): the folder in the guide, or the "Your team has a brain" card. */
@@ -1197,6 +1202,21 @@ export type Channels = {
   };
   /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
   'brain:fillFolderAgain': { args: [brainId: string]; result: void };
+  /**
+   * The Teams folder of the brain is elsewhere now: the brain's folder, or the channel's it is in. Stored when it is
+   * this brain's, then synced; rejects with why it is not.
+   */
+  'brain:relinkFolder': {
+    args: [brainId: string, folder: string];
+    result: void;
+  };
+  /** The person saw that lost jobs were not run again: they are no longer counted. */
+  'brain:dismissLeft': { args: [brainId: string]; result: void };
+  /**
+   * Ends the hold of a secret's removal that did not finish (`heldReason: 'scrub'`) without doing it again, then syncs:
+   * what waits is sent, that secret too if it is still in it. Rejects when the brain has no such hold.
+   */
+  'brain:releaseHold': { args: [brainId: string]; result: void };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**

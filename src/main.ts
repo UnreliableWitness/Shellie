@@ -68,6 +68,7 @@ import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { createBrainSyncing } from './main/brain/share/brainSyncing';
 import { MarkerReads } from './main/brain/share/folder/markers';
+import { syncedBy } from './main/brain/share/folder/teams';
 import {
   isAutomatic,
   patchFacts,
@@ -1468,6 +1469,7 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
       oneDrive: async () => ({ running: await platform.oneDriveRunning() }),
+      synced: syncedBy(() => platform.oneDrive()),
       markers: brainMarkers,
       workDir: brainWorkDir,
       // The name a share or join gave its commits.

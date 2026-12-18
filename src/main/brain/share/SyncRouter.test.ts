@@ -16,6 +16,8 @@ function setUp() {
     afterGit: vi.fn(),
     squashUnsent: vi.fn(async () => true),
     fillAgain: vi.fn(async () => undefined),
+    relink: vi.fn(async () => undefined),
+    dismissLeft: vi.fn(async () => undefined),
     start: vi.fn(() => stop),
   });
   const stopped: string[] = [];
@@ -47,6 +49,12 @@ describe('SyncRouter', () => {
     expect(folder.squashUnsent.mock.calls).toEqual([['f']]);
     expect(folder.fillAgain.mock.calls).toEqual([['f']]);
     await expect(router.fillAgain('g')).rejects.toThrow('Teams folder');
+    await router.relink('f', '/new');
+    await router.dismissLeft('f');
+    expect(folder.relink.mock.calls).toEqual([['f', '/new']]);
+    expect(folder.dismissLeft.mock.calls).toEqual([['f']]);
+    await expect(router.relink('g', '/new')).rejects.toThrow('Teams folder');
+    await expect(router.dismissLeft('g')).rejects.toThrow('Teams folder');
   });
 
   it('tells both of a git write, as each knows its own brains', () => {

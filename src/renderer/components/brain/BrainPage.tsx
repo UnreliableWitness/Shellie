@@ -51,7 +51,7 @@ export function BrainPage({
   onRemoved,
   jobs = [],
   skillsReady = true,
-  shared = false,
+  sharedWarning,
 }: {
   brainId: string;
   path: string;
@@ -71,8 +71,8 @@ export function BrainPage({
   jobs?: BrainJob[];
   /** False when the brain's skills cannot re-evaluate pictures (`picturesReady`). */
   skillsReady?: boolean;
-  /** The brain is shared (Remove warns that the server keeps the file). */
-  shared?: boolean;
+  /** The brain is shared: Remove says what stays. */
+  sharedWarning?: string | null;
 }) {
   const notify = useStore((s) => s.notify);
   const { asset, openFile, view, onBodyClick, lightbox } =
@@ -345,7 +345,7 @@ export function BrainPage({
             !isAzureFile(path) && (
               <SourceBar
                 path={path}
-                shared={shared}
+                sharedWarning={sharedWarning}
                 onRemove={() => void removeSource()}
               />
             )}

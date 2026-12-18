@@ -542,6 +542,7 @@ describe('BrainJoinScreen from Get started', () => {
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',
       from: 'get-started',
+      returnTo: { kind: 'brain-join', link: 'l', from: 'get-started' },
     });
   });
   it('without from, Not now goes Home and Add project opens Connect from Settings', async () => {
@@ -554,6 +555,7 @@ describe('BrainJoinScreen from Get started', () => {
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',
       from: 'settings',
+      returnTo: { kind: 'brain-join', link: 'l' },
     });
     useStore.setState({ screen: { kind: 'brain-join', link: 'l' } });
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }));

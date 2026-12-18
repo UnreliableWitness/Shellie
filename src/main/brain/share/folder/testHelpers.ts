@@ -9,6 +9,7 @@ import { scaffoldBrain } from '../../scaffold';
 import type { FolderBrain } from './changeFiles';
 import { joinFolder, startFolder } from './exchange';
 import type { FolderJoinDeps } from './joinFromFolder';
+import { readMarker } from './layout';
 import { MarkerReads } from './markers';
 import type { FolderShareDeps } from './shareFolder';
 
@@ -116,6 +117,18 @@ export async function joinerIn(
   await git.run(dir, ['config', 'user.name', name]);
   await git.run(dir, ['config', 'user.email', `${name}@install.shellie`]);
   return { git, dir, folder, work, installDir: name, root: marker.root };
+}
+
+/** The app's reads of brain files while the looks of a guide hang: more of them than may be open at once. */
+export function withHungLooks(): MarkerReads {
+  const reads = new MarkerReads((folder) =>
+    folder.startsWith('hung')
+      ? new Promise(() => undefined)
+      : readMarker(folder),
+  );
+  for (const n of [1, 2, 3, 4])
+    reads.read(`hung${n}`, 1).catch(() => undefined);
+  return reads;
 }
 
 export const ORG = 'https://dev.azure.com/customer';

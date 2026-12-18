@@ -115,69 +115,19 @@ describe('SharedStatus', () => {
       repositoryId: '',
       ...over,
     });
-    it.each([
-      [{ status: 'ok' as const }, 'Shared through Teams · up to date'],
-      [
-        { status: 'noOneDrive' as const },
-        "OneDrive isn't running · changes will go when it does",
-      ],
-      [{ status: 'noFolder' as const }, "Can't find the Teams folder"],
-      [
-        { status: 'newer' as const },
-        "A colleague's Shellie is newer: update Shellie.",
-      ],
-      [{ status: 'pending' as const, ahead: 2 }, 'Sending 2 changes'],
-    ])('says it for %j', (over, expected) => {
-      text(folder(over));
-      const line = screen.getByRole('status');
-      expect(line).toHaveTextContent(expected);
-      expect(line).not.toHaveTextContent('undefined');
-    });
-    const synced = (over: object = {}) =>
-      folder({
-        folder: {
-          path: '/od/Shellie brain - X',
-          id: 'x',
-          installDir: 'anna-1',
-          waiting: [],
-          dirtySince: null,
-          dirtyFile: null,
-          missing: 0,
-          wholeError: null,
-          left: 0,
-          ...over,
-        },
-      });
-    const SINCE = '2026-12-18T09:00:00.000Z';
-    it.each([
-      [{ waiting: [{ from: 'bert', since: SINCE }] }],
-      [{ dirtySince: SINCE }],
-      [{ missing: 1 }],
-    ])('is not up to date with %j', (over) => {
-      text(synced(over));
-      const line = screen.getByRole('status');
-      expect(line).toHaveTextContent(
-        /^Shared through Teams · some changes are waiting$/,
-      );
-      expect(line).toHaveClass('brain-shared-warn');
-    });
-    it('is up to date with nothing missing', () => {
-      text(synced());
+    it('says in the header what is well', () => {
+      text(folder({ status: 'ok' }));
       const line = screen.getByRole('status');
       expect(line).toHaveTextContent(/^Shared through Teams · up to date$/);
-      expect(line).not.toHaveClass('brain-shared-warn');
-    });
-    it.each([0, undefined])('never sends %s changes', (ahead) => {
-      text({ ...synced(), status: 'pending', ahead });
-      const line = screen.getByRole('status');
-      expect(line).toHaveTextContent(/^Not in sync yet · trying again$/);
-      expect(line).toHaveClass('brain-shared-warn');
-    });
-    it('a folder that is gone says so first', () => {
-      text({ ...synced({ missing: 2 }), status: 'noFolder' });
-      expect(screen.getByRole('status')).toHaveTextContent(
-        "Can't find the Teams folder",
+      expect(line).toHaveAttribute(
+        'title',
+        'Shared through Teams · up to date',
       );
+    });
+    it('leaves trouble to the line under the header', () => {
+      text(folder({ status: 'noFolder' }), { newerShellie: true });
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(screen.queryByText(/newer/)).not.toBeInTheDocument();
     });
   });
   it('says a newer Shellie is around', () => {

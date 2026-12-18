@@ -2,7 +2,10 @@
 import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { OneDriveAccount } from '../../../platform/Platform';
+import type {
+  OneDriveAccount,
+  OneDriveLibrary,
+} from '../../../platform/Platform';
 import { isFolder } from './layout';
 
 const BRAIN_FOLDER = /^Shellie brain - (.+)$/;
@@ -55,9 +58,13 @@ async function listFolders(dir: string): Promise<string[] | null> {
   }
 }
 
-/** Top-level folders of the work accounts: channel shortcuts and the account's own folders. */
+/**
+ * Top-level folders of the work accounts: channel shortcuts and the account's own folders. And the libraries, each a
+ * channel's folder itself, in a folder named after the organization.
+ */
 export async function channelFolders(
   accounts: OneDriveAccount[],
+  libraries: OneDriveLibrary[] = [],
 ): Promise<{ name: string; path: string; account: string }[]> {
   const out: { name: string; path: string; account: string }[] = [];
   for (const a of accounts) {
@@ -65,6 +72,8 @@ export async function channelFolders(
     for (const name of (await listFolders(a.root)) ?? [])
       out.push({ name, path: path.join(a.root, name), account: a.name });
   }
+  for (const l of libraries)
+    out.push({ ...l, account: path.basename(path.dirname(l.path)) });
   return out;
 }
 
@@ -107,11 +116,19 @@ const real = (p: string): string => {
   }
 };
 
-/** Whether `p` is inside any account's root (after realpath). */
-export function isSynced(p: string, accounts: OneDriveAccount[]): boolean {
+/** Whether `p` is inside any account's root, or a library (after realpath). */
+export function isSynced(
+  p: string,
+  accounts: OneDriveAccount[],
+  libraries: OneDriveLibrary[] = [],
+): boolean {
   const target = real(p);
-  return accounts.some((a) => {
-    const rel = path.relative(real(a.root), target);
+  const roots = [
+    ...accounts.map((a) => a.root),
+    ...libraries.map((l) => l.path),
+  ];
+  return roots.some((root) => {
+    const rel = path.relative(real(root), target);
     return (
       rel === '' ||
       (rel !== '..' &&

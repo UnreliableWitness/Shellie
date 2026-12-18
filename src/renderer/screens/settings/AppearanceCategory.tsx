@@ -11,11 +11,16 @@ import { useStore } from '../../store';
 type AppearancePatch = Partial<
   Pick<
     AppSettings,
-    'showSplash' | 'sendTelemetry' | 'notifyOnDone' | 'readingNudges' | 'theme'
+    | 'showSplash'
+    | 'sendTelemetry'
+    | 'notifyOnDone'
+    | 'readingNudges'
+    | 'teamsSharing'
+    | 'theme'
   >
 >;
 
-/** User › Appearance: theme, splash, the agent-done notice, the reading nudges and anonymous telemetry, each saved at once. */
+/** User › Appearance: theme, splash, the agent-done notice, the reading nudges, the Teams try-out and anonymous telemetry, each saved at once. */
 export function AppearanceCategory() {
   const notify = useStore((s) => s.notify);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -43,7 +48,7 @@ export function AppearanceCategory() {
   });
 
   const checkbox = (
-    key: 'showSplash' | 'sendTelemetry' | 'notifyOnDone' | 'readingNudges',
+    key: Exclude<keyof AppearancePatch, 'theme'>,
     label: string,
   ) => (
     <label className="checkbox">
@@ -113,6 +118,16 @@ export function AppearanceCategory() {
         {...row('readingNudges')}
       >
         {checkbox('readingNudges', 'Say what there is to read in a brain')}
+      </SettingRow>
+      <SettingRow
+        id="user-appearance-teams"
+        category="Appearance"
+        title="Try sharing a brain through Teams"
+        description="New, and not yet tried on many computers."
+        keywords={['share', 'OneDrive', 'channel', 'colleagues', 'brain']}
+        {...row('teamsSharing')}
+      >
+        {checkbox('teamsSharing', 'Try sharing a brain through Teams')}
       </SettingRow>
       <SettingRow
         id="user-appearance-telemetry"

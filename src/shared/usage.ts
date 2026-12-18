@@ -119,6 +119,8 @@ export const AppSettingsSchema = z.object({
    * a task and the notice when a build brings something. The reading list itself stays.
    */
   readingNudges: z.boolean().default(true),
+  /** Offer sharing a brain through a Teams folder. Off until it was tried on more computers; then this goes away. */
+  teamsSharing: z.boolean().default(false),
   /** Light or dark look; `system` follows the OS appearance (sets nativeTheme.themeSource). */
   theme: z.enum(THEMES).default('system'),
   /** The developer's monthly Claude budget (Home's Claude budget band). */
