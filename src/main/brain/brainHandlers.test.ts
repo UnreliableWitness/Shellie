@@ -15,6 +15,7 @@ import type {
 import { findingKey } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
+import { isFile } from '../fsRetry';
 import { GitClient } from '../services/GitClient';
 import {
   cleanupTempRepos,
@@ -29,6 +30,7 @@ import {
   createBrainHandlers,
   OUTSIDE_EDIT_MESSAGE,
   refreshIndex,
+  TEAMS_FAILED_PUBLIC,
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
@@ -49,7 +51,10 @@ import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
 import { onBrainGitIdle } from './gitMutex';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
-import { trackHandlerFailures } from '../telemetry/helpers';
+import {
+  PrivateMessageError,
+  trackHandlerFailures,
+} from '../telemetry/helpers';
 import type { Handlers } from '../../shared/ipc';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
@@ -2341,6 +2346,138 @@ describe('brain handlers', () => {
       ['brain.join', { via: 'card', outcome: 'failed' }],
       ['brain.join', { via: 'link', outcome: 'failed' }],
     ]);
+  });
+
+  describe('a Teams folder', () => {
+    let root: string;
+    let parent: string;
+    let asked: string[];
+    let work: BrainHandlerDeps;
+
+    beforeEach(async () => {
+      root = path.join(userData, 'OneDrive - Contoso');
+      parent = path.join(root, 'Webshop - General');
+      await fs.mkdir(parent, { recursive: true });
+      asked = [];
+      work = {
+        ...deps,
+        installId: 'a1a1a1aa-1',
+        connections: {
+          ...deps.connections,
+          list: () => [
+            {
+              id: 'c1',
+              organizationUrl: 'https://dev.azure.com/org/',
+              project: NEW.project,
+              user: null,
+            },
+          ],
+        },
+        teams: {
+          oneDrive: async () => ({
+            installed: true,
+            running: true,
+            accounts: [{ kind: 'work', name: 'Contoso', root }],
+          }),
+          openTeams: async () => void asked.push('teams'),
+          openOneDrive: async () => void asked.push('onedrive'),
+          probeGit: async () => {
+            asked.push('git');
+            return { state: 'ok', detail: '2.47.1' };
+          },
+          workDir: (id) => path.join(userData, 'brain-work', id),
+        },
+      };
+      h = createBrainHandlers(work);
+    });
+
+    it('is looked for, shared to and joined from; telemetry names neither folder, brain nor project', async () => {
+      expect(await h['brain:teams:look']()).toMatchObject({
+        oneDrive: 'ok',
+        git: 'ok',
+        folders: [{ path: parent }],
+        brains: [],
+      });
+      const v = await h['brain:create'](NEW);
+      const r = await h['brain:shareFolder']({ brainId: v.id, parent });
+      if (r.status !== 'shared') throw new Error(r.status);
+      expect(broadcasts).toContainEqual([
+        'brain:shareProgress',
+        { brainId: v.id, step: 'uploading', percent: null },
+      ]);
+      expect(remembered).toContain(r.folder);
+      await brains.patch(v.id, { archived: true });
+      const b = await h['brain:joinFolder']({ folder: r.folder, via: 'card' });
+      expect(b.sharing?.folder?.path).toBe(r.folder);
+      expect(broadcasts).toContainEqual([
+        'brain:joinProgress',
+        { folder: r.folder, read: 1, of: 1 },
+      ]);
+      expect((await h['brain:teams:look']()).brains).toMatchObject([
+        { path: r.folder, alreadyHave: true },
+      ]);
+      expect((await h['brain:teams:inspect'](r.folder)).synced).toBe(true);
+      // a good git is asked about once
+      expect(asked).toEqual(['git']);
+      expect(events.filter((e) => /^brain\.(share|join)$/.test(e[0]))).toEqual([
+        ['brain.share', { home: 'folder', outcome: 'shared' }],
+        ['brain.join', { home: 'folder', via: 'card', outcome: 'joined' }],
+      ]);
+    });
+
+    it('a failure shows its reason to the person only', async () => {
+      const gone = path.join(parent, 'gone');
+      const e = await h['brain:joinFolder']({
+        folder: gone,
+        via: 'folder',
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({
+        message: 'This folder holds no shared brain.',
+        publicMessage: TEAMS_FAILED_PUBLIC,
+      });
+      const v = await h['brain:create'](NEW);
+      await expect(
+        h['brain:shareFolder']({ brainId: v.id, parent: gone }),
+      ).rejects.toBeInstanceOf(PrivateMessageError);
+      expect(events.filter((x) => /^brain\.(share|join)$/.test(x[0]))).toEqual([
+        ['brain.join', { home: 'folder', via: 'folder', outcome: 'failed' }],
+        ['brain.share', { home: 'folder', outcome: 'failed' }],
+      ]);
+    });
+
+    it('is filled again, its lost marker first', async () => {
+      const filled: [string, boolean][] = [];
+      let marker = '';
+      h = createBrainHandlers({
+        ...work,
+        sync: {
+          pull: async () => undefined,
+          push: async () => undefined,
+          squashUnsent: async () => false,
+          fillAgain: async (id) => {
+            filled.push([id, await isFile(marker)]);
+          },
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      const r = await h['brain:shareFolder']({ brainId: v.id, parent });
+      if (r.status !== 'shared') throw new Error(r.status);
+      marker = path.join(r.folder, 'Shellie', 'brain.json');
+      await h['brain:fillFolderAgain'](v.id);
+      await fs.rm(r.folder, { recursive: true });
+      await h['brain:fillFolderAgain'](v.id);
+      expect(filled).toEqual([
+        [v.id, true],
+        [v.id, true],
+      ]);
+    });
+
+    it('opens the app that is asked for', async () => {
+      await h['brain:teams:open']('teams');
+      await h['brain:teams:open']('onedrive');
+      expect(asked).toEqual(['teams', 'onedrive']);
+    });
   });
 
   it('delete without deleteFolder keeps the folder', async () => {

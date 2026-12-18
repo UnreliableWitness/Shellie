@@ -1,4 +1,5 @@
 /** What this machine has read from a brain's shared folder, kept in the brain's git dir (never in the folder). */
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { readTextIfExists, writeJsonAtomic } from '../../../fsRetry';
@@ -76,6 +77,11 @@ export async function readRecord(
   } catch {
     return emptyRecord();
   }
+}
+
+/** Forgets the record: the brain is no longer in a folder. */
+export async function removeRecord(git: GitRun, dir: string): Promise<void> {
+  await fs.rm(await recordPath(git, dir), { force: true });
 }
 
 export async function writeRecord(

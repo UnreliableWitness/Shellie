@@ -393,7 +393,7 @@ async function readOne(
  * foreign one (not built on `root`) is never tried again. One bad file never stops the others; trouble on this
  * machine rejects, after keeping what was read; so does a folder that cannot be listed. A file `skip` says yes to
  * is not opened and waits; `timedOut` names those that ran past the limit. `signal` stops git while it reads a file,
- * and rejects.
+ * and rejects. `onRead` hears how many of the files are done, first with none.
  */
 export async function readChangeFiles(
   b: FolderBrain,
@@ -402,6 +402,7 @@ export async function readChangeFiles(
     timeoutMs?: number;
     skip?: (f: ChangeFile) => boolean | Promise<boolean>;
     signal?: AbortSignal;
+    onRead?: (read: number, of: number) => void;
   },
 ): Promise<{
   read: ChangeFile[];
@@ -439,6 +440,7 @@ export async function readChangeFiles(
   const foreign: ChangeFile[] = [];
   const timedOut = new Set<ChangeFile>();
   const skipped = new Set<ChangeFile>();
+  const tell = () => o.onRead?.(read.length + foreign.length, files.length);
   /** After trouble on this machine, files keep the waiting they had: their own trouble was not seen. */
   const save = (failed: boolean) =>
     writeRecord(b.git, b.dir, {
@@ -457,6 +459,7 @@ export async function readChangeFiles(
     });
 
   try {
+    tell();
     let known = await insideHeads(b);
     for (let progress = true; progress;) {
       progress = false;
@@ -464,6 +467,7 @@ export async function readChangeFiles(
       for (const f of open) {
         if (known.has(f.tip)) {
           read.push(f);
+          tell();
           continue;
         }
         if (
@@ -490,8 +494,11 @@ export async function readChangeFiles(
           read.push(f);
           progress = true;
           known = await insideHeads(b);
-        } else if (outcome === 'foreign') foreign.push(f);
-        else {
+          tell();
+        } else if (outcome === 'foreign') {
+          foreign.push(f);
+          tell();
+        } else {
           if (outcome === 'timeout') timedOut.add(f);
           left.push(f);
         }

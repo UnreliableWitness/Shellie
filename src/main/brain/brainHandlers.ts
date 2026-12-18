@@ -50,6 +50,7 @@ import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
 import type { BrainSync } from './share/BrainSync';
+import type { SyncRouter } from './share/SyncRouter';
 import {
   discoverCustomerBrains,
   joinBrain,
@@ -73,7 +74,22 @@ import {
   takeOver,
 } from './share/keeper';
 import { unsentCount } from './share/gitUtil';
-import { joinLink, NEWER_SHELLIE, repoJoinLink } from '../../shared/brainShare';
+import {
+  joinLink,
+  NEWER_SHELLIE,
+  repoJoinLink,
+  type FolderShareResult,
+} from '../../shared/brainShare';
+import type { Platform } from '../platform/Platform';
+import { joinBrainFromFolder } from './share/folder/joinFromFolder';
+import { MarkerReads } from './share/folder/markers';
+import { restoreMarker, shareBrainToFolder } from './share/folder/shareFolder';
+import {
+  gitOnce,
+  inspectFolder,
+  lookAtTeams,
+  type TeamsDeps,
+} from './share/folder/teams';
 import { brainActivity, forgetBrainActivity } from './activity';
 import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
@@ -209,6 +225,12 @@ type BrainChannels =
   | 'brain:syncNow'
   | 'brain:share'
   | 'brain:joinLink'
+  | 'brain:teams:look'
+  | 'brain:teams:inspect'
+  | 'brain:teams:open'
+  | 'brain:shareFolder'
+  | 'brain:joinFolder'
+  | 'brain:fillFolderAgain'
   | 'brain:activity'
   | 'brain:runs'
   | 'brain:stopSharing'
@@ -309,7 +331,9 @@ export type BrainHandlerDeps = {
   claudeSessionFiles?: (task: Task) => string[];
   repos: () => Pick<Repo, 'id' | 'connectionId'>[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
-  broadcast: <K extends 'brain:changed' | 'brain:shareProgress'>(
+  broadcast: <
+    K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
+  >(
     event: K,
     payload: Events[K],
   ) => void;
@@ -324,8 +348,16 @@ export type BrainHandlerDeps = {
   event: (name: string, props?: TelemetryProps) => void;
   /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
   azure?: BrainAzure;
-  /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
-  sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
+  /** Keeps shared brains in step with their server or Teams folder (SyncRouter); absent in tests that do not share. */
+  sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'> &
+    Partial<Pick<SyncRouter, 'fillAgain'>>;
+  /** Sharing through a Teams folder; absent: not offered (tests that do not share that way). */
+  teams?: Pick<Platform, 'oneDrive' | 'openTeams' | 'openOneDrive'> & {
+    /** `probeGit` of the setup check. */
+    probeGit: Parameters<typeof gitOnce>[0];
+    /** A brain's scratch folder: the same one `FolderSync` is given. */
+    workDir: (brainId: string) => string;
+  };
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
   /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
@@ -720,6 +752,21 @@ export function createBrainHandlers(
       }),
     now: d.now,
   };
+  /** The reads of brain files OneDrive may still have to bring, for every look, share and join. */
+  const markers = new MarkerReads();
+  const teams = () => {
+    if (!d.teams)
+      throw new Error('Sharing through a Teams folder is not set up');
+    return d.teams;
+  };
+  const gitLook = gitOnce(() => teams().probeGit());
+  const teamsDeps = (): TeamsDeps => ({
+    brains: d.brains,
+    connections: d.connections,
+    markers,
+    oneDrive: teams().oneDrive,
+    git: gitLook,
+  });
   /** The shared brains found per connection this app session (the Join card). */
   const discovered: DiscoverCache = new Map();
   const brainOf = (id: string): Brain => {
@@ -979,7 +1026,7 @@ export function createBrainHandlers(
     changed(id);
   };
 
-  return privateOntologyErrors({
+  return privateErrors({
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
     'brainHome:remove': async () => d.home.remove(),
@@ -1508,6 +1555,63 @@ export function createBrainHandlers(
         d.event('brain.share', { home, outcome });
       }
     },
+    'brain:teams:look': async () => lookAtTeams(teamsDeps()),
+    'brain:teams:inspect': async (folder) => inspectFolder(teamsDeps(), folder),
+    'brain:teams:open': async (what) =>
+      what === 'onedrive' ? teams().openOneDrive() : teams().openTeams(),
+    'brain:shareFolder': async (input) => {
+      let outcome: FolderShareResult['status'] | 'failed' = 'failed';
+      try {
+        live(input.brainId);
+        const r = await shareBrainToFolder(
+          {
+            ...shareDeps,
+            connections: d.connections,
+            markers,
+            workDir: teams().workDir,
+          },
+          input,
+        );
+        outcome = r.status;
+        if (r.status === 'shared') d.remember([r.folder]);
+        changed(input.brainId);
+        return r;
+      } finally {
+        d.event('brain.share', { home: 'folder', outcome });
+      }
+    },
+    'brain:joinFolder': async (input) => {
+      const how = {
+        home: 'folder',
+        via: input.via === 'card' ? 'card' : 'folder',
+      };
+      let b: Brain;
+      try {
+        b = await joinBrainFromFolder(
+          {
+            ...joinDeps,
+            markers,
+            workDir: teams().workDir,
+            joinProgress: (p) => d.broadcast('brain:joinProgress', p),
+          },
+          input,
+        );
+      } catch (e) {
+        d.event('brain.join', { ...how, outcome: joinOutcome(e) });
+        throw e;
+      }
+      d.event('brain.join', { ...how, outcome: 'joined' });
+      d.remember([b.name, b.path, path.resolve(input.folder)]);
+      changed(b.id);
+      return b;
+    },
+    'brain:fillFolderAgain': async (id) => {
+      const b = live(id);
+      if (!d.sync?.fillAgain) throw new Error('This brain does not sync here');
+      await restoreMarker({ git: d.git, markers }, b);
+      await d.sync.fillAgain(id);
+      changed(id);
+    },
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
       // A Teams folder has no link: the colleague finds the folder in Teams.
@@ -1866,25 +1970,35 @@ export function createBrainHandlers(
 export const ONTOLOGY_FAILED_PUBLIC =
   'An ontology call failed; its reason can name pages, kinds or people, so it is not sent.';
 
+export const TEAMS_FAILED_PUBLIC =
+  'A Teams folder call failed; its reason can name a folder, project or person, so it is not sent.';
+
+/** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
+const TEAMS_CHANNEL =
+  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain)$/;
+
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
- * (the brain's slug) or a colleague. The person is shown the full sentence; telemetry gets a fixed one.
+ * (the brain's slug) or a colleague, and those of a Teams folder. The person is shown the full sentence; telemetry gets
+ * a fixed one.
  */
-function privateOntologyErrors<H extends object>(handlers: H): H {
+function privateErrors<H extends object>(handlers: H): H {
   const out = handlers as Record<string, unknown>;
   for (const [channel, fn] of Object.entries(out)) {
-    if (!channel.startsWith('brain:ontology:') || typeof fn !== 'function')
-      continue;
+    const said = channel.startsWith('brain:ontology:')
+      ? ONTOLOGY_FAILED_PUBLIC
+      : TEAMS_CHANNEL.test(channel)
+        ? TEAMS_FAILED_PUBLIC
+        : null;
+    if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {
       try {
         return await call(...args);
       } catch (e) {
-        const err = new PrivateMessageError(
-          errorMessage(e),
-          ONTOLOGY_FAILED_PUBLIC,
-          { cause: e },
-        );
+        const err = new PrivateMessageError(errorMessage(e), said, {
+          cause: e,
+        });
         if (e instanceof Error && e.stack) err.stack = e.stack;
         throw err;
       }

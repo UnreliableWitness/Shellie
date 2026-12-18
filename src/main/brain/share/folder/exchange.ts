@@ -9,7 +9,7 @@ import { pathExists, removeTree } from '../../../fsRetry';
 import { GitError } from '../../../services/GitClient';
 import { withBrainGit } from '../../gitMutex';
 import { isBrainFolder } from '../../scaffold';
-import { headOf, type GitRun } from '../gitUtil';
+import { headOf, lines, type GitRun } from '../gitUtil';
 import {
   check,
   HEADS,
@@ -23,6 +23,7 @@ import {
 import {
   LINE_MERGER,
   listChangeFiles,
+  markerThere,
   parseChangeFileName,
   readMarker,
   writeMarker,
@@ -31,7 +32,7 @@ import {
 } from './layout';
 import { computeLine } from './line';
 import { dueLosses, openLosses, type Loss } from './losses';
-import { emptyRecord, readRecord, writeRecord } from './record';
+import { emptyRecord, readRecord, removeRecord, writeRecord } from './record';
 
 export type SyncResult = {
   /** dirty: an uncommitted file was in the way; the next sync tries again */
@@ -694,49 +695,70 @@ export function syncFolder(
  * commit) as the root. A folder without a marker is no brain folder, so one cut off half-way can be started again.
  * Refuses a folder that has a marker, even an unreadable one, before writing anything.
  */
-export async function startFolder(
+export function startFolder(
   b: Omit<FolderBrain, 'root'>,
   info: Omit<SharedFolderInfo, 'format' | 'root'>,
 ): Promise<SharedFolderInfo> {
-  return withBrainGit(b.dir, async () => {
-    const there = await readMarker(b.folder).catch(() => 'unreadable');
-    if (there !== null)
-      throw new Error('This folder already has a shared brain.');
-    const root = await headOf(b.git, b.dir);
-    const parents = (
-      await b.git.run(b.dir, ['rev-list', '--parents', '-n1', root])
-    )
-      .trim()
-      .split(' ');
-    if (parents.length !== 1)
-      throw new Error('A shared folder starts from a brain with one commit.');
-    // clean: nothing read from or sent to an earlier folder counts here, unless the start fails
-    const fb: FolderBrain = { ...b, root };
-    const old = {
-      heads: await headsOf(fb),
-      record: await readRecord(b.git, b.dir),
-    };
-    const setHeads = async (heads: string[]) => {
-      for (const h of await headsOf(fb))
-        await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
-      for (const h of heads)
-        await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
-    };
-    await setHeads([]);
-    await writeRecord(b.git, b.dir, emptyRecord());
-    const marker: SharedFolderInfo = { format: 1, ...info, root };
-    try {
-      for (const [k, v] of START_CONFIG)
-        await b.git.run(b.dir, ['config', '--local', k, v]);
-      await writeWhole(fb, root);
-      await writeMarker(b.folder, marker);
-    } catch (e) {
-      await setHeads(old.heads);
-      await writeRecord(b.git, b.dir, old.record);
-      throw e;
-    }
-    return marker;
-  });
+  return withBrainGit(b.dir, () => startFolderHeld(b, info));
+}
+
+/** `startFolder` for a caller that is in the brain's git queue already (a share, whose commit and start are one). */
+export async function startFolderHeld(
+  b: Omit<FolderBrain, 'root'>,
+  info: Omit<SharedFolderInfo, 'format' | 'root'>,
+): Promise<SharedFolderInfo> {
+  // by name: reading it could wait for OneDrive while the brain is held
+  if (await markerThere(b.folder).catch(() => true))
+    throw new Error('This folder already has a shared brain.');
+  const root = await headOf(b.git, b.dir);
+  const parents = (
+    await b.git.run(b.dir, ['rev-list', '--parents', '-n1', root])
+  )
+    .trim()
+    .split(' ');
+  if (parents.length !== 1)
+    throw new Error('A shared folder starts from a brain with one commit.');
+  // clean: nothing read from or sent to an earlier folder counts here, unless the start fails
+  const fb: FolderBrain = { ...b, root };
+  const old = {
+    heads: await headsOf(fb),
+    record: await readRecord(b.git, b.dir),
+  };
+  const setHeads = async (heads: string[]) => {
+    for (const h of await headsOf(fb))
+      await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
+    for (const h of heads)
+      await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
+  };
+  await setHeads([]);
+  await writeRecord(b.git, b.dir, emptyRecord());
+  const marker: SharedFolderInfo = { format: 1, ...info, root };
+  try {
+    for (const [k, v] of START_CONFIG)
+      await b.git.run(b.dir, ['config', '--local', k, v]);
+    await writeWhole(fb, root);
+    await writeMarker(b.folder, marker);
+  } catch (e) {
+    await setHeads(old.heads);
+    await writeRecord(b.git, b.dir, old.record);
+    throw e;
+  }
+  return marker;
+}
+
+/**
+ * Forgets on this machine what ties a brain to its shared folder: the heads, the commits a move kept, and the record.
+ * Nothing in the folder is touched. The caller is in the brain's git queue.
+ */
+export async function forgetFolder(git: GitRun, dir: string): Promise<void> {
+  const refs = await git.run(dir, [
+    'for-each-ref',
+    '--format=%(refname)',
+    HEADS,
+    KEPT,
+  ]);
+  for (const ref of lines(refs)) await git.run(dir, ['update-ref', '-d', ref]);
+  await removeRecord(git, dir);
 }
 
 /**
@@ -766,13 +788,21 @@ const JOIN_CONFIG: [string, string][] = [
 /**
  * Makes the brain at `dir` from the shared folder: a new repo on branch `main` at the line of what can be read now
  * (files that wait come in at later syncs). `dir` must hold nothing; on failure nothing is left there that was not
- * there before. Rejects when no line can be made yet, as the files have not arrived.
+ * there before. Rejects when no line can be made yet, as the files have not arrived. `marker`: the folder's, when the
+ * caller has read it; `onRead` hears how many of the files are in.
  */
 export async function joinFolder(
   git: GitRun,
-  o: { folder: string; dir: string; work: string; now: Date },
+  o: {
+    folder: string;
+    dir: string;
+    work: string;
+    now: Date;
+    marker?: SharedFolderInfo;
+    onRead?: (read: number, of: number) => void;
+  },
 ): Promise<SharedFolderInfo> {
-  const marker = await readMarker(o.folder);
+  const marker = o.marker ?? (await readMarker(o.folder));
   if (!marker) throw new Error('This folder holds no shared brain.');
   const existed = await fs.readdir(o.dir).then(
     (names) => {
@@ -802,7 +832,7 @@ export async function joinFolder(
       root: marker.root,
     };
     await withBrainGit(o.dir, async () => {
-      await readChangeFiles(b, { now: o.now });
+      await readChangeFiles(b, { now: o.now, onRead: o.onRead });
       const line = await computeLine(b);
       if (!line)
         throw new Error(

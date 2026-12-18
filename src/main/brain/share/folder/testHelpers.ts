@@ -1,9 +1,16 @@
 /** For the tests of the folder way: real brains that share one plain folder. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { BrainSchema, type BrainJob } from '../../../../shared/brain';
+import type { ShareStep } from '../../../../shared/brainShare';
 import { GitClient } from '../../../services/GitClient';
+import { BrainStore } from '../../BrainStore';
+import { scaffoldBrain } from '../../scaffold';
 import type { FolderBrain } from './changeFiles';
 import { joinFolder, startFolder } from './exchange';
+import type { FolderJoinDeps } from './joinFromFolder';
+import { MarkerReads } from './markers';
+import type { FolderShareDeps } from './shareFolder';
 
 export const git = new GitClient();
 export const now = new Date('2026-12-17T10:00:00.000Z');
@@ -109,4 +116,86 @@ export async function joinerIn(
   await git.run(dir, ['config', 'user.name', name]);
   await git.run(dir, ['config', 'user.email', `${name}@install.shellie`]);
   return { git, dir, folder, work, installDir: name, root: marker.root };
+}
+
+export const ORG = 'https://dev.azure.com/customer';
+
+/** One person's Shellie: its own data folder and brains, a connection to the Webshop project, and no jobs. */
+export async function machineIn(
+  tmp: string,
+  person: string,
+  installId: string,
+) {
+  const userData = path.join(tmp, person.toLowerCase());
+  await fs.mkdir(userData, { recursive: true });
+  const brains = new BrainStore(path.join(userData, 'brains.json'));
+  await brains.load();
+  const jobs: BrainJob[] = [];
+  const steps: ShareStep[] = [];
+  const read: string[] = [];
+  const connection = {
+    id: `c-${installId}`,
+    organizationUrl: ORG,
+    project: 'Webshop',
+    user: person,
+  };
+  const deps: FolderShareDeps & FolderJoinDeps = {
+    brains,
+    git,
+    connections: { get: () => connection, list: () => [connection] },
+    runner: {
+      enqueue: (brainId, kind) => {
+        const job = { id: `j${jobs.length}`, brainId, kind, status: 'queued' };
+        jobs.push(job as BrainJob);
+        return job as BrainJob;
+      },
+      jobs: () => jobs,
+      running: () => false,
+      markByHand: () => true,
+    },
+    installId: async () => installId,
+    userData,
+    workDir: (id) => path.join(userData, 'brain-work', id),
+    markers: new MarkerReads(),
+    progress: (_id, step) => steps.push(step),
+    joinProgress: (p) => read.push(`${p.read}/${p.of}`),
+    now: () => now,
+  };
+  /** A local brain with one page, not shared. */
+  const addBrain = async (over: { id?: string; name?: string } = {}) => {
+    const name = over.name ?? 'Webshop';
+    const id = over.id ?? 'a';
+    const dir = path.join(userData, 'local', id);
+    await scaffoldBrain(git, dir, name);
+    await fs.writeFile(path.join(dir, 'wiki/x.md'), '# X\n\nA page.\n');
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'Brain: capture sources/a.md']);
+    await brains.add(
+      BrainSchema.parse({
+        id,
+        name,
+        connectionId: connection.id,
+        project: 'Webshop',
+        path: dir,
+        createdAt: '2026-11-01T09:00:00.000Z',
+        templatesVersion: 7,
+      }),
+    );
+    return dir;
+  };
+  return { deps, brains, userData, jobs, steps, read, addBrain, connection };
+}
+export type Machine = Awaited<ReturnType<typeof machineIn>>;
+
+/** Every file under `dir`, with `/` between folders, sorted; [] when there is no such folder. */
+export async function filesUnder(dir: string): Promise<string[]> {
+  const all = await fs
+    .readdir(dir, { recursive: true, withFileTypes: true })
+    .catch(() => []);
+  return all
+    .filter((e) => e.isFile())
+    .map((e) =>
+      path.relative(dir, path.join(e.parentPath, e.name)).replaceAll('\\', '/'),
+    )
+    .sort();
 }

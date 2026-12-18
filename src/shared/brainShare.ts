@@ -265,6 +265,49 @@ export type DiscoveredBrain = {
 /** Where a share is: opening the repo, checking the brain, creating the repo (Azure DevOps), uploading. */
 export type ShareStep = 'opening' | 'checking' | 'creating' | 'uploading';
 
+/** A brain folder found in OneDrive or picked by hand. */
+export type TeamsBrain = {
+  path: string;
+  /** From the folder's file once it was read, else from the folder's name. */
+  name: string;
+  /** The customer project it is for; null while not ready, or when this Shellie cannot use the file (joining says why). */
+  project: string | null;
+  /** The person's connection for that project; null: they add the project first. */
+  connectionId: string | null;
+  alreadyHave: boolean;
+  /** Whether OneDrive has brought the folder's file down. */
+  ready: boolean;
+};
+
+/** What the Teams guides check, asked again every few seconds while one waits (`brain:teams:look`). */
+export type TeamsLook = {
+  /** `personalOnly`: it runs, without a work account (also when nobody is signed in). */
+  oneDrive: 'missing' | 'stopped' | 'personalOnly' | 'ok';
+  git: 'ok' | 'missing' | 'old';
+  gitVersion: string | null;
+  /** The folders to share into. */
+  folders: { name: string; path: string; account: string }[];
+  brains: TeamsBrain[];
+};
+
+/** A folder picked by hand (`brain:teams:inspect`): `brain` is the one it is, or else one right inside it. */
+export type FolderInspect = {
+  synced: boolean;
+  brain: TeamsBrain | null;
+  /** OneDrive made a copy of that brain's file: it cannot be joined before the copy is gone. */
+  duplicateMarker: boolean;
+  writable: boolean;
+};
+
+export type FolderShareResult =
+  /** `text`: what to paste in the channel. */
+  | { status: 'shared'; folder: string; text: string }
+  | { status: 'syncing' }
+  | { status: 'secrets'; files: string[] }
+  /** The folder holds a brain for this project: join that one instead. */
+  | { status: 'hasBrain'; brain: TeamsBrain }
+  | { status: 'oldGit'; version: string };
+
 /** One line of a brain's history: who did what, and the pages it touched. */
 export type BrainActivityEntry = {
   /** The commit. */

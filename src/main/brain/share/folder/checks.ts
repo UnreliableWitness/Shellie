@@ -11,25 +11,37 @@ import { unsentSecretFile } from '../secretScan';
 export const MIN_GIT = [2, 33];
 
 export class OldGitError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly version: string,
+  ) {
     super(message);
     this.name = 'OldGitError';
   }
 }
 
+/** Whether the version in `text` ("git version 2.47.1") is older than `MIN_GIT`, and which it is; null for none. */
+export function gitAge(text: string): { version: string; old: boolean } | null {
+  const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(text);
+  if (!m) return null;
+  const [major, minor] = [Number(m[1]), Number(m[2])];
+  const [needMajor, needMinor] = MIN_GIT;
+  const old = major < needMajor || (major === needMajor && minor < needMinor);
+  return { version: m[0], old };
+}
+
 /** Throws `OldGitError` when git is older than `MIN_GIT`, and a plain Error when its version cannot be read. */
 export async function requireGit(git: GitRun, dir: string): Promise<void> {
   const out = (await git.run(dir, ['--version'])).trim();
-  const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(out);
-  if (!m)
+  const found = gitAge(out);
+  if (!found)
     throw new Error(
       `Shellie could not read the git version for a Teams folder ("${out.slice(0, 80)}").`,
     );
-  const [major, minor] = [Number(m[1]), Number(m[2])];
-  const [needMajor, needMinor] = MIN_GIT;
-  if (major < needMajor || (major === needMajor && minor < needMinor))
+  if (found.old)
     throw new OldGitError(
-      `Shellie needs git ${needMajor}.${needMinor} or newer for a Teams folder; this is ${m[0]}.`,
+      `Shellie needs git ${MIN_GIT.join('.')} or newer for a Teams folder; this is ${found.version}.`,
+      found.version,
     );
 }
 

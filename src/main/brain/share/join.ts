@@ -87,14 +87,21 @@ export type DiscoverCache = Map<string, Promise<DiscoveredBrain[]>>;
 const realAdo: NonNullable<JoinDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const sameOrg = (a: string, b: string) => {
+export const sameName = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+export const sameOrg = (a: string, b: string) => {
   const x = organizationOf(a);
   return x !== null && x === organizationOf(b);
 };
 
+/** What names a brain's customer project: its origin.json, or the marker of its Teams folder. */
+type ProjectOf = Pick<Origin, 'organizationUrl' | 'project'>;
+
 /** The person's connection for the brain's customer organization and project, or null. */
-const connectionFor = (d: JoinDeps, origin: Origin) =>
+export const connectionFor = (
+  d: { connections: Pick<JoinDeps['connections'], 'list'> },
+  origin: ProjectOf,
+) =>
   d.connections
     .list()
     .find(
@@ -104,7 +111,11 @@ const connectionFor = (d: JoinDeps, origin: Origin) =>
     ) ?? null;
 
 /** A live brain of that connection and project: merging two brains is not offered, so it blocks the join. */
-const haveBrain = (d: JoinDeps, connectionId: string, project: string) =>
+export const haveBrain = (
+  d: { brains: Pick<BrainStore, 'list'> },
+  connectionId: string,
+  project: string,
+) =>
   d.brains
     .list()
     .some(
@@ -357,6 +368,22 @@ export async function previewJoin(
 /** Joins at most once at a time per connection and project. */
 const joining = new Set<string>();
 
+/** Runs a join of that connection and project, by git or a Teams folder, unless one is under way. */
+export async function joinOnce<T>(
+  connectionId: string,
+  project: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const key = `${connectionId}\n${project.toLowerCase()}`;
+  if (joining.has(key)) throw new Error('This brain is being joined already');
+  joining.add(key);
+  try {
+    return await fn();
+  } finally {
+    joining.delete(key);
+  }
+}
+
 /**
  * Joins the brain: clones it into `<userData>/brains/<new id>`, adds the person to members.json and commits
  * `Brain: joined` (BrainSync pushes it once the record exists), then records the brain on the person's connection
@@ -378,102 +405,104 @@ export async function joinBrain(
   if (!connection) throw new NoConnectionError(origin.project);
   if (i.alreadyHave)
     throw new Error('You already have a brain for this project');
-  const key = `${connection.id}\n${origin.project.toLowerCase()}`;
-  if (joining.has(key)) throw new Error('This brain is being joined already');
-  joining.add(key);
-  const now = (d.now ?? (() => new Date()))();
-  const id = randomUUID();
-  const parent = path.join(d.userData, 'brains');
-  const dir = path.join(parent, id);
-  try {
-    await fs.mkdir(parent, { recursive: true });
-    await clone(
-      d.git,
-      parent,
-      dir,
-      repo.remoteUrl,
-      i.token,
-      origin,
-      i.own?.env,
-    );
-    if (!(await isBrainFolder(dir)))
-      throw new Error('This repo is not a brain');
-    const shared = await readShared(dir);
-    const installId = await d.installId();
-    const person = connection.user ?? 'Shellie';
-    const home: BrainSharing['home'] = i.own
-      ? 'repo'
-      : sameOrg(i.link.organizationUrl, origin.organizationUrl) &&
-          sameName(i.link.project, origin.project)
-        ? 'customer'
-        : 'company';
-    const brain = BrainSchema.parse({
-      id,
-      name: origin.name,
-      connectionId: connection.id,
-      project: origin.project,
-      path: dir,
-      wiki: shared?.wiki ?? null,
-      templatesVersion: shared?.templatesVersion ?? 0,
-      lastRefreshAt: shared?.lastRefreshAt ?? null,
-      lastDigestAt: shared?.lastDigestAt ?? null,
-      createdAt: now.toISOString(),
-      sharing: {
-        home,
-        remoteUrl: repo.remoteUrl,
-        repositoryId: repo.id,
-        homeOrganizationUrl: i.link.organizationUrl,
-        homeProject: repo.project,
-        ...(i.own?.signIn ? { signIn: i.own.signIn } : {}),
-        joinedAt: now.toISOString(),
-        lastPullAt: null,
-        lastPushAt: null,
-        status: 'pending',
-        heldFile: null,
-      },
-    });
-    await withBrainGit(dir, async () => {
-      await setCommitIdentity(d.git, dir, installId, person);
-      await upsertMember(dir, {
-        installId,
-        name: person,
-        joinedAt: now.toISOString(),
-      });
-      await d.git.run(dir, ['add', '--', 'brain/members.json']);
-      await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
-      if (haveBrain(d, connection.id, origin.project))
-        throw new Error('You already have a brain for this project');
-      const typedToken = o.pat?.trim();
-      if (i.own?.signIn?.kind === 'token' && typedToken)
-        await d.signIn?.tokens.set(id, typedToken);
-      // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
-      await d.brains.add(brain);
-      // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
-      const typed = o.pat?.trim();
-      if (typed && home === 'company' && !d.home.get())
-        try {
-          await d.home.save({
-            organizationUrl: i.link.organizationUrl,
-            project: i.link.project,
-            pat: typed,
-          });
-        } catch (e) {
-          await d.brains.remove(id);
-          throw e;
-        }
-    });
-    return brain;
-  } catch (e) {
-    await d.signIn?.tokens.delete(id).catch(() => undefined);
-    await fs
-      .rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      .catch((r: unknown) =>
-        console.error('[brain] join cleanup failed', (r as Error).message),
+  return joinOnce(connection.id, origin.project, async () => {
+    const now = (d.now ?? (() => new Date()))();
+    const id = randomUUID();
+    const parent = path.join(d.userData, 'brains');
+    const dir = path.join(parent, id);
+    try {
+      await fs.mkdir(parent, { recursive: true });
+      await clone(
+        d.git,
+        parent,
+        dir,
+        repo.remoteUrl,
+        i.token,
+        origin,
+        i.own?.env,
       );
-    throw e;
-  } finally {
-    joining.delete(key);
-  }
+      if (!(await isBrainFolder(dir)))
+        throw new Error('This repo is not a brain');
+      const shared = await readShared(dir);
+      const installId = await d.installId();
+      const person = connection.user ?? 'Shellie';
+      const home: BrainSharing['home'] = i.own
+        ? 'repo'
+        : sameOrg(i.link.organizationUrl, origin.organizationUrl) &&
+            sameName(i.link.project, origin.project)
+          ? 'customer'
+          : 'company';
+      const brain = BrainSchema.parse({
+        id,
+        name: origin.name,
+        connectionId: connection.id,
+        project: origin.project,
+        path: dir,
+        wiki: shared?.wiki ?? null,
+        templatesVersion: shared?.templatesVersion ?? 0,
+        lastRefreshAt: shared?.lastRefreshAt ?? null,
+        lastDigestAt: shared?.lastDigestAt ?? null,
+        createdAt: now.toISOString(),
+        sharing: {
+          home,
+          remoteUrl: repo.remoteUrl,
+          repositoryId: repo.id,
+          homeOrganizationUrl: i.link.organizationUrl,
+          homeProject: repo.project,
+          ...(i.own?.signIn ? { signIn: i.own.signIn } : {}),
+          joinedAt: now.toISOString(),
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'pending',
+          heldFile: null,
+        },
+      });
+      await withBrainGit(dir, async () => {
+        await setCommitIdentity(d.git, dir, installId, person);
+        await upsertMember(dir, {
+          installId,
+          name: person,
+          joinedAt: now.toISOString(),
+        });
+        await d.git.run(dir, ['add', '--', 'brain/members.json']);
+        await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
+        if (haveBrain(d, connection.id, origin.project))
+          throw new Error('You already have a brain for this project');
+        const typedToken = o.pat?.trim();
+        if (i.own?.signIn?.kind === 'token' && typedToken)
+          await d.signIn?.tokens.set(id, typedToken);
+        // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
+        await d.brains.add(brain);
+        // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
+        const typed = o.pat?.trim();
+        if (typed && home === 'company' && !d.home.get())
+          try {
+            await d.home.save({
+              organizationUrl: i.link.organizationUrl,
+              project: i.link.project,
+              pat: typed,
+            });
+          } catch (e) {
+            await d.brains.remove(id);
+            throw e;
+          }
+      });
+      return brain;
+    } catch (e) {
+      await d.signIn?.tokens.delete(id).catch(() => undefined);
+      await fs
+        .rm(dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        })
+        .catch((r: unknown) =>
+          console.error('[brain] join cleanup failed', (r as Error).message),
+        );
+      throw e;
+    }
+  });
 }
 
 /** Clones `remoteUrl` into `dir`, signed in with `token` through git's environment (never its command line). */

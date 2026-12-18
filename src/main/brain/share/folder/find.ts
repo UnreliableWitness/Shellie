@@ -9,6 +9,10 @@ const BRAIN_FOLDER = /^Shellie brain - (.+)$/;
 const MAX_DEPTH = 3;
 const MAX_VISITED = 2000;
 
+/** The brain's name in a brain folder's; null for any other folder. */
+export const brainNameOf = (folderName: string): string | null =>
+  BRAIN_FOLDER.exec(folderName)?.[1] ?? null;
+
 /** A name every file system takes: no characters Windows forbids, no doubled spaces, no trailing dots or spaces. */
 function safeName(name: string): string {
   return (
@@ -22,7 +26,8 @@ function safeName(name: string): string {
 }
 
 export const brainFolderName = (brain: string): string =>
-  `Shellie brain - ${safeName(brain)}`;
+  // a name of only forbidden characters leaves nothing
+  `Shellie brain - ${safeName(brain) || 'brain'}`;
 
 /** The sub-folders of `dir` by name; OneDrive's cloud-only folders (reparse points) count; null when it cannot be listed. */
 async function listFolders(dir: string): Promise<string[] | null> {
@@ -57,17 +62,18 @@ export async function channelFolders(
 }
 
 /**
- * Folders named like a brain folder, at most 3 levels under each root and 2000 folders visited per root.
+ * Folders named like a brain folder, at most `levels` (3) under each root and 2000 folders visited per root.
  * `name` is the brain's name from the folder name.
  */
 export async function findBrainFolders(
   roots: string[],
+  levels = MAX_DEPTH,
 ): Promise<{ path: string; name: string }[]> {
   const found: { path: string; name: string }[] = [];
   for (const root of roots) {
     let visited = 0;
     let level = [root];
-    for (let depth = 1; depth <= MAX_DEPTH && level.length > 0; depth++) {
+    for (let depth = 1; depth <= levels && level.length > 0; depth++) {
       const next: string[] = [];
       for (const dir of level) {
         if (visited >= MAX_VISITED) break;
@@ -75,8 +81,8 @@ export async function findBrainFolders(
           if (visited >= MAX_VISITED) break;
           visited++;
           const p = path.join(dir, name);
-          const m = BRAIN_FOLDER.exec(name);
-          if (m) found.push({ path: p, name: m[1] });
+          const brain = brainNameOf(name);
+          if (brain !== null) found.push({ path: p, name: brain });
           else next.push(p);
         }
       }

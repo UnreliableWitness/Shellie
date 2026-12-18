@@ -15,6 +15,7 @@ import type {
   BrainSearchHit,
   BrainCounts,
   BrainSourceRow,
+  Brain,
   BrainView,
   BrainWiki,
   RefreshResult,
@@ -41,8 +42,11 @@ import type {
   BrainHome,
   BrainHomeInput,
   DiscoveredBrain,
+  FolderInspect,
+  FolderShareResult,
   JoinPreview,
   ShareStep,
+  TeamsLook,
 } from './brainShare';
 import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
@@ -1159,6 +1163,27 @@ export type Channels = {
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
   /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
   'brain:runs': { args: [brainId: string]; result: BrainRunsView };
+  /**
+   * What the Teams guides check: OneDrive, git, the channel folders and the brains found in them. Asked again every few
+   * seconds while a guide waits.
+   */
+  'brain:teams:look': { args: []; result: TeamsLook };
+  /** A folder picked by hand, to share into or to join from. */
+  'brain:teams:inspect': { args: [path: string]; result: FolderInspect };
+  /** Opens the Teams or the OneDrive app. */
+  'brain:teams:open': { args: [what: 'teams' | 'onedrive']; result: void };
+  /** Shares a local brain through a folder of its own in `parent`, a Teams channel's folder; results as `brain:share`. */
+  'brain:shareFolder': {
+    args: [input: { brainId: string; parent: string }];
+    result: FolderShareResult;
+  };
+  /** Joins the brain in a Teams folder; `via` (telemetry only): the folder in the guide, or the "Your team has a brain" card. */
+  'brain:joinFolder': {
+    args: [input: { folder: string; via: 'folder' | 'card' }];
+    result: Brain;
+  };
+  /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
+  'brain:fillFolderAgain': { args: [brainId: string]; result: void };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**
@@ -1636,6 +1661,8 @@ export type Events = {
     step: ShareStep;
     percent: number | null;
   };
+  /** A join from a Teams folder in progress: how many of its files are in. */
+  'brain:joinProgress': { folder: string; read: number; of: number };
   /** Where Shellie's GitHub sign-in is: waiting for the person, done, or how it ended. */
   'brain:githubSignIn': GithubSignInState;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */

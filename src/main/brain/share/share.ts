@@ -4,9 +4,11 @@
  */
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
-import type { BrainSharing } from '../../../shared/brain';
+import type { Brain, BrainSharing } from '../../../shared/brain';
+import { sleep } from '../../async';
 import { AZURE_DIR } from '../../../shared/brainAzure';
 import {
+  isFolderHome,
   isKeeper,
   joinLink,
   type ShareStep,
@@ -14,6 +16,7 @@ import {
   repoHomeOf,
   repoJoinLink,
   sharedFactsOf,
+  type Origin,
   type RepoAddress,
 } from '../../../shared/brainShare';
 import { azureOnly, type TrackerProvider } from '../../../shared/trackers';
@@ -46,6 +49,7 @@ import {
   succeeds,
   withPrivateIndex,
 } from './gitUtil';
+import { forgetFolder } from './folder/exchange';
 import { setCommitIdentity } from './keeper';
 import {
   findSignIn,
@@ -54,7 +58,7 @@ import {
 } from './repoSignIn';
 import { treeSecretFiles } from './secretScan';
 
-const BUSY = 'A brain job is running; try again later';
+export const BUSY = 'A brain job is running; try again later';
 const SHARE_FILES = [
   'brain/origin.json',
   'brain/members.json',
@@ -166,7 +170,10 @@ async function needsSync(
 }
 
 /** When the brain's last /sync job that ended well ended (epoch ms), null when there was none this session. */
-const lastSyncDone = (d: ShareDeps, brainId: string): number | null => {
+const lastSyncDone = (
+  d: Pick<ShareDeps, 'runner'>,
+  brainId: string,
+): number | null => {
   let at: number | null = null;
   for (const j of d.runner.jobs(brainId)) {
     if (j.kind !== 'sync' || j.status !== 'done' || !j.endedAt) continue;
@@ -175,6 +182,21 @@ const lastSyncDone = (d: ShareDeps, brainId: string): number | null => {
   }
   return at;
 };
+
+/** Whether changes /sync has not seen must go through one before the share: then a `/sync` is queued, or waits already. */
+export async function syncFirst(
+  d: Pick<ShareDeps, 'git' | 'runner'>,
+  b: Brain,
+): Promise<boolean> {
+  if (!(await needsSync(d.git, b.path, lastSyncDone(d, b.id)))) return false;
+  const waiting = d.runner
+    .jobs(b.id)
+    .find((j) => j.kind === 'sync' && PENDING.has(j.status));
+  // The person's Share asked for it: by hand, also a sync already waiting.
+  if (waiting) d.runner.markByHand(b.id, waiting.id);
+  else d.runner.enqueue(b.id, 'sync', null, { byHand: true });
+  return true;
+}
 
 const localConfig = (git: GitClient, dir: string, key: string) =>
   git
@@ -233,15 +255,7 @@ export async function shareBrain(
   }
 
   step('checking');
-  if (await needsSync(d.git, dir, lastSyncDone(d, b.id))) {
-    const waiting = d.runner
-      .jobs(b.id)
-      .find((j) => j.kind === 'sync' && PENDING.has(j.status));
-    // The person's Share asked for it: by hand, also a sync already waiting.
-    if (waiting) d.runner.markByHand(b.id, waiting.id);
-    else d.runner.enqueue(b.id, 'sync', null, { byHand: true });
-    return { status: 'syncing' };
-  }
+  if (await syncFirst(d, b)) return { status: 'syncing' };
   const scanned = await headOf(d.git, dir);
   const files = await treeSecretFiles(dir, scanned);
   if (files.length) return { status: 'secrets', files };
@@ -286,68 +300,23 @@ export async function shareBrain(
     () =>
       withBrainGit(dir, async () => {
         const git = d.git;
-        const before = await headOf(git, dir);
-        // A commit made since the checks (a source added meanwhile) is checked too, before anything is written.
-        if (
-          before !== scanned &&
-          ((await needsSync(git, dir, lastSyncDone(d, b.id))) ||
-            (await treeSecretFiles(dir, before)).length)
-        )
-          throw new Error(
-            'The brain changed while it was being shared; share again',
-          );
-        const identity = {
-          email: await localConfig(git, dir, 'user.email'),
-          name: await localConfig(git, dir, 'user.name'),
-        };
-        const kept = await Promise.all(
-          [...SHARE_FILES, READS_RECORD].map(async (rel) => ({
-            rel,
-            text: await fs
-              .readFile(absPath(dir, rel), 'utf8')
-              .catch(() => null),
-          })),
-        );
+        let fresh: FreshShare | null = null;
         let remoteAdded = false;
         let recorded = false;
         try {
-          await git.run(dir, ['update-ref', PRE_SHARE_REF, before]);
-          await setCommitIdentity(git, dir, installId, person);
-          await writeOrigin(dir, {
-            format: 1,
-            organizationUrl: connection.organizationUrl,
-            project: b.project,
-            name: b.name,
-            keeper: { installId, name: person },
-            sharedAt: now.toISOString(),
-          });
-          // A fresh members list: an earlier share's members are not in this repo.
-          await fs.rm(absPath(dir, 'brain/members.json'), { force: true });
-          await upsertMember(dir, {
-            installId,
-            name: person,
-            joinedAt: now.toISOString(),
-          });
-          await writeShared(dir, sharedFactsOf(b), now);
-          // The old history's commits are not in the shared one; null makes /sync start from its first commit, the share.
-          await writeState(dir, (s) => ({ ...s, lastSyncCommit: null }));
-          // Likewise a long read's commit: null makes /write update compare with the share commit (the file's last).
-          const reads = await movedReads(dir);
-          const toAdd = reads ? [...SHARE_FILES, READS_RECORD] : SHARE_FILES;
-          // HEAD's tree plus the share files, built in an index of its own: the person's staged work stays out.
-          const tree = await withPrivateIndex(
-            git,
-            dir,
-            'shellie-share-index',
-            before,
-            async (env) => {
-              await git.run(dir, ['add', '--', ...toAdd], { env });
+          fresh = await freshShareCommit(
+            d,
+            b,
+            {
+              format: 1,
+              organizationUrl: connection.organizationUrl,
+              project: b.project,
+              name: b.name,
+              keeper: { installId, name: person },
+              sharedAt: now.toISOString(),
             },
+            { scanned, now },
           );
-          const shared = (
-            await git.run(dir, ['commit-tree', tree, '-m', SHARE_MESSAGE])
-          ).trim();
-          await git.run(dir, ['reset', '-q', shared]);
           await git.run(dir, ['remote', 'add', 'origin', repo.remoteUrl]);
           remoteAdded = true;
           const sharing: BrainSharing = {
@@ -390,22 +359,11 @@ export async function shareBrain(
         } catch (e) {
           await d.signIn?.tokens.delete(b.id).catch(() => undefined);
           if (recorded)
-            await d.brains
-              .patch(b.id, { sharing: null })
-              .catch((r: unknown) =>
-                console.error(
-                  '[brain] share restore failed',
-                  (r as Error).message,
-                ),
-              );
-          await restore(git, dir, {
-            before,
-            identity,
-            kept,
-            remoteAdded,
-          }).catch((r: unknown) =>
-            console.error('[brain] share restore failed', (r as Error).message),
-          );
+            await d.brains.patch(b.id, { sharing: null }).catch(restoreFailed);
+          await (async () => {
+            if (remoteAdded) await git.run(dir, ['remote', 'remove', 'origin']);
+            await fresh?.undo();
+          })().catch(restoreFailed);
           throw e;
         }
       }).catch((e: unknown) => {
@@ -432,6 +390,84 @@ export async function shareBrain(
   };
 }
 
+export const restoreFailed = (e: unknown) =>
+  console.error('[brain] share restore failed', errorMessage(e));
+
+/** The share's commit, which the brain is on now; `undo` puts the brain back as it was before it. */
+export type FreshShare = { commit: string; undo: () => Promise<void> };
+
+/**
+ * The brain's tree and the share files as one commit without history (`Brain: shared`), by the person who shares
+ * (`origin.keeper`), with the brain moved onto it; the old history stays in PRE_SHARE_REF. The caller holds the brain's
+ * lock and git queue. `scanned` is the commit the checks looked at: one made since is checked too, before anything is
+ * written. A failure here leaves the brain as it was.
+ */
+export async function freshShareCommit(
+  d: Pick<ShareDeps, 'git' | 'runner'>,
+  b: Brain,
+  origin: Origin,
+  o: { scanned: string; now: Date },
+): Promise<FreshShare> {
+  const { git } = d;
+  const dir = b.path;
+  const { installId, name: person } = origin.keeper;
+  const before = await headOf(git, dir);
+  // A commit made since the checks (a source added meanwhile) is checked too, before anything is written.
+  if (
+    before !== o.scanned &&
+    ((await needsSync(git, dir, lastSyncDone(d, b.id))) ||
+      (await treeSecretFiles(dir, before)).length)
+  )
+    throw new Error('The brain changed while it was being shared; share again');
+  const identity = {
+    email: await localConfig(git, dir, 'user.email'),
+    name: await localConfig(git, dir, 'user.name'),
+  };
+  const kept = await Promise.all(
+    [...SHARE_FILES, READS_RECORD].map(async (rel) => ({
+      rel,
+      text: await fs.readFile(absPath(dir, rel), 'utf8').catch(() => null),
+    })),
+  );
+  const undo = () => restore(git, dir, { before, identity, kept });
+  try {
+    await git.run(dir, ['update-ref', PRE_SHARE_REF, before]);
+    await setCommitIdentity(git, dir, installId, person);
+    await writeOrigin(dir, origin);
+    // A fresh members list: an earlier share's members are not in this one.
+    await fs.rm(absPath(dir, 'brain/members.json'), { force: true });
+    await upsertMember(dir, {
+      installId,
+      name: person,
+      joinedAt: o.now.toISOString(),
+    });
+    await writeShared(dir, sharedFactsOf(b), o.now);
+    // The old history's commits are not in the shared one; null makes /sync start from its first commit, the share.
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: null }));
+    // Likewise a long read's commit: null makes /write update compare with the share commit (the file's last).
+    const reads = await movedReads(dir);
+    const toAdd = reads ? [...SHARE_FILES, READS_RECORD] : SHARE_FILES;
+    // HEAD's tree plus the share files, built in an index of its own: the person's staged work stays out.
+    const tree = await withPrivateIndex(
+      git,
+      dir,
+      'shellie-share-index',
+      before,
+      async (env) => {
+        await git.run(dir, ['add', '--', ...toAdd], { env });
+      },
+    );
+    const commit = (
+      await git.run(dir, ['commit-tree', tree, '-m', SHARE_MESSAGE])
+    ).trim();
+    await git.run(dir, ['reset', '-q', commit]);
+    return { commit, undo };
+  } catch (e) {
+    await undo().catch(restoreFailed);
+    throw e;
+  }
+}
+
 /**
  * `brain/reads.json` with every long read's `commit` set to null (unknown keys kept); false when there is no record
  * or it cannot be read, and then it is left as it is.
@@ -454,10 +490,8 @@ async function restore(
     before: string;
     identity: { email: string | null; name: string | null };
     kept: { rel: string; text: string | null }[];
-    remoteAdded: boolean;
   },
 ): Promise<void> {
-  if (was.remoteAdded) await git.run(dir, ['remote', 'remove', 'origin']);
   const now = await headOf(git, dir);
   if (now !== was.before) await git.run(dir, ['reset', '-q', was.before]);
   for (const f of was.kept) {
@@ -475,7 +509,25 @@ async function restore(
   await git.run(dir, ['update-ref', '-d', PRE_SHARE_REF]);
 }
 
-/** Stops sharing: the brain keeps its folder and history (origin.json too) and becomes local again. */
+const STOP_WAIT_MS = 30_000;
+
+/** Runs `fn` with the brain's lock, waiting for a sync that has it: one under way would write down again what stops. */
+async function whenFree(dir: string, fn: () => Promise<void>): Promise<void> {
+  const until = Date.now() + STOP_WAIT_MS;
+  for (;;) {
+    const ran = await withBrainLock(dir, () => fn().then(() => true), {
+      busy: () => false,
+    });
+    if (ran) return;
+    if (Date.now() >= until) throw new Error(BUSY);
+    await sleep(100);
+  }
+}
+
+/**
+ * Stops sharing: the brain keeps its folder and history (origin.json too) and becomes local again. Nothing in a Teams
+ * folder is touched: its files are the colleagues' too.
+ */
 export async function stopSharing(
   d: Pick<ShareDeps, 'brains' | 'git' | 'signIn'>,
   brainId: string,
@@ -483,6 +535,15 @@ export async function stopSharing(
   const b = d.brains.get(brainId);
   if (!b) throw new Error(`Unknown brain ${brainId}`);
   if (!b.sharing) return;
+  if (isFolderHome(b.sharing)) {
+    await whenFree(b.path, () =>
+      withBrainGit(b.path, async () => {
+        await forgetFolder(d.git, b.path);
+        await d.brains.patch(brainId, { sharing: null });
+      }),
+    );
+    return;
+  }
   await withBrainGit(b.path, async () => {
     if ((await d.git.remotes(b.path)).includes('origin'))
       await d.git.run(b.path, ['remote', 'remove', 'origin']);
@@ -527,7 +588,8 @@ export async function leaveBrain(
     await d.git.run(dir, ['commit', '-q', '-m', LEAVE_MESSAGE, '--', rel]);
     return true;
   });
-  // Never throws: offline, the line stays on the server and the person still leaves.
-  if (committed) await d.sync?.push(brainId);
+  // Never throws: offline, the line stays on the server and the person still leaves. A Teams folder syncs also when an
+  // earlier try had made the commit: nothing else would send it.
+  if (committed || isFolderHome(b.sharing)) await d.sync?.push(brainId);
   await stopSharing(d, brainId);
 }

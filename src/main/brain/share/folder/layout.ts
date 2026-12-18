@@ -108,12 +108,34 @@ export async function readMarker(
   return parsed.data;
 }
 
+/** Whether a marker is there, readable or not. Asks for its name only, so OneDrive downloads nothing. */
+export async function markerThere(folder: string): Promise<boolean> {
+  try {
+    await fs.stat(markerPath(folder));
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+/** The marker's name and those of the copies OneDrive makes of it (`brain-LAPTOP.json`), as far as they are there. */
+export async function markerNames(folder: string): Promise<string[]> {
+  try {
+    const names = await fs.readdir(path.join(folder, CHANGES_DIR));
+    return names.filter((n) => /^brain.*\.json$/i.test(n));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+}
+
 /** Writes the marker once; refuses when one is there (even an unreadable one), so the first stays. */
 export async function writeMarker(
   folder: string,
   info: SharedFolderInfo,
 ): Promise<void> {
-  if ((await readTextIfExists(markerPath(folder))) !== null) {
+  if (await markerThere(folder)) {
     throw new Error('This folder already has a brain marker.');
   }
   await writeJsonAtomic(markerPath(folder), info);
@@ -129,8 +151,8 @@ export async function isFolder(p: string): Promise<boolean> {
   }
 }
 
-/** Every change file in every install folder, by folder then number. Rejects when `Shellie/` is missing. */
-export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
+/** The names of the install folders, sorted. Rejects when `Shellie/` is missing. */
+export async function listInstallDirs(folder: string): Promise<string[]> {
   const root = path.join(folder, CHANGES_DIR);
   const dirs: string[] = [];
   for (const d of await fs.readdir(root, { withFileTypes: true })) {
@@ -140,9 +162,14 @@ export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
     if (d.isDirectory() || (await isFolder(path.join(root, d.name))))
       dirs.push(d.name);
   }
-  dirs.sort();
+  return dirs.sort();
+}
+
+/** Every change file in every install folder, by folder then number. Rejects when `Shellie/` is missing. */
+export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
+  const root = path.join(folder, CHANGES_DIR);
   const out: ChangeFile[] = [];
-  for (const installDir of dirs) {
+  for (const installDir of await listInstallDirs(folder)) {
     const entries = await fs.readdir(path.join(root, installDir), {
       withFileTypes: true,
     });
