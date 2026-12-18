@@ -310,6 +310,24 @@ describe('takeBackOntology', () => {
     expect(await canTakeBackOntology(git, dir)).toBe(false);
   });
 
+  it('reads the history again only when HEAD moved', async () => {
+    await accepted();
+    let logs = 0;
+    const counting = {
+      run: (d: string, args: string[]) => {
+        if (args[0] === 'log') logs++;
+        return git.run(d, args);
+      },
+    };
+    expect(await canTakeBackOntology(counting, dir)).toBe(true);
+    expect(await canTakeBackOntology(counting, dir)).toBe(true);
+    expect(logs).toBe(1);
+    await write('wiki/c.md', PAGE('type: service\n'));
+    await commit(ONTOLOGY_TAKEN_BACK_MESSAGE);
+    expect(await canTakeBackOntology(counting, dir)).toBe(false);
+    expect(logs).toBe(2);
+  });
+
   it('is refused, changing nothing, when a later commit that is not the ontology changed one of its pages or the module', async () => {
     await accepted();
     await write(

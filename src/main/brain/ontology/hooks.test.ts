@@ -798,6 +798,35 @@ describe('pagesAddedSince', () => {
     const added = await pagesAddedSince(git, dir, at(0));
     expect([...added]).toEqual(['wiki/NEW.MD']);
   });
+  it('reads the log again only when HEAD or the time moved, and hands out a copy', async () => {
+    const t0 = Math.floor(Date.now() / 1000);
+    const at = (s: number) => new Date((t0 + s) * 1000).toISOString();
+    await commitAt('Brain: ontology accepted', at(0));
+    await write('wiki/new.md', page('New', '# New\n'));
+    await commitAt('Brain: capture sources/n.md', at(60));
+    let logs = 0;
+    const counting = {
+      run: (d: string, args: string[]) => {
+        if (args.includes('log')) logs++;
+        return git.run(d, args);
+      },
+    };
+    const first = await pagesAddedSince(counting, dir, at(0));
+    first.add('wiki/other.md');
+    expect([...(await pagesAddedSince(counting, dir, at(0)))]).toEqual([
+      'wiki/new.md',
+    ]);
+    expect(logs).toBe(1);
+    expect([...(await pagesAddedSince(counting, dir, at(120)))]).toEqual([]);
+    expect(logs).toBe(2);
+    await write('wiki/later.md', page('Later', '# Later\n'));
+    await commitAt('Brain: capture sources/l.md', at(180));
+    expect([...(await pagesAddedSince(counting, dir, at(0)))].sort()).toEqual([
+      'wiki/later.md',
+      'wiki/new.md',
+    ]);
+    expect(logs).toBe(3);
+  });
 });
 
 describe('saveRecord', () => {
