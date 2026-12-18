@@ -57,6 +57,16 @@ describe('askPrompt', () => {
     expect(keeper).toContain('one proposed change to a brain page');
   });
 
+  it('names the tracker of the project’s team on the failed-build menu line', () => {
+    const custom = { ...about, custom: true, make: true, out: '/o' };
+    expect(askPrompt(custom)).toContain(
+      "a member of the project's team in Azure DevOps, that failed",
+    );
+    expect(askPrompt({ ...custom, trackerName: 'GitHub' })).toContain(
+      "a member of the project's team in GitHub, that failed",
+    );
+  });
+
   it('marks the job and the ask with tags no text can know', () => {
     const a = askPrompt({ ...about, out: '/o' });
     const b = askPrompt({ ...about, out: '/o' });

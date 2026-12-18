@@ -780,7 +780,7 @@ describe('keeper row', () => {
   });
 
   it('says why when the project has no bots on purpose, else could not be read', () => {
-    const why = 'Bots for GitHub projects come in a later release.';
+    const why = 'The project has no bots here on purpose.';
     const r = rowOf({ bots: { ok: false, why } }, 'keeper');
     expect(r).toMatchObject({ tone: 'off', state: why, action: null });
     expect(rowOf({ bots: { ok: false } }, 'keeper')).toMatchObject({

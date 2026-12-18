@@ -53,7 +53,7 @@ describe('useBrainSources', () => {
     expect(result.current.dreams).toBeNull();
   });
 
-  it('asks no bots of a GitHub project, and says why', async () => {
+  it('asks a GitHub project’s bots like any project’s', async () => {
     useStore.setState({
       connections: [{ ...projectOf('g1'), provider: 'github' }],
     });
@@ -61,11 +61,8 @@ describe('useBrainSources', () => {
     const brain = brainView({ id: 'b1', connectionId: 'g1' });
     const { result } = renderHook(() => useBrainSources(brain, true));
     await flush();
-    expect(fetched().map((c) => c.channel)).not.toContain('bot:get');
-    expect(result.current.bots).toEqual({
-      ok: false,
-      why: 'Bots for GitHub projects come in a later release.',
-    });
+    expect(fetched().map((c) => c.channel)).toContain('bot:get');
+    expect(result.current.bots?.ok).toBe(true);
     useStore.setState({ connections: [] });
   });
 

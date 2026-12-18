@@ -15,7 +15,11 @@ import {
   type TagOps,
 } from '../../../shared/botTags';
 import type { ItemDetails } from '../../../shared/tracker';
-import type { BotItem, ItemPullRequest } from '../../services/AdoClient';
+import {
+  botItemKey,
+  type BotItem,
+  type ItemPullRequest,
+} from '../../../shared/botTracker';
 import type { ItemsPart } from '../../trackers/Tracker';
 import type { RunFolder } from '../prepare';
 import {
@@ -62,7 +66,7 @@ type Made = {
   tags: string[];
   notes: string[];
 };
-type Target = { adoProject: string; itemId: number };
+type Target = { place: string; itemId: number; repo: string | null };
 
 export const customOps = (botId: string): TagOps => tagOps(customTags(botId));
 
@@ -74,7 +78,7 @@ async function existingComment(
 ): Promise<string | null> {
   // Strict: a read that failed must never pass for "no comment yet".
   const comments = await d.tracker.items.comments(
-    { place: o.adoProject, id: o.itemId },
+    botItemKey(o.place, o.repo, o.itemId),
     {
       strict: true,
     },
@@ -94,24 +98,24 @@ const withChecked = (ops: TagOps, tags: string[], own: string[]) => [
 /** The bot's path through the driver, for the bot as `bot` has it (its name, its tags). */
 function customPath(
   d: CustomDeps,
-  adoProject: string,
+  place: string,
   bot: Pick<BotPage, 'id' | 'name'> & { blocks: BotBlocks },
 ): BotPath<BotItem, RunFolder, Made> {
   const ops = customOps(bot.id);
   const { blocks } = bot;
-  const at = (item: BotItem) => ({ adoProject, itemId: item.id });
+  const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
   return {
-    find: (o) => d.tracker.items.forBot(o.adoProject, o.itemId),
+    find: (o) => d.tracker.items.forBot(o.place, o.itemId, o.repo),
     gone: 'The work item is gone',
-    lock: itemLock(d, adoProject, ops),
+    lock: itemLock(d, place, ops),
     about: (item) => ({ title: item.title }),
     async prepare(item, job) {
       const [details, recent, prs] = await Promise.all([
-        d.tracker.items.details({ place: adoProject, id: item.id }),
-        d.tracker.items.recent(adoProject, RECENT_ITEMS),
+        d.tracker.items.details(botItemKey(place, item.repo, item.id)),
+        d.tracker.items.recent(place, RECENT_ITEMS),
         blocks.reads.includes('pull-requests')
           ? d.tracker.items
-              .pullRequests(adoProject, item.id)
+              .pullRequests(place, item.id, item.repo)
               .then((all) => all.filter((p) => p.merged))
           : [],
       ]);
@@ -158,7 +162,7 @@ function customPath(
                 {
                   name: job.bot.name,
                   person: d.person,
-                  workItemUrl: d.workItemUrl,
+                  workItemUrl: (id) => d.workItemUrl(id, item.repo),
                   pageTitle: folder.pageTitle,
                 },
               ),
@@ -184,7 +188,7 @@ function customPath(
           : await existingComment(d, at(item), bot.name);
       if (made.comment !== null && there === null) {
         await d.tracker.items.addComment(
-          { place: adoProject, id: item.id },
+          botItemKey(place, item.repo, item.id),
           made.comment,
         );
         wrote();
@@ -233,7 +237,7 @@ function customPath(
 }
 
 const jobPath = (d: CustomDeps, o: BotJob) =>
-  customPath(d, o.adoProject, { ...o.bot, blocks: blocksOf(o.bot) });
+  customPath(d, o.place, { ...o.bot, blocks: blocksOf(o.bot) });
 
 export const customItem = (d: CustomDeps, o: BotJob): Promise<BotResult> =>
   runBot(d, jobPath(d, o), o);
@@ -247,9 +251,9 @@ export const postCustomTry = (
   d: CustomDeps,
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     runId: string;
     /** The bot as its page has it now: the name its comment is known by, the tags it may still set. */
     bot: { id: string; name: string; blocks: BotBlocks };
   },
-) => postTried(d, customPath(d, o.adoProject, o.bot), o);
+) => postTried(d, customPath(d, o.place, o.bot), o);

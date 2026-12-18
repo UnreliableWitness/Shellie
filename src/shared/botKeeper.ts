@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compareNames } from './text';
 
 /**
  * What the Brain keeper keeps in the brain (`brain/keeper.json`), so every colleague's Shellie has it: the pull
@@ -28,6 +29,8 @@ const ProposalSchema = z.object({
   id: z.string(),
   /** The closed work item it came from, and the pull requests that run read. */
   itemId: z.number().int(),
+  /** The repository the item's number counts in (GitHub); absent on Azure DevOps. */
+  repo: z.string().optional(),
   itemTitle: z.string(),
   prs: z.array(z.number().int()),
   /** The brain page, `wiki/<file>.md`; `before` empty means the page is new. */
@@ -52,6 +55,7 @@ export type KeeperProposal = z.infer<typeof ProposalSchema>;
 const QuestionSchema = z.object({
   id: z.string(),
   itemId: z.number().int(),
+  repo: z.string().optional(),
   itemTitle: z.string(),
   question: z.string(),
   by: z.string(),
@@ -74,6 +78,24 @@ export const KeeperFileSchema = z.object({
   questions: z.array(QuestionSchema).default([]),
 });
 export type KeeperFile = z.infer<typeof KeeperFileSchema>;
+
+/**
+ * The key the keeper's record keeps a pull request under: its number where numbers count across the place (Azure
+ * DevOps, as it always was), `<repo>#<number>` where they count per repository (GitHub).
+ */
+export const keeperPrKey = (
+  pr: { id: number; repo: string },
+  perRepo: boolean,
+): string => (perRepo ? `${pr.repo}#${pr.id}` : String(pr.id));
+
+/** Numbers in their order, then the keys with a repository by name. */
+const byPrKey = (a: string, b: string): number => {
+  const x = /^\d+$/.test(a);
+  const y = /^\d+$/.test(b);
+  if (x && y) return Number(a) - Number(b);
+  if (x !== y) return x ? -1 : 1;
+  return a.localeCompare(b);
+};
 
 export const emptyKeeper = (): KeeperFile => ({
   format: 1,
@@ -103,7 +125,7 @@ export function mergeKeeper(ours: KeeperFile, theirs: KeeperFile): KeeperFile {
   return {
     format: 1,
     prs: Object.fromEntries(
-      Object.entries(prs).sort(([a], [b]) => Number(a) - Number(b)),
+      Object.entries(prs).sort(([a], [b]) => byPrKey(a, b)),
     ),
     proposals: firstAnswers([...ours.proposals, ...theirs.proposals]),
     questions: firstAnswers([...ours.questions, ...theirs.questions]),
@@ -127,7 +149,7 @@ function firstAnswers<
       byId.set(p.id, p);
   }
   return [...byId.values()].sort(
-    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+    (a, b) => compareNames(a.at, b.at) || compareNames(a.id, b.id),
   );
 }
 

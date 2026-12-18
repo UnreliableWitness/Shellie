@@ -98,11 +98,33 @@ describe('BotStore', () => {
       count: 2,
       lastAt: '2026-12-05T10:01:00.000Z',
     });
-    expect(s.skippedItems('p1', 60 * 60_000)).toEqual([7]);
+    expect(s.skippedItems('p1', 60 * 60_000)).toEqual(['7']);
     now += 61 * 60_000;
     expect(s.skippedItems('p1', 60 * 60_000)).toEqual([]);
     await s.clearItem('p1', 7);
     expect(s.itemFailures('p1', 7)).toBeNull();
+  });
+  it('keeps the failures of #3 of two repositories apart', async () => {
+    const s = await open();
+    expect(await s.itemFailed('p1', { repo: 'web', itemId: 3 })).toBe(1);
+    expect(s.itemFailures('p1', { repo: 'api', itemId: 3 })).toBeNull();
+    expect(s.itemFailures('p1', 3)).toBeNull();
+    expect(s.skippedItems('p1', 60 * 60_000)).toEqual(['web#3']);
+    await s.clearItem('p1', { repo: 'api', itemId: 3 });
+    expect(s.itemFailures('p1', { repo: 'web', itemId: 3 })?.count).toBe(1);
+    await s.clearItem('p1', { repo: 'web', itemId: 3 });
+    expect(s.skippedItems('p1', 60 * 60_000)).toEqual([]);
+  });
+  it('reads runs kept before they named a repository', async () => {
+    await fs.writeFile(
+      path.join(dir, 'bots.json'),
+      JSON.stringify({ version: 1, projects: { p1: { runs: [run('r1')] } } }),
+    );
+    const s = await open();
+    expect(s.run('p1', 'r1')?.itemId).toBe(7);
+    expect(s.run('p1', 'r1')?.repo ?? null).toBeNull();
+    await s.start('p1', run('r2', { repo: 'web', itemId: 3 }));
+    expect((await open()).run('p1', 'r2')?.repo).toBe('web');
   });
   it('counts setup failures in a row and switches off at five', async () => {
     const s = await open();

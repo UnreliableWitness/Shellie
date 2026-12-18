@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { WIKI_LIMITS } from '../../../shared/botWiki';
-import type { BotWikiPage } from '../../services/AdoClient';
+import type { BotWikiPage } from '../../../shared/botTracker';
 
 /** A page as the run read it: what a change is checked against, and the ETag its save names. */
 export type WikiRead = Pick<BotWikiPage, 'content' | 'etag'>;

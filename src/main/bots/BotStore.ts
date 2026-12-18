@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { BotReportSchema } from '../../shared/bots';
+import { jobKey, type BotTarget } from '../../shared/botTracker';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
 /** How many runs a project keeps. */
@@ -14,6 +15,8 @@ const RunSchema = z.object({
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
   kind: z.enum(['triage', 'keeper', 'custom']).optional(),
   itemId: z.number().int(),
+  /** The repository `itemId` counts in (`BotTarget.repo`); absent on Azure DevOps, and on runs from before it was kept. */
+  repo: z.string().nullable().optional(),
   itemTitle: z.string(),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
@@ -144,7 +147,7 @@ export type BotRun = z.infer<typeof RunSchema>;
 
 const ProjectSchema = z.object({
   runs: z.array(RunSchema).default([]),
-  /** Items that failed on this computer, by id. */
+  /** Items that failed on this computer, by their key (`jobKey`: the id on Azure DevOps). */
   items: z
     .record(
       z.string(),
@@ -161,7 +164,7 @@ const ProjectSchema = z.object({
   lastLook: z.number().nullable().default(null),
   /**
    * The closed items the Brain keeper looked at here and left alone, untouched: everything closed before `mark`,
-   * and the items in `passed` (id to closed date) from `mark` on.
+   * and the items in `passed` (key, `jobKey`, to closed date) from `mark` on.
    */
   keeper: z
     .object({
@@ -190,6 +193,9 @@ const FileSchema = z.object({
   projects: z.record(z.string(), ProjectSchema),
 });
 type BotFile = z.infer<typeof FileSchema>;
+
+const keyOf = (t: number | BotTarget): string =>
+  jobKey(typeof t === 'number' ? { repo: null, itemId: t } : t);
 
 /** What bots did on this computer, per project (`<dataDir>/bots.json`). Nothing here leaves the computer. */
 export class BotStore {
@@ -281,35 +287,41 @@ export class BotStore {
     return this.finish(project, id, { feedback });
   }
 
+  /** A target's failures here; a bare number is an item without a repository (Azure DevOps). */
   itemFailures(
     project: string,
-    itemId: number,
+    target: number | BotTarget,
   ): { count: number; lastAt: string } | null {
-    return this.project(project)?.items[String(itemId)] ?? null;
+    return this.project(project)?.items[keyOf(target)] ?? null;
   }
 
-  /** Counts one more failure of the item on this computer; the new count. */
-  async itemFailed(project: string, itemId: number): Promise<number> {
+  /** Counts one more failure of the target on this computer; the new count. */
+  async itemFailed(
+    project: string,
+    target: number | BotTarget,
+  ): Promise<number> {
+    const key = keyOf(target);
     let count = 0;
     await this.write(project, (p) => {
-      count = (p.items[String(itemId)]?.count ?? 0) + 1;
-      p.items[String(itemId)] = { count, lastAt: this.iso() };
+      count = (p.items[key]?.count ?? 0) + 1;
+      p.items[key] = { count, lastAt: this.iso() };
     });
     return count;
   }
 
-  clearItem(project: string, itemId: number): Promise<void> {
+  clearItem(project: string, target: number | BotTarget): Promise<void> {
+    const key = keyOf(target);
     return this.write(project, (p) => {
-      delete p.items[String(itemId)];
+      delete p.items[key];
     });
   }
 
-  /** The items that failed here less than `withinMs` ago: left alone for now. */
-  skippedItems(project: string, withinMs: number): number[] {
+  /** The keys (`jobKey`) of the targets that failed here less than `withinMs` ago: left alone for now. */
+  skippedItems(project: string, withinMs: number): string[] {
     const since = this.now() - withinMs;
     return Object.entries(this.project(project)?.items ?? {})
       .filter(([, v]) => Date.parse(v.lastAt) > since)
-      .map(([id]) => Number(id));
+      .map(([key]) => key);
   }
 
   setup(project: string): Project['setup'] {

@@ -17,7 +17,7 @@ import {
 } from '../components/bots/WaitingList';
 import {
   BOT_CHIP,
-  BOTS_DO,
+  botsDo,
   computerNearer,
   keeperWeekWords,
   nowLine,
@@ -34,15 +34,22 @@ import {
   weekWords,
 } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
-import { useBotsState, useBotTeam } from '../components/bots/useBots';
+import {
+  useBotsState,
+  useBotTeam,
+  useTrackerWords,
+} from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, plural } from '../format';
+import { jobKey } from '../../shared/botTracker';
 import { useStore, type Screen } from '../store';
 
 type Row = {
   key: string;
   at: string;
   itemId: number;
+  /** The repository the item's number counts in (GitHub); null on Azure DevOps. */
+  repo: string | null;
   title: string;
   ranOn: string;
   said: string | null;
@@ -67,6 +74,7 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     key: `run:${r.id}`,
     at: r.endedAt ?? r.startedAt,
     itemId: r.itemId,
+    repo: r.repo ?? null,
     title: r.itemTitle,
     ranOn: 'This computer',
     // A keeper's or a custom bot's run says what it came to; a Triage's that posted says it with its tags.
@@ -99,16 +107,19 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     running: r.outcome === 'running',
   }));
   // What colleagues' computers show here is Triage's work: only this computer's own triage of an item replaces it.
+  const keyOf = (t: { itemId: number; repo?: string | null }) =>
+    jobKey({ itemId: t.itemId, repo: t.repo ?? null });
   const posted = new Set(
     v.runs
       .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
-      .map((r) => r.itemId),
+      .map(keyOf),
   );
   const theirs: Row[] = [
     ...(team?.claims ?? []).map((c) => ({
-      key: `claim:${c.itemId}`,
+      key: `claim:${keyOf(c)}`,
       at: c.since,
       itemId: c.itemId,
+      repo: c.repo ?? null,
       title: c.title,
       ranOn: computerOf(c.by),
       said: 'Triaging…',
@@ -123,11 +134,12 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
       done: false,
     })),
     ...(team?.triaged ?? [])
-      .filter((t) => !posted.has(t.itemId))
+      .filter((t) => !posted.has(keyOf(t)))
       .map((t) => ({
-        key: `item:${t.itemId}`,
+        key: `item:${keyOf(t)}`,
         at: t.at,
         itemId: t.itemId,
+        repo: t.repo ?? null,
         title: t.title,
         ranOn: computerOf(t.by),
         said: null,
@@ -135,7 +147,11 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
         size: t.size,
         risk: t.risk,
         tokens: null,
-        open: { kind: 'bot-run', itemId: t.itemId } as Screen,
+        open: {
+          kind: 'bot-run',
+          itemId: t.itemId,
+          ...(t.repo ? { repo: t.repo } : {}),
+        } as Screen,
         retry: false,
         botId: null,
         running: false,
@@ -208,6 +224,7 @@ function RunMark({ row }: { row: Row }) {
 export function BotsScreen() {
   const go = useStore((s) => s.go);
   const { view, failed, retry, project } = useBotsState();
+  const words = useTrackerWords();
   const { team, failed: teamFailed } = useBotTeam(
     view && view.bots.length > 0 ? project : null,
   );
@@ -359,7 +376,7 @@ export function BotsScreen() {
         )}
         {emptyLine && (
           <section aria-label="Now" className="card bots-empty">
-            <p className="bots-empty-what">{BOTS_DO}</p>
+            <p className="bots-empty-what">{botsDo(words)}</p>
             {/* Bots not on here: where they run instead. */}
             {view.bots.length > 0 && emptyLine.sub && (
               <p className="muted small">{emptyLine.sub}</p>
@@ -598,8 +615,11 @@ export function BotsScreen() {
                           {itemName(
                             view.running.itemId,
                             view.running.itemTitle,
+                            view.running.repo,
                           )}
                         </>
+                      ) : b.notYet ? (
+                        <span className="muted">{b.notYet}</span>
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
@@ -714,8 +734,8 @@ export function BotsScreen() {
             </div>
             {teamFailed && (
               <p className="muted small" role="status">
-                Could not ask Azure DevOps what your colleagues&rsquo; computers
-                did. These are this computer&rsquo;s runs.
+                Could not ask {words.tracker} what your colleagues&rsquo;
+                computers did. These are this computer&rsquo;s runs.
               </p>
             )}
             {filters.length > 2 && (
@@ -736,7 +756,7 @@ export function BotsScreen() {
             {shown.length === 0 ? (
               <p className="muted">
                 {rows.length === 0
-                  ? 'No runs yet. A bot starts on a new or closed work item, a pull request or a failed build.'
+                  ? `No runs yet. A bot starts on a new or closed ${words.item}, a pull request or a failed build.`
                   : 'No runs like that.'}
               </p>
             ) : (
@@ -773,12 +793,12 @@ export function BotsScreen() {
                               title={r.title}
                               onClick={() => r.open && go(r.open)}
                             >
-                              <ItemId id={r.itemId} />
+                              <ItemId id={r.itemId} repo={r.repo} />
                               <span className="bot-run-title">{r.title}</span>
                             </button>
                           ) : (
                             <span className="bot-run-open" title={r.title}>
-                              <ItemId id={r.itemId} />
+                              <ItemId id={r.itemId} repo={r.repo} />
                               <span className="bot-run-title">{r.title}</span>
                             </span>
                           )}
@@ -809,6 +829,7 @@ export function BotsScreen() {
                                     project,
                                     r.itemId,
                                     r.botId ?? undefined,
+                                    r.repo,
                                   ),
                                 )
                               }

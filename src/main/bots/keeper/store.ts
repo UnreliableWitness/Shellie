@@ -58,6 +58,8 @@ export function noteRun(
   o: {
     itemId: number;
     prs: number[];
+    /** The keys the record keeps the pull requests under (`keeperPrKey`); their numbers when left out. */
+    prKeys?: string[];
     at: string;
     proposal: KeeperProposal | null;
     question?: KeeperQuestion | null;
@@ -65,8 +67,8 @@ export function noteRun(
 ): Promise<'stored' | 'duplicate' | 'noted'> {
   return commitMade(d, brainDir, async () => {
     const file = await readKeeper(brainDir);
-    for (const id of o.prs)
-      file.prs[String(id)] ??= { item: o.itemId, at: o.at };
+    for (const key of o.prKeys ?? o.prs.map(String))
+      file.prs[key] ??= { item: o.itemId, at: o.at };
     const duplicate = o.proposal !== null && isDuplicate(file, o.proposal);
     if (o.proposal && !duplicate) file.proposals.push(o.proposal);
     if (o.question) file.questions.push(o.question);

@@ -3,6 +3,10 @@ import { z } from 'zod';
 export const TrackerProviderSchema = z.enum(['azure-devops', 'github']);
 export type TrackerProvider = z.infer<typeof TrackerProviderSchema>;
 
+/** The tracker's name as people know it. */
+export const trackerName = (c: { provider?: TrackerProvider }): string =>
+  c.provider === 'github' ? 'GitHub' : 'Azure DevOps';
+
 /**
  * Whether a connection offers what only Azure DevOps has: the brain's wiki import and sharing a brain through the
  * project (and finding brains shared that way). False for a GitHub project.

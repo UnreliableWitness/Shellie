@@ -93,21 +93,25 @@ Shellie brain - Webshop/
   Shellie/                       the change files
     brain.json
     dries-3f2a9c/
-      000001-ab12cd3.bundle
-      000002-9e8f7a6.bundle
+      000001-ab12cd34ef56-all.bundle
+      000002-9e8f7a6b5c4d.bundle
     anna-77b01e/
-      000001-5c4d3e2.bundle
+      000001-5c4d3e2f1a0b.bundle
 ```
 
 - `brain.json` is written once, at share, and never changed: format version, an id for this shared brain, the brain's
-  name, the tracker organization and project, who shared it and when. The keeper stays in `brain/origin.json` inside
-  the brain. A format newer than this Shellie knows says "update Shellie" and syncs nothing.
+  name, the tracker organization and project, the root commit (the share's), who shared it and when. A change file not
+  built on that root is skipped. The keeper stays in `brain/origin.json` inside the brain. A format newer than this
+  Shellie knows says "update Shellie" and syncs nothing.
 - Each install has one subfolder: the person's name as a slug plus the start of the install id. Only that install
   writes there.
 - A change file is a git bundle: the commits the sender has that no change file it knows of holds, with the commits
   they build on named as prerequisites. Its number is one above the highest in both the folder and the machine's own
-  record. A name is never used twice, and Shellie never changes or deletes a change file.
-- A file is written under a temporary name and renamed. Readers ignore every name that does not match the pattern.
+  record (nine digits at most). After the number come the first 12 characters of the file's last commit, and a
+  starting point ends in `-all`. A name is never used twice, and Shellie never changes or deletes a change file.
+- A file is written under a temporary name, then put under its own name as a hard link, or where the volume has none as a
+  copy that fails if the name is taken. So nothing is ever replaced. The temporary file then goes, also when that
+  failed. Readers ignore every name that does not match the pattern.
 
 ### Sending
 
@@ -121,9 +125,11 @@ Sending cannot be rejected. It works while OneDrive is offline too: the file wai
 Shellie lists the folder when the app starts, before each job, when the Brain page opens, on Sync now, and every minute
 while the app is open **(call: listing a local folder is cheap)**. It does not rely on file-change events.
 
-Each change file not read before is copied to a private place with a time limit, checked and fetched into the brain's
-own repo, with git's object checks on. A file that is incomplete, or whose prerequisites have not arrived, is left and
-tried again at the next look. Every file is read once.
+Each change file not read before is read in place by git, checked and fetched into the brain's own repo, with git's
+object checks on. git gets 60 seconds per file, and after two files ran out of time the rest wait for the next look. A
+file that is incomplete, or whose prerequisites have not arrived, is left and tried again at the next look. Every file
+is read once. An install folder is listed also when it reads as a link, as a OneDrive folder kept in the cloud does on
+Windows.
 
 ### The line: one result from the same files
 
@@ -146,20 +152,32 @@ The line so far wins each clash, in the role "the server" has in the shared-brai
 merged has the role "ours". The team's work therefore beats one laptop that was offline for a week, which is what
 happens today. **(call: the order itself)**
 
+A brain file of Shellie's own (`brain/state.json` and the others with a merge rule) that one side cannot read, as it is
+not JSON or not of a shape this Shellie knows, loses to the other side. If neither side can be read, the line so far
+wins. Only the two texts decide, so every laptop makes the same merge, and one bad file never stops the team. The side
+that loses only loses that file's bookkeeping: its pages are in the merge. The git way still stops on such a file, as
+there it never leaves the laptop that made it.
+
 **Merges are the same everywhere.** A merge commit's content, parents, author, dates and message depend only on the two
 commits merged: a fixed Shellie identity, the later of the parents' dates, no signing, no use of the current time (a kept
 note in `sources/notes/` is named and dated from the commit it came from). Two machines with the same heads then
 make the same commit.
 
 **A merge is never sent on its own.** It travels only underneath a person's or a job's later commit. So Shellies do not
-answer each other's merges. If two Shellie versions, or two git versions, merge slightly differently, the machines differ
+answer each other's merges. This holds for Shellie's merges: a merge a person resolved by hand is sent, so their choice
+is never dropped, and a starting point's last commit can be a merge. If two Shellie versions, or two git versions, merge slightly differently, the machines differ
 only until the next real change is sent: that change is then the single head and everyone takes it.
 
 **Moving the brain onto the line.** Always in this order: commit outside edits (as now), send what is unsent without
 waiting for the quiet period, compute the line with the file just sent included, move the brain's branch to it. Clashes are
 therefore only ever decided by the fixed rule, never by a local merge. The branch moves also when the line does not
 contain its last merge: only merges Shellie made itself can be left behind this way. If a commit was made between sending
-and moving, Shellie starts over.
+and moving, Shellie starts over. A commit made during the move itself is kept and sent.
+
+An ignored file in the move's way is no person's work in progress: it is moved into the brain's git folder, where it is
+kept, and the move goes on. If git fails half-way through a move, what it wrote goes back: each path the move changes
+that now holds exactly the line's text, or is gone where the line deletes it. A path holding anything else is the
+person's and stays.
 
 A brain **held** for a possible secret cannot send, so it does not move either: it stays as it is until the scrub, jobs
 go on, and the status says colleagues' changes wait too. (With a git home a held brain still pulls; that does not
@@ -177,18 +195,21 @@ The machine that lost may not be the one that merged, and it may never come back
 history, where every Shellie can read them:
 
 - A merge commit names at the end of its message each commit that lost a page, and the page.
-- The commit that makes up for it names the lost commit as redone.
+- The commit that makes up for it is an empty commit of its own that names the lost commit as redone.
 - A loss in the line's history with no such commit after it is **open**.
 
 Who acts on an open loss:
 
-- **The machine that made the lost commit** runs the job again as soon as it sees the loss, with today's limit on repeats.
-  It remembers what it has started, so it starts each once.
+- **The machine that made the lost commit** runs the job again as soon as it sees the loss. It remembers what it has
+  started, so it starts each lost commit once. Today's limit on repeats is not in step 1: a job run again is a new
+  commit, which can lose again, and one source ran again 6 times in the simulation.
 - **The keeper**, for any loss still open an hour after the keeper's Shellie first saw it, whatever the job: capture, long
   read or settle. The hour counts from that moment, not from the date of a commit, which can be days old. **(call)**
 - A job that fails or keeps losing is shown as failed with Retry, as today, and its loss stays open.
 
-A lost **outside edit** is kept by the merge as a note in `sources/notes/`, as today. The machine that made the edit
+A lost **outside edit** is kept by the merge as a note in `sources/notes/`, as today, and so is a lost dream change.
+When a scrub of the head wins a page, as the line so far still holds the value, the line's jobs on that page are named
+as lost and its edit is kept as a note with every scrubbed value masked. The machine that made the edit
 captures the note. For this home the existing keeper rule for uncaptured sources also counts its hour from when the keeper
 first saw the source. The list of captured sources in `brain/state.json` keeps its format and its merge rule.
 
@@ -197,8 +218,9 @@ first saw the source. The list of captured sources in `brain/state.json` keeps i
 A new colleague should not have to download thousands of small files, and a folder somebody emptied should be
 repairable. Both use a change file that holds the whole line, with no prerequisites.
 
-- The keeper's Shellie writes one when more than 200 change files have been added since the last **(call)**. A joining
-  Shellie reads the newest one first, and then only files it still needs. Older files stay.
+- The keeper's Shellie writes one when more than 200 change files have been added since the last **(call)**. A new
+  keeper writes one extra, as its own count starts at nothing. A joining Shellie reads the newest one first, and then
+  only files it still needs. Older files stay.
 - When change files this machine once read are gone from the folder, it says so and offers **Fill the folder again**.
   It never does this on its own, because a OneDrive that was just signed out looks the same.
 
@@ -334,7 +356,7 @@ says where the older history is.
 
 ### Safety
 
-- The secrets scan before every send is unchanged. Scrub says that files already sent stay in the folder and in
+- The secrets scan runs before every send, as now, and also looks into merges made by hand, which are sent. Scrub says that files already sent stay in the folder and in
   SharePoint's history, so a real secret must be changed.
 - Anyone who can edit the channel's files can change the brain, the skills its agents run included. This is what access to
   the repo means today, but a channel often has more people, so the dialog says it.
@@ -353,11 +375,66 @@ Each step is usable and released on its own.
    the connector. If it cannot read Markdown there, stop and come back to the owner about the format.
 4. **Moving** a brain from a git repo, with a fresh start.
 
+## What step 2 must handle (found while building step 1)
+
+**Lock and cost**
+
+- A sync holds the brain's git lock while a cloud-only file hangs, up to two minutes. Looking every minute would block
+  jobs and commits almost all the time. Files that ran out of time need a growing pause.
+- A sync with nothing to do is 13 git calls, plus about 4 per file that cannot be read. Skip it when the listing, HEAD
+  and the waiting files are unchanged.
+- `mayStillSend` runs inside that lock and must not call `withBrainGit`, which would wait for itself.
+
+**Big files**
+
+- Decide together on a limit by size, the pause, and clearing `tmp_pack_*` older than an hour. A starting point that
+  never fits in 60 seconds leaves a partial pack on every try, so the disk can fill.
+- Stop git when the app quits.
+- A starting point whose last commit is a merge is read in full by every member, though they already have it.
+
+**Jobs**
+
+- Clear `started` when a job did not end well.
+- Put the limit on repeats back, and weigh a keeper's wait longer than an hour. Redoing lost work cost 1.48 runs per
+  source on average in the simulation, and 6 at worst.
+- Capture the notes on the machine that made the edit.
+
+**Versions**
+
+- Two versions that write `index.md` differently can answer each other with `Brain: index` commits, as `refreshIndex`
+  makes a commit that is sent.
+- Check that git is at least 2.33 at share and join.
+- A new `schemaVersion` of a brain file must also raise the folder's format in `brain.json`. An older Shellie now lets
+  a `state.json` it cannot read lose a clash instead of stopping, so without that it would drop a newer one's
+  bookkeeping.
+
+**Safety**
+
+- A secrets check that covers merges made by hand.
+- A scrub for a folder brain without `BrainSync.fold`, covering `refs/shellie/kept/*`.
+
+**Status**
+
+- Show long waits, a merge that keeps failing and from whom, an install folder that cannot be read, `wholeError`, files
+  moved aside, and `dirty` that lasts.
+
+**Share and join**
+
+- Set the commit identity after a join.
+- Adopt a start that died.
+- Fill a folder again that also lost its marker.
+- Catch a duplicate `brain.json`.
+
+**For real, on Windows**
+
+- Placeholder files and folders, hard links being uploaded, and the time limit.
+
 ## Verification
 
 - **A simulation** of two to five laptops on plain folders: random edits, jobs, clashes and joins, with files delayed,
   reordered, cut short, or withheld for a week. After everything is delivered: every laptop has the same files, no merge
-  goes out on its own, no loss is open, no job ran again more often than it lost (plus once for a
+  of Shellie's goes out on its own (a merge resolved by hand is sent, and a starting point can end in a merge), no
+  loss is open, no job ran again more often than it lost (plus once for a
   keeper who stepped in), every lost edit is a note, and every recorded commit id exists. Failing
   runs are replayable from their seed.
 - The merge gives the same commit id in two separate folders with different clocks, names and git settings.
@@ -368,9 +445,8 @@ Each step is usable and released on its own.
 
 ## Left to the builder
 
-- Where the line and the installs' commits are kept in the brain's repo. Keeping the line under the name the code already
-  compares with (`SERVER` in `share/gitUtil.ts`) would leave most of `BrainSync`, `keeper.ts` and the unsent count
-  unchanged.
+- Where the line and the installs' commits are kept in the brain's repo. Step 1 keeps the heads as refs in
+  `refs/shellie/heads/`, and after a move the line is HEAD.
 - How `BrainSync` is split between a git home and a folder home.
 - How the line is computed away from the brain folder, and caching it while the heads are the same.
 - How to find OneDrive's folders and whether it runs, per platform, and how deep to look.
