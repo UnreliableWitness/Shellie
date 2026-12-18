@@ -26,7 +26,8 @@ import {
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const VALUE = 'Hunter2*secret';
+// Special to git patterns and regular expressions, yet allowed in a Windows file name (a `*` is not).
+const VALUE = 'Hunter2[se]cret';
 
 let tmp: string;
 let shared: string;
