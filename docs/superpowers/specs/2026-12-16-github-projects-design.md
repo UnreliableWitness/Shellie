@@ -433,10 +433,21 @@ DevOps class). Left for later, from its reviews and walks:
 Step 3 is built (`docs/changes/2026-12-17-github-projects-sprints.md`). Left for later:
 
 - Closed issues count toward the 2,000-item board read.
-- Home's pull request lists (reviews, team reviews, my pull requests) are empty for GitHub projects.
+- Home's pull request lists (reviews, team reviews, my pull requests) are empty for GitHub projects. Done in step 4.
 - After Add repo, the issue picked in the picker is not carried back to the New task screen.
 - With several connections of one owner, a workspace is matched by the Shellie repository name.
 - Week is unchanged. It never used sprints.
+
+## What step 4 left
+
+Step 4 is built (`docs/changes/2026-12-17-github-projects-bots.md`). Left for later:
+
+- The Wiki keeper for GitHub projects, as its own pull request (a clone of `<repo>.wiki.git`).
+- Pull requests from forks are left out of the bots.
+- Each claim on GitHub takes 3 seconds more (the settle before the read-back).
+- A summary may say "version 1003" (force pushes times 1000 plus position).
+- A look in the seconds before GitHub records a force push may mark a rebased head as checked.
+- `/user/teams` with fine-grained tokens is unknown.
 
 ## Checking it
 

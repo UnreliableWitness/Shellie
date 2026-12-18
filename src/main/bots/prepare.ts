@@ -4,7 +4,7 @@ import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
 import type { ItemDetails } from '../../shared/tracker';
 import { unattendedConfig } from '../dreams/dreamGit';
-import type { BotItem, ItemPullRequest } from '../services/AdoClient';
+import type { BotItem, ItemPullRequest } from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import {
   firstLines,
@@ -20,6 +20,7 @@ import {
  *   <root>/work/items.md         the project's recent items, one line each
  *   <root>/work/brain/           index.md and wiki/**.md, copied, with ontology/*.yaml and related.md (the pages closest to the item)
  *   <root>/work/prs/<id>.md      a Brain keeper's run only: each merged pull request with what it changed
+ *                                (`<repo>-<id>.md` where numbers count per repository, GitHub)
  *   <root>/work/repos/<name>/    each repo at its fetched base branch (a detached worktree, kept between runs)
  *   <root>/out/                  empty; the only place the agent may write (beside `work`, never inside it)
  *
@@ -39,6 +40,8 @@ export type RunFolder = {
   pageText: (page: string) => string | null;
   /** The pull requests whose file is there. */
   prs: number[];
+  /** Their files under `prs/`, in the same order. */
+  prFiles: string[];
   pageTitle: (page: string) => string;
   /** The file's line count; null when it is not a file inside that repo. */
   fileLines: (repo: string, file: string) => number | null;
@@ -217,6 +220,8 @@ export async function prepareRun(
     recent: BotItem[];
     /** A Brain keeper's run: the merged pull requests to lay beside the item. */
     prs?: ItemPullRequest[];
+    /** The pull requests are numbered per repository (GitHub): each file is named with its repository too. */
+    prsByRepo?: boolean;
     /** A bot that may not read the brain: the folder gets none. */
     noBrain?: boolean;
     /** Sleep, quit or Stop: no further repo is placed. */
@@ -310,6 +315,7 @@ export async function prepareRun(
     }
 
   const prs: number[] = [];
+  const prFiles: string[] = [];
   if (o.prs && o.prs.length > 0) {
     const dir = path.join(work, 'prs');
     await fsp.mkdir(dir, { recursive: true });
@@ -320,9 +326,11 @@ export async function prepareRun(
         notes.push(
           `What pull request ${pr.id} changed could not be read on this computer`,
         );
+      // `#8` of two GitHub repositories are two pull requests: two files.
+      const file = o.prsByRepo ? `${pr.repo}-${pr.id}.md` : `${pr.id}.md`;
       await fsp.writeFile(
-        path.join(dir, `${pr.id}.md`),
-        `# Pull request ${pr.id}: ${cell(pr.title)}
+        path.join(dir, file),
+        `# Pull request ${o.prsByRepo ? `${pr.repo}#` : ''}${pr.id}: ${cell(pr.title)}
 
 Repository: ${cell(pr.repo)}
 
@@ -342,6 +350,7 @@ ${diff}
 `,
       );
       prs.push(pr.id);
+      prFiles.push(file);
     }
   }
 
@@ -373,6 +382,7 @@ ${diff}
       return exact ? fs.readFileSync(real, 'utf8') : null;
     },
     prs,
+    prFiles,
     pageTitle: (p) => {
       const real = page(p);
       const name = path.posix.basename(p, '.md');

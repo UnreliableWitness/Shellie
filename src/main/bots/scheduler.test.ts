@@ -11,7 +11,7 @@ import {
   type BotPageRead,
   type BotsSettings,
 } from '../../shared/bots';
-import type { BotItem } from '../services/AdoClient';
+import { placeIds, type BotItem } from '../../shared/botTracker';
 import { BotStore } from './BotStore';
 
 import {
@@ -172,7 +172,7 @@ let customJobs: TriageJob[];
 let prJobs: TriageJob[];
 let fixJobs: TriageJob[];
 let failedBuilds: number[];
-let prLooks: { bot: string; skip: number[] }[];
+let prLooks: { bot: string; skip: string[] }[];
 let mergedJobs: TriageJob[];
 let mergedPrs: number[];
 let mergedNote: string | null;
@@ -180,7 +180,7 @@ let openPrs: number[];
 let customNew: number[];
 let customClosed: number[];
 let asked: string[];
-let keeperLooks: { since: string; skip: number[]; staleBefore: string }[];
+let keeperLooks: { since: string; skip: string[]; staleBefore: string }[];
 let flags: {
   room: boolean;
   computerRoom: boolean;
@@ -195,14 +195,14 @@ let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
 /** The organization and project the connection points at now. */
-let place: string;
+let onFor: string;
 
-const item = (id: number) => ({ id }) as BotItem;
+const item = (id: number) => ({ id, repo: null }) as BotItem;
 const start = (over: Partial<BotSchedulerDeps> = {}) =>
   startBotScheduler({
     settings: () => ({ projects: settings }),
     store,
-    project: () => ({ adoProject: 'Shellie', brainDir: '/brain', place }),
+    project: () => ({ place: 'Shellie', brainDir: '/brain', onFor }),
     readPages: async () => ({
       bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
       broken: pages.flatMap((p) =>
@@ -211,8 +211,10 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     }),
     tracker: () => ({
       marks: {
-        botCandidates: async (_p, since, exclude = [], tags) => {
+        botCandidates: async (_p, since, skip = [], tags) => {
           if (lookFails) throw lookFails;
+          // As Azure DevOps is asked: the ids among the keys.
+          const exclude = placeIds(skip);
           looks.push({ since, exclude });
           asked.push(`new ${tags?.done}`);
           // Each bot sees the items its own tags are not on: the fake's candidates are Triage's.
@@ -374,7 +376,7 @@ beforeEach(async () => {
     dream: false,
   };
   lookFails = null;
-  place = 'https://dev.azure.com/org/shellie';
+  onFor = 'https://dev.azure.com/org/shellie';
   noted = [];
   runOrder = [];
 });
@@ -497,7 +499,7 @@ describe('the bot scheduler', () => {
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
     expect(jobs[0]).toMatchObject({
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot,
       model: MODEL,
       takeOver: false,
@@ -584,6 +586,30 @@ describe('the bot scheduler', () => {
     await tick();
     expect(looks.at(-1)?.exclude).toEqual([]);
     expect(jobs.map((j) => j.itemId)).toEqual([8, 7]);
+  });
+  it('#3 of two repositories are two jobs, and one left alone here leaves the other', async () => {
+    const skips: string[][] = [];
+    const in3 = (repo: string) => ({ id: 3, repo }) as BotItem;
+    await store.itemFailed('c1', { repo: 'web', itemId: 3 });
+    start({
+      tracker: () => ({
+        marks: {
+          botCandidates: async (_p, _since, skip = []) => {
+            skips.push(skip);
+            return [in3('web'), in3('api')].filter(
+              (i) => !skip.includes(`${i.repo}#${i.id}`),
+            );
+          },
+          staleBotClaims: async () => [in3('web')],
+          keeperCandidates: async () => [],
+          staleKeeperClaims: async () => [],
+        },
+      }),
+    });
+    await tick();
+    expect(skips[0]).toEqual(['web#3']);
+    // The stale claim on web's #3 is this computer's to leave too.
+    expect(jobs.map((j) => [j.itemId, j.repo])).toEqual([[3, 'api']]);
   });
   it('takes over a stale claim, after the new items', async () => {
     candidates = [7];
@@ -681,11 +707,11 @@ describe('the bot scheduler', () => {
     start();
     await tick();
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
-    expect(settings.c1.onFor).toBe(place);
+    expect(settings.c1.onFor).toBe(onFor);
   });
   it('a connection that now points at another project runs nothing until bots are switched on for it', async () => {
-    settings.c1 = { ...settings.c1, onFor: place };
-    place = 'https://dev.azure.com/org/another';
+    settings.c1 = { ...settings.c1, onFor };
+    onFor = 'https://dev.azure.com/org/another';
     candidates = [7];
     const s = start();
     await tick();
@@ -700,7 +726,7 @@ describe('the bot scheduler', () => {
     });
     expect(s.status('c1').wait).toBe('off');
     // Pointing back does not bring them on again: only a switch-on does.
-    place = 'https://dev.azure.com/org/shellie';
+    onFor = 'https://dev.azure.com/org/shellie';
     now += LOOK_MS;
     await tick();
     expect(jobs).toEqual([]);
@@ -1151,6 +1177,63 @@ describe('the bot scheduler', () => {
     expect(customJobs).toEqual([]);
     await s.tryItem('c1', 'wiki-keeper', prKey(4));
     expect(mergedJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
+  });
+
+  it('a bot the project cannot run yet never looks, runs or is tried; the others run, with their repository', async () => {
+    const wikiKeeper: BotPage = {
+      id: 'wiki-keeper',
+      name: 'Wiki keeper',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Keep the wiki true.',
+      blocks: {
+        starts: 'merged-pull-request',
+        reads: ['pull-requests', 'wiki'],
+        writes: ['wiki'],
+        tags: [],
+        creature: 'crab',
+      },
+    };
+    const NOT_YET = 'Not here yet.';
+    pages = [
+      { ok: true, bot: wikiKeeper },
+      { ok: true, bot },
+    ];
+    settings.c1 = on({
+      accepted: {
+        'wiki-keeper': botGrant(wikiKeeper),
+        triage: botGrant('triage'),
+      },
+    });
+    mergedPrs = [prKey(8)];
+    candidates = [];
+    const s = start({
+      project: () => ({
+        place: 'acme',
+        brainDir: '/brain',
+        onFor,
+        notYet: (b) => (b.id === 'wiki-keeper' ? NOT_YET : null),
+      }),
+      tracker: () => ({
+        marks: {
+          botCandidates: async () => [{ id: 3, repo: 'web' } as BotItem],
+          staleBotClaims: async () => [],
+          keeperCandidates: async () => [],
+          staleKeeperClaims: async () => [],
+        },
+      }),
+    });
+    await tick();
+    expect(mergedJobs).toEqual([]);
+    expect(jobs.map((j) => [j.bot.id, j.itemId, j.repo])).toEqual([
+      ['triage', 3, 'web'],
+    ]);
+    await expect(s.tryItem('c1', 'wiki-keeper', prKey(4))).rejects.toThrow(
+      NOT_YET,
+    );
+    expect(mergedJobs).toEqual([]);
+    await s.tryItem('c1', 'triage', 3, undefined, undefined, 'api');
+    expect(jobs.at(-1)).toMatchObject({ itemId: -3, repo: 'api' });
   });
 
   it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GithubBoard } from '../../../shared/types';
 import { TrackerError } from '../TrackerError';
-import type { GitHubClient } from './GitHubClient';
+import { fakeGithub, type FakeAnswer } from '../../test-helpers/fakeGithub';
+import { GitHubClient } from './GitHubClient';
 import { githubItems, type GitHubScope } from './items';
 
 const BOARD: GithubBoard = {
@@ -474,13 +475,6 @@ describe('githubItems other methods', () => {
     );
     expect(items.link(key)).toBe('https://github.com/Acme/app/issues/1');
   });
-
-  it('bot reads are not there yet', async () => {
-    const { items } = setup();
-    await expect(
-      (items.forBot as unknown as () => Promise<unknown>)(),
-    ).rejects.toThrow(/later release/);
-  });
 });
 
 describe('githubItems.update', () => {
@@ -648,5 +642,208 @@ describe('githubItems review points', () => {
     await expect(items.types('')).rejects.toMatchObject({
       kind: 'unreachable',
     });
+  });
+});
+
+describe('githubItems for bots', () => {
+  const UPDATED = '2026-12-17T09:00:00Z';
+  const restIssue = (
+    repo: string,
+    number: number,
+    over: Record<string, unknown> = {},
+  ) => ({
+    number,
+    title: `Issue ${number}`,
+    html_url: `https://github.com/acme/${repo}/issues/${number}`,
+    repository_url: `https://api.github.com/repos/acme/${repo}`,
+    state: 'open',
+    labels: [],
+    created_at: '2026-12-16T08:00:00Z',
+    updated_at: UPDATED,
+    closed_at: null,
+    ...over,
+  });
+  const make = (
+    rest: Record<string, FakeAnswer>,
+    graphql?: Parameters<typeof fakeGithub>[1],
+  ) => {
+    const gh = fakeGithub(rest, graphql);
+    const client = new GitHubClient(async () => 't', gh.fetch);
+    const items = githubItems(
+      client,
+      {
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        repos: async () => ['web', 'api'],
+      },
+      async () => 'me',
+    );
+    return { items, calls: gh.calls };
+  };
+
+  it('reads #3 of each repository as its own item', async () => {
+    const { items } = make({
+      'GET /repos/acme/web/issues/3': {
+        body: restIssue('web', 3, { labels: [{ name: 'bug' }, 'triaging'] }),
+      },
+      'GET /repos/acme/api/issues/3': {
+        body: restIssue('api', 3, {
+          state: 'closed',
+          closed_at: '2026-12-17T08:30:00Z',
+          type: { name: 'Feature' },
+        }),
+      },
+    });
+    expect(await items.forBot('Shellie', 3, 'web')).toEqual({
+      id: 3,
+      rev: Date.parse(UPDATED),
+      project: 'web',
+      repo: 'web',
+      type: 'Bug',
+      title: 'Issue 3',
+      state: 'Open',
+      tags: ['bug', 'triaging'],
+      createdDate: '2026-12-16T08:00:00Z',
+      changedDate: UPDATED,
+      changedBy: null,
+      closedDate: null,
+    });
+    expect(await items.forBot('Shellie', 3, 'api')).toMatchObject({
+      repo: 'api',
+      type: 'Feature',
+      state: 'Closed',
+      closedDate: '2026-12-17T08:30:00Z',
+    });
+  });
+
+  it('has no item that is gone, moved, a pull request, or outside the project', async () => {
+    const { items, calls } = make({
+      'GET /repos/acme/web/issues/4': { status: 410, body: {} },
+      'GET /repos/acme/web/issues/6': { body: restIssue('other', 6) },
+      'GET /repos/acme/web/issues/7': {
+        body: restIssue('web', 7, { pull_request: {} }),
+      },
+    });
+    expect(await items.forBot('S', 4, 'web')).toBeNull();
+    expect(await items.forBot('S', 5, 'web')).toBeNull();
+    expect(await items.forBot('S', 6, 'web')).toBeNull();
+    expect(await items.forBot('S', 7, 'web')).toBeNull();
+    expect(await items.forBot('S', 3, 'elsewhere')).toBeNull();
+    expect(await items.forBot('S', 3, null)).toBeNull();
+    expect(calls).toHaveLength(4);
+  });
+
+  it('gives the most recently changed issues of the repositories, at most 200', async () => {
+    const { items, calls } = make({
+      'GET /search/issues': {
+        body: {
+          items: [
+            restIssue('web', 3, { updated_at: '2026-12-17T08:00:00Z' }),
+            restIssue('api', 3, { updated_at: '2026-12-17T09:00:00Z' }),
+          ],
+        },
+      },
+    });
+    const recent = await items.recent('S', 500);
+    expect(recent.map((i) => i.repo)).toEqual(['api', 'web']);
+    const p = new URL(`https://x${calls[0].path}`).searchParams;
+    expect(p.get('q')).toBe('is:issue repo:acme/web repo:acme/api');
+    expect([p.get('sort'), p.get('order')]).toEqual(['updated', 'desc']);
+    expect(await items.recent('S', 0)).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('gives the open and merged pull requests of the project’s repositories linked to an issue, each once', async () => {
+    const pull = (n: number, over: Record<string, unknown> = {}) => ({
+      __typename: 'PullRequest',
+      number: n,
+      title: `PR ${n}`,
+      body: 'Closes #3',
+      state: 'MERGED',
+      merged: true,
+      closedAt: '2026-12-16T12:00:00Z',
+      baseRefOid: 'b'.repeat(40),
+      repository: { name: 'web', owner: { login: 'Acme' } },
+      mergeCommit: {
+        oid: 'm'.repeat(40),
+        parents: { nodes: [{ oid: 'p'.repeat(40) }] },
+      },
+      ...over,
+    });
+    let asked: Record<string, unknown> = {};
+    const { items } = make({}, (query, vars) => {
+      asked = vars;
+      expect(query).toContain('closedByPullRequestsReferences');
+      expect(query).toContain('CROSS_REFERENCED_EVENT');
+      return {
+        body: {
+          data: {
+            repository: {
+              issue: {
+                closedByPullRequestsReferences: { nodes: [pull(8)] },
+                timelineItems: {
+                  nodes: [
+                    { source: pull(8) },
+                    {
+                      source: pull(9, {
+                        state: 'OPEN',
+                        merged: false,
+                        closedAt: null,
+                        mergeCommit: null,
+                        repository: { name: 'api', owner: { login: 'acme' } },
+                      }),
+                    },
+                    { source: pull(10, { state: 'CLOSED', merged: false }) },
+                    {
+                      source: pull(11, {
+                        repository: { name: 'x', owner: { login: 'other' } },
+                      }),
+                    },
+                    {
+                      source: pull(13, {
+                        repository: {
+                          name: 'not-added',
+                          owner: { login: 'acme' },
+                        },
+                      }),
+                    },
+                    { source: { __typename: 'Issue', number: 12 } },
+                    {},
+                  ],
+                },
+              },
+            },
+          },
+        },
+      };
+    });
+    const prs = await items.pullRequests('S', 3, 'web');
+    expect(asked).toEqual({ owner: 'acme', name: 'web', number: 3 });
+    expect(prs).toEqual([
+      {
+        id: 8,
+        repo: 'web',
+        repoId: 'web',
+        title: 'PR 8',
+        description: 'Closes #3',
+        merged: true,
+        closedDate: '2026-12-16T12:00:00Z',
+        base: 'p'.repeat(40),
+        head: 'm'.repeat(40),
+      },
+      {
+        id: 9,
+        repo: 'api',
+        repoId: 'api',
+        title: 'PR 9',
+        description: 'Closes #3',
+        merged: false,
+        closedDate: null,
+        base: 'b'.repeat(40),
+        head: null,
+      },
+    ]);
+    expect(await items.pullRequests('S', 3, null)).toEqual([]);
   });
 });
