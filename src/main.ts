@@ -73,7 +73,7 @@ import {
 } from './main/brain/share/keeper';
 import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
-import { startBrainScheduler } from './main/brain/scheduler';
+import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { BotStore } from './main/bots/BotStore';
@@ -1535,16 +1535,22 @@ async function boot(): Promise<void> {
         // After the outside edits are committed, so the merge runs on a clean tree; the job runs on the server's latest.
         await brainSync.pull(id, { lockHeld: true });
       },
-      promptFor: (j) =>
-        j.kind === 'settle'
-          ? settleHooks.promptFor(j)
-          : j.kind === 'write'
-            ? readsHooks.promptFor(j)
-            : j.kind === 'tidy'
-              ? tidyHooks.promptFor(j)
-              : j.kind === 'ontology'
-                ? ontologyHooks.promptFor(j)
-                : pictureHooks.promptFor(j),
+      // Each hook answers for its own kind only (undefined for the others): the first answer is the job's.
+      promptFor: async (j) => {
+        for (const h of [
+          settleHooks,
+          readsHooks,
+          tidyHooks,
+          ontologyHooks,
+          pictureHooks,
+        ]) {
+          const p = await h.promptFor(j);
+          if (p !== undefined) return p;
+        }
+        return undefined;
+      },
+      // A tidy or an ontology job runs unattended, and what it changes can be taken back.
+      unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
       afterJob: (j) => {
         brainRuns.job(j);
         pictureHooks.afterJob(j);
@@ -2301,16 +2307,20 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
-        picturePass: pictureHooks.picturePass,
-        passRunning: pictureHooks.passRunning,
-        bookPass: bookHooks.bookPass,
-        bookPassRunning: bookHooks.passRunning,
-        readsPass: readsHooks.readsPass,
-        readsPassRunning: readsHooks.passRunning,
-        tidyPass: tidyHooks.tidyPass,
-        tidyPassRunning: tidyHooks.passRunning,
-        ontologyPass: ontologyPass.ontologyPass,
-        ontologyPassRunning: ontologyPass.passRunning,
+        passes: brainPasses({
+          running: (id) => brainRunner.running(id),
+          picture: {
+            run: pictureHooks.picturePass,
+            running: pictureHooks.passRunning,
+          },
+          book: { run: bookHooks.bookPass, running: bookHooks.passRunning },
+          reads: { run: readsHooks.readsPass, running: readsHooks.passRunning },
+          tidy: { run: tidyHooks.tidyPass, running: tidyHooks.passRunning },
+          ontology: {
+            run: ontologyPass.ontologyPass,
+            running: ontologyPass.passRunning,
+          },
+        }),
         azurePass: brainAzure.pass,
         azurePassRunning: brainAzure.running,
         automatic: (id) => {

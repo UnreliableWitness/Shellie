@@ -17,7 +17,8 @@ import type { GitClient } from '../services/GitClient';
 import { localTarget } from './check';
 import { convertFile, type ConvertOptions, type Rasterize } from './convert';
 import { withBrainGit } from './gitMutex';
-import type { BrainJobRunner } from './jobs';
+import { NOTHING_TO_REEVALUATE } from './jobResults';
+import type { BrainJobRunner, JobPrompt } from './jobs';
 import { readPages, type WikiPage } from './pages';
 import { absPath } from './paths';
 import { pictureLabel } from './pictureLabel';
@@ -568,10 +569,13 @@ export function createPictureHooks(d: {
   };
   return {
     /** A pictures job hands Claude the source's current gaps; it ends without Claude when there are none, or when the brain's skills are older than v6. */
-    promptFor: async (j: BrainJob): Promise<string | null | undefined> => {
+    promptFor: async (j: BrainJob): Promise<JobPrompt> => {
       if (j.kind !== 'pictures' || !j.source) return undefined;
       const b = brainOf(j.brainId);
-      return picturesReady(b) ? picturesPrompt(b.path, j.source) : null;
+      const prompt = picturesReady(b)
+        ? await picturesPrompt(b.path, j.source)
+        : null;
+      return prompt ?? { skip: NOTHING_TO_REEVALUATE };
     },
     afterJob: (j: BrainJob) => {
       void afterPictureJob(j, {

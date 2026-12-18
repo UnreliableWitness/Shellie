@@ -17,6 +17,23 @@ export const PENDING: ReadonlySet<BrainJob['status']> = new Set([
   'paused',
 ]);
 
+export const ENDED: ReadonlySet<BrainJob['status']> = new Set([
+  'done',
+  'failed',
+  'stopped',
+]);
+
+/** Whether any job of the brain is queued, running or paused. */
+export const anyPending = (runner: Pick<BrainJobRunner, 'jobs'>, id: string) =>
+  runner.jobs(id).some((j) => PENDING.has(j.status));
+
+/** Whether a job of the brain of this kind is queued, running or paused. */
+export const kindPending = (
+  runner: Pick<BrainJobRunner, 'jobs'>,
+  id: string,
+  kind: BrainJob['kind'],
+) => runner.jobs(id).some((j) => j.kind === kind && PENDING.has(j.status));
+
 /**
  * The first arrangement of a brain's book: one background `sync` with the `book` argument, for a brain on skills
  * v8 with pages and no valid book. `bookPass` is the scheduler's; `afterJob` counts an attempt that ended without a

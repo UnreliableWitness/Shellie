@@ -5,8 +5,9 @@ import {
   type BrainFinding,
   type BrainJob,
 } from '../../shared/brain';
-import { PENDING } from './bookPass';
-import type { BrainJobRunner } from './jobs';
+import { anyPending, ENDED, kindPending } from './bookPass';
+import { NOTHING_TO_TIDY } from './jobResults';
+import type { BrainJobRunner, JobPrompt } from './jobs';
 import {
   countAttempt,
   prune,
@@ -19,12 +20,6 @@ import {
 
 /** After a tidy that failed, none starts by itself for this long (Tidy now still does). */
 export const TIDY_RETRY_MS = 6 * 3600 * 1000;
-
-const ENDED: ReadonlySet<BrainJob['status']> = new Set([
-  'done',
-  'failed',
-  'stopped',
-]);
 
 /**
  * The tidy job's hooks. `promptFor` hands `/tidy` the first fixable findings (Shellie's own, not set aside);
@@ -57,22 +52,17 @@ export function createTidyHooks(d: {
 
   const sorted = async (brain: Brain, findings: BrainFinding[]) =>
     sortFindings(findings, await readTidy(brain.path));
-  const anyPending = (id: string) =>
-    d
-      .runner()
-      .jobs(id)
-      .some((j) => PENDING.has(j.status));
 
   return {
     sorted,
 
-    promptFor: async (job: BrainJob): Promise<string | null | undefined> => {
+    promptFor: async (job: BrainJob): Promise<JobPrompt> => {
       if (job.kind !== 'tidy') return undefined;
       const b = d.brains.get(job.brainId);
-      if (!b) return null;
+      if (!b) return { skip: NOTHING_TO_TIDY };
       const { fixable } = await sorted(b, await d.findings(b));
       const batch = fixable.slice(0, TIDY_BATCH);
-      if (!batch.length) return null;
+      if (!batch.length) return { skip: NOTHING_TO_TIDY };
       given.set(job.id, batch.map(findingKey));
       return `/tidy ${JSON.stringify(
         batch.map(({ kind, page, detail }) => ({ kind, page, detail })),
@@ -104,10 +94,10 @@ export function createTidyHooks(d: {
           return;
         const failed = failedAt.get(id);
         if (failed !== undefined && now() - failed < TIDY_RETRY_MS) return;
-        if (anyPending(id)) return;
+        if (anyPending(d.runner(), id)) return;
         const { fixable } = await sorted(b, await d.findings(b));
         // Judged after the reads and queued in the same turn, so nothing queues in between.
-        if (!fixable.length || anyPending(id)) return;
+        if (!fixable.length || anyPending(d.runner(), id)) return;
         d.runner().enqueue(id, 'tidy', null, { background: true });
       } finally {
         checking.delete(id);
@@ -115,10 +105,6 @@ export function createTidyHooks(d: {
     },
 
     /** Whether a tidy of the brain is queued, running or paused. */
-    passRunning: (id: string) =>
-      d
-        .runner()
-        .jobs(id)
-        .some((j) => j.kind === 'tidy' && PENDING.has(j.status)),
+    passRunning: (id: string) => kindPending(d.runner(), id, 'tidy'),
   };
 }

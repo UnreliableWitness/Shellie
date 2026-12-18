@@ -10,7 +10,10 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../../shared/brain';
-import type { OntologyMap } from '../../../../shared/brainOntologyMap';
+import type {
+  OntologyMap,
+  OntologyStatus,
+} from '../../../../shared/brainOntologyMap';
 import { brainJob } from '../../../test-helpers/brainFixture';
 import {
   installFakeApi,
@@ -19,6 +22,8 @@ import {
 import { kind, sample, sampleText } from '../../../test-helpers/ontologySample';
 import { BrainOntology } from './BrainOntology';
 import { answerWords } from './ontologyInfo';
+import { useOntologyMap } from './useOntologyMap';
+import { useOntologyStatus } from './useOntologyStatus';
 
 vi.mock('../../../review/loadMonaco', () => ({
   loadMonaco: () => new Promise(() => {}),
@@ -611,5 +616,108 @@ describe('a built-in kind the brain adds to', () => {
     setup(m);
     await ownBox();
     expect(steps()).toHaveTextContent('1 built-in kind added to');
+  });
+});
+
+describe('useOntologyMap', () => {
+  function Map({ brainId, enabled }: { brainId: string; enabled: boolean }) {
+    const { map, failed } = useOntologyMap(brainId, enabled);
+    return (
+      <span data-testid="map">
+        {map ? map.kinds.map((k) => k.name).join(',') : 'none'}
+        {failed ? ' failed' : ''}
+      </span>
+    );
+  }
+  const asks = (calls: { channel: string }[]) =>
+    calls.filter((c) => c.channel === 'brain:ontology:map').length;
+
+  it('asks on mount and when its brain changes; a failed ask keeps the map and says so', async () => {
+    let fail = false;
+    const { calls, emit } = installFakeApi({
+      'brain:ontology:map': () =>
+        fail ? Promise.reject(new Error('no')) : sample(),
+    });
+    render(<Map brainId="b1" enabled />);
+    await waitFor(() =>
+      expect(screen.getByTestId('map')).toHaveTextContent('account'),
+    );
+    emit('brain:changed', { brainId: 'b2' } as never);
+    fail = true;
+    emit('brain:changed', { brainId: 'b1' } as never);
+    await waitFor(() =>
+      expect(screen.getByTestId('map')).toHaveTextContent('failed'),
+    );
+    expect(screen.getByTestId('map')).toHaveTextContent('account');
+    expect(asks(calls)).toBe(2);
+  });
+
+  it('asks nothing while disabled, and keeps the map shown while the tab is hidden', async () => {
+    const { calls, emit } = installFakeApi({
+      'brain:ontology:map': () => sample(),
+    });
+    const { rerender } = render(<Map brainId="b1" enabled={false} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asks(calls)).toBe(0);
+    rerender(<Map brainId="b1" enabled />);
+    await waitFor(() =>
+      expect(screen.getByTestId('map')).toHaveTextContent('account'),
+    );
+    rerender(<Map brainId="b1" enabled={false} />);
+    emit('brain:changed', { brainId: 'b1' } as never);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(asks(calls)).toBe(1);
+    expect(screen.getByTestId('map')).toHaveTextContent('account');
+    rerender(<Map brainId="b2" enabled={false} />);
+    expect(screen.getByTestId('map')).toHaveTextContent('none');
+  });
+});
+
+describe('useOntologyStatus', () => {
+  const status = (proposalWaits: boolean): OntologyStatus => ({
+    proposalWaits,
+    proposalInvalid: null,
+    canTakeBack: false,
+    backfill: null,
+    proposeGaveUp: false,
+  });
+  function Status({ enabled }: { enabled: boolean }) {
+    const { status } = useOntologyStatus('b1', enabled);
+    return (
+      <span data-testid="status">
+        {status ? (status.proposalWaits ? 'waits' : 'quiet') : 'none'}
+      </span>
+    );
+  }
+  const asks = (calls: { channel: string }[]) =>
+    calls.filter((c) => c.channel === 'brain:ontology:status').length;
+
+  it('asks on mount and again when its brain changes', async () => {
+    let waits = false;
+    const { calls, emit } = installFakeApi({
+      'brain:ontology:status': () => status(waits),
+    });
+    render(<Status enabled />);
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('quiet'),
+    );
+    waits = true;
+    emit('brain:changed', { brainId: 'b2' } as never);
+    emit('brain:changed', { brainId: 'b1' } as never);
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('waits'),
+    );
+    expect(asks(calls)).toBe(2);
+  });
+
+  it('asks nothing while disabled', async () => {
+    const { calls, emit } = installFakeApi({
+      'brain:ontology:status': () => status(true),
+    });
+    render(<Status enabled={false} />);
+    emit('brain:changed', { brainId: 'b1' } as never);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(asks(calls)).toBe(0);
+    expect(screen.getByTestId('status')).toHaveTextContent('none');
   });
 });
