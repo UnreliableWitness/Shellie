@@ -188,10 +188,30 @@ const lines = (out: string, sep = '\n') =>
     .filter(Boolean);
 
 /**
+ * The accept found per brain folder, by the HEAD it was found at: most brain changes make no commit, so the whole
+ * history is read again only when HEAD moved (as `brainActivity` keeps its log).
+ */
+const keptAccept = new Map<string, { head: string; commit: string | null }>();
+
+/**
  * The accept Take back puts back: the newest `Brain: ontology accepted` that no `Brain: ontology taken back` answers
  * (each take back answers the newest accept before it). Null when there is none.
  */
 async function acceptToTakeBack(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+): Promise<string | null> {
+  // No HEAD (an empty repo, a missing folder): nothing is kept.
+  const at = (await git.run(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const last = keptAccept.get(dir);
+  if (at && last?.head === at) return last.commit;
+  const commit = await readAcceptToTakeBack(git, dir);
+  if (at) keptAccept.set(dir, { head: at, commit });
+  else keptAccept.delete(dir);
+  return commit;
+}
+
+async function readAcceptToTakeBack(
   git: Pick<GitClient, 'run'>,
   dir: string,
 ): Promise<string | null> {
