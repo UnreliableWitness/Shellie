@@ -11,11 +11,14 @@ const MAX_VISITED = 2000;
 
 /** A name every file system takes: no characters Windows forbids, no doubled spaces, no trailing dots or spaces. */
 function safeName(name: string): string {
-  return name
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
-    .replace(/ {2,}/g, ' ')
-    .replace(/^ +| +$|\.+$/g, '')
-    .replace(/[. ]+$/, '');
+  return (
+    name
+      // oxlint-disable-next-line no-control-regex -- Windows forbids control characters in names
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+      .replace(/ {2,}/g, ' ')
+      .replace(/^ +| +$|\.+$/g, '')
+      .replace(/[. ]+$/, '')
+  );
 }
 
 export const brainFolderName = (brain: string): string =>

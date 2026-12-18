@@ -21,6 +21,16 @@ beforeEach(() => {
   tmp = mkdtempSync(path.join(os.tmpdir(), 'shellie-find-'));
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+/** Making a symlink needs a privilege on Windows: false (the caller skips) when it is refused. */
+const link = (target: string, at: string): boolean => {
+  try {
+    symlinkSync(target, at);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EPERM') return false;
+    throw e;
+  }
+};
 const mk = (...p: string[]) =>
   mkdirSync(path.join(tmp, ...p), { recursive: true });
 
@@ -89,9 +99,9 @@ describe('findBrainFolders', () => {
 });
 
 describe('listing trouble', () => {
-  it('skips an entry that cannot be told, keeping the others', async () => {
+  it('skips an entry that cannot be told, keeping the others', async (ctx) => {
     mk('r', 'ok', 'Shellie brain - A');
-    symlinkSync('loop', path.join(tmp, 'r', 'loop')); // ELOOP on stat
+    if (!link('loop', path.join(tmp, 'r', 'loop'))) return ctx.skip(); // ELOOP on stat
     expect(
       (await findBrainFolders([path.join(tmp, 'r')])).map((f) => f.name),
     ).toEqual(['A']);
@@ -107,10 +117,11 @@ describe('isSynced', () => {
       ]),
     ).toBe(true);
   });
-  it('is true inside a root reached through a symlink, false outside', () => {
+  it('is true inside a root reached through a symlink, false outside', (ctx) => {
     mk('real', 'Team');
     mk('other');
-    symlinkSync(path.join(tmp, 'real'), path.join(tmp, 'link'));
+    if (!link(path.join(tmp, 'real'), path.join(tmp, 'link')))
+      return ctx.skip();
     const accounts: OneDriveAccount[] = [
       { kind: 'work', name: 'X', root: path.join(tmp, 'real') },
     ];
