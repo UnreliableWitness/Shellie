@@ -67,6 +67,7 @@ import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
 import { createBrainSyncing } from './main/brain/share/brainSyncing';
+import { MarkerReads } from './main/brain/share/folder/markers';
 import {
   isAutomatic,
   patchFacts,
@@ -1452,6 +1453,8 @@ async function boot(): Promise<void> {
     };
     // A folder brain's scratch files, outside the brain and the Teams folder: the syncer, share and join use the same.
     const brainWorkDir = (id: string) => path.join(userData, 'brain-work', id);
+    // One for the app: it knows which reads of a Teams folder's marker still wait for OneDrive.
+    const brainMarkers = new MarkerReads();
     // Shared brains, through git or a Teams folder: synced before each job, every few minutes and after each commit.
     const brainSyncing = createBrainSyncing({
       brains,
@@ -1464,7 +1467,8 @@ async function boot(): Promise<void> {
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
-      oneDrive: () => platform.oneDrive(),
+      oneDrive: async () => ({ running: await platform.oneDriveRunning() }),
+      markers: brainMarkers,
       workDir: brainWorkDir,
       // The name a share or join gave its commits.
       personName: (id) =>
@@ -1872,6 +1876,7 @@ async function boot(): Promise<void> {
         installId: installIdHere,
         sync: brainSyncing.sync,
         workDir: brainWorkDir,
+        markers: brainMarkers,
         takePendingJoin: () => {
           const link = pendingJoin;
           pendingJoin = null;

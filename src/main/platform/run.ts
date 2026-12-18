@@ -14,7 +14,7 @@ export const run: RunCommand = (command, args, o) =>
             ? 0
             : typeof (err as { code?: unknown }).code === 'number'
               ? (err as { code: number }).code
-              : 1;
+              : -1;
         resolve({ code, stdout: String(stdout ?? '') });
       },
     );

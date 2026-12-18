@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { darwinPlatform } from './darwin';
 import type { RunCommand } from './Platform';
+import { run as realRun } from './run';
 import { windowsPlatform } from './windows';
 
 type Call = [string, string[]];
@@ -62,6 +63,22 @@ describe('darwin OneDrive', () => {
     ).oneDrive();
     expect(s.running).toBe(false);
     expect(s.accounts).toHaveLength(1);
+  });
+  it('a question that failed is not an answer', async () => {
+    for (const code of [2, 3, -1]) {
+      const p = darwinPlatform({}, { home, run: fake({ pgrep: { code } }) });
+      expect((await p.oneDrive()).running).toBeNull();
+      expect(await p.oneDriveRunning()).toBeNull();
+    }
+  });
+  it('asks only whether it runs', async () => {
+    const calls: Call[] = [];
+    const p = darwinPlatform(
+      {},
+      { home, run: fake({ pgrep: { code: 0 } }, calls) },
+    );
+    expect(await p.oneDriveRunning()).toBe(true);
+    expect(calls).toEqual([['pgrep', ['-x', 'OneDrive']]]);
   });
   it('has no accounts and is not installed without OneDrive', async () => {
     const s = await darwinPlatform(
@@ -127,9 +144,13 @@ const REG = [
   '',
 ].join('\r\n');
 const TASKS = '"OneDrive.exe","4242","Console","1","61,000 K"\r\n';
-const win = (run: RunCommand, exists = () => false) =>
+const win = (
+  run: RunCommand,
+  exists = () => false,
+  env: Record<string, string> = {},
+) =>
   windowsPlatform(
-    { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' },
+    { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local', ...env },
     { which: () => null, run, exists },
   );
 
@@ -185,6 +206,82 @@ describe('windows OneDrive', () => {
     expect(s.running).toBe(false);
     expect(s.accounts).toHaveLength(2);
   });
+  it('a question that failed or ran out of time is not an answer', async () => {
+    for (const code of [1, -1]) {
+      const p = win(
+        fake({ reg: { code: 0, stdout: REG }, tasklist: { code } }),
+      );
+      expect((await p.oneDrive()).running).toBeNull();
+      expect(await p.oneDriveRunning()).toBeNull();
+    }
+  });
+  it('asks only whether it runs, not the registry', async () => {
+    const calls: Call[] = [];
+    const p = win(fake({ tasklist: { code: 0, stdout: TASKS } }, calls));
+    expect(await p.oneDriveRunning()).toBe(true);
+    expect(calls.map((c) => c[0])).toEqual(['tasklist']);
+  });
+
+  describe('a folder the console could not print', () => {
+    // as `é` of a console code page reads in UTF-8
+    const broken = REG.replaceAll('Contoso', 'Soci\ufffdt\ufffd').replace(
+      'C:\\Users\\me\\OneDrive\r\n',
+      'C:\\Users\\Ren\ufffd\\OneDrive\r\n',
+    );
+    const COMPANY = 'C:\\Users\\me\\OneDrive - Soci\u00e9t\u00e9';
+    const OWN = 'C:\\Users\\Ren\u00e9\\OneDrive';
+    const accounts = async (env: Record<string, string>, reg = broken) =>
+      (
+        await win(
+          fake({
+            reg: { code: 0, stdout: reg },
+            tasklist: { code: 0, stdout: TASKS },
+          }),
+          () => false,
+          env,
+        ).oneDrive()
+      ).accounts;
+    it("is taken from OneDrive's variables", async () => {
+      expect(
+        await accounts({ OneDriveCommercial: COMPANY, OneDriveConsumer: OWN }),
+      ).toEqual([
+        { kind: 'work', name: 'Soci\u00e9t\u00e9', root: COMPANY },
+        { kind: 'personal', name: 'Personal', root: OWN },
+      ]);
+    });
+    it('is left out without them', async () => {
+      expect(await accounts({})).toEqual([]);
+      expect(await accounts({ OneDriveConsumer: OWN })).toEqual([
+        { kind: 'personal', name: 'Personal', root: OWN },
+      ]);
+    });
+    it('never lists the folder of another account twice', async () => {
+      const two = [
+        broken,
+        'HKEY_CURRENT_USER\\Software\\Microsoft\\OneDrive\\Accounts\\Business3',
+        `    UserFolder    REG_SZ    C:\\Users\\me\\OneDrive - Contoso`,
+        '    DisplayName    REG_SZ    Contoso',
+        '',
+      ].join('\r\n');
+      expect(
+        await accounts(
+          { OneDriveCommercial: 'C:\\Users\\me\\OneDrive - Contoso' },
+          two,
+        ),
+      ).toEqual([
+        {
+          kind: 'work',
+          name: 'Contoso',
+          root: 'C:\\Users\\me\\OneDrive - Contoso',
+        },
+      ]);
+    });
+    it('a folder that reads well is kept, whatever the variable says', async () => {
+      expect(
+        (await accounts({ OneDriveCommercial: COMPANY }, REG))[0].root,
+      ).toBe('C:\\Users\\me\\OneDrive - Contoso');
+    });
+  });
   it('is not installed without keys and without the program', async () => {
     const s = await win(
       fake({ reg: { code: 1 }, tasklist: { code: 0, stdout: '' } }),
@@ -217,5 +314,17 @@ describe('windows OneDrive', () => {
         ],
       ],
     ]);
+  });
+});
+
+describe('run', () => {
+  it("tells a program's own exit code from one that did not start or ran out of time", async () => {
+    const node = (script: string, timeoutMs: number) =>
+      realRun(process.execPath, ['-e', script], { timeoutMs });
+    expect((await node('process.exit(1)', 20_000)).code).toBe(1);
+    expect((await node('setTimeout(() => {}, 60_000)', 300)).code).toBe(-1);
+    expect(
+      (await realRun('shellie-no-such-program', [], { timeoutMs: 5000 })).code,
+    ).toBe(-1);
   });
 });

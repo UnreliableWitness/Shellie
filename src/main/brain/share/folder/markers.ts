@@ -9,7 +9,7 @@ import { readMarker, type SharedFolderInfo } from './layout';
 
 /** Reads open at once, hung ones included: Node has four threads for files, and the app needs one left. */
 export const MARKER_READS = 3;
-/** How long share and join wait for a marker. */
+/** How long a sync, share, join and take-over wait for a marker. */
 export const MARKER_MS = 30_000;
 
 /** The folder's files are not on this computer yet: that says nothing of what is in them. */

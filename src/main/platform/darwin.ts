@@ -87,6 +87,12 @@ export function darwinPlatform(
     });
   };
 
+  const oneDriveRunning = async () => {
+    // 1 is pgrep's "no match"; anything else is trouble
+    const { code } = await run('pgrep', ['-x', 'OneDrive'], t);
+    return code === 0 ? true : code === 1 ? false : null;
+  };
+
   const shell = env.SHELL && env.SHELL.length > 0 ? env.SHELL : '/bin/zsh';
   const login = (args: string[]): Command => ({
     command: shell,
@@ -192,13 +198,13 @@ export function darwinPlatform(
     spawnDetached,
     oneDrive: async () => {
       const accounts = oneDriveAccounts();
-      const running = (await run('pgrep', ['-x', 'OneDrive'], t)).code === 0;
       return {
         installed: accounts.length > 0 || exists('/Applications/OneDrive.app'),
-        running,
+        running: await oneDriveRunning(),
         accounts,
       };
     },
+    oneDriveRunning,
     openTeams: async () => {
       if (!(await opened(['-a', 'Microsoft Teams'])))
         await opened(['https://teams.microsoft.com']);

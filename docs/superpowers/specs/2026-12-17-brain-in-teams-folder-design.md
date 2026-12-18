@@ -116,14 +116,15 @@ Shellie brain - Webshop/
 ### Sending
 
 As today: after a brain commit, once things have been quiet, and only after the secrets scan of the unsent commits. The
-wait is 20 seconds instead of 2, so a burst of commits makes one file **(call)**. A held brain sends nothing, as now.
+wait is 2 seconds, as now **(changed 2026-12-18; was 20 seconds)**. A held brain sends nothing, as now.
 
 Sending cannot be rejected. It works while OneDrive is offline too: the file waits in the folder for OneDrive.
 
 ### Receiving
 
-Shellie lists the folder when the app starts, before each job, when the Brain page opens, on Sync now, and every minute
-while the app is open **(call: listing a local folder is cheap)**. It does not rely on file-change events.
+Shellie lists the folder when the app starts, before each job, when the Brain page opens, on Sync now, and every two
+minutes while the app is open **(call: listing a local folder is cheap; changed 2026-12-18, was every minute)**. It does
+not rely on file-change events.
 
 Each change file not read before is read in place by git, checked and fetched into the brain's own repo, with git's
 object checks on. git gets 60 seconds per file, and after two files ran out of time the rest wait for the next look. A
@@ -203,8 +204,9 @@ Who acts on an open loss:
 - **The machine that made the lost commit** runs the job again as soon as it sees the loss. It remembers what it has
   started, so it starts each lost commit once. Today's limit on repeats is not in step 1: a job run again is a new
   commit, which can lose again, and one source ran again 6 times in the simulation.
-- **The keeper**, for any loss still open an hour after the keeper's Shellie first saw it, whatever the job: capture, long
-  read or settle. The hour counts from that moment, not from the date of a commit, which can be days old. **(call)**
+- **The keeper**, for any loss still open one working day (24 hours, weekends left out) after the keeper's Shellie first saw
+  it, whatever the job: capture, long read or settle. A job is run again at most twice. The day counts from that moment,
+  not from the date of a commit, which can be days old. **(changed 2026-12-18 by the owner; was an hour)**
 - A job that fails or keeps losing is shown as failed with Retry, as today, and its loss stays open.
 
 A lost **outside edit** is kept by the merge as a note in `sources/notes/`, as today, and so is a lost dream change.

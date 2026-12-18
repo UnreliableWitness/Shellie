@@ -137,6 +137,9 @@ describe('lookAtTeams', () => {
     const stopped = await lookAtTeams(d);
     expect(stopped.oneDrive).toBe('stopped');
     expect(stopped.brains).toHaveLength(1);
+    // not known whether it runs: nothing says it is stopped
+    state = { ...state, running: null };
+    expect((await lookAtTeams(d)).oneDrive).toBe('ok');
     state = {
       installed: true,
       running: true,

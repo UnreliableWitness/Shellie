@@ -15,11 +15,12 @@ export type OneDriveAccount = {
 };
 export type OneDriveState = {
   installed: boolean;
-  running: boolean;
+  /** null: the system did not say. */
+  running: boolean | null;
   accounts: OneDriveAccount[];
 };
 
-/** Runs a program and waits; never rejects: a failure to start or a timeout reads as a non-zero `code`. */
+/** Runs a program and waits; never rejects. `code` is the program's own, or -1 when it did not start or ran out of time. */
 export type RunCommand = (
   command: string,
   args: string[],
@@ -141,6 +142,8 @@ export interface Platform {
   ): void;
   /** Whether OneDrive is installed and running, and the accounts it syncs (with their folders). Never rejects. */
   oneDrive(): Promise<OneDriveState>;
+  /** Only whether OneDrive runs, with one command; null when the system did not say. Never rejects. */
+  oneDriveRunning(): Promise<boolean | null>;
   /** Open the Teams app, else https://teams.microsoft.com in the browser. */
   openTeams(): Promise<void>;
   /** Start the OneDrive app. */

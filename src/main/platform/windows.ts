@@ -130,6 +130,32 @@ export function parseOneDriveAccounts(out: string): OneDriveAccount[] {
   return accounts;
 }
 
+/** What a byte that is not UTF-8 is read as: `reg` prints in the console's code page. */
+const UNREADABLE = '\ufffd';
+
+/**
+ * The accounts with each folder that could not be read replaced by the one in OneDrive's own environment variable,
+ * which Node gets in Unicode. Left out without one, or when another account has that folder: a path that does not exist
+ * helps nobody.
+ */
+function repairRoots(
+  accounts: OneDriveAccount[],
+  env: NodeJS.ProcessEnv,
+): OneDriveAccount[] {
+  const taken = new Set(accounts.map((a) => a.root.toLowerCase()));
+  return accounts.flatMap((a) => {
+    if (!a.root.includes(UNREADABLE)) return [a];
+    const root =
+      a.kind === 'work' ? env.OneDriveCommercial : env.OneDriveConsumer;
+    if (!root || taken.has(root.toLowerCase())) return [];
+    taken.add(root.toLowerCase());
+    const name = a.name.includes(UNREADABLE)
+      ? path.win32.basename(root).replace(/^OneDrive - /, '')
+      : a.name;
+    return [{ ...a, name, root }];
+  });
+}
+
 /** Windows: PowerShell 7 if installed, else Windows PowerShell 5.1. */
 export function windowsPlatform(
   env: NodeJS.ProcessEnv,
@@ -159,6 +185,14 @@ export function windowsPlatform(
       t,
     );
     return r.code === 0 ? parseOneDriveAccounts(r.stdout) : [];
+  };
+  const oneDriveRunning = async () => {
+    const r = await run(
+      'tasklist',
+      ['/FI', 'IMAGENAME eq OneDrive.exe', '/NH', '/FO', 'CSV'],
+      t,
+    );
+    return r.code === 0 ? /"OneDrive\.exe"/i.test(r.stdout) : null;
   };
   const exists = deps.exists ?? existsSync;
   const shell = deps.which('pwsh') ?? 'powershell.exe';
@@ -340,17 +374,13 @@ export function windowsPlatform(
     spawnDetached,
     oneDrive: async () => {
       const accounts = await oneDriveAccounts();
-      const tasks = await run(
-        'tasklist',
-        ['/FI', 'IMAGENAME eq OneDrive.exe', '/NH', '/FO', 'CSV'],
-        t,
-      );
       return {
         installed: accounts.length > 0 || exists(oneDriveExe),
-        running: tasks.code === 0 && /"OneDrive\.exe"/i.test(tasks.stdout),
-        accounts,
+        running: await oneDriveRunning(),
+        accounts: repairRoots(accounts, env),
       };
     },
+    oneDriveRunning,
     openTeams: async () => {
       if (!(await start('msteams:')))
         await start('https://teams.microsoft.com');

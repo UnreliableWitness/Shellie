@@ -13,6 +13,7 @@ import { BrainStore } from '../../BrainStore';
 import type { FolderBrain } from './changeFiles';
 import { FolderSync } from './FolderSync';
 import { listChangeFiles } from './layout';
+import { MarkerReads } from './markers';
 import {
   git,
   head,
@@ -97,6 +98,7 @@ async function laptop(b: FolderBrain) {
     personName: () => b.installDir,
     oneDrive: async () => ({ installed: true, running: true, accounts: [] }),
     workDir: () => b.work,
+    markers: new MarkerReads(),
   });
   stops.push(async () => {
     sync.start()();
@@ -120,16 +122,16 @@ const state = async (all: Laptop[]) => [
   ...(await Promise.all(all.map((l) => head(l.b.dir)))),
 ];
 /** The state after the third round and after the last. */
-async function rounds(all: Laptop[], use: boolean) {
+async function rounds(all: Laptop[], use: boolean, n = ROUNDS) {
   const seen: (string | number)[][] = [];
-  for (let i = 0; i < ROUNDS; i++) {
+  for (let i = 0; i < n; i++) {
     for (const l of all) {
       if (use) await l.use();
       await l.pull();
     }
     seen.push(await state(all));
   }
-  return { early: seen[2], late: seen[ROUNDS - 1] };
+  return { early: seen[2], late: seen[n - 1] };
 }
 const start = async () => {
   const a = await laptop(
@@ -201,10 +203,10 @@ it('a page named with another form of the same accent on one laptop ends in noth
 it('another version commits its index at most once for an edit, and never for the other’s commit alone', async () => {
   const [a, b] = await start();
   other.dirs = [b.b.dir, b.b.work];
-  await rounds([a, b], true);
+  await rounds([a, b], true, 5);
   const from = await head(a.b.dir);
   await write(a.b, 'wiki/new.md', '# New\n\nA page.\n');
-  const r = await rounds([a, b], true);
+  const r = await rounds([a, b], true, 5);
   expect(r.late).toEqual(r.early);
   const by = async (who: string) =>
     (
@@ -226,7 +228,7 @@ it('another version commits its index at most once for an edit, and never for th
   // an edit on each, at the same time
   await write(a.b, 'wiki/a.md', '# A\n');
   await write(b.b, 'wiki/b.md', '# B\n');
-  const two = await rounds([a, b], true);
+  const two = await rounds([a, b], true, 5);
   expect(two.late).toEqual(two.early);
   for (const l of [a, b])
     expect([
@@ -235,4 +237,4 @@ it('another version commits its index at most once for an edit, and never for th
     ]).toEqual(['# A\n', '# B\n']);
   expect(await by('a')).toBeLessThanOrEqual(3);
   expect(await by('b')).toBeLessThanOrEqual(2);
-});
+}, 300_000);

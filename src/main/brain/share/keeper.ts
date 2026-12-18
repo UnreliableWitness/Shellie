@@ -348,22 +348,26 @@ async function keeperLastInFolder(
 
 /**
  * `takeOver` for a brain in a Teams folder: there is no server to ask, so it is refused whenever this machine may not
- * have all that was sent (OneDrive is off, the folder is gone or empty, a file was not read). The caller has synced.
+ * have all that was sent (OneDrive is off or that is not known, the folder is gone or empty, a file was not read). The
+ * caller has synced. `read`: how the folder's marker is read.
  */
 export async function takeOverFolder(
   git: GitClient,
   b: FolderBrain,
   installId: string,
   now: Date,
-  oneDrive: OneDriveState,
+  oneDrive: Pick<OneDriveState, 'running'>,
+  read: typeof readMarker = readMarker,
 ): Promise<void> {
   if (!oneDrive.running)
     throw new Error(
-      "OneDrive isn't running, so Shellie can't tell whether the keeper is still active.",
+      oneDrive.running === false
+        ? "OneDrive isn't running, so Shellie can't tell whether the keeper is still active."
+        : "Shellie can't tell whether OneDrive is running, so not whether the keeper is still active either; try again.",
     );
   const { dir } = b;
   const noFolder = "Can't find the Teams folder of this brain.";
-  const marker = await readMarker(b.folder);
+  const marker = await read(b.folder);
   const files = marker ? await listChangeFiles(b.folder) : [];
   // an emptied folder looks the same as one that was left or signed out of
   if (!marker || !files.length) throw new Error(noFolder);

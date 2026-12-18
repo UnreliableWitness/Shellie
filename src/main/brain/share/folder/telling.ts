@@ -44,7 +44,8 @@ export class Telling {
 
   /** Nothing syncs without OneDrive: it says so whatever the brain itself would say. */
   async statusOf(status: 'ok' | 'pending'): Promise<BrainSharing['status']> {
-    return (await this.d.oneDrive()).running ? status : 'noOneDrive';
+    // not known counts as running: a question that failed says nothing of OneDrive
+    return (await this.d.oneDrive()).running === false ? 'noOneDrive' : status;
   }
 
   /** Changes the brain's record, and tells the windows once, when something differs. */

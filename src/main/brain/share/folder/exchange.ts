@@ -73,6 +73,8 @@ export type SyncOptions = {
   skip?: (f: ChangeFile) => boolean | Promise<boolean>;
   /** When the keeper runs another machine's loss it first saw at `seen`; a working day later when left out. */
   keeperDue?: (seen: Date) => Date;
+  /** The folder's marker, when the caller has read it. */
+  marker?: SharedFolderInfo;
   /** Stops git while it reads a change file, and a sync that has not begun to send: the sync then rejects. */
   signal?: AbortSignal;
 };
@@ -94,16 +96,22 @@ const STATUS_BATCH = 8000;
 const errorText = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
-/** The folder's marker, which must be there and name this brain's root; else throws, before anything is done. */
-async function checkMarker(b: FolderBrain): Promise<SharedFolderInfo> {
-  const marker = await readMarker(b.folder);
-  if (!marker)
+/**
+ * The folder's marker must be there and name this brain's root; else throws, before anything is done. One the caller
+ * has read (`given`) is not opened again, only looked for by name: reading it here could wait for OneDrive while the
+ * brain's git is held.
+ */
+async function checkMarker(
+  b: FolderBrain,
+  given?: SharedFolderInfo,
+): Promise<void> {
+  const marker = given ?? (await readMarker(b.folder));
+  if (!marker || (given && !(await markerThere(b.folder))))
     throw new Error(
       "Can't find the brain's shared folder: it is gone, moved or not synced yet.",
     );
   if (marker.root !== b.root)
     throw new Error('The shared folder belongs to another brain.');
-  return marker;
 }
 
 /**
@@ -671,7 +679,7 @@ export function syncFolder(
   o: SyncOptions,
 ): Promise<SyncResult> {
   return withBrainGit(b.dir, async () => {
-    await checkMarker(b);
+    await checkMarker(b, o.marker);
     const before = { sent: 0, read: 0, timedOut: [] as ChangeFile[] };
     for (let i = 0; i < MAX_TRIES; i++) {
       const r = await syncOnce(b, o);
@@ -907,11 +915,14 @@ export async function joinFolder(
 
 /**
  * Fills an emptied folder again: a whole file of the line, so a machine can join from it alone. Only when the
- * person asks, under the same lock as a sync.
+ * person asks, under the same lock as a sync. `marker`: the folder's, when the caller has read it.
  */
-export function fillAgain(b: FolderBrain): Promise<ChangeFile> {
+export function fillAgain(
+  b: FolderBrain,
+  marker?: SharedFolderInfo,
+): Promise<ChangeFile> {
   return withBrainGit(b.dir, async () => {
-    await checkMarker(b);
+    await checkMarker(b, marker);
     const line = await computeLine(b);
     if (!line)
       throw new Error('This brain has nothing to fill the folder with.');

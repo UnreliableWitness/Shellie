@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Brain } from '../../../../shared/brain';
+import type { OneDriveState } from '../../../platform/Platform';
 import { KEEPER_MESSAGE } from '../../brainCommits';
 import { readOrigin } from '../files';
 import { handOver, takeOverFolder } from '../keeper';
@@ -10,6 +11,7 @@ import type { FolderBrain } from './changeFiles';
 import { syncFolder } from './exchange';
 import { joinBrainFromFolder } from './joinFromFolder';
 import { CHANGES_DIR, listChangeFiles } from './layout';
+import { NotHereYetError } from './markers';
 import { shareBrainToFolder } from './shareFolder';
 import { git, machineIn, now, type Machine } from './testHelpers';
 
@@ -19,7 +21,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const DAY = 24 * 3600 * 1000;
 const ANNA = 'a1a1a1aa-1111';
 const BERT = 'b2b2b2bb-2222';
-const ON = { installed: true, running: true, accounts: [] };
+const ON: OneDriveState = { installed: true, running: true, accounts: [] };
 const WAITS = /have not arrived/;
 const ACTIVE = "The keeper's Shellie sent changes in the last 14 days";
 
@@ -159,6 +161,13 @@ it('refuses while it cannot tell: OneDrive is off, the folder is gone or empty, 
   await expect(take(t, { ...ON, running: false })).rejects.toThrow(
     "OneDrive isn't running, so Shellie can't tell whether the keeper is still active.",
   );
+  await expect(take(t, { ...ON, running: null })).rejects.toThrow(
+    "Shellie can't tell whether OneDrive is running",
+  );
+  const slow = () => Promise.reject(new NotHereYetError());
+  await expect(
+    takeOverFolder(git, bert, BERT, new Date(t), ON, slow),
+  ).rejects.toThrow(NotHereYetError);
   const late = path.join(
     folder,
     CHANGES_DIR,

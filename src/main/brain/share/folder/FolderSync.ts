@@ -22,9 +22,10 @@ import { fillAgain, syncFolder, type SyncResult } from './exchange';
 import {
   CHANGES_DIR,
   NewerFormatError,
-  readMarker,
   type ChangeFile,
+  type SharedFolderInfo,
 } from './layout';
+import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
 import { FollowUp } from './followUp';
 import {
   hasFiles,
@@ -57,7 +58,10 @@ export type FolderSyncDeps = Omit<
   BrainSyncDeps,
   'signInEnded' | 'scanUnsent' | 'pushDelayMs'
 > & {
-  oneDrive: () => Promise<OneDriveState>;
+  oneDrive: () => Promise<Pick<OneDriveState, 'running'>>;
+  /** The app's one reader of markers: a read that hangs is not started again by somebody else. */
+  markers: MarkerReads;
+  markerMs?: number;
   /** The brain's scratch folder, outside the brain and the shared folder. */
   workDir: (brainId: string) => string;
   /** The person's name on the brain's commits. */
@@ -90,8 +94,8 @@ export class FolderSync {
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly last = new Map<string, Last>();
-  /** Per brain its git dir, known once the brain was made ready in this run of the app. */
-  private readonly gitDirs = new Map<string, string>();
+  /** Per brain its git dir, and the one its worktrees share; known once it was made ready in this run of the app. */
+  private readonly gitDirs = new Map<string, { own: string; common: string }>();
   private readonly roots = new Map<string, string>();
   private readonly scannedClean = new Map<string, Set<string>>();
   private readonly redo: Redo;
@@ -214,9 +218,9 @@ export class FolderSync {
       if (found === 'newer')
         throw new Error("A colleague's Shellie is newer: update Shellie.");
       const b = this.folderBrain(id);
-      if (found !== 'ok' || !b)
+      if (found === 'noFolder' || !b)
         throw new Error("Can't find the Teams folder of this brain.");
-      await fillAgain(b);
+      await fillAgain(b, found);
       await this.tell.patch(id, {}, { missing: 0 });
       await this.turn(id, { byHand: true });
     });
@@ -315,12 +319,12 @@ export class FolderSync {
 
   /** Whether a scrub of the brain broke off: then nothing is sent. Known once the brain was made ready. */
   private async scrubOpen(id: string): Promise<boolean> {
-    const gitDir = this.gitDirs.get(id);
+    const gitDir = this.gitDirs.get(id)?.own;
     return !!gitDir && (await scrubUnfinished(gitDir));
   }
 
   private async headNow(id: string, dir: string): Promise<string | null> {
-    const gitDir = this.gitDirs.get(id);
+    const gitDir = this.gitDirs.get(id)?.own;
     return (
       (gitDir && (await headOnDisk(gitDir))) ||
       (await headOf(this.d.git, dir).catch(() => null))
@@ -346,12 +350,12 @@ export class FolderSync {
   /** Once per run of the app and brain: what an earlier run left half-done, and who commits here. */
   private async prepare(id: string, dir: string): Promise<void> {
     if (this.gitDirs.has(id)) return;
-    const gitDir = path.resolve(
+    const common = path.resolve(
       dir,
       (await this.d.git.run(dir, ['rev-parse', '--git-common-dir'])).trim(),
     );
     const own = await gitDirOf(this.d.git, dir);
-    await clearOldPacks(gitDir, this.now());
+    await clearOldPacks(common, this.now());
     // a loss is redone on the machine whose commits carry its id
     if (this.d.installId)
       await setCommitIdentity(
@@ -360,22 +364,25 @@ export class FolderSync {
         this.d.installId,
         this.d.personName(id),
       );
-    this.gitDirs.set(id, own);
+    this.gitDirs.set(id, { own, common });
   }
 
   /**
-   * Whether the folder is there and this brain's; remembers the root its marker names. A marker that is there but
-   * cannot be read now throws: that passes, and is no reason to say the folder is gone.
+   * The folder's marker when it is there and this brain's; remembers the root it names. A marker that is there but
+   * cannot be read now, or not in time, throws: that passes, and is no reason to say the folder is gone.
    */
   private async marker(
     id: string,
     folder: Folder,
-  ): Promise<'ok' | 'noFolder' | 'newer'> {
+  ): Promise<SharedFolderInfo | 'noFolder' | 'newer'> {
     try {
-      const m = await readMarker(folder.path);
+      const m = await this.d.markers.read(
+        folder.path,
+        this.d.markerMs ?? MARKER_MS,
+      );
       if (m?.id !== folder.id) return 'noFolder';
       this.roots.set(id, m.root);
-      return 'ok';
+      return m;
     } catch (e) {
       if (e instanceof NewerFormatError) return 'newer';
       throw e;
@@ -390,7 +397,7 @@ export class FolderSync {
     const b = this.folderBrain(id);
     if (!b) return;
     const { git, dir } = b;
-    if (found !== 'ok')
+    if (typeof found === 'string')
       return this.stuck(id, found, before, { startedAt, byHand });
     const given = await this.redo.tidy(id, dir);
     if (given) await this.addLeft(id, given);
@@ -414,6 +421,7 @@ export class FolderSync {
     const r = await syncFolder(b, {
       me: { installId: this.d.installId ?? '', keeper: this.isKeeper(id) },
       now,
+      marker: found,
       // asked each time: a scrub can have begun since
       mayStillSend: async (range) => {
         scrub ||= await this.scrubOpen(id);
@@ -431,6 +439,10 @@ export class FolderSync {
         return true;
       },
     });
+    // git leaves half a pack for each file it was stopped in
+    const gitDir = this.gitDirs.get(id);
+    if (r.timedOut.length && gitDir)
+      await clearOldPacks(gitDir.common, this.now());
     // What was scanned has been sent: it is never unsent again.
     if (r.outcome !== 'held') this.scannedClean.delete(id);
     const follow =
@@ -556,9 +568,12 @@ export class FolderSync {
     const s = this.shared(id);
     if (!s) return;
     const listing = await listingOf(s.folder.path);
-    // The folder went away while it synced.
-    const found = await this.marker(id, s.folder).catch(() => 'ok' as const);
-    if (found !== 'ok') return this.stuck(id, found, listing, o);
+    // The folder went away while it synced. A marker that just could not be read is not waited for again.
+    const found =
+      e instanceof NotHereYetError
+        ? null
+        : await this.marker(id, s.folder).catch(() => null);
+    if (typeof found === 'string') return this.stuck(id, found, listing, o);
     this.last.set(id, {
       listing,
       head: await this.headNow(id, dir),

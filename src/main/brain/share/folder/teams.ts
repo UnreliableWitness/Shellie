@@ -84,7 +84,8 @@ export function gitOnce(
 
 const oneDriveOf = (s: OneDriveState): TeamsLook['oneDrive'] => {
   if (!s.installed) return 'missing';
-  if (!s.running) return 'stopped';
+  // not known: no reason to send the person to start it
+  if (s.running === false) return 'stopped';
   return s.accounts.some((a) => a.kind === 'work') ? 'ok' : 'personalOnly';
 };
 

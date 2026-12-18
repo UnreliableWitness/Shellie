@@ -16,6 +16,7 @@ import {
   homeLabel,
   NEWER_SHELLIE,
   SCRUB_AGAIN,
+  teamsSyncText,
 } from '../../../../shared/brainShare';
 import { dayStart } from '../../../../shared/time';
 import { compact, hhmm, plural, shortDate } from '../../../format';
@@ -578,6 +579,16 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
         button: 'Settle',
         action: 'open-settle',
       },
+    };
+  const teams = teamsSyncText(sharing);
+  if (teams)
+    return {
+      ...base,
+      state: teams.text,
+      ...(teams.warn && {
+        tone: 'warn',
+        needs: { text: `${teams.text}.`, button: '', action: 'none' },
+      }),
     };
   if (sharing.status === 'pending')
     return { ...base, tone: 'run', state: 'Sending changes' };

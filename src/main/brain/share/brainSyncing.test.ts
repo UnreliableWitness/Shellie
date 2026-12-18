@@ -10,6 +10,7 @@ import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { BrainSync } from './BrainSync';
 import { createBrainSyncing } from './brainSyncing';
 import { FolderSync } from './folder/FolderSync';
+import { MarkerReads } from './folder/markers';
 
 let tmp: string;
 let brains: BrainStore;
@@ -71,6 +72,7 @@ beforeEach(async () => {
     oneDrive: async () => ({ installed: true, running: true, accounts: [] }),
     workDir: (id) => path.join(tmp, 'brain-work', id),
     personName: () => 'Anna',
+    markers: new MarkerReads(),
   });
   claude = async () => answer;
   runner = new BrainJobRunner({

@@ -18,7 +18,13 @@ import {
   syncFolder,
   type SyncResult,
 } from './exchange';
-import { CHANGES_DIR, listChangeFiles, readMarker, MARKER } from './layout';
+import {
+  CHANGES_DIR,
+  listChangeFiles,
+  readMarker,
+  MARKER,
+  type SharedFolderInfo,
+} from './layout';
 import { readRecord, writeRecord } from './record';
 import {
   commit,
@@ -883,6 +889,37 @@ describe('the folder', () => {
     expect(r.outcome).toBe('ok');
     expect(r.missing).toBe(0);
     expect(r.waiting.map((w) => w.file.rel)).toEqual([bFile]);
+  });
+
+  it('goes by the marker it is given without reading it, and still stops for a wrong or missing one', async () => {
+    const a = await starter();
+    const marker = (await readMarker(shared))!;
+    const given = (m: SharedFolderInfo) =>
+      syncFolder(a, {
+        me: { installId: 'a', keeper: false },
+        now,
+        mayStillSend: allow,
+        marker: m,
+      });
+    await commit(a, 'wiki/a.md', 'a\n');
+    // what reading it would trip over
+    await fs.writeFile(path.join(shared, CHANGES_DIR, MARKER), 'not json');
+    const other = { ...marker, root: '0'.repeat(40) };
+    await expect(given(other)).rejects.toThrow('belongs to another brain');
+    await expect(fillAgain(a, other)).rejects.toThrow(
+      'belongs to another brain',
+    );
+    expect(await files()).toHaveLength(1);
+    expect((await given(marker)).sent).toBe(1);
+    expect((await fillAgain(a, marker)).whole).toBe(true);
+
+    await commit(a, 'wiki/b.md', 'b\n');
+    await fs.rename(shared, `${shared} away`);
+    await expect(given(marker)).rejects.toThrow('gone, moved or not synced');
+    await expect(fillAgain(a, marker)).rejects.toThrow(
+      'gone, moved or not synced',
+    );
+    expect(existsSync(shared)).toBe(false);
   });
 
   it('a marker of another brain throws before anything is sent', async () => {

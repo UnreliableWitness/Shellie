@@ -29,6 +29,25 @@ export const isFolderHome = (s: BrainSharing | null): boolean =>
 /** A brain in a Teams folder where removing a secret did not finish (`heldReason: 'scrub'`). */
 export const SCRUB_AGAIN = 'Nothing is sent until you remove the secret again';
 
+/**
+ * What a brain in a Teams folder says while it syncs: never up to date while something is missing. Null for a git home,
+ * while there are changes to send, and when another status has its own words.
+ */
+export function teamsSyncText(
+  s: BrainSharing,
+): { text: string; warn: boolean } | null {
+  if (!isFolderHome(s)) return null;
+  if (s.status === 'pending')
+    return s.ahead
+      ? null
+      : { text: 'Not in sync yet · trying again', warn: true };
+  if (s.status !== 'ok') return null;
+  const f = s.folder;
+  return f && (f.waiting.length > 0 || f.dirtySince !== null || f.missing > 0)
+    ? { text: 'Shared through Teams · some changes are waiting', warn: true }
+    : { text: 'Shared through Teams · up to date', warn: false };
+}
+
 /** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */
 export const homeLabel = (s: BrainSharing): string =>
   s.home === 'folder' ? 'Teams' : orgName(s.homeOrganizationUrl);

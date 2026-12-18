@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import {
   type BrainJob,
   type BrainJobKind,
 } from '../../../../shared/brain';
+import type { OneDriveState } from '../../../platform/Platform';
 import { GitClient, GitTimeoutError } from '../../../services/GitClient';
 import { REDONE_MESSAGE } from '../../brainCommits';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../../brainHandlers';
@@ -20,8 +22,9 @@ import { unsentSecretFile } from '../secretScan';
 import type { FolderBrain } from './changeFiles';
 import { MAX_FILE_BYTES } from './checks';
 import { FolderSync, LOOK_MS, WAIT_SAY_MS } from './FolderSync';
-import { CHANGES_DIR, listChangeFiles, MARKER } from './layout';
+import { CHANGES_DIR, listChangeFiles, MARKER, readMarker } from './layout';
 import { jobKey, openLosses } from './losses';
+import { MarkerReads, NotHereYetError } from './markers';
 import { readRecord, writeRecord } from './record';
 import { beginScrub } from './scrubMarker';
 import { scrubWithUnsent } from './scrubUnsent';
@@ -150,7 +153,11 @@ async function laptop(b: FolderBrain, over: Over = {}) {
   const git = new GitClient();
   const run = vi.spyOn(git, 'run');
   const jobs = fakeRunner();
-  const oneDrive = { installed: true, running: true, accounts: [] };
+  const oneDrive: OneDriveState = {
+    installed: true,
+    running: true,
+    accounts: [],
+  };
   const changed: string[] = [];
   const events: unknown[] = [];
   const runs: RunInput[] = [];
@@ -176,6 +183,7 @@ async function laptop(b: FolderBrain, over: Over = {}) {
       now: () => clock,
       oneDrive: async () => oneDrive,
       workDir: () => b.work,
+      markers: new MarkerReads(),
       ...over,
       ...more,
     });
@@ -384,6 +392,10 @@ describe('the status', () => {
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
     expect(a.run).not.toHaveBeenCalled();
+    // not known is no reason to say it is off
+    a.oneDrive.running = null;
+    await a.sync.pull('x', { byHand: true });
+    expect(a.sharing().status).toBe('ok');
   });
 
   it('a folder that is gone is not touched, nor looked at again until it changes or the person asks', async () => {
@@ -785,6 +797,27 @@ describe('when there is nothing to do', () => {
     expect(opened(a, name)).toBe(6);
   });
 
+  it('the packs that files which ran out of time leave are cleared after the sync', async () => {
+    const a = await laptop(await starter());
+    await a.sync.pull('x');
+    const p = path.join(a.b.dir, '.git/objects/pack/tmp_pack_1');
+    await fs.mkdir(path.dirname(p), { recursive: true });
+    await fs.writeFile(p, 'half');
+    const old = new Date(clock.getTime() - 2 * HOUR);
+    await fs.utimes(p, old, old);
+    await a.sync.pull('x', { byHand: true });
+    await fs.access(p);
+    await broken('anna-77b01e');
+    const real = plainGit.run.bind(plainGit);
+    a.run.mockImplementation((cwd, args, o) =>
+      args.includes('verify')
+        ? Promise.reject(new GitTimeoutError('git bundle timed out'))
+        : real(cwd, args, o),
+    );
+    await a.sync.pull('x');
+    await expect(fs.access(p)).rejects.toThrow();
+  });
+
   it('a file over the size limit is read only when the person asks', async () => {
     const a = await laptop(await starter());
     const name = await broken('anna-77b01e');
@@ -940,6 +973,101 @@ describe('a state that lasts', () => {
     await a.sync.pull('x');
     expect(await files()).toHaveLength(2);
     expect(a.sharing().status).toBe('ok');
+  });
+});
+
+describe('a marker OneDrive cannot bring', () => {
+  const LIMIT = 500;
+  /** A laptop whose marker hangs when it is opened, until `arrives`. */
+  const hanging = async () => {
+    const b = await starter();
+    const file = inShared(MARKER);
+    const text = await fs.readFile(file, 'utf8');
+    let arrives = async () => undefined as void;
+    let markers = new MarkerReads();
+    if (process.platform === 'win32') {
+      const waits: (() => void)[] = [];
+      let there = false;
+      markers = new MarkerReads(async (folder) => {
+        if (!there) await new Promise<void>((r) => waits.push(r));
+        return readMarker(folder);
+      });
+      arrives = async () => {
+        there = true;
+        for (const w of waits.splice(0)) w();
+      };
+    } else {
+      await fs.rm(file);
+      execFileSync('mkfifo', [file]);
+      let there = false;
+      arrives = async () => {
+        if (there) return;
+        there = true;
+        // whoever still opens it gets the text; then the file is a plain one
+        const pipe = await fs
+          .open(file, constants.O_WRONLY | constants.O_NONBLOCK)
+          .catch(() => null);
+        await pipe?.write(text);
+        await pipe?.close();
+        await fs.rm(file);
+        await fs.writeFile(file, text);
+      };
+    }
+    // first, so that nothing hangs when the syncer is stopped
+    offs.push(() => arrives());
+    const a = await laptop(b, { markers, markerMs: LIMIT });
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    return { a, arrives: () => arrives() };
+  };
+  const inTime = async <T>(p: Promise<T>) => {
+    const r = await Promise.race([
+      p.then(
+        () => 'ended',
+        (e: unknown) => e,
+      ),
+      new Promise((r) => setTimeout(r, LIMIT + 4500, 'hangs')),
+    ]);
+    expect(r).not.toBe('hangs');
+    return r;
+  };
+
+  it('lets the job go on, and is tried again after 15 minutes', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    offs.push(() => log.mockRestore());
+    const { a, arrives } = await hanging();
+    const job = a.sync.pull('x', { lockHeld: true });
+    // the brain's git is free meanwhile
+    await inTime(withBrainGit(a.b.dir, async () => undefined));
+    await inTime(job);
+    expect(a.sharing().status).toBe('pending');
+    expect(outcomes(a)).toEqual(['failed']);
+    expect(await files()).toHaveLength(1);
+    // the next job does not wait for it again
+    a.run.mockClear();
+    await inTime(a.sync.pull('x', { lockHeld: true }));
+    expect(exchanges(a)).toBe(0);
+    expect(await inTime(a.sync.fillAgain('x'))).toBeInstanceOf(NotHereYetError);
+    expect(await files()).toHaveLength(1);
+
+    await arrives();
+    later(15 * MIN);
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('ok');
+    expect(await files()).toHaveLength(2);
+  });
+
+  it('the stop waits for nothing, and nothing is written after it', async () => {
+    const { a } = await hanging();
+    const stop = a.sync.start();
+    await vi.waitFor(() =>
+      expect(a.run.mock.calls.some(([, x]) => x.includes('config'))).toBe(true),
+    );
+    const before = { ...a.sharing() };
+    stop();
+    await inTime(a.sync.pull('x'));
+    expect(a.sharing()).toEqual(before);
+    expect(a.events).toEqual([]);
+    expect(await files()).toHaveLength(1);
   });
 });
 

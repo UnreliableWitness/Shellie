@@ -2,11 +2,11 @@ import { useState } from 'react';
 import type { BrainView } from '../../../shared/brain';
 import {
   homeLabel,
-  isFolderHome,
   NEWER_SHELLIE,
   parseRepoUrl,
   repoFullName,
   SCRUB_AGAIN,
+  teamsSyncText,
 } from '../../../shared/brainShare';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
@@ -26,14 +26,14 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
   const s = brain.sharing;
   if (!s) return null;
   const org = homeLabel(s);
-  const teams = isFolderHome(s);
+  const teams = teamsSyncText(s);
   const ahead = s.ahead ?? 0;
   // A brain signed in through Shellie's GitHub sign-in: main asked GitHub why the sign-in is refused.
   const shellie = s.signIn?.kind === 'shellie' ? s.signIn.user : null;
   const ended =
     s.status === 'unauthorized' && shellie !== null && s.signInEnded === true;
   const text = {
-    ok: teams ? 'Shared through Teams · up to date' : 'Shared · up to date',
+    ok: 'Shared · up to date',
     pending: `Sending ${plural(ahead, 'change')}`,
     unreachable: `Can't reach ${org} · ${plural(ahead, 'change')} waiting`,
     unauthorized: ended
@@ -65,9 +65,9 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
     <>
       <span
         role="status"
-        className={`small ${s.status === 'ok' ? 'muted' : 'brain-shared-warn'}`}
+        className={`small ${(teams?.warn ?? s.status !== 'ok') ? 'brain-shared-warn' : 'muted'}`}
       >
-        {text}
+        {teams?.text ?? text}
         {ranAgain && ' · Ran a capture again'}
       </span>
       {ended && (

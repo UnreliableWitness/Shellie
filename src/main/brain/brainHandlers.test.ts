@@ -54,6 +54,7 @@ import { onBrainGitIdle } from './gitMutex';
 import { syncFolder } from './share/folder/exchange';
 import { FolderSync } from './share/folder/FolderSync';
 import { readMarker } from './share/folder/layout';
+import { MarkerReads } from './share/folder/markers';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import {
   PrivateMessageError,
@@ -2383,6 +2384,8 @@ describe('brain handlers', () => {
             running: true,
             accounts: [{ kind: 'work', name: 'Contoso', root }],
           }),
+          oneDriveRunning: async () => true,
+          markers: new MarkerReads(),
           openTeams: async () => void asked.push('teams'),
           openOneDrive: async () => void asked.push('onedrive'),
           probeGit: async () => {
@@ -2505,6 +2508,7 @@ describe('brain handlers', () => {
         personName: () => 'Anna',
         oneDrive: work.teams!.oneDrive,
         workDir: work.teams!.workDir,
+        markers: work.teams!.markers,
       });
       h = createBrainHandlers({ ...work, sync });
       return sync;
@@ -2632,15 +2636,21 @@ describe('brain handlers', () => {
         keeper: { installId: 'b2b2b2bb-2', name: 'Bert' },
       });
       await git.run(dir, ['commit', '-qam', 'Brain: keeper']);
-      const off = { ...work.teams!, oneDrive: vi.fn(work.teams!.oneDrive) };
-      off.oneDrive.mockResolvedValue({
-        installed: true,
-        running: false,
-        accounts: [],
-      });
+      const off = { ...work.teams!, oneDriveRunning: async () => false };
       h = createBrainHandlers({ ...work, teams: off });
       await expect(h['brain:takeOver'](id)).rejects.toThrow(
         "OneDrive isn't running",
+      );
+      // its marker is read by the app's one reader, which gives up in time
+      const away = new MarkerReads(() =>
+        Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })),
+      );
+      h = createBrainHandlers({
+        ...work,
+        teams: { ...work.teams!, markers: away },
+      });
+      await expect(h['brain:takeOver'](id)).rejects.toThrow(
+        'OneDrive has not brought the files',
       );
     });
 

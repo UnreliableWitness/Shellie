@@ -86,7 +86,7 @@ import {
 } from '../../shared/brainShare';
 import type { Platform } from '../platform/Platform';
 import { joinBrainFromFolder } from './share/folder/joinFromFolder';
-import { MarkerReads } from './share/folder/markers';
+import { MARKER_MS, type MarkerReads } from './share/folder/markers';
 import { restoreMarker, shareBrainToFolder } from './share/folder/shareFolder';
 import {
   gitOnce,
@@ -365,7 +365,12 @@ export type BrainHandlerDeps = {
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'> &
     Partial<Pick<SyncRouter, 'fillAgain'>>;
   /** Sharing through a Teams folder; absent: not offered (tests that do not share that way). */
-  teams?: Pick<Platform, 'oneDrive' | 'openTeams' | 'openOneDrive'> & {
+  teams?: Pick<
+    Platform,
+    'oneDrive' | 'oneDriveRunning' | 'openTeams' | 'openOneDrive'
+  > & {
+    /** The reads of brain files OneDrive may still have to bring: the same ones `FolderSync` is given. */
+    markers: MarkerReads;
     /** `probeGit` of the setup check. */
     probeGit: Parameters<typeof gitOnce>[0];
     /** A brain's scratch folder: the same one `FolderSync` is given. */
@@ -800,8 +805,6 @@ export function createBrainHandlers(
       }),
     now: d.now,
   };
-  /** The reads of brain files OneDrive may still have to bring, for every look, share and join. */
-  const markers = new MarkerReads();
   const teams = () => {
     if (!d.teams)
       throw new Error('Sharing through a Teams folder is not set up');
@@ -811,7 +814,7 @@ export function createBrainHandlers(
   const teamsDeps = (): TeamsDeps => ({
     brains: d.brains,
     connections: d.connections,
-    markers,
+    markers: teams().markers,
     oneDrive: teams().oneDrive,
     git: gitLook,
   });
@@ -1653,7 +1656,7 @@ export function createBrainHandlers(
           {
             ...shareDeps,
             connections: d.connections,
-            markers,
+            markers: teams().markers,
             workDir: teams().workDir,
           },
           input,
@@ -1676,7 +1679,7 @@ export function createBrainHandlers(
         b = await joinBrainFromFolder(
           {
             ...joinDeps,
-            markers,
+            markers: teams().markers,
             workDir: teams().workDir,
             joinProgress: (p) => d.broadcast('brain:joinProgress', p),
           },
@@ -1694,7 +1697,7 @@ export function createBrainHandlers(
     'brain:fillFolderAgain': async (id) => {
       const b = live(id);
       if (!d.sync?.fillAgain) throw new Error('This brain does not sync here');
-      await restoreMarker({ git: d.git, markers }, b);
+      await restoreMarker({ git: d.git, markers: teams().markers }, b);
       await d.sync.fillAgain(id);
       changed(id);
     },
@@ -1757,7 +1760,14 @@ export function createBrainHandlers(
       keeperChange(id, async (dir, me) => {
         const folder = folderBrainOf(brainOf(id));
         return folder
-          ? takeOverFolder(d.git, folder, me, now(), await teams().oneDrive())
+          ? takeOverFolder(
+              d.git,
+              folder,
+              me,
+              now(),
+              { running: await teams().oneDriveRunning() },
+              (at) => teams().markers.read(at, MARKER_MS),
+            )
           : takeOver(d.git, dir, me, now());
       }),
     'brain:previewJoin': async (link, pat) => {
