@@ -65,11 +65,19 @@ export function BotStateLine({
  * A work item's or a pull request's number before its title. A build's own id is Azure DevOps' internal one: people
  * know a build by its pipeline and number, which its title has, so only the word shows.
  */
-export const ItemId = ({ id }: { id: number }) => (
-  <span className="bot-item-id">
-    {isBuildKey(id) ? 'Build' : isPrKey(id) ? `PR ${prOfKey(id)}` : `#${id}`}
-  </span>
-);
+/** An item's number; on GitHub with the repository it counts in (`web#3`, `PR web#3`). */
+export const ItemId = ({ id, repo }: { id: number; repo?: string | null }) => {
+  const at = repo ? `${repo}#` : '';
+  return (
+    <span className="bot-item-id">
+      {isBuildKey(id)
+        ? 'Build'
+        : isPrKey(id)
+          ? `PR ${at}${prOfKey(id)}`
+          : `${at || '#'}${id}`}
+    </span>
+  );
+};
 
 /** The comments a pull request bot left, or would leave, on lines of the change. */
 export function PrFindings({ findings }: { findings: PrFinding[] }) {

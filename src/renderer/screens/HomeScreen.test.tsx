@@ -38,6 +38,7 @@ export const snapshot = (over: Partial<HomeSnapshot> = {}): HomeSnapshot => ({
       connectionId: 'c1',
       name: 'uw',
       project: 'Shellie',
+      provider: 'azure-devops',
       status: 'ok',
       error: null,
       fetchedAt: new Date().toISOString(),

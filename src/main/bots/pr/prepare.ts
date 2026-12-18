@@ -4,7 +4,7 @@ import type { BotRead } from '../../../shared/bots';
 import { workItemSection } from '../../../shared/naming';
 import type { ItemDetails } from '../../../shared/tracker';
 import { unattendedConfig } from '../../dreams/dreamGit';
-import type { BotPr, BotPrVersion } from '../../services/AdoClient';
+import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
 import type { GitClient } from '../../services/GitClient';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { PR_DIFF_MAX, placeRepo, sha } from '../prepare';

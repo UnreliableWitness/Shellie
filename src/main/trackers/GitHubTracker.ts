@@ -9,21 +9,23 @@ import type {
   WikiPart,
 } from './Tracker';
 import { BoardReader } from './github/board';
+import { githubBuilds } from './github/builds';
 import type { GitHubClient } from './github/GitHubClient';
 import { githubItems, type GitHubScope } from './github/items';
+import { githubMarks } from './github/marks';
 import { notYet } from './github/notYet';
 import { githubPulls } from './github/pulls';
 import { githubRepos } from './github/repos';
 import { githubSprints } from './github/sprints';
 
-/** The Tracker for GitHub: issues, sprints from the board, pull requests and repositories; the rest comes later. */
+/** The Tracker for GitHub: issues, sprints from the board, pull requests, Actions runs, repositories and marks; the wiki comes later. */
 export class GitHubTracker implements Tracker {
   readonly items: ItemsPart;
   /** Null without a board with an iteration field. */
   readonly sprints: SprintsPart | null;
   readonly pulls: PullsPart;
-  readonly builds = notYet<BuildsPart>('Bots');
-  readonly marks = notYet<MarksPart>('Bots');
+  readonly builds: BuildsPart;
+  readonly marks: MarksPart;
   readonly wiki = notYet<WikiPart>('The wiki', 'comes');
   readonly repos: ReposPart;
 
@@ -53,6 +55,8 @@ export class GitHubTracker implements Tracker {
         ? githubSprints(reader, me)
         : null;
     this.pulls = githubPulls(client, scope, me);
-    this.repos = githubRepos(client, scope);
+    this.repos = githubRepos(client, scope, me);
+    this.builds = githubBuilds(client, scope);
+    this.marks = githubMarks(client, scope, me);
   }
 }
