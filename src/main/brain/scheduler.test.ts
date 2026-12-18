@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema, type Brain } from '../../shared/brain';
-import { startBrainScheduler } from './scheduler';
+import { brainPasses, startBrainScheduler } from './scheduler';
+
+const idle = { run: async () => undefined, running: () => false };
+const passes = (over: Partial<Parameters<typeof brainPasses>[0]> = {}) =>
+  brainPasses({
+    running: () => false,
+    picture: idle,
+    book: idle,
+    reads: idle,
+    tidy: idle,
+    ...over,
+  });
 
 const wiki = {
   wikiId: 'w',
@@ -66,14 +77,7 @@ describe('startBrainScheduler', () => {
       refresh,
       digest,
       running: (id) => id === 'busy',
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -128,14 +132,7 @@ describe('startBrainScheduler', () => {
       refresh: vi.fn(async () => undefined),
       digest,
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -157,14 +154,7 @@ describe('startBrainScheduler', () => {
       refresh,
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -190,14 +180,7 @@ describe('startBrainScheduler', () => {
       refresh,
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       automatic: () => true,
       now: () => now,
       tick: 1000,
@@ -212,6 +195,45 @@ describe('startBrainScheduler', () => {
     expect(refresh.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'a', 'b']);
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
+    stop();
+  });
+});
+
+describe('a pass of the list', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('without due runs for every brain, keeps each pass in flight apart, and logs a failure by its name', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let fail: (e: Error) => void = () => undefined;
+    const one = vi.fn(() => new Promise<void>((_r, rej) => (fail = rej)));
+    const two = vi.fn(() => new Promise<void>(() => undefined));
+    const stop = startBrainScheduler({
+      brains: () => [brain({ id: 'a' })],
+      refresh: vi.fn(async () => undefined),
+      digest: vi.fn(),
+      running: () => false,
+      passes: [
+        { name: 'one', run: one, running: () => false },
+        { name: 'two', run: two, running: () => false },
+      ],
+      automatic: () => true,
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(one).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(one).toHaveBeenCalledTimes(1);
+    expect(two).toHaveBeenCalledTimes(1);
+    fail(new Error('disk'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(one).toHaveBeenCalledTimes(2);
+    expect(two).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      '[brain] one pass failed',
+      expect.any(Error),
+    );
+    log.mockRestore();
     stop();
   });
 });
@@ -244,14 +266,7 @@ describe('archived brains', () => {
       },
       digest: (id) => digested.push(id),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       automatic: () => true,
     });
     await vi.advanceTimersByTimeAsync(10);
@@ -292,14 +307,9 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass,
-      passRunning: (id) => id === 'pending',
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({
+        picture: { run: picturePass, running: (id) => id === 'pending' },
+      }),
       automatic: () => true,
       tick: 1000,
     });
@@ -322,14 +332,7 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({ picture: { run: picturePass, running: () => false } }),
       automatic: () => true,
       tick: 1000,
     });
@@ -362,14 +365,9 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass,
-      bookPassRunning: (id) => id === 'queued',
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({
+        book: { run: bookPass, running: (id) => id === 'queued' },
+      }),
       automatic: () => true,
       tick: 1000,
     });
@@ -389,14 +387,7 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({ book: { run: bookPass, running: () => false } }),
       automatic: () => true,
       tick: 1000,
     });
@@ -430,14 +421,9 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass,
-      readsPassRunning: (id) => id === 'queued',
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({
+        reads: { run: readsPass, running: (id) => id === 'queued' },
+      }),
       automatic: () => true,
       tick: 1000,
     });
@@ -470,14 +456,11 @@ describe('the one-time picture pass', () => {
       refresh,
       digest,
       running: () => false,
-      picturePass,
-      passRunning: () => false,
-      bookPass,
-      bookPassRunning: () => false,
-      readsPass,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes({
+        picture: { run: picturePass, running: () => false },
+        book: { run: bookPass, running: () => false },
+        reads: { run: readsPass, running: () => false },
+      }),
       automatic: (id) => id === 'keeper',
       now: () => now,
       tick: 1000,
@@ -505,14 +488,10 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: (id) => id === 'busy',
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass,
-      tidyPassRunning: (id) => id === 'queued',
+      passes: passes({
+        running: (id) => id === 'busy',
+        tidy: { run: tidyPass, running: (id) => id === 'queued' },
+      }),
       automatic: (id) => id !== 'member',
       tick: 1000,
     });
@@ -542,16 +521,10 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: (id) => id === 'busy',
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
-      ontologyPass,
-      ontologyPassRunning: (id) => id === 'queued',
+      passes: passes({
+        running: (id) => id === 'busy',
+        ontology: { run: ontologyPass, running: (id) => id === 'queued' },
+      }),
       automatic: (id) => id !== 'member',
       tick: 1000,
     });
@@ -572,16 +545,7 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
-      ontologyPass,
-      ontologyPassRunning: () => false,
+      passes: passes({ ontology: { run: ontologyPass, running: () => false } }),
       automatic: () => true,
       tick: 1000,
     });
@@ -630,14 +594,7 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: (id) => id === 'busy',
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       azurePass,
       azurePassRunning: (id) => id === 'reading',
       automatic: (id) => id !== 'member',
@@ -691,14 +648,7 @@ describe('the one-time picture pass', () => {
       refresh: vi.fn(async () => undefined),
       digest: vi.fn(),
       running: () => false,
-      picturePass: async () => undefined,
-      passRunning: () => false,
-      bookPass: async () => undefined,
-      bookPassRunning: () => false,
-      readsPass: async () => undefined,
-      readsPassRunning: () => false,
-      tidyPass: async () => undefined,
-      tidyPassRunning: () => false,
+      passes: passes(),
       azurePass,
       azurePassRunning: () => false,
       automatic: () => true,
