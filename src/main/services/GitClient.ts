@@ -1,4 +1,4 @@
-import { execFile, type ExecFileOptions } from 'node:child_process';
+import { execFile, spawn, type ExecFileOptions } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -11,7 +11,7 @@ import {
   type Wait,
 } from '../fsRetry';
 import { isInside, nativePath, samePath, worktreeRoot } from '../paths';
-import { killTree } from '../platform';
+import { killGroup, killTree, ownGroupSpawn } from '../platform';
 import {
   isGitAuthFailure,
   remoteHost,
@@ -36,7 +36,8 @@ const WORKTREE_TIMEOUT_MS = 300_000;
 /** Fails ssh instead of waiting on a passphrase or host-key question no one can see. Agent keys still work. */
 const BATCH_SSH = 'ssh -o BatchMode=yes';
 
-class GitTimeoutError extends Error {}
+/** git ran past its time limit and was killed. */
+export class GitTimeoutError extends Error {}
 
 class WorktreeStepTimeout extends Error {}
 
@@ -105,6 +106,10 @@ export function splitRemoteRef(
   if (slash <= 0 || !remotes.includes(ref.slice(0, slash))) return null;
   return { remote: ref.slice(0, slash), branch: ref.slice(slash + 1) };
 }
+
+/** `env` without its `GIT_` variables (any case: Windows names are not case-sensitive). */
+const withoutGit = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_/i.test(k)));
 
 /** Thin wrapper over the git CLI. Every method takes the directory to run in. */
 export class GitClient {
@@ -176,6 +181,14 @@ export class GitClient {
       timed?: boolean;
       /** What git writes to stderr while it runs (its progress lines); only with `timeoutMs`. */
       onStderr?: (text: string) => void;
+      /**
+       * Only with `timeoutMs`: git runs in a process group of its own, and the time limit kills the group, so the
+       * helpers it started (index-pack reading a file) go too. Windows kills the whole tree anyway. Its output has no
+       * size limit, unlike other calls: use it for commands that say little.
+       */
+      ownGroup?: boolean;
+      /** The app's own `GIT_` variables (GIT_DIR, GIT_INDEX_FILE…) are not passed on; `env` still is. */
+      withoutGitEnv?: boolean;
     } = {},
   ): Promise<string> {
     if (opts.timed === false) return this.runGit(cwd, args, opts);
@@ -191,17 +204,25 @@ export class GitClient {
       timeoutMs?: number;
       env?: Record<string, string>;
       onStderr?: (text: string) => void;
+      ownGroup?: boolean;
+      withoutGitEnv?: boolean;
     },
   ): Promise<string> {
     try {
       const options = {
         cwd,
-        env: { ...process.env, ...opts.env, GIT_TERMINAL_PROMPT: '0' },
+        env: {
+          ...(opts.withoutGitEnv ? withoutGit(process.env) : process.env),
+          ...opts.env,
+          GIT_TERMINAL_PROMPT: '0',
+        },
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       };
       if (opts.timeoutMs === undefined)
         return (await execFileAsync(gitCommand(), args, options)).stdout;
+      if (opts.ownGroup && ownGroupSpawn)
+        return await spawnInGroup(args, options, opts.timeoutMs, opts.onStderr);
       return await execWithTimeout(
         args,
         options,
@@ -1063,5 +1084,66 @@ function execWithTimeout(
         reject(new GitTimeoutError(`git ${args[0]} timed out`));
       killTree(child.pid, () => child.kill(), fail);
     }, timeoutMs);
+  });
+}
+
+/**
+ * `execWithTimeout` with git in a process group of its own (execFile cannot start one): the time limit kills the
+ * whole group. A failure carries git's exit code and stderr as execFile's does, so `runGit` reads both alike.
+ */
+function spawnInGroup(
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+  timeoutMs: number,
+  onStderr?: (text: string) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const child = spawn(gitCommand(), args, {
+      cwd: options.cwd,
+      env: options.env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on('data', (d: Buffer) => out.push(d));
+    child.stderr.on('data', (d: Buffer) => {
+      err.push(d);
+      onStderr?.(String(d));
+    });
+    child.on('error', (e) => settle(() => reject(e)));
+    child.on('close', (code, signal) =>
+      settle(() => {
+        if (code === 0) resolve(Buffer.concat(out).toString());
+        else
+          reject(
+            Object.assign(new Error(`git ${args[0]} failed`), {
+              code: code ?? signal,
+              stderr: Buffer.concat(err).toString(),
+            }),
+          );
+      }),
+    );
+    const timer = setTimeout(
+      () =>
+        settle(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+          killGroup(
+            child.pid,
+            () => child.kill('SIGKILL'),
+            () => reject(new GitTimeoutError(`git ${args[0]} timed out`)),
+          );
+        }),
+      timeoutMs,
+    );
   });
 }

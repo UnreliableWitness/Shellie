@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TrackerError } from '../TrackerError';
-import { GitHubClient } from './GitHubClient';
+import { TrackerError, TrackerRateLimited } from '../TrackerError';
+import { DOWNLOAD_MAX_BYTES, GitHubClient } from './GitHubClient';
 
 type Reply = {
   status?: number;
@@ -130,6 +130,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/user'));
     expect(e.kind).toBe('http');
+    expect(e).toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toMatch(
       /^GitHub's request limit is reached\. Try again at .+\.$/,
     );
@@ -143,6 +144,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/user'));
     expect(e.kind).toBe('http');
+    expect(e).toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toMatch(
       /^GitHub's request limit is reached\. Try again at .+\.$/,
     );
@@ -156,6 +158,7 @@ describe('GitHubClient', () => {
     });
     const e = await fails(client.rest('GET', '/x'));
     expect(e.kind).toBe('http');
+    expect(e).not.toBeInstanceOf(TrackerRateLimited);
     expect(e.message).toBe('Must have admin rights.');
   });
 
@@ -257,6 +260,73 @@ describe('GitHubClient', () => {
     );
     expect(await client.restAll<number>('/x')).toEqual([1]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  describe('download', () => {
+    it('follows a redirect without the token, without following it blind', async () => {
+      const { client, fetchImpl } = make(
+        {
+          status: 302,
+          headers: { location: 'https://logs.example/job/5?sig=x' },
+        },
+        { raw: 'line 1\nline 2' },
+      );
+      expect(await client.download('/repos/a/b/actions/jobs/5/logs')).toBe(
+        'line 1\nline 2',
+      );
+      const [first, second] = fetchImpl.mock.calls;
+      expect(first[1]?.redirect).toBe('manual');
+      expect(first[1]?.headers).toMatchObject({ Authorization: 'Bearer tok' });
+      expect(second[0]).toBe('https://logs.example/job/5?sig=x');
+      expect(second[1]?.headers).not.toHaveProperty('Authorization');
+    });
+
+    it('keeps only the end of a large log, from a whole line, with a longer wait', async () => {
+      const line = `${'x'.repeat(99)}\n`;
+      const big = `first\n${line.repeat(DOWNLOAD_MAX_BYTES / 100 + 10)}last`;
+      const { client, fetchImpl } = make(
+        { status: 302, headers: { location: 'https://logs.example/5' } },
+        { raw: big },
+      );
+      const got = await client.download('/x');
+      expect(Buffer.byteLength(got)).toBeLessThanOrEqual(DOWNLOAD_MAX_BYTES);
+      expect(got.startsWith('x'.repeat(99))).toBe(true);
+      expect(got.endsWith('\nlast')).toBe(true);
+      expect(got).not.toContain('first');
+      expect(fetchImpl.mock.calls[1][1]?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('gives a text answered at once', async () => {
+      const { client } = make({ raw: 'plain' });
+      expect(await client.download('/x')).toBe('plain');
+    });
+
+    it('maps a failure as rest does, and refuses a redirect that is not https', async () => {
+      expect(
+        (await fails(make({ status: 404, body: {} }).client.download('/x')))
+          .kind,
+      ).toBe('not-found');
+      expect(
+        (
+          await fails(
+            make({
+              status: 302,
+              headers: { location: 'http://x.example/' },
+            }).client.download('/x'),
+          )
+        ).kind,
+      ).toBe('http');
+      expect(
+        (
+          await fails(
+            make(
+              { status: 302, headers: { location: 'https://x.example/' } },
+              { status: 410, raw: 'gone' },
+            ).client.download('/x'),
+          )
+        ).status,
+      ).toBe(410);
+    });
   });
 
   it('does not add per_page when the path has one', async () => {

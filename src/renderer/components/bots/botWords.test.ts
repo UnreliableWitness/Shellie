@@ -23,7 +23,13 @@ import {
   usageWords,
   waitingForYou,
   weekWords,
+  botsDo,
+  GITHUB_WORDS,
+  mayWords,
 } from './botWords';
+import { readyBot } from '../../../shared/bots';
+import { itemName } from '../../../shared/botPr';
+import { prKey } from '../../../shared/botPr';
 
 const at = (h: number, m: number) => new Date(2026, 11, 5, h, m).toISOString();
 const running = {
@@ -432,5 +438,47 @@ describe('this computer’s limit for all projects', () => {
         }),
       ),
     ).not.toBeNull();
+  });
+});
+
+describe('words for a GitHub project', () => {
+  it('says GitHub and issue there, and Azure DevOps and work item elsewhere', () => {
+    expect(
+      nowLine(
+        botsView({ provider: 'github', off: 'The token is not allowed' }),
+        null,
+      ),
+    ).toMatchObject({
+      text: 'Your GitHub sign-in may not comment in Fenix Logistics.',
+    });
+    expect(botsDo(GITHUB_WORDS)).toBe(
+      'Bots read new issues, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.',
+    );
+    expect(botsDo()).toContain('new work items');
+    const triage = readyBot('triage')!;
+    expect(mayWords(triage, GITHUB_WORDS)).toEqual({
+      reads: 'May read the brain, the repositories and issues.',
+      writes: 'May write one comment and three tags on a new issue.',
+    });
+    expect(mayWords(triage).writes).toBe(
+      'May write one comment and three tags on a new work item.',
+    );
+    expect(mayWords(readyBot('wiki-keeper')!, GITHUB_WORDS).writes).toContain(
+      'wiki in GitHub',
+    );
+  });
+
+  it('names the repository an item counts in, where it has one', () => {
+    expect(itemName(3, 'Export', 'web')).toBe('web#3');
+    expect(itemName(3, 'Export')).toBe('#3');
+    expect(itemName(prKey(3), null, 'api')).toBe('pull request api#3');
+    expect(itemName(prKey(3))).toBe('pull request 3');
+    expect(
+      navMark(
+        botsView({
+          running: { ...running, itemId: 3, repo: 'web', itemTitle: 'x' },
+        }),
+      )?.note,
+    ).toBe('working on web#3');
   });
 });

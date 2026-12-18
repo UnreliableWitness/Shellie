@@ -68,6 +68,8 @@ export type AskAbout = {
   earlier: Pick<BotAskRow, 'ask' | 'outcome' | 'note' | 'undone'>[];
   /** The bot's last runs on this computer, newest first. */
   runs: { title: string; outcome: string; said: string | null }[];
+  /** Where the project's team lives (`trackerName`); Azure DevOps when not given. */
+  trackerName?: string;
 };
 
 /**
@@ -124,7 +126,7 @@ ${
 These parts can change too, when the ask needs it, but only to what is on this menu:`
 }
 
-- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version), \`failed-build\` (a build of a repository's main branch, or of a pull request whose author is a member of the project's team in Azure DevOps, that failed, once per build; a pull request by anyone else is left alone), \`merged-pull-request\` (a pull request that was completed, once per pull request).
+- \`starts\`, exactly one: \`new-work-item\`, \`closed-work-item\`, \`pull-request\` (a pull request that is open and not a draft, once per pushed version), \`failed-build\` (a build of a repository's main branch, or of a pull request whose author is a member of the project's team in ${o.trackerName ?? 'Azure DevOps'}, that failed, once per build; a pull request by anyone else is left alone), \`merged-pull-request\` (a pull request that was completed, once per pull request).
 - A bot that starts on a work item: \`reads\` has \`work-items\` (always) and may have \`brain\`, \`repos\`, and \`pull-requests\` (only when it starts on a closed work item: the merged ones). \`writes\` has at least one of \`comment\`, \`tags\`.
 - A bot that starts on a pull request: \`reads\` has \`pull-requests\` (always: the change itself) and may have \`repos\` (the code as the pull request has it), \`brain\`, and \`work-items\` (the items the pull request is linked to). \`writes\` is exactly \`pr-comment\`: one summary and up to ten comments on lines of the change; a later version gets only what is new, three comments at most, or nothing. It reads a version only after the pull request was quiet for a while. It has no tags and never votes.
 - A bot that starts on a failed build: \`reads\` has \`build-log\` and \`repos\` (always: why it failed, and the code it failed on) and may have \`brain\`. \`writes\` is exactly \`fix\`: it may edit the code in a copy of the repository, and Shellie keeps that as one commit for a person to push or discard. It is the only bot that changes code, and nothing of it leaves the computer unseen. It has no tags.

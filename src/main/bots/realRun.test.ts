@@ -176,15 +176,16 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
           },
           {
             project: 'real',
-            adoProject: PROJECT,
+            place: PROJECT,
             bot,
             itemId: id,
+            repo: null,
             model: MODEL,
             signal: new AbortController().signal,
           },
         );
         const run = store.run('real', 'real-1');
-        const after = await tracker.items.forBot(PROJECT, id);
+        const after = await tracker.items.forBot(PROJECT, id, null);
         console.log(JSON.stringify(result));
         // A passing run prints nothing through vitest: SHELLIE_REAL_BOT_OUT names a file for what it wrote.
         if (process.env.SHELLIE_REAL_BOT_OUT)
@@ -221,7 +222,9 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
         expect(after?.tags).toContain('triaged');
         expect(run?.comment).not.toContain('example.com');
       } finally {
-        const item = await tracker.items.forBot(PROJECT, id).catch(() => null);
+        const item = await tracker.items
+          .forBot(PROJECT, id, null)
+          .catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           { op: 'add', path: '/fields/System.State', value: 'Done' },
           {

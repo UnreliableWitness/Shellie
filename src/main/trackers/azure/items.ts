@@ -42,8 +42,9 @@ export function azureItems(
       client.addComment(key.place, key.id, markdown),
     link: (key) =>
       `${organizationUrl.replace(/\/+$/, '')}/${encodeURIComponent(key.place)}/_workitems/edit/${key.id}`,
-    forBot: (...a) => client.workItemForBot(...a),
+    // Work item ids are the organization's: no repository to name.
+    forBot: (place, id) => client.workItemForBot(place, id),
     recent: (...a) => client.recentWorkItems(...a),
-    pullRequests: (...a) => client.itemPullRequests(...a),
+    pullRequests: (place, id) => client.itemPullRequests(place, id),
   };
 }

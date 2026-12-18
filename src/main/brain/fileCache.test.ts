@@ -33,6 +33,23 @@ describe('fileCache', () => {
     await expect(cache.read(file, parse)).rejects.toThrow();
   });
 
+  it('forgets the files under a folder, and only those', async () => {
+    await fs.mkdir(path.join(dir, 'gone'));
+    const inside = path.join(dir, 'gone', 'a.md');
+    const beside = path.join(dir, 'gone-too.md');
+    await fs.writeFile(inside, 'in');
+    await fs.writeFile(beside, 'out');
+    const parse = vi.fn((text: string) => text);
+    const cache = fileCache<string>();
+    await cache.read(inside, parse);
+    await cache.read(beside, parse);
+    cache.forget(path.join(dir, 'gone'));
+    await cache.read(inside, parse);
+    await cache.read(beside, parse);
+    // read again: the one inside; kept: the one beside, though its name starts the same
+    expect(parse.mock.calls.map((c) => c[0])).toEqual(['in', 'out', 'in']);
+  });
+
   it('keeps the order of what it maps', async () => {
     const items = Array.from({ length: 100 }, (_, i) => i);
     expect(

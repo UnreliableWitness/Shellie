@@ -1,0 +1,56 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { GitRun } from '../gitUtil';
+import { readRecord, writeRecord, type FolderRecord } from './record';
+
+let dir: string;
+const git: GitRun = {
+  run: async (cwd, args) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8' }),
+};
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'folder-record-'));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+const empty: FolderRecord = {
+  version: 1,
+  read: [],
+  lastSeq: 0,
+  filesAtLastWhole: 0,
+  waiting: {},
+  started: [],
+  seenLosses: {},
+};
+
+describe('folder record', () => {
+  it('is empty when missing', async () => {
+    expect(await readRecord(git, dir)).toEqual(empty);
+  });
+
+  it('round-trips', async () => {
+    const r: FolderRecord = {
+      ...empty,
+      read: ['a/000001-aaaaaaaaaaaa.bundle'],
+      lastSeq: 4,
+      waiting: { 'a/000002-bbbbbbbbbbbb.bundle': '2026-12-17T10:00:00Z' },
+    };
+    await writeRecord(git, dir, r);
+    expect(await readRecord(git, dir)).toEqual(r);
+  });
+
+  it('gives the empty record for broken JSON', async () => {
+    await writeRecord(git, dir, empty);
+    const gitDir = execFileSync(
+      'git',
+      ['rev-parse', '--git-path', 'shellie-folder.json'],
+      { cwd: dir, encoding: 'utf8' },
+    ).trim();
+    await writeFile(path.resolve(dir, gitDir), '{ broken');
+    expect(await readRecord(git, dir)).toEqual(empty);
+  });
+});

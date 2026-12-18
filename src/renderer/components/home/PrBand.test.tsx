@@ -28,6 +28,7 @@ const conn = (over: Partial<HomeConnection>): HomeConnection => ({
   connectionId: 'c1',
   name: 'uw',
   project: 'Shellie',
+  provider: 'azure-devops',
   status: 'ok',
   error: null,
   fetchedAt: '2026-10-17T09:12:00Z',
@@ -64,6 +65,32 @@ describe('PrBand', () => {
       expect.stringMatching(/^!5 PR 5/),
     ]);
     expect(within(rows[0]).getByText('Draft')).toBeTruthy();
+  });
+
+  it('numbers a GitHub project’s pull requests as GitHub does', () => {
+    installFakeApi();
+    render(
+      <PrBand
+        snapshot={snap(
+          conn({ myPrs: [pr(5)] }),
+          conn({
+            connectionId: 'g',
+            provider: 'github',
+            myPrs: [pr(4, { repo: 'api' })],
+          }),
+        )}
+      />,
+    );
+    const mine = screen.getByRole('region', { name: 'My pull requests' });
+    expect(
+      within(mine)
+        .getAllByRole('button')
+        .map((r) => r.getAttribute('aria-label')),
+    ).toEqual([
+      expect.stringMatching(/^!5 PR 5, web/),
+      expect.stringMatching(/^#4 PR 4, api/),
+    ]);
+    expect(within(mine).getByText('#4 PR 4')).toBeTruthy();
   });
 
   it('team requests are collapsed until opened', async () => {

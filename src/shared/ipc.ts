@@ -1355,6 +1355,8 @@ export type Channels = {
       itemId: number,
       /** Run the bot's draft of this computer instead of its page. */
       draft?: boolean,
+      /** The repository the item's number counts in (a GitHub issue's); left out on Azure DevOps. */
+      repo?: string | null,
     ];
     result: { queued: boolean };
   };
@@ -1398,7 +1400,8 @@ export type Channels = {
   /** What a run of this computer printed and wrote, for the person who wants to see why. */
   'bot:log': { args: [connectionId: string, runId: string]; result: BotRunLog };
   'bot:teamRun': {
-    args: [connectionId: string, itemId: number];
+    /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
+    args: [connectionId: string, itemId: number, repo?: string | null];
     result: BotTeamRun;
   };
   'bot:postTry': {
@@ -1423,7 +1426,13 @@ export type Channels = {
   };
   /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
   'bot:retry': {
-    args: [connectionId: string, itemId: number, botId?: string];
+    /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
+    args: [
+      connectionId: string,
+      itemId: number,
+      botId?: string,
+      repo?: string | null,
+    ];
     result: void;
   };
   /**

@@ -5,12 +5,31 @@ import { isRecord } from '../../../shared/guards';
 import type { GitClient } from '../../services/GitClient';
 import { EMPTY_TREE } from '../../review/reviewGit';
 
+/** What the helpers here need of git: running a command (so a test can pass a stub). */
+export type GitRun = Pick<GitClient, 'run'>;
+
 /** The server's branch, as fetched into a shared brain's folder. */
 export const SERVER = 'origin/main';
 
+/** The lines of git's output, trimmed, empty ones left out. */
+export const lines = (text: string): string[] =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
+export const READ_FLAGS = [
+  '--no-replace-objects',
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'i18n.logOutputEncoding=UTF-8',
+];
+
 /** Whether a git command exits cleanly (a check such as `merge-base --is-ancestor`). */
 export const succeeds = (
-  git: GitClient,
+  git: GitRun,
   dir: string,
   args: string[],
 ): Promise<boolean> =>
@@ -19,11 +38,11 @@ export const succeeds = (
     () => false,
   );
 
-export const headOf = async (git: GitClient, dir: string): Promise<string> =>
+export const headOf = async (git: GitRun, dir: string): Promise<string> =>
   (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
 
 export const isAncestor = (
-  git: GitClient,
+  git: GitRun,
   dir: string,
   a: string,
   b: string,
