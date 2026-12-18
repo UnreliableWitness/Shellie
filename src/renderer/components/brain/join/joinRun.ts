@@ -28,7 +28,7 @@ export type JoinRun = {
   /** Why it failed; null while it is at work. */
   error: string | null;
   seen: boolean;
-  /** Nothing was heard for too long of a join this window has no call for. */
+  /** A followed join taken for ended: progress takes it up again. */
   lost?: true;
 };
 type Project = { connectionId: string; project: string };
@@ -37,6 +37,7 @@ type Project = { connectionId: string; project: string };
 const JOINING_ALREADY = 'This brain is being joined already';
 /** As long as main gives a clone. */
 const SILENCE_MS = 10 * 60_000;
+const FAILED = 'That join did not finish. Try again.';
 const LOST = 'Shellie did not hear how this join ended. Try again.';
 
 const runs = new Map<string, JoinRun>();
@@ -44,8 +45,9 @@ const runs = new Map<string, JoinRun>();
 const ended = new Set<string>();
 const listeners = new Set<() => void>();
 const guides = new Set<{ key: string; joined: (brain: Brain) => void }>();
-/** What stops following a join this window has no call for. */
-const offs = new Map<string, () => void>();
+/** The joins this window follows without a call of its own; `project` when it is known. */
+type Follower = { stop: () => void; restart: () => void; project?: Project };
+const followers = new Map<string, Follower>();
 
 const keyOf = (p: JoinPlace) =>
   p.way === 'teams' ? `teams:${pathTextKey(p.folder)}` : `git:${p.link.trim()}`;
@@ -62,8 +64,8 @@ const subscribe = (f: () => void) => {
   };
 };
 const unfollow = (key: string) => {
-  offs.get(key)?.();
-  offs.delete(key);
+  followers.get(key)?.stop();
+  followers.delete(key);
 };
 
 /** "the Webshop brain", also for a brain whose name says brain already. */
@@ -95,6 +97,17 @@ export const isBrainOf = (
     : sameRepo(place.link, s.remoteUrl);
 };
 
+const sameProject = (a: Project, b: Project) =>
+  a.connectionId === b.connectionId &&
+  a.project.toLowerCase() === b.project.toLowerCase();
+
+/** A followed join is not waited for any more. */
+const giveUp = (key: string, error: string) => {
+  unfollow(key);
+  const run = runs.get(key);
+  if (run) set(key, { ...run, error, seen: false, lost: true });
+};
+
 /** It ended well: the guide that shows it goes on, and who is elsewhere is told. */
 const succeed = (key: string, brain: Brain) => {
   unfollow(key);
@@ -122,26 +135,27 @@ function follow(key: string, place: JoinPlace, project?: Project) {
           const made = brains.find(
             (b) =>
               isBrainOf(b, place) ||
-              (project &&
-                !b.archived &&
-                b.connectionId === project.connectionId &&
-                b.project.toLowerCase() === project.project.toLowerCase()),
+              (project && !b.archived && sameProject(b, project)),
           );
-          if (made && offs.get(key) === stop) succeed(key, made);
+          if (made && followers.get(key) === me) succeed(key, made);
         },
         () => undefined,
       );
   const off = api().on('brain:changed', look);
-  const timer = setTimeout(() => {
-    const run = runs.get(key);
-    unfollow(key);
-    if (run) set(key, { ...run, error: LOST, seen: false, lost: true });
-  }, SILENCE_MS);
-  const stop = () => {
-    off();
-    clearTimeout(timer);
+  const wait = () => setTimeout(() => giveUp(key, LOST), SILENCE_MS);
+  let timer = wait();
+  const me: Follower = {
+    stop: () => {
+      off();
+      clearTimeout(timer);
+    },
+    restart: () => {
+      clearTimeout(timer);
+      timer = wait();
+    },
+    project,
   };
-  offs.set(key, stop);
+  followers.set(key, me);
   look();
 }
 
@@ -160,8 +174,8 @@ export const followJoins = (): (() => void) =>
       error: null,
       seen: false,
     });
-    // Heard of again: the wait on it starts over.
-    if (!run || run.lost || offs.has(key)) follow(key, place);
+    if (!run || run.lost) follow(key, place);
+    else followers.get(key)?.restart();
   });
 
 /** For a guide that opens: a failure that was seen does not come back. */
@@ -211,7 +225,7 @@ export function useJoinedBrain(place: JoinPlace | null): BrainView | undefined {
 
 /** Tests only. */
 export const forgetJoins = () => {
-  for (const key of offs.keys()) unfollow(key);
+  for (const key of followers.keys()) unfollow(key);
   runs.clear();
   ended.clear();
 };
@@ -239,6 +253,11 @@ export async function startJoin(
     else {
       ended.add(key);
       set(key, { ...(runs.get(key) ?? fresh), error });
+      // Who was refused because of this join waits for nothing now. Where the project is not known trying again is
+      // safe: main joins a project once at a time.
+      for (const [k, f] of followers)
+        if (!f.project || !project || sameProject(f.project, project))
+          giveUp(k, FAILED);
     }
   } finally {
     off();

@@ -204,6 +204,40 @@ describe('joining through git', () => {
       }),
     );
   });
+  it.each([
+    ['of the same project', 'Shellie', true],
+    ['of another project', 'Webshop', false],
+  ])(
+    'a join it waits for, %s, that fails here ends the wait: %s',
+    async (_, project, ends) => {
+      let fail!: (e: Error) => void;
+      const { unmount } = open({
+        'brain:previewJoin': (l) =>
+          preview(l === 'l' ? {} : { project: String(project) }),
+        'brain:join': (l) => {
+          if (l !== 'l') throw new Error('This brain is being joined already');
+          return new Promise<never>((_yes, no) => (fail = no));
+        },
+      });
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Join' }),
+      );
+      unmount();
+      render(<BrainJoinScreen link="other" />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Join' }),
+      );
+      expect(screen.getByText(/Downloading the brain/)).toBeInTheDocument();
+      await act(async () => fail(new Error('Access denied')));
+      if (ends) {
+        expect(screen.getByRole('alert')).toHaveTextContent(
+          'That join did not finish. Try again.',
+        );
+        expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      } else
+        expect(screen.getByText(/Downloading the brain/)).toBeInTheDocument();
+    },
+  );
   it('a brain of their own: says how to make room, with the way there', async () => {
     open({ 'brain:previewJoin': () => preview({ alreadyHave: true }) });
     expect(

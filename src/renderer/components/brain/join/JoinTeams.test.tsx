@@ -16,7 +16,7 @@ import {
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
-import { followJoins, forgetJoins } from './joinRun';
+import { followJoins, forgetJoins, startJoin } from './joinRun';
 
 const FOLDER = '/od/Webshop - General/Shellie brain - Webshop';
 const brain = (over: Partial<TeamsBrain> = {}): TeamsBrain => ({
@@ -622,6 +622,48 @@ describe('joining through Teams', () => {
           brainId: 'joined',
         }),
       );
+    });
+    it('asks for the brains once, however much progress comes, which keeps it waiting', async () => {
+      const { a } = open(card);
+      await screen.findByRole('button', { name: 'Join' });
+      const asked = () =>
+        a.calls.filter((c) => c.channel === 'brain:list').length;
+      const before = asked();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      for (let read = 0; read < 50; read++)
+        await act(async () => {
+          a.emit('brain:joinProgress', { folder: FOLDER, read, of: 50 });
+          await vi.advanceTimersByTimeAsync(60_000);
+        });
+      expect(asked() - before).toBe(1);
+      expect(screen.getByText('49 of 50')).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(/did not hear/);
+    });
+    it('ends when a join fails here and its project is not known', async () => {
+      const { a } = open(card, {
+        'brain:joinFolder': () => {
+          throw new Error('No room');
+        },
+      });
+      await screen.findByRole('button', { name: 'Join' });
+      act(() =>
+        a.emit('brain:joinProgress', { folder: FOLDER, read: 2, of: 9 }),
+      );
+      await act(() =>
+        startJoin(
+          { way: 'git', link: 'l' },
+          'Webshop',
+          { connectionId: 'c1', project: 'Webshop' },
+          () => Promise.reject(new Error('Access denied')),
+        ),
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'That join did not finish. Try again.',
+      );
+      expect(button('Try again')).toBeInTheDocument();
     });
     it('a last word about a join that ended does not start it again', async () => {
       const { a } = open(card);
