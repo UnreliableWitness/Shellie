@@ -750,6 +750,18 @@ export function createHandlers(s: Services): Handlers {
       remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
     });
   let agentsCache: AgentsDetected | null = null;
+  /** One detection for `agents:detect` and the setup check, so a setup install shows up for every reader. */
+  const detectAgentsCached = async (force: boolean) => {
+    if (!force && agentsCache) return agentsCache;
+    const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
+    agentsCache = result;
+    tel.event('agents.detected', {
+      claude: result.agents.claude.found,
+      copilot: result.agents.copilot.found,
+      opencode: result.agents.opencode.found,
+    });
+    return result;
+  };
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
   const sessionExists = s.claudeSessionExists ?? claudeSessionExists;
@@ -973,7 +985,7 @@ export function createHandlers(s: Services): Handlers {
     findGit: () => findGit(),
     readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
     home: os.homedir(),
-    detect: () => detectAgents(s.platform, s.runProbe ?? runProbe),
+    detect: detectAgentsCached,
     connections: () =>
       s.connections.list().map((c) => ({
         id: c.id,
@@ -4272,17 +4284,7 @@ export function createHandlers(s: Services): Handlers {
           );
     },
     'repos:pickFolder': () => s.pickFolder(),
-    'agents:detect': async (force) => {
-      if (!force && agentsCache) return agentsCache;
-      const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
-      agentsCache = result;
-      tel.event('agents.detected', {
-        claude: result.agents.claude.found,
-        copilot: result.agents.copilot.found,
-        opencode: result.agents.opencode.found,
-      });
-      return result;
-    },
+    'agents:detect': (force) => detectAgentsCached(!!force),
     'setup:check': (force) => {
       // A forced check (Check again) also finds an installer added meanwhile.
       if (force) setupFixes.forgetInstallers();

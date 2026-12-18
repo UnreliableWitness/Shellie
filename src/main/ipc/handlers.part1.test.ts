@@ -240,6 +240,39 @@ describe('handlers: agents', () => {
     expect(runs).toBe(6);
   });
 
+  it('shares its detection with the setup check', async () => {
+    let installed = false;
+    let probes = 0;
+    const { h, services } = await harness(undefined, {
+      runProbe: async (cmd) => {
+        const claude = services.platform.probeCommand('claude');
+        const agent = ['claude', 'opencode', 'copilot'].some(
+          (id) =>
+            JSON.stringify(services.platform.probeCommand(id)) ===
+            JSON.stringify(cmd),
+        );
+        if (agent) probes += 1;
+        if (installed && JSON.stringify(cmd) === JSON.stringify(claude))
+          return { code: 0, stdout: '/bin/claude\n2.1.0' };
+        return { code: 1, stdout: '' };
+      },
+    });
+    expect((await h['agents:detect'](false)).agents.claude.found).toBe(false);
+    expect(probes).toBe(3);
+    // The launch check reuses the detection that just ran.
+    await h['setup:check'](false);
+    expect(probes).toBe(3);
+    // Claude installed meanwhile: Check again detects anew, and every reader of agents:detect sees it.
+    installed = true;
+    const report = await h['setup:check'](true);
+    expect(report.checks.find((c) => c.id === 'claude')?.state).not.toBe(
+      'missing',
+    );
+    expect(probes).toBe(6);
+    expect((await h['agents:detect'](false)).agents.claude.found).toBe(true);
+    expect(probes).toBe(6);
+  });
+
   it('lists OpenCode models once per launch, keeping only provider/model lines', async () => {
     const seen: { args: string[]; timeout: number }[] = [];
     const { h } = await harness(undefined, {
