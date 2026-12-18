@@ -5,11 +5,12 @@ import { ShareChoice } from './share/ShareChoice';
 import { ShareGit } from './share/ShareGit';
 import type { Way } from './share/ShareParts';
 import { ShareTeams } from './share/ShareTeams';
-import { waitingShare } from './share/shareWait';
+import { runToOpen } from './share/shareWait';
 
 /**
  * Share a local brain, as a card in the page: the choice between a Teams folder and git, then that way's guide. While
- * `teamsSharing` is off there is no choice, only the git guide. A share that waits on its sync opens on its own way.
+ * `teamsSharing` is off there is no choice, only the git guide. A card that
+ * opens goes on with the brain's share, on that share's own way.
  */
 export function ShareDialog({
   brain,
@@ -25,7 +26,7 @@ export function ShareDialog({
   const teams = useStore((s) => s.settings?.teamsSharing === true);
   // Kept once chosen: the setting changing does not take a person out of the way they are in.
   const [way, setWay] = useState<Way | null>(
-    () => waitingShare(brain.id)?.way ?? (teams ? null : 'git'),
+    () => runToOpen(brain.id)?.target.way ?? (teams ? null : 'git'),
   );
   // Whether the person came to this view by a press in the card.
   const [pressed, setPressed] = useState(false);

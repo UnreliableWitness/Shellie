@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupReport, SetupState } from '../../../../shared/setup';
@@ -58,9 +58,8 @@ describe('the git guide', () => {
       /\(Done\)\s*git 2\.47\.1/,
     );
     expect(step(/Where the repo lives/)).toHaveTextContent('(Now)');
-    expect(step(/The repo opens from this computer/)).toHaveTextContent(
-      '(Later)',
-    );
+    // The customer project's repo is made by Shellie: nothing to open.
+    expect(step(/The repo opens from this computer/)).toBeUndefined();
     await goOn();
     expect(step(/Where the repo lives/)).toHaveTextContent('(Done)');
     expect(step(/Check the brain/)).toHaveTextContent('(Now)');
@@ -70,6 +69,8 @@ describe('the git guide', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     expect(await screen.findByLabelText('Join link')).toBeInTheDocument();
     expect(step(/The brain is checked/)).toHaveTextContent('(Done)');
+    expect(step(/Share, and send the join link/)).toHaveTextContent('(Done)');
+    expect(screen.getByLabelText('Join link')).toHaveFocus();
   });
 
   it('git is missing: says so, with the setup help and Check again', async () => {
@@ -95,11 +96,123 @@ describe('the git guide', () => {
         throw new Error('no check');
       },
     ],
-  ])('does not stop when the git check %s', async (_, check) => {
+  ])('when the git check %s: no tick, and it goes on', async (_, check) => {
     open({ 'setup:check': check });
     expect(
       await screen.findByRole('button', { name: 'Continue' }),
     ).toBeInTheDocument();
+    expect(step(/Git could not be checked/)).not.toHaveTextContent('(Done)');
+    expect(screen.queryByText('Git is installed')).toBeNull();
+  });
+
+  it('Check again moves the focus on; a check that comes by itself does not', async () => {
+    let state: SetupState = 'missing';
+    const a = open({ 'setup:check': () => report(state, null) });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Check again' }),
+    );
+    state = 'ok';
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await screen.findByRole('button', { name: 'Continue' });
+    expect(step(/Where the repo lives/)).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() =>
+      a.emit('setup:changed', {
+        ...report('missing', null),
+        checkedAt: '2999-01-01T00:00:00.000Z',
+      }),
+    );
+    act(() =>
+      a.emit('setup:changed', {
+        ...report('ok', '2.50'),
+        checkedAt: '2999-01-02T00:00:00.000Z',
+      }),
+    );
+    expect(document.body).toHaveFocus();
+  });
+
+  it('a repo I made: its step holds the Share button, and ticks when the share is past opening it', async () => {
+    let done: (r: { status: 'shared'; joinLink: string }) => void = () =>
+      undefined;
+    const a = open({
+      'brain:share': () =>
+        new Promise<{ status: 'shared'; joinLink: string }>((r) => (done = r)),
+    });
+    await pickRepo('https://github.com/acme/brain');
+    await goOn();
+    const opens = /The repo opens from this computer/;
+    expect(step(opens)).toHaveTextContent('(Now)');
+    expect(step(opens)).toContainElement(
+      screen.getByRole('button', { name: 'Share' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    const progress = (at: 'opening' | 'checking') =>
+      act(() =>
+        a.emit('brain:shareProgress', {
+          brainId: 'b1',
+          step: at,
+          percent: null,
+        }),
+      );
+    progress('opening');
+    expect(step(opens)).toHaveTextContent('(Now)');
+    progress('checking');
+    expect(step(opens)).toHaveTextContent('(Done)');
+    expect(step(/Check the brain/)).toHaveTextContent('(Now)');
+    expect(step(/Check the brain/)).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await act(async () => done({ status: 'shared', joinLink: 'x' }));
+    expect(screen.getByLabelText('Join link')).toHaveFocus();
+  });
+
+  it.each([
+    ['syncing', { status: 'syncing' }],
+    ['secrets', { status: 'secrets', files: ['a.md'] }],
+  ] as const)('the repo opened when the answer is %s', async (_, answer) => {
+    open({ 'brain:share': () => ({ ...answer }) as never });
+    await pickRepo('https://github.com/acme/brain');
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    await waitFor(() =>
+      expect(step(/The repo opens from this computer/)).toHaveTextContent(
+        '(Done)',
+      ),
+    );
+  });
+
+  it('a refused token keeps its step open, for another one', async () => {
+    let n = 0;
+    const a = open({
+      'brain:share': () => {
+        n++;
+        if (n === 1)
+          return { status: 'needsToken', host: 'github.com', tried: [] };
+        if (n === 2) throw new Error("That token can't open acme/brain.");
+        return { status: 'shared', joinLink: 'shellie://join?x' };
+      },
+    });
+    await pickRepo('https://github.com/acme/brain');
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    await userEvent.type(await screen.findByLabelText('Token'), 'bad');
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(
+      await screen.findByText("That token can't open acme/brain."),
+    ).toBeInTheDocument();
+    const opens = step(/The repo opens from this computer/);
+    expect(opens).toHaveTextContent('(Now)');
+    const token = screen.getByLabelText('Token');
+    expect(opens).toContainElement(token);
+    await userEvent.clear(token);
+    await userEvent.type(token, 'good');
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByLabelText('Join link')).toBeInTheDocument();
+    expect(
+      a.calls.filter((c) => c.channel === 'brain:share').at(-1)?.args[0],
+    ).toMatchObject({ repoToken: 'good' });
   });
 
   it('a token is asked in its own step, and never goes to another address', async () => {

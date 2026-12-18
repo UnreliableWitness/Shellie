@@ -16,6 +16,7 @@ import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
 import { brainJob, brainView } from '../test-helpers/brainFixture';
 import { sample as ontologySample } from '../test-helpers/ontologySample';
+import { forgetShareWaiting } from '../components/brain/share/shareWait';
 import { BrainScreen } from './BrainScreen';
 
 vi.mock('../review/loadMonaco', () => ({
@@ -948,6 +949,39 @@ describe('BrainScreen sharing', () => {
         screen.queryByRole('button', { name }),
       ),
     ).toEqual(offered);
+  });
+  it('a share goes on when the card closes, and the card comes back with its result', async () => {
+    forgetShareWaiting();
+    let done: (r: { status: 'shared'; joinLink: string }) => void = () =>
+      undefined;
+    const a = setup(brainView(), {
+      'brain:share': () =>
+        new Promise<{ status: 'shared'; joinLink: string }>((r) => (done = r)),
+    });
+    const first = render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Share with colleagues' }),
+    );
+    const on = await screen.findByRole('button', { name: 'Continue' });
+    await waitFor(() => expect(on).toBeEnabled());
+    await userEvent.click(on);
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    first.unmount();
+    // Another page and back: the card is there, at the same share.
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Share with colleagues' }),
+    ).toBeNull();
+    await act(async () => done({ status: 'shared', joinLink: 'shellie://x' }));
+    expect(await screen.findByLabelText('Join link')).toHaveValue(
+      'shellie://x',
+    );
+    expect(names(a).filter((c) => c === 'brain:share')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Share with colleagues' }),
+    ).toBeNull();
   });
   it('pulls when a shared brain opens, and shows the join link in a box to copy', async () => {
     const writeText = vi.fn(() => Promise.resolve());

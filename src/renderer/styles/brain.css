@@ -3075,7 +3075,8 @@ button.brain-reads-row:hover {
 }
 /* A guide in the share card, and the body of its open step. */
 .share-guide,
-.share-step {
+.share-step,
+.share-result {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3092,6 +3093,7 @@ button.brain-reads-row:hover {
   margin-top: 10px;
 }
 .share-step p,
+.share-result p,
 .share-step ol {
   margin: 0;
 }

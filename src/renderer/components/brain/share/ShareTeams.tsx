@@ -1,10 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
-import {
-  alreadyShared,
-  type FolderInspect,
-  type FolderShareResult,
-} from '../../../../shared/brainShare';
+import { alreadyShared } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { api, tryInvoke } from '../../../api';
 import { useCopied } from '../../../hooks/useCopied';
@@ -17,16 +13,10 @@ import {
 } from '../guide/guideSteps';
 import { useTeamsLook } from '../guide/useTeamsLook';
 import { OpenSetup, ShareFooter, ShareNow, SourcesLine } from './ShareParts';
-import { useShareRun, waitingShare, type WaitingOn } from './shareWait';
+import { atWork, useShareRun, type ByHand } from './shareWait';
 import { useStepFocus } from './useStepFocus';
 
-type Answer = Exclude<
-  FolderShareResult,
-  { status: 'syncing' } | { status: 'secrets' }
->;
 type Folder = { path: string; name: string; where: string };
-/** A folder chosen by hand, with what was seen of it. */
-type ByHand = Folder & { saw: FolderInspect };
 
 const NONE: ReadonlySet<string> = new Set();
 const lastPart = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -50,51 +40,39 @@ export function ShareTeams({
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
   const { copied, copy } = useCopied();
-  const [saved] = useState(() => {
-    const w = waitingShare(brain.id);
-    return w?.way === 'teams' ? (w as WaitingOn<'teams'>) : undefined;
-  });
+  const sharing = useShareRun(brain);
+  const { run, under, teamHasBrain } = sharing;
+  // Where the share the card opened on goes.
+  const [saved] = useState(() =>
+    run?.target.way === 'teams' ? run.target : undefined,
+  );
   const [pick, setPick] = useState<TeamsPick>(saved?.folder ?? null);
   /** The radio that is on; null: none was chosen yet. */
   const [chosen, setChosen] = useState<string | null>(null);
-  const [byHand, setByHand] = useState<ByHand | null>(null);
+  const [byHand, setByHand] = useState<ByHand | null>(saved?.byHand ?? null);
   /** The folders listed when the person said they added another one. */
   const [known, setKnown] = useState<ReadonlySet<string>>(NONE);
   /** The folder the person was warned about: nothing seems to sync it. */
   const [warned, setWarned] = useState<string | null>(null);
   /** The folders found to hold a brain of this project when sharing in them. */
   const [taken, setTaken] = useState<ReadonlySet<string>>(NONE);
-  // What the run says, for the look that runs before it.
-  const [quiet, setQuiet] = useState(false);
-  const { look, error: lookError } = useTeamsLook(!quiet);
-  const teamBrain = look?.brains.find(
-    (b) => b.connectionId === brain.connectionId,
-  );
-
-  const run = useShareRun<Answer>({
-    brain,
-    saved,
-    blocked: teamBrain !== undefined,
-    asked: () => ({ way: 'teams', folder: pick ?? { path: '', name: '' } }),
-    call: async () => {
-      if (!pick) throw new Error('Pick the channel folder first.');
-      const r = await api().invoke('brain:shareFolder', {
-        brainId: brain.id,
-        parent: pick.path,
-      });
-      if (r.status === 'hasBrain') {
-        setTaken((t) => new Set(t).add(pick.path));
-        setChosen(pick.path);
-        setPick(null);
-      }
-      return r;
-    },
-    onAnswer: () => pressed(),
+  const result = run?.result ?? null;
+  const shared =
+    result?.status === 'shared' && 'text' in result ? result : null;
+  const { look, error: lookError } = useTeamsLook(!atWork(run) && !shared);
+  const teamBrain =
+    result?.status === 'teamBrain' ||
+    !!look?.brains.some((b) => b.connectionId === brain.connectionId);
+  // There is nothing to wait for any more, and the card says why.
+  useEffect(() => {
+    if (teamBrain && run?.phase === 'syncing') teamHasBrain();
   });
-  const shared = run.answer?.status === 'shared' ? run.answer : null;
-  const under = run.busy || run.syncing;
-  const still = run.busy || shared !== null;
-  if (still !== quiet) setQuiet(still);
+  // Back to the folders, with this one known to hold a brain (a new pick puts the result away).
+  if (result?.status === 'hasBrain' && pick) {
+    setTaken(new Set(taken).add(pick.path));
+    setChosen(pick.path);
+    setPick(null);
+  }
 
   const listed: Folder[] = (look?.folders ?? []).map((f) => ({
     path: f.path,
@@ -103,7 +81,7 @@ export function ShareTeams({
   }));
   const folders =
     byHand && !listed.some((f) => f.path === byHand.path)
-      ? [...listed, byHand]
+      ? [...listed, { ...byHand, where: byHand.path }]
       : listed;
   const fresh = folders.filter((f) => !known.has(f.path));
   // One folder to choose from, or one that is new: that one. Of more, the person says which.
@@ -116,8 +94,13 @@ export function ShareTeams({
     (taken.has(folder.path) ||
       (!!saw?.brain && saw.brain.connectionId === brain.connectionId));
 
-  // The step that is open whatever the look says: a share under way, or done, is not hidden by OneDrive stopping.
-  const forced = shared ? 'share' : under ? 'check' : null;
+  // The step that is open whatever the look says: a share under way, or done, is not hidden by OneDrive stopping. Nor
+  // is how a share ended before the first look answers.
+  const forced = shared
+    ? 'share'
+    : under || (run && pick && !look)
+      ? 'check'
+      : null;
   const steps = shareTeamsSteps({
     look: look && {
       ...look,
@@ -167,7 +150,11 @@ export function ShareTeams({
     }
   });
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
-  const { guide, pressed } = useStepFocus(open?.id, entered);
+  const { guide, pressed } = useStepFocus(
+    open?.id,
+    entered,
+    !!run?.byPress && atWork(run),
+  );
 
   const openApp = (what: 'teams' | 'onedrive') =>
     void tryInvoke(() => api().invoke('brain:teams:open', what), notify);
@@ -176,7 +163,7 @@ export function ShareTeams({
       const path = await api().invoke('brain:pickFolder');
       if (!path) return;
       const seen = await api().invoke('brain:teams:inspect', path);
-      setByHand({ path, name: lastPart(path), where: path, saw: seen });
+      setByHand({ path, name: lastPart(path), saw: seen });
       setChosen(path);
       setWarned(null);
       setKnown(NONE);
@@ -188,6 +175,7 @@ export function ShareTeams({
       setWarned(folder.path);
       return;
     }
+    sharing.putAway();
     setPick({ path: folder.path, name: folder.name });
     pressed();
   };
@@ -233,7 +221,7 @@ export function ShareTeams({
         </div>
       ) : null;
     // Told before anything is picked, and also when it shows up later: a second brain is never offered.
-    if (teamBrain && !forced) return already;
+    if (teamBrain && !shared && !atWork(run)) return already;
     switch (id) {
       case 'folder':
         return (
@@ -358,10 +346,10 @@ export function ShareTeams({
         return (
           <>
             <SourcesLine onSources={onSources} />
-            {run.answer?.status === 'oldGit' && (
+            {result?.status === 'oldGit' && (
               <>
                 <p role="alert">
-                  This is git {run.answer.version}. Shellie needs 2.33 or newer.
+                  This is git {result.version}. Shellie needs 2.33 or newer.
                 </p>
                 <div className="share-row">
                   <OpenSetup />
@@ -370,15 +358,22 @@ export function ShareTeams({
             )}
             <ShareNow
               brain={brain}
-              run={run}
-              way="teams"
+              sharing={sharing}
               label={`Share in ${pick?.name ?? ''}`}
+              onShare={() => {
+                if (pick)
+                  sharing.share({
+                    way: 'teams',
+                    folder: pick,
+                    byHand: byHand?.path === pick.path ? byHand : null,
+                  });
+              }}
             >
               <button
                 type="button"
                 className="link small"
                 onClick={() => {
-                  run.reset();
+                  sharing.putAway();
                   setPick(null);
                   pressed();
                 }}
@@ -428,18 +423,19 @@ export function ShareTeams({
         {(s) => (
           <div className="share-step">
             {body(s.id)}
-            {run.error && (
+            {run?.error && (
               <p role="alert" className="conn-status-bad">
                 {run.error}
               </p>
             )}
-            {lookError && !quiet && <p className="small muted">{lookError}</p>}
+            {lookError && !atWork(run) && lookError !== run?.error && (
+              <p className="small muted">{lookError}</p>
+            )}
           </div>
         )}
       </Guide>
       <ShareFooter
-        run={run}
-        shared={shared !== null}
+        sharing={sharing}
         onClose={onClose}
         onBack={onBack}
         other={{ label: 'Share through git instead', go: onGit }}

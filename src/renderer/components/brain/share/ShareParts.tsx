@@ -1,19 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
 import { SYNC_TIMEOUT_MS, type BrainView } from '../../../../shared/brain';
-import type { ShareStep } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { AskSteps } from '../../ask/AskSteps';
 import { BusyBar } from '../BusyBar';
 import { stepCount } from '../jobProgress';
-import type { ShareRun } from './shareWait';
+import { atWork, type Run, type ShareRun } from './shareWait';
 
 export type Way = 'git' | 'teams';
 
 /** What the share is doing now, as the card says it while it waits. */
-function stepText(way: Way, step: ShareStep | null, percent: number | null) {
+function stepText({ target: { way }, phase, step, percent }: Run) {
+  if (phase === 'scrubbing') return 'Scrubbing';
   switch (step) {
     case 'opening':
       return 'Opening the repo';
@@ -113,32 +113,18 @@ function SyncLine({ brain }: { brain: BrainView }) {
 }
 
 /** The line a share in progress shows: its step, a moving bar, and how long it has taken. */
-function ShareProgress({ brainId, way }: { brainId: string; way: Way }) {
-  const [at, setAt] = useState<{
-    step: ShareStep | null;
-    percent: number | null;
-  }>({ step: null, percent: null });
-  const [seconds, setSeconds] = useState(0);
-  useEffect(
-    () =>
-      api().on('brain:shareProgress', (e) => {
-        if (e.brainId === brainId) setAt({ step: e.step, percent: e.percent });
-      }),
-    [brainId],
-  );
+function ShareProgress({ run }: { run: Run }) {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const started = Date.now();
-    const timer = setInterval(
-      () => setSeconds(Math.round((Date.now() - started) / 1000)),
-      1000,
-    );
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const known = at.step === 'uploading' && at.percent !== null;
+  const seconds = Math.round((now - run.since) / 1000);
+  const known = run.step === 'uploading' && run.percent !== null;
   return (
     <div className="brain-share-progress">
       <div role="status" className="small">
-        {stepText(way, at.step, at.percent)}…
+        {stepText(run)}…
         {seconds >= 5 && <span className="muted"> {seconds} s</span>}
       </div>
       <div
@@ -149,13 +135,13 @@ function ShareProgress({ brainId, way }: { brainId: string; way: Way }) {
           ? {
               'aria-valuemin': 0,
               'aria-valuemax': 100,
-              'aria-valuenow': at.percent ?? 0,
+              'aria-valuenow': run.percent ?? 0,
             }
           : {})}
       >
-        <span style={known ? { width: `${at.percent}%` } : undefined} />
+        <span style={known ? { width: `${run.percent}%` } : undefined} />
       </div>
-      {at.step === 'uploading' && (
+      {run.step === 'uploading' && (
         <p className="small muted">
           A large brain can take a few minutes. Keep Shellie open.
         </p>
@@ -164,7 +150,15 @@ function ShareProgress({ brainId, way }: { brainId: string; way: Way }) {
   );
 }
 
-function SecretsBlock({ run, files }: { run: ShareRun; files: string[] }) {
+function SecretsBlock({
+  files,
+  busy,
+  onScrub,
+}: {
+  files: string[];
+  busy: boolean;
+  onScrub: () => void;
+}) {
   return (
     <div className="small" role="alert">
       <p>Possible secrets in these files. Scrub them, then share.</p>
@@ -183,8 +177,8 @@ function SecretsBlock({ run, files }: { run: ShareRun; files: string[] }) {
       <button
         type="button"
         className="btn btn-sm"
-        disabled={run.busy}
-        onClick={() => void run.scrubFound(files)}
+        disabled={busy}
+        onClick={onScrub}
       >
         Scrub them
       </button>
@@ -206,25 +200,25 @@ export function SourcesLine({ onSources }: { onSources: () => void }) {
 /** What a share is at (its progress, the sync it waits on, possible secrets), and the button that starts it. */
 export function ShareNow({
   brain,
-  run,
-  way,
+  sharing,
   label,
   disabled = false,
+  onShare,
   children,
 }: {
   brain: BrainView;
-  run: ShareRun;
-  way: Way;
+  sharing: ShareRun;
   label: string;
   disabled?: boolean;
+  onShare: () => void;
   /** Links beside the button; gone while a share is under way. */
   children?: ReactNode;
 }) {
-  const under = run.busy || run.syncing;
+  const { run, under } = sharing;
   return (
     <>
-      {run.busy && <ShareProgress brainId={brain.id} way={way} />}
-      {run.syncing && (
+      {run && atWork(run) && <ShareProgress run={run} />}
+      {run?.phase === 'syncing' && (
         <BusyBar text="Syncing first. Shellie shares when that is done…">
           <SyncLine brain={brain} />
           <p className="small muted">
@@ -233,13 +227,19 @@ export function ShareNow({
           </p>
         </BusyBar>
       )}
-      {run.secrets && <SecretsBlock run={run} files={run.secrets} />}
+      {run?.result?.status === 'secrets' && (
+        <SecretsBlock
+          files={run.result.files}
+          busy={under}
+          onScrub={sharing.scrub}
+        />
+      )}
       <div className="share-row">
         <button
           type="button"
           className="btn btn-primary btn-sm"
           disabled={under || disabled}
-          onClick={() => void run.share()}
+          onClick={onShare}
         >
           {under ? 'Sharing…' : label}
         </button>
@@ -263,46 +263,59 @@ export function OpenSetup() {
   );
 }
 
-/** The buttons under a guide: Done once shared; before that the way back and the one link to the other way. */
+/**
+ * The buttons under a guide: the way back and the one link to the other way; Done once shared. While main works the
+ * card only closes, as the share cannot be stopped; while it waits on its sync the wait can be.
+ */
 export function ShareFooter({
-  run,
-  shared,
+  sharing,
   onClose,
   onBack,
   other,
 }: {
-  run: ShareRun;
-  shared: boolean;
+  sharing: ShareRun;
   onClose: () => void;
   /** Back to the choice; null when there was none. */
   onBack: (() => void) | null;
   other: { label: string; go: () => void } | null;
 }) {
-  const under = run.busy || run.syncing;
-  if (shared)
+  const { run, under, putAway } = sharing;
+  const leave = (go: () => void) => () => {
+    putAway();
+    go();
+  };
+  if (atWork(run))
     return (
       <div className="share-row">
         <button type="button" className="btn btn-sm" onClick={onClose}>
+          Close
+        </button>
+        <span className="small muted">
+          The share goes on when you close this.
+        </span>
+      </div>
+    );
+  if (run?.result?.status === 'shared')
+    return (
+      <div className="share-row">
+        <button type="button" className="btn btn-sm" onClick={leave(onClose)}>
           Done
         </button>
       </div>
     );
-  // Changing over while a share is under way would start a second one beside it.
+  // Changing over while the share waits would start a second one beside it.
   const back = under ? null : onBack;
   return (
     <div className="share-row">
       <button
         type="button"
         className="btn btn-ghost btn-sm"
-        onClick={() => {
-          run.stop();
-          (back ?? onClose)();
-        }}
+        onClick={leave(back ?? onClose)}
       >
-        {run.syncing ? 'Stop waiting' : back ? 'Back' : 'Cancel'}
+        {under ? 'Stop waiting' : back ? 'Back' : 'Cancel'}
       </button>
       {!under && other && (
-        <button type="button" className="link small" onClick={other.go}>
+        <button type="button" className="link small" onClick={leave(other.go)}>
           {other.label}
         </button>
       )}

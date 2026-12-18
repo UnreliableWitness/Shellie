@@ -13,16 +13,18 @@ type Check = {
   note?: string;
   ok: boolean;
   problem?: boolean;
+  /** It could not be checked: never ticked, and the guide goes on past it. */
+  skip?: boolean;
 };
 
 /**
- * The first step not done is `now` (or `problem` when its check failed); the ones after it are `todo`. A step that
+ * The first step not done or skipped is `now` (or `problem` when its check failed); the ones after it are `todo`. A step that
  * is ok stays `done`, also after one that is not.
  */
 export function ordered(steps: Check[]): GuideStep[] {
-  const first = steps.findIndex((s) => !s.ok);
+  const first = steps.findIndex((s) => !s.ok && !s.skip);
   return steps.map((s, i) => {
-    const { ok, problem, ...rest } = s;
+    const { ok, problem, skip: _, ...rest } = s;
     const state: GuideState = ok
       ? 'done'
       : i === first

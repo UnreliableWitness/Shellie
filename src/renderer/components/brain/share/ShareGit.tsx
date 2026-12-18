@@ -11,18 +11,8 @@ import { Guide } from '../guide/Guide';
 import { ordered } from '../guide/guideSteps';
 import { orgName } from '../sharing';
 import { OpenSetup, ShareFooter, ShareNow, SourcesLine } from './ShareParts';
-import {
-  useShareRun,
-  waitingShare,
-  type WaitingOn,
-  type Where,
-} from './shareWait';
+import { atWork, useShareRun, type Where } from './shareWait';
 import { useStepFocus } from './useStepFocus';
-
-/** Nothing on this machine opens the repo (`needsToken`): a token for `host` is asked for. */
-type Answer =
-  | { status: 'needsToken'; host: string; tried: string[] }
-  | { status: 'shared'; joinLink: string };
 
 /** The guide for sharing through a git repo: where it lives, a token when nothing here opens it, the check, the link. */
 export function ShareGit({
@@ -46,10 +36,12 @@ export function ShareGit({
   );
   const setup = useSetup({ run: true });
   const [home, setHome] = useState<BrainHome | null | undefined>(undefined);
-  const [saved] = useState(() => {
-    const w = waitingShare(brain.id);
-    return w?.way === 'git' ? (w as WaitingOn<'git'>) : undefined;
-  });
+  const sharing = useShareRun(brain);
+  const { run, under } = sharing;
+  // What the share the card opened on was asked with.
+  const [saved] = useState(() =>
+    run?.target.way === 'git' ? run.target : undefined,
+  );
   const [picked, setPicked] = useState<Where | null>(saved?.where ?? null);
   const [repoName, setRepoName] = useState(saved?.repoName ?? brain.name);
   const [repoUrl, setRepoUrl] = useState(saved?.repoUrl ?? '');
@@ -78,79 +70,107 @@ export function ShareGit({
   const org =
     where === 'company' && home ? orgName(home.organizationUrl) : customerOrg;
 
-  const run = useShareRun<Answer>({
-    brain,
-    saved,
-    asked: () => ({ way: 'git', where, repoName, repoUrl, repoToken }),
-    call: () =>
-      api().invoke('brain:share', {
-        brainId: brain.id,
-        home: where,
-        repoName: repoName.trim(),
-        ...(where === 'repo'
-          ? {
-              repoUrl: repoUrl.trim(),
-              ...(repoToken.trim() ? { repoToken: repoToken.trim() } : {}),
-            }
-          : {}),
-      }),
-    onAnswer: () => pressed(),
-  });
-  const shared = run.answer?.status === 'shared' ? run.answer : null;
-  const needs = run.answer?.status === 'needsToken' ? run.answer : null;
-  const under = run.busy || run.syncing;
+  const share = () =>
+    sharing.share({ way: 'git', where, repoName, repoUrl, repoToken });
+  const result = run?.result ?? null;
+  const shared =
+    result?.status === 'shared' && 'joinLink' in result ? result : null;
+  const needs = result?.status === 'needsToken' ? result : null;
+  // A typed token that did not open the repo, or is tried now: the field stays, for another one.
+  const trying =
+    run?.target.way === 'git' &&
+    run.target.where === 'repo' &&
+    !!run.target.repoToken.trim() &&
+    !run.opened &&
+    (atWork(run) || run.error !== null);
+  const asksToken = needs !== null || trying;
 
   const git = setup.report?.checks.find((c) => c.id === 'git');
   const looking = !setup.report && !setup.failed;
+  const hasGit = git?.state === 'ok';
   const noGit = git !== undefined && isProblem(git.state);
-  // A share under way has its own step: what the git check says meanwhile does not hide it.
-  const gitOk = under || shared !== null || (!looking && !noGit);
   const steps = ordered([
     {
       id: 'git',
-      title: !gitOk && noGit ? "Git isn't installed" : 'Git is installed',
-      ...(!gitOk && looking
+      title: hasGit
+        ? 'Git is installed'
+        : noGit
+          ? "Git isn't installed"
+          : looking
+            ? 'Git'
+            : 'Git could not be checked',
+      ...(looking
         ? { note: 'Looking…' }
-        : git?.state === 'ok' && git.detail
+        : hasGit && git.detail
           ? { note: `git ${git.detail}` }
           : {}),
-      ok: gitOk,
+      ok: hasGit,
       problem: noGit,
+      // Without an answer the guide goes on; and the check never hides a share under way, or its result.
+      skip: (!looking && !noGit) || under || shared !== null,
     },
     { id: 'where', title: 'Where the repo lives', ok: placed },
-    {
-      id: 'opens',
-      title: 'The repo opens from this computer',
-      ...(shared
-        ? {}
-        : {
-            note: 'Sign in or a token, checked before anything is sent.',
-          }),
-      ok: placed && !needs,
-    },
+    // The other two homes are made by Shellie: there is nothing to open before.
+    ...(where === 'repo'
+      ? [
+          {
+            id: 'opens',
+            title: 'The repo opens from this computer',
+            ...(run?.opened
+              ? {}
+              : {
+                  note: 'Sign in or a token, checked before anything is sent.',
+                }),
+            ok: placed && !!run?.opened,
+          },
+        ]
+      : []),
     {
       id: 'check',
       title: shared ? 'The brain is checked' : 'Check the brain',
       ...(shared ? {} : { note: 'Sync, possible secrets.' }),
       ok: shared !== null,
     },
-    { id: 'share', title: 'Share, and send the join link', ok: false },
+    {
+      id: 'share',
+      title: 'Share, and send the join link',
+      ok: shared !== null,
+    },
   ]);
   const open = steps.find((s) => s.state === 'now' || s.state === 'problem');
-  const { guide, pressed } = useStepFocus(open?.id, entered);
+  const { guide, pressed } = useStepFocus(
+    // The token field is new to the person, as another step is.
+    asksToken && open ? `${open.id}:token` : open?.id,
+    entered,
+    setup.checking || (!!run?.byPress && atWork(run)),
+  );
 
   const change = (
     <button
       type="button"
       className="link small"
       onClick={() => {
-        run.reset();
+        sharing.putAway();
         setPlaced(false);
         pressed();
       }}
     >
       Change where it lives
     </button>
+  );
+  const shareNow = (disabled: boolean) => (
+    <>
+      <SourcesLine onSources={onSources} />
+      <ShareNow
+        brain={brain}
+        sharing={sharing}
+        label="Share"
+        disabled={disabled}
+        onShare={share}
+      >
+        {change}
+      </ShareNow>
+    </>
   );
   const body = (id: string) => {
     switch (id) {
@@ -272,18 +292,22 @@ export function ShareGit({
         );
       case 'opens':
         return (
-          needs && (
-            <>
-              <label htmlFor="share-repo-token">Token</label>
-              <input
-                id="share-repo-token"
-                className="field mono"
-                type="password"
-                autoComplete="off"
-                value={repoToken}
-                disabled={run.busy}
-                onChange={(e) => setRepoToken(e.target.value)}
-              />
+          <>
+            {asksToken && (
+              <>
+                <label htmlFor="share-repo-token">Token</label>
+                <input
+                  id="share-repo-token"
+                  className="field mono"
+                  type="password"
+                  autoComplete="off"
+                  value={repoToken}
+                  disabled={under}
+                  onChange={(e) => setRepoToken(e.target.value)}
+                />
+              </>
+            )}
+            {needs && (
               <p className="small" role="alert">
                 Nothing on this machine can open that repo on {needs.host}.
                 {needs.tried.length > 0 && ` Tried: ${needs.tried.join('; ')}.`}{' '}
@@ -291,44 +315,14 @@ export function ShareGit({
                 (for GitHub: a fine-grained personal access token with Contents:
                 read and write). Shellie keeps it encrypted.
               </p>
-              <ShareNow
-                brain={brain}
-                run={run}
-                way="git"
-                label="Share"
-                disabled={!repoToken.trim()}
-              >
-                {change}
-              </ShareNow>
-            </>
-          )
-        );
-      case 'check':
-        return (
-          <>
-            <SourcesLine onSources={onSources} />
-            <ShareNow brain={brain} run={run} way="git" label="Share">
-              {change}
-            </ShareNow>
+            )}
+            {shareNow(asksToken && !repoToken.trim())}
           </>
         );
+      case 'check':
+        return shareNow(false);
       default:
-        return (
-          shared && (
-            <>
-              <p className="small">Shared. Colleagues join with this link:</p>
-              <CopyField label="Join link" value={shared.joinLink} />
-              {where === 'repo' && (
-                <p className="small muted">
-                  They need access to the repo, and the project added in
-                  Shellie. If the link does not open Shellie, they paste it
-                  under Settings, the project, Brains, &quot;Join a shared
-                  brain&quot;.
-                </p>
-              )}
-            </>
-          )
-        );
+        return null;
     }
   };
 
@@ -339,7 +333,7 @@ export function ShareGit({
         {(s) => (
           <div className="share-step">
             {body(s.id)}
-            {run.error && (
+            {run?.error && (
               <p role="alert" className="conn-status-bad">
                 {run.error}
               </p>
@@ -347,9 +341,21 @@ export function ShareGit({
           </div>
         )}
       </Guide>
+      {shared && (
+        <div className="share-result">
+          <p className="small">Shared. Colleagues join with this link:</p>
+          <CopyField label="Join link" value={shared.joinLink} />
+          {where === 'repo' && (
+            <p className="small muted">
+              They need access to the repo, and the project added in Shellie. If
+              the link does not open Shellie, they paste it under Settings, the
+              project, Brains, &quot;Join a shared brain&quot;.
+            </p>
+          )}
+        </div>
+      )}
       <ShareFooter
-        run={run}
-        shared={shared !== null}
+        sharing={sharing}
         onClose={onClose}
         onBack={onBack}
         other={onTeams && { label: 'Share through Teams instead', go: onTeams }}

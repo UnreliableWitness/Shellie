@@ -49,6 +49,16 @@ describe('ordered', () => {
     ]);
     expect(s).toEqual([{ id: 'a', title: 'A', note: 'n', state: 'problem' }]);
   });
+  it('a step that could not be checked is never done, and does not stop the guide', () => {
+    const s = ordered([
+      { id: 'a', title: 'A', ok: false, skip: true },
+      { id: 'b', title: 'B', ok: false },
+    ]);
+    expect(s).toEqual([
+      { id: 'a', title: 'A', state: 'todo' },
+      { id: 'b', title: 'B', state: 'now' },
+    ]);
+  });
   it('a step that is ok after one that is not stays done', () => {
     const s = ordered([
       { id: 'a', title: 'A', ok: false, problem: true },

@@ -18,7 +18,10 @@ import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog } from '../components/brain/ShareDialog';
-import { shareWaiting } from '../components/brain/share/shareWait';
+import {
+  shareWaiting,
+  useShareEndedUnseen,
+} from '../components/brain/share/shareWait';
 import { SharedStatus } from '../components/brain/SharedStatus';
 import {
   refreshWiki,
@@ -173,8 +176,12 @@ export function BrainScreen({
   };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
-  // Open again while a share waits on its sync, so leaving the page does not lose it.
+  // Open again while a share is under way or its end was not seen, so leaving the page does not lose it.
   const [sharing, setSharing] = useState(() => shareWaiting(brainId));
+  const shareEnded = useShareEndedUnseen(brainId);
+  useEffect(() => {
+    if (shareEnded) setSharing(true);
+  }, [shareEnded]);
   // The join link of a shared brain, shown in a card to copy; null while closed.
   const [joinLink, setJoinLink] = useState<string | null>(null);
   const activity = useBrainActivity(brainId);

@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { BrainView } from '../../../../shared/brain';
+import type {
+  FolderInspect,
+  FolderShareResult,
+  ShareStep,
+} from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
+import type { Channels } from '../../../../shared/ipc';
 import { api } from '../../../api';
 
 export type Where = 'company' | 'customer' | 'repo';
+type Folder = { path: string; name: string };
+/** A folder chosen by hand, with what was seen of it. */
+export type ByHand = Folder & { saw: FolderInspect };
 
-/** What a way needs to share again as the person asked it. */
-type Asked =
+/** Where a share goes: what it needs to be asked again as the person asked it. */
+export type Target =
   | {
       way: 'git';
       where: Where;
@@ -14,133 +23,281 @@ type Asked =
       repoUrl: string;
       repoToken: string;
     }
-  | { way: 'teams'; folder: { path: string; name: string } };
-export type Waiting = Asked & { since: number };
-export type WaitingOn<W extends Asked['way']> = Extract<Waiting, { way: W }>;
+  | { way: 'teams'; folder: Folder; byHand: ByHand | null };
+
+type Answer = Channels['brain:share']['result'] | FolderShareResult;
+type Result =
+  | Exclude<Answer, { status: 'syncing' }>
+  /** Looked at once more after the sync: the team has a brain of this project in one of its folders. */
+  | { status: 'teamBrain' };
 
 /**
- * A share waiting on its /sync, per brain: kept outside the card so leaving the brain's page, or closing the card,
- * does not forget it. The card opens again with it, on the same way, and shares when the sync ends. Memory only: a
- * restart forgets it.
+ * A share of a brain, from the press until its result was put away. It belongs to the brain, not to the card: closing
+ * the card or leaving the page changes nothing about it, and a card that opens shows it. Memory only: a restart
+ * forgets it.
  */
-const waiting = new Map<string, Waiting>();
-export const waitingShare = (brainId: string): Waiting | undefined =>
-  waiting.get(brainId);
-/** Whether a share of this brain is waiting on its sync (the brain's page opens the Share card for it). */
-export const shareWaiting = (brainId: string) => waiting.has(brainId);
-/** Tests only. */
-export const forgetShareWaiting = () => waiting.clear();
-
-/** What both ways can answer before they share; the rest of an answer is the way's own. */
-type Held = { status: 'syncing' } | { status: 'secrets'; files: string[] };
-const isHeld = (r: { status: string }): r is Held =>
-  r.status === 'syncing' || r.status === 'secrets';
-
-type State<R> =
-  | { status: 'idle' }
-  | { status: 'syncing'; since: number }
-  | { status: 'secrets'; files: string[] }
-  | { status: 'answered'; answer: R };
-
-export type ShareRun = {
-  busy: boolean;
-  syncing: boolean;
-  /** The files that may hold a secret; null when none were found. */
-  secrets: string[] | null;
+export type Run = {
+  id: number;
+  connectionId: string;
+  target: Target;
+  /** `syncing`: it waits on the brain's /sync; `sharing` and `scrubbing`: main works. */
+  phase: 'sharing' | 'scrubbing' | 'syncing' | 'ended';
+  /** The call under way follows the person's own press, not the end of a sync. */
+  byPress: boolean;
+  /** When the last call began. */
+  since: number;
+  step: ShareStep | null;
+  percent: number | null;
+  /** The repo opened: its check is behind the share. */
+  opened: boolean;
+  result: Result | null;
   error: string | null;
-  share: () => Promise<void>;
-  scrubFound: (files: string[]) => Promise<void>;
-  /** Forgets the waiting share; the sync itself goes on (Stop it in Activity). */
-  stop: () => void;
-  /** Puts the last answer and error away. */
-  reset: () => void;
+  /** A card showed how it ended. */
+  seen: boolean;
 };
 
-/** One share of a brain, either way: the call, the wait on its sync, and the scrub of what the check found. */
-export function useShareRun<R extends { status: string }>({
-  brain,
-  saved,
-  asked,
-  call,
-  blocked = false,
-  onAnswer,
-}: {
-  /** The live brain: its sync job ending is what the wait is for. */
-  brain: BrainView;
-  saved: Waiting | undefined;
-  asked: () => Asked;
-  call: () => Promise<R | Held>;
-  /** Sharing makes no sense any more: the end of the sync shares nothing. */
-  blocked?: boolean;
-  /** The person's own press got an answer (not the share that follows a sync). */
-  onAnswer?: () => void;
-}): ShareRun & { answer: R | null } {
-  const [state, setState] = useState<State<R>>(
-    saved ? { status: 'syncing', since: saved.since } : { status: 'idle' },
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+const runs = new Map<string, Run>();
+const listeners = new Set<() => void>();
+/** Per brain, what stops its run from listening to main. */
+const offs = new Map<string, () => void>();
+let lastId = 0;
 
-  const share = async (again = false) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const started = Date.now();
-      const r = await call();
-      if (r.status === 'syncing' && again) {
-        // Never a second paid /sync on its own: the person decides.
-        waiting.delete(brain.id);
-        setState({ status: 'idle' });
-        setError('The brain changed while it synced. Share again.');
-        return;
-      }
-      if (r.status === 'syncing') {
-        waiting.set(brain.id, { ...asked(), since: started });
-        setState({ status: 'syncing', since: started });
-        return;
-      }
-      waiting.delete(brain.id);
-      if (isHeld(r)) {
-        if (r.status === 'secrets') setState(r);
-        return;
-      }
-      setState({ status: 'answered', answer: r });
-      if (!again) onAnswer?.();
-    } catch (e) {
-      waiting.delete(brain.id);
-      setState({ status: 'idle' });
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+const emit = () => {
+  for (const f of listeners) f();
+};
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
   };
+};
+const forget = (brainId: string) => {
+  runs.delete(brainId);
+  offs.get(brainId)?.();
+  offs.delete(brainId);
+};
+/** Changes the run `id`; false when it is no longer the brain's: then whatever came in for it is dropped. */
+const patch = (brainId: string, id: number, change: Partial<Run>): boolean => {
+  const run = runs.get(brainId);
+  if (run?.id !== id) return false;
+  runs.set(brainId, { ...run, ...change });
+  emit();
+  return true;
+};
 
-  /** Redacts what the check found (main reads the values; they never come here), then shares again. */
-  const scrubFound = async (files: string[]) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api().invoke('brain:scrubFound', brain.id, files);
-      if (r.values === 0) {
-        setBusy(false);
-        setError(
-          'Nothing to scrub was found in those files any more. Share again, or open the files and look.',
-        );
+const isShared = (run: Run) => run.result?.status === 'shared';
+/** Main works on it: nothing can be changed or stopped now. */
+export const atWork = (run: Run | undefined): boolean =>
+  run?.phase === 'sharing' || run?.phase === 'scrubbing';
+
+/** Whether the brain's page opens the Share card: for a share under way, or one whose end was not seen yet. */
+export const shareWaiting = (brainId: string): boolean => {
+  const run = runs.get(brainId);
+  return !!run && (run.phase !== 'ended' || !run.seen || isShared(run));
+};
+/** The run a card that opens goes on with. An end that was seen (an error, possible secrets) does not come back. */
+export const runToOpen = (brainId: string): Run | undefined => {
+  if (!shareWaiting(brainId)) forget(brainId);
+  return runs.get(brainId);
+};
+/** Tests only. */
+export const forgetShareWaiting = () => {
+  for (const id of runs.keys()) forget(id);
+};
+
+const useRunOf = (brainId: string): Run | undefined =>
+  useSyncExternalStore(subscribe, () => runs.get(brainId));
+/** Whether the brain's share ended and no card has shown how. */
+export const useShareEndedUnseen = (brainId: string): boolean => {
+  const run = useRunOf(brainId);
+  return run?.phase === 'ended' && !run.seen;
+};
+
+/** Follows main for a brain's run: how far the share is, and whether the brain is still there. */
+function listen(brainId: string, id: number): () => void {
+  const progress = api().on('brain:shareProgress', (e) => {
+    const run = runs.get(brainId);
+    if (e.brainId !== brainId || run?.phase !== 'sharing') return;
+    patch(brainId, id, {
+      step: e.step,
+      percent: e.percent,
+      opened: run.opened || e.step !== 'opening',
+    });
+  });
+  const changed = api().on('brain:changed', (e) => {
+    if (e.brainId !== brainId) return;
+    api()
+      .invoke('brain:list')
+      .then(
+        (brains) => {
+          const b = brains.find((x) => x.id === brainId);
+          if ((b && !b.archived) || runs.get(brainId)?.id !== id) return;
+          forget(brainId);
+          emit();
+        },
+        () => undefined,
+      );
+  });
+  return () => {
+    progress();
+    changed();
+  };
+}
+
+const send = (brainId: string, t: Target): Promise<Answer> =>
+  t.way === 'teams'
+    ? api().invoke('brain:shareFolder', { brainId, parent: t.folder.path })
+    : api().invoke('brain:share', {
+        brainId,
+        home: t.where,
+        repoName: t.repoName.trim(),
+        ...(t.where === 'repo'
+          ? {
+              repoUrl: t.repoUrl.trim(),
+              ...(t.repoToken.trim() ? { repoToken: t.repoToken.trim() } : {}),
+            }
+          : {}),
+      });
+
+/** Asks main to share. `again`: the one re-call after the sync; a second `syncing` stops there. */
+async function share(brainId: string, id: number, again: boolean) {
+  const since = Date.now();
+  const begun = patch(brainId, id, {
+    phase: 'sharing',
+    byPress: !again,
+    since,
+    step: null,
+    percent: null,
+    result: null,
+    error: null,
+    seen: false,
+  });
+  const run = runs.get(brainId);
+  if (!begun || !run) return;
+  const end = (how: Partial<Run>) =>
+    patch(brainId, id, { phase: 'ended', byPress: false, ...how });
+  try {
+    if (again && run.target.way === 'teams') {
+      // A colleague can have shared during the sync, in any of the folders: the person is not here to see it.
+      const look = await api().invoke('brain:teams:look');
+      if (look.brains.some((b) => b.connectionId === run.connectionId)) {
+        end({ result: { status: 'teamBrain' } });
         return;
       }
-    } catch (e) {
-      setBusy(false);
-      setError(errorMessage(e));
+      if (runs.get(brainId)?.id !== id) return;
+    }
+    const r = await send(brainId, run.target);
+    if (r.status === 'syncing') {
+      // Never a second paid /sync on its own: the person decides.
+      if (again)
+        end({
+          opened: true,
+          error: 'The brain changed while it synced. Share again.',
+        });
+      else
+        patch(brainId, id, { phase: 'syncing', byPress: false, opened: true });
       return;
     }
-    setState({ status: 'idle' });
-    await share();
-  };
+    end({
+      result: r,
+      opened: r.status !== 'needsToken',
+      ...(r.status === 'shared' && run.target.way === 'git'
+        ? { target: { ...run.target, repoToken: '' } }
+        : {}),
+    });
+  } catch (e) {
+    const at = runs.get(brainId)?.step ?? null;
+    end({
+      error: errorMessage(e),
+      opened: at !== null && at !== 'opening',
+    });
+  }
+}
+
+const sameRepo = (a: Target, b: Target) =>
+  a.way === 'git' && b.way === 'git' && a.repoUrl.trim() === b.repoUrl.trim();
+
+/** The person's Share. One share of a brain at a time, whichever way it goes. */
+function startShare(brain: BrainView, target: Target) {
+  const before = runs.get(brain.id);
+  if (before && before.phase !== 'ended') return;
+  forget(brain.id);
+  const id = ++lastId;
+  runs.set(brain.id, {
+    id,
+    connectionId: brain.connectionId,
+    target,
+    phase: 'sharing',
+    byPress: true,
+    since: Date.now(),
+    step: null,
+    percent: null,
+    opened: !!before?.opened && sameRepo(before.target, target),
+    result: null,
+    error: null,
+    seen: false,
+  });
+  offs.set(brain.id, listen(brain.id, id));
+  void share(brain.id, id, false);
+}
+
+/** Redacts what the check found (main reads the values; they never come here), then shares again. */
+async function scrubFound(brainId: string) {
+  const run = runs.get(brainId);
+  if (run?.phase !== 'ended' || run.result?.status !== 'secrets') return;
+  patch(brainId, run.id, {
+    phase: 'scrubbing',
+    byPress: true,
+    since: Date.now(),
+    error: null,
+    seen: false,
+  });
+  const failed = (error: string) =>
+    patch(brainId, run.id, { phase: 'ended', byPress: false, error });
+  try {
+    const r = await api().invoke('brain:scrubFound', brainId, run.result.files);
+    if (r.values === 0) {
+      failed(
+        'Nothing to scrub was found in those files any more. Share again, or open the files and look.',
+      );
+      return;
+    }
+  } catch (e) {
+    failed(errorMessage(e));
+    return;
+  }
+  await share(brainId, run.id, false);
+}
+
+/** The wait on the sync ends without a share. */
+const endWait = (brainId: string, how: Pick<Run, 'result' | 'error'>) => {
+  const run = runs.get(brainId);
+  if (run?.phase === 'syncing')
+    patch(brainId, run.id, { phase: 'ended', ...how });
+};
+
+export type ShareRun = {
+  run: Run | undefined;
+  /** Main works, or the share waits on its sync. */
+  under: boolean;
+  share: (target: Target) => void;
+  scrub: () => void;
+  /** The team has a brain now: there is nothing to wait for. */
+  teamHasBrain: () => void;
+  /** Puts the share away: one that ended, or the wait on its sync (the sync goes on: Stop it in Activity). */
+  putAway: () => void;
+};
+
+/** The brain's share, for the card that shows it: that card also sees the sync end. */
+export function useShareRun(brain: BrainView): ShareRun {
+  const run = useRunOf(brain.id);
+  useEffect(() => {
+    if (run?.phase === 'ended' && !run.seen)
+      patch(brain.id, run.id, { seen: true });
+  }, [brain.id, run]);
 
   // A /sync was queued first: when it is done, ask once more; when it failed, say so and stop.
-  const latest = useRef({ share, blocked });
-  latest.current = { share, blocked };
-  const since = state.status === 'syncing' ? state.since : null;
+  const since = run?.phase === 'syncing' ? run.since : null;
   const syncEnd =
     since === null
       ? null
@@ -154,35 +311,30 @@ export function useShareRun<R extends { status: string }>({
             Date.parse(j.endedAt) >= since,
         )?.status ?? null);
   useEffect(() => {
-    if (syncEnd === 'done' && !latest.current.blocked)
-      void latest.current.share(true);
-    else if (syncEnd !== null) {
-      waiting.delete(brain.id);
-      setState({ status: 'idle' });
-      if (syncEnd !== 'done')
-        setError(
+    const now = runs.get(brain.id);
+    if (syncEnd === null || now?.phase !== 'syncing') return;
+    if (syncEnd === 'done') void share(brain.id, now.id, true);
+    else
+      endWait(brain.id, {
+        result: null,
+        error:
           syncEnd === 'failed'
             ? 'The sync before sharing failed. Look at the job in Add, Activity, then share again.'
             : 'The sync before sharing was stopped. Nothing was shared. Share again when you are ready.',
-        );
-    }
+      });
   }, [syncEnd, brain.id]);
 
   return {
-    busy,
-    syncing: state.status === 'syncing',
-    secrets: state.status === 'secrets' ? state.files : null,
-    answer: state.status === 'answered' ? state.answer : null,
-    error,
-    share: () => share(),
-    scrubFound,
-    stop: () => {
-      waiting.delete(brain.id);
-      setState({ status: 'idle' });
-    },
-    reset: () => {
-      setState({ status: 'idle' });
-      setError(null);
+    run,
+    under: run !== undefined && run.phase !== 'ended',
+    share: (target) => startShare(brain, target),
+    scrub: () => void scrubFound(brain.id),
+    teamHasBrain: () =>
+      endWait(brain.id, { result: { status: 'teamBrain' }, error: null }),
+    putAway: () => {
+      if (atWork(runs.get(brain.id))) return;
+      forget(brain.id);
+      emit();
     },
   };
 }

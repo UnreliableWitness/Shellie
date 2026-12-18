@@ -554,6 +554,7 @@ describe('waiting for the sync, through Teams', () => {
         args: [{ brainId: 'b1', parent: webshop.path }],
       },
     ]);
+    await click('Done');
     expect(shareWaiting('b1')).toBe(false);
   });
 
@@ -594,5 +595,250 @@ describe('waiting for the sync, through Teams', () => {
     await click('Stop waiting');
     expect(onClose).toHaveBeenCalled();
     await waitFor(() => expect(shareWaiting('b1')).toBe(false));
+  });
+});
+
+describe('a share belongs to the brain, not to the card', () => {
+  const syncing = { status: 'syncing' } as const;
+  const shared = { status: 'shared', folder: '/x', text: 'Pasted' } as const;
+  /** A share that waits on its sync, with the card closed. */
+  const waitClosed = async (over: FakeHandlers) => {
+    let n = 0;
+    const r = await toCheck({
+      'brain:shareFolder': () => (++n === 1 ? syncing : shared),
+      ...over,
+    });
+    await click('Share in Webshop - General');
+    await screen.findByText('Syncing first. Shellie shares when that is done…');
+    r.unmount();
+    return r;
+  };
+  const held = () => {
+    const answers: ((r: FolderShareResult) => void)[] = [];
+    return {
+      answers,
+      'brain:shareFolder': () =>
+        new Promise<FolderShareResult>((r) => answers.push(r)),
+    };
+  };
+
+  it('opened after the sync ended: a team brain in another folder stops it', async () => {
+    const { a } = await waitClosed({});
+    look = { ...look, folders: [webshop, intranet], brains: [teamBrain] };
+    render(card(synced('done')));
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+    await click('Back');
+    expect(shareWaiting('b1')).toBe(false);
+  });
+
+  it('opened after the sync ended: waits for the look before it shares', async () => {
+    const answers: ((l: TeamsLook) => void)[] = [];
+    let slow = false;
+    const { a } = await waitClosed({
+      'brain:teams:look': () =>
+        slow ? new Promise<TeamsLook>((r) => answers.push(r)) : look,
+    });
+    slow = true;
+    render(card(synced('done')));
+    await act(async () => undefined);
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+    await act(async () => answers.forEach((r) => r(look)));
+    expect(await screen.findByText('Pasted')).toBeInTheDocument();
+  });
+
+  it('opened after the sync ended, and the look fails: says so and leaves it to the person', async () => {
+    let fail = false;
+    const { a } = await waitClosed({
+      'brain:teams:look': () => {
+        if (fail) throw new Error('No answer from OneDrive');
+        return look;
+      },
+    });
+    fail = true;
+    render(card(synced('done')));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No answer from OneDrive',
+    );
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+    await click('Share in Webshop - General');
+    expect(await screen.findByText('Pasted')).toBeInTheDocument();
+  });
+
+  it('while main works the card only closes; opened again it shows the same share, and starts no second one', async () => {
+    const h = held();
+    const onClose = vi.fn();
+    const a = api({ 'brain:shareFolder': h['brain:shareFolder'] });
+    const first = render(card(brainView(), onClose));
+    await click('Share through Teams');
+    await click('Use this folder');
+    await click('Share in Webshop - General');
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(
+      screen.getByText('The share goes on when you close this.'),
+    ).toBeInTheDocument();
+    await click('Close');
+    expect(onClose).toHaveBeenCalled();
+    first.unmount();
+    act(() =>
+      a.emit('brain:shareProgress', {
+        brainId: 'b1',
+        step: 'uploading',
+        percent: null,
+      }),
+    );
+    expect(shareWaiting('b1')).toBe(true);
+    const second = render(card());
+    expect(
+      screen.getByText('Writing the brain to the folder…'),
+    ).toBeInTheDocument();
+    expect(button('Sharing…')).toBeDisabled();
+    second.unmount();
+    await act(async () => h.answers[0](shared));
+    const third = render(card());
+    expect(screen.getByText('Pasted')).toBeInTheDocument();
+    third.unmount();
+    render(card());
+    expect(screen.getByText('Pasted')).toBeInTheDocument();
+    await click('Done');
+    expect(shareWaiting('b1')).toBe(false);
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+  });
+
+  it('an error while the card was closed is shown once', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const r = await toCheck({
+      'brain:shareFolder': () =>
+        new Promise<FolderShareResult>((_, no) => (fail = no)),
+    });
+    await click('Share in Webshop - General');
+    r.unmount();
+    await act(async () => fail(new Error('The disk is full')));
+    expect(shareWaiting('b1')).toBe(true);
+    const again = render(card());
+    expect(await screen.findByText('The disk is full')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Share in Webshop - General' }),
+    ).toBeEnabled();
+    again.unmount();
+    expect(shareWaiting('b1')).toBe(false);
+    render(card());
+    expect(button('Share through git')).toBeInTheDocument();
+  });
+
+  it('the share after the sync says so, and cannot be stopped', async () => {
+    const h = held();
+    const { a, rerender } = await toCheck({
+      'brain:shareFolder': h['brain:shareFolder'],
+    });
+    await click('Share in Webshop - General');
+    await act(async () => h.answers[0](syncing));
+    expect(screen.getByText(/Nothing is shared yet/)).toBeInTheDocument();
+    rerender(card(synced('done')));
+    await waitFor(() => expect(count(a, 'brain:shareFolder')).toBe(2));
+    expect(screen.queryByText(/Nothing is shared yet/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull();
+    await act(async () => h.answers[1](shared));
+    await click('Done');
+    expect(count(a, 'brain:shareFolder')).toBe(2);
+  });
+
+  it('a sync that ends after Stop waiting shares nothing', async () => {
+    const { a, rerender } = await toCheck({
+      'brain:shareFolder': () => syncing,
+    });
+    await click('Share in Webshop - General');
+    await click('Stop waiting');
+    rerender(card(synced('done')));
+    await act(async () => undefined);
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+  });
+
+  it('a scrub that ends for a brain that is gone shares nothing', async () => {
+    let scrubbed: (r: { values: number; files: number }) => void = () =>
+      undefined;
+    const { a } = await toCheck({
+      'brain:shareFolder': () => ({ status: 'secrets', files: ['a.md'] }),
+      'brain:scrubFound': () =>
+        new Promise<{ values: number; files: number }>((r) => (scrubbed = r)),
+      'brain:list': () => [brainView({ archived: true })],
+    });
+    await click('Share in Webshop - General');
+    await click('Scrub them');
+    expect(button('Close')).toBeInTheDocument();
+    await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    expect(shareWaiting('b1')).toBe(false);
+    await act(async () => scrubbed({ values: 1, files: 1 }));
+    expect(count(a, 'brain:shareFolder')).toBe(1);
+  });
+
+  it('a brain that is still there keeps its share when it changes', async () => {
+    const h = held();
+    const { a } = await toCheck({
+      'brain:shareFolder': h['brain:shareFolder'],
+      'brain:list': () => [brainView()],
+    });
+    await click('Share in Webshop - General');
+    await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    expect(shareWaiting('b1')).toBe(true);
+  });
+
+  it('opened again on a hand-picked folder that has the brain already: says so', async () => {
+    look = { ...look, folders: [] };
+    const h = held();
+    const r = await openTeams({
+      'brain:shareFolder': h['brain:shareFolder'],
+      'brain:pickFolder': () => '/else/Own',
+    });
+    await click('Choose the folder myself');
+    await click('Use this folder');
+    await click('Share in Own');
+    r.unmount();
+    await act(async () =>
+      h.answers[0]({
+        status: 'hasBrain',
+        brain: { ...teamBrain, connectionId: null },
+      }),
+    );
+    render(card());
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Own/ })).toBeChecked();
+    expect(screen.queryByText('Looking for the folder…')).toBeNull();
+  });
+
+  it('a team brain that turns up during the sync is told at once, and ends the wait', async () => {
+    await toCheck({ 'brain:shareFolder': () => syncing });
+    await click('Share in Webshop - General');
+    await screen.findByText('Syncing first. Shellie shares when that is done…');
+    look = { ...look, brains: [teamBrain] };
+    await lookAgain();
+    expect(await screen.findByText(ALREADY)).toBeInTheDocument();
+    expect(
+      screen.queryByText('Syncing first. Shellie shares when that is done…'),
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop waiting' })).toBeNull();
+  });
+
+  it('the focus goes to the result of a press, not to one that follows a sync', async () => {
+    const h = held();
+    const { rerender } = await toCheck({
+      'brain:shareFolder': h['brain:shareFolder'],
+    });
+    await click('Share in Webshop - General');
+    await act(async () => h.answers[0](syncing));
+    act(() => (document.activeElement as HTMLElement).blur());
+    rerender(card(synced('done')));
+    await waitFor(() => expect(h.answers).toHaveLength(2));
+    await act(async () => h.answers[1](shared));
+    expect(button('Copy the text')).not.toHaveFocus();
+  });
+
+  it('the focus goes to the text to paste after the press', async () => {
+    const h = held();
+    await toCheck({ 'brain:shareFolder': h['brain:shareFolder'] });
+    await click('Share in Webshop - General');
+    await act(async () => h.answers[0](shared));
+    expect(button('Copy the text')).toHaveFocus();
   });
 });
