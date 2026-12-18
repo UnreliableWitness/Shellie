@@ -228,6 +228,10 @@ repairable. Both use a change file that holds the whole line, with no prerequisi
 
 ### Two ways, each a guide
 
+**(changed 2026-12-18)** Until the test on two laptops has passed, Teams is offered only with the setting `teamsSharing`
+(Settings › Appearance, off by default). While it is off, sharing opens on the git guide and joining on the field for a
+link, without a word of Teams.
+
 Share opens with one choice and nothing else. The person sees only the chosen way's steps after it; no field or word of
 the other way appears.
 
@@ -261,7 +265,9 @@ order are ticked from the start, so a person who has everything set up sees one 
 - Step 1 finds OneDrive missing, not running, or signed in to a personal account only, and says which with what to do.
 - Step 3 lists the folders OneDrive syncs here. It says that everyone in the channel can read and change the brain,
   customers and guests included, and holds the readable-copy setting (on). A folder outside OneDrive is allowed with a
-  warning that nothing seems to sync it. A folder that already holds a brain for this project offers Join instead.
+  warning that nothing seems to sync it. When the team already has a brain for this project in any of the folders, nothing
+  is shared: the guide says so, and how to join that one (archive your own brain first) **(changed 2026-12-18; was an
+  offer to join)**. The readable-copy setting comes with step 3.
 - Step 4 is today's checks: a `/sync` first when needed, the secrets scan, the scrub, and one fresh commit without the old
   history. The first change file is that commit.
 - Step 5 gives a short text to paste in the channel with the colleague's steps. There is no `shellie://` link for this
@@ -309,6 +315,16 @@ What Shellie can know is that a file is in the folder, not that OneDrive has upl
 | OneDrive isn't running · changes will go when it does | The OneDrive app is not running |
 | Can't find the Teams folder · Choose it again | The folder is gone or moved. The id in `brain.json` must match. |
 | Waiting for a file from Anna | A change file unreadable, or missing what it builds on, for over an hour |
+
+**(changed 2026-12-18)** One thing is said at a time, the first that holds: archived · a newer Shellie is needed · the folder
+can't be found · held for a possible secret · OneDrive isn't running · files are gone · a file of your own is in the way ·
+a colleague's file is waited for · the first sync · not in sync yet · sending · no full copy could be written · lost jobs
+not run again · just sent · up to date. What is wrong stands under the header with the button that helps. An emptied
+folder is "files are gone" (Fill the folder again), not "can't find".
+
+`Choose it again` takes the brain's folder or the channel's folder it is in. It refuses a folder without this brain, with
+another one, with two copies of it or of its `brain.json`, or that takes no files, and asks first when nothing seems to
+sync it.
 
 None of these block work. History, the arrival chip, the keeper controls and Leave work as for other homes. Stop sharing
 says to delete the folder in Teams to end it for everyone.
