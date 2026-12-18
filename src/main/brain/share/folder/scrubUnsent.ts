@@ -108,7 +108,8 @@ async function bringsIn(
   const range = [...tips, ...not.map((c) => `^${c}`)];
   const specs = names
     .filter((v) => !/[\r\n]/.test(v))
-    .map((v) => `*${v.replace(/[*?[\]\\]/g, '\\$&')}*`);
+    // a class, not a backslash: git for Windows takes that for a folder separator
+    .map((v) => `*${v.replace(/[*?[]/g, '[$&]').replaceAll('\\', '[\\\\]')}*`);
   // on stdin: a value is never on a command line, where other programs can read it
   if (specs.length) {
     const named = await git.run(
