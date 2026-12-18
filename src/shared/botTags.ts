@@ -97,9 +97,24 @@ export function tagOps(t: KindTags) {
       claimMark(token),
     ],
     withoutClaim,
-    /** Whether the claim on these tags is the one made with `token`. */
-    claimIs: (tags: string[], token: string) =>
-      hasTag(tags, t.claim) && hasTag(tags, claimMark(token)),
+    /** The claim marks of this kind on these tags, as written. */
+    claimMarks: (tags: string[]) => tags.filter((x) => mark.test(x.trim())),
+    /**
+     * Whether the claim on these tags is the one made with `token`. Two computers' marks can both be on an item
+     * (GitHub merges two label writes at the same moment; Azure DevOps was seen to accept both): of those the
+     * smallest wins, which every computer works out the same from the same tags.
+     */
+    claimIs: (tags: string[], token: string) => {
+      if (!hasTag(tags, t.claim)) return false;
+      const marks = tags
+        .filter((x) => mark.test(x.trim()))
+        .map((x) => x.trim().toLowerCase())
+        .sort();
+      return marks[0] === claimMark(token).toLowerCase();
+    },
+    /** Only this computer's mark comes off: the claim tag and the winner's mark stay. */
+    withoutMark: (tags: string[], token: string) =>
+      without(tags, claimMark(token)),
     withFailed: (tags: string[]) => withTag(withoutClaim(tags), t.failed),
     withoutFailed,
     /** Finished: the claim and any failure come off, the done tag goes on. */
@@ -112,6 +127,24 @@ export const TRIAGE_OPS = tagOps(BOT_TAGS);
 export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
+
+/**
+ * Whether a tag is one computer's claim mark under one of `claims`, the exact claim tags of bot kinds: Triage's
+ * `triaging-3fa9c1`, the keeper's `brain-checking-3fa9c1`, a custom bot's `scope-guard-checking-3fa9c1`. Each is
+ * made for one claim only. A person's `double-checking-abcdef` is none, unless `double-checking` is a bot's claim.
+ */
+export function isClaimMark(tag: string, claims: Iterable<string>): boolean {
+  const m = /^(.+)-[0-9a-f]{6}$/i.exec(tag.trim());
+  if (!m) return false;
+  for (const c of claims) if (same(m[1], c)) return true;
+  return false;
+}
+
+/** The claim tags of the built-in kinds. A custom bot's (`<id>-checking`) is known by the bot's id. */
+export const KIND_CLAIMS: readonly string[] = [
+  BOT_TAGS.claim,
+  KEEPER_TAGS.claim,
+];
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */
 export function withTriage(

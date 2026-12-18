@@ -107,9 +107,10 @@ const deps = (): CustomDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot: guard,
   itemId: 7,
+  repo: null,
   model: MODEL,
   signal: stop.signal,
   ...over,
@@ -353,7 +354,7 @@ describe('one run of a bot made of blocks', () => {
   it('a run cut off by a quit gives its own claim back when Shellie starts again', async () => {
     const d = deps();
     ado.retag(7, 'scope-guard-checking; scope-guard-checking-00c1a1');
-    const item = await d.tracker.items.forBot('Shellie', 7);
+    const item = await d.tracker.items.forBot('Shellie', 7, null);
     await store.start('c1', {
       id: 'left',
       botId: 'scope-guard',
@@ -376,7 +377,7 @@ describe('one run of a bot made of blocks', () => {
       feedback: null,
       claimRev: item!.rev,
     });
-    await releaseOwnClaims(d, { project: 'c1', adoProject: 'Shellie' });
+    await releaseOwnClaims(d, { project: 'c1', place: 'Shellie' });
     expect(ado.tags(7)).toEqual([]);
   });
 
@@ -416,7 +417,7 @@ describe('a try of a bot made of blocks', () => {
     const r = await tryCustom(d, job());
     const about = {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       runId: r.runId!,
       bot: { id: guard.id, name: guard.name, blocks: guard.blocks! },
     };
@@ -437,7 +438,7 @@ describe('a try of a bot made of blocks', () => {
     play({ report });
     const d = deps();
     const r = await tryCustom(d, job());
-    const about = { project: 'c1', adoProject: 'Shellie', runId: r.runId! };
+    const about = { project: 'c1', place: 'Shellie', runId: r.runId! };
     const stale = {
       ok: false,
       reason: 'The bot changed since this try; try it again',
@@ -465,7 +466,7 @@ describe('a try of a bot made of blocks', () => {
     expect(
       await postCustomTry(d, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: draft.runId!,
         bot,
       }),
@@ -475,7 +476,7 @@ describe('a try of a bot made of blocks', () => {
     expect(
       await postCustomTry(d, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: real.runId!,
         bot,
       }),

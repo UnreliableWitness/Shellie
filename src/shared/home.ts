@@ -60,6 +60,8 @@ const HomeConnectionSchema = z.object({
   connectionId: z.string(),
   name: z.string(),
   project: z.string(),
+  /** Whose pull requests: GitHub numbers them `#4`, Azure DevOps `!4`. A snapshot from before it is Azure DevOps'. */
+  provider: z.enum(['azure-devops', 'github']).default('azure-devops'),
   /** stale: this build failed and the last data is kept; error: failed with no earlier data. */
   status: z.enum(['ok', 'stale', 'error']),
   error: z.string().nullable(),

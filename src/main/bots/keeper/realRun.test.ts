@@ -76,7 +76,7 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
       const out: Record<string, unknown> = {};
 
       // A pull request that is really linked and merged, read as the keeper reads it.
-      const linked = await real.items.pullRequests(PROJECT, PR_ITEM);
+      const linked = await real.items.pullRequests(PROJECT, PR_ITEM, null);
       out.linked = linked;
       expect(linked.length).toBeGreaterThan(0);
       expect(linked[0].merged).toBe(true);
@@ -256,7 +256,7 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
           if (i > 0) await new Promise((r) => setTimeout(r, 5000));
           queue = await lookClosed(deps, {
             project: 'real',
-            adoProject: PROJECT,
+            place: PROJECT,
             since,
             skip: [],
             staleBefore: new Date(Date.now() - 30 * 60_000).toISOString(),
@@ -267,14 +267,15 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
 
         const result = await keeperItem(deps, {
           project: 'real',
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           itemId: id,
+          repo: null,
           model: MODEL,
           signal: new AbortController().signal,
         });
         const run = store.runs('real')[0];
-        const after = await real.items.forBot(PROJECT, id);
+        const after = await real.items.forBot(PROJECT, id, null);
         const file = await readKeeper(brain);
         Object.assign(out, {
           item: id,
@@ -311,7 +312,9 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
             process.env.SHELLIE_REAL_BOT_OUT,
             JSON.stringify(out, null, 2),
           );
-        const item = await real.items.forBot(PROJECT, id).catch(() => null);
+        const item = await real.items
+          .forBot(PROJECT, id, null)
+          .catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           {
             op: 'add',

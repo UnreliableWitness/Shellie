@@ -9,8 +9,12 @@ import {
   fixRef,
   isFixProtected,
 } from '../../../shared/botFix';
-import type { BotBuild } from '../../services/AdoClient';
+import type { BotBuild } from '../../../shared/botTracker';
 import { GitClient } from '../../services/GitClient';
+import {
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../../trackers/TrackerError';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -24,6 +28,7 @@ import {
   fixItem,
   lookBuilds,
   MEMBERS_UNREAD,
+  membersNote,
   tryFix,
   type FixDeps,
 } from './fix';
@@ -148,9 +153,10 @@ const deps = (person = 'Ada', over: Partial<FixDeps> = {}): FixDeps => {
 };
 const job = (over: object = {}) => ({
   project: 'c1',
-  adoProject: 'Shellie',
+  place: 'Shellie',
   bot: fixer,
   itemId: buildKey(31),
+  repo: null,
   model: 'claude-code:haiku',
   signal: stop.signal,
   ...over,
@@ -234,7 +240,7 @@ describe('looking for failed builds', () => {
   const looked = (over: object = {}) =>
     lookBuilds(deps(), {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot: fixer,
       skip: [],
       ...over,
@@ -266,7 +272,7 @@ describe('looking for failed builds', () => {
     newest = [31, 32, 33, 34];
     const r = await lookBuilds(counted, {
       project: 'c1',
-      adoProject: 'Shellie',
+      place: 'Shellie',
       bot: fixer,
       skip: [],
     });
@@ -303,6 +309,20 @@ describe('looking for failed builds', () => {
     });
   });
 
+  it('says the tracker’s own reason when it gave one', async () => {
+    team = new TrackerTeamUnread(
+      'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+      403,
+    );
+    builds = [build(), build({ id: 32, branch: 'main', prId: null })];
+    expect(await looked()).toEqual({
+      found: [{ itemId: buildKey(32), takeOver: false }],
+      note: 'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+    });
+    expect(membersNote(new Error('x'))).toBe(MEMBERS_UNREAD);
+    expect(membersNote(null)).toBe(MEMBERS_UNREAD);
+  });
+
   it('leaves another branch’s, a marked one, an older one, one without a clone, and one this computer left', async () => {
     builds = [build({ branch: 'feature/other', prId: null })];
     expect(await look()).toEqual([]);
@@ -317,7 +337,7 @@ describe('looking for failed builds', () => {
     builds = [build({ repo: 'web' })];
     expect(await look()).toEqual([]);
     builds = [build()];
-    expect(await look({ skip: [buildKey(31)] })).toEqual([]);
+    expect(await look({ skip: [String(buildKey(31))] })).toEqual([]);
   });
 });
 
@@ -506,6 +526,15 @@ describe('a run on a failed build', () => {
       reason: 'The pipeline’s own file could not be looked up',
     });
     expect(store.runs('c1').every((x) => !x.fix?.commit)).toBe(true);
+    refs = [];
+    d.tracker.builds.pipelineFile = async () => {
+      throw new TrackerRateLimited('GitHub’s request limit was reached');
+    };
+    expect(await fixItem(d, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'GitHub’s request limit was reached',
+    });
   });
 
   it('is not made for a branch that moved since the build', async () => {
@@ -549,7 +578,7 @@ describe('a run on a failed build', () => {
       (
         await lookBuilds(deps(), {
           project: 'c1',
-          adoProject: 'Shellie',
+          place: 'Shellie',
           bot: fixer,
           skip: [],
         })
@@ -612,7 +641,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(act(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toMatchObject({ ok: false });
@@ -666,7 +695,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(a, {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toEqual({ ok: false, reason: 'Azure DevOps said no' });
@@ -674,6 +703,40 @@ describe('what the colleague does with a fix', () => {
       git(origin, 'rev-parse', '--verify', 'refs/heads/bot/ci-fix-31'),
     ).toThrow();
     expect(store.run('c1', f.runId)?.fix?.state).toBe('waiting');
+  });
+
+  it('names the tracker where a branch it could not take back is deleted', async () => {
+    const f = await made({
+      branch: 'main',
+      prId: null,
+      commit: git(repo, 'rev-parse', 'main').trim(),
+    });
+    const real = new GitClient();
+    const a: ActDeps = {
+      ...act(),
+      trackerName: 'GitHub',
+      git: {
+        run: (...x: Parameters<GitClient['run']>) => real.run(...x),
+        fetch: (...x: Parameters<GitClient['fetch']>) => real.fetch(...x),
+        push: (cwd, remote, refspec, ...rest) =>
+          refspec.startsWith(':')
+            ? Promise.reject(new Error('no'))
+            : real.push(cwd, remote, refspec, ...rest),
+      },
+    };
+    a.tracker.pulls.createForBot = async () => {
+      throw new Error('GitHub said no');
+    };
+    const r = await openFix(a, {
+      project: 'c1',
+      place: 'Shellie',
+      runId: f.runId,
+    });
+    expect(r).toEqual({
+      ok: false,
+      reason:
+        'GitHub said no. The branch bot/ci-fix-31 was pushed and could not be taken back: delete it in GitHub.',
+    });
   });
 
   it('opens a pull request for a main branch’s build', async () => {
@@ -694,7 +757,7 @@ describe('what the colleague does with a fix', () => {
     expect(
       await openFix(act(), {
         project: 'c1',
-        adoProject: 'Shellie',
+        place: 'Shellie',
         runId: f.runId,
       }),
     ).toEqual({ ok: true });

@@ -12,8 +12,8 @@ export function keeperPrompt(o: {
   out: string;
   /** The repo folders that are there. */
   repos: string[];
-  /** The pull requests laid in `prs/`. */
-  prs: number[];
+  /** The files of the pull requests laid in `prs/`. */
+  prFiles: string[];
   /** What of the brain is there beyond `index.md` and `wiki/`. */
   brain?: BrainFiles;
 }): string {
@@ -22,8 +22,8 @@ export function keeperPrompt(o: {
       ? `- \`repos/\`: the project's code as it is now, read-only: ${o.repos.map((r) => `\`repos/${r}\``).join(', ')}.`
       : '- There is no code to read for this project.';
   const prs =
-    o.prs.length > 0
-      ? `- \`prs/\`: the merged pull requests of this work item, each with its description and what it changed: ${o.prs.map((id) => `\`prs/${id}.md\``).join(', ')}.`
+    o.prFiles.length > 0
+      ? `- \`prs/\`: the merged pull requests of this work item, each with its description and what it changed: ${o.prFiles.map((f) => `\`prs/${f}\``).join(', ')}.`
       : '- This work item has no merged pull request to read; go by the item and its comments.';
   return `You are the Brain keeper of a software project. A work item was closed. You see whether the team's brain should learn something from it, and if so you propose one small change for a person to accept.
 

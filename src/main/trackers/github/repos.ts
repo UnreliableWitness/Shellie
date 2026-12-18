@@ -1,15 +1,23 @@
 import type { ReposPart } from '../Tracker';
-import { TrackerError } from '../TrackerError';
-import { notYet } from './notYet';
+import {
+  TrackerError,
+  TrackerRateLimited,
+  TrackerTeamUnread,
+} from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 
 type Me = { login: string; name?: string | null };
 
-/** The repos part for GitHub. The place of a repository is the repository itself. */
+/**
+ * The repos part for GitHub. The place of a repository is the repository itself. `me` is the signed-in login; a
+ * team's id is `org/slug`, as pull request searches name it.
+ */
 export function githubRepos(
   client: GitHubClient,
   scope: GitHubScope,
+  me: () => Promise<string> = async () =>
+    (await client.rest<Me>('GET', '/user')).login,
 ): ReposPart {
   const { owner } = scope;
   const whoAmI = async () => {
@@ -58,8 +66,52 @@ export function githubRepos(
         defaultBranch: r.default_branch ?? null,
       }));
     },
-    memberIds: async () => [],
-    myId: notYet<ReposPart['myId']>('Home', 'comes'),
-    myTeams: notYet<ReposPart['myTeams']>('Home', 'comes'),
+    /**
+     * The team is the collaborators of the project's repositories, by login. Listing them needs push access: without
+     * it GitHub refuses, and nobody counts as team (the fixer then leaves every pull request's build alone).
+     */
+    async memberIds() {
+      const logins = new Set<string>();
+      for (const repo of await scope.repos()) {
+        let people: { login: string }[];
+        try {
+          people = await client.restAll<{ login: string }>(
+            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators`,
+          );
+        } catch (e) {
+          if (
+            e instanceof TrackerError &&
+            !(e instanceof TrackerRateLimited) &&
+            e.kind === 'http' &&
+            e.status === 403
+          )
+            throw new TrackerTeamUnread(
+              'GitHub did not list the repository’s collaborators, so nobody counts as team.',
+              403,
+            );
+          throw e;
+        }
+        for (const p of people) logins.add(p.login);
+      }
+      return [...logins];
+    },
+    myId: me,
+    /** My teams in the owner organization; a user owner has none. */
+    async myTeams() {
+      if (scope.ownerKind === 'user') return [];
+      const teams = await client.restAll<{
+        name: string;
+        slug: string;
+        organization: { login: string };
+      }>('/user/teams');
+      return teams
+        .filter(
+          (t) => t.organization.login.toLowerCase() === owner.toLowerCase(),
+        )
+        .map((t) => ({
+          id: `${t.organization.login}/${t.slug}`,
+          name: t.name,
+        }));
+    },
   };
 }
