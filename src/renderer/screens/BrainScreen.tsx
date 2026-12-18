@@ -472,7 +472,7 @@ export function BrainScreen({
         inline
         commands={
           <>
-            {brain.sharing ? (
+            {brain.sharing && brain.sharing.home !== 'folder' ? (
               <button
                 type="button"
                 className="btn btn-sm"

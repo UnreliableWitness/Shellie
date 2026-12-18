@@ -815,7 +815,11 @@ export function createBrainHandlers(
     // Only the brain page (brain:get) reads ahead; the list refetches on every change and starts no git for it.
     const [ahead, keeper] = b.sharing
       ? await Promise.all([
-          withHealth ? unsentCount(d.git, b.path).catch(() => 0) : undefined,
+          withHealth
+            ? b.sharing.home === 'folder'
+              ? 0 // filled in with the folder syncer
+              : unsentCount(d.git, b.path).catch(() => 0)
+            : undefined,
           myInstall().then((me) => keeperOf(b.path, me)),
         ])
       : [undefined, null];
@@ -1506,6 +1510,8 @@ export function createBrainHandlers(
     },
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
+      // A Teams folder has no link: the colleague finds the folder in Teams.
+      if (sharing.home === 'folder') return null;
       if (sharing.home === 'repo') return repoJoinLink(sharing.remoteUrl);
       return joinLink({
         organizationUrl: sharing.homeOrganizationUrl,

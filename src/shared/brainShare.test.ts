@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BrainSchema } from './brain';
+import { BrainSchema, BrainSharingSchema } from './brain';
 import {
+  homeLabel,
+  isFolderHome,
   isJoinLink,
   isKeeper,
   joinLink,
@@ -136,5 +138,49 @@ describe('a repo address', () => {
         }),
       ),
     ).toBe(true);
+  });
+});
+
+describe('a folder home', () => {
+  const base = {
+    home: 'folder' as const,
+    remoteUrl: '',
+    repositoryId: '',
+    homeOrganizationUrl: 'https://dev.azure.com/acme',
+    homeProject: 'Brains',
+    joinedAt: '2026-12-18T09:00:00.000Z',
+    lastPullAt: null,
+    lastPushAt: null,
+    status: 'ok' as const,
+    heldFile: null,
+  };
+  it('parses with its folder facts and their defaults', () => {
+    const s = BrainSharingSchema.parse({
+      ...base,
+      folder: { path: '/t/Shellie brain - X', id: 'b1', installDir: '/t/i' },
+    });
+    expect(s.folder).toEqual({
+      path: '/t/Shellie brain - X',
+      id: 'b1',
+      installDir: '/t/i',
+      waiting: [],
+      dirtySince: null,
+      dirtyFile: null,
+      missing: 0,
+      wholeError: null,
+      left: 0,
+    });
+  });
+  it.each(['noOneDrive', 'noFolder', 'newer'])('takes status %s', (status) => {
+    expect(BrainSharingSchema.parse({ ...base, status }).status).toBe(status);
+  });
+  it('is told apart from the git homes', () => {
+    const folder = BrainSharingSchema.parse(base);
+    const repo = BrainSharingSchema.parse({ ...base, home: 'repo' });
+    expect(isFolderHome(folder)).toBe(true);
+    expect(isFolderHome(repo)).toBe(false);
+    expect(isFolderHome(null)).toBe(false);
+    expect(homeLabel(folder)).toBe('Teams');
+    expect(homeLabel(repo)).toBe('acme');
   });
 });

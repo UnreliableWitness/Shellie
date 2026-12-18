@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { BrainView } from '../../../shared/brain';
 import {
+  homeLabel,
+  isFolderHome,
   NEWER_SHELLIE,
   parseRepoUrl,
   repoFullName,
@@ -8,7 +10,6 @@ import {
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { GithubSignIn } from './GithubSignIn';
-import { orgName } from './sharing';
 
 const RAN_AGAIN_MS = 60 * 60 * 1000;
 
@@ -23,14 +24,15 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
   const [signingIn, setSigningIn] = useState(false);
   const s = brain.sharing;
   if (!s) return null;
-  const org = orgName(s.homeOrganizationUrl);
+  const org = homeLabel(s);
+  const teams = isFolderHome(s);
   const ahead = s.ahead ?? 0;
   // A brain signed in through Shellie's GitHub sign-in: main asked GitHub why the sign-in is refused.
   const shellie = s.signIn?.kind === 'shellie' ? s.signIn.user : null;
   const ended =
     s.status === 'unauthorized' && shellie !== null && s.signInEnded === true;
   const text = {
-    ok: 'Shared · up to date',
+    ok: teams ? 'Shared through Teams · up to date' : 'Shared · up to date',
     pending: `Sending ${plural(ahead, 'change')}`,
     unreachable: `Can't reach ${org} · ${plural(ahead, 'change')} waiting`,
     unauthorized: ended
@@ -38,6 +40,9 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
       : shellie !== null && s.signInEnded === false
         ? `${shellie} can no longer open this repo`
         : `Can't sign in to ${org}`,
+    noOneDrive: "OneDrive isn't running · changes will go when it does",
+    noFolder: "Can't find the Teams folder",
+    newer: NEWER_SHELLIE,
     held:
       s.heldReason === 'unchecked'
         ? "Held: the changes couldn't be checked for secrets"

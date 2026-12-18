@@ -138,10 +138,10 @@ export class BrainSync {
     this.now = d.now ?? (() => new Date());
   }
 
-  /** The brain when it is shared and live. */
+  /** The brain when it is shared through git and live; a Teams folder brain is not this class's to sync. */
   private shared(id: string): Brain | null {
     const b = this.d.brains.get(id);
-    return b?.sharing && !b.archived ? b : null;
+    return b?.sharing && b.sharing.home !== 'folder' && !b.archived ? b : null;
   }
 
   private serial(id: string, fn: () => Promise<void>): Promise<void> {

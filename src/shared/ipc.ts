@@ -1154,7 +1154,7 @@ export type Channels = {
       | { status: 'needsToken'; host: string; tried: string[] };
   };
   /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home it carries the repo's address. */
-  'brain:joinLink': { args: [brainId: string]; result: string };
+  'brain:joinLink': { args: [brainId: string]; result: string | null };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
   /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */

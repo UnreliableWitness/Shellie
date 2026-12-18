@@ -1,15 +1,6 @@
 import type { BrainView } from '../../../shared/brain';
 
-/** The organization name of an Azure DevOps URL: its last path segment, or the host when there is none. */
-export function orgName(url: string): string {
-  try {
-    const u = new URL(url);
-    const last = u.pathname.split('/').filter(Boolean).pop();
-    return last ?? u.host;
-  } catch {
-    return url;
-  }
-}
+export { orgName } from '../../../shared/brainShare';
 
 /** On a member's machine, the keeper's name: the brain-wide automatic jobs run there, not here. */
 export function keeperElsewhere(brain: BrainView): string | null {

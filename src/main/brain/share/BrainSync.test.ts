@@ -994,4 +994,58 @@ describe('BrainSync run log', () => {
     expect(error).toHaveBeenCalled();
     error.mockRestore();
   });
+
+  describe('a brain whose home is a Teams folder', () => {
+    it('never touches git for it', async () => {
+      const f = path.join(root, 'f');
+      await fs.mkdir(f);
+      await brains.add(
+        BrainSchema.parse({
+          id: 'f',
+          name: 'Folder',
+          connectionId: 'c',
+          project: 'p',
+          path: f,
+          createdAt: '2026-12-18T09:00:00.000Z',
+          sharing: {
+            home: 'folder',
+            remoteUrl: '',
+            repositoryId: '',
+            homeOrganizationUrl: 'https://dev.azure.com/o',
+            homeProject: 'p',
+            joinedAt: '2026-12-18T09:00:00.000Z',
+            lastPullAt: null,
+            lastPushAt: null,
+            status: 'ok',
+            heldFile: null,
+          },
+        }),
+      );
+      const calls: string[] = [];
+      const spy = new Proxy(git, {
+        get: (target, key, recv) => {
+          const v = Reflect.get(target, key, recv) as unknown;
+          return typeof v === 'function'
+            ? (...args: unknown[]) => {
+                const dir = args[0];
+                if (typeof dir === 'string' && dir.startsWith(f))
+                  calls.push(String(key));
+                return (v as (...a: unknown[]) => unknown).apply(target, args);
+              }
+            : v;
+        },
+      });
+      const s = sync({ git: spy });
+      await s.pull('f');
+      await s.push('f');
+      expect(await s.squashUnsent('f')).toBe(false);
+      s.afterGit(f);
+      const stop = s.start();
+      await new Promise((r) => setTimeout(r, 100));
+      stop();
+      expect(calls).toEqual([]);
+      expect(brains.get('f')?.sharing?.status).toBe('ok');
+      expect(brains.get('f')?.sharing?.lastPullAt).toBeNull();
+    });
+  });
 });

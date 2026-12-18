@@ -3,11 +3,32 @@ import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
+import type { BrainSharing } from './brain';
+
 export {
   BrainSharingSchema,
   type BrainKeeper,
   type BrainSharing,
 } from './brain';
+
+/** The organization name of an Azure DevOps URL: its last path segment, or the host when there is none. */
+export function orgName(url: string): string {
+  try {
+    const u = new URL(url);
+    const last = u.pathname.split('/').filter(Boolean).pop();
+    return last ?? u.host;
+  } catch {
+    return url;
+  }
+}
+
+/** Whether a brain is shared through a Teams folder rather than a git remote. */
+export const isFolderHome = (s: BrainSharing | null): boolean =>
+  s?.home === 'folder';
+
+/** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */
+export const homeLabel = (s: BrainSharing): string =>
+  s.home === 'folder' ? 'Teams' : orgName(s.homeOrganizationUrl);
 
 /** brain/origin.json: where the brain was shared from and who keeps it. */
 export const OriginSchema = z.object({

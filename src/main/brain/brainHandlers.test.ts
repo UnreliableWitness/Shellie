@@ -227,6 +227,26 @@ describe('brain handlers', () => {
     await fs.rm(userData, { recursive: true, force: true });
   });
 
+  it('has no join link for a brain shared through a Teams folder', async () => {
+    const v = await h['brain:create'](NEW);
+    await brains.patch(v.id, {
+      sharing: {
+        home: 'folder',
+        remoteUrl: '',
+        repositoryId: '',
+        homeOrganizationUrl: 'https://dev.azure.com/o',
+        homeProject: 'p',
+        joinedAt: '2026-12-18T09:00:00.000Z',
+        lastPullAt: null,
+        lastPushAt: null,
+        status: 'ok',
+        heldFile: null,
+      },
+    });
+    expect(await h['brain:joinLink'](v.id)).toBeNull();
+    expect((await h['brain:get'](v.id)).sharing?.ahead).toBe(0);
+  });
+
   it('create scaffolds a brain under userData and lists it', async () => {
     const v = await h['brain:create'](NEW);
     expect(v.path).toBe(path.join(userData, 'brains', v.id));
