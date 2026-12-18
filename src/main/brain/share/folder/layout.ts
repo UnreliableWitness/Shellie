@@ -48,14 +48,16 @@ const markerShape = z.object({
   sharedAt: z.string(),
 });
 
-/** The install's own folder: the person's name and the start of the install id, e.g. `dries-3f2a9c`. */
-export function installDirName(person: string, installId: string): string {
-  const who = slugify(person) || 'shellie';
-  const id = installId
+/** How an install's own folder ends: the start of its id, e.g. `-3f2a9c`. */
+export const installTag = (installId: string): string =>
+  `-${installId
     .replace(/[^0-9a-f]/gi, '')
     .toLowerCase()
-    .slice(0, 6);
-  return `${who}-${id}`;
+    .slice(0, 6)}`;
+
+/** The install's own folder: the person's name and the start of the install id, e.g. `dries-3f2a9c`. */
+export function installDirName(person: string, installId: string): string {
+  return `${slugify(person) || 'shellie'}${installTag(installId)}`;
 }
 
 /** `000012-<12 hex>[-all].bundle`: the number keeps the order, the commit says what it reaches. */

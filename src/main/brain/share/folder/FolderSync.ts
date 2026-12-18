@@ -58,7 +58,8 @@ export type FolderSyncDeps = Omit<
   oneDrive: () => Promise<OneDriveState>;
   /** The brain's scratch folder, outside the brain and the shared folder. */
   workDir: (brainId: string) => string;
-  personName: () => string;
+  /** The person's name on the brain's commits. */
+  personName: (brainId: string) => string;
   lookMs?: number;
 };
 
@@ -346,7 +347,7 @@ export class FolderSync {
         this.d.git,
         dir,
         this.d.installId,
-        this.d.personName(),
+        this.d.personName(id),
       );
     this.gitDirs.set(id, own);
   }

@@ -4,6 +4,7 @@
  * older than the brain's skills, and handing over or taking over the keeper role.
  */
 import { readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
 import type { Brain } from '../../../shared/brain';
@@ -13,6 +14,7 @@ import {
   type BrainKeeper,
   type SharedFacts,
 } from '../../../shared/brainShare';
+import type { OneDriveState } from '../../platform/Platform';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
 import { KEEPER_MESSAGE, SHARED_FACTS_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
@@ -25,6 +27,15 @@ import {
   writeOrigin,
   writeShared,
 } from './files';
+import { headsOf, type FolderBrain } from './folder/changeFiles';
+import {
+  CHANGES_DIR,
+  installTag,
+  listChangeFiles,
+  readMarker,
+  type ChangeFile,
+} from './folder/layout';
+import { readRecord } from './folder/record';
 import { isAncestor, SERVER, succeeds } from './gitUtil';
 
 /** A member may take over once the keeper's machine has sent nothing for this long. */
@@ -38,6 +49,12 @@ type FactsPatch = Partial<Omit<SharedFacts, 'format' | 'updatedAt'>>;
 /** Which machine made a commit: the author email a shared brain's clone is set up with at share and join. */
 export const installEmail = (installId: string) =>
   `${installId}@install.shellie`;
+
+/** The install whose commit this is, from its author email (`installEmail`); null for anybody else's. */
+export function installOf(email: string): string | null {
+  const id = email.slice(0, -installEmail('').length);
+  return id && email === installEmail(id) ? id : null;
+}
 
 /** Sets the clone's commit identity: the install's email (which machine made a commit) and the person's name. */
 export async function setCommitIdentity(
@@ -201,15 +218,16 @@ export async function handOver(
 }
 
 /**
- * The time of the keeper's newest commit on the server (told by its author email), or of the share commit (the
- * root) when it made none; null before the server has a main.
+ * The time of the keeper's newest commit in `ref`, by default the server's branch (told by its author email), or of
+ * the share commit (the root) when it made none; null before the server has a main.
  */
 async function keeperLastSent(
   git: GitClient,
   dir: string,
   keeperId: string,
+  ref = SERVER,
 ): Promise<number | null> {
-  if (!(await git.commitExists(dir, SERVER))) return null;
+  if (!(await git.commitExists(dir, ref))) return null;
   const own = (
     await git.run(dir, [
       'log',
@@ -217,12 +235,12 @@ async function keeperLastSent(
       '--format=%ct',
       '--fixed-strings',
       `--author=<${installEmail(keeperId)}>`,
-      SERVER,
+      ref,
     ])
   ).trim();
   if (own) return Number(own) * 1000;
   const roots = (
-    await git.run(dir, ['log', '--max-parents=0', '--format=%ct', SERVER])
+    await git.run(dir, ['log', '--max-parents=0', '--format=%ct', ref])
   )
     .split('\n')
     .filter(Boolean)
@@ -258,18 +276,111 @@ export async function takeOver(
       throw new Error(
         "Can't tell when the keeper last sent changes; try again",
       );
-    if (now.getTime() - last <= TAKE_OVER_MS)
-      throw new Error("The keeper's Shellie sent changes in the last 14 days");
-    const me = (await readMembers(dir).catch(() => null))?.members.find(
-      (m) => m.installId === installId,
+    if (now.getTime() - last <= TAKE_OVER_MS) throw new Error(STILL_ACTIVE);
+    await becomeKeeper(git, dir, installId);
+  });
+}
+
+const STILL_ACTIVE = "The keeper's Shellie sent changes in the last 14 days";
+
+async function becomeKeeper(
+  git: GitClient,
+  dir: string,
+  installId: string,
+): Promise<void> {
+  const me = (await readMembers(dir).catch(() => null))?.members.find(
+    (m) => m.installId === installId,
+  );
+  const name =
+    me?.name ??
+    ((await git
+      .run(dir, ['config', 'user.name'])
+      .then((o) => o.trim())
+      .catch(() => '')) ||
+      'Shellie');
+  await commitKeeper(git, dir, { installId, name });
+}
+
+/**
+ * When the keeper's Shellie last put a change file in the folder: the newest of its files by their times, else by the
+ * commit the last one reaches. Without a file (somebody emptied the folder) its newest commit tells, as on a server.
+ */
+async function keeperLastInFolder(
+  git: GitClient,
+  b: FolderBrain,
+  files: ChangeFile[],
+  keeperId: string,
+): Promise<number | null> {
+  const own = files.filter((f) => f.installDir.endsWith(installTag(keeperId)));
+  let newest = 0;
+  for (const f of own) {
+    const st = await fs
+      .stat(path.join(b.folder, CHANGES_DIR, f.rel))
+      .catch(() => null);
+    newest = Math.max(newest, st?.mtimeMs ?? 0);
+  }
+  if (newest) return newest;
+  const last = own.reduce<ChangeFile | null>(
+    (a, f) => (a && a.seq > f.seq ? a : f),
+    null,
+  );
+  if (last)
+    return (
+      Number(
+        (
+          await git.run(b.dir, ['log', '-1', '--format=%ct', last.tip, '--'])
+        ).trim(),
+      ) * 1000
     );
-    const name =
-      me?.name ??
-      ((await git
-        .run(dir, ['config', 'user.name'])
-        .then((o) => o.trim())
-        .catch(() => '')) ||
-        'Shellie');
-    await commitKeeper(git, dir, { installId, name });
+  return keeperLastSent(git, b.dir, keeperId, 'HEAD');
+}
+
+/**
+ * `takeOver` for a brain in a Teams folder: there is no server to ask, so it is refused whenever this machine may not
+ * have all that was sent (OneDrive is off, the folder is gone or empty, a file was not read). The caller has synced.
+ */
+export async function takeOverFolder(
+  git: GitClient,
+  b: FolderBrain,
+  installId: string,
+  now: Date,
+  oneDrive: OneDriveState,
+): Promise<void> {
+  if (!oneDrive.running)
+    throw new Error(
+      "OneDrive isn't running, so Shellie can't tell whether the keeper is still active.",
+    );
+  const { dir } = b;
+  const noFolder = "Can't find the Teams folder of this brain.";
+  const marker = await readMarker(b.folder);
+  const files = marker ? await listChangeFiles(b.folder) : [];
+  // an emptied folder looks the same as one that was left or signed out of
+  if (!marker || !files.length) throw new Error(noFolder);
+  await withBrainGit(dir, async () => {
+    if (!(await isAncestor(git, dir, marker.root, 'HEAD')))
+      throw new Error(noFolder);
+    const read = new Set((await readRecord(git, dir)).read);
+    if (files.some((f) => !read.has(f.rel)))
+      throw new Error(
+        "Some of your colleagues' changes have not arrived yet; try again later.",
+      );
+    // read, but the brain is not on them yet (a file in the way, or held): origin.json may be an old one
+    for (const h of await headsOf(b))
+      if (!(await isAncestor(git, dir, h, 'HEAD')))
+        throw new Error(
+          "This brain doesn't have the folder's latest changes yet; try again.",
+        );
+    const origin = await readOrigin(dir);
+    if (!origin) throw new Error('This brain is not shared');
+    if (isKeeper(origin, installId)) return;
+    const last = await keeperLastInFolder(
+      git,
+      b,
+      files,
+      origin.keeper.installId,
+    );
+    if (last === null || now.getTime() - last <= TAKE_OVER_MS)
+      throw new Error(STILL_ACTIVE);
+    await becomeKeeper(git, dir, installId);
   });
 }

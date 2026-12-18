@@ -194,6 +194,10 @@ export class GitClient {
       withoutGitEnv?: boolean;
       /** Only with `timeoutMs`: an abort kills git as the time limit does, and the call rejects (`GitAbortedError`). */
       signal?: AbortSignal;
+      /** Only without `timeoutMs`: what git reads on stdin. */
+      input?: string;
+      /** Only without `timeoutMs`: `latin1` gives the output and takes `input` byte for byte, up to 32 MB. */
+      encoding?: 'latin1';
     } = {},
   ): Promise<string> {
     if (opts.timed === false) return this.runGit(cwd, args, opts);
@@ -212,6 +216,8 @@ export class GitClient {
       ownGroup?: boolean;
       withoutGitEnv?: boolean;
       signal?: AbortSignal;
+      input?: string;
+      encoding?: 'latin1';
     },
   ): Promise<string> {
     try {
@@ -225,8 +231,20 @@ export class GitClient {
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       };
-      if (opts.timeoutMs === undefined)
-        return (await execFileAsync(gitCommand(), args, options)).stdout;
+      if (opts.timeoutMs === undefined) {
+        const encoding = opts.encoding ?? 'utf8';
+        const run = execFileAsync(gitCommand(), args, {
+          ...options,
+          encoding,
+          ...(opts.encoding && { maxBuffer: 32 * 1024 * 1024 }),
+        });
+        if (opts.input !== undefined) {
+          // a git that ends without reading it all says why with its exit code
+          run.child.stdin?.on('error', () => undefined);
+          run.child.stdin?.end(opts.input, encoding);
+        }
+        return (await run).stdout;
+      }
       if (opts.ownGroup && ownGroupSpawn)
         return await spawnInGroup(
           args,

@@ -65,13 +65,12 @@ import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
-import { BrainSync } from './main/brain/share/BrainSync';
+import { createBrainSyncing } from './main/brain/share/brainSyncing';
 import {
   isAutomatic,
   patchFacts,
   shellieOutdated,
 } from './main/brain/share/keeper';
-import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
@@ -1443,8 +1442,10 @@ async function boot(): Promise<void> {
         return !!b && isAutomatic(b, installIdHere);
       },
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
-    const brainSync = new BrainSync({
+    // A folder brain's scratch files, outside the brain and the Teams folder: the syncer, share and join use the same.
+    const brainWorkDir = (id: string) => path.join(userData, 'brain-work', id);
+    // Shared brains, through git or a Teams folder: synced before each job, every few minutes and after each commit.
+    const brainSyncing = createBrainSyncing({
       brains,
       git,
       runner: () => brainRunner,
@@ -1458,8 +1459,13 @@ async function boot(): Promise<void> {
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
+      oneDrive: () => platform.oneDrive(),
+      workDir: brainWorkDir,
+      // The name a share or join gave its commits.
+      personName: (id) =>
+        connections.list().find((c) => c.id === brains.get(id)?.connectionId)
+          ?.user ?? 'Shellie',
     });
-    const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
       platform,
@@ -1533,7 +1539,7 @@ async function boot(): Promise<void> {
         const b = brainOf(id);
         await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
         // After the outside edits are committed, so the merge runs on a clean tree; the job runs on the server's latest.
-        await brainSync.pull(id, { lockHeld: true });
+        await brainSyncing.beforeJob(id);
       },
       // Each hook answers for its own kind only (undefined for the others): the first answer is the job's.
       promptFor: async (j) => {
@@ -1552,6 +1558,8 @@ async function boot(): Promise<void> {
       // A tidy or an ontology job runs unattended, and what it changes can be taken back.
       unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
       afterJob: (j) => {
+        // First, whatever the other hooks do.
+        brainSyncing.jobEnded(j);
         brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
@@ -1592,11 +1600,9 @@ async function boot(): Promise<void> {
     readerBrainChanged = () => readerSync.brainChanged();
     // The scheduler starts with the window; the runner stops on quit either way.
     let stopBrainScheduler = () => {};
-    let stopBrainSync = () => {};
     stopBrains = () => {
       stopBrainScheduler();
-      stopBrainSync();
-      stopSyncListener();
+      brainSyncing.stop();
       brainRunner.stop();
     };
     /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
@@ -1861,7 +1867,8 @@ async function boot(): Promise<void> {
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
-        sync: brainSync,
+        sync: brainSyncing.sync,
+        workDir: brainWorkDir,
         takePendingJoin: () => {
           const link = pendingJoin;
           pendingJoin = null;
@@ -2291,7 +2298,7 @@ async function boot(): Promise<void> {
       ledger.start();
       sender.start();
       stopReader = readerSync.start();
-      stopBrainSync = brainSync.start();
+      brainSyncing.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
         refresh: (id) => handlers['brain:refresh'](id, true),

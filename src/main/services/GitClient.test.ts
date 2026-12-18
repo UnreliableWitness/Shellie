@@ -641,6 +641,26 @@ describe('GitClient', () => {
   });
 });
 
+describe('GitClient run with input', () => {
+  it('gives git the text, byte for byte with latin1', async () => {
+    const hash = (input: string, encoding?: 'latin1') =>
+      client.run(os.tmpdir(), ['hash-object', '--stdin'], { input, encoding });
+    // "café\n" as latin1 has one byte for the last letter, as UTF-8 two
+    expect((await hash('caf\xe9\n', 'latin1')).trim()).not.toBe(
+      (await hash('caf\xe9\n')).trim(),
+    );
+    expect((await hash('caf\xc3\xa9\n', 'latin1')).trim()).toBe(
+      (await hash('caf\xe9\n')).trim(),
+    );
+  });
+
+  it('a git that does not read it is no crash', async () => {
+    await expect(
+      client.run(os.tmpdir(), ['--version'], { input: 'x'.repeat(1 << 20) }),
+    ).resolves.toContain('git version');
+  });
+});
+
 describe('GitClient run with a signal', () => {
   it.skipIf(process.platform === 'win32').each([true, false])(
     'an abort kills a running git at once (own group: %s)',

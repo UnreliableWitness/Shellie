@@ -272,6 +272,19 @@ describe('changedKeys and sensitiveValues', () => {
     expect(v).toContain('Acme');
     expect(v).toContain('/b');
   });
+  it('collects the Teams folder a brain is shared in', () => {
+    const v = sensitiveValues({
+      repos: [],
+      tasks: [],
+      connections: [],
+      brains: [
+        { name: 'A', path: '/a', sharing: { folder: { path: '/od/Acme' } } },
+        { name: 'B', path: '/b', sharing: {} },
+        { name: 'C', path: '/c', sharing: null },
+      ],
+    });
+    expect(v).toContain('/od/Acme');
+  });
   it('collects repo, task, work item and connection identifiers', () => {
     const v = sensitiveValues({
       repos: [{ name: 'webshop', path: '/src/webshop' }],

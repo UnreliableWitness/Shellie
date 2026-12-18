@@ -884,14 +884,27 @@ export type Channels = {
    */
   'brain:scrub': {
     args: [brainId: string, value: string];
-    /** `files` changed; `skipped`: too large to scan. */
-    result: { files: number; skipped: number };
+    /**
+     * `files` changed; `skipped`: too large to scan. `sentBefore`: a Teams folder holds the value already, and `note`
+     * says what that means.
+     */
+    result: {
+      files: number;
+      skipped: number;
+      sentBefore?: boolean;
+      note?: string;
+    };
   };
   /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
   'brain:scrubFound': {
     args: [brainId: string, files: string[]];
     /** `values` found and scrubbed; `files` changed by them. */
-    result: { values: number; files: number };
+    result: {
+      values: number;
+      files: number;
+      sentBefore?: boolean;
+      note?: string;
+    };
   };
   /** Every wiki page as the front page shows it, in its order. */
   'brain:pages': { args: [brainId: string]; result: BrainPageRow[] };

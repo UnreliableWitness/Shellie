@@ -9,6 +9,7 @@ import {
   type JobRef,
 } from '../../brainCommits';
 import { READ_FLAGS, type GitRun } from '../gitUtil';
+import { installOf } from '../keeper';
 import type { FolderRecord } from './record';
 import { afterWorkingDay } from './workingDay';
 
@@ -26,7 +27,6 @@ const KEEP_REDONE_MS = 7 * 24 * 60 * 60 * 1000;
 export const jobKey = (j: JobRef): string =>
   `${j.kind}:${j.source ?? j.target ?? ''}`;
 
-const INSTALL_EMAIL = /^(.+)@install\.shellie$/;
 const LOST = /^Lost: ([0-9a-f]{40}) (.+)$/;
 const REDONE = /^Redone: ([0-9a-f]{40})$/;
 /** Merge and redone commits read in one call: bounds the output to this many bodies, far below git's 16 MB. */
@@ -120,7 +120,7 @@ export async function openLosses(
     for (let j = 0; j + 3 < fields.length; j += 4) {
       const [commit, email, at, subject] = fields.slice(j, j + 4);
       const job = parseJobSubject(subject);
-      const install = INSTALL_EMAIL.exec(email)?.[1];
+      const install = installOf(email);
       if (outside.has(commit) || !job || !install) continue;
       found.push({
         commit,

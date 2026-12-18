@@ -511,8 +511,11 @@ async function restore(
 
 const STOP_WAIT_MS = 30_000;
 
-/** Runs `fn` with the brain's lock, waiting for a sync that has it: one under way would write down again what stops. */
-async function whenFree(dir: string, fn: () => Promise<void>): Promise<void> {
+/** Runs `fn` with the brain's lock, waiting for a sync that has it: one under way may take a while. */
+export async function whenFree(
+  dir: string,
+  fn: () => Promise<void>,
+): Promise<void> {
   const until = Date.now() + STOP_WAIT_MS;
   for (;;) {
     const ran = await withBrainLock(dir, () => fn().then(() => true), {

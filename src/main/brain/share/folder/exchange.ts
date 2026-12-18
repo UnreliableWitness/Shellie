@@ -85,9 +85,9 @@ const MAX_TRIES = 3;
 const nulSplit = (text: string): string[] => text.split('\0').filter(Boolean);
 
 /** A commit a move had to step over, kept by a ref until it is in a change file or HEAD is back on it. */
-const KEPT = 'refs/shellie/kept/';
+export const KEPT = 'refs/shellie/kept/';
 /** A kept commit nobody else has, of a brain that left its folder. */
-const ASIDE = 'refs/shellie/aside/';
+export const ASIDE = 'refs/shellie/aside/';
 /** Characters of paths per `status` call: well under Windows' 32k command line. */
 const STATUS_BATCH = 8000;
 
