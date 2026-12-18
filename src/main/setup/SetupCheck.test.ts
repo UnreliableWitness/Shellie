@@ -80,6 +80,22 @@ const state = (r: SetupReport, id: string) =>
   r.checks.find((c) => c.id === id)?.state;
 
 describe('createSetupCheck', () => {
+  it('reuses the shared detection on a plain check and detects again on a forced check or an agent recheck', async () => {
+    const forced: boolean[] = [];
+    const { svc } = setup({
+      detect: async (force) => {
+        forced.push(force);
+        return detected({ claude: '2.1.0' });
+      },
+    });
+    await svc.check();
+    expect(forced).toEqual([false]);
+    await svc.check(true);
+    expect(forced).toEqual([false, true]);
+    await svc.recheck('claude');
+    expect(forced).toEqual([false, true, true]);
+  });
+
   it('runs every probe and orders the report', async () => {
     const { svc } = setup({
       connections: () => [{ id: 'c1', name: 'Org', project: 'P' }],
@@ -377,12 +393,12 @@ describe('createSetupCheck', () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let first = true;
-    d.detect = async () => {
+    d.detect = async (force) => {
       if (first) {
         first = false;
         await gate;
       }
-      return base();
+      return base(force);
     };
     const re = svc.recheck('claude');
     await new Promise((r) => setTimeout(r, 0));

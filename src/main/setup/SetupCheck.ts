@@ -20,7 +20,8 @@ import {
 } from './probes';
 
 export type SetupCheckDeps = ProbeDeps & {
-  detect: () => Promise<AgentsDetected>;
+  /** Agent detection, shared with `agents:detect`: `force` detects again instead of reusing the last result. */
+  detect: (force: boolean) => Promise<AgentsDetected>;
   connections: () => {
     id: string;
     name: string;
@@ -134,8 +135,8 @@ export function createSetupCheck(d: SetupCheckDeps) {
     checks: withNeeded(lines),
   });
 
-  async function run(): Promise<SetupReport> {
-    const detected = d.detect().catch(() => null);
+  async function run(force: boolean): Promise<SetupReport> {
+    const detected = d.detect(force).catch(() => null);
     const git = safe('git', () => probeGit(d));
     const identity = git.then(gitIdentityLine);
     const agents = AGENTS.map((id) =>
@@ -199,7 +200,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
   const check = (force = false): Promise<SetupReport> => {
     if (running) return running;
     if (!force && cached) return Promise.resolve(cached);
-    const r = run().finally(() => {
+    const r = run(force).finally(() => {
       running = null;
     });
     running = r;
@@ -231,7 +232,8 @@ export function createSetupCheck(d: SetupCheckDeps) {
       const c = list.find((x) => `ado:${x.id}` === id);
       changes.push([id, c ? await safe(id, () => adoLine(c)) : null]);
     } else {
-      const a = await d.detect().catch(() => null);
+      // Always detected again, so an agent a setup fix just installed is seen by every reader of the detection.
+      const a = await d.detect(true).catch(() => null);
       changes.push([id, await safe(id, () => agentLine(id as AgentId, a))]);
     }
     const current = cached ?? start;
