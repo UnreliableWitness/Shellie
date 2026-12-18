@@ -1,0 +1,94 @@
+/**
+ * The checks the Teams-folder way makes before it sends or starts: the git version, the secrets scan over what is
+ * about to go out, and the clearing of half-written packs a crash left behind.
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { GitRun } from '../gitUtil';
+import { unsentSecretFile } from '../secretScan';
+
+/** The oldest git (major, minor) the folder way works with. */
+export const MIN_GIT = [2, 33];
+
+export class OldGitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OldGitError';
+  }
+}
+
+/** Throws `OldGitError` when git is older than `MIN_GIT`, or when its version cannot be read. */
+export async function requireGit(git: GitRun, dir: string): Promise<void> {
+  const out = (await git.run(dir, ['--version'])).trim();
+  const m = /(\d+)\.(\d+)(?:\.\d+)?/.exec(out);
+  if (!m)
+    throw new OldGitError(
+      `Shellie could not read the git version for a Teams folder ("${out.slice(0, 80)}").`,
+    );
+  const [major, minor] = [Number(m[1]), Number(m[2])];
+  const [needMajor, needMinor] = MIN_GIT;
+  if (major < needMajor || (major === needMajor && minor < needMinor))
+    throw new OldGitError(
+      `Shellie needs git ${needMajor}.${needMinor} or newer for a Teams folder; this is ${m[0]}.`,
+    );
+}
+
+/**
+ * For `SyncOptions.mayStillSend`: false when a possible secret is in `range` (the file goes to `onHit`) or the scan
+ * cannot run (`onHit(null)`). Merges are scanned too: a merge a person resolved by hand is sent. It takes no lock:
+ * it runs inside the brain's git queue already.
+ */
+export function mayStillSendOf(
+  dir: string,
+  clean: Set<string>,
+  onHit: (file: string | null) => void,
+): (range: string) => Promise<boolean> {
+  return async (range) => {
+    let file: string | null;
+    try {
+      file = await unsentSecretFile(dir, range, clean, { merges: true });
+    } catch {
+      onHit(null);
+      return false;
+    }
+    if (file === null) return true;
+    onHit(file);
+    return false;
+  };
+}
+
+const PACK_AGE_MS = 60 * 60 * 1000;
+
+/** Removes `tmp_pack_*` in the brain's object store older than an hour; returns how many. */
+export async function clearOldPacks(
+  gitDir: string,
+  now: Date,
+): Promise<number> {
+  let removed = 0;
+  for (const sub of ['objects/pack', 'objects']) {
+    const folder = path.join(gitDir, sub);
+    let names: string[];
+    try {
+      names = await fs.readdir(folder);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!name.startsWith('tmp_pack_')) continue;
+      const file = path.join(folder, name);
+      try {
+        const stat = await fs.stat(file);
+        if (!stat.isFile() || now.getTime() - stat.mtimeMs <= PACK_AGE_MS)
+          continue;
+        await fs.rm(file, { force: true });
+        removed++;
+      } catch {
+        // gone already, or in use: the next start tries again
+      }
+    }
+  }
+  return removed;
+}
+
+/** Change files larger than this are not read automatically: they wait, and the status says from whom. */
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;

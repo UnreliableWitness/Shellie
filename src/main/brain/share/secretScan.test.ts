@@ -132,6 +132,71 @@ describe('unsentSecretFile', () => {
   });
 });
 
+describe('unsentSecretFile with merges', () => {
+  /** Two lines of work meeting on `f.md` line two; `resolution` is the text a person leaves after the conflict. */
+  const conflicted = async (resolution: string) => {
+    const base = await commit({ 'f.md': 'one\ntwo\nthree\n' }, 'base');
+    await git.run(dir, ['checkout', '-q', '-b', 'side']);
+    const side = await commit({ 'f.md': 'one\nSIDE\nthree\n' }, 'side');
+    await git.run(dir, ['checkout', '-q', 'main']);
+    const main = await commit({ 'f.md': 'one\nMAIN\nthree\n' }, 'main');
+    await git.run(dir, ['merge', 'side']).catch(() => undefined);
+    await fs.writeFile(path.join(dir, 'f.md'), resolution);
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '--no-edit']);
+    const tip = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    return { base, side, main, tip };
+  };
+
+  it('finds what a hand-resolved merge adds itself, only in the merge mode', async () => {
+    const { base, tip } = await conflicted(`one\ntoken ${TOKEN}\nthree\n`);
+    expect(await unsentSecretFile(dir, `${base}..${tip}`)).toBeNull();
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, undefined, {
+        merges: true,
+      }),
+    ).toBe('f.md');
+  });
+
+  it('passes a merge that takes one side as it is', async () => {
+    const { base, tip } = await conflicted('one\nSIDE\nthree\n');
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, undefined, {
+        merges: true,
+      }),
+    ).toBeNull();
+  });
+
+  it('does not report again a line either side added', async () => {
+    const base = await commit({ 'f.md': 'one\ntwo\nthree\n' }, 'base');
+    await git.run(dir, ['checkout', '-q', '-b', 'side']);
+    const side = await commit(
+      { 'f.md': `token ${TOKEN}\ntwo\nthree\n` },
+      'side',
+    );
+    await git.run(dir, ['checkout', '-q', 'main']);
+    const main = await commit({ 'f.md': 'one\ntwo\nTHREE\n' }, 'main');
+    await git.run(dir, ['merge', '-q', '--no-edit', 'side']);
+    const tip = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+    // Each side's own commit was scanned (here: by hand) when it was made.
+    const seen = new Set([side, main]);
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, seen, { merges: true }),
+    ).toBeNull();
+    expect(seen.has(tip)).toBe(true);
+  });
+
+  it('still finds a secret in a plain commit and names a file with a space', async () => {
+    const base = await commit({ 'a.md': 'hello\n' }, 'one');
+    const tip = await commit({ 'sources/a b.md': `token ${TOKEN}\n` }, 'two');
+    expect(
+      await unsentSecretFile(dir, `${base}..${tip}`, undefined, {
+        merges: true,
+      }),
+    ).toBe('sources/a b.md');
+  });
+});
+
 describe('treeSecretFiles', () => {
   it('lists every file of a tree with a secret, also a quoted and a huge one', async () => {
     // Windows file names cannot hold a quote.

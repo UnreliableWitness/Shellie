@@ -55,6 +55,8 @@ export function unquote(p: string): string {
 class DiffReader {
   private file: string | null = null;
   private inHunk = false;
+  /** In a combined diff (`diff --cc`, a merge): the "+" a line needs in every parent column to count as added. */
+  private combined = '';
 
   constructor(
     private readonly added: (file: string, line: string) => void,
@@ -66,12 +68,26 @@ class DiffReader {
       this.fileEnd();
       this.file = null;
       this.inHunk = false;
+      this.combined = '';
+    } else if (line.startsWith('diff --cc ')) {
+      this.fileEnd();
+      this.file = null;
+      this.inHunk = false;
+      this.combined = '';
     } else if (!this.inHunk && line.startsWith('+++ ')) {
       // git ends the name with a tab when it holds a space.
       const p = unquote(line.slice(4).replace(/\t$/, ''));
       this.file = p === '/dev/null' ? null : p.replace(/^b\//, '');
+    } else if (line.startsWith('@@@')) {
+      // `@@@ -a -b +c @@@`: one parent column per extra "@".
+      this.inHunk = true;
+      this.combined = '+'.repeat(/^@+/.exec(line)![0].length - 1);
     } else if (line.startsWith('@@')) this.inHunk = true;
-    else if (this.inHunk && this.file !== null && line.startsWith('+'))
+    else if (this.inHunk && this.combined) {
+      // Only what the merge added against every parent; a line one parent already had is not its own.
+      if (this.file !== null && line.startsWith(this.combined))
+        this.added(this.file, line.slice(this.combined.length));
+    } else if (this.inHunk && this.file !== null && line.startsWith('+'))
       this.added(this.file, line.slice(1));
   }
 }
