@@ -1,21 +1,17 @@
 import { useCallback } from 'react';
 import { api } from '../../api';
-import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { useBrainQuery } from '../../hooks/useBrains';
 import { Empty, LoadState } from '../ui/LoadState';
 import { MarkdownView } from '../docs/MarkdownView';
 
 /** The brain's `log.md`, newest entry first as main writes it. */
 export function BrainLog({ brainId }: { brainId: string }) {
-  const query = useLiveQuery(
+  const query = useBrainQuery(
     () =>
       api()
         .invoke('brain:read', brainId, 'log.md')
         .then((r) => r.text),
-    (refetch) =>
-      api().on('brain:changed', (e) => {
-        if (e.brainId === brainId) refetch();
-      }),
-    [brainId],
+    brainId,
   );
   const asset = useCallback(
     (path: string) => api().invoke('brain:asset', brainId, path),
