@@ -37,6 +37,7 @@ import {
   read,
   starterIn,
   T0,
+  withHungLooks,
   write,
 } from './testHelpers';
 
@@ -505,6 +506,15 @@ describe('the status', () => {
       heldFile: null,
       heldReason: null,
     });
+  });
+
+  it('syncs while the looks of a guide hang', async () => {
+    const a = await laptop(await starter(), {
+      markers: withHungLooks(),
+      markerMs: 5000,
+    });
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('ok');
   });
 
   describe('a scrub that did not finish', () => {

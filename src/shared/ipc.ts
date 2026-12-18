@@ -1197,6 +1197,11 @@ export type Channels = {
   };
   /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
   'brain:fillFolderAgain': { args: [brainId: string]; result: void };
+  /**
+   * Ends the hold of a secret's removal that did not finish (`heldReason: 'scrub'`) without doing it again, then syncs:
+   * what waits is sent, that secret too if it is still in it. Rejects when the brain has no such hold.
+   */
+  'brain:releaseHold': { args: [brainId: string]; result: void };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**

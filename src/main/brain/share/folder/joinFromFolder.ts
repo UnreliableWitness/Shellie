@@ -2,7 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { BrainSchema, type Brain } from '../../../../shared/brain';
+import { errorMessage } from '../../../../shared/errors';
 import { removeTree } from '../../../fsRetry';
+import { isInside } from '../../../paths';
 import { JOIN_MESSAGE } from '../../brainCommits';
 import { withBrainGit } from '../../gitMutex';
 import { readShared, upsertMember } from '../files';
@@ -14,7 +16,7 @@ import {
   type JoinDeps,
 } from '../join';
 import { setCommitIdentity } from '../keeper';
-import { requireGit } from './checks';
+import { codeOf, plainError, requireGit } from './checks';
 import { joinFolder } from './exchange';
 import { installDirName, NewerFormatError } from './layout';
 import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
@@ -33,20 +35,41 @@ export type FolderJoinDeps = Pick<
 };
 
 const HAVE = 'You already have a brain for this project';
+const NOT_MADE =
+  'The brain could not be made on this computer. Check that there is room on the disk, then try again.';
+
+/** A join's error as the person is told it: the system's own about a file in the Teams folder means OneDrive. */
+const plain = (e: unknown, folder: string): unknown => {
+  const at = codeOf(e) && (e as NodeJS.ErrnoException).path;
+  return typeof at === 'string' && at && isInside(folder, at)
+    ? new NotHereYetError(e)
+    : plainError(e, NOT_MADE);
+};
 
 /**
  * Joins the brain in `folder`: makes it from the change files in `<userData>/brains/<new id>`, adds the person to
  * members.json (`Brain: joined`, which the first sync sends) and records it on their connection. Nothing is written in
- * the folder. Any failure removes what was made and records nothing.
+ * the folder. Any failure removes what was made, records nothing, and is in plain words.
  */
 export async function joinBrainFromFolder(
   d: FolderJoinDeps,
   i: { folder: string },
 ): Promise<Brain> {
-  await requireGit(d.git, d.userData);
   const folder = path.resolve(i.folder);
+  try {
+    return await join(d, folder);
+  } catch (e) {
+    const said = plain(e, folder);
+    if (said !== e)
+      console.error('[brain] join from a folder failed', errorMessage(e));
+    throw said;
+  }
+}
+
+async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
+  await requireGit(d.git, d.userData);
   const marker = await d.markers
-    .read(folder, d.markerMs ?? MARKER_MS)
+    .read(folder, d.markerMs ?? MARKER_MS, { first: true })
     .catch((e: unknown) => {
       if (e instanceof NotHereYetError || e instanceof NewerFormatError)
         throw e;

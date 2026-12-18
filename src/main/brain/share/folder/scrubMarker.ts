@@ -87,6 +87,20 @@ export async function beginScrub(
   };
 }
 
+/**
+ * Removes the note though its scrub was not done again: only when the person says so, as its values can be in what is
+ * sent next. False when there is none. The caller holds the brain's lock and git queue.
+ */
+export async function dropScrubNote(
+  git: GitRun,
+  dir: string,
+): Promise<boolean> {
+  const gitDir = await gitDirOf(git, dir);
+  if (!(await scrubUnfinished(gitDir))) return false;
+  await fs.rm(path.join(gitDir, NAME), { force: true });
+  return true;
+}
+
 /** The note's entries; null when it is damaged. */
 async function read(file: string): Promise<Entry[] | null> {
   const text = await fs.readFile(file, 'utf8');

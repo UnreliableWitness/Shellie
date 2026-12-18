@@ -4,8 +4,43 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { errorMessage } from '../../../../shared/errors';
+import { GIT_MISSING } from '../../../services/gitBinary';
+import {
+  GitAbortedError,
+  GitError,
+  GitTimeoutError,
+} from '../../../services/GitClient';
 import type { GitRun } from '../gitUtil';
 import { unsentSecretFile } from '../secretScan';
+
+/** The code of a system error ('EIO'); '' for any other error. */
+export const codeOf = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : '';
+};
+
+/** Said of trouble with the brain's own repo, which is no trouble of the Teams folder. */
+export const OWN_FOLDER =
+  "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.";
+
+/**
+ * The error as a person is told it: git's and the system's own words name commands and paths, so `said` goes in their
+ * place, with the original as `cause`. Any other error is in plain words already, and stays.
+ */
+export function plainError(e: unknown, said: string): unknown {
+  const git =
+    e instanceof GitError ||
+    e instanceof GitTimeoutError ||
+    e instanceof GitAbortedError;
+  if (!git && !codeOf(e)) return e;
+  const missing = e instanceof GitError && e.stderr === GIT_MISSING;
+  return new Error(missing ? GIT_MISSING : said, { cause: e });
+}
+
+/** `plainError`'s words, then `after`: what came of it. */
+export const plainly = (e: unknown, said: string, after: string): string =>
+  `${errorMessage(plainError(e, said)).replace(/\.?\s*$/, '')}. ${after}`;
 
 /** The oldest git (major, minor) the folder way works with. */
 export const MIN_GIT = [2, 33];

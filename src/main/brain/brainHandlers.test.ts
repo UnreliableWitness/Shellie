@@ -16,7 +16,7 @@ import { findingKey } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
 import { isFile } from '../fsRetry';
-import { GitClient } from '../services/GitClient';
+import { GitClient, GitError } from '../services/GitClient';
 import {
   cleanupTempRepos,
   commitFile,
@@ -55,6 +55,7 @@ import { syncFolder } from './share/folder/exchange';
 import { FolderSync } from './share/folder/FolderSync';
 import { readMarker } from './share/folder/layout';
 import { MarkerReads } from './share/folder/markers';
+import { withHungLooks } from './share/folder/testHelpers';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import {
   PrivateMessageError,
@@ -2617,6 +2618,113 @@ describe('brain handlers', () => {
       ).not.toBe('secrets');
     });
 
+    const note = (dir: string) => path.join(dir, '.git', 'shellie-scrub.json');
+
+    it('a hold with a note nobody can read is released by the person, and what waits is sent', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      await page(dir, 'sources/a.md', 'a\n');
+      await fs.writeFile(note(dir), '{ half');
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'held',
+        heldReason: 'scrub',
+      });
+      await h['brain:releaseHold'](id);
+      expect(await isFile(note(dir))).toBe(false);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'ok',
+        heldReason: null,
+      });
+      expect((await h['brain:get'](id)).sharing?.ahead).toBe(0);
+      // the second press of a double one finds nothing to release
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain has no unfinished removal of a secret',
+      );
+    });
+
+    it('the note counts, also before a sync saw it; the secrets check still holds the brain', async () => {
+      const { id, dir } = await shared();
+      withSync();
+      const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+      await page(dir, 'sources/a.md', `a ${token}\n`);
+      await fs.writeFile(note(dir), '{ half');
+      await h['brain:releaseHold'](id);
+      const held = {
+        status: 'held',
+        heldReason: 'secret',
+        heldFile: 'sources/a.md',
+      };
+      expect(brains.get(id)?.sharing).toMatchObject(held);
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain has no unfinished removal of a secret',
+      );
+      expect(brains.get(id)?.sharing).toMatchObject(held);
+    });
+
+    it('a brain that stopped sharing is released without a sync, and can be shared anew', async () => {
+      const { id, dir, folder } = await shared();
+      await h['brain:stopSharing'](id);
+      await fs.rm(folder, { recursive: true });
+      await fs.writeFile(note(dir), '{ half');
+      const pull = vi.fn(async () => undefined);
+      h = createBrainHandlers({
+        ...work,
+        sync: { pull, push: pull, squashUnsent: async () => false },
+      });
+      await expect(
+        h['brain:shareFolder']({ brainId: id, parent }),
+      ).rejects.toThrow('Nothing is sent until you remove the secret again');
+      await h['brain:releaseHold'](id);
+      expect(pull).not.toHaveBeenCalled();
+      expect(
+        (await h['brain:shareFolder']({ brainId: id, parent })).status,
+      ).toBe('shared');
+    });
+
+    it('a release waits for a sync that holds the brain, and is refused during a job', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      await acquireLock(dir);
+      const releasing = h['brain:releaseHold'](id);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(await isFile(note(dir))).toBe(true);
+      await releaseLock(dir);
+      await releasing;
+      expect(await isFile(note(dir))).toBe(false);
+
+      await fs.writeFile(note(dir), '{ half');
+      h = createBrainHandlers({
+        ...work,
+        runner: { ...work.runner, running: () => true },
+      });
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'A brain job is running',
+      );
+      expect(await isFile(note(dir))).toBe(true);
+    });
+
+    it('a release that fails is said in plain words, and telemetry gets none of it', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      const bad = new GitClient();
+      const real = bad.run.bind(bad);
+      vi.spyOn(bad, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('--git-dir')
+          ? Promise.reject(new GitError(args, `fatal: '${dir}'`, 128))
+          : real(cwd, args, o),
+      );
+      h = createBrainHandlers({ ...work, git: bad });
+      const e = await h['brain:releaseHold'](id).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({
+        message:
+          "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.",
+        publicMessage: TEAMS_FAILED_PUBLIC,
+      });
+      expect(await isFile(note(dir))).toBe(true);
+    });
+
     it('a scrub waits for a sync that holds the brain', async () => {
       const { id, dir } = await shared();
       await acquireLock(dir);
@@ -2640,6 +2748,14 @@ describe('brain handlers', () => {
       h = createBrainHandlers({ ...work, teams: off });
       await expect(h['brain:takeOver'](id)).rejects.toThrow(
         "OneDrive isn't running",
+      );
+      // the looks of a guide that hang do not keep it waiting
+      h = createBrainHandlers({
+        ...work,
+        teams: { ...work.teams!, markers: withHungLooks() },
+      });
+      await expect(h['brain:takeOver'](id)).rejects.toThrow(
+        "The keeper's Shellie sent changes in the last 14 days",
       );
       // its marker is read by the app's one reader, which gives up in time
       const away = new MarkerReads(() =>

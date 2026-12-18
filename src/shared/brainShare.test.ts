@@ -11,6 +11,7 @@ import {
   parseRepoUrl,
   repoHomeOf,
   repoJoinLink,
+  teamsSyncText,
 } from './brainShare';
 
 describe('join link', () => {
@@ -173,6 +174,35 @@ describe('a folder home', () => {
   });
   it.each(['noOneDrive', 'noFolder', 'newer'])('takes status %s', (status) => {
     expect(BrainSharingSchema.parse({ ...base, status }).status).toBe(status);
+  });
+  it('says what is wrong while it syncs, the worst first', () => {
+    const says = (folder: object, over: object = {}) =>
+      teamsSyncText(
+        BrainSharingSchema.parse({
+          ...base,
+          ...over,
+          folder: { path: '/t/x', id: 'b1', installDir: 'i', ...folder },
+        }),
+      );
+    const warn = (text: string) => ({ text, warn: true });
+    const all = { missing: 1, wholeError: 'ENOSPC: /t/x', left: 2 };
+    expect(says(all)).toEqual(
+      warn('Shared through Teams · some changes are waiting'),
+    );
+    expect(says({ ...all, missing: 0 })).toEqual(
+      warn('Shared through Teams · a full copy could not be written'),
+    );
+    expect(says({ left: 2 })).toEqual(
+      warn('Shared through Teams · 2 lost jobs were not run again'),
+    );
+    expect(says({ left: 1 })).toEqual(
+      warn('Shared through Teams · 1 lost job was not run again'),
+    );
+    expect(says({})).toEqual({
+      text: 'Shared through Teams · up to date',
+      warn: false,
+    });
+    expect(says(all, { status: 'held' })).toBeNull();
   });
   it('is told apart from the git homes', () => {
     const folder = BrainSharingSchema.parse(base);

@@ -173,7 +173,12 @@ import {
 import type { Rasterize } from './convert';
 import { SCRUB_MIN_LENGTH } from './scrub';
 import { scrubWithUnsent, type ScrubResult } from './share/folder/scrubUnsent';
-import { gitDirOf, scrubUnfinished } from './share/folder/scrubMarker';
+import {
+  dropScrubNote,
+  gitDirOf,
+  scrubUnfinished,
+} from './share/folder/scrubMarker';
+import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
@@ -244,6 +249,7 @@ type BrainChannels =
   | 'brain:shareFolder'
   | 'brain:joinFolder'
   | 'brain:fillFolderAgain'
+  | 'brain:releaseHold'
   | 'brain:activity'
   | 'brain:runs'
   | 'brain:stopSharing'
@@ -1701,6 +1707,28 @@ export function createBrainHandlers(
       await d.sync.fillAgain(id);
       changed(id);
     },
+    'brain:releaseHold': async (id) => {
+      const b = brainOf(id);
+      if (d.runner.running(id)) throw new Error(BUSY);
+      let released = false;
+      // A git home is never held for this. The note itself is asked, as the status can be older.
+      if (!b.sharing || isFolderHome(b.sharing))
+        await whenFree(b.path, async () => {
+          try {
+            released = await withBrainGit(b.path, () =>
+              dropScrubNote(d.git, b.path),
+            );
+          } catch (e) {
+            console.error('[brain] hold not released', errorMessage(e));
+            throw plainError(e, OWN_FOLDER);
+          }
+        });
+      if (!released)
+        throw new Error('This brain has no unfinished removal of a secret');
+      // The sync checks for secrets as always, and can hold the brain again for one.
+      if (b.sharing) await d.sync?.pull(id, { byHand: true });
+      changed(id);
+    },
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
       // A Teams folder has no link: the colleague finds the folder in Teams.
@@ -1766,7 +1794,7 @@ export function createBrainHandlers(
               me,
               now(),
               { running: await teams().oneDriveRunning() },
-              (at) => teams().markers.read(at, MARKER_MS),
+              (at) => teams().markers.read(at, MARKER_MS, { first: true }),
             )
           : takeOver(d.git, dir, me, now());
       }),
@@ -2077,7 +2105,7 @@ export const TEAMS_FAILED_PUBLIC =
 
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
-  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain)$/;
+  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|releaseHold)$/;
 
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file

@@ -233,6 +233,7 @@ const defaults: FakeHandlers = {
   'brain:teams:open': () => undefined,
   'brain:shareFolder': () => ({ status: 'syncing' }),
   'brain:fillFolderAgain': () => undefined,
+  'brain:releaseHold': () => undefined,
   'brain:joinLink': () => 'shellie://join?org=o&project=p&repo=r',
   'brain:activity': () => [],
   'brain:stopSharing': () => undefined,

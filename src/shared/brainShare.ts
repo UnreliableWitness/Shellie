@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
+import { plural } from './text';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
 import type { BrainSharing } from './brain';
@@ -43,9 +44,19 @@ export function teamsSyncText(
       : { text: 'Not in sync yet · trying again', warn: true };
   if (s.status !== 'ok') return null;
   const f = s.folder;
-  return f && (f.waiting.length > 0 || f.dirtySince !== null || f.missing > 0)
-    ? { text: 'Shared through Teams · some changes are waiting', warn: true }
-    : { text: 'Shared through Teams · up to date', warn: false };
+  const wrong = !f
+    ? null
+    : f.waiting.length > 0 || f.dirtySince !== null || f.missing > 0
+      ? 'some changes are waiting'
+      : f.wholeError !== null
+        ? 'a full copy could not be written'
+        : f.left > 0
+          ? `${plural(f.left, 'lost job was', 'lost jobs were')} not run again`
+          : null;
+  return {
+    text: `Shared through Teams · ${wrong ?? 'up to date'}`,
+    warn: wrong !== null,
+  };
 }
 
 /** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */

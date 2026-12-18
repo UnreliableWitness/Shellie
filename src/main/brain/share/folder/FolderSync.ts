@@ -379,6 +379,7 @@ export class FolderSync {
       const m = await this.d.markers.read(
         folder.path,
         this.d.markerMs ?? MARKER_MS,
+        { first: true },
       );
       if (m?.id !== folder.id) return 'noFolder';
       this.roots.set(id, m.root);

@@ -9,6 +9,8 @@ import { readMarker, type SharedFolderInfo } from './layout';
 
 /** Reads open at once, hung ones included: Node has four threads for files, and the app needs one left. */
 export const MARKER_READS = 3;
+/** How many of them a look may take: the guide asks every few seconds, and its hung reads must not starve the syncer. */
+const LOOK_READS = MARKER_READS - 1;
 /** How long a sync, share, join and take-over wait for a marker. */
 export const MARKER_MS = 30_000;
 
@@ -36,29 +38,49 @@ export const notHereYet = (e: unknown): never => {
 type Read = typeof readMarker;
 const SLOW = Symbol('slow');
 
+/** A file being read, or waiting for its turn. */
+type Under = {
+  reading: ReturnType<Read>;
+  /** Asked for by more than a look: it may take every place, before the looks that wait. */
+  first: boolean;
+  /** Starts the read; null once it did. */
+  begin: (() => void) | null;
+};
+
 /** One for the whole app: it knows which reads are still under way. */
 export class MarkerReads {
-  private readonly under = new Map<string, ReturnType<Read>>();
-  private readonly queue: (() => void)[] = [];
+  private readonly under = new Map<string, Under>();
+  /** Those that wait, in the order they asked. */
+  private queue: Under[] = [];
   private open = 0;
+  private looksOpen = 0;
 
   constructor(private readonly readFile: Read = readMarker) {}
 
-  /** The folder's marker as `readMarker` gives it; rejects with `NotHereYetError` when it cannot be read now, or after `ms`, the read
-   * going on. */
-  async read(folder: string, ms: number): Promise<SharedFolderInfo | null> {
+  /**
+   * The folder's marker as `readMarker` gives it; rejects with `NotHereYetError` when it cannot be read now, or after
+   * `ms`, the read going on. `first`: for a sync, share, join or take-over, which go before the looks of a guide.
+   */
+  async read(
+    folder: string,
+    ms: number,
+    o: { first?: boolean } = {},
+  ): Promise<SharedFolderInfo | null> {
     const key = path.resolve(folder);
-    let reading = this.under.get(key);
-    if (!reading) {
-      reading = this.inTurn(() => this.readFile(folder))
-        .catch(notHereYet)
-        .finally(() => this.under.delete(key));
-      // one that fails when nobody waits any more
-      reading.catch(() => undefined);
-      this.under.set(key, reading);
+    const first = o.first ?? false;
+    let under = this.under.get(key);
+    if (!under) {
+      under = this.ask(folder, key, first);
+      this.under.set(key, under);
+      this.queue.push(under);
+    } else if (first && !under.first && under.begin) {
+      // a look waits for the same file: it goes forward, behind others like it
+      under.first = true;
+      this.queue = [...this.queue.filter((u) => u !== under), under];
     }
+    this.next();
     const r = await withTimeout<SharedFolderInfo | null | typeof SLOW>(
-      reading,
+      under.reading,
       ms,
       () => SLOW,
     );
@@ -66,17 +88,39 @@ export class MarkerReads {
     return r;
   }
 
-  private async inTurn<T>(fn: () => Promise<T>): Promise<T> {
-    // a turn is handed over, never given back, so nobody gets in between
-    if (this.open >= MARKER_READS)
-      await new Promise<void>((resolve) => this.queue.push(resolve));
-    else this.open++;
-    try {
-      return await fn();
-    } finally {
-      const next = this.queue.shift();
-      if (next) next();
-      else this.open--;
+  /** A read that waits for `begin`. */
+  private ask(folder: string, key: string, first: boolean): Under {
+    let begin = () => {};
+    const reading = new Promise<SharedFolderInfo | null>((resolve) => {
+      // in a promise, so a reader that throws at once rejects like any other
+      begin = () => resolve((async () => this.readFile(folder))());
+    })
+      .catch(notHereYet)
+      .finally(() => {
+        this.under.delete(key);
+        this.open--;
+        if (!u.first) this.looksOpen--;
+        this.next();
+      });
+    // one that fails when nobody waits any more
+    reading.catch(() => undefined);
+    const u: Under = { reading, first, begin };
+    return u;
+  }
+
+  /** Starts those whose turn it is. */
+  private next(): void {
+    while (this.open < MARKER_READS) {
+      const u =
+        this.queue.find((x) => x.first) ??
+        (this.looksOpen < LOOK_READS ? this.queue[0] : undefined);
+      if (!u) return;
+      this.queue = this.queue.filter((x) => x !== u);
+      this.open++;
+      if (!u.first) this.looksOpen++;
+      const begin = u.begin;
+      u.begin = null;
+      begin?.();
     }
   }
 }
