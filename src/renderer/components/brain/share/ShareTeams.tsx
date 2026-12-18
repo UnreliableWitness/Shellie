@@ -11,6 +11,13 @@ import {
   type GuideStep,
   type TeamsPick,
 } from '../guide/guideSteps';
+import {
+  AddFolderLines,
+  lastPart,
+  OneDriveHelp,
+  OpenProjectBrains,
+  OpenTeams,
+} from '../guide/TeamsParts';
 import { useTeamsLook } from '../guide/useTeamsLook';
 import { OpenSetup, ShareFooter, ShareNow, SourcesLine } from './ShareParts';
 import { atWork, useShareRun, type ByHand } from './shareWait';
@@ -19,7 +26,6 @@ import { useStepFocus } from './useStepFocus';
 type Folder = { path: string; name: string; where: string };
 
 const NONE: ReadonlySet<string> = new Set();
-const lastPart = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** The guide for sharing through a Teams channel's folder: OneDrive, the folder, the check, the text to paste. */
 export function ShareTeams({
@@ -37,7 +43,6 @@ export function ShareTeams({
   onBack: (() => void) | null;
   onGit: () => void;
 }) {
-  const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
   const { copied, copy } = useCopied();
   const sharing = useShareRun(brain);
@@ -156,8 +161,6 @@ export function ShareTeams({
     !!run?.byPress && atWork(run),
   );
 
-  const openApp = (what: 'teams' | 'onedrive') =>
-    void tryInvoke(() => api().invoke('brain:teams:open', what), notify);
   const chooseMyself = () =>
     void tryInvoke(async () => {
       const path = await api().invoke('brain:pickFolder');
@@ -183,72 +186,26 @@ export function ShareTeams({
   const already = (
     <>
       <p role="alert">{alreadyShared(brain.project)}</p>
-      <div className="share-row">
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() =>
-            go({
-              kind: 'settings',
-              scope: 'project',
-              connectionId: brain.connectionId,
-              section: 'project-brains',
-            })
-          }
-        >
-          Open the project&apos;s brains
-        </button>
-      </div>
+      <OpenProjectBrains connectionId={brain.connectionId} />
     </>
   );
 
   const body = (id: string) => {
-    if (id === 'onedrive')
-      return look?.oneDrive === 'missing' ? (
-        <p className="small">
-          Install OneDrive from Microsoft, sign in to your work account, and
-          come back here.
-        </p>
-      ) : look && look.oneDrive !== 'ok' ? (
-        <div className="share-row">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => openApp('onedrive')}
-          >
-            Open OneDrive
-          </button>
-        </div>
-      ) : null;
+    if (id === 'onedrive') return <OneDriveHelp look={look} />;
     // Told before anything is picked, and also when it shows up later: a second brain is never offered.
     if (teamBrain && !shared && !atWork(run)) return already;
     switch (id) {
       case 'folder':
         return (
           <>
-            <ol>
-              <li>
-                Open the {brain.project} channel in Teams and go to <b>Files</b>{' '}
-                (or <b>Shared</b>).
-              </li>
-              <li>
-                Choose <b>Add shortcut to OneDrive</b>.
-              </li>
-              <li>Wait here. Shellie sees the folder when it appears.</li>
-            </ol>
+            <AddFolderLines project={brain.project} />
             <div className="share-row">
               <span className="small muted">
                 {known.size > 0
                   ? 'Waiting for another folder…'
                   : 'Looking for the folder…'}
               </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => openApp('teams')}
-              >
-                Open Teams
-              </button>
+              <OpenTeams />
               <button
                 type="button"
                 className="link small"
@@ -400,13 +357,7 @@ export function ShareTeams({
                 >
                   {copied !== null ? 'Copied' : 'Copy the text'}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => openApp('teams')}
-                >
-                  Open the channel
-                </button>
+                <OpenTeams label="Open the channel" />
               </div>
             </>
           )

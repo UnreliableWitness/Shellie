@@ -327,6 +327,10 @@ export type TeamsLook = {
 export const alreadyShared = (project: string): string =>
   `This channel already has a brain for ${project}, shared by your team. To use it, archive your own brain first (Settings › ${project} › Brains), then join.`;
 
+/** Said to who wants to join a brain of a project they have one for. */
+export const alreadyHaveBrain = (project: string): string =>
+  `You already have a brain for ${project}. To use your team's, archive your own first (Settings › ${project} › Brains), then join.`;
+
 /** Said while a brain folder was found whose file OneDrive has not brought down: whose brain it is, is not known. */
 export const STILL_BRINGING =
   "OneDrive is still bringing a brain folder's files. Share when they are here, or if it is not this project's.";

@@ -3073,6 +3073,25 @@ button.brain-reads-row:hover {
   margin-top: auto;
   align-self: flex-start;
 }
+/* Joining: the same choice and guides, on their own page or in a settings page. */
+.brain-join > .share-guide,
+.brain-join > .join-choice,
+.brain-join > .conn-form {
+  width: 100%;
+  max-width: 820px;
+}
+.join-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.join-choice > p {
+  margin: 0;
+}
+.share-step .conn-form {
+  padding: 0;
+  border-top: 0;
+}
 /* A guide in the share card, and the body of its open step. */
 .share-guide,
 .share-step,

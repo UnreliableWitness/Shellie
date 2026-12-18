@@ -254,6 +254,25 @@ describe('joinTeamsSteps', () => {
       'This git is too old. Shellie needs 2.33 or newer.',
     );
   });
+  it('a project with a brain of its own is a problem', () => {
+    const s = joinTeamsSteps({
+      ...base,
+      look: look(),
+      brain: brain({ alreadyHave: true }),
+    });
+    expect(s[2]).toMatchObject({
+      state: 'problem',
+      title: 'The Acme project has a brain already',
+    });
+  });
+  it('a brain whose project cannot be read is not ticked, and goes on', () => {
+    const s = joinTeamsSteps({
+      ...base,
+      look: look(),
+      brain: brain({ project: null, connectionId: null }),
+    });
+    expect(states(s)).toEqual(['done', 'done', 'todo', 'done', 'now']);
+  });
   it('ready to join, then joined', () => {
     expect(
       states(joinTeamsSteps({ ...base, look: look(), brain: brain() })),

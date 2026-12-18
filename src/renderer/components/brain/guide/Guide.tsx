@@ -8,11 +8,15 @@ const SAID: Record<GuideState, string> = {
   todo: 'Later',
 };
 
-/** `children(step)` draws the open step's body; done and todo steps have none. */
+/**
+ * `children(step)` draws the open step's body; done and todo steps have none. `ownStatus`: a step has a status line of
+ * its own, so the ticks are told without that role.
+ */
 export function Guide(p: {
   label: string;
   steps: GuideStep[];
   children: (s: GuideStep) => ReactNode;
+  ownStatus?: boolean;
 }) {
   const before = useRef<Map<string, GuideState> | null>(null);
   const [said, setSaid] = useState('');
@@ -58,7 +62,12 @@ export function Guide(p: {
           </li>
         ))}
       </ol>
-      <div className="visually-hidden" role="status" aria-live="polite">
+      <div
+        className="visually-hidden"
+        role={p.ownStatus ? undefined : 'status'}
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {said}
       </div>
     </>

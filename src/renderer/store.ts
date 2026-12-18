@@ -220,10 +220,18 @@ export type Screen =
       open?: { path: string; n: number };
     }
   /**
-   * A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen.
+   * The join screen: a `shellie://join` link or repo address (`link`), or a brain's Teams folder (`folder`), opened by
+   * the "Your team has a brain" card with `via: 'card'`. With neither, `way` is the way chosen; without it, the choice.
    * `from: 'get-started'`: opened inside first-run setup, which the screen then keeps going (Back, the next step).
    */
-  | { kind: 'brain-join'; link: string; via?: 'card'; from?: 'get-started' }
+  | {
+      kind: 'brain-join';
+      link?: string;
+      folder?: string;
+      way?: 'teams' | 'git';
+      via?: 'card';
+      from?: 'get-started';
+    }
   | { kind: 'task' }
   | {
       kind: 'new-task';

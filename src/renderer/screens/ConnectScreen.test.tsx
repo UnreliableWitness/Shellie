@@ -465,3 +465,36 @@ describe('ConnectScreen', () => {
     });
   });
 });
+
+describe('ConnectScreen opened to add the project of a brain to join', () => {
+  const join = {
+    kind: 'brain-join',
+    folder: '/od/x',
+    from: 'get-started',
+  } as const;
+  it.each(['settings', 'get-started'] as const)(
+    'goes back to the guide when the project was added, and on Back (%s)',
+    async (from) => {
+      open(from);
+      useStore.setState({ previous: join });
+      installFakeApi({
+        'connections:probe': () => probe(),
+        'connections:saveMany': () => [conn],
+        'connections:list': () => [conn],
+      });
+      const { unmount } = render(<ConnectScreen />);
+      await signIn();
+      const next = screen.getByRole('button', { name: 'Continue' });
+      await waitFor(() => expect(next).toBeEnabled());
+      await userEvent.click(next);
+      await waitFor(() => expect(useStore.getState().screen).toEqual(join));
+      expect(useStore.getState().connections).toEqual([conn]);
+      unmount();
+      open(from);
+      useStore.setState({ previous: join });
+      render(<ConnectScreen />);
+      await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(useStore.getState().screen).toEqual(join);
+    },
+  );
+});

@@ -128,9 +128,10 @@ function Page() {
     case 'brain-join':
       return (
         <BrainJoinScreen
-          key={screen.link}
           link={screen.link}
-          via={screen.via ?? 'link'}
+          folder={screen.folder}
+          way={screen.way}
+          via={screen.via}
           from={screen.from}
         />
       );

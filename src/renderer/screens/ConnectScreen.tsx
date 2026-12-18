@@ -64,6 +64,8 @@ export function ConnectScreen() {
     brains,
   });
   const onboarding = from === 'get-started';
+  /** Opened from the guide of a brain to join: it goes on there. */
+  const joining = useStore((s) => s.previous?.kind === 'brain-join');
   const existing = connectionId
     ? connections.find((c) => c.id === connectionId)
     : undefined;
@@ -153,7 +155,7 @@ export function ConnectScreen() {
   const goBack = () => {
     if (onboarding)
       track('onboarding.step', { step: 'connect', outcome: 'back' });
-    if (onboarding) back();
+    if (onboarding || joining) back();
     else leave();
   };
 
@@ -165,7 +167,9 @@ export function ConnectScreen() {
   const finish = () => {
     if (onboarding)
       track('onboarding.step', { step: 'connect', outcome: 'continued' });
-    leave();
+    // Without a tracker there is no project to go on with.
+    if (joining && choice !== 'none') back();
+    else leave();
   };
 
   const proceed = async () => {

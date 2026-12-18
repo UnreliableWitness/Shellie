@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
 import type { BrainHome } from '../../../../shared/brainShare';
-import { isProblem } from '../../../../shared/setup';
 import { azureOnly } from '../../../../shared/trackers';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { useSetup } from '../../setup/useSetup';
 import { CopyField } from '../CopyField';
+import { GitMissing, gitStep } from '../guide/gitStep';
 import { Guide } from '../guide/Guide';
 import { ordered } from '../guide/guideSteps';
 import { orgName } from '../sharing';
-import { OpenSetup, ShareFooter, ShareNow, SourcesLine } from './ShareParts';
+import { ShareFooter, ShareNow, SourcesLine } from './ShareParts';
 import { atWork, useShareRun, type Where } from './shareWait';
 import { useStepFocus } from './useStepFocus';
 
@@ -85,30 +85,8 @@ export function ShareGit({
     (atWork(run) || run.error !== null);
   const asksToken = needs !== null || trying;
 
-  const git = setup.report?.checks.find((c) => c.id === 'git');
-  const looking = !setup.report && !setup.failed;
-  const hasGit = git?.state === 'ok';
-  const noGit = git !== undefined && isProblem(git.state);
   const steps = ordered([
-    {
-      id: 'git',
-      title: hasGit
-        ? 'Git is installed'
-        : noGit
-          ? "Git isn't installed"
-          : looking
-            ? 'Git'
-            : 'Git could not be checked',
-      ...(looking
-        ? { note: 'Looking…' }
-        : hasGit && git.detail
-          ? { note: `git ${git.detail}` }
-          : {}),
-      ok: hasGit,
-      problem: noGit,
-      // Without an answer the guide goes on; and the check never hides a share under way, or its result.
-      skip: (!looking && !noGit) || under || shared !== null,
-    },
+    gitStep(setup, under || shared !== null),
     { id: 'where', title: 'Where the repo lives', ok: placed },
     // The other two homes are made by Shellie: there is nothing to open before.
     ...(where === 'repo'
@@ -175,27 +153,7 @@ export function ShareGit({
   const body = (id: string) => {
     switch (id) {
       case 'git':
-        return noGit ? (
-          <>
-            <p className="small">
-              Install git, then come back here and check again.
-            </p>
-            <div className="share-row">
-              <OpenSetup />
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={setup.checking}
-                onClick={() => {
-                  setup.again();
-                  pressed();
-                }}
-              >
-                {setup.checking ? 'Checking…' : 'Check again'}
-              </button>
-            </div>
-          </>
-        ) : null;
+        return <GitMissing setup={setup} onAgain={pressed} />;
       case 'where':
         return (
           <>

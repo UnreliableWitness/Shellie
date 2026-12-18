@@ -7,7 +7,7 @@ export type GuideStep = {
   note?: string;
   state: GuideState;
 };
-type Check = {
+export type Check = {
   id: string;
   title: string;
   note?: string;
@@ -140,10 +140,15 @@ export function joinTeamsSteps(i: {
     },
     {
       id: 'project',
-      title: brain?.project
-        ? `The ${brain.project} project is in Shellie`
-        : 'The project is in Shellie',
-      ok: brain !== null && brain.connectionId !== null,
+      title: !brain?.project
+        ? 'The project is in Shellie'
+        : brain.alreadyHave
+          ? `The ${brain.project} project has a brain already`
+          : `The ${brain.project} project is in Shellie`,
+      ok: brain !== null && brain.connectionId !== null && !brain.alreadyHave,
+      problem: brain?.alreadyHave,
+      // The folder's file was read and cannot be used: the join says why.
+      skip: brain !== null && brain.ready && brain.project === null,
     },
     {
       id: 'git',
