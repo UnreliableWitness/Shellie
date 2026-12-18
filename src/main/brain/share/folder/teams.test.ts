@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema, type Brain } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
 import { CHANGES_DIR, MARKER, readMarker, writeMarker } from './layout';
@@ -200,6 +200,27 @@ describe('lookAtTeams', () => {
       ['C', null, false],
     ]);
   });
+});
+
+it('a brain whose file or folder cannot be read now is not ready, in a look and an inspect', async () => {
+  const at = await brain('Shellie brain - Webshop');
+  const fail = () =>
+    Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' }));
+  const away = { ...d, markers: new MarkerReads(fail) };
+  expect((await lookAtTeams(away)).brains).toMatchObject([{ ready: false }]);
+  expect((await inspectFolder(away, at)).brain?.ready).toBe(false);
+  // whether there is a copy cannot be told
+  const real = fs.readdir as (p: unknown, o?: unknown) => Promise<never>;
+  const readdir = vi
+    .spyOn(fs, 'readdir')
+    .mockImplementation((p: unknown, o?: unknown) =>
+      String(p) === path.join(at, CHANGES_DIR) ? fail() : real(p, o),
+    );
+  expect((await inspectFolder(d, at)).brain).toMatchObject({
+    path: at,
+    ready: false,
+  });
+  readdir.mockRestore();
 });
 
 describe('gitOnce', () => {

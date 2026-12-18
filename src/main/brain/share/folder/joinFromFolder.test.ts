@@ -163,6 +163,38 @@ describe('joinBrainFromFolder', () => {
     expect(bert.brains.list()).toHaveLength(2);
   });
 
+  it('joins the brain of a GitHub project, of that owner only', async () => {
+    const carl = await machineIn(tmp, 'Carl', 'c3c3c3cc-3333');
+    carl.connection.organizationUrl = 'https://github.com/Acme';
+    await carl.addBrain();
+    const parent = path.join(tmp, 'GitHub channel');
+    await fs.mkdir(parent);
+    const r = await shareBrainToFolder(carl.deps, { brainId: 'a', parent });
+    if (r.status !== 'shared') throw new Error(r.status);
+    folder = r.folder;
+    bert.connection.organizationUrl = 'https://github.com/other';
+    await expect(join()).rejects.toBeInstanceOf(NoConnectionError);
+    bert.connection.organizationUrl = 'https://github.com/acme';
+    expect((await join()).connectionId).toBe(bert.connection.id);
+  });
+
+  it('a brain file or folder that cannot be read now has not arrived, and is not damaged', async () => {
+    const fail = () =>
+      Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' }));
+    await expect(
+      join({ ...bert.deps, markers: new MarkerReads(fail) }),
+    ).rejects.toThrow('OneDrive has not brought the files');
+    const real = fs.readdir as (p: unknown, o?: unknown) => Promise<never>;
+    const readdir = vi
+      .spyOn(fs, 'readdir')
+      .mockImplementation((p: unknown, o?: unknown) =>
+        String(p) === path.join(folder, CHANGES_DIR) ? fail() : real(p, o),
+      );
+    await expect(join()).rejects.toThrow('OneDrive has not brought the files');
+    readdir.mockRestore();
+    await nothing();
+  });
+
   it('joins a project once at a time', async () => {
     const both = await Promise.allSettled([join(), join()]);
     expect(

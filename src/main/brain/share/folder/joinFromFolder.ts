@@ -17,7 +17,7 @@ import { setCommitIdentity } from '../keeper';
 import { requireGit } from './checks';
 import { joinFolder } from './exchange';
 import { installDirName, NewerFormatError } from './layout';
-import { MARKER_MS, SlowMarkerError, type MarkerReads } from './markers';
+import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
 import { hasCopy } from './teams';
 
 export type FolderJoinDeps = Pick<
@@ -48,7 +48,7 @@ export async function joinBrainFromFolder(
   const marker = await d.markers
     .read(folder, d.markerMs ?? MARKER_MS)
     .catch((e: unknown) => {
-      if (e instanceof SlowMarkerError || e instanceof NewerFormatError)
+      if (e instanceof NotHereYetError || e instanceof NewerFormatError)
         throw e;
       throw new Error(
         "This folder's brain file is damaged. Ask the person who shared it.",

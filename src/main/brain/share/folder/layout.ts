@@ -125,7 +125,11 @@ export async function markerNames(folder: string): Promise<string[]> {
     const names = await fs.readdir(path.join(folder, CHANGES_DIR));
     return names.filter((n) => /^brain.*\.json$/i.test(n));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    // a file named Shellie holds none either
+    if (
+      ['ENOENT', 'ENOTDIR'].includes(String((e as NodeJS.ErrnoException).code))
+    )
+      return [];
     throw e;
   }
 }

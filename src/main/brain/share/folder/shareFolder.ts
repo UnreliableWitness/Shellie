@@ -14,6 +14,12 @@ import type {
 } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { withRetry } from '../../../fsRetry';
+import { samePath } from '../../../paths';
+import {
+  GitAbortedError,
+  GitError,
+  GitTimeoutError,
+} from '../../../services/GitClient';
 import { withBrainGit } from '../../gitMutex';
 import { withBrainLock } from '../../state';
 import { PRE_SHARE_REF } from '../BrainSync';
@@ -30,7 +36,7 @@ import {
   type ShareDeps,
 } from '../share';
 import { OldGitError, requireGit } from './checks';
-import { forgetFolder, startFolderHeld } from './exchange';
+import { forgetFolder, keepStartConfig, startFolderHeld } from './exchange';
 import { brainFolderName } from './find';
 import {
   CHANGES_DIR,
@@ -43,7 +49,7 @@ import {
   writeMarker,
   type SharedFolderInfo,
 } from './layout';
-import { MARKER_MS, SlowMarkerError, type MarkerReads } from './markers';
+import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
 import { canAddTo, teamsBrain } from './teams';
 
 export type FolderShareDeps = Pick<
@@ -63,6 +69,24 @@ const TAKEN = 'This folder already has a shared brain.';
 
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? '';
 
+/** For a listing or read the system refused: the folder is not known to be taken, or free. */
+const notNow = (e: unknown): never => {
+  if (!(e instanceof NotHereYetError) && !codeOf(e)) throw e;
+  throw new Error(
+    'This folder could not be read now. Check that OneDrive is running and online, then try again.',
+    { cause: e },
+  );
+};
+
+/** What a person is told of a share that failed: git's and the system's own words name commands and paths. */
+const plainly = (e: unknown): string =>
+  e instanceof GitError ||
+  e instanceof GitTimeoutError ||
+  e instanceof GitAbortedError ||
+  codeOf(e)
+    ? 'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again'
+    : errorMessage(e).replace(/\.?\s*$/, '');
+
 /** What the person pastes in the channel: there is no link, as the folder is elsewhere on each laptop. */
 const channelText = (name: string, project: string): string =>
   [
@@ -76,17 +100,36 @@ const channelText = (name: string, project: string): string =>
  * Refuses a folder that holds a marker (or a copy of one) or an install folder of somebody else: their start may still
  * be on its way. Names only.
  */
-async function checkFree(target: string, installDir: string): Promise<void> {
-  const others = await listInstallDirs(target).catch((e: unknown) => {
-    if (codeOf(e) === 'ENOENT') return [];
-    throw e;
-  });
+async function checkFree(
+  d: FolderShareDeps,
+  target: string,
+  installDir: string,
+): Promise<void> {
+  const others = await installDirsIn(target);
   if (
-    (await markerNames(target)).length ||
+    (await markerNames(target).catch(notNow)).length ||
     others.some((name) => name !== installDir)
   )
     throw new Error(TAKEN);
+  // its marker is lost, and its files are no start that died
+  if (
+    d.brains.list().some((x) => samePath(x.sharing?.folder?.path ?? '', target))
+  )
+    throw new Error('Another brain on this computer is shared in this folder.');
 }
+
+const installDirsIn = (folder: string): Promise<string[]> =>
+  listInstallDirs(folder)
+    .catch((e: unknown) => {
+      if (['ENOENT', 'ENOTDIR'].includes(codeOf(e))) return [];
+      throw e;
+    })
+    .catch(notNow);
+
+/** Whether a folder is a brain's own: it has a marker, or install folders (`anna-3f2a9c`) in its `Shellie` folder. */
+const isBrainsOwn = async (folder: string): Promise<boolean> =>
+  (await markerNames(folder).catch(notNow)).length > 0 ||
+  (await installDirsIn(folder)).some((n) => /-[0-9a-f]{6}$/.test(n));
 
 /** Removes one file or empty folder, riding out a lock OneDrive has on it; one that is gone, or not empty, is fine. */
 const drop = (p: string, how: 'unlink' | 'rmdir'): Promise<void> =>
@@ -134,8 +177,7 @@ async function takeBack(
   own: string,
   made: Made,
 ): Promise<void> {
-  const root = made.root?.slice(0, 12);
-  if (root) await dropChangeFiles(own, (f) => f.tip === root);
+  // the marker first: when a file stays locked, no folder is left that looks shared
   const marker = await d.markers
     .read(target, d.markerMs ?? MARKER_MS)
     .catch(() => null);
@@ -143,6 +185,8 @@ async function takeBack(
   if (marker?.id === made.id) await drop(file, 'unlink');
   // a marker cut off while it was written
   await drop(`${file}.${process.pid}.tmp`, 'unlink');
+  const root = made.root?.slice(0, 12);
+  if (root) await dropChangeFiles(own, (f) => f.tip === root);
   for (const folder of made.folders) await drop(folder, 'rmdir');
 }
 
@@ -186,11 +230,15 @@ async function share(
   }
   if (b.sharing) throw new Error('Already shared');
   if (d.runner.running(b.id)) throw new Error(BUSY);
-  if (!(await isFolder(parent)))
+  if (!(await isFolder(parent).catch(notNow)))
     throw new Error("Can't find that folder any more. Choose it again.");
   if (!(await canAddTo(parent)))
     throw new Error(
       "You can't add files to that folder. Ask an owner of the channel for access, or choose another folder.",
+    );
+  if (await isBrainsOwn(parent))
+    throw new Error(
+      "This is a brain's own folder. Choose the channel's folder it is in.",
     );
 
   const step = (s: ShareStep) => d.progress?.(b.id, s);
@@ -203,7 +251,7 @@ async function share(
   const marker = await d.markers
     .read(target, d.markerMs ?? MARKER_MS)
     .catch((e: unknown) => {
-      if (e instanceof SlowMarkerError) throw e;
+      if (e instanceof NotHereYetError) return notNow(e);
       // there, and not one this Shellie can read
       throw new Error(TAKEN, { cause: e });
     });
@@ -216,7 +264,7 @@ async function share(
       status: 'hasBrain',
       brain: teamsBrain(d, { path: target, name: b.name }, marker),
     };
-  await checkFree(target, installDir);
+  await checkFree(d, target, installDir);
 
   if (await syncFirst(d, b)) return { status: 'syncing' };
   const scanned = await headOf(d.git, dir);
@@ -237,13 +285,17 @@ async function share(
 
   /** In the brain's git queue: the commit, the folder and the record are one. */
   const start = async () => {
+    // the checks took their time, and a share to a git repo is another way in
+    if (d.brains.get(b.id)?.sharing)
+      throw new Error('The brain was shared another way meanwhile');
     let fresh: FreshShare | null = null;
     let started = false;
+    const configBack = await keepStartConfig(d.git, dir);
     try {
       fresh = await freshShareCommit(d, b, origin, { scanned, now });
       step('creating');
       // again: OneDrive may have brought a colleague's start meanwhile
-      await checkFree(target, installDir);
+      await checkFree(d, target, installDir);
       made.root = fresh.commit;
       for (const p of [target, changes, own]) await makeFolder(p, made);
       await dropChangeFiles(own);
@@ -295,7 +347,10 @@ async function share(
       // the store keeps in memory what it could not save
       if (d.brains.get(b.id)?.sharing)
         await d.brains.patch(b.id, { sharing: null }).catch(restoreFailed);
-      if (started) await forgetFolder(d.git, dir).catch(restoreFailed);
+      if (started) {
+        await forgetFolder(d.git, dir).catch(restoreFailed);
+        await configBack().catch(restoreFailed);
+      }
       await fresh?.undo().catch(restoreFailed);
       throw e;
     }
@@ -314,10 +369,8 @@ async function share(
     });
   } catch (e) {
     if (made.root) await takeBack(d, target, own, made).catch(restoreFailed);
-    throw new Error(
-      `${errorMessage(e).replace(/\.?\s*$/, '')}. Nothing was shared.`,
-      { cause: e },
-    );
+    console.error('[brain] share to a folder failed', errorMessage(e));
+    throw new Error(`${plainly(e)}. Nothing was shared.`, { cause: e });
   }
   return {
     status: 'shared',

@@ -18,7 +18,7 @@ import {
   isSynced,
 } from './find';
 import { isFolder, MARKER, markerNames, type SharedFolderInfo } from './layout';
-import type { MarkerReads } from './markers';
+import { NotHereYetError, notHereYet, type MarkerReads } from './markers';
 
 /** How long a look waits for a marker: the guide asks again in a few seconds. */
 export const LOOK_READ_MS = 3000;
@@ -62,11 +62,8 @@ async function readBrain(d: TeamsDeps, at: At): Promise<TeamsBrain> {
     const m = await d.markers.read(at.path, d.readMs ?? LOOK_READ_MS);
     return teamsBrain(d, at, m, m !== null);
   } catch (e) {
-    // the system says its errors with a code: not read yet; without one it was read, and is damaged or too new
-    const slow =
-      (e as Error).name === 'SlowMarkerError' ||
-      (e as NodeJS.ErrnoException).code !== undefined;
-    return teamsBrain(d, at, null, !slow);
+    // any other error: it was read, and is damaged or too new
+    return teamsBrain(d, at, null, !(e instanceof NotHereYetError));
   }
 }
 
@@ -143,14 +140,16 @@ export async function inspectFolder(
     brains.find((b) => b.connectionId !== null && !b.alreadyHave) ??
     brains[0] ??
     null;
+  // whether there is a copy cannot be told: then the brain is not ready either
+  const copy = brain ? await hasCopy(brain.path).catch(() => null) : false;
   return {
     synced: isSynced(p, state.accounts),
-    brain,
-    duplicateMarker: brain ? await hasCopy(brain.path) : false,
+    brain: brain && copy === null ? { ...brain, ready: false } : brain,
+    duplicateMarker: copy ?? false,
     writable,
   };
 }
 
-/** Whether OneDrive made a copy of the folder's marker: two files that each say which brain this is. */
+/** Whether OneDrive made a copy of the folder's marker: two files that each say which brain this is. Rejects when the folder cannot be listed. */
 export const hasCopy = async (folder: string): Promise<boolean> =>
-  (await markerNames(folder).catch(() => [])).some((n) => n !== MARKER);
+  (await markerNames(folder).catch(notHereYet)).some((n) => n !== MARKER);

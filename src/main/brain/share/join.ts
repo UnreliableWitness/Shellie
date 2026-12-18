@@ -89,9 +89,18 @@ const realAdo: NonNullable<JoinDeps['ado']> = (org, token) =>
 
 export const sameName = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
+/** The owner of a GitHub project's address, `https://github.com/<owner>`; null for any other. */
+const githubOwner = (url: string): string | null =>
+  /^https:\/\/github\.com\/([^/?#]+)\/*$/i
+    .exec(url.trim())?.[1]
+    .toLowerCase() ?? null;
+
+/** The same Azure DevOps organization, or the same GitHub owner. */
 export const sameOrg = (a: string, b: string) => {
   const x = organizationOf(a);
-  return x !== null && x === organizationOf(b);
+  if (x !== null) return x === organizationOf(b);
+  const owner = githubOwner(a);
+  return owner !== null && owner === githubOwner(b);
 };
 
 /** What names a brain's customer project: its origin.json, or the marker of its Teams folder. */

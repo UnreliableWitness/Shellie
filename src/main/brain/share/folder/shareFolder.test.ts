@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient } from '../../../services/GitClient';
+import type { Brain } from '../../../../shared/brain';
+import { GitClient, GitError } from '../../../services/GitClient';
 import { LEAVE_MESSAGE, SHARE_MESSAGE } from '../../brainCommits';
 import { acquireLock, readState, releaseLock, writeState } from '../../state';
 import { readMembers, readOrigin, readShared, writeOrigin } from '../files';
@@ -56,6 +57,9 @@ const oldMarker = (over = {}) => ({
   sharedAt: now.toISOString(),
   ...over,
 });
+/** A file-system error as Node gives it. */
+const fsError = (code: string) =>
+  Object.assign(new Error(`${code}: no, '${target}'`), { code });
 /** A git whose calls `bad` picks fail. */
 const failing = (
   bad: (args: string[]) => boolean,
@@ -165,6 +169,137 @@ describe('shareBrainToFolder', () => {
     });
     await untouched(before);
     expect(await filesUnder(target)).toEqual(['Shellie/brain.json']);
+  });
+
+  it('knows a GitHub project by its owner and board', async () => {
+    anna.connection.organizationUrl = 'https://github.com/Acme';
+    await writeMarker(
+      target,
+      oldMarker({ organizationUrl: 'https://github.com/acme/' }),
+    );
+    expect(await share()).toMatchObject({
+      status: 'hasBrain',
+      brain: { connectionId: anna.connection.id },
+    });
+    // the same board name at another owner is another project
+    anna.connection.organizationUrl = 'https://github.com/other';
+    await expect(share()).rejects.toThrow(
+      'This folder already has a shared brain.',
+    );
+  });
+
+  it('a file that cannot be read now is not a folder that is taken', async () => {
+    await writeMarker(target, oldMarker());
+    const markers = new MarkerReads(() => Promise.reject(fsError('EIO')));
+    await expect(share({ ...anna.deps, markers })).rejects.toThrow(
+      'This folder could not be read now.',
+    );
+  });
+
+  it.each([
+    ['in the start', () => failing((a) => a[0] === 'bundle'), false],
+    ['after it', () => git, true],
+  ])(
+    'a share that fails %s leaves the git settings as they were',
+    async (_, g, late) => {
+      const config = () => git.run(dir, ['config', '--local', '--list']);
+      await git.run(dir, ['config', 'core.longpaths', 'false']);
+      const before = await config();
+      const patch = vi.spyOn(anna.brains, 'patch');
+      if (late) patch.mockRejectedValueOnce(new Error('the disk is full'));
+      await expect(share({ ...anna.deps, git: g() })).rejects.toThrow();
+      patch.mockRestore();
+      expect(await config()).toBe(before);
+    },
+  );
+
+  it("says a git failure in plain words, without git's own", async () => {
+    const g = failing((a) => a[0] === 'bundle');
+    const run = vi.mocked(g.run).getMockImplementation()!;
+    vi.mocked(g.run).mockImplementation((cwd, args, o) =>
+      run(cwd, args, o).catch((e: unknown) => {
+        throw args[0] === 'bundle'
+          ? new GitError(args, `fatal: cannot create '${target}'`, 128)
+          : e;
+      }),
+    );
+    const e = (await share({ ...anna.deps, git: g }).catch((x) => x)) as Error;
+    expect(e.message).toBe(
+      'The brain could not be written to this folder. Check that there is room on the disk and that OneDrive is running, then try again. Nothing was shared.',
+    );
+    expect(e.cause).toBeInstanceOf(GitError);
+  });
+
+  it('a change file that stays locked leaves no folder that looks shared', async () => {
+    vi.spyOn(anna.brains, 'patch').mockRejectedValueOnce(new Error('full'));
+    const real = fs.unlink;
+    const unlink = vi.spyOn(fs, 'unlink').mockImplementation(async (p) => {
+      if (String(p).endsWith('.bundle')) throw fsError('EBUSY');
+      return real(p);
+    });
+    await expect(share()).rejects.toThrow('Nothing was shared.');
+    unlink.mockRestore();
+    expect(await filesUnder(target)).toEqual([
+      expect.stringMatching(/\.bundle$/),
+    ]);
+  });
+
+  it('stops when the brain got shared another way during the checks', async () => {
+    const g = new GitClient();
+    const real = g.run.bind(g);
+    const other: Brain['sharing'] = {
+      home: 'company',
+      remoteUrl: 'https://dev.azure.com/o/p/_git/r',
+      repositoryId: 'r',
+      homeOrganizationUrl: 'https://dev.azure.com/o',
+      homeProject: 'p',
+      joinedAt: now.toISOString(),
+      lastPullAt: null,
+      lastPushAt: null,
+      status: 'ok',
+      heldFile: null,
+    };
+    vi.spyOn(g, 'run').mockImplementation(async (cwd, args, o) => {
+      const out = await real(cwd, args, o);
+      if (args.join(' ') === 'rev-parse HEAD' && !anna.brains.get('a')?.sharing)
+        await anna.brains.patch('a', { sharing: other });
+      return out;
+    });
+    const before = await head(dir);
+    await expect(share({ ...anna.deps, git: g })).rejects.toThrow(
+      'shared another way',
+    );
+    expect(anna.brains.get('a')?.sharing?.home).toBe('company');
+    expect(await head(dir)).toBe(before);
+    expect(await fs.readdir(parent)).toEqual([]);
+  });
+
+  it("does not adopt the folder of this computer's other brain that lost its file", async () => {
+    await share();
+    await anna.brains.patch('a', { archived: true });
+    await fs.rm(path.join(target, CHANGES_DIR, MARKER));
+    const there = await filesUnder(target);
+    await anna.addBrain({ id: 'b' });
+    await expect(share(anna.deps, 'b')).rejects.toThrow(
+      'Another brain on this computer is shared in this folder.',
+    );
+    expect(await filesUnder(target)).toEqual(there);
+  });
+
+  it("refuses a brain's own folder as the channel's", async () => {
+    const inside = /Choose the channel's folder/;
+    const into = () =>
+      shareBrainToFolder(anna.deps, { brainId: 'a', parent: target });
+    await put('Shellie/bert-b2b2b2/000001-bbbbbbbbbbbb-all.bundle');
+    await expect(into()).rejects.toThrow(inside);
+    await fs.rm(path.join(target, CHANGES_DIR), { recursive: true });
+    await writeMarker(target, oldMarker());
+    await expect(into()).rejects.toThrow(inside);
+    expect(await filesUnder(target)).toEqual(['Shellie/brain.json']);
+    // a folder that happens to hold one named Shellie is fine
+    await fs.rm(path.join(target, CHANGES_DIR), { recursive: true });
+    await put('Shellie/src/main.ts');
+    expect((await into()).status).toBe('shared');
   });
 
   it.each([
@@ -376,7 +511,7 @@ describe('shareBrainToFolder', () => {
     });
     await expect(
       share({ ...anna.deps, markers, markerMs: 50 }),
-    ).rejects.toThrow('OneDrive has not brought the files');
+    ).rejects.toThrow('This folder could not be read now.');
     expect(locked).toBe(false);
   });
 });
@@ -400,6 +535,33 @@ describe('a brain in a Teams folder that stops', () => {
     );
     expect(await git.remotes(dir)).toEqual(['origin']);
     expect(await filesUnder(target)).toEqual(there);
+  });
+
+  it('keeps a commit that was never sent, and lets go of one that was', async () => {
+    await share();
+    const b = {
+      git,
+      dir,
+      folder: target,
+      work: tmp,
+      installDir: ANNA,
+      root: '',
+    };
+    const at = await head(dir);
+    const stray = async (text: string) => {
+      const c = await commit(b, 'wiki/x.md', text);
+      await git.run(dir, ['reset', '-q', '--hard', at]);
+      await git.run(dir, ['update-ref', `refs/shellie/kept/${c}`, c]);
+      return c;
+    };
+    const mine = await stray('never sent\n');
+    const sent = await stray('sent\n');
+    await git.run(dir, ['update-ref', `refs/shellie/heads/${sent}`, sent]);
+    await stopSharing(anna.deps, 'a');
+    expect(await refs()).toEqual([`refs/shellie/aside/${mine}`]);
+    expect(await git.run(dir, ['show', `${mine}:wiki/x.md`])).toContain(
+      'never sent',
+    );
   });
 
   it('waits for a sync that holds the brain', async () => {

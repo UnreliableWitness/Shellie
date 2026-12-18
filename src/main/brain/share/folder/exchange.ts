@@ -86,6 +86,8 @@ const nulSplit = (text: string): string[] => text.split('\0').filter(Boolean);
 
 /** A commit a move had to step over, kept by a ref until it is in a change file or HEAD is back on it. */
 const KEPT = 'refs/shellie/kept/';
+/** A kept commit nobody else has, of a brain that left its folder. */
+const ASIDE = 'refs/shellie/aside/';
 /** Characters of paths per `status` call: well under Windows' 32k command line. */
 const STATUS_BATCH = 8000;
 
@@ -730,6 +732,7 @@ export async function startFolderHeld(
     for (const h of heads)
       await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
   };
+  const configBack = await keepStartConfig(b.git, b.dir);
   await setHeads([]);
   await writeRecord(b.git, b.dir, emptyRecord());
   const marker: SharedFolderInfo = { format: 1, ...info, root };
@@ -739,6 +742,9 @@ export async function startFolderHeld(
     await writeWhole(fb, root);
     await writeMarker(b.folder, marker);
   } catch (e) {
+    await configBack().catch((r: unknown) =>
+      console.error('[brain] git settings not put back', errorText(r)),
+    );
     await setHeads(old.heads);
     await writeRecord(b.git, b.dir, old.record);
     throw e;
@@ -748,16 +754,31 @@ export async function startFolderHeld(
 
 /**
  * Forgets on this machine what ties a brain to its shared folder: the heads, the commits a move kept, and the record.
- * Nothing in the folder is touched. The caller is in the brain's git queue.
+ * Nothing in the folder is touched. A kept commit that was never sent and is not in HEAD is a person's work: it stays
+ * in the brain, as `refs/shellie/aside/<commit>`. The caller is in the brain's git queue.
  */
 export async function forgetFolder(git: GitRun, dir: string): Promise<void> {
-  const refs = await git.run(dir, [
-    'for-each-ref',
-    '--format=%(refname)',
-    HEADS,
-    KEPT,
-  ]);
-  for (const ref of lines(refs)) await git.run(dir, ['update-ref', '-d', ref]);
+  const refsOf = async (...under: string[]) =>
+    lines(
+      await git.run(dir, ['for-each-ref', '--format=%(refname)', ...under]),
+    );
+  const heads = await refsOf(HEADS);
+  for (const kept of await refsOf(KEPT)) {
+    const commit = kept.slice(KEPT.length);
+    const only = await git.run(dir, [
+      'rev-list',
+      '-n1',
+      commit,
+      '--not',
+      'HEAD',
+      ...heads,
+      '--',
+    ]);
+    if (only.trim())
+      await git.run(dir, ['update-ref', `${ASIDE}${commit}`, commit]);
+  }
+  for (const ref of await refsOf(HEADS, KEPT))
+    await git.run(dir, ['update-ref', '-d', ref]);
   await removeRecord(git, dir);
 }
 
@@ -774,6 +795,33 @@ const START_CONFIG: [string, string][] = [
   ['fetch.fsckObjects', 'true'],
   ['transfer.fsckObjects', 'true'],
 ];
+
+/** Notes the brain's own values of `START_CONFIG`; the function it gives puts them back. */
+export async function keepStartConfig(
+  git: GitRun,
+  dir: string,
+): Promise<() => Promise<void>> {
+  // git says "not there" with a code of its own: anything else is trouble
+  const unless = (code: number) => (e: unknown) => {
+    if (e instanceof GitError && e.code === code) return null;
+    throw e;
+  };
+  const old: [string, string | null][] = [];
+  for (const [k] of START_CONFIG) {
+    const v = await git
+      .run(dir, ['config', '--local', '--get', k])
+      .catch(unless(1));
+    old.push([k, v && v.replace(/\n$/, '')]);
+  }
+  return async () => {
+    for (const [k, v] of old)
+      if (v !== null) await git.run(dir, ['config', '--local', k, v]);
+      else
+        await git
+          .run(dir, ['config', '--local', '--unset', k])
+          .catch(unless(5));
+  };
+}
 
 /**
  * The settings of a joined repo, as the git way's join gives a clone (`core.autocrlf=false`) and more: the same

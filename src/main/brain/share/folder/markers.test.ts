@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MARKER_READS, MarkerReads, SlowMarkerError } from './markers';
+import { MARKER_READS, MarkerReads, NotHereYetError } from './markers';
 import type { SharedFolderInfo } from './layout';
 
 const marker = { id: 'm' } as SharedFolderInfo;
@@ -27,7 +27,7 @@ describe('MarkerReads', () => {
   it('gives up waiting after the time, and a later ask joins the read still under way', async () => {
     const { open, started, reads } = hanging();
     const first = reads.read('x', 3000);
-    const gaveUp = expect(first).rejects.toBeInstanceOf(SlowMarkerError);
+    const gaveUp = expect(first).rejects.toBeInstanceOf(NotHereYetError);
     await vi.advanceTimersByTimeAsync(3000);
     await gaveUp;
     const second = reads.read(path.resolve('x'), 3000);

@@ -41,6 +41,15 @@ describe('brainFolderName', () => {
   });
 });
 
+it('keeps the folder name short', () => {
+  const name = `${'a'.repeat(58)}. b${'c'.repeat(100)}`;
+  expect(brainFolderName(name)).toBe(`Shellie brain - ${'a'.repeat(58)}`);
+  // counted in characters: none is cut in half
+  expect(brainFolderName('\u{1F9E0}'.repeat(70))).toBe(
+    `Shellie brain - ${'\u{1F9E0}'.repeat(60)}`,
+  );
+});
+
 describe('channelFolders', () => {
   it('lists the top-level folders of work accounts only', async () => {
     mk('work', 'Team - General');

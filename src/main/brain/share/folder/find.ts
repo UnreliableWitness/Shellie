@@ -25,9 +25,16 @@ function safeName(name: string): string {
   );
 }
 
+/** A long name makes paths Windows and OneDrive refuse. Cut in characters, so none is split. */
+const shortName = (name: string): string =>
+  [...name]
+    .slice(0, 60)
+    .join('')
+    .replace(/[. ]+$/, '');
+
 export const brainFolderName = (brain: string): string =>
   // a name of only forbidden characters leaves nothing
-  `Shellie brain - ${safeName(brain) || 'brain'}`;
+  `Shellie brain - ${shortName(safeName(brain)) || 'brain'}`;
 
 /** The sub-folders of `dir` by name; OneDrive's cloud-only folders (reparse points) count; null when it cannot be listed. */
 async function listFolders(dir: string): Promise<string[] | null> {

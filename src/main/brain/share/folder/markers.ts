@@ -12,14 +12,26 @@ export const MARKER_READS = 3;
 /** How long share and join wait for a marker. */
 export const MARKER_MS = 30_000;
 
-export class SlowMarkerError extends Error {
-  constructor() {
+/** The folder's files are not on this computer yet: that says nothing of what is in them. */
+export class NotHereYetError extends Error {
+  constructor(cause?: unknown) {
     super(
-      'OneDrive has not brought the files of this folder to this computer yet. Check that OneDrive is running and online, then try again.',
+      'OneDrive has not brought the files of this folder to this computer yet. Check that OneDrive is running and online, and try again when it has.',
+      { cause },
     );
-    this.name = 'SlowMarkerError';
+    this.name = 'NotHereYetError';
   }
 }
+
+/**
+ * What a failed read or listing means: the system's own errors have a `code` (a cloud-only file while OneDrive is
+ * offline), and then the files are not here yet; anything else (damaged, too new) was read, and is passed on.
+ */
+export const notHereYet = (e: unknown): never => {
+  if (typeof (e as { code?: unknown } | null)?.code === 'string')
+    throw new NotHereYetError(e);
+  throw e;
+};
 
 type Read = typeof readMarker;
 const SLOW = Symbol('slow');
@@ -32,14 +44,15 @@ export class MarkerReads {
 
   constructor(private readonly readFile: Read = readMarker) {}
 
-  /** The folder's marker as `readMarker` gives it; rejects with `SlowMarkerError` after `ms`, the read going on. */
+  /** The folder's marker as `readMarker` gives it; rejects with `NotHereYetError` when it cannot be read now, or after `ms`, the read
+   * going on. */
   async read(folder: string, ms: number): Promise<SharedFolderInfo | null> {
     const key = path.resolve(folder);
     let reading = this.under.get(key);
     if (!reading) {
-      reading = this.inTurn(() => this.readFile(folder)).finally(() =>
-        this.under.delete(key),
-      );
+      reading = this.inTurn(() => this.readFile(folder))
+        .catch(notHereYet)
+        .finally(() => this.under.delete(key));
       // one that fails when nobody waits any more
       reading.catch(() => undefined);
       this.under.set(key, reading);
@@ -49,7 +62,7 @@ export class MarkerReads {
       ms,
       () => SLOW,
     );
-    if (r === SLOW) throw new SlowMarkerError();
+    if (r === SLOW) throw new NotHereYetError();
     return r;
   }
 

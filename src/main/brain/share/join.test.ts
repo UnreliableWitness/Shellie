@@ -560,6 +560,39 @@ describe("a brain in a repo of the keeper's own", () => {
   });
   const own = () => deps({ parseRepo, ado: undefined });
 
+  it('of a GitHub project joins on the connection of that owner and board', async () => {
+    const keeper = path.join(root, 'keeper');
+    await writeOrigin(keeper, {
+      format: 1,
+      organizationUrl: 'https://github.com/Acme',
+      project: 'Webshop',
+      name: 'Webshop brain',
+      keeper: { installId: 'install-1', name: 'Dries' },
+      sharedAt: '2026-11-13T10:00:00.000Z',
+    });
+    await git.run(keeper, ['commit', '-qam', 'origin']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+    const on = (owner: string) => ({
+      ...own(),
+      connections: {
+        list: () => [
+          {
+            id: 'g1',
+            organizationUrl: `https://github.com/${owner}`,
+            project: 'Webshop',
+            user: 'ann',
+            provider: 'github' as const,
+          },
+        ],
+        token: async () => '',
+      },
+    });
+    await expect(joinBrain(on('other'), server)).rejects.toThrow(
+      'Add the Webshop project in Shellie first',
+    );
+    expect((await joinBrain(on('acme'), server)).connectionId).toBe('g1');
+  });
+
   it('previews and joins by the pasted address, with no Azure DevOps call and no token', async () => {
     home = null;
     expect(await previewJoin(own(), server)).toEqual({
