@@ -3,11 +3,54 @@ import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
+import type { BrainSharing } from './brain';
+
 export {
   BrainSharingSchema,
   type BrainKeeper,
   type BrainSharing,
 } from './brain';
+
+/** The organization name of an Azure DevOps URL: its last path segment, or the host when there is none. */
+export function orgName(url: string): string {
+  try {
+    const u = new URL(url);
+    const last = u.pathname.split('/').filter(Boolean).pop();
+    return last ?? u.host;
+  } catch {
+    return url;
+  }
+}
+
+/** Whether a brain is shared through a Teams folder rather than a git remote. */
+export const isFolderHome = (s: BrainSharing | null): boolean =>
+  s?.home === 'folder';
+
+/** A brain in a Teams folder where removing a secret did not finish (`heldReason: 'scrub'`). */
+export const SCRUB_AGAIN = 'Nothing is sent until you remove the secret again';
+
+/**
+ * What a brain in a Teams folder says while it syncs: never up to date while something is missing. Null for a git home,
+ * while there are changes to send, and when another status has its own words.
+ */
+export function teamsSyncText(
+  s: BrainSharing,
+): { text: string; warn: boolean } | null {
+  if (!isFolderHome(s)) return null;
+  if (s.status === 'pending')
+    return s.ahead
+      ? null
+      : { text: 'Not in sync yet · trying again', warn: true };
+  if (s.status !== 'ok') return null;
+  const f = s.folder;
+  return f && (f.waiting.length > 0 || f.dirtySince !== null || f.missing > 0)
+    ? { text: 'Shared through Teams · some changes are waiting', warn: true }
+    : { text: 'Shared through Teams · up to date', warn: false };
+}
+
+/** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */
+export const homeLabel = (s: BrainSharing): string =>
+  s.home === 'folder' ? 'Teams' : orgName(s.homeOrganizationUrl);
 
 /** brain/origin.json: where the brain was shared from and who keeps it. */
 export const OriginSchema = z.object({
@@ -243,6 +286,49 @@ export type DiscoveredBrain = {
 
 /** Where a share is: opening the repo, checking the brain, creating the repo (Azure DevOps), uploading. */
 export type ShareStep = 'opening' | 'checking' | 'creating' | 'uploading';
+
+/** A brain folder found in OneDrive or picked by hand. */
+export type TeamsBrain = {
+  path: string;
+  /** From the folder's file once it was read, else from the folder's name. */
+  name: string;
+  /** The customer project it is for; null while not ready, or when this Shellie cannot use the file (joining says why). */
+  project: string | null;
+  /** The person's connection for that project; null: they add the project first. */
+  connectionId: string | null;
+  alreadyHave: boolean;
+  /** Whether OneDrive has brought the folder's file down. */
+  ready: boolean;
+};
+
+/** What the Teams guides check, asked again every few seconds while one waits (`brain:teams:look`). */
+export type TeamsLook = {
+  /** `personalOnly`: it runs, without a work account (also when nobody is signed in). */
+  oneDrive: 'missing' | 'stopped' | 'personalOnly' | 'ok';
+  git: 'ok' | 'missing' | 'old';
+  gitVersion: string | null;
+  /** The folders to share into. */
+  folders: { name: string; path: string; account: string }[];
+  brains: TeamsBrain[];
+};
+
+/** A folder picked by hand (`brain:teams:inspect`): `brain` is the one it is, or else one right inside it. */
+export type FolderInspect = {
+  synced: boolean;
+  brain: TeamsBrain | null;
+  /** OneDrive made a copy of that brain's file: it cannot be joined before the copy is gone. */
+  duplicateMarker: boolean;
+  writable: boolean;
+};
+
+export type FolderShareResult =
+  /** `text`: what to paste in the channel. */
+  | { status: 'shared'; folder: string; text: string }
+  | { status: 'syncing' }
+  | { status: 'secrets'; files: string[] }
+  /** The folder holds a brain for this project: join that one instead. */
+  | { status: 'hasBrain'; brain: TeamsBrain }
+  | { status: 'oldGit'; version: string };
 
 /** One line of a brain's history: who did what, and the pages it touched. */
 export type BrainActivityEntry = {

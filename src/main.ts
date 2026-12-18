@@ -34,6 +34,7 @@ import {
 import {
   BRAIN_HOME_CONNECTION_ID,
   NEWER_SHELLIE,
+  isFolderHome,
   isJoinLink,
 } from './shared/brainShare';
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
@@ -65,13 +66,13 @@ import { createRunRecorder } from './main/brain/runRecorder';
 import { saveTidy } from './main/brain/tidy';
 import { createPictureHooks } from './main/brain/pictures';
 import { BrainHomeStore } from './main/brain/share/BrainHomeStore';
-import { BrainSync } from './main/brain/share/BrainSync';
+import { createBrainSyncing } from './main/brain/share/brainSyncing';
+import { MarkerReads } from './main/brain/share/folder/markers';
 import {
   isAutomatic,
   patchFacts,
   shellieOutdated,
 } from './main/brain/share/keeper';
-import { onBrainGitIdle } from './main/brain/gitMutex';
 import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
@@ -1443,23 +1444,37 @@ async function boot(): Promise<void> {
         return !!b && isAutomatic(b, installIdHere);
       },
     });
-    // Shared brains: pull before each job and every 15 minutes, push after each brain commit.
-    const brainSync = new BrainSync({
+    /** Commits what a job or a person changed; in a Teams folder the index goes with changed pages only. */
+    const commitOutput = async (id: string, message: string) => {
+      const b = brainOf(id);
+      await commitJobOutput(git, b.path, message, b.name, {
+        onlyForPages: isFolderHome(b.sharing),
+      });
+    };
+    // A folder brain's scratch files, outside the brain and the Teams folder: the syncer, share and join use the same.
+    const brainWorkDir = (id: string) => path.join(userData, 'brain-work', id);
+    // One for the app: it knows which reads of a Teams folder's marker still wait for OneDrive.
+    const brainMarkers = new MarkerReads();
+    // Shared brains, through git or a Teams folder: synced before each job, every few minutes and after each commit.
+    const brainSyncing = createBrainSyncing({
       brains,
       git,
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
-      commitOutsideEdits: async (id) => {
-        const b = brainOf(id);
-        await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
-      },
+      commitOutsideEdits: (id) => commitOutput(id, OUTSIDE_EDIT_MESSAGE),
       installId: installIdHere,
       signInEnded: (brain) =>
         signInEnded({ store: githubStore, api: githubCalls }, brain),
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
+      oneDrive: async () => ({ running: await platform.oneDriveRunning() }),
+      markers: brainMarkers,
+      workDir: brainWorkDir,
+      // The name a share or join gave its commits.
+      personName: (id) =>
+        connections.list().find((c) => c.id === brains.get(id)?.connectionId)
+          ?.user ?? 'Shellie',
     });
-    const stopSyncListener = onBrainGitIdle((dir) => brainSync.afterGit(dir));
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
       platform,
@@ -1524,16 +1539,14 @@ async function boot(): Promise<void> {
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
-        const b = brainOf(id);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
-        await commitJobOutput(git, b.path, message, b.name);
+        await commitOutput(id, message);
       },
       beforeJob: async (id) => {
-        const b = brainOf(id);
-        await commitJobOutput(git, b.path, OUTSIDE_EDIT_MESSAGE, b.name);
+        await commitOutput(id, OUTSIDE_EDIT_MESSAGE);
         // After the outside edits are committed, so the merge runs on a clean tree; the job runs on the server's latest.
-        await brainSync.pull(id, { lockHeld: true });
+        await brainSyncing.beforeJob(id);
       },
       // Each hook answers for its own kind only (undefined for the others): the first answer is the job's.
       promptFor: async (j) => {
@@ -1552,6 +1565,8 @@ async function boot(): Promise<void> {
       // A tidy or an ontology job runs unattended, and what it changes can be taken back.
       unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
       afterJob: (j) => {
+        // First, whatever the other hooks do.
+        brainSyncing.jobEnded(j);
         brainRuns.job(j);
         pictureHooks.afterJob(j);
         bookHooks.afterJob(j);
@@ -1592,11 +1607,9 @@ async function boot(): Promise<void> {
     readerBrainChanged = () => readerSync.brainChanged();
     // The scheduler starts with the window; the runner stops on quit either way.
     let stopBrainScheduler = () => {};
-    let stopBrainSync = () => {};
     stopBrains = () => {
       stopBrainScheduler();
-      stopBrainSync();
-      stopSyncListener();
+      brainSyncing.stop();
       brainRunner.stop();
     };
     /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
@@ -1861,7 +1874,9 @@ async function boot(): Promise<void> {
         ledgerToday: brainToday,
         userData,
         installId: installIdHere,
-        sync: brainSync,
+        sync: brainSyncing.sync,
+        workDir: brainWorkDir,
+        markers: brainMarkers,
         takePendingJoin: () => {
           const link = pendingJoin;
           pendingJoin = null;
@@ -2291,7 +2306,7 @@ async function boot(): Promise<void> {
       ledger.start();
       sender.start();
       stopReader = readerSync.start();
-      stopBrainSync = brainSync.start();
+      brainSyncing.start();
       stopBrainScheduler = startBrainScheduler({
         brains: () => brains.list(),
         refresh: (id) => handlers['brain:refresh'](id, true),

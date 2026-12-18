@@ -1,5 +1,14 @@
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import type { Command, Platform } from './Platform';
+import {
+  ONEDRIVE_TIMEOUT_MS,
+  type Command,
+  type OneDriveAccount,
+  type Platform,
+  type RunCommand,
+} from './Platform';
+import { run as execRun } from './run';
 import { spawnDetached } from './spawnDetached';
 import { shellQuote } from './shellQuote';
 import { brewWay, npmWay, scriptWay } from './setupWays';
@@ -37,7 +46,53 @@ export const darwinKillGroup: Platform['killTree'] = (pid, kill, done) => {
   done();
 };
 
-export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
+export function darwinPlatform(
+  env: NodeJS.ProcessEnv,
+  deps: {
+    run?: RunCommand;
+    home?: string;
+    exists?: (p: string) => boolean;
+  } = {},
+): Platform {
+  const run = deps.run ?? execRun;
+  const exists = deps.exists ?? existsSync;
+  const home = deps.home ?? os.homedir();
+  const t = { timeoutMs: ONEDRIVE_TIMEOUT_MS };
+  const opened = async (args: string[]) =>
+    (await run('open', args, t)).code === 0;
+  const oneDriveAccounts = (): OneDriveAccount[] => {
+    const dir = path.join(home, 'Library', 'CloudStorage');
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch {
+      return [];
+    }
+    return names.flatMap((n) => {
+      if (!n.startsWith('OneDrive-') || n.length <= 'OneDrive-'.length)
+        return [];
+      try {
+        if (!statSync(path.join(dir, n)).isDirectory()) return [];
+      } catch {
+        return [];
+      }
+      const org = n.slice('OneDrive-'.length);
+      return [
+        {
+          kind: org === 'Personal' ? ('personal' as const) : ('work' as const),
+          name: org,
+          root: path.join(dir, n),
+        },
+      ];
+    });
+  };
+
+  const oneDriveRunning = async () => {
+    // 1 is pgrep's "no match"; anything else is trouble
+    const { code } = await run('pgrep', ['-x', 'OneDrive'], t);
+    return code === 0 ? true : code === 1 ? false : null;
+  };
+
   const shell = env.SHELL && env.SHELL.length > 0 ? env.SHELL : '/bin/zsh';
   const login = (args: string[]): Command => ({
     command: shell,
@@ -141,5 +196,21 @@ export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
     }),
     killTree: darwinKillTree,
     spawnDetached,
+    oneDrive: async () => {
+      const accounts = oneDriveAccounts();
+      return {
+        installed: accounts.length > 0 || exists('/Applications/OneDrive.app'),
+        running: await oneDriveRunning(),
+        accounts,
+      };
+    },
+    oneDriveRunning,
+    openTeams: async () => {
+      if (!(await opened(['-a', 'Microsoft Teams'])))
+        await opened(['https://teams.microsoft.com']);
+    },
+    openOneDrive: async () => {
+      await opened(['-a', 'OneDrive']);
+    },
   };
 }

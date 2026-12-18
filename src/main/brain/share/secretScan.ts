@@ -40,14 +40,15 @@ export function treeSecretFiles(
 /**
  * The first file a commit in `range` (a rev-list range) adds a possible secret to, or null. Each commit on its own: a
  * line a later commit took out still goes to the server in the earlier one. A merge adds nothing of its own here (its
- * local side was scanned in the commits it merged). Throws when a scan cannot run: the caller holds the push then.
+ * local side was scanned in the commits it merged), unless `merges` is set: then each merge shows what it changed
+ * against all its parents (a merge a person resolved by hand). Throws when a scan cannot run: the caller holds the push then.
  * Commits in `clean` are skipped, and each commit found clean is added to it.
  */
 export async function unsentSecretFile(
   dir: string,
   range: string,
   clean?: Set<string>,
-  opts: ScanOpts = {},
+  opts: ScanOpts & { merges?: boolean } = {},
 ): Promise<string | null> {
   let current: string | null = null;
   const passed = () => {
@@ -59,7 +60,7 @@ export async function unsentSecretFile(
       'log',
       '-p',
       '--reverse',
-      '--no-merges',
+      ...(opts.merges ? ['--diff-merges=dense-combined'] : ['--no-merges']),
       // A root commit's diff, whatever the user's log.showRoot says.
       '--root',
       '--format=%x01%H',

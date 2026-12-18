@@ -9,7 +9,7 @@ import { pathExists, removeTree } from '../../../fsRetry';
 import { GitError } from '../../../services/GitClient';
 import { withBrainGit } from '../../gitMutex';
 import { isBrainFolder } from '../../scaffold';
-import { headOf, type GitRun } from '../gitUtil';
+import { headOf, lines, type GitRun } from '../gitUtil';
 import {
   check,
   HEADS,
@@ -23,6 +23,8 @@ import {
 import {
   LINE_MERGER,
   listChangeFiles,
+  markerThere,
+  parseChangeFileName,
   readMarker,
   writeMarker,
   type ChangeFile,
@@ -30,7 +32,7 @@ import {
 } from './layout';
 import { computeLine } from './line';
 import { dueLosses, openLosses, type Loss } from './losses';
-import { emptyRecord, readRecord, writeRecord } from './record';
+import { emptyRecord, readRecord, removeRecord, writeRecord } from './record';
 
 export type SyncResult = {
   /** dirty: an uncommitted file was in the way; the next sync tries again */
@@ -43,12 +45,16 @@ export type SyncResult = {
   moved: boolean;
   line: string | null;
   waiting: { file: ChangeFile; since: string }[];
+  /** files that ran past the reading time now */
+  timedOut: ChangeFile[];
   /** files this machine read that are gone from the folder */
   missing: number;
   /** due on this machine now */
   losses: Loss[];
   /** The sync worked, but the keeper's starting point could not be written: it is tried again at the next sync. */
   wholeError?: string;
+  /** With `dirty`: the first uncommitted file in the way. */
+  dirtyFile?: string;
 };
 
 export type SyncOptions = {
@@ -63,6 +69,14 @@ export type SyncOptions = {
    * scan skips merges: step 2 supplies the check). False holds the brain.
    */
   mayStillSend: (range: string) => Promise<boolean>;
+  /** A change file to leave waiting without opening it (one that keeps running out of time, or is too big). */
+  skip?: (f: ChangeFile) => boolean | Promise<boolean>;
+  /** When the keeper runs another machine's loss it first saw at `seen`; a working day later when left out. */
+  keeperDue?: (seen: Date) => Date;
+  /** The folder's marker, when the caller has read it. */
+  marker?: SharedFolderInfo;
+  /** Stops git while it reads a change file, and a sync that has not begun to send: the sync then rejects. */
+  signal?: AbortSignal;
 };
 
 /** A keeper writes a starting point when the folder has more than this many files since the last. */
@@ -73,23 +87,31 @@ const MAX_TRIES = 3;
 const nulSplit = (text: string): string[] => text.split('\0').filter(Boolean);
 
 /** A commit a move had to step over, kept by a ref until it is in a change file or HEAD is back on it. */
-const KEPT = 'refs/shellie/kept/';
+export const KEPT = 'refs/shellie/kept/';
+/** A kept commit nobody else has, of a brain that left its folder. */
+export const ASIDE = 'refs/shellie/aside/';
 /** Characters of paths per `status` call: well under Windows' 32k command line. */
 const STATUS_BATCH = 8000;
 
 const errorText = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
-/** The folder's marker, which must be there and name this brain's root; else throws, before anything is done. */
-async function checkMarker(b: FolderBrain): Promise<SharedFolderInfo> {
-  const marker = await readMarker(b.folder);
-  if (!marker)
+/**
+ * The folder's marker must be there and name this brain's root; else throws, before anything is done. One the caller
+ * has read (`given`) is not opened again, only looked for by name: reading it here could wait for OneDrive while the
+ * brain's git is held.
+ */
+async function checkMarker(
+  b: FolderBrain,
+  given?: SharedFolderInfo,
+): Promise<void> {
+  const marker = given ?? (await readMarker(b.folder));
+  if (!marker || (given && !(await markerThere(b.folder))))
     throw new Error(
       "Can't find the brain's shared folder: it is gone, moved or not synced yet.",
     );
   if (marker.root !== b.root)
     throw new Error('The shared folder belongs to another brain.');
-  return marker;
 }
 
 /**
@@ -145,10 +167,10 @@ function batches(items: string[], limit: number): string[][] {
 }
 
 /**
- * What is on disk where the move writes: `dirty` when a person's file is in the way, `aside` the ignored ones, `same`
- * the ignored ones that already hold what the line brings and stay.
+ * What is on disk where the move writes: `dirty` the first person's file in the way (else null), `aside` the ignored
+ * ones, `same` the ignored ones that already hold what the line brings and stay.
  */
-type Look = { dirty: boolean; aside: string[]; same: string[] };
+type Look = { dirty: string | null; aside: string[]; same: string[] };
 
 /** Whether git takes `A.md` and `a.md` as one file in this repo. */
 async function ignoresCase(b: FolderBrain): Promise<boolean> {
@@ -185,7 +207,7 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       '--',
     ]),
   );
-  if (!changed.length) return { dirty: false, aside: [], same: [] };
+  if (!changed.length) return { dirty: null, aside: [], same: [] };
   const caseless = await ignoresCase(b);
   const fold = caseless ? (p: string) => p.toLowerCase() : (p: string) => p;
   const targets = changed.map(fold);
@@ -231,12 +253,16 @@ async function look(b: FolderBrain, from: string, to: string): Promise<Look> {
       (c) => c === p || c.startsWith(`${p}/`) || p.startsWith(`${c}/`),
     );
   });
-  if (hits.some((h) => !h.ignored)) return { dirty: true, aside: [], same: [] };
+  const dirty = hits
+    .filter((h) => !h.ignored)
+    .map((h) => h.path)
+    .sort()[0];
+  if (dirty !== undefined) return { dirty, aside: [], same: [] };
   const aside: string[] = [];
   const same: string[] = [];
   for (const h of hits)
     ((await sameAsLine(b, h.path, to)) ? same : aside).push(h.path);
-  return { dirty: false, aside, same };
+  return { dirty: null, aside, same };
 }
 
 /** Whether the file at `rel` holds exactly what `line` has at that path. */
@@ -407,7 +433,7 @@ async function undoHalfMove(
 }
 
 /**
- * Moves HEAD from `from` to `line`: 'dirty' when a person's file is in the way, 'again' when HEAD is no longer
+ * Moves HEAD from `from` to `line`: `{ dirty }` when that person's file is in the way, 'again' when HEAD is no longer
  * `from` (a commit made meanwhile, which is never dropped). Any other failure throws, with the files put back.
  */
 async function move(
@@ -415,9 +441,9 @@ async function move(
   from: string,
   line: string,
   now: Date,
-): Promise<'moved' | 'dirty' | 'again'> {
+): Promise<'moved' | { dirty: string } | 'again'> {
   const seen = await look(b, from, line);
-  if (seen.dirty) return 'dirty';
+  if (seen.dirty !== null) return { dirty: seen.dirty };
   if ((await headOf(b.git, b.dir)) !== from) return 'again';
   // last, right before the reset, so a move that does not happen has taken nothing away
   const aside = await putAside(b, seen.aside, now);
@@ -437,8 +463,10 @@ async function move(
     );
     await putBack(aside).catch(() => undefined);
     // a file saved since the look above: refused for it, so it is the person's
-    if (e instanceof GitError && (await look(b, from, line)).dirty)
-      return 'dirty';
+    if (e instanceof GitError) {
+      const { dirty } = await look(b, from, line);
+      if (dirty !== null) return { dirty };
+    }
     throw e;
   }
   const was = await headBefore(b, line);
@@ -488,6 +516,31 @@ async function missingOf(b: FolderBrain): Promise<number> {
   return record.read.filter((r) => !listed.has(r)).length;
 }
 
+/**
+ * Forgets the files this machine read that are gone from the folder and whose commits `whole` holds: whoever joins
+ * finds them in it, so nothing is missing any more.
+ */
+async function forgetHeld(b: FolderBrain, whole: ChangeFile): Promise<void> {
+  const listed = new Set((await listChangeFiles(b.folder)).map((f) => f.rel));
+  const record = await readRecord(b.git, b.dir);
+  const gone = record.read.filter((rel) => !listed.has(rel));
+  if (!gone.length) return;
+  const held = new Set(
+    (await b.git.run(b.dir, ['rev-list', whole.tip, '--']))
+      .split('\n')
+      .map((c) => c.slice(0, 12)),
+  );
+  const forget = new Set(
+    gone.filter((rel) =>
+      held.has(parseChangeFileName(rel.split('/').pop() ?? '')?.tip ?? ''),
+    ),
+  );
+  await writeRecord(b.git, b.dir, {
+    ...record,
+    read: record.read.filter((rel) => !forget.has(rel)),
+  });
+}
+
 /** Writes a whole file of `commit` and notes the folder's count of files, so the next starting point counts from it. */
 async function writeWhole(b: FolderBrain, commit: string): Promise<ChangeFile> {
   const file = await writeChangeFile(b, commit, { whole: true });
@@ -496,14 +549,18 @@ async function writeWhole(b: FolderBrain, commit: string): Promise<ChangeFile> {
     ...(await readRecord(b.git, b.dir)),
     filesAtLastWhole: count,
   });
+  await forgetHeld(b, file);
   return file;
 }
 
 /** A pass ends in a result, or in starting over with what it sent and read so far. */
-type Try = SyncResult | { again: true; sent: number; read: number };
+type Try =
+  | SyncResult
+  | { again: true; sent: number; read: number; timedOut: ChangeFile[] };
 
 /** One pass: send, read, compute the line, move. Starts over when HEAD changed after it was taken. */
 async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
+  o.signal?.throwIfAborted();
   // one id for the question, the file and the move
   const sha = await headOf(b.git, b.dir);
   try {
@@ -539,11 +596,17 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
     } else held = true;
   }
 
-  const got = await readChangeFiles(b, { now: o.now });
+  const got = await readChangeFiles(b, {
+    now: o.now,
+    skip: o.skip,
+    signal: o.signal,
+  });
+  for (const f of got.read) if (f.whole) await forgetHeld(b, f);
   const base = {
     sent,
     read: got.read.length,
     waiting: got.waiting,
+    timedOut: got.timedOut,
     missing: await missingOf(b),
     losses: [] as Loss[],
   };
@@ -551,14 +614,25 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
 
   const line = await computeLine(b);
   if (!line) return { ...base, outcome: 'ok', moved: false, line };
-  const again = { again: true as const, sent: base.sent, read: base.read };
+  const again = {
+    again: true as const,
+    sent: base.sent,
+    read: base.read,
+    timedOut: base.timedOut,
+  };
   if ((await headOf(b.git, b.dir)) !== sha) return again;
   let moved = false;
   if (line !== sha) {
     const how = await move(b, sha, line, o.now);
     if (how === 'again') return again;
-    if (how === 'dirty')
-      return { ...base, outcome: 'dirty', moved: false, line };
+    if (how !== 'moved')
+      return {
+        ...base,
+        outcome: 'dirty',
+        moved: false,
+        line,
+        dirtyFile: how.dirty,
+      };
     moved = true;
   }
 
@@ -568,6 +642,7 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
     o.me,
     await readRecord(b.git, b.dir),
     o.now,
+    o.keeperDue,
   );
   await writeRecord(b.git, b.dir, due.record);
   const done: SyncResult = {
@@ -604,14 +679,20 @@ export function syncFolder(
   o: SyncOptions,
 ): Promise<SyncResult> {
   return withBrainGit(b.dir, async () => {
-    await checkMarker(b);
-    const before = { sent: 0, read: 0 };
+    await checkMarker(b, o.marker);
+    const before = { sent: 0, read: 0, timedOut: [] as ChangeFile[] };
     for (let i = 0; i < MAX_TRIES; i++) {
       const r = await syncOnce(b, o);
       if (!('again' in r))
-        return { ...r, sent: r.sent + before.sent, read: r.read + before.read };
+        return {
+          ...r,
+          sent: r.sent + before.sent,
+          read: r.read + before.read,
+          timedOut: [...before.timedOut, ...r.timedOut],
+        };
       before.sent += r.sent;
       before.read += r.read;
+      before.timedOut.push(...r.timedOut);
     }
     throw new Error(
       'The brain kept changing during the sync: it is tried again at the next sync.',
@@ -624,49 +705,89 @@ export function syncFolder(
  * commit) as the root. A folder without a marker is no brain folder, so one cut off half-way can be started again.
  * Refuses a folder that has a marker, even an unreadable one, before writing anything.
  */
-export async function startFolder(
+export function startFolder(
   b: Omit<FolderBrain, 'root'>,
   info: Omit<SharedFolderInfo, 'format' | 'root'>,
 ): Promise<SharedFolderInfo> {
-  return withBrainGit(b.dir, async () => {
-    const there = await readMarker(b.folder).catch(() => 'unreadable');
-    if (there !== null)
-      throw new Error('This folder already has a shared brain.');
-    const root = await headOf(b.git, b.dir);
-    const parents = (
-      await b.git.run(b.dir, ['rev-list', '--parents', '-n1', root])
-    )
-      .trim()
-      .split(' ');
-    if (parents.length !== 1)
-      throw new Error('A shared folder starts from a brain with one commit.');
-    // clean: nothing read from or sent to an earlier folder counts here, unless the start fails
-    const fb: FolderBrain = { ...b, root };
-    const old = {
-      heads: await headsOf(fb),
-      record: await readRecord(b.git, b.dir),
-    };
-    const setHeads = async (heads: string[]) => {
-      for (const h of await headsOf(fb))
-        await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
-      for (const h of heads)
-        await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
-    };
-    await setHeads([]);
-    await writeRecord(b.git, b.dir, emptyRecord());
-    const marker: SharedFolderInfo = { format: 1, ...info, root };
-    try {
-      for (const [k, v] of START_CONFIG)
-        await b.git.run(b.dir, ['config', '--local', k, v]);
-      await writeWhole(fb, root);
-      await writeMarker(b.folder, marker);
-    } catch (e) {
-      await setHeads(old.heads);
-      await writeRecord(b.git, b.dir, old.record);
-      throw e;
-    }
-    return marker;
-  });
+  return withBrainGit(b.dir, () => startFolderHeld(b, info));
+}
+
+/** `startFolder` for a caller that is in the brain's git queue already (a share, whose commit and start are one). */
+export async function startFolderHeld(
+  b: Omit<FolderBrain, 'root'>,
+  info: Omit<SharedFolderInfo, 'format' | 'root'>,
+): Promise<SharedFolderInfo> {
+  // by name: reading it could wait for OneDrive while the brain is held
+  if (await markerThere(b.folder).catch(() => true))
+    throw new Error('This folder already has a shared brain.');
+  const root = await headOf(b.git, b.dir);
+  const parents = (
+    await b.git.run(b.dir, ['rev-list', '--parents', '-n1', root])
+  )
+    .trim()
+    .split(' ');
+  if (parents.length !== 1)
+    throw new Error('A shared folder starts from a brain with one commit.');
+  // clean: nothing read from or sent to an earlier folder counts here, unless the start fails
+  const fb: FolderBrain = { ...b, root };
+  const old = {
+    heads: await headsOf(fb),
+    record: await readRecord(b.git, b.dir),
+  };
+  const setHeads = async (heads: string[]) => {
+    for (const h of await headsOf(fb))
+      await b.git.run(b.dir, ['update-ref', '-d', `${HEADS}${h}`]);
+    for (const h of heads)
+      await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
+  };
+  const configBack = await keepStartConfig(b.git, b.dir);
+  await setHeads([]);
+  await writeRecord(b.git, b.dir, emptyRecord());
+  const marker: SharedFolderInfo = { format: 1, ...info, root };
+  try {
+    for (const [k, v] of START_CONFIG)
+      await b.git.run(b.dir, ['config', '--local', k, v]);
+    await writeWhole(fb, root);
+    await writeMarker(b.folder, marker);
+  } catch (e) {
+    await configBack().catch((r: unknown) =>
+      console.error('[brain] git settings not put back', errorText(r)),
+    );
+    await setHeads(old.heads);
+    await writeRecord(b.git, b.dir, old.record);
+    throw e;
+  }
+  return marker;
+}
+
+/**
+ * Forgets on this machine what ties a brain to its shared folder: the heads, the commits a move kept, and the record.
+ * Nothing in the folder is touched. A kept commit that was never sent and is not in HEAD is a person's work: it stays
+ * in the brain, as `refs/shellie/aside/<commit>`. The caller is in the brain's git queue.
+ */
+export async function forgetFolder(git: GitRun, dir: string): Promise<void> {
+  const refsOf = async (...under: string[]) =>
+    lines(
+      await git.run(dir, ['for-each-ref', '--format=%(refname)', ...under]),
+    );
+  const heads = await refsOf(HEADS);
+  for (const kept of await refsOf(KEPT)) {
+    const commit = kept.slice(KEPT.length);
+    const only = await git.run(dir, [
+      'rev-list',
+      '-n1',
+      commit,
+      '--not',
+      'HEAD',
+      ...heads,
+      '--',
+    ]);
+    if (only.trim())
+      await git.run(dir, ['update-ref', `${ASIDE}${commit}`, commit]);
+  }
+  for (const ref of await refsOf(HEADS, KEPT))
+    await git.run(dir, ['update-ref', '-d', ref]);
+  await removeRecord(git, dir);
 }
 
 /**
@@ -683,6 +804,33 @@ const START_CONFIG: [string, string][] = [
   ['transfer.fsckObjects', 'true'],
 ];
 
+/** Notes the brain's own values of `START_CONFIG`; the function it gives puts them back. */
+export async function keepStartConfig(
+  git: GitRun,
+  dir: string,
+): Promise<() => Promise<void>> {
+  // git says "not there" with a code of its own: anything else is trouble
+  const unless = (code: number) => (e: unknown) => {
+    if (e instanceof GitError && e.code === code) return null;
+    throw e;
+  };
+  const old: [string, string | null][] = [];
+  for (const [k] of START_CONFIG) {
+    const v = await git
+      .run(dir, ['config', '--local', '--get', k])
+      .catch(unless(1));
+    old.push([k, v && v.replace(/\n$/, '')]);
+  }
+  return async () => {
+    for (const [k, v] of old)
+      if (v !== null) await git.run(dir, ['config', '--local', k, v]);
+      else
+        await git
+          .run(dir, ['config', '--local', '--unset', k])
+          .catch(unless(5));
+  };
+}
+
 /**
  * The settings of a joined repo, as the git way's join gives a clone (`core.autocrlf=false`) and more: the same
  * bytes on every machine, long paths on Windows, a symlink checked out as a plain file, no path git or a file system
@@ -696,13 +844,21 @@ const JOIN_CONFIG: [string, string][] = [
 /**
  * Makes the brain at `dir` from the shared folder: a new repo on branch `main` at the line of what can be read now
  * (files that wait come in at later syncs). `dir` must hold nothing; on failure nothing is left there that was not
- * there before. Rejects when no line can be made yet, as the files have not arrived.
+ * there before. Rejects when no line can be made yet, as the files have not arrived. `marker`: the folder's, when the
+ * caller has read it; `onRead` hears how many of the files are in.
  */
 export async function joinFolder(
   git: GitRun,
-  o: { folder: string; dir: string; work: string; now: Date },
+  o: {
+    folder: string;
+    dir: string;
+    work: string;
+    now: Date;
+    marker?: SharedFolderInfo;
+    onRead?: (read: number, of: number) => void;
+  },
 ): Promise<SharedFolderInfo> {
-  const marker = await readMarker(o.folder);
+  const marker = o.marker ?? (await readMarker(o.folder));
   if (!marker) throw new Error('This folder holds no shared brain.');
   const existed = await fs.readdir(o.dir).then(
     (names) => {
@@ -732,7 +888,7 @@ export async function joinFolder(
       root: marker.root,
     };
     await withBrainGit(o.dir, async () => {
-      await readChangeFiles(b, { now: o.now });
+      await readChangeFiles(b, { now: o.now, onRead: o.onRead });
       const line = await computeLine(b);
       if (!line)
         throw new Error(
@@ -759,11 +915,14 @@ export async function joinFolder(
 
 /**
  * Fills an emptied folder again: a whole file of the line, so a machine can join from it alone. Only when the
- * person asks, under the same lock as a sync.
+ * person asks, under the same lock as a sync. `marker`: the folder's, when the caller has read it.
  */
-export function fillAgain(b: FolderBrain): Promise<ChangeFile> {
+export function fillAgain(
+  b: FolderBrain,
+  marker?: SharedFolderInfo,
+): Promise<ChangeFile> {
   return withBrainGit(b.dir, async () => {
-    await checkMarker(b);
+    await checkMarker(b, marker);
     const line = await computeLine(b);
     if (!line)
       throw new Error('This brain has nothing to fill the folder with.');

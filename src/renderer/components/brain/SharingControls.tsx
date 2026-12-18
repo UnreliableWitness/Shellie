@@ -9,7 +9,7 @@ type Step = null | 'ask' | 'stop' | 'take' | 'leave';
 /** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
 const signedInAs = (sharing: BrainSharing): string =>
-  sharing.home !== 'repo'
+  sharing.home !== 'repo' // Azure DevOps homes and a Teams folder sign in nowhere
     ? ''
     : sharing.signIn?.kind === 'gh'
       ? `, signed in as ${sharing.signIn.user} (GitHub CLI)`
@@ -228,9 +228,10 @@ export function SharingControls({ brain }: { brain: BrainView }) {
         <div className="conn-confirm" role="status">
           <span>
             This brain becomes local again. Its folder and history stay; what
-            colleagues already have stays with them. The repo stays; delete it{' '}
-            {sharing.home === 'repo' ? 'on its host' : 'in Azure DevOps'} to end
-            it for everyone.
+            colleagues already have stays with them.{' '}
+            {sharing.home === 'folder'
+              ? 'The Teams folder stays; delete it in Teams to end it for everyone.'
+              : `The repo stays; delete it ${sharing.home === 'repo' ? 'on its host' : 'in Azure DevOps'} to end it for everyone.`}
           </span>
           <button
             type="button"

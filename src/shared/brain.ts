@@ -85,8 +85,11 @@ export type BrainRepoSignIn = z.infer<typeof BrainRepoSignInSchema>;
 
 /** Where a shared brain lives and how it is doing; null on a brain that is not shared. Re-exported by brainShare. */
 export const BrainSharingSchema = z.object({
-  /** `repo`: a git repo the person made themselves on any host (GitHub, …), named by its address; no `repositoryId`. */
-  home: z.enum(['customer', 'company', 'repo']),
+  /**
+   * `repo`: a git repo the person made themselves on any host (GitHub, …), named by its address; no `repositoryId`.
+   * `folder`: a OneDrive-synced Teams channel folder (no git remote: `remoteUrl` and `repositoryId` are empty).
+   */
+  home: z.enum(['customer', 'company', 'repo', 'folder']),
   remoteUrl: z.string(),
   repositoryId: z.string(),
   homeOrganizationUrl: z.string(),
@@ -101,12 +104,43 @@ export const BrainSharingSchema = z.object({
   joinedAt: z.string(),
   lastPullAt: z.string().nullable(),
   lastPushAt: z.string().nullable(),
-  status: z.enum(['ok', 'pending', 'held', 'unreachable', 'unauthorized']),
+  status: z.enum([
+    'ok',
+    'pending',
+    'held',
+    'unreachable',
+    'unauthorized',
+    'noOneDrive',
+    'noFolder',
+    'newer',
+  ]),
   heldFile: z.string().nullable(),
-  /** Why a push is held: a possible secret in `heldFile`, or a scan that could not run (`unchecked`). */
-  heldReason: z.enum(['secret', 'unchecked']).nullable().optional(),
+  /**
+   * Why a push is held: a possible secret in `heldFile`, a scan that could not run (`unchecked`), or on a `folder` home
+   * the removal of a secret that did not finish (`scrub`).
+   */
+  heldReason: z.enum(['secret', 'unchecked', 'scrub']).nullable().optional(),
   /** Commits not yet on the server (`origin/main..HEAD`). Filled in when a view is built; never stored. */
   ahead: z.number().int().optional(),
+  /** Only on a `folder` home. */
+  folder: z
+    .object({
+      /** 'Shellie brain - X': absolute, on this machine. */
+      path: z.string(),
+      /** brain.json's id. */
+      id: z.string(),
+      installDir: z.string(),
+      waiting: z
+        .array(z.object({ from: z.string(), since: z.string() }))
+        .default([]),
+      dirtySince: z.string().nullable().default(null),
+      dirtyFile: z.string().nullable().default(null),
+      missing: z.number().int().default(0),
+      wholeError: z.string().nullable().default(null),
+      /** Losses closed without a redo. */
+      left: z.number().int().default(0),
+    })
+    .optional(),
 });
 export type BrainSharing = z.infer<typeof BrainSharingSchema>;
 

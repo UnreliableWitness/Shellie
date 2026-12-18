@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient, GitError } from '../../../services/GitClient';
+import { GitError, type GitClient } from '../../../services/GitClient';
 import { MERGE_MESSAGE } from '../../brainCommits';
 import {
   headsOf,
@@ -18,67 +18,32 @@ import {
   syncFolder,
   type SyncResult,
 } from './exchange';
-import { CHANGES_DIR, listChangeFiles, readMarker, MARKER } from './layout';
+import {
+  CHANGES_DIR,
+  listChangeFiles,
+  readMarker,
+  MARKER,
+  type SharedFolderInfo,
+} from './layout';
 import { readRecord, writeRecord } from './record';
+import {
+  commit,
+  git,
+  head,
+  info,
+  joinerIn,
+  now,
+  read,
+  starterIn,
+  T0,
+  write,
+} from './testHelpers';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const git = new GitClient();
 let tmp: string;
 let shared: string;
-
-const now = new Date('2026-12-17T10:00:00.000Z');
-const T0 = Date.parse('2026-12-10T10:00:00Z') / 1000;
-
-const info = {
-  id: 'brain-1',
-  name: 'Webshop',
-  organizationUrl: 'https://dev.azure.com/org',
-  project: 'Webshop',
-  sharedBy: 'Anna',
-  sharedAt: now.toISOString(),
-};
-
-const head = async (dir: string) =>
-  (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
-
-/** A page's text; git for Windows checks pages out with its own line endings, which is as good. */
-const read = (b: FolderBrain, rel: string) =>
-  fs.readFile(path.join(b.dir, rel), 'utf8').then(
-    (text) => text.replaceAll('\r\n', '\n'),
-    () => null,
-  );
-
-const write = async (b: FolderBrain, rel: string, text: string) => {
-  await fs.mkdir(path.dirname(path.join(b.dir, rel)), { recursive: true });
-  await fs.writeFile(path.join(b.dir, rel), text);
-};
-
-/** A commit by the brain's install (`<id>@install.shellie`); `at` fixes its dates. */
-const commit = async (
-  b: FolderBrain,
-  rel: string,
-  text: string,
-  o: { subject?: string; at?: number } = {},
-) => {
-  await write(b, rel, text);
-  await git.run(b.dir, ['add', '-f', '--', rel]);
-  const who = b.installDir;
-  const when = o.at === undefined ? {} : { at: `@${o.at} +0000` };
-  await git.run(b.dir, ['commit', '-q', '-m', o.subject ?? rel], {
-    env: {
-      GIT_AUTHOR_NAME: who,
-      GIT_AUTHOR_EMAIL: `${who}@install.shellie`,
-      GIT_COMMITTER_NAME: who,
-      GIT_COMMITTER_EMAIL: `${who}@install.shellie`,
-      ...(when.at
-        ? { GIT_AUTHOR_DATE: when.at, GIT_COMMITTER_DATE: when.at }
-        : {}),
-    },
-  });
-  return head(b.dir);
-};
 
 const allow = async () => true;
 
@@ -152,49 +117,9 @@ const sync = (
 const files = async (folder = shared) =>
   (await listChangeFiles(folder)).map((f) => f.rel);
 
-/** A's brain with a root commit, made the shared brain of `folder`. */
-async function starter(
-  folder = shared,
-  o: { brain?: boolean } = {},
-): Promise<FolderBrain> {
-  const dir = path.join(tmp, 'a');
-  await fs.mkdir(dir, { recursive: true });
-  await git.run(dir, ['init', '-q', '-b', 'main']);
-  await git.run(dir, ['config', 'user.name', 'a']);
-  await git.run(dir, ['config', 'user.email', 'a@install.shellie']);
-  await fs.mkdir(path.join(dir, 'wiki'));
-  await fs.writeFile(path.join(dir, 'wiki/index.md'), 'root\n');
-  await fs.writeFile(path.join(dir, 'wiki/x.md'), 'x0\n');
-  await fs.writeFile(path.join(dir, '.gitignore'), 'wiki/ignored*\n');
-  if (o.brain ?? true) {
-    await fs.writeFile(path.join(dir, 'SCHEMA.md'), 'schema\n');
-    for (const s of ['capture', 'sync', 'lint', 'digest']) {
-      await fs.mkdir(path.join(dir, '.claude/skills', s), { recursive: true });
-      await fs.writeFile(path.join(dir, '.claude/skills', s, 'SKILL.md'), s);
-    }
-  }
-  await git.run(dir, ['add', '.']);
-  await git.run(dir, ['commit', '-q', '-m', 'Brain: created']);
-  const b = {
-    git,
-    dir,
-    folder,
-    work: path.join(tmp, 'a-work'),
-    installDir: 'a',
-  };
-  const marker = await startFolder(b, info);
-  return { ...b, root: marker.root };
-}
-
-/** A colleague who joins from the folder. */
-async function joiner(name: string, folder = shared): Promise<FolderBrain> {
-  const dir = path.join(tmp, name);
-  const work = path.join(tmp, `${name}-work`);
-  const marker = await joinFolder(git, { folder, dir, work, now });
-  await git.run(dir, ['config', 'user.name', name]);
-  await git.run(dir, ['config', 'user.email', `${name}@install.shellie`]);
-  return { git, dir, folder, work, installDir: name, root: marker.root };
-}
+const starter = (folder = shared, o: { brain?: boolean } = {}) =>
+  starterIn(tmp, folder, o);
+const joiner = (name: string, folder = shared) => joinerIn(tmp, name, folder);
 
 beforeEach(async () => {
   tmp = await fs.realpath(
@@ -506,7 +431,12 @@ describe('uncommitted files', () => {
     await write(a, 'wiki/x.md', 'mine\n');
 
     const r = await sync(a);
-    expect(r).toMatchObject({ outcome: 'dirty', moved: false, losses: [] });
+    expect(r).toMatchObject({
+      outcome: 'dirty',
+      dirtyFile: 'wiki/x.md',
+      moved: false,
+      losses: [],
+    });
     expect(await read(a, 'wiki/x.md')).toBe('mine\n');
     expect(await head(a.dir)).toBe(before);
 
@@ -959,6 +889,37 @@ describe('the folder', () => {
     expect(r.outcome).toBe('ok');
     expect(r.missing).toBe(0);
     expect(r.waiting.map((w) => w.file.rel)).toEqual([bFile]);
+  });
+
+  it('goes by the marker it is given without reading it, and still stops for a wrong or missing one', async () => {
+    const a = await starter();
+    const marker = (await readMarker(shared))!;
+    const given = (m: SharedFolderInfo) =>
+      syncFolder(a, {
+        me: { installId: 'a', keeper: false },
+        now,
+        mayStillSend: allow,
+        marker: m,
+      });
+    await commit(a, 'wiki/a.md', 'a\n');
+    // what reading it would trip over
+    await fs.writeFile(path.join(shared, CHANGES_DIR, MARKER), 'not json');
+    const other = { ...marker, root: '0'.repeat(40) };
+    await expect(given(other)).rejects.toThrow('belongs to another brain');
+    await expect(fillAgain(a, other)).rejects.toThrow(
+      'belongs to another brain',
+    );
+    expect(await files()).toHaveLength(1);
+    expect((await given(marker)).sent).toBe(1);
+    expect((await fillAgain(a, marker)).whole).toBe(true);
+
+    await commit(a, 'wiki/b.md', 'b\n');
+    await fs.rename(shared, `${shared} away`);
+    await expect(given(marker)).rejects.toThrow('gone, moved or not synced');
+    await expect(fillAgain(a, marker)).rejects.toThrow(
+      'gone, moved or not synced',
+    );
+    expect(existsSync(shared)).toBe(false);
   });
 
   it('a marker of another brain throws before anything is sent', async () => {

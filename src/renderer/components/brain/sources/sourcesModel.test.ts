@@ -624,6 +624,9 @@ describe('team row', () => {
     expect(text({ status: 'held', heldReason: 'unchecked' })).toBe(
       "Sending is held: the changes couldn't be checked for secrets.",
     );
+    expect(text({ status: 'held', heldReason: 'scrub' })).toBe(
+      'Nothing is sent until you remove the secret again.',
+    );
     expect(text({ status: 'unreachable', ahead: 2 })).toBe(
       "Shellie can't reach acme; 2 changes wait to be sent.",
     );
@@ -669,6 +672,76 @@ describe('team row', () => {
     );
     expect(r.tone).toBe('run');
     expect(r.state).toBe('Sending changes');
+  });
+
+  describe('through a Teams folder', () => {
+    const SINCE = '2026-12-18T09:00:00.000Z';
+    const row = (
+      over: object = {},
+      folder: object = {},
+      more: Partial<SourcesInput> = {},
+    ) =>
+      rowOf(
+        {
+          brain: brainView({
+            sharing: sharing({
+              home: 'folder',
+              folder: {
+                path: '/od/Shellie brain - X',
+                id: 'x',
+                installDir: 'anna-1',
+                waiting: [],
+                dirtySince: null,
+                dirtyFile: null,
+                missing: 0,
+                wholeError: null,
+                left: 0,
+                ...folder,
+              },
+              ...over,
+            }),
+          }),
+          ...more,
+        },
+        'team',
+      );
+    it.each([
+      [{ waiting: [{ from: 'bert', since: SINCE }] }],
+      [{ dirtySince: SINCE }],
+      [{ missing: 1 }],
+    ])('some changes are waiting with %j', (folder) => {
+      const r = row({}, folder);
+      expect(r.tone).toBe('warn');
+      expect(r.state).toBe('Shared through Teams · some changes are waiting');
+      expect(r.needs?.text).toBe(
+        'Shared through Teams · some changes are waiting.',
+      );
+    });
+    it('is up to date with nothing missing', () => {
+      const r = row();
+      expect(r.tone).toBe('ok');
+      expect(r.state).toBe('Shared through Teams · up to date');
+      expect(r.needs).toBeNull();
+    });
+    it('says what it sends, or that it tries again', () => {
+      expect(row({ status: 'pending', ahead: 2 })).toMatchObject({
+        tone: 'run',
+        state: 'Sending changes',
+      });
+      for (const ahead of [0, undefined])
+        expect(row({ status: 'pending', ahead })).toMatchObject({
+          tone: 'warn',
+          state: 'Not in sync yet · trying again',
+        });
+    });
+    it('other trouble, and differences to settle, come first', () => {
+      expect(row({ status: 'noFolder' }, { missing: 2 }).state).toBe(
+        "Can't find the Teams folder",
+      );
+      expect(row({}, { missing: 2 }, { conflicts: 1 }).state).toBe(
+        '1 difference to settle',
+      );
+    });
   });
 
   it('otherwise in sync, last is the later of the last pull and push', () => {

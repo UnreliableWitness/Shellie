@@ -934,6 +934,21 @@ describe('BrainScreen sharing', () => {
       screen.queryByRole('button', { name: 'Share with colleagues' }),
     ).not.toBeInTheDocument();
   });
+  it.each([
+    ['not shared', null, ['Share with colleagues']],
+    ['shared through git', 'company', ['Join link']],
+    ['shared through Teams', 'folder', []],
+  ] as const)('%s: offers %s what it can', async (_, home, offered) => {
+    const b = sharedBrain();
+    setup(home ? { ...b, sharing: { ...b.sharing!, home } } : undefined);
+    render(<BrainScreen brainId="b1" />);
+    await screen.findByRole('button', { name: 'More' });
+    expect(
+      ['Share with colleagues', 'Join link'].filter((name) =>
+        screen.queryByRole('button', { name }),
+      ),
+    ).toEqual(offered);
+  });
   it('pulls when a shared brain opens, and shows the join link in a box to copy', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.assign(navigator, { clipboard: { writeText } });

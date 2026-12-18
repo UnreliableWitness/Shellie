@@ -254,14 +254,22 @@ export function sensitiveValues(src: {
     github?: { owner: string; board: { title: string } | null };
   }[];
   /** Brains: their names and folders can name a customer. */
-  brains?: { name: string; path: string }[];
+  brains?: {
+    name: string;
+    path: string;
+    /** A Teams folder's path names the team and the company. */
+    sharing?: { folder?: { path: string } } | null;
+  }[];
   username?: string;
   /** Values learned at run time, such as the project and repo of an Azure Repos remote. */
   extra?: Iterable<string>;
 }): string[] {
   const out: string[] = [];
   for (const r of src.repos) out.push(r.name, r.path);
-  for (const b of src.brains ?? []) out.push(b.name, b.path);
+  for (const b of src.brains ?? []) {
+    out.push(b.name, b.path);
+    if (b.sharing?.folder) out.push(b.sharing.folder.path);
+  }
   const github = new Set(
     src.connections.flatMap((c) =>
       c.provider === 'github' && c.id ? [c.id] : [],

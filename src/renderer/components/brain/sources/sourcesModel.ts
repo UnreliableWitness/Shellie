@@ -12,9 +12,15 @@ import {
 } from '../../../../shared/brainRuns';
 import type { BotsView } from '../../../../shared/botView';
 import type { DreamView } from '../../../../shared/dreams';
+import {
+  homeLabel,
+  NEWER_SHELLIE,
+  SCRUB_AGAIN,
+  teamsSyncText,
+} from '../../../../shared/brainShare';
 import { dayStart } from '../../../../shared/time';
 import { compact, hhmm, plural, shortDate } from '../../../format';
-import { keeperElsewhere, orgName } from '../sharing';
+import { keeperElsewhere } from '../sharing';
 
 export type SourceId =
   | 'wiki'
@@ -404,7 +410,7 @@ type Needs = NonNullable<SourceRow['needs']>;
 function teamProblem(
   sharing: NonNullable<BrainView['sharing']>,
 ): { tone: SourceTone; state: string; needs: Needs } | null {
-  const org = orgName(sharing.homeOrganizationUrl);
+  const org = homeLabel(sharing);
   // A brain signed in through Shellie's own GitHub sign-in: main asked GitHub why the sign-in is refused.
   const shellie =
     sharing.signIn?.kind === 'shellie' ? sharing.signIn.user : null;
@@ -422,7 +428,9 @@ function teamProblem(
         needs: told(
           sharing.heldReason === 'unchecked'
             ? "Sending is held: the changes couldn't be checked for secrets."
-            : `Sending is held: possible secret in ${sharing.heldFile ?? 'a file'}. Open Health to scrub it.`,
+            : sharing.heldReason === 'scrub'
+              ? `${SCRUB_AGAIN}.`
+              : `Sending is held: possible secret in ${sharing.heldFile ?? 'a file'}. Open Health to scrub it.`,
         ),
       };
     case 'unreachable':
@@ -454,6 +462,24 @@ function teamProblem(
         tone: 'bad',
         state: `Can't sign in to ${org}`,
         needs: settings(`Shellie can't sign in to ${org}.`),
+      };
+    case 'noOneDrive':
+      return {
+        tone: 'warn',
+        state: "OneDrive isn't running",
+        needs: told("OneDrive isn't running; changes will go when it does."),
+      };
+    case 'noFolder':
+      return {
+        tone: 'bad',
+        state: "Can't find the Teams folder",
+        needs: told("Shellie can't find the Teams folder."),
+      };
+    case 'newer':
+      return {
+        tone: 'warn',
+        state: 'A newer Shellie',
+        needs: told(NEWER_SHELLIE),
       };
     default:
       return null;
@@ -553,6 +579,16 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
         button: 'Settle',
         action: 'open-settle',
       },
+    };
+  const teams = teamsSyncText(sharing);
+  if (teams)
+    return {
+      ...base,
+      state: teams.text,
+      ...(teams.warn && {
+        tone: 'warn',
+        needs: { text: `${teams.text}.`, button: '', action: 'none' },
+      }),
     };
   if (sharing.status === 'pending')
     return { ...base, tone: 'run', state: 'Sending changes' };

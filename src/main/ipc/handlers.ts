@@ -173,6 +173,7 @@ import {
 import { findGit } from '../services/gitBinary';
 import type { SetupFake } from '../setup/fake';
 import { refreshPath } from '../setup/refreshPath';
+import { probeGit, type ProbeDeps } from '../setup/probes';
 import { createSetupCheck } from '../setup/SetupCheck';
 import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
@@ -278,6 +279,7 @@ import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
 import { anyAzureEnvironments } from '../brain/azure/config';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
+import type { MarkerReads } from '../brain/share/folder/markers';
 import type { RepoSignInDeps } from '../brain/share/repoSignIn';
 import {
   createBrainHandlers,
@@ -369,6 +371,10 @@ export type Services = {
     userData: string;
     installId?: string;
     sync?: BrainHandlerDeps['sync'];
+    /** A brain's scratch folder, the same one the syncer gets; absent: sharing through a Teams folder is not set up. */
+    workDir?: (brainId: string) => string;
+    /** The syncer's reader of Teams folders' markers; with `workDir`. */
+    markers?: MarkerReads;
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
@@ -979,12 +985,15 @@ export function createHandlers(s: Services): Handlers {
     return result;
   };
 
-  const setupCheck = createSetupCheck({
+  const probes: ProbeDeps = {
     platform: s.platform,
     run: s.runProbe ?? runProbe,
     findGit: () => findGit(),
     readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
     home: os.homedir(),
+  };
+  const setupCheck = createSetupCheck({
+    ...probes,
     detect: detectAgentsCached,
     connections: () =>
       s.connections.list().map((c) => ({
@@ -1312,6 +1321,16 @@ export function createHandlers(s: Services): Handlers {
     remember: (values) => s.rememberSensitive?.(values),
     event: (n, p) => tel.event(n, p),
     sync: brain.sync,
+    teams: brain.workDir &&
+      brain.markers && {
+        oneDrive: () => s.platform.oneDrive(),
+        oneDriveRunning: () => s.platform.oneDriveRunning(),
+        markers: brain.markers,
+        openTeams: () => s.platform.openTeams(),
+        openOneDrive: () => s.platform.openOneDrive(),
+        probeGit: () => probeGit(probes),
+        workDir: brain.workDir,
+      },
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,

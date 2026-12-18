@@ -7,6 +7,7 @@ import {
   picturesReady,
   writeReady,
 } from '../../shared/brain';
+import { isFolderHome } from '../../shared/brainShare';
 import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
 import { BrainAsk } from '../components/brain/BrainAsk';
@@ -472,7 +473,8 @@ export function BrainScreen({
         inline
         commands={
           <>
-            {brain.sharing ? (
+            {brain.sharing &&
+            isFolderHome(brain.sharing) ? null : brain.sharing ? (
               <button
                 type="button"
                 className="btn btn-sm"

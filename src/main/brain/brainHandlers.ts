@@ -50,6 +50,7 @@ import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
 import type { BrainSync } from './share/BrainSync';
+import type { SyncRouter } from './share/SyncRouter';
 import {
   discoverCustomerBrains,
   joinBrain,
@@ -61,6 +62,7 @@ import {
   leaveBrain,
   shareBrain,
   stopSharing,
+  whenFree,
   type ShareDeps,
   type ShareResult,
 } from './share/share';
@@ -71,9 +73,27 @@ import {
   patchFacts,
   shellieOutdated,
   takeOver,
+  takeOverFolder,
 } from './share/keeper';
-import { unsentCount } from './share/gitUtil';
-import { joinLink, NEWER_SHELLIE, repoJoinLink } from '../../shared/brainShare';
+import { succeeds, unsentCount } from './share/gitUtil';
+import {
+  isFolderHome,
+  joinLink,
+  NEWER_SHELLIE,
+  repoJoinLink,
+  SCRUB_AGAIN,
+  type FolderShareResult,
+} from '../../shared/brainShare';
+import type { Platform } from '../platform/Platform';
+import { joinBrainFromFolder } from './share/folder/joinFromFolder';
+import { MARKER_MS, type MarkerReads } from './share/folder/markers';
+import { restoreMarker, shareBrainToFolder } from './share/folder/shareFolder';
+import {
+  gitOnce,
+  inspectFolder,
+  lookAtTeams,
+  type TeamsDeps,
+} from './share/folder/teams';
 import { brainActivity, forgetBrainActivity } from './activity';
 import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
@@ -123,6 +143,8 @@ import {
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
+import { removeTree } from '../fsRetry';
+import { AZURE_DIR } from '../../shared/brainAzure';
 import { brainHealth, ownFindings } from './health';
 import {
   canTakeBackOntology,
@@ -149,7 +171,10 @@ import {
   templateDiff,
 } from './scaffold';
 import type { Rasterize } from './convert';
-import { SCRUB_MIN_LENGTH, scrubBrain } from './scrub';
+import { SCRUB_MIN_LENGTH } from './scrub';
+import { scrubWithUnsent, type ScrubResult } from './share/folder/scrubUnsent';
+import { gitDirOf, scrubUnfinished } from './share/folder/scrubMarker';
+import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
 import { secretValues } from './secrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
 import { recordRun, type RunRecorder } from './runRecorder';
@@ -160,6 +185,10 @@ import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
 import { oneLine } from '../../shared/text';
+
+/** After a scrub of a brain in a Teams folder that had sent the value already. */
+const SENT_BEFORE =
+  "Files already sent stay in the Teams folder and in SharePoint's history. Change the secret itself.";
 
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
@@ -209,6 +238,12 @@ type BrainChannels =
   | 'brain:syncNow'
   | 'brain:share'
   | 'brain:joinLink'
+  | 'brain:teams:look'
+  | 'brain:teams:inspect'
+  | 'brain:teams:open'
+  | 'brain:shareFolder'
+  | 'brain:joinFolder'
+  | 'brain:fillFolderAgain'
   | 'brain:activity'
   | 'brain:runs'
   | 'brain:stopSharing'
@@ -309,7 +344,9 @@ export type BrainHandlerDeps = {
   claudeSessionFiles?: (task: Task) => string[];
   repos: () => Pick<Repo, 'id' | 'connectionId'>[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
-  broadcast: <K extends 'brain:changed' | 'brain:shareProgress'>(
+  broadcast: <
+    K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
+  >(
     event: K,
     payload: Events[K],
   ) => void;
@@ -324,8 +361,21 @@ export type BrainHandlerDeps = {
   event: (name: string, props?: TelemetryProps) => void;
   /** A brain's Azure environments and their read (createBrainAzure); absent in tests that read no Azure. */
   azure?: BrainAzure;
-  /** Keeps shared brains in step with their server (BrainSync); absent in tests that do not share. */
-  sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'>;
+  /** Keeps shared brains in step with their server or Teams folder (SyncRouter); absent in tests that do not share. */
+  sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'> &
+    Partial<Pick<SyncRouter, 'fillAgain'>>;
+  /** Sharing through a Teams folder; absent: not offered (tests that do not share that way). */
+  teams?: Pick<
+    Platform,
+    'oneDrive' | 'oneDriveRunning' | 'openTeams' | 'openOneDrive'
+  > & {
+    /** The reads of brain files OneDrive may still have to bring: the same ones `FolderSync` is given. */
+    markers: MarkerReads;
+    /** `probeGit` of the setup check. */
+    probeGit: Parameters<typeof gitOnce>[0];
+    /** A brain's scratch folder: the same one `FolderSync` is given. */
+    workDir: (brainId: string) => string;
+  };
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
   /** The run log's files, read for `brain:runs` and removed with the brain; absent in tests that read no runs. */
@@ -404,16 +454,18 @@ async function stageable(
 
 /**
  * The runner's `commit` (and, with OUTSIDE_EDIT_MESSAGE, its `beforeJob`): rebuilds index.md from the pages, then
- * stages the job's output paths and commits them when anything changed, nothing else.
+ * stages the job's output paths and commits them when anything changed, nothing else. `onlyForPages`: as `refreshIndex`.
  */
 export function commitJobOutput(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
   message: string,
   brainName = 'Brain',
+  o: { onlyForPages?: boolean } = {},
 ): Promise<void> {
   return withBrainGit(brainDir, async () => {
-    await rebuildIndex(brainDir, brainName);
+    if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
+      await rebuildIndex(brainDir, brainName);
     const paths = await stageable(git, brainDir);
     if (!paths.length) return;
     await git.run(brainDir, ['add', '-A', '--', ...paths]);
@@ -471,17 +523,45 @@ export function discardJobOutput(
   });
 }
 
+/** Whether what index.md lists differs from what it was when index.md was last committed. */
+async function pagesMoved(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+): Promise<boolean> {
+  const at = (
+    await git.run(dir, ['log', '-1', '--format=%H', '--', 'index.md'])
+  ).trim();
+  if (!at) return true;
+  const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
+  if (!(await succeeds(git, dir, ['diff', '--quiet', at, '--', ...listed])))
+    return true;
+  const added = await git.run(dir, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--exclude-standard',
+    '--',
+    ...listed,
+  ]);
+  // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
+  return added.split('\0').some((f) => f.endsWith('.md'));
+}
+
 /**
  * index.md rebuilt from the pages outside a job (a page added by hand, an older brain) and committed alone, so a
- * human's wiki edits stay outside edits. True when the index changed.
+ * human's wiki edits stay outside edits. True when the index changed. `onlyForPages`, for a brain in a Teams folder:
+ * not when the pages are as the last index was made from, so two versions of Shellie that write the same pages
+ * differently never answer each other.
  */
 export async function refreshIndex(
   git: GitClient,
   brainDir: string,
   brainName: string,
+  o: { onlyForPages?: boolean } = {},
 ): Promise<boolean> {
   // Under the git queue like a job's commit, so the two rebuilds never interleave.
   return withBrainGit(brainDir, async () => {
+    if (o.onlyForPages && !(await pagesMoved(git, brainDir))) return false;
     if (!(await rebuildIndex(brainDir, brainName))) return false;
     await git.run(brainDir, ['add', '--', 'index.md']);
     await git.run(brainDir, [
@@ -673,12 +753,17 @@ export function createBrainHandlers(
     )
       throw new Error('The folder is not a brain; it was not deleted');
     if (b.terminal) await d.terminals?.kill(b.terminal.id);
+    const scratch = d.teams?.workDir(id);
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
     forgetBrainActivity(b.path);
     // Archiving keeps the log; only a brain gone from this computer loses it.
     await d.runLog?.remove(id);
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
+    if (scratch)
+      await removeTree(scratch).catch((e: unknown) =>
+        console.error('[brain] scratch folder not removed', errorMessage(e)),
+      );
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
   };
@@ -720,6 +805,19 @@ export function createBrainHandlers(
       }),
     now: d.now,
   };
+  const teams = () => {
+    if (!d.teams)
+      throw new Error('Sharing through a Teams folder is not set up');
+    return d.teams;
+  };
+  const gitLook = gitOnce(() => teams().probeGit());
+  const teamsDeps = (): TeamsDeps => ({
+    brains: d.brains,
+    connections: d.connections,
+    markers: teams().markers,
+    oneDrive: teams().oneDrive,
+    git: gitLook,
+  });
   /** The shared brains found per connection this app session (the Join card). */
   const discovered: DiscoverCache = new Map();
   const brainOf = (id: string): Brain => {
@@ -727,18 +825,51 @@ export function createBrainHandlers(
     if (!b) throw new Error(`Unknown brain ${id}`);
     return b;
   };
+  /** A brain in a Teams folder as the exchange takes it; null for any other, and where that way is not set up. */
+  const folderBrainOf = (b: Brain): FolderBrain | null =>
+    d.teams && b.sharing?.folder && isFolderHome(b.sharing)
+      ? {
+          git: d.git,
+          dir: b.path,
+          folder: b.sharing.folder.path,
+          work: d.teams.workDir(b.id),
+          installDir: b.sharing.folder.installDir,
+          // the syncer's to know, from the folder's marker
+          root: '',
+        }
+      : null;
   /** Scrubs the values in one pass; a failure says what to do and nothing of a value (an error may hold a path named after it). */
-  const scrubOrSay = async (dir: string, values: string[]) => {
+  const scrubOrSay = async (b: Brain, values: string[]) => {
+    const folder = isFolderHome(b.sharing);
+    const scrub = () => scrubWithUnsent(d.git, b.path, values, { folder });
+    if (!folder) return saidPlainly(scrub);
+    let r: ScrubResult = { files: 0, skipped: 0 };
+    // Under the brain's lock: no sync or job is half-way while commits are made again.
+    await whenFree(b.path, async () => {
+      r = await saidPlainly(scrub, b.path);
+    });
+    return r.sentBefore ? { ...r, note: SENT_BEFORE } : r;
+  };
+  /** `folder`: the brain's folder when it is in a Teams folder, where a scrub that broke off holds it. */
+  const saidPlainly = async (
+    scrub: () => Promise<ScrubResult>,
+    folder?: string,
+  ) => {
     try {
-      return await scrubBrain(d.git, dir, values);
+      return await scrub();
     } catch (e) {
       console.error('[brain] scrub failed', e instanceof Error ? e.name : '');
+      if (folder && (await scrubUnfinished(await gitDirOf(d.git, folder))))
+        throw new Error(`The scrub stopped halfway. ${SCRUB_AGAIN}.`);
       throw new Error(
         'The scrub stopped halfway; check the brain folder with git status and try again',
       );
     }
   };
-  /** After a scrub: a shared brain held for a secret folds its unsent commits into one, so the old text never goes out. */
+  /**
+   * After a scrub: a shared brain held for a secret folds its unsent commits into one, so the old text never goes out
+   * (in a Teams folder the scrub itself cleaned them), and sends.
+   */
   const afterScrub = async (id: string) => {
     if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
       await d.sync
@@ -779,15 +910,21 @@ export function createBrainHandlers(
     return { ...b, sharing };
   };
   const projectOf = (id: string) => connectionProject(d.connections, id);
+  /** How many commits the server, or the Teams folder, does not have yet. */
+  const waitingToSend = async (b: Brain): Promise<number> => {
+    if (!isFolderHome(b.sharing)) return unsentCount(d.git, b.path);
+    const folder = folderBrainOf(b);
+    return folder ? (await unsentOf(folder)).length : 0;
+  };
   /** Health costs git calls, a ledger scan and reading every source: only for `brain:get`. */
   const view = async (b: Brain, withHealth = false): Promise<BrainView> => {
     const jobs = d.runner.jobs(b.id);
     const paused = jobs.some((j) => j.status === 'paused');
     // A stale index (a page added by hand) is rebuilt here, never while a job writes the brain.
     if (withHealth && !d.runner.running(b.id))
-      await refreshIndex(d.git, b.path, b.name).catch((e: unknown) =>
-        console.error('[brain] index not rebuilt', e),
-      );
+      await refreshIndex(d.git, b.path, b.name, {
+        onlyForPages: isFolderHome(b.sharing),
+      }).catch((e: unknown) => console.error('[brain] index not rebuilt', e));
     // A source with a capture queued or running is not "uncaptured": a job is on it.
     const inFlight = jobs.flatMap((j) =>
       SOURCE_JOB_KINDS.has(j.kind) &&
@@ -815,7 +952,7 @@ export function createBrainHandlers(
     // Only the brain page (brain:get) reads ahead; the list refetches on every change and starts no git for it.
     const [ahead, keeper] = b.sharing
       ? await Promise.all([
-          withHealth ? unsentCount(d.git, b.path).catch(() => 0) : undefined,
+          withHealth ? waitingToSend(b).catch(() => 0) : undefined,
           myInstall().then((me) => keeperOf(b.path, me)),
         ])
       : [undefined, null];
@@ -975,7 +1112,7 @@ export function createBrainHandlers(
     changed(id);
   };
 
-  return privateOntologyErrors({
+  return privateErrors({
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
     'brainHome:remove': async () => d.home.remove(),
@@ -1482,7 +1619,10 @@ export function createBrainHandlers(
       d.runner.resume(id);
     },
     'brain:syncNow': async (id) => {
-      if (!live(id).sharing || !d.sync) return;
+      const { sharing } = live(id);
+      if (!sharing || !d.sync) return;
+      // With a Teams folder one sync sends and reads.
+      if (isFolderHome(sharing)) return d.sync.pull(id, { byHand: true });
       // The person's Sync now: both are logged by hand.
       await d.sync.pull(id, { byHand: true });
       await d.sync.push(id, { byHand: true });
@@ -1504,8 +1644,67 @@ export function createBrainHandlers(
         d.event('brain.share', { home, outcome });
       }
     },
+    'brain:teams:look': async () => lookAtTeams(teamsDeps()),
+    'brain:teams:inspect': async (folder) => inspectFolder(teamsDeps(), folder),
+    'brain:teams:open': async (what) =>
+      what === 'onedrive' ? teams().openOneDrive() : teams().openTeams(),
+    'brain:shareFolder': async (input) => {
+      let outcome: FolderShareResult['status'] | 'failed' = 'failed';
+      try {
+        live(input.brainId);
+        const r = await shareBrainToFolder(
+          {
+            ...shareDeps,
+            connections: d.connections,
+            markers: teams().markers,
+            workDir: teams().workDir,
+          },
+          input,
+        );
+        outcome = r.status;
+        if (r.status === 'shared') d.remember([r.folder]);
+        changed(input.brainId);
+        return r;
+      } finally {
+        d.event('brain.share', { home: 'folder', outcome });
+      }
+    },
+    'brain:joinFolder': async (input) => {
+      const how = {
+        home: 'folder',
+        via: input.via === 'card' ? 'card' : 'folder',
+      };
+      let b: Brain;
+      try {
+        b = await joinBrainFromFolder(
+          {
+            ...joinDeps,
+            markers: teams().markers,
+            workDir: teams().workDir,
+            joinProgress: (p) => d.broadcast('brain:joinProgress', p),
+          },
+          input,
+        );
+      } catch (e) {
+        d.event('brain.join', { ...how, outcome: joinOutcome(e) });
+        throw e;
+      }
+      d.event('brain.join', { ...how, outcome: 'joined' });
+      d.remember([b.name, b.path, path.resolve(input.folder)]);
+      changed(b.id);
+      return b;
+    },
+    'brain:fillFolderAgain': async (id) => {
+      const b = live(id);
+      if (!d.sync?.fillAgain) throw new Error('This brain does not sync here');
+      await restoreMarker({ git: d.git, markers: teams().markers }, b);
+      await d.sync.fillAgain(id);
+      changed(id);
+    },
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
+      // A Teams folder has no link: the colleague finds the folder in Teams.
+      if (sharing.home === 'folder') return null;
       if (sharing.home === 'repo') return repoJoinLink(sharing.remoteUrl);
       return joinLink({
         organizationUrl: sharing.homeOrganizationUrl,
@@ -1558,7 +1757,19 @@ export function createBrainHandlers(
     'brain:handOver': (id, target) =>
       keeperChange(id, (dir, me) => handOver(d.git, dir, me, target)),
     'brain:takeOver': (id) =>
-      keeperChange(id, (dir, me) => takeOver(d.git, dir, me, now())),
+      keeperChange(id, async (dir, me) => {
+        const folder = folderBrainOf(brainOf(id));
+        return folder
+          ? takeOverFolder(
+              d.git,
+              folder,
+              me,
+              now(),
+              { running: await teams().oneDriveRunning() },
+              (at) => teams().markers.read(at, MARKER_MS),
+            )
+          : takeOver(d.git, dir, me, now());
+      }),
     'brain:previewJoin': async (link, pat) => {
       const p = await previewJoin(joinDeps, link, { pat });
       const problem = p.github?.problem?.kind;
@@ -1634,7 +1845,7 @@ export function createBrainHandlers(
     'brain:scrub': async (id, value) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
-      const r = await scrubOrSay(b.path, [value]);
+      const r = await scrubOrSay(b, [value]);
       await afterScrub(id);
       return r;
     },
@@ -1656,9 +1867,10 @@ export function createBrainHandlers(
       );
       if (!found.length) return { values: 0, files: 0 };
       // One pass and one commit for all of them; a file two values touched counts once.
-      const r = await scrubOrSay(b.path, found);
+      const r = await scrubOrSay(b, found);
       await afterScrub(id);
-      return { values: found.length, files: r.files };
+      const { skipped: _, ...told } = r;
+      return { values: found.length, ...told };
     },
     'brain:verify': async (id, page) => {
       const b = brainOf(id);
@@ -1860,25 +2072,35 @@ export function createBrainHandlers(
 export const ONTOLOGY_FAILED_PUBLIC =
   'An ontology call failed; its reason can name pages, kinds or people, so it is not sent.';
 
+export const TEAMS_FAILED_PUBLIC =
+  'A Teams folder call failed; its reason can name a folder, project or person, so it is not sent.';
+
+/** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
+const TEAMS_CHANNEL =
+  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain)$/;
+
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
- * (the brain's slug) or a colleague. The person is shown the full sentence; telemetry gets a fixed one.
+ * (the brain's slug) or a colleague, and those of a Teams folder. The person is shown the full sentence; telemetry gets
+ * a fixed one.
  */
-function privateOntologyErrors<H extends object>(handlers: H): H {
+function privateErrors<H extends object>(handlers: H): H {
   const out = handlers as Record<string, unknown>;
   for (const [channel, fn] of Object.entries(out)) {
-    if (!channel.startsWith('brain:ontology:') || typeof fn !== 'function')
-      continue;
+    const said = channel.startsWith('brain:ontology:')
+      ? ONTOLOGY_FAILED_PUBLIC
+      : TEAMS_CHANNEL.test(channel)
+        ? TEAMS_FAILED_PUBLIC
+        : null;
+    if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {
       try {
         return await call(...args);
       } catch (e) {
-        const err = new PrivateMessageError(
-          errorMessage(e),
-          ONTOLOGY_FAILED_PUBLIC,
-          { cause: e },
-        );
+        const err = new PrivateMessageError(errorMessage(e), said, {
+          cause: e,
+        });
         if (e instanceof Error && e.stack) err.stack = e.stack;
         throw err;
       }
