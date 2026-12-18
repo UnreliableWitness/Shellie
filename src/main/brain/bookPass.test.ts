@@ -8,7 +8,12 @@ import {
   type Brain,
   type BrainJob,
 } from '../../shared/brain';
-import { createBookHooks, MAX_BOOK_ATTEMPTS } from './bookPass';
+import {
+  anyPending,
+  createBookHooks,
+  kindPending,
+  MAX_BOOK_ATTEMPTS,
+} from './bookPass';
 
 const VALID = JSON.stringify({
   chapters: [{ title: 'T', summary: 's', intro: 'i', pages: [] }],
@@ -20,6 +25,27 @@ describe('isBookJob', () => {
     expect(isBookJob({ kind: 'sync', background: false })).toBe(false);
     expect(isBookJob({ kind: 'pictures', background: true })).toBe(false);
     expect(isBookJob({ kind: 'capture', background: false })).toBe(false);
+  });
+});
+
+describe('anyPending and kindPending', () => {
+  const runner = (jobs: Pick<BrainJob, 'kind' | 'status'>[]) => ({
+    jobs: (id: string) => (id === 'b' ? (jobs as BrainJob[]) : []),
+  });
+
+  it('count a queued, running or paused job of the brain, not a done, failed or stopped one', () => {
+    for (const status of ['queued', 'running', 'paused'] as const) {
+      const r = runner([{ kind: 'tidy', status }]);
+      expect(anyPending(r, 'b')).toBe(true);
+      expect(kindPending(r, 'b', 'tidy')).toBe(true);
+      expect(kindPending(r, 'b', 'sync')).toBe(false);
+      expect(anyPending(r, 'other')).toBe(false);
+    }
+    for (const status of ['done', 'failed', 'stopped'] as const) {
+      const r = runner([{ kind: 'tidy', status }]);
+      expect(anyPending(r, 'b')).toBe(false);
+      expect(kindPending(r, 'b', 'tidy')).toBe(false);
+    }
   });
 });
 
