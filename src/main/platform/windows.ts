@@ -1,14 +1,16 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   ONEDRIVE_TIMEOUT_MS,
   type Command,
   type OneDriveAccount,
+  type OneDriveLibrary,
   type Platform,
   type RunCommand,
 } from './Platform';
+import { isInside } from '../paths';
 import { run as execRun } from './run';
 import { spawnDetached } from './spawnDetached';
 import { npmWay, scriptWay, wingetWay } from './setupWays';
@@ -156,6 +158,58 @@ function repairRoots(
   });
 }
 
+/** The `MountPoint` of every key in `reg query HKCU\Software\SyncEngines\Providers\OneDrive /s`: each folder OneDrive syncs. */
+export const parseMountPoints = (out: string): string[] =>
+  [...out.matchAll(/^[ \t]+MountPoint[ \t]+REG_\w+[ \t]+(.*)$/gim)]
+    .map((m) => m[1].trim())
+    .filter((p) => path.win32.isAbsolute(p));
+
+/** The names `name` can stand for: each stretch the console could not print was one or more letters beyond ASCII. */
+const readsAs = (name: string): RegExp =>
+  new RegExp(
+    `^${name
+      .split(/\ufffd+/)
+      .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('[\\u0080-\\uffff]+')}$`,
+    'i',
+  );
+
+/**
+ * A path the console could not print, found by listing the folders under the home folder (whose own name is known).
+ * Null when it is not under there, or when not exactly one folder fits.
+ */
+function underHome(
+  broken: string,
+  home: string,
+  folders: (dir: string) => string[],
+): string | null {
+  const parts = broken.split('\\').filter(Boolean);
+  const homeParts = home.split('\\').filter(Boolean);
+  if (!homeParts.every((p, i) => readsAs(parts[i] ?? '').test(p))) return null;
+  let at = home;
+  for (const part of parts.slice(homeParts.length)) {
+    const fits = part.includes(UNREADABLE)
+      ? folders(at).filter((n) => readsAs(part).test(n))
+      : [part];
+    if (fits.length !== 1) return null;
+    at = path.win32.join(at, fits[0]);
+  }
+  return at;
+}
+
+const foldersIn = (dir: string): string[] => {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => !e.isFile())
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+};
+
+/** What OneDrive syncs changes when the person does something, and starting processes is slow here. */
+const REGISTRY_MS = 60_000;
+
 /** Windows: PowerShell 7 if installed, else Windows PowerShell 5.1. */
 export function windowsPlatform(
   env: NodeJS.ProcessEnv,
@@ -163,13 +217,16 @@ export function windowsPlatform(
     which: (name: string) => string | null;
     exists?: (p: string) => boolean;
     run?: RunCommand;
+    folders?: (dir: string) => string[];
+    now?: () => number;
   },
 ): Platform {
   const run = deps.run ?? execRun;
+  const now = deps.now ?? (() => performance.now());
+  const home = env.USERPROFILE ?? os.homedir();
   const t = { timeoutMs: ONEDRIVE_TIMEOUT_MS };
   const localAppData =
-    env.LOCALAPPDATA ??
-    path.win32.join(env.USERPROFILE ?? os.homedir(), 'AppData', 'Local');
+    env.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local');
   const oneDriveExe = path.win32.join(
     localAppData,
     'Microsoft',
@@ -178,13 +235,55 @@ export function windowsPlatform(
   );
   const start = async (target: string) =>
     (await run('cmd', ['/c', 'start', '', target], t)).code === 0;
-  const oneDriveAccounts = async (): Promise<OneDriveAccount[]> => {
-    const r = await run(
-      'reg',
-      ['query', 'HKCU\\Software\\Microsoft\\OneDrive\\Accounts', '/s'],
-      t,
-    );
-    return r.code === 0 ? parseOneDriveAccounts(r.stdout) : [];
+  type Registry = { accounts: OneDriveAccount[]; mounts: string[] };
+  let known: Registry = { accounts: [], mounts: [] };
+  /** Null: the question did not start or ran out of time, which is no answer. */
+  const query = async (key: string): Promise<string | null> => {
+    const r = await run('reg', ['query', key, '/s'], t);
+    return r.code === -1 ? null : r.code === 0 ? r.stdout : '';
+  };
+  const readRegistry = async (): Promise<Registry> => {
+    const said = await query('HKCU\\Software\\Microsoft\\OneDrive\\Accounts');
+    const accounts =
+      said === null ? known.accounts : parseOneDriveAccounts(said);
+    const engines = accounts.some((a) => a.kind === 'work')
+      ? await query('HKCU\\Software\\SyncEngines\\Providers\\OneDrive')
+      : '';
+    known = {
+      accounts,
+      mounts: engines === null ? known.mounts : parseMountPoints(engines),
+    };
+    return known;
+  };
+  let asked: { at: number; answer: Promise<Registry> } | null = null;
+  /** The registry as it was at most a minute ago: a guide looks every few seconds. */
+  const registry = (): Promise<Registry> => {
+    if (!asked || now() - asked.at >= REGISTRY_MS)
+      asked = { at: now(), answer: readRegistry() };
+    return asked.answer;
+  };
+  /** The folders added with "Sync"; `accounts` as they can be used, the registry's as it printed them. */
+  const librariesOf = (
+    r: Registry,
+    accounts: OneDriveAccount[],
+  ): OneDriveLibrary[] => {
+    // entries stay after signing out
+    if (!accounts.some((a) => a.kind === 'work')) return [];
+    const inAccount = (p: string) =>
+      [...r.accounts, ...accounts].some((a) => isInside(a.root, p, path.win32));
+    const found = new Map<string, OneDriveLibrary>();
+    for (const mount of r.mounts) {
+      if (inAccount(mount)) continue;
+      const at = mount.includes(UNREADABLE)
+        ? underHome(mount, home, deps.folders ?? foldersIn)
+        : path.win32.resolve(mount);
+      if (at && !inAccount(at) && exists(at) && !found.has(at.toLowerCase()))
+        found.set(at.toLowerCase(), {
+          path: at,
+          name: path.win32.basename(at),
+        });
+    }
+    return [...found.values()];
   };
   const oneDriveRunning = async () => {
     const r = await run(
@@ -373,11 +472,13 @@ export function windowsPlatform(
     killTree: windowsKillTree,
     spawnDetached,
     oneDrive: async () => {
-      const accounts = await oneDriveAccounts();
+      const r = await registry();
+      const accounts = repairRoots(r.accounts, env);
       return {
-        installed: accounts.length > 0 || exists(oneDriveExe),
+        installed: r.accounts.length > 0 || exists(oneDriveExe),
         running: await oneDriveRunning(),
-        accounts: repairRoots(accounts, env),
+        accounts,
+        libraries: librariesOf(r, accounts),
       };
     },
     oneDriveRunning,

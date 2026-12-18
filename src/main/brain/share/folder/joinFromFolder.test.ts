@@ -57,6 +57,11 @@ afterEach(() =>
 );
 
 describe('joinBrainFromFolder', () => {
+  it('keeps whether something syncs the folder', async () => {
+    const b = await join({ ...bert.deps, synced: async (p) => p !== folder });
+    expect(b.sharing?.folder?.synced).toBe(false);
+  });
+
   it('gives a second machine the same files, its own identity and a members line', async () => {
     const there = await filesUnder(folder);
     const b = await join();

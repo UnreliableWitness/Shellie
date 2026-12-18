@@ -32,17 +32,20 @@ export async function attempt(
   }
 }
 
+/** On a Mac without Apple's command line tools this is no git: running it opens a window that offers to install them. */
+const APPLE_GIT = '/usr/bin/git';
+
 export async function probeGit(d: ProbeDeps): Promise<Result> {
   const unknown: Result = { id: 'git', state: 'unknown', detail: null };
-  // On a Mac the git on PATH is a stub that offers to install the tools, so ask without running it.
-  const tools = d.platform.gitToolsProbe?.();
+  const git = d.findGit();
+  if (!git) return { id: 'git', state: 'missing', detail: null };
+  // Ask for the tools without running the stub; another git (Homebrew, Nix, MacPorts) works without them.
+  const tools = git === APPLE_GIT ? d.platform.gitToolsProbe?.() : undefined;
   if (tools) {
     const r = await attempt(d, tools);
     if (!r) return unknown;
     if (r.code !== 0) return { id: 'git', state: 'missing', detail: null };
   }
-  const git = d.findGit();
-  if (!git) return { id: 'git', state: 'missing', detail: null };
   const r = await attempt(d, { command: git, args: ['--version'] });
   const version = r?.code === 0 ? r.stdout.match(/\d+(\.\d+)+\S*/)?.[0] : null;
   return version ? { id: 'git', state: 'ok', detail: version } : unknown;

@@ -100,8 +100,11 @@ export async function lookAtTeams(d: TeamsDeps): Promise<TeamsLook> {
   const [state, git] = await Promise.all([d.oneDrive(), d.git()]);
   const work = state.accounts.filter((a) => a.kind === 'work');
   const [folders, found] = await Promise.all([
-    channelFolders(work),
-    findBrainFolders(work.map((a) => a.root)),
+    channelFolders(work, state.libraries),
+    findBrainFolders([
+      ...work.map((a) => a.root),
+      ...state.libraries.map((l) => l.path),
+    ]),
   ]);
   return {
     oneDrive: oneDriveOf(state),
@@ -110,6 +113,14 @@ export async function lookAtTeams(d: TeamsDeps): Promise<TeamsLook> {
     brains: await Promise.all(found.map((at) => readBrain(d, at))),
   };
 }
+
+/** Asks whether OneDrive syncs a folder. */
+export const syncedBy =
+  (oneDrive: TeamsDeps['oneDrive']) =>
+  async (folder: string): Promise<boolean> => {
+    const { accounts, libraries } = await oneDrive();
+    return isSynced(folder, accounts, libraries);
+  };
 
 /** Whether `p` is a folder this person may add files to, as far as the system tells. */
 export const canAddTo = (p: string): Promise<boolean> =>
@@ -195,7 +206,7 @@ export async function inspectFolder(
   // whether there is a copy cannot be told: then the brain is not ready either
   const copy = brain ? await hasCopy(brain.path).catch(() => null) : false;
   return {
-    synced: isSynced(p, state.accounts),
+    synced: isSynced(p, state.accounts, state.libraries),
     brain: brain && copy === null ? { ...brain, ready: false } : brain,
     duplicateMarker: copy ?? false,
     writable,

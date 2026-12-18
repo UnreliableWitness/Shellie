@@ -1,6 +1,7 @@
 import type { TeamsLook } from '../../../../shared/brainShare';
 import { api, tryInvoke } from '../../../api';
 import { useStore } from '../../../store';
+import { OpenSetup } from '../share/ShareParts';
 
 const parts = (p: string) => p.split(/[\\/]/).filter(Boolean);
 /** A folder's own name. */
@@ -29,9 +30,7 @@ function OpenApp({
     </button>
   );
 }
-export const OpenTeams = ({ label = 'Open Teams' }: { label?: string }) => (
-  <OpenApp what="teams" label={label} />
-);
+export const OpenTeams = () => <OpenApp what="teams" label="Open Teams" />;
 
 /** What to do about OneDrive, as the look found it; nothing when it is fine or not looked at yet. */
 export function OneDriveHelp({ look }: { look: TeamsLook | null }) {
@@ -45,6 +44,21 @@ export function OneDriveHelp({ look }: { look: TeamsLook | null }) {
     <div className="share-row">
       <OpenApp what="onedrive" label="Open OneDrive" />
     </div>
+  );
+}
+
+/** What to do about a git that is missing or too old, in a Teams guide: the look goes on asking. */
+export function GitHelp({ git }: { git: TeamsLook['git'] | undefined }) {
+  return (
+    <>
+      <p className="small">
+        {git === 'old' ? 'Update git' : 'Install git'}, then come back here.
+        Shellie goes on when it is there.
+      </p>
+      <div className="share-row">
+        <OpenSetup />
+      </div>
+    </>
   );
 }
 

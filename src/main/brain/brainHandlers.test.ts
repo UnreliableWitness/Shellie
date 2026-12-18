@@ -2394,6 +2394,7 @@ describe('brain handlers', () => {
             installed: true,
             running: true,
             accounts: [{ kind: 'work', name: 'Contoso', root }],
+            libraries: [],
           }),
           oneDriveRunning: async () => true,
           markers: new MarkerReads(),
@@ -2427,6 +2428,7 @@ describe('brain handlers', () => {
       await brains.patch(v.id, { archived: true });
       const b = await h['brain:joinFolder']({ folder: r.folder, via: 'card' });
       expect(b.sharing?.folder?.path).toBe(r.folder);
+      expect(b.sharing?.folder?.synced).toBe(true);
       expect(broadcasts).toContainEqual([
         'brain:joinProgress',
         { folder: r.folder, read: 1, of: 1 },
@@ -2441,6 +2443,16 @@ describe('brain handlers', () => {
         ['brain.share', { home: 'folder', outcome: 'shared' }],
         ['brain.join', { home: 'folder', via: 'card', outcome: 'joined' }],
       ]);
+    });
+
+    it('a share to a folder nothing syncs says so', async () => {
+      const own = path.join(userData, 'Own');
+      await fs.mkdir(own);
+      const v = await h['brain:create'](NEW);
+      expect(
+        await h['brain:shareFolder']({ brainId: v.id, parent: own }),
+      ).toMatchObject({ status: 'shared', synced: false });
+      expect(brains.get(v.id)?.sharing?.folder?.synced).toBe(false);
     });
 
     it('a failure shows its reason to the person only', async () => {

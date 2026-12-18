@@ -64,6 +64,7 @@ const api = (over: FakeHandlers = {}) =>
     'brain:shareFolder': () => ({
       status: 'shared',
       folder: '/x',
+      synced: true,
       text: 'We keep the Acme brain in this channel now.\n1. Update Shellie.',
     }),
     ...over,
@@ -291,7 +292,7 @@ describe('the Teams guide', () => {
     });
   });
 
-  it('shared: the text to paste, Copy the text, Open the channel, Done; and it stops looking', async () => {
+  it('shared: the text to paste, Copy the text, Open Teams, Done; and it stops looking', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     const { a } = await toCheck();
     Object.defineProperty(navigator, 'clipboard', {
@@ -303,11 +304,16 @@ describe('the Teams guide', () => {
       await screen.findByText(/We keep the Acme brain in this channel now/),
     ).toBeInTheDocument();
     expect(screen.getByText('Shared. Tell your colleagues')).toBeVisible();
+    expect(
+      screen.getByText(
+        "The brain is in the channel's folder. OneDrive uploads it; that can take a few minutes.",
+      ),
+    ).toBeInTheDocument();
     await click('Copy the text');
     expect(writeText).toHaveBeenCalledWith(
       'We keep the Acme brain in this channel now.\n1. Update Shellie.',
     );
-    await click('Open the channel');
+    await click('Open Teams');
     expect(a.calls).toContainEqual({
       channel: 'brain:teams:open',
       args: ['teams'],
@@ -352,7 +358,7 @@ describe('the Teams guide', () => {
       'brain:shareFolder': () =>
         ++n === 1
           ? { status: 'secrets', files: ['sources/a.md'] }
-          : { status: 'shared', folder: '/x', text: 'Pasted' },
+          : { status: 'shared', folder: '/x', text: 'Pasted', synced: true },
       'brain:scrubFound': () => ({ values: 1, files: 1 }),
     });
     await click('Share in Webshop - General');
@@ -377,6 +383,57 @@ describe('the Teams guide', () => {
       kind: 'settings',
       section: 'user-computer',
     });
+  });
+
+  it.each([
+    [
+      'old',
+      '2.30.0',
+      'This is git 2.30.0. Shellie needs 2.33 or newer.',
+      'Update git, then come back here. Shellie goes on when it is there.',
+    ],
+    [
+      'missing',
+      null,
+      "Git isn't installed",
+      'Install git, then come back here. Shellie goes on when it is there.',
+    ],
+  ] as const)(
+    'git that is %s is said when the step opens, with no Share button until it is good',
+    async (git, gitVersion, says, help) => {
+      look = { ...look, git, gitVersion };
+      const { a } = await toCheck();
+      expect(screen.getByRole('alert')).toHaveTextContent(says);
+      expect(screen.getByText(help)).toBeInTheDocument();
+      expect(button('Open setup')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Share in/ })).toBeNull();
+      expect(button('Choose another folder')).toBeInTheDocument();
+      look = { ...look, git: 'ok', gitVersion: '2.47.1' };
+      await lookAgain();
+      expect(
+        await screen.findByRole('button', { name: /^Share in/ }),
+      ).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(count(a, 'brain:shareFolder')).toBe(0);
+    },
+  );
+
+  it('shared to a folder nothing syncs: says so, and not that OneDrive uploads it', async () => {
+    await toCheck({
+      'brain:shareFolder': () => ({
+        status: 'shared',
+        folder: '/x',
+        text: 'Pasted',
+        synced: false,
+      }),
+    });
+    await click('Share in Webshop - General');
+    expect(
+      await screen.findByText(
+        'The brain is in the folder you chose. Nothing seems to sync that folder, so colleagues only get it if something does.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/OneDrive uploads it/)).toBeNull();
   });
 
   it('an error shows in the step, and another folder can be chosen', async () => {
@@ -527,7 +584,7 @@ describe('waiting for the sync, through Teams', () => {
       'brain:shareFolder': () =>
         ++n === 1
           ? syncing
-          : { status: 'shared', folder: '/x', text: 'Pasted' },
+          : { status: 'shared', folder: '/x', text: 'Pasted', synced: true },
     });
     await click('Share in Webshop - General');
     await screen.findByText('Syncing first. Shellie shares when that is done…');
@@ -601,7 +658,12 @@ describe('waiting for the sync, through Teams', () => {
 
 describe('a share belongs to the brain, not to the card', () => {
   const syncing = { status: 'syncing' } as const;
-  const shared = { status: 'shared', folder: '/x', text: 'Pasted' } as const;
+  const shared = {
+    status: 'shared',
+    folder: '/x',
+    text: 'Pasted',
+    synced: true,
+  } as const;
   /** A share that waits on its sync, with the card closed. */
   const waitClosed = async (over: FakeHandlers) => {
     let n = 0;

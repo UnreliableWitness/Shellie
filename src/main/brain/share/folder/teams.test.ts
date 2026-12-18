@@ -61,6 +61,7 @@ beforeEach(async () => {
     installed: true,
     running: true,
     accounts: [{ kind: 'work', name: 'Contoso', root: work }],
+    libraries: [],
   };
   d = {
     brains: { list: () => brains },
@@ -127,6 +128,18 @@ describe('lookAtTeams', () => {
     });
   });
 
+  it('a library added with Sync is a channel folder, and is searched', async () => {
+    const at = path.join(tmp, 'Contoso', 'Webshop - General');
+    await brain('../Contoso/Webshop - General/Shellie brain - Webshop');
+    state.libraries = [{ name: 'Webshop - General', path: at }];
+    const l = await lookAtTeams(d);
+    expect(l.folders).toEqual([
+      { name: 'Webshop - General', path: at, account: 'Contoso' },
+    ]);
+    expect(l.brains).toMatchObject([{ project: 'webshop', ready: true }]);
+    expect((await inspectFolder(d, at)).synced).toBe(true);
+  });
+
   it('an archived brain of the project is not one the person has; a project not added has no connection', async () => {
     await brain('Shellie brain - Webshop');
     await brain('Shellie brain - Z', { project: 'Elsewhere' });
@@ -150,13 +163,14 @@ describe('lookAtTeams', () => {
       installed: true,
       running: true,
       accounts: [{ kind: 'personal', name: 'Personal', root: work }],
+      libraries: [],
     };
     expect(await lookAtTeams(d)).toMatchObject({
       oneDrive: 'personalOnly',
       folders: [],
       brains: [],
     });
-    state = { installed: false, running: false, accounts: [] };
+    state = { installed: false, running: false, accounts: [], libraries: [] };
     expect((await lookAtTeams(d)).oneDrive).toBe('missing');
   });
 

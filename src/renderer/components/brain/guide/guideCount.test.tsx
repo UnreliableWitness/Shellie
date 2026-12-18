@@ -21,7 +21,12 @@ import { forgetGuides } from './guideCount';
 
 const CHANNEL = '/od/Webshop - General';
 const FOLDER = `${CHANNEL}/Shellie brain - Webshop`;
-const SHARED: FolderShareResult = { status: 'shared', folder: 'x', text: 'y' };
+const SHARED: FolderShareResult = {
+  status: 'shared',
+  folder: 'x',
+  text: 'y',
+  synced: true,
+};
 let look: TeamsLook;
 
 beforeEach(() => {

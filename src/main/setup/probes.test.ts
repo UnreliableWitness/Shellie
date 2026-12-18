@@ -80,6 +80,31 @@ describe('probeGit', () => {
     );
     expect((await probeGit(d)).state).toBe('ok');
   });
+  it('takes another git on a Mac without command line tools', async () => {
+    const tools = { command: 'xcode-select', args: ['-p'] };
+    for (const git of ['/opt/homebrew/bin/git', '/opt/local/bin/git']) {
+      const { d, calls } = deps(
+        {
+          'xcode-select -p': { code: 2, stdout: '' },
+          [`${git} --version`]: ok('git version 2.47.1'),
+        },
+        { platform: platform(tools), findGit: () => git },
+      );
+      expect(await probeGit(d)).toMatchObject({
+        state: 'ok',
+        detail: '2.47.1',
+      });
+      expect(calls).toEqual([`${git} --version`]);
+    }
+  });
+  it('never runs the git of Apple when its tools could not be asked about', async () => {
+    const { d, calls } = deps(
+      { 'xcode-select -p': 'throw' },
+      { platform: platform({ command: 'xcode-select', args: ['-p'] }) },
+    );
+    expect((await probeGit(d)).state).toBe('unknown');
+    expect(calls).toEqual(['xcode-select -p']);
+  });
   it('is unknown when git hangs, throws or prints nothing readable', async () => {
     for (const r of [
       { code: -1, stdout: '' },

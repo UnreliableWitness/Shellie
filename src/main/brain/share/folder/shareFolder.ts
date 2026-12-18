@@ -70,6 +70,8 @@ export type FolderShareDeps = Pick<
   markers: MarkerReads;
   markerMs?: number;
   progress?: (brainId: string, step: ShareStep) => void;
+  /** Whether OneDrive syncs a folder (`syncedBy`); absent in tests: it does. */
+  synced?: (folder: string) => Promise<boolean>;
 };
 
 const TAKEN = 'This folder already has a shared brain.';
@@ -89,9 +91,11 @@ const NOTHING = 'Nothing was shared.';
 const channelText = (name: string, project: string): string =>
   [
     `We keep the ${name} brain in this channel now.`,
-    '1. Update Shellie.',
-    '2. In Teams: open this channel\'s Files and choose "Add shortcut to OneDrive".',
-    `3. In Shellie: Settings › ${project} › Brains › Join a shared brain.`,
+    `1. Update Shellie, and add the ${project} project if it is not there yet.`,
+    // goes when the setting `teamsSharing` does
+    '2. In Shellie: turn on Settings › Appearance › Try sharing a brain through Teams.',
+    '3. In Teams: open this channel\'s Files and choose "Add shortcut to OneDrive".',
+    `4. In Shellie: Settings › ${project} › Brains › Join a shared brain › Through Teams.`,
   ].join('\n');
 
 /**
@@ -280,6 +284,7 @@ async function share(
   const files = await treeSecretFiles(dir, scanned);
   if (files.length) return { status: 'secrets', files };
 
+  const synced = (await d.synced?.(parent)) ?? true;
   const origin: Origin = {
     format: 1,
     organizationUrl: connection.organizationUrl,
@@ -353,6 +358,7 @@ async function share(
           wholeError: null,
           failedSince: null,
           left: 0,
+          synced,
         },
       };
       writing = false;
@@ -391,6 +397,7 @@ async function share(
     status: 'shared',
     folder: target,
     text: channelText(b.name, b.project),
+    synced,
   };
 }
 

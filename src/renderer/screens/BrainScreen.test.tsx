@@ -1123,6 +1123,7 @@ describe('BrainScreen of a brain in a Teams folder', () => {
           wholeError: null,
           failedSince: null,
           left: 0,
+          synced: true,
           ...folder,
         },
       },

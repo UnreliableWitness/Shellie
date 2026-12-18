@@ -182,7 +182,7 @@ export function teamsStatus(
   const sent = ago(s.lastPushAt);
   if (s.lastPushAt && sent >= 0 && sent < SENT_SAY_MS)
     return well(
-      `Sent to the Teams folder ${hhmm(s.lastPushAt)} · OneDrive uploads it from there`,
+      `Sent to the Teams folder ${hhmm(s.lastPushAt)}${f?.synced === false ? '' : ' · OneDrive uploads it from there'}`,
     );
   return well('Shared through Teams · up to date');
 }
@@ -479,8 +479,8 @@ export type FolderInspect = {
 };
 
 export type FolderShareResult =
-  /** `text`: what to paste in the channel. */
-  | { status: 'shared'; folder: string; text: string }
+  /** `text`: what to paste in the channel. `synced`: whether OneDrive syncs the folder. */
+  | { status: 'shared'; folder: string; text: string; synced: boolean }
   | { status: 'syncing' }
   /** Asked with `afterSync`: the brain needs a /sync again, and none was queued. */
   | { status: 'changed' }

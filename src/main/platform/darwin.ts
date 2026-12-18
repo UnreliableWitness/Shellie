@@ -80,7 +80,8 @@ export function darwinPlatform(
       return [
         {
           kind: org === 'Personal' ? ('personal' as const) : ('work' as const),
-          name: org,
+          // 'OneDrive-SharedLibraries-Contoso' holds what was added with Sync
+          name: org.replace(/^SharedLibraries-(?=.)/, ''),
           root: path.join(dir, n),
         },
       ];
@@ -202,6 +203,7 @@ export function darwinPlatform(
         installed: accounts.length > 0 || exists('/Applications/OneDrive.app'),
         running: await oneDriveRunning(),
         accounts,
+        libraries: [],
       };
     },
     oneDriveRunning,

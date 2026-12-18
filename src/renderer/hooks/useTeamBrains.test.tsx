@@ -1,5 +1,5 @@
-import { renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   DiscoveredBrain,
   TeamsBrain,
@@ -165,5 +165,111 @@ describe('useTeamBrains, brains in Teams folders', () => {
     await waitFor(() => expect(lookCalls(calls)).toBe(1));
     await new Promise((r) => setTimeout(r, 20));
     expect(result.current).toEqual([]);
+  });
+
+  describe('looks again', () => {
+    let visible: DocumentVisibilityState;
+    beforeEach(() => {
+      visible = 'visible';
+      vi.useFakeTimers();
+      vi.spyOn(document, 'visibilityState', 'get').mockImplementation(
+        () => visible,
+      );
+      on();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const show = (state: DocumentVisibilityState) =>
+      act(async () => {
+        visible = state;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    const MINUTE = 60_000;
+
+    it('once a minute while visible and when the window shows, until there is an offer', async () => {
+      let l = look();
+      const { calls } = installFakeApi({ 'brain:teams:look': () => l });
+      const { result } = renderHook(() => useTeamBrains(['c2']));
+      await wait(0);
+      expect(lookCalls(calls)).toBe(1);
+      await wait(MINUTE);
+      expect(lookCalls(calls)).toBe(2);
+      await show('hidden');
+      await wait(5 * MINUTE);
+      expect(lookCalls(calls)).toBe(2);
+      l = look(teams());
+      await show('visible');
+      expect(lookCalls(calls)).toBe(3);
+      expect(result.current).toHaveLength(1);
+      await wait(5 * MINUTE);
+      await show('visible');
+      expect(lookCalls(calls)).toBe(3);
+    });
+    it('one look at a time, for all who use it', async () => {
+      const answers: ((l: TeamsLook) => void)[] = [];
+      const { calls } = installFakeApi({
+        'brain:teams:look': () =>
+          new Promise<TeamsLook>((r) => answers.push(r)),
+      });
+      const one = renderHook(() => useTeamBrains(['c2']));
+      const two = renderHook(() => useTeamBrains(['c2']));
+      await wait(3 * MINUTE);
+      await show('visible');
+      expect(lookCalls(calls)).toBe(1);
+      await act(async () => answers[0](look(teams())));
+      expect(one.result.current).toHaveLength(1);
+      expect(two.result.current).toHaveLength(1);
+      // one that comes later is told what is known
+      const three = renderHook(() => useTeamBrains(['c2']));
+      await wait(0);
+      expect(three.result.current).toHaveLength(1);
+      expect(lookCalls(calls)).toBe(1);
+    });
+    it('a page that takes the place of another starts no second look', async () => {
+      const { calls } = installFakeApi({
+        'brain:teams:look': () => new Promise<TeamsLook>(() => undefined),
+      });
+      const Offer = () => <>{useTeamBrains(['c2']).length}</>;
+      const { rerender } = render(<Offer key="home" />);
+      rerender(<Offer key="project" />);
+      await wait(0);
+      expect(lookCalls(calls)).toBe(1);
+    });
+    it('not for a project with a brain, nor once the setting is off', async () => {
+      const { calls } = installFakeApi({
+        'brain:list': () => [listedBrain({ connectionId: 'c2' })],
+      });
+      renderHook(() => useTeamBrains(['c2']));
+      await wait(5 * MINUTE);
+      expect(lookCalls(calls)).toBe(1);
+      const other = renderHook(() => useTeamBrains(['c1']));
+      await wait(MINUTE);
+      const looks = lookCalls(calls);
+      expect(looks).toBeGreaterThan(1);
+      act(() => useStore.setState({ settings: defaultSettings() }));
+      await wait(5 * MINUTE);
+      await show('visible');
+      expect(lookCalls(calls)).toBe(looks);
+      expect(other.result.current).toEqual([]);
+    });
+    it('a look that fails keeps what was found, and is tried again', async () => {
+      let fail = true;
+      const { calls } = installFakeApi({
+        'brain:teams:look': () => {
+          if (fail) throw new Error('no');
+          return look(teams());
+        },
+      });
+      const { result } = renderHook(() => useTeamBrains(['c2']));
+      await wait(0);
+      expect(result.current).toEqual([]);
+      fail = false;
+      await wait(MINUTE);
+      expect(lookCalls(calls)).toBe(2);
+      expect(result.current).toHaveLength(1);
+    });
   });
 });

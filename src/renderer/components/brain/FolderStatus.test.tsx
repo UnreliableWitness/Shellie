@@ -38,6 +38,7 @@ const inTeams = (
         wholeError: null,
         failedSince: null,
         left: 0,
+        synced: true,
         ...folder,
       },
     },

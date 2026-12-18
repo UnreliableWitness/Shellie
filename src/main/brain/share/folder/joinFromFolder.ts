@@ -32,6 +32,8 @@ export type FolderJoinDeps = Pick<
   markers: MarkerReads;
   markerMs?: number;
   joinProgress?: (p: { folder: string; read: number; of: number }) => void;
+  /** Whether OneDrive syncs a folder (`syncedBy`); absent in tests: it does. */
+  synced?: (folder: string) => Promise<boolean>;
 };
 
 const HAVE = 'You already have a brain for this project';
@@ -127,6 +129,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
             path: folder,
             id: marker.id,
             installDir: installDirName(person, installId),
+            synced: await d.synced?.(folder),
           },
         },
       });

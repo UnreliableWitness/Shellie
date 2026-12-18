@@ -93,6 +93,7 @@ import {
   inspectFolder,
   lookAtTeams,
   type TeamsDeps,
+  syncedBy,
 } from './share/folder/teams';
 import { brainActivity, forgetBrainActivity } from './activity';
 import { getInstallId } from '../installId';
@@ -825,6 +826,7 @@ export function createBrainHandlers(
       throw new Error('Sharing through a Teams folder is not set up');
     return d.teams;
   };
+  const synced = (folder: string) => syncedBy(teams().oneDrive)(folder);
   const gitLook = gitOnce(() => teams().probeGit());
   const teamsDeps = (): TeamsDeps => ({
     brains: d.brains,
@@ -1689,6 +1691,7 @@ export function createBrainHandlers(
             connections: d.connections,
             markers: teams().markers,
             workDir: teams().workDir,
+            synced,
           },
           input,
         );
@@ -1712,6 +1715,7 @@ export function createBrainHandlers(
             ...joinDeps,
             markers: teams().markers,
             workDir: teams().workDir,
+            synced,
             joinProgress: (p) => d.broadcast('brain:joinProgress', p),
           },
           input,

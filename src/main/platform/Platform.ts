@@ -13,11 +13,15 @@ export type OneDriveAccount = {
   name: string;
   root: string;
 };
+/** A library or channel folder added with "Sync" in Teams: on Windows it stands outside the account's folder. */
+export type OneDriveLibrary = { path: string; name: string };
 export type OneDriveState = {
   installed: boolean;
   /** null: the system did not say. */
   running: boolean | null;
   accounts: OneDriveAccount[];
+  /** Only with a work account, and only those outside every account's folder. */
+  libraries: OneDriveLibrary[];
 };
 
 /** Runs a program and waits; never rejects. `code` is the program's own, or -1 when it did not start or ran out of time. */
@@ -140,7 +144,7 @@ export interface Platform {
     args: string[],
     o: { cwd: string; env: Record<string, string> },
   ): void;
-  /** Whether OneDrive is installed and running, and the accounts it syncs (with their folders). Never rejects. */
+  /** Whether OneDrive is installed and running, and the accounts and libraries it syncs (with their folders). Never rejects. */
   oneDrive(): Promise<OneDriveState>;
   /** Only whether OneDrive runs, with one command; null when the system did not say. Never rejects. */
   oneDriveRunning(): Promise<boolean | null>;

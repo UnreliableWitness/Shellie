@@ -36,6 +36,13 @@ export function ordered(steps: Check[]): GuideStep[] {
   });
 }
 
+/** Said of a git that is too old; `version` null: it did not say. */
+export const oldGitWords = (version: string | null): string =>
+  version
+    ? `This is git ${version}. Shellie needs 2.33 or newer.`
+    : 'This git is too old. Shellie needs 2.33 or newer.';
+export const NO_GIT = "Git isn't installed";
+
 export type TeamsPick = { path: string; name: string } | null;
 
 export function oneDriveStep(look: TeamsLook | null): {
@@ -154,11 +161,9 @@ export function joinTeamsSteps(i: {
       id: 'git',
       title:
         git === 'old'
-          ? look?.gitVersion
-            ? `This is git ${look.gitVersion}. Shellie needs 2.33 or newer.`
-            : 'This git is too old. Shellie needs 2.33 or newer.'
+          ? oldGitWords(look?.gitVersion ?? null)
           : git === 'missing'
-            ? "Git isn't installed"
+            ? NO_GIT
             : 'Git is installed',
       ok: git === 'ok',
       problem: git === 'old' || git === 'missing',

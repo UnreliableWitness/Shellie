@@ -12,12 +12,15 @@ import { useStore } from '../../../store';
 import { Guide } from '../guide/Guide';
 import { shareKey, useGuideCount } from '../guide/guideCount';
 import {
+  NO_GIT,
+  oldGitWords,
   shareTeamsSteps,
   type GuideStep,
   type TeamsPick,
 } from '../guide/guideSteps';
 import {
   AddFolderLines,
+  GitHelp,
   lastPart,
   OneDriveHelp,
   OpenProjectBrains,
@@ -152,7 +155,9 @@ export function ShareTeams({
           ? {
               ...step,
               title: 'Shared. Tell your colleagues',
-              note: "The brain is in the channel's folder. OneDrive uploads it; that can take a few minutes.",
+              note: shared.synced
+                ? "The brain is in the channel's folder. OneDrive uploads it; that can take a few minutes."
+                : 'The brain is in the folder you chose. Nothing seems to sync that folder, so colleagues only get it if something does.',
             }
           : step;
       default:
@@ -312,15 +317,37 @@ export function ShareTeams({
             </div>
           </>
         );
-      case 'check':
+      case 'check': {
+        const otherFolder = (
+          <button
+            type="button"
+            className="link small"
+            onClick={() => {
+              sharing.putAway();
+              setPick(null);
+              pressed();
+            }}
+          >
+            Choose another folder
+          </button>
+        );
+        // Known before anything is shared; a share under way stays in view.
+        if (look && look.git !== 'ok' && !under)
+          return (
+            <>
+              <p role="alert">
+                {look.git === 'old' ? oldGitWords(look.gitVersion) : NO_GIT}
+              </p>
+              <GitHelp git={look.git} />
+              <div className="share-row">{otherFolder}</div>
+            </>
+          );
         return (
           <>
             <SourcesLine onSources={onSources} />
             {result?.status === 'oldGit' && (
               <>
-                <p role="alert">
-                  This is git {result.version}. Shellie needs 2.33 or newer.
-                </p>
+                <p role="alert">{oldGitWords(result.version)}</p>
                 <div className="share-row">
                   <OpenSetup />
                 </div>
@@ -339,20 +366,11 @@ export function ShareTeams({
                   });
               }}
             >
-              <button
-                type="button"
-                className="link small"
-                onClick={() => {
-                  sharing.putAway();
-                  setPick(null);
-                  pressed();
-                }}
-              >
-                Choose another folder
-              </button>
+              {otherFolder}
             </ShareNow>
           </>
         );
+      }
       default:
         return (
           shared && (
@@ -367,7 +385,7 @@ export function ShareTeams({
                 >
                   {copied !== null ? 'Copied' : 'Copy the text'}
                 </button>
-                <OpenTeams label="Open the channel" />
+                <OpenTeams />
               </div>
             </>
           )

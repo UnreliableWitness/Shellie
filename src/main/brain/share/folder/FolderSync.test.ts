@@ -162,6 +162,7 @@ async function laptop(b: FolderBrain, over: Over = {}) {
     installed: true,
     running: true,
     accounts: [],
+    libraries: [],
   };
   const changed: string[] = [];
   const events: unknown[] = [];
@@ -453,6 +454,17 @@ describe('the status', () => {
     expect(a.folder().path).toBe(moved);
     expect(a.sharing().status).toBe('ok');
     expect(await listChangeFiles(moved)).toHaveLength(2);
+  });
+
+  it('a folder chosen again is looked at again for whether something syncs it', async () => {
+    const a = await laptop(await starter());
+    expect(a.folder().synced).toBe(true);
+    const to = (synced: boolean) =>
+      a.make({ synced: async () => synced }).relink('x', shared);
+    await to(false);
+    expect(a.folder().synced).toBe(false);
+    await to(true);
+    expect(a.folder().synced).toBe(true);
   });
 
   it('lost jobs the person saw are forgotten, one counted meanwhile is not', async () => {

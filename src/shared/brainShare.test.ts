@@ -173,6 +173,7 @@ describe('a folder home', () => {
       wholeError: null,
       failedSince: null,
       left: 0,
+      synced: true,
     });
   });
   it.each(['noOneDrive', 'noFolder', 'newer'])('takes status %s', (status) => {
@@ -311,6 +312,11 @@ describe('a folder home', () => {
     ];
     it.each(steps)('%s', (_, over, folder, text, action, warn) => {
       expect(says(over, folder)).toMatchObject({ text, action, warn });
+    });
+    it('does not speak of OneDrive when it does not sync the folder', () => {
+      expect(says({ lastPushAt: at(8) }, { synced: false })?.text).toBe(
+        'Sent to the Teams folder 14:32',
+      );
     });
     it('says the first that holds', () => {
       // each with everything that can hold together with it and comes later

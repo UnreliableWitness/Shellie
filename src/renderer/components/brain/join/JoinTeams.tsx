@@ -16,12 +16,12 @@ import {
   AddFolderLines,
   channelOf,
   lastPart,
+  GitHelp,
   OneDriveHelp,
   OpenProjectBrains,
   OpenTeams,
 } from '../guide/TeamsParts';
 import { useTeamsLook } from '../guide/useTeamsLook';
-import { OpenSetup } from '../share/ShareParts';
 import { useStepFocus } from '../share/useStepFocus';
 import { JoinedBrain, joinedSteps } from './JoinedBrain';
 import {
@@ -326,17 +326,7 @@ export function JoinTeams({
           )
         );
       case 'git':
-        return (
-          <>
-            <p className="small">
-              {look?.git === 'old' ? 'Update git' : 'Install git'}, then come
-              back here. Shellie goes on when it is there.
-            </p>
-            <div className="share-row">
-              <OpenSetup />
-            </div>
-          </>
-        );
+        return <GitHelp git={look?.git} />;
       default:
         return joining ? (
           <BusyBar text="Joining…">

@@ -65,6 +65,8 @@ export type FolderSyncDeps = Omit<
   'signInEnded' | 'scanUnsent' | 'pushDelayMs'
 > & {
   oneDrive: () => Promise<Pick<OneDriveState, 'running'>>;
+  /** Whether OneDrive syncs a folder (`syncedBy`); absent in tests: it does. */
+  synced?: (folder: string) => Promise<boolean>;
   /** The app's one reader of markers: a read that hangs is not started again by somebody else. */
   markers: MarkerReads;
   markerMs?: number;
@@ -261,6 +263,7 @@ export class FolderSync {
         s.folder.id,
         this.d.markerMs ?? MARKER_MS,
       );
+      const synced = (await this.d.synced?.(at)) ?? true;
       // what was seen of the old place says nothing of this one
       this.last.delete(id);
       await this.tell
@@ -270,7 +273,7 @@ export class FolderSync {
           this.d.brains.get(id)?.sharing?.status === 'noFolder'
             ? { status: 'pending' }
             : {},
-          { path: at },
+          { path: at, synced },
         )
         .catch((e: unknown) => {
           throw plainError(e, OWN_FOLDER);

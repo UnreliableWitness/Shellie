@@ -113,9 +113,11 @@ describe('shareBrainToFolder', () => {
       status: 'shared',
       folder: target,
       text: `We keep the Webshop brain in this channel now.
-1. Update Shellie.
-2. In Teams: open this channel's Files and choose "Add shortcut to OneDrive".
-3. In Shellie: Settings › Webshop › Brains › Join a shared brain.`,
+1. Update Shellie, and add the Webshop project if it is not there yet.
+2. In Shellie: turn on Settings › Appearance › Try sharing a brain through Teams.
+3. In Teams: open this channel's Files and choose "Add shortcut to OneDrive".
+4. In Shellie: Settings › Webshop › Brains › Join a shared brain › Through Teams.`,
+      synced: true,
     });
     expect(anna.steps).toEqual(['checking', 'creating', 'uploading']);
     const root = await head(dir);
@@ -151,6 +153,20 @@ describe('shareBrainToFolder', () => {
     // the history from before the share is let go, as the git way does once it is shared
     expect(await refs()).toEqual([`refs/shellie/heads/${root}`]);
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it('keeps and says that nothing syncs the folder', async () => {
+    const asked: string[] = [];
+    const r = await share({
+      ...anna.deps,
+      synced: async (p) => {
+        asked.push(p);
+        return false;
+      },
+    });
+    expect(r).toMatchObject({ status: 'shared', synced: false });
+    expect(anna.brains.get('a')?.sharing?.folder?.synced).toBe(false);
+    expect(asked).toEqual([parent]);
   });
 
   it('offers the brain this project has there already', async () => {

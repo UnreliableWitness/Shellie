@@ -89,6 +89,7 @@ const sharedIn = (folder: string): BrainSharing => ({
     wholeError: null,
     failedSince: null,
     left: 0,
+    synced: true,
   },
 });
 const joinedBrain = (folder = FOLDER) =>
