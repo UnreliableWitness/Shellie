@@ -1912,7 +1912,7 @@
   opacity: 0.6;
 }
 .step-mark.is-problem {
-  border: 0;
-  background: var(--warn);
-  color: var(--on-accent);
+  border: 1px solid var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn);
 }

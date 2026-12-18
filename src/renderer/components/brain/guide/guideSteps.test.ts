@@ -229,7 +229,20 @@ describe('joinTeamsSteps', () => {
       look: look({ git: 'missing', gitVersion: null }),
       brain: brain(),
     });
-    expect(s[3]).toMatchObject({ state: 'problem', title: 'Git is installed' });
+    expect(s[3]).toMatchObject({
+      state: 'problem',
+      title: "Git isn't installed",
+    });
+  });
+  it('old git without a version still reads well', () => {
+    const s = joinTeamsSteps({
+      ...base,
+      look: look({ git: 'old', gitVersion: null }),
+      brain: brain(),
+    });
+    expect(s[3].title).toBe(
+      'This git is too old. Shellie needs 2.33 or newer.',
+    );
   });
   it('ready to join, then joined', () => {
     expect(

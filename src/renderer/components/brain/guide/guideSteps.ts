@@ -147,8 +147,12 @@ export function joinTeamsSteps(i: {
       id: 'git',
       title:
         git === 'old'
-          ? `This is git ${look?.gitVersion ?? ''}. Shellie needs 2.33 or newer.`
-          : 'Git is installed',
+          ? look?.gitVersion
+            ? `This is git ${look.gitVersion}. Shellie needs 2.33 or newer.`
+            : 'This git is too old. Shellie needs 2.33 or newer.'
+          : git === 'missing'
+            ? "Git isn't installed"
+            : 'Git is installed',
       ok: git === 'ok',
       problem: git === 'old' || git === 'missing',
     },

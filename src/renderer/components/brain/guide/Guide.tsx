@@ -20,10 +20,15 @@ export function Guide(p: {
     const prev = before.current;
     before.current = new Map(p.steps.map((s) => [s.id, s.state]));
     if (!prev) return;
-    const ticked = p.steps.find(
+    const ticked = p.steps.filter(
       (s) => s.state === 'done' && prev.has(s.id) && prev.get(s.id) !== 'done',
     );
-    if (ticked) setSaid(`${ticked.title}: done`);
+    if (ticked.length > 0)
+      setSaid(ticked.map((s) => `${s.title}: done`).join('. '));
+    else if (
+      p.steps.some((s) => s.state !== 'done' && prev.get(s.id) === 'done')
+    )
+      setSaid('');
   }, [p.steps]);
   return (
     <>
