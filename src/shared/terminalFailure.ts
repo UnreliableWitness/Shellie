@@ -4,10 +4,11 @@ import { clip } from './text';
 
 export type TerminalKind = TerminalDef['kind'];
 
-/** Why an agent tab stopped: its program is missing, its config is invalid, it stopped right after starting, or it never started. */
+/** Why an agent tab stopped: its program is missing, its config is invalid, its working folder is missing, it stopped right after starting, or it never started. */
 type TerminalFailureReason =
   | 'missing-cli'
   | 'invalid-config'
+  | 'invalid-cwd'
   | 'crashed'
   | 'spawn-failed';
 
@@ -115,6 +116,18 @@ export function diagnoseExit(o: {
       reason: 'missing-cli',
       title: `${agent.name} is not installed or not on PATH`,
       hint: `${agent.install}, then Restart.`,
+    };
+
+  // Windows error 267 (ERROR_DIRECTORY): the pty was given a working folder that is not there (#526). The words
+  // alone count only for an early exit: a long session may have printed them for some other folder.
+  if (
+    o.exitCode === 267 ||
+    (o.runMs < EARLY_EXIT_MS && /directory name is invalid/i.test(text))
+  )
+    return {
+      reason: 'invalid-cwd',
+      title: `${agent.name} could not start: the task folder is missing`,
+      hint: "The task's worktree folder does not exist or is damaged (a failed cleanup can leave this). Reopen or discard the task, then Restart.",
     };
 
   if (o.runMs >= EARLY_EXIT_MS) return null;
