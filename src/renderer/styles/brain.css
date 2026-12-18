@@ -82,6 +82,68 @@
     display: none;
   }
 }
+/* A brain in a Teams folder: in the header a line that shortens before it moves the tabs, under it what is wrong. */
+.page.brain-page > .pagehead-inline .pagehead-title > .folder-line {
+  flex: 0 4 auto;
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folder-strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 32px;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  background: var(--warn-bg);
+  color: var(--text);
+}
+/* Out of the column, so it takes no room; still there for a screen reader. */
+.folder-strip.is-empty {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+}
+.folder-strip > .folder-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folder-help {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.folder-help:has(> .confirm-bar, > .conn-status-bad) {
+  flex-basis: 100%;
+}
+.folder-help > .confirm-bar,
+.folder-help > .conn-status-bad {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+.folder-help > .confirm-bar {
+  padding: 6px 0 0;
+  border: 0;
+  background: none;
+}
+.folder-help > .btn[aria-disabled] {
+  color: var(--disabled);
+  cursor: default;
+}
+.brain-scrub-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 8px 0;
+}
 .brain-switch-badge {
   min-width: 18px;
   padding: 0 5px;

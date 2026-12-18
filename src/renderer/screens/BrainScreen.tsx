@@ -22,6 +22,7 @@ import {
   shareWaiting,
   useShareEndedUnseen,
 } from '../components/brain/share/shareWait';
+import { FolderStatus } from '../components/brain/FolderStatus';
 import { SharedStatus } from '../components/brain/SharedStatus';
 import {
   refreshWiki,
@@ -176,6 +177,8 @@ export function BrainScreen({
   };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
+  /** Counts the times the scrub form was asked for from the brain's status. */
+  const [scrubAsk, setScrubAsk] = useState(0);
   // Open again while a share is under way or its end was not seen, so leaving the page does not lose it.
   const [sharing, setSharing] = useState(() => shareWaiting(brainId));
   const shareEnded = useShareEndedUnseen(brainId);
@@ -263,6 +266,12 @@ export function BrainScreen({
     setSettle({ target });
     choose('add');
   };
+  /** Health's scrub form, with the cursor in it. */
+  const openScrub = () => {
+    setSettle(null);
+    choose('add');
+    setScrubAsk((n) => n + 1);
+  };
   const openBrainSettings = () =>
     go({
       kind: 'settings',
@@ -318,6 +327,8 @@ export function BrainScreen({
   };
   const sourceAction = async (action: SourceAction, row: SourceId) => {
     if (action === 'none') return;
+    // counted by its own button
+    if (action === 'scrub') return openScrub();
     trackBrain('sources-action', { step: action, source: row });
     switch (action) {
       case 'refresh-wiki':
@@ -560,6 +571,9 @@ export function BrainScreen({
       {brainFailed && (
         <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
       )}
+      {isFolderHome(brain.sharing) && (
+        <FolderStatus brain={brain} onScrub={openScrub} />
+      )}
       <div className="brain-body">
         {sharing && (
           <ShareDialog
@@ -740,6 +754,7 @@ export function BrainScreen({
               }}
               ontology={ontologyStatus.status}
               onOntologyChanged={ontologyStatus.reload}
+              scrubAsk={scrubAsk}
             />
           </div>
         </div>

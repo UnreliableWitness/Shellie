@@ -10,14 +10,21 @@ import type {
 import type { OneDriveState } from '../../../platform/Platform';
 import type { BrainStore } from '../../BrainStore';
 import { connectionFor, haveBrain, type JoinDeps } from '../join';
-import { gitAge } from './checks';
+import { NEWER_SHELLIE } from '../../../../shared/brainShare';
+import { DAMAGED, gitAge } from './checks';
 import {
   brainNameOf,
   channelFolders,
   findBrainFolders,
   isSynced,
 } from './find';
-import { isFolder, MARKER, markerNames, type SharedFolderInfo } from './layout';
+import {
+  isFolder,
+  MARKER,
+  markerNames,
+  NewerFormatError,
+  type SharedFolderInfo,
+} from './layout';
 import { NotHereYetError, notHereYet, type MarkerReads } from './markers';
 
 /** How long a look waits for a marker: the guide asks again in a few seconds. */
@@ -117,6 +124,50 @@ async function brainsAt(p: string): Promise<At[]> {
   if (name !== null || (await markerNames(p)).includes(MARKER))
     return [{ path: p, name: name ?? path.basename(p) }];
   return findBrainFolders([p], 1);
+}
+
+const NONE = 'There is no shared brain in this folder.';
+const ANOTHER = 'This folder holds another brain.';
+
+/**
+ * Where the brain `id` is when the person picked `picked`: that folder, or one right inside it. Rejects with why it is
+ * not there, in plain words.
+ */
+export async function folderOfBrain(
+  markers: MarkerReads,
+  picked: string,
+  id: string,
+  ms: number,
+): Promise<string> {
+  const p = path.resolve(picked);
+  if (!(await isFolder(p).catch(notHereYet))) throw new Error(NONE);
+  const at = await brainsAt(p).catch(notHereYet);
+  try {
+    // the first that is it: another brain's file may still hang
+    return await Promise.any(
+      at.map(async (b) => {
+        const m = await markers.read(b.path, ms, { first: true });
+        if (m?.id === id) return b.path;
+        throw new Error(m ? ANOTHER : NONE);
+      }),
+    );
+  } catch (e) {
+    const why: unknown[] = e instanceof AggregateError ? e.errors : [e];
+    // one that could not be read may be the brain's
+    const unread =
+      why.find((x) => x instanceof NotHereYetError) ??
+      why.find((x) => x instanceof NewerFormatError);
+    if (unread instanceof NewerFormatError)
+      throw new Error(NEWER_SHELLIE, { cause: unread });
+    if (unread) throw unread;
+    const said = (words: string) =>
+      why.some((x) => x instanceof Error && x.message === words);
+    const other = why.filter(
+      (x) => !(x instanceof Error && [NONE, ANOTHER].includes(x.message)),
+    );
+    if (other.length) throw new Error(DAMAGED, { cause: other[0] });
+    throw new Error(said(ANOTHER) ? ANOTHER : NONE);
+  }
 }
 
 export async function inspectFolder(

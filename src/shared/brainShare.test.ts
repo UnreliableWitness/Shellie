@@ -13,7 +13,7 @@ import {
   parseRepoUrl,
   repoHomeOf,
   repoJoinLink,
-  teamsSyncText,
+  teamsStatus,
 } from './brainShare';
 
 describe('join link', () => {
@@ -177,34 +177,223 @@ describe('a folder home', () => {
   it.each(['noOneDrive', 'noFolder', 'newer'])('takes status %s', (status) => {
     expect(BrainSharingSchema.parse({ ...base, status }).status).toBe(status);
   });
-  it('says what is wrong while it syncs, the worst first', () => {
-    const says = (folder: object, over: object = {}) =>
-      teamsSyncText(
+  describe('what it says, and what helps', () => {
+    // a Friday
+    const now = new Date(2026, 11, 18, 14, 40);
+    const at = (minutes: number) =>
+      new Date(now.getTime() - minutes * 60_000).toISOString();
+    const anna = { installId: 'a', name: 'Anna Peeters' };
+    const says = (over: object, folder: object = {}) =>
+      teamsStatus(
         BrainSharingSchema.parse({
           ...base,
           ...over,
           folder: { path: '/t/x', id: 'b1', installDir: 'i', ...folder },
         }),
+        { now, people: [anna] },
       );
-    const warn = (text: string) => ({ text, warn: true });
-    const all = { missing: 1, wholeError: 'ENOSPC: /t/x', left: 2 };
-    expect(says(all)).toEqual(
-      warn('Shared through Teams · some changes are waiting'),
-    );
-    expect(says({ ...all, missing: 0 })).toEqual(
-      warn('Shared through Teams · a full copy could not be written'),
-    );
-    expect(says({ left: 2 })).toEqual(
-      warn('Shared through Teams · 2 lost jobs were not run again'),
-    );
-    expect(says({ left: 1 })).toEqual(
-      warn('Shared through Teams · 1 lost job was not run again'),
-    );
-    expect(says({})).toEqual({
-      text: 'Shared through Teams · up to date',
-      warn: false,
+    const wait = { waiting: [{ from: 'anna-peeters', since: at(215) }] };
+    const steps: [string, object, object, string, string | null, boolean][] = [
+      [
+        'newer',
+        { status: 'newer' },
+        {},
+        "A colleague's Shellie is newer: update Shellie.",
+        null,
+        true,
+      ],
+      [
+        'no folder',
+        { status: 'noFolder' },
+        {},
+        "Can't find the Teams folder",
+        'relink',
+        true,
+      ],
+      [
+        'held for a secret',
+        { status: 'held', heldReason: 'secret', heldFile: 'sources/a.md' },
+        {},
+        'Held: possible secret in sources/a.md',
+        null,
+        true,
+      ],
+      [
+        'held, not checked',
+        { status: 'held', heldReason: 'unchecked' },
+        {},
+        "Held: the changes couldn't be checked for secrets",
+        null,
+        true,
+      ],
+      [
+        'held for a scrub',
+        { status: 'held', heldReason: 'scrub' },
+        {},
+        'Nothing is sent until you remove the secret again',
+        'scrub',
+        true,
+      ],
+      [
+        'no OneDrive',
+        { status: 'noOneDrive' },
+        {},
+        "OneDrive isn't running · changes will go when it does",
+        'openOneDrive',
+        true,
+      ],
+      [
+        'missing',
+        {},
+        { missing: 1 },
+        'Files are gone from the Teams folder',
+        'fill',
+        true,
+      ],
+      [
+        'in the way',
+        {},
+        { dirtySince: at(16), dirtyFile: 'wiki/topics/pricing.md' },
+        '"pricing" is in the way of a colleague\'s change · Shellie updates when it is saved',
+        null,
+        true,
+      ],
+      [
+        'waiting',
+        {},
+        wait,
+        'Waiting for a file from Anna Peeters, since 11:05',
+        null,
+        true,
+      ],
+      [
+        'failed',
+        { status: 'pending' },
+        {},
+        'Not in sync yet · trying again',
+        null,
+        true,
+      ],
+      [
+        'sending',
+        { status: 'pending', ahead: 2 },
+        {},
+        'Sending 2 changes',
+        null,
+        false,
+      ],
+      [
+        'no full copy',
+        {},
+        { wholeError: 'ENOSPC: /t/x' },
+        'Shared through Teams · a full copy could not be written',
+        null,
+        true,
+      ],
+      [
+        'left',
+        {},
+        { left: 2 },
+        '2 lost jobs were not run again',
+        'dismissLeft',
+        true,
+      ],
+      [
+        'just sent',
+        { lastPushAt: at(8) },
+        {},
+        'Sent to the Teams folder 14:32 · OneDrive uploads it from there',
+        null,
+        false,
+      ],
+      ['ok', {}, {}, 'Shared through Teams · up to date', null, false],
+    ];
+    it.each(steps)('%s', (_, over, folder, text, action, warn) => {
+      expect(says(over, folder)).toMatchObject({ text, action, warn });
     });
-    expect(says(all, { status: 'held' })).toBeNull();
+    it('says the first that holds', () => {
+      // each with everything that can hold together with it and comes later
+      for (let i = 0; i < steps.length - 1; i++) {
+        const later = steps.slice(i + 1);
+        const over = Object.assign(
+          {},
+          ...later.map((s) => s[1]).reverse(),
+          { status: 'ok', ahead: undefined },
+          // a status of its own, or the one a later step needs
+          later.some((s) => s[0] === 'sending') && !('status' in steps[i][1])
+            ? { status: 'pending', ahead: 2 }
+            : {},
+          steps[i][1],
+        );
+        const folder = Object.assign(
+          {},
+          ...later.map((s) => s[2]).reverse(),
+          steps[i][2],
+        );
+        expect(says(over, folder)?.text).toBe(steps[i][3]);
+      }
+    });
+    it('an old reason on a brain that is not held is not said', () => {
+      expect(says({ heldReason: 'scrub' })).toMatchObject({
+        text: 'Shared through Teams · up to date',
+        action: null,
+      });
+    });
+    it('is not up to date with a change not sent, or a file that just got in the way', () => {
+      expect(says({ ahead: 1 })?.text).toBe('Sending 1 change');
+      expect(says({ lastPushAt: at(1) }, { dirtySince: at(14) })?.text).toBe(
+        'Not in sync yet · trying again',
+      );
+      expect(says({}, { dirtySince: at(20) })?.text).toBe(
+        "A file you changed is in the way of a colleague's change · Shellie updates when it is saved",
+      );
+    });
+    it('names who is waited for, the oldest first', () => {
+      const from = (...w: [string, string][]) =>
+        says({}, { waiting: w.map(([name, since]) => ({ from: name, since })) })
+          ?.text;
+      const tuesday = new Date(2026, 11, 15, 11, 5).toISOString();
+      expect(from(['bert', tuesday])).toBe(
+        'Waiting for a file from Bert, since Tuesday 11:05',
+      );
+      expect(from(['bert', new Date(2026, 11, 1, 9).toISOString()])).toBe(
+        'Waiting for a file from Bert, since 1 Dec',
+      );
+      expect(
+        from(['bert', at(70)], ['anna-peeters', at(215)], ['jo', at(90)]),
+      ).toBe('Waiting for files from Anna Peeters and 2 others, since 11:05');
+      expect(from(['bert', at(70)], ['jo', at(90)])).toBe(
+        'Waiting for files from Jo and 1 other, since 13:10',
+      );
+      // an install without a name
+      expect(from(['shellie', at(215)])).toBe(
+        'Waiting for a file from a colleague, since 11:05',
+      );
+    });
+    it('one lost job, and what to do about it', () => {
+      expect(says({}, { left: 1 })).toMatchObject({
+        text: '1 lost job was not run again',
+        more: 'What it wrote can be added again by hand.',
+      });
+      expect(says({}, { left: 2 })?.more).toBe(
+        'What they wrote can be added again by hand.',
+      );
+    });
+    it('just sent is said for 10 minutes', () => {
+      expect(says({ lastPushAt: at(10) })?.text).toBe(
+        'Shared through Teams · up to date',
+      );
+      expect(says({ lastPushAt: at(-5) })?.text).toBe(
+        'Shared through Teams · up to date',
+      );
+    });
+    it('is nothing for a git home', () => {
+      expect(
+        teamsStatus(BrainSharingSchema.parse({ ...base, home: 'repo' }), {
+          now,
+        }),
+      ).toBeNull();
+    });
   });
   it('is told apart from the git homes', () => {
     const folder = BrainSharingSchema.parse(base);

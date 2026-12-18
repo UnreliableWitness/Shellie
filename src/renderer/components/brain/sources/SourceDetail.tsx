@@ -1,6 +1,7 @@
 import type { BrainView } from '../../../../shared/brain';
 import { BrainAzureSection } from '../../../screens/settings/BrainAzureSection';
 import { HelpTip } from '../../ui';
+import { FolderHelp } from '../FolderStatus';
 import type { SourceAction, SourceRow } from './sourcesModel';
 
 /** A button the model asks for; `none` or no words is no button (the screen shows the step itself). */
@@ -58,6 +59,14 @@ export function SourceDetail({
           <div className="brain-sources-needs-title">Needs you</div>
           <div>{row.needs.text}</div>
           {hasButton(row.needs) && <div>{button(row.needs, true)}</div>}
+          {row.teams && (
+            <FolderHelp
+              key={row.teams}
+              brain={brain}
+              action={row.teams}
+              onScrub={() => onAction('scrub')}
+            />
+          )}
         </div>
       )}
       {azure ? (
@@ -83,7 +92,7 @@ export function SourceDetail({
           )}
           {hasButton(row.action) && (
             <div className="brain-sources-actions">
-              {button(row.action, !hasButton(row.needs))}
+              {button(row.action, !hasButton(row.needs) && !row.teams)}
             </div>
           )}
         </>

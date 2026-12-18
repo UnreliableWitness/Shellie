@@ -2,14 +2,15 @@ import { useState } from 'react';
 import type { BrainView } from '../../../shared/brain';
 import {
   homeLabel,
+  isFolderHome,
   NEWER_SHELLIE,
   parseRepoUrl,
   repoFullName,
   SCRUB_AGAIN,
-  teamsSyncText,
 } from '../../../shared/brainShare';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
+import { FolderLine } from './FolderStatus';
 import { GithubSignIn } from './GithubSignIn';
 
 const RAN_AGAIN_MS = 60 * 60 * 1000;
@@ -26,7 +27,6 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
   const s = brain.sharing;
   if (!s) return null;
   const org = homeLabel(s);
-  const teams = teamsSyncText(s);
   const ahead = s.ahead ?? 0;
   // A brain signed in through Shellie's GitHub sign-in: main asked GitHub why the sign-in is refused.
   const shellie = s.signIn?.kind === 'shellie' ? s.signIn.user : null;
@@ -61,13 +61,14 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
         (j.endedAt !== null &&
           Date.now() - Date.parse(j.endedAt) < RAN_AGAIN_MS)),
   );
+  if (isFolderHome(s)) return <FolderLine brain={brain} ranAgain={ranAgain} />;
   return (
     <>
       <span
         role="status"
-        className={`small ${(teams?.warn ?? s.status !== 'ok') ? 'brain-shared-warn' : 'muted'}`}
+        className={`small ${s.status !== 'ok' ? 'brain-shared-warn' : 'muted'}`}
       >
-        {teams?.text ?? text}
+        {text}
         {ranAgain && ' · Ran a capture again'}
       </span>
       {ended && (

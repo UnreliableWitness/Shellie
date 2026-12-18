@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { JoinGithub } from './githubApp';
 import { BrainWikiSchema } from './brain';
-import { plural } from './text';
+import { plural, slugify } from './text';
+import { hhmm, momentWords } from './time';
 
 // BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
 import type { BrainSharing } from './brain';
@@ -30,34 +31,131 @@ export const isFolderHome = (s: BrainSharing | null): boolean =>
 /** A brain in a Teams folder where removing a secret did not finish (`heldReason: 'scrub'`). */
 export const SCRUB_AGAIN = 'Nothing is sent until you remove the secret again';
 
-/**
- * What a brain in a Teams folder says while it syncs: never up to date while something is missing. Null for a git home,
- * while there are changes to send, and when another status has its own words.
- */
-export function teamsSyncText(
-  s: BrainSharing,
-): { text: string; warn: boolean } | null {
-  if (!isFolderHome(s)) return null;
-  if (s.status === 'pending')
-    return s.ahead
-      ? null
-      : { text: 'Not in sync yet · trying again', warn: true };
-  if (s.status !== 'ok') return null;
-  const f = s.folder;
-  const wrong = !f
-    ? null
-    : f.waiting.length > 0 || f.dirtySince !== null || f.missing > 0
-      ? 'some changes are waiting'
-      : f.wholeError !== null
-        ? 'a full copy could not be written'
-        : f.left > 0
-          ? `${plural(f.left, 'lost job was', 'lost jobs were')} not run again`
-          : null;
-  return {
-    text: `Shared through Teams · ${wrong ?? 'up to date'}`,
-    warn: wrong !== null,
-  };
+/** The step that helps a brain in a Teams folder; the screens show its button (`FolderHelp`). */
+export type TeamsAction =
+  | 'openOneDrive'
+  | 'relink'
+  | 'fill'
+  | 'scrub'
+  | 'dismissLeft';
+
+export type TeamsStatus = {
+  text: string;
+  /** Something is wrong, waits or was left undone. */
+  warn: boolean;
+  action: TeamsAction | null;
+  /** A sentence on what the person can do about it. */
+  more?: string;
+};
+
+/** A person's file in the way of a sync is named after this long: until then they are just editing. */
+const DIRTY_SAY_MS = 15 * 60_000;
+/** How long a brain says that it just sent. */
+const SENT_SAY_MS = 10 * 60_000;
+
+/** Who the install folder `from` (without its tag) belongs to: the name in the brain's list, else made of the folder's. */
+function personOf(from: string, people: readonly { name: string }[]): string {
+  const known = people.find((p) => slugify(p.name) === from);
+  if (known) return known.name;
+  // the folder's name when the person's gave none
+  if (from === 'shellie') return 'a colleague';
+  return from
+    .split('-')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
 }
+
+function waitingWords(
+  waiting: readonly { from: string; since: string }[],
+  o: { now: Date; people: readonly { name: string }[] },
+): string {
+  const [first, ...others] = [...waiting].sort(
+    (a, b) => Date.parse(a.since) - Date.parse(b.since),
+  );
+  const who = personOf(first.from, o.people);
+  return `Waiting for ${
+    others.length
+      ? `files from ${who} and ${plural(others.length, 'other')}`
+      : `a file from ${who}`
+  }, since ${momentWords(first.since, o.now)}`;
+}
+
+/**
+ * What a brain in a Teams folder says, the same on every screen: the first that holds, and never up to date while
+ * something is missing, failed or left undone. Null for a git home. `people`: the keeper and the members.
+ */
+export function teamsStatus(
+  s: BrainSharing,
+  o: { now: Date; people?: readonly { name: string }[] },
+): TeamsStatus | null {
+  if (!isFolderHome(s)) return null;
+  const warn = (
+    text: string,
+    action: TeamsAction | null = null,
+    more?: string,
+  ): TeamsStatus => ({ text, warn: true, action, ...(more && { more }) });
+  const well = (text: string): TeamsStatus => ({
+    text,
+    warn: false,
+    action: null,
+  });
+  const ago = (iso: string | null | undefined) =>
+    iso ? o.now.getTime() - Date.parse(iso) : NaN;
+  const f = s.folder;
+
+  if (s.status === 'newer') return warn(NEWER_SHELLIE);
+  if (s.status === 'noFolder')
+    return warn("Can't find the Teams folder", 'relink');
+  // the reason only of a brain that is held: an old one can remain
+  if (s.status === 'held')
+    return s.heldReason === 'scrub'
+      ? warn(SCRUB_AGAIN, 'scrub')
+      : s.heldReason === 'unchecked'
+        ? warn("Held: the changes couldn't be checked for secrets")
+        : warn(
+            `Held: possible secret in ${s.heldFile ?? 'a file'}`,
+            null,
+            'Open Health to scrub it.',
+          );
+  if (s.status === 'noOneDrive')
+    return warn(
+      "OneDrive isn't running · changes will go when it does",
+      'openOneDrive',
+    );
+  if (f && f.missing > 0)
+    return warn('Files are gone from the Teams folder', 'fill');
+  if (f && ago(f.dirtySince) > DIRTY_SAY_MS) {
+    const page = f.dirtyFile?.split('/').pop()?.replace(/\.md$/, '');
+    return warn(
+      `${page ? `"${page}"` : 'A file you changed'} is in the way of a colleague's change · Shellie updates when it is saved`,
+    );
+  }
+  if (f && f.waiting.length > 0)
+    return warn(
+      waitingWords(f.waiting, { now: o.now, people: o.people ?? [] }),
+    );
+  if ((s.status !== 'ok' && !s.ahead) || f?.dirtySince)
+    return warn('Not in sync yet · trying again');
+  if (s.ahead) return well(`Sending ${plural(s.ahead, 'change')}`);
+  if (f && f.wholeError !== null)
+    return warn('Shared through Teams · a full copy could not be written');
+  if (f && f.left > 0)
+    return warn(
+      `${plural(f.left, 'lost job was', 'lost jobs were')} not run again`,
+      'dismissLeft',
+      `What ${f.left === 1 ? 'it' : 'they'} wrote can be added again by hand.`,
+    );
+  const sent = ago(s.lastPushAt);
+  if (s.lastPushAt && sent >= 0 && sent < SENT_SAY_MS)
+    return well(
+      `Sent to the Teams folder ${hhmm(s.lastPushAt)} · OneDrive uploads it from there`,
+    );
+  return well('Shared through Teams · up to date');
+}
+
+/** The status and, when there is more to say, what the person can do, as sentences. */
+export const teamsSentences = (t: TeamsStatus): string =>
+  [t.text.replace(/\.?$/, '.'), t.more].filter(Boolean).join(' ');
 
 /** Where a shared brain lives, in a few words: 'Teams' for a folder, else the organization's name. */
 export const homeLabel = (s: BrainSharing): string =>

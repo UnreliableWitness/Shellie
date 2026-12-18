@@ -249,6 +249,8 @@ type BrainChannels =
   | 'brain:shareFolder'
   | 'brain:joinFolder'
   | 'brain:fillFolderAgain'
+  | 'brain:relinkFolder'
+  | 'brain:dismissLeft'
   | 'brain:releaseHold'
   | 'brain:activity'
   | 'brain:runs'
@@ -369,7 +371,7 @@ export type BrainHandlerDeps = {
   azure?: BrainAzure;
   /** Keeps shared brains in step with their server or Teams folder (SyncRouter); absent in tests that do not share. */
   sync?: Pick<BrainSync, 'pull' | 'push' | 'squashUnsent'> &
-    Partial<Pick<SyncRouter, 'fillAgain'>>;
+    Partial<Pick<SyncRouter, 'fillAgain' | 'relink' | 'dismissLeft'>>;
   /** Sharing through a Teams folder; absent: not offered (tests that do not share that way). */
   teams?: Pick<
     Platform,
@@ -856,6 +858,10 @@ export function createBrainHandlers(
     });
     return r.sentBefore ? { ...r, note: SENT_BEFORE } : r;
   };
+  /** Whether a scrub of a brain in a Teams folder did not finish: nothing is sent. */
+  const scrubOpen = async (b: Brain): Promise<boolean> =>
+    isFolderHome(b.sharing) &&
+    (await gitDirOf(d.git, b.path).then(scrubUnfinished, () => false));
   /** `folder`: the brain's folder when it is in a Teams folder, where a scrub that broke off holds it. */
   const saidPlainly = async (
     scrub: () => Promise<ScrubResult>,
@@ -1707,6 +1713,21 @@ export function createBrainHandlers(
       await d.sync.fillAgain(id);
       changed(id);
     },
+    'brain:relinkFolder': async (id, folder) => {
+      live(id);
+      if (!d.sync?.relink) throw new Error('This brain does not sync here');
+      await d.sync.relink(id, folder);
+      const at = d.brains.get(id)?.sharing?.folder?.path;
+      if (at) d.remember([at]);
+      changed(id);
+    },
+    'brain:dismissLeft': async (id) => {
+      live(id);
+      if (!d.sync?.dismissLeft)
+        throw new Error('This brain does not sync here');
+      await d.sync.dismissLeft(id);
+      changed(id);
+    },
     'brain:releaseHold': async (id) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
@@ -1724,10 +1745,12 @@ export function createBrainHandlers(
                 );
               if (!(await dropScrubNote(d.git, b.path))) return false;
               // At once: the sync after this may fail, and leaves a held brain as it is.
-              if (s?.status === 'held')
+              // Read again: the syncer writes the record without this queue.
+              const is = d.brains.get(id)?.sharing;
+              if (is?.status === 'held')
                 await d.brains.patch(id, {
                   sharing: {
-                    ...s,
+                    ...is,
                     status: 'pending',
                     heldReason: null,
                     heldFile: null,
@@ -1890,9 +1913,11 @@ export function createBrainHandlers(
     'brain:scrub': async (id, value) => {
       const b = brainOf(id);
       if (d.runner.running(id)) throw new Error(BUSY);
+      const held = await scrubOpen(b);
       const r = await scrubOrSay(b, [value]);
+      const released = held && !(await scrubOpen(b));
       await afterScrub(id);
-      return r;
+      return released ? { ...r, released: true } : r;
     },
     'brain:scrubFound': async (id, files) => {
       const b = brainOf(id);
@@ -2122,7 +2147,7 @@ export const TEAMS_FAILED_PUBLIC =
 
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
-  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|releaseHold)$/;
+  /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
 
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file

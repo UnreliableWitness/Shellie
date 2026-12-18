@@ -1102,6 +1102,107 @@ describe('BrainScreen sharing', () => {
   });
 });
 
+describe('BrainScreen of a brain in a Teams folder', () => {
+  const inTeams = (over: object = {}, folder: object = {}) => {
+    const b = sharedBrain();
+    return {
+      ...b,
+      sharing: {
+        ...b.sharing!,
+        home: 'folder' as const,
+        lastPushAt: null,
+        ...over,
+        folder: {
+          path: '/od/Shellie brain - Acme',
+          id: 'x',
+          installDir: 'me-1',
+          waiting: [],
+          dirtySince: null,
+          dirtyFile: null,
+          missing: 0,
+          wholeError: null,
+          left: 0,
+          ...folder,
+        },
+      },
+    };
+  };
+  const scrub = { status: 'held' as const, heldReason: 'scrub' as const };
+  const field = () => screen.findByLabelText('Value to redact');
+
+  it('Remove it opens the scrub form with the cursor in its field', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    expect(await field()).toHaveFocus();
+    expect(screen.getByRole('tab', { name: /^Add/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // again, from another view, with the form still open
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove it' }));
+    expect(await field()).toHaveFocus();
+  });
+  it('Remove it in Sources goes there too', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    const detail = within(
+      await screen.findByRole('region', { name: 'Source: Colleagues' }),
+    );
+    await userEvent.click(detail.getByRole('button', { name: 'Remove it' }));
+    expect(await field()).toHaveFocus();
+  });
+  it('Sources fills the folder again, after it asked', async () => {
+    const a = setup(inTeams({}, { missing: 2 }));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    const detail = within(
+      await screen.findByRole('region', { name: 'Source: Colleagues' }),
+    );
+    await userEvent.click(
+      detail.getByRole('button', { name: 'Fill the folder again' }),
+    );
+    expect(names(a)).not.toContain('brain:fillFolderAgain');
+    await userEvent.click(
+      detail.getByRole('button', { name: 'Fill it again' }),
+    );
+    expect(names(a)).toContain('brain:fillFolderAgain');
+  });
+  const doScrub = async (result: object) => {
+    setup(inTeams(scrub), {
+      'brain:scrub': () => ({ files: 0, skipped: 0, ...result }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    await userEvent.type(await field(), 'hunter2x!');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Redact everywhere' }),
+    );
+  };
+  const said = () => useStore.getState().notices.map((n) => n.message);
+  it('a scrub that ended the hold says so', async () => {
+    await doScrub({ released: true });
+    await waitFor(() =>
+      expect(said()).toContain('Done. Nothing that waits holds it any more.'),
+    );
+    expect(said().join()).not.toContain('No file held that value');
+  });
+  it('what stays in Teams after a scrub is said until the person closes it', async () => {
+    const note = 'Files already sent stay in the Teams folder.';
+    await doScrub({ files: 1, sentBefore: true, note });
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close note' }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Scrub a value…' }),
+    ).toHaveFocus();
+  });
+});
+
 describe('BrainScreen Sources', () => {
   const wiki = {
     wikiId: 'w1',

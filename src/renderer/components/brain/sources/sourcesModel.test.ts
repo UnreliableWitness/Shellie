@@ -705,28 +705,40 @@ describe('team row', () => {
         },
         'team',
       );
-    it.each([
-      [{ waiting: [{ from: 'bert', since: SINCE }] }],
-      [{ dirtySince: SINCE }],
-      [{ missing: 1 }],
-    ])('some changes are waiting with %j', (folder) => {
-      const r = row({}, folder);
-      expect(r.tone).toBe('warn');
-      expect(r.state).toBe('Shared through Teams · some changes are waiting');
-      expect(r.needs?.text).toBe(
-        'Shared through Teams · some changes are waiting.',
-      );
+    it('says what the page says, with the step that helps', () => {
+      const r = row({}, { missing: 1 });
+      expect(r).toMatchObject({
+        tone: 'warn',
+        state: 'Files are gone from the Teams folder',
+        teams: 'fill',
+        needs: { text: 'Files are gone from the Teams folder.', button: '' },
+      });
+      expect(
+        row({}, { waiting: [{ from: 'bert', since: SINCE }] }).state,
+      ).toMatch(/^Waiting for a file from Bert, since /);
+      expect(row({}, { left: 1 })).toMatchObject({
+        teams: 'dismissLeft',
+        needs: {
+          text: '1 lost job was not run again. What it wrote can be added again by hand.',
+        },
+      });
+      expect(
+        row({ status: 'held', heldReason: 'secret', heldFile: 'sources/a.md' })
+          .needs?.text,
+      ).toBe('Held: possible secret in sources/a.md. Open Health to scrub it.');
     });
     it('is up to date with nothing missing', () => {
-      const r = row();
+      const r = row({ lastPushAt: null });
       expect(r.tone).toBe('ok');
       expect(r.state).toBe('Shared through Teams · up to date');
       expect(r.needs).toBeNull();
+      expect(r.teams).toBeUndefined();
     });
     it('says what it sends, or that it tries again', () => {
       expect(row({ status: 'pending', ahead: 2 })).toMatchObject({
         tone: 'run',
-        state: 'Sending changes',
+        state: 'Sending 2 changes',
+        needs: null,
       });
       for (const ahead of [0, undefined])
         expect(row({ status: 'pending', ahead })).toMatchObject({
@@ -734,11 +746,16 @@ describe('team row', () => {
           state: 'Not in sync yet · trying again',
         });
     });
-    it('other trouble, and differences to settle, come first', () => {
-      expect(row({ status: 'noFolder' }, { missing: 2 }).state).toBe(
-        "Can't find the Teams folder",
-      );
+    it('trouble comes before differences to settle, and those before all is well', () => {
+      expect(row({ status: 'noFolder' }, { missing: 2 })).toMatchObject({
+        tone: 'bad',
+        state: "Can't find the Teams folder",
+        teams: 'relink',
+      });
       expect(row({}, { missing: 2 }, { conflicts: 1 }).state).toBe(
+        'Files are gone from the Teams folder',
+      );
+      expect(row({}, {}, { conflicts: 1 }).state).toBe(
         '1 difference to settle',
       );
     });

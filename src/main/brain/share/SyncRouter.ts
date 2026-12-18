@@ -11,6 +11,10 @@ export type SyncRouter = Pick<
   start(): () => void;
   /** Fills an emptied Teams folder again; rejects for a brain that is not in one. */
   fillAgain(id: string): Promise<void>;
+  /** Takes the Teams folder the person chose for the brain; rejects like `fillAgain`. */
+  relink(id: string, folder: string): Promise<void>;
+  /** Forgets the lost jobs that were not run again; rejects like `fillAgain`. */
+  dismissLeft(id: string): Promise<void>;
 };
 
 export function createSyncRouter(d: {
@@ -20,6 +24,11 @@ export function createSyncRouter(d: {
 }): SyncRouter {
   const inFolder = (id: string) =>
     isFolderHome(d.brains.get(id)?.sharing ?? null);
+  const teams = (id: string) => {
+    if (!inFolder(id))
+      throw new Error('This brain is not shared through a Teams folder');
+    return d.folder;
+  };
   const of = (id: string) => (inFolder(id) ? d.folder : d.git);
   return {
     pull: (id, o) => of(id).pull(id, o),
@@ -30,11 +39,9 @@ export function createSyncRouter(d: {
       d.folder.afterGit(dir);
     },
     squashUnsent: (id) => of(id).squashUnsent(id),
-    fillAgain: async (id) => {
-      if (!inFolder(id))
-        throw new Error('This brain is not shared through a Teams folder');
-      await d.folder.fillAgain(id);
-    },
+    fillAgain: async (id) => teams(id).fillAgain(id),
+    relink: async (id, folder) => teams(id).relink(id, folder),
+    dismissLeft: async (id) => teams(id).dismissLeft(id),
     start: () => {
       const stops = [d.git.start(), d.folder.start()];
       return () => stops.forEach((stop) => stop());

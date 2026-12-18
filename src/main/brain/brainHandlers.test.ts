@@ -54,6 +54,7 @@ import { onBrainGitIdle } from './gitMutex';
 import { syncFolder } from './share/folder/exchange';
 import { FolderSync } from './share/folder/FolderSync';
 import { readMarker } from './share/folder/layout';
+import { beginScrub } from './share/folder/scrubMarker';
 import { MarkerReads } from './share/folder/markers';
 import { withHungLooks } from './share/folder/testHelpers';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
@@ -2734,6 +2735,89 @@ describe('brain handlers', () => {
       expect(
         (await h['brain:shareFolder']({ brainId: id, parent })).status,
       ).toBe('shared');
+    });
+
+    it('a release keeps what changed in the record meanwhile', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      const patch = (over: object, folder: object = {}) => {
+        const sharing = brains.get(id)!.sharing!;
+        return brains.patch(id, {
+          sharing: {
+            ...sharing,
+            ...over,
+            folder: { ...sharing.folder!, ...folder },
+          },
+        });
+      };
+      await patch({ status: 'held', heldReason: 'scrub' });
+      const slow = new GitClient();
+      const real = slow.run.bind(slow);
+      vi.spyOn(slow, 'run').mockImplementation(async (cwd, args, o) => {
+        if (args.includes('--git-dir')) await patch({}, { left: 3 });
+        return real(cwd, args, o);
+      });
+      h = createBrainHandlers({ ...work, git: slow });
+      await h['brain:releaseHold'](id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'pending',
+        heldReason: null,
+        folder: { left: 3 },
+      });
+    });
+
+    it('a scrub done again says that it ended the hold, once', async () => {
+      const { id, dir } = await shared();
+      await beginScrub(git, dir, [SECRET], true);
+      expect(await h['brain:scrub'](id, 'Other!value1')).toEqual({
+        files: 0,
+        skipped: 0,
+      });
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 0,
+        released: true,
+      });
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 0,
+      });
+    });
+
+    it('its folder is chosen again and lost jobs are dismissed by the syncer; only the person hears why not', async () => {
+      const { id, folder } = await shared();
+      const calls: unknown[] = [];
+      const sync = {
+        pull: async () => undefined,
+        push: async () => undefined,
+        squashUnsent: async () => false,
+        relink: async (...a: unknown[]) => void calls.push(['relink', ...a]),
+        dismissLeft: async (...a: unknown[]) => void calls.push(['left', ...a]),
+      };
+      h = createBrainHandlers({ ...work, sync });
+      remembered.length = 0;
+      await h['brain:relinkFolder'](id, folder);
+      await h['brain:dismissLeft'](id);
+      expect(calls).toEqual([
+        ['relink', id, folder],
+        ['left', id],
+      ]);
+      expect(remembered).toContain(folder);
+      const refuse = async () => {
+        throw new Error(`no ${folder}`);
+      };
+      h = createBrainHandlers({
+        ...work,
+        sync: { ...sync, relink: refuse, dismissLeft: refuse },
+      });
+      for (const call of [
+        h['brain:relinkFolder'](id, folder),
+        h['brain:dismissLeft'](id),
+      ])
+        await expect(call).rejects.toMatchObject({
+          message: `no ${folder}`,
+          publicMessage: TEAMS_FAILED_PUBLIC,
+        });
     });
 
     it('a release waits for a sync that holds the brain, and is refused during a job', async () => {

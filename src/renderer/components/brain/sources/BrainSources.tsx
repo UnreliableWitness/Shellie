@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
 import { recordedDays } from '../../../../shared/brainRuns';
 import { shortDate } from '../../../format';
+import { useClock } from '../../../hooks/useClock';
 import { HelpTip } from '../../ui';
 import { Loading } from '../../ui/LoadState';
 import { SourceDetail } from './SourceDetail';
@@ -116,7 +117,10 @@ export function BrainSources({
   }
   const inputs = last.current?.brainId === brain.id ? last.current : null;
 
+  // What the rows say of time (a brain in Teams that just sent) follows the clock.
+  const tick = useClock(30_000);
   const model = useMemo(() => {
+    void tick;
     if (!inputs) return null;
     const input: SourcesInput = {
       brain,
@@ -129,7 +133,7 @@ export function BrainSources({
       now: new Date(),
     };
     return { rows: sourceRows(input), tiles: tiles(input), now: input.now };
-  }, [inputs, brain, lessonPages, conflicts]);
+  }, [inputs, brain, lessonPages, conflicts, tick]);
 
   // The selection is kept by id (and per brain) across refetches; chosen once, when the rows first arrive: the row a
   // link asked for, else the first that needs you, else the first.

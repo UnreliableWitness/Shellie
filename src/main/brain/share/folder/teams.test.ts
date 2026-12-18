@@ -6,7 +6,13 @@ import { BrainSchema, type Brain } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
 import { CHANGES_DIR, MARKER, readMarker, writeMarker } from './layout';
 import { MarkerReads } from './markers';
-import { gitOnce, inspectFolder, lookAtTeams, type TeamsDeps } from './teams';
+import {
+  folderOfBrain,
+  gitOnce,
+  inspectFolder,
+  lookAtTeams,
+  type TeamsDeps,
+} from './teams';
 
 let tmp: string;
 let work: string;
@@ -290,5 +296,45 @@ describe('inspectFolder', () => {
       duplicateMarker: false,
       brain: null,
     });
+  });
+});
+
+describe('folderOfBrain', () => {
+  const of = (picked: string, id: string, ms = 3000) =>
+    folderOfBrain(d.markers, picked, id, ms);
+
+  it('is the folder, or the one of this brain right inside it', async () => {
+    const one = await brain('General/Shellie brain - One');
+    const two = await brain('General/Shellie brain - Two');
+    const id = 'General/Shellie brain - Two';
+    expect(await of(two, id)).toBe(two);
+    expect(await of(path.join(work, 'General'), id)).toBe(two);
+    await expect(of(one, id)).rejects.toThrow(
+      'This folder holds another brain.',
+    );
+  });
+  it('says when there is none', async () => {
+    await mk('OneDrive-Contoso', 'General');
+    const none = 'There is no shared brain in this folder.';
+    await expect(of(path.join(work, 'General'), 'x')).rejects.toThrow(none);
+    await expect(of(path.join(work, 'gone'), 'x')).rejects.toThrow(none);
+  });
+  it('says when OneDrive has not brought it yet, or it cannot be used', async () => {
+    const at = await brain('Shellie brain - One');
+    const hangs = new MarkerReads(() => new Promise(() => undefined));
+    await expect(folderOfBrain(hangs, at, 'x', 20)).rejects.toThrow(
+      'OneDrive has not brought the files of this folder to this computer yet.',
+    );
+    const file = path.join(at, CHANGES_DIR, MARKER);
+    const text = await fs.readFile(file, 'utf8');
+    await fs.writeFile(
+      file,
+      JSON.stringify({ ...JSON.parse(text), format: 2 }),
+    );
+    await expect(of(at, 'x')).rejects.toThrow('update Shellie');
+    await fs.writeFile(file, '{ half');
+    await expect(of(at, 'x')).rejects.toThrow(
+      "This folder's brain file is damaged. Ask the person who shared it.",
+    );
   });
 });

@@ -201,6 +201,7 @@ async function laptop(b: FolderBrain, over: Over = {}) {
   };
   return {
     b,
+    brains,
     sync: make(),
     make,
     git,
@@ -431,6 +432,53 @@ describe('the status', () => {
     expect(await files()).toHaveLength(2);
   });
 
+  it('a folder that moved is chosen again, also by its channel: stored, then synced', async () => {
+    const a = await laptop(await starter());
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    const channel = path.join(tmp, 'Webshop - General');
+    const moved = path.join(channel, path.basename(shared));
+    await fs.mkdir(channel);
+    await fs.rename(shared, moved);
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('noFolder');
+
+    await fs.mkdir(path.join(tmp, 'empty'));
+    await expect(a.sync.relink('x', path.join(tmp, 'empty'))).rejects.toThrow(
+      'There is no shared brain in this folder.',
+    );
+    expect(a.folder().path).toBe(shared);
+    expect(a.sharing().status).toBe('noFolder');
+
+    await a.sync.relink('x', channel);
+    expect(a.folder().path).toBe(moved);
+    expect(a.sharing().status).toBe('ok');
+    expect(await listChangeFiles(moved)).toHaveLength(2);
+  });
+
+  it('lost jobs the person saw are forgotten, one counted meanwhile is not', async () => {
+    const a = await laptop(await starter());
+    const set = (left: number) => {
+      const sharing = a.sharing();
+      return a.brains.patch('x', {
+        sharing: { ...sharing, folder: { ...sharing.folder!, left } },
+      });
+    };
+    let give: (m: null) => void = () => {};
+    const gate = new Promise<null>((r) => (give = r));
+    const s = a.make({ markers: new MarkerReads(() => gate) });
+    await set(2);
+    // the syncer is busy when the person presses
+    const busy = s.relink('x', shared).catch(() => undefined);
+    const dismissed = s.dismissLeft('x');
+    await set(3);
+    give(null);
+    await Promise.all([busy, dismissed]);
+    expect(a.folder().left).toBe(1);
+    await s.dismissLeft('x');
+    expect(a.folder().left).toBe(0);
+    expect(a.run).not.toHaveBeenCalled();
+  });
+
   it('a folder of another brain gets nothing', async () => {
     const a = await laptop(await starter());
     await commit(a.b, 'wiki/a.md', 'a\n');
@@ -454,8 +502,16 @@ describe('the status', () => {
     await commit(a.b, 'wiki/a.md', 'a\n');
     await a.sync.pull('x', { byHand: true });
     expect(await files()).toEqual([]);
-    expect(a.sharing().status).toBe('noFolder');
+    // it is there, so nothing says that it cannot be found: its files are gone
+    expect(a.sharing().status).toBe('pending');
     expect(a.folder().missing).toBe(1);
+    // nothing syncs, but the status follows OneDrive
+    a.oneDrive.running = false;
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('noOneDrive');
+    a.oneDrive.running = true;
+    await a.sync.pull('x');
+    expect(a.sharing().status).toBe('pending');
 
     await a.sync.fillAgain('x');
     // the whole brain, and the commit that waited

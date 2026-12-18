@@ -893,6 +893,8 @@ export type Channels = {
       skipped: number;
       sentBefore?: boolean;
       note?: string;
+      /** This scrub ended the hold of one that did not finish. */
+      released?: true;
     };
   };
   /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
@@ -1200,6 +1202,16 @@ export type Channels = {
   };
   /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
   'brain:fillFolderAgain': { args: [brainId: string]; result: void };
+  /**
+   * The Teams folder of the brain is elsewhere now: the brain's folder, or the channel's it is in. Stored when it is
+   * this brain's, then synced; rejects with why it is not.
+   */
+  'brain:relinkFolder': {
+    args: [brainId: string, folder: string];
+    result: void;
+  };
+  /** The person saw that lost jobs were not run again: they are no longer counted. */
+  'brain:dismissLeft': { args: [brainId: string]; result: void };
   /**
    * Ends the hold of a secret's removal that did not finish (`heldReason: 'scrub'`) without doing it again, then syncs:
    * what waits is sent, that secret too if it is still in it. Rejects when the brain has no such hold.

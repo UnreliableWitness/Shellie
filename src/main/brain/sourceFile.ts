@@ -1,3 +1,4 @@
+import { slugify } from '../../shared/text';
 import { createHash } from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import { SourceTypeSchema, type SourceType } from '../../shared/brain';
@@ -14,15 +15,7 @@ type SourceFrontmatter = {
   note?: string;
 };
 
-export function slugify(name: string): string {
-  const base = name.replace(/\.[A-Za-z0-9]{1,5}$/, '');
-  const slug = base
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-    .join('-');
-  return slug.slice(0, 60).replace(/-+$/, '');
-}
+export { slugify };
 
 export function sourceFileName(
   date: Date,

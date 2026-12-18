@@ -53,12 +53,11 @@ import {
   pausedUntil,
 } from './waits';
 import { gitDirOf, scrubUnfinished } from './scrubMarker';
+import { folderOfBrain } from './teams';
 import { afterWorkingDay } from './workingDay';
 
 export { MAX_REDO } from './redo';
 export { LOOK_MS, WAIT_SAY_MS } from './waits';
-/** A person's file in the way of a sync is named in the status after this long. */
-export const DIRTY_SAY_MS = 15 * 60 * 1000;
 const SEND_DELAY_MS = 2000;
 
 export type FolderSyncDeps = Omit<
@@ -239,6 +238,52 @@ export class FolderSync {
   }
 
   /**
+   * The person says where the brain's folder is now (it, or the channel's folder it is in): stored when it is this
+   * brain's, then synced. Rejects with why not, and nothing changed.
+   */
+  relink(id: string, picked: string): Promise<void> {
+    return this.serial(id, async () => {
+      const s = this.shared(id);
+      if (!s)
+        throw new Error('This brain is not shared through a Teams folder');
+      const at = await folderOfBrain(
+        this.d.markers,
+        picked,
+        s.folder.id,
+        this.d.markerMs ?? MARKER_MS,
+      );
+      // what was seen of the old place says nothing of this one
+      this.last.delete(id);
+      await this.tell
+        .patch(
+          id,
+          // a job may keep the sync below from running: it is found, whatever comes
+          this.d.brains.get(id)?.sharing?.status === 'noFolder'
+            ? { status: 'pending' }
+            : {},
+          { path: at },
+        )
+        .catch((e: unknown) => {
+          throw plainError(e, OWN_FOLDER);
+        });
+      await this.turn(id, { byHand: true });
+    });
+  }
+
+  /** The person saw the lost jobs that were not run again: those are forgotten, one counted meanwhile is not. */
+  dismissLeft(id: string): Promise<void> {
+    const seen = this.shared(id)?.folder.left ?? 0;
+    return this.serial(id, async () => {
+      const left = this.shared(id)?.folder.left ?? 0;
+      await this.tell
+        .patch(id, {}, { left: Math.max(0, left - seen) })
+        .catch((e: unknown) => {
+          throw plainError(e, OWN_FOLDER);
+        });
+    });
+  }
+
+  /**
    * A job of the runner ended: when it made up for a loss, that loss is closed, or started again later. Call it
    * synchronously from the runner's `afterJob`, with that very job, for every one that is done, failed or stopped: how
    * it ended is read before this returns, so a sync already waiting knows it too. Never throws.
@@ -312,7 +357,13 @@ export class FolderSync {
     last: Last,
   ): Promise<'sync' | 'look' | 'nothing'> {
     if (!sameListing(await listingOf(folder.path), last.listing)) return 'sync';
-    if (last.stuck) return 'nothing';
+    if (last.stuck) {
+      if (last.status)
+        await this.tell.patch(id, {
+          status: await this.tell.statusOf(last.status),
+        });
+      return 'nothing';
+    }
     const dir = this.d.brains.get(id)?.path ?? '';
     const now = this.now();
     if (
@@ -420,7 +471,7 @@ export class FolderSync {
       return this.stuck(id, 'noFolder', before, {
         startedAt,
         byHand,
-        missing: record.read.length,
+        missing: Math.max(1, record.read.length),
       });
 
     const now = this.now();
@@ -542,18 +593,22 @@ export class FolderSync {
     this.tell.ran(id, { startedAt, byHand }, r);
   }
 
-  /** The folder cannot be synced with: said, and nothing is done until its listing changes or the person asks. */
+  /**
+   * The folder cannot be synced with: said, and nothing is done until its listing changes or the person asks.
+   * `missing`: it is there but was emptied, so the status says that its files are gone, not the folder.
+   */
   private async stuck(
     id: string,
     status: 'noFolder' | 'newer',
     listing: Listing | null,
     o: Begun & { missing?: number },
   ): Promise<void> {
+    const emptied = o.missing !== undefined;
     this.last.set(id, {
       listing,
       head: null,
       stuck: true,
-      status: null,
+      status: emptied ? 'pending' : null,
       waiting: [],
       again: Infinity,
       scrub: false,
@@ -561,8 +616,8 @@ export class FolderSync {
     });
     await this.tell.patch(
       id,
-      { status },
-      o.missing === undefined ? {} : { missing: o.missing },
+      { status: emptied ? await this.tell.statusOf('pending') : status },
+      emptied ? { missing: o.missing } : {},
     );
     this.tell.event(id, { outcome: status, waiting: 0 });
     this.tell.failed(id, { startedAt: o.startedAt, byHand: o.byHand });

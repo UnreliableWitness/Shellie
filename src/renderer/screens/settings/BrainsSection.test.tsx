@@ -719,6 +719,51 @@ describe('BrainsForConnection, shared brains', () => {
       }),
     );
   });
+  describe('through a Teams folder', () => {
+    const inTeams = (me: boolean) => {
+      const b = shared(me);
+      return {
+        ...b,
+        sharing: { ...b.sharing, home: 'folder', remoteUrl: '' },
+        keeper: { ...b.keeper, members: [] },
+      } as BrainView;
+    };
+    it('says so and who keeps it; stopping leaves the folder', async () => {
+      installFakeApi({ 'brain:list': () => [inTeams(true)] });
+      render(<BrainsForConnection connection={conn} />);
+      expect(
+        await screen.findByText('Shared through a Teams folder, kept by you.'),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Stop sharing' }),
+      );
+      expect(
+        screen.getByText(
+          /The Teams folder stays; delete it in Teams to end it for everyone\./,
+        ),
+      ).toBeInTheDocument();
+    });
+    it('leaving keeps the copy here and leaves the folder', async () => {
+      installFakeApi({ 'brain:list': () => [inTeams(false)] });
+      render(<BrainsForConnection connection={conn} />);
+      expect(
+        await screen.findByText(
+          'Shared through a Teams folder, kept by Dries.',
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      expect(
+        screen.getByText(
+          'Leave this brain? Your copy stays on this computer, archived, unless you delete it. The Teams folder stays as it is, and colleagues keep the brain.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByLabelText(
+          "Also delete the brain's folder on this computer",
+        ),
+      ).toBeInTheDocument();
+    });
+  });
   it('lets a member take over after confirming', async () => {
     const a = installFakeApi({
       'brain:list': () => [shared(false)],
