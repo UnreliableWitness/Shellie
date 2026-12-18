@@ -48,8 +48,11 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
   useEffect(() => {
     if (!enabled) return;
     void reload();
-    return api().on('repos:changed', () => void reload());
-  }, [enabled, reload]);
+    return api().on('repos:changed', (repos) => {
+      // The repo was just removed (#531): the page unmounts next, nothing to reload.
+      if (repos.some((r) => r.id === repoId)) void reload();
+    });
+  }, [enabled, reload, repoId]);
 
   const set = useCallback(
     async <K extends OverrideKey>(key: K, value: RepoOverrides[K] | null) => {

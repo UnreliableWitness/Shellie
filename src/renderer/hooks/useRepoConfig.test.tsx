@@ -34,7 +34,10 @@ const configWith = (run: Record<string, string>) => ({
   },
 });
 
-beforeEach(() => invalidateRepoConfig());
+beforeEach(() => {
+  invalidateRepoConfig();
+  useStore.setState({ repos: [repo('r1')] });
+});
 
 describe('useRepoConfig', () => {
   it('refetches a mounted repo after repos:changed', async () => {
@@ -65,6 +68,18 @@ describe('useRepoConfig', () => {
     expect(result.current).toBeNull();
     await act(async () => {});
     expect(config).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('does not ask on mount for a repo the store no longer lists (#531)', async () => {
+    const config = vi.fn(() => configWith({}));
+    installFakeApi({ 'repos:config': config });
+    const notify = vi.fn();
+    useStore.setState({ notify, repos: [repo('r2')] });
+    const { result } = renderHook(() => useRepoConfig('r1'));
+    await act(async () => {});
+    expect(result.current).toBeNull();
+    expect(config).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 });
