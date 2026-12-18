@@ -41,6 +41,7 @@ const pr = (id: number, over: Partial<BotPr> = {}): BotPr => ({
   target: 'main',
   isDraft: false,
   createdAt: iso(2),
+  head: null,
   url: `https://ado.example/pr/${id}`,
   ...over,
 });

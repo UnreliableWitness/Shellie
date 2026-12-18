@@ -16,7 +16,7 @@ type RestPull = {
   title?: string;
   body?: string | null;
   user?: { login: string } | null;
-  head?: { ref: string; repo?: { full_name: string } | null };
+  head?: { ref: string; sha?: string; repo?: { full_name: string } | null };
   base?: { ref: string; repo?: { full_name: string } | null };
   created_at?: string;
   updated_at?: string;
@@ -277,6 +277,7 @@ export function githubPulls(
     target: p.base?.ref ?? '',
     isDraft: p.draft === true,
     createdAt: p.created_at ?? '',
+    head: p.head?.sha ?? null,
     ...(p.state !== 'open' && p.closed_at ? { closedAt: p.closed_at } : {}),
     // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then.
     ...(p.merged_at

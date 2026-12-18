@@ -18,7 +18,7 @@ import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import { bundleGit, runAgentJob, workDir } from './implement.mjs';
 import { needsRelease } from '../release/needs-release.mjs';
-import { carriedReview } from './carry.mjs';
+import { carriedReview, carriedVerification, isMergeOfMain } from './carry.mjs';
 import { downloadImages, imageLines, imageUrls } from './images.mjs';
 import {
   DEPENDABOT,
@@ -26,6 +26,7 @@ import {
   decidePr,
   dependabotUpdateType,
   mainState,
+  ownerStepped,
   prBookkeeping,
 } from './pr-decide.mjs';
 import { classifyPaths, countChangedLines } from './publish-checks.mjs';
@@ -35,6 +36,7 @@ import {
   parseStatus,
   renderStatus,
 } from './state.mjs';
+import { NOT_RUN_QUESTION, commentText } from './verify-io.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const LIVE_MODES = ['implement', 'full'];
@@ -69,12 +71,12 @@ export function summarizeChecks(runs) {
   };
 }
 
-async function statusOf(gh, n, bot) {
+export async function statusOf(gh, n, bot) {
   const comment = findStatusComment(await gh.listComments(n), bot);
   return { comment, status: comment ? parseStatus(comment.body) : null };
 }
 
-async function writeStatus(gh, n, comment, status, summary) {
+export async function writeStatus(gh, n, comment, status, summary) {
   const body = renderStatus(status, summary);
   if (comment) await gh.editComment(comment.id, body);
   else return gh.comment(n, body);
@@ -108,6 +110,37 @@ const failedRunIds = (checks) =>
       .filter(Number.isInteger),
   );
 
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/**
+ * A moment as the owner reads it in a comment: `19 December 14:00 UTC`.
+ * @param {Date | number} date
+ */
+export function formatUtc(date) {
+  const d = new Date(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+}
+
+/** Whether a person wrote this commit: not the bot, not unknown, and not GitHub's merge of main. */
+const byHuman = (commit, bot) => {
+  const login = commit?.author?.login;
+  return !!login && login !== bot && !isMergeOfMain(commit);
+};
+
 /** The issue side of a merged PR, whoever merged it. */
 async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr }) {
   const { comment, status } = await statusOf(gh, n, bot);
@@ -137,11 +170,18 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr }) {
 }
 
 /**
+ * @typedef {{ pr: number, issue: number, branch: string, headSha: string, spec: any, findings: any[],
+ *   ciFailures: { job: string, logTail: string }[], comments: { author: string, body: string }[], conflict: boolean,
+ *   imageUrls: string[], round: number }} FixTask
+ * @typedef {{ pr: number, issue: number, headSha: string, branch: string, title: string, body: string, spec: any,
+ *   reasons: string[], reviewText: string, files: string[], appHelper: string }} VerifyTask
+ */
+
+/**
  * @param {{ gh: any, config: any, trusted: any, mode: string, now: Date, summary: (l: string) => void,
  *   rerun?: (runId: number) => Promise<void> }} o
  *   rerun: re-runs a workflow run's failed jobs (the workflow's own token; the App may only read Actions)
- * @returns {Promise<null | { pr: number, issue: number, branch: string, headSha: string, spec: any, findings: any[],
- *   ciFailures: { job: string, logTail: string }[], comments: { author: string, body: string }[], conflict: boolean, round: number }>}
+ * @returns {Promise<{ fix: FixTask | null, verify: VerifyTask | null }>} at most one of each per poll
  */
 export async function runDecide({
   gh,
@@ -154,7 +194,7 @@ export async function runDecide({
 }) {
   if (!LIVE_MODES.includes(mode)) {
     summary(`PR poller is off (AGENTS_MODE=${mode || 'unset'}).`);
-    return null;
+    return { fix: null, verify: null };
   }
   const bot = config.botLogin;
   const trustedHuman = (login) => login !== bot && isTrusted(trusted, login);
@@ -219,7 +259,10 @@ export async function runDecide({
         p.user?.login === bot && p.labels?.some((l) => l.name === 'agent-pr'),
     )
     .sort((a, b) => a.number - b.number);
+  /** @type {FixTask | null} */
   let task = null;
+  /** @type {VerifyTask | null} */
+  let verifyTask = null;
   let merged = false;
 
   /** One PR; its own failures are reported and do not stop the others. */
@@ -278,6 +321,42 @@ export async function runDecide({
         );
       }
     }
+    // the verification carries over only the poller's own updates with main (prState.updatedFrom), never over a
+    // commit that is merely shaped like one; it names the commit that was really verified, which the silent-merge
+    // timer runs for. The copy keeps only what the decision reads. Each update carries once: the heads it used are
+    // dropped from updatedFrom in the same write.
+    if (!prState.verify?.[sha] && Object.keys(prState.verify ?? {}).length) {
+      const carried = await carriedVerification(
+        gh,
+        sha,
+        prState.verify,
+        prState.updatedFrom,
+      );
+      if (carried) {
+        const r = carried.result;
+        const from = r.carriedFrom ?? carried.sha;
+        prState = {
+          ...prState,
+          verify: {
+            ...prState.verify,
+            [sha]: {
+              verdict: r.verdict,
+              at: r.at,
+              ...(r.question !== undefined && { question: r.question }),
+              ...(r.notRun && { notRun: true }),
+              ...(r.verdict === 'fail' && { items: r.items ?? [] }),
+              carriedFrom: from,
+            },
+          },
+          updatedFrom: (prState.updatedFrom ?? []).filter(
+            (s) => !carried.used.includes(s),
+          ),
+        };
+        await savePr(
+          `**Agent PR status:** the verification of \`${from.slice(0, 7)}\` carries over \`${sha.slice(0, 7)}\` (only merges of main since).`,
+        );
+      }
+    }
     const checks = summarizeChecks(await gh.listCheckRuns(sha));
     const stats = await gh.listPullFileStats(pr.number);
     const numstat = stats
@@ -310,6 +389,24 @@ export async function runDecide({
       .filter((c) => trustedHuman(c.user?.login))
       .map((c) => ({ id: c.id, at: c.at, author: c.user.login, body: c.body }));
     const behindMain = ((await gh.compare('main', sha))?.behind_by ?? 0) > 0;
+    // a trusted comment after the timer started, or a head commit by a person: no merge on the timer, ever. Only
+    // checked once the verifier touched the PR (a result, a run mark or a timer): a PR it never saw gets no timer
+    // noise. Before a timer exists, decidePr refuses a timer that a trusted comment came after.
+    const touched =
+      Object.keys(prState.verify ?? {}).length > 0 ||
+      !!prState.verifyRunning ||
+      !!prState.timer;
+    const headAuthorIsHuman = touched && byHuman(await gh.getCommit(sha), bot);
+    if (
+      touched &&
+      !prState.timerOff &&
+      ownerStepped({ timer: prState.timer, trustedComments, headAuthorIsHuman })
+    ) {
+      prState = { ...prState, timerOff: 'owner' };
+      await savePr(
+        '**Agent PR status:** the owner stepped in; this PR does not merge on the silent-merge timer.',
+      );
+    }
 
     const d = decidePr({
       pr,
@@ -324,6 +421,7 @@ export async function runDecide({
       lines: countChangedLines(numstat),
       behindMain,
       ownerChangesRequested,
+      headAuthorIsHuman,
       now,
     });
     summary(
@@ -337,12 +435,34 @@ export async function runDecide({
       await savePr(
         `**Agent PR status:** CI failed on \`${sha.slice(0, 7)}\` (${checks.failed.join(', ')}); its failed jobs run once more before a fix round.`,
       );
-    } else if (d.action === 'update-branch')
+    } else if (d.action === 'update-branch') {
       await gh.updateBranch(pr.number, sha);
-    else if (d.action === 'merge' && !merged) {
+      // the poller's own updates are the only ones a verification carries over
+      prState = {
+        ...prState,
+        updatedFrom: [...(prState.updatedFrom ?? []), sha].slice(-10),
+      };
+      await savePr('**Agent PR status:** updating the branch with main.');
+    } else if (d.action === 'merge' && !merged) {
       // one merge per poll: each merge moves main, and the next PR is checked against the new main next time
       await gh.mergePull(pr.number, sha);
       merged = true;
+      // why it merged, said first: what follows makes several calls that can fail
+      const v = prState.verify?.[sha];
+      const why =
+        d.reason === 'verified'
+          ? `Merged: the verifier's checks passed on \`${(v?.carriedFrom ?? sha).slice(0, 7)}\`.`
+          : d.reason?.startsWith('owner silent for')
+            ? `Merged: nobody objected for ${Number(config.silentMergeHours)} hours.${v?.question ? ` The verifier's open question was: ${verifierText(v.question)}` : ''}`
+            : '';
+      if (why)
+        try {
+          await gh.comment(pr.number, why);
+        } catch (e) {
+          summary(
+            `PR #${pr.number}: the merge comment could not be posted: ${e.message}`,
+          );
+        }
       await gh.deleteBranch(pr.head.ref).catch(() => {});
       const after = await gh.getPull(pr.number);
       await markMerged(gh, prState.issue, bot, {
@@ -351,10 +471,42 @@ export async function runDecide({
         pr: pr.number,
       });
     } else if (d.action === 'awaits-owner') {
+      const v = prState.verify?.[sha];
+      let mergesOn = '';
+      if (d.timerHours !== undefined) {
+        const forSha = v?.carriedFrom ?? sha;
+        // a start that does not parse is restarted: that only makes the merge later
+        if (
+          prState.timer?.forSha !== forSha ||
+          Number.isNaN(Date.parse(prState.timer.startedAt))
+        )
+          prState = {
+            ...prState,
+            timer: { forSha, startedAt: now.toISOString() },
+          };
+        mergesOn = formatUtc(
+          Date.parse(prState.timer.startedAt) + d.timerHours * 3600000,
+        );
+      }
+      // a verification that never ran says so first, with or without a merge date (its question says the same:
+      // once is enough)
+      const notRun = !!v?.notRun;
       await gh.addLabels(pr.number, ['agent:awaits-owner']);
       await gh.comment(
         pr.number,
-        `**Ready for the owner** (\`${sha.slice(0, 7)}\`): ${d.reasons.join('; ')}.\n\nMerge it, approve it (the agents then merge it in full mode when nothing else stands in the way), or comment with what to change.`,
+        [
+          notRun ? NOT_RUN_QUESTION : '',
+          `**Ready for the owner** (\`${sha.slice(0, 7)}\`): ${d.reasons.join('; ')}.`,
+          'Merge it, approve it (the agents then merge it in full mode when nothing else stands in the way), or comment with what to change.',
+          d.question && !notRun
+            ? `**The verifier's question:** ${verifierText(d.question)}`
+            : '',
+          mergesOn
+            ? `Merges by itself on ${mergesOn} unless you comment, Request changes or add \`agent:hold-merge\`.`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       );
       prState = {
         ...prState,
@@ -362,7 +514,9 @@ export async function runDecide({
         awaitsOwnerReasons: d.reasons.join('; '),
       };
       await savePr(
-        `**Agent PR status:** waiting for the owner (${d.reasons.join('; ')}).`,
+        mergesOn
+          ? `**Agent PR status:** waiting for the owner: merges on ${mergesOn}.`
+          : `**Agent PR status:** waiting for the owner (${d.reasons.join('; ')}).`,
       );
     } else if (d.action === 'give-up') {
       await gh.addLabels(pr.number, ['agent:hold-merge']);
@@ -407,6 +561,9 @@ export async function runDecide({
         lastSeenAt: now.toISOString(),
         lastFixSha: sha,
         lastFixAt: now.toISOString(),
+        // the fixer's machine runs PR code and can push a commit shaped like GitHub's merge of main on top of an
+        // update the poller made: after a fix, only a new update by the poller carries a verification
+        updatedFrom: [],
       };
       await savePr(
         `**Agent PR status:** fix round ${prState.fixRounds} of ${config.maxFixRounds} running.`,
@@ -432,6 +589,81 @@ export async function runDecide({
         conflict: d.fixInput.conflict,
         imageUrls: imageUrls(d.fixInput.comments.map((c) => c.body)),
         round: prState.fixRounds,
+      };
+    } else if (d.action === 'verify' && !verifyTask) {
+      const attempts = prState.verifyAttempts?.[sha] ?? 0;
+      // two runs without a judgement: recorded as not run, and the next poll decides what the owner is told
+      const notRun = async (count) => {
+        prState = {
+          ...prState,
+          verifyAttempts: { ...prState.verifyAttempts, [sha]: count },
+          verify: {
+            ...prState.verify,
+            [sha]: {
+              verdict: 'unsure',
+              notRun: true,
+              question: NOT_RUN_QUESTION,
+              summary: NOT_RUN_QUESTION,
+              items: [],
+              at: now.toISOString(),
+            },
+          },
+          verifyRunning: undefined,
+        };
+        await savePr(`**Agent PR status:** ${NOT_RUN_QUESTION}`);
+        summary(`PR #${pr.number}: the verification could not run`);
+      };
+      if (attempts >= 2) return notRun(attempts);
+      const store = await loadActivity(gh, {
+        botLogin: bot,
+        poller: 'fix',
+        now,
+        maxPerDay: config.maxAgentRunsPerDay,
+      });
+      const can = canRunAgent(
+        budgetFor(store, store.own),
+        now,
+        config.maxAgentRunsPerDay,
+      );
+      if (!can.ok) {
+        summary(`PR #${pr.number}: no verify run (${can.reason})`);
+        return;
+      }
+      // a task handed out for this head before that never reported back (decidePr hands it out again after 3 h)
+      const lost = prState.verifyRunning?.sha === sha;
+      if (lost && attempts + 1 >= 2) return notRun(attempts + 1);
+      const issueStatus = (await statusOf(gh, prState.issue, bot)).status;
+      const botReview = (await gh.listReviews(pr.number))
+        .filter((r) => r.user?.login === bot)
+        .sort((a, b) =>
+          (a.submitted_at ?? '').localeCompare(b.submitted_at ?? ''),
+        )
+        .at(-1);
+      prState = {
+        ...prState,
+        ...(lost && {
+          verifyAttempts: { ...prState.verifyAttempts, [sha]: attempts + 1 },
+        }),
+        verifyRunning: { sha, at: now.toISOString() },
+      };
+      await savePr('**Agent PR status:** being verified.');
+      await saveActivity(gh, store, recordRun(store.own, now), {
+        now,
+        maxPerDay: config.maxAgentRunsPerDay,
+      });
+      verifyTask = {
+        pr: pr.number,
+        issue: prState.issue,
+        headSha: sha,
+        branch: pr.head.ref,
+        title: pr.title ?? '',
+        body: pr.body ?? '',
+        spec: issueStatus?.spec ?? null,
+        reasons: d.reasons,
+        reviewText: botReview?.body ?? '',
+        files: stats.map((f) => f.filename),
+        // the run step fills in where it put the app helper
+        appHelper: '',
       };
     }
   };
@@ -525,13 +757,16 @@ export async function runDecide({
       summary(`Dependabot PR #${listed.number}: failed: ${e.message}`);
     }
   }
-  return task;
+  return { fix: task, verify: verifyTask };
 }
+
+/** The verifier's words in a comment: sliced, and escaped like the verifier's own comment (no mention, HTML or heading). */
+const verifierText = (text) => commentText(String(text), 1000);
 
 const TAGS = /<(\/?)(spec|finding|ci-failure|comment)\b/gi;
 const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
 
-/** @param {NonNullable<Awaited<ReturnType<typeof runDecide>>>} task */
+/** @param {FixTask & { images?: any[] }} task */
 export function buildFixPrompt(task) {
   const s = task.spec ?? {};
   return [
@@ -724,7 +959,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       repo,
       readTokenFile(process.env.AGENTS_ACTIONS_TOKEN_FILE),
     );
-    const task = await runDecide({
+    const { fix, verify } = await runDecide({
       gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
       rerun: (id) => actions.rerunFailedJobs(id),
       config,
@@ -733,13 +968,21 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       now: new Date(),
       summary,
     });
-    if (task)
+    if (fix)
       writeFileSync(
         join(workDir(), 'fix-task.json'),
-        JSON.stringify(task, null, 2),
+        JSON.stringify(fix, null, 2),
+      );
+    if (verify)
+      writeFileSync(
+        join(workDir(), 'verify-task.json'),
+        JSON.stringify(verify, null, 2),
       );
     if (process.env.GITHUB_OUTPUT)
-      appendFileSync(process.env.GITHUB_OUTPUT, `pr=${task?.pr ?? ''}\n`);
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `pr=${fix?.pr ?? ''}\nverify_pr=${verify?.pr ?? ''}\n`,
+      );
   } else if (step === 'run') {
     const task = readJson(join(workDir(), 'fix-task.json'));
     task.images = await downloadImages(

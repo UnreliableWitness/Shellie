@@ -338,6 +338,134 @@ describe('Get started texts', () => {
       from: 'get-started',
     });
   });
+
+  const conn2: Connection = { ...conn, id: 'c2', project: 'Infra' };
+  const team = {
+    repositoryId: 'r1',
+    name: 'Brain',
+    joinLink: 'https://example.test/join/1',
+  };
+
+  it('offers Create brain… and Join an existing brain…', async () => {
+    open(settings(), [conn]);
+    installFakeApi({ 'brain:discover': () => [] });
+    render(<Shell />);
+    const c = within(card(BRAIN));
+    expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
+    await userEvent.click(
+      c.getByRole('button', { name: 'Join an existing brain…' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-new',
+      from: 'get-started',
+      way: 'join',
+    });
+  });
+
+  it('a team brain makes Join the main button', async () => {
+    open(settings(), [conn]);
+    installFakeApi({ 'brain:discover': () => [team] });
+    render(<Shell />);
+    const c = within(card(BRAIN));
+    expect(
+      await c.findByText(/^Your team has a brain for Shellie\./),
+    ).toBeTruthy();
+    expect(
+      c.getByRole('button', { name: 'Create a new one instead' }),
+    ).toBeTruthy();
+    expect(c.queryByRole('button', { name: 'Create brain…' })).toBeNull();
+    await userEvent.click(c.getByRole('button', { name: 'Join' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      link: team.joinLink,
+      via: 'card',
+      from: 'get-started',
+    });
+  });
+
+  it('names the second project when its team has the brain', async () => {
+    open(settings(), [conn, conn2]);
+    installFakeApi({
+      'brain:discover': (id: string) => (id === 'c2' ? [team] : []),
+    });
+    render(<Shell />);
+    const c = within(card(BRAIN));
+    expect(
+      await c.findByText(/^Your team has a brain for Infra\./),
+    ).toBeTruthy();
+    await userEvent.click(
+      c.getByRole('button', { name: 'Create a new one instead' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-new',
+      from: 'get-started',
+      connectionId: 'c2',
+    });
+  });
+
+  it('a search that fails leaves both plain choices', async () => {
+    open(settings(), [conn]);
+    installFakeApi({
+      'brain:discover': () => Promise.reject(new Error('offline')),
+    });
+    render(<Shell />);
+    const c = within(card(BRAIN));
+    expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
+    expect(
+      c.getByRole('button', { name: 'Join an existing brain…' }),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
+  });
+
+  it('a skipped step makes no offer', async () => {
+    open(settings({ brain: 'none' }), [conn]);
+    installFakeApi({ 'brain:discover': () => [team] });
+    render(<Shell />);
+    await act(async () => {});
+    const c = within(card(BRAIN));
+    expect(c.getByText('Skipped.')).toBeTruthy();
+    expect(c.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Open',
+    ]);
+  });
+
+  it('no project connected: one button', async () => {
+    open(settings(), []);
+    installFakeApi({ 'brain:discover': () => [team] });
+    render(<Shell />);
+    await act(async () => {});
+    expect(
+      within(card(BRAIN))
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Connect a project']);
+  });
+});
+
+describe('Home band with a team brain', () => {
+  it('says the team has a brain and offers Join and Create a new one instead', async () => {
+    open(settings(), [conn]);
+    useStore.setState({ screen: { kind: 'home' } });
+    installFakeApi({
+      'brain:discover': () => [
+        { repositoryId: 'r1', name: 'Acme', joinLink: 'shellie://join?a' },
+      ],
+    });
+    render(<Shell />);
+    const band = await screen.findByRole('region', { name: 'Get started' });
+    const c = within(
+      within(band).getByRole('region', { name: 'A brain for your project' }),
+    );
+    expect(
+      await c.findByText('Your team has a brain for Shellie.'),
+    ).toBeTruthy();
+    expect(c.getByRole('button', { name: 'Join' })).toBeTruthy();
+    expect(
+      c.getByRole('button', { name: 'Create a new one instead' }),
+    ).toBeTruthy();
+  });
 });
 
 describe('Agents step state', () => {

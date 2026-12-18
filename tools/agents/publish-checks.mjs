@@ -49,13 +49,26 @@ const globToRegExp = (glob) =>
 const DENIED_RE = DENIED.map(globToRegExp);
 const OWNER_RE = OWNER_ONLY.map(globToRegExp);
 
-/** @param {string[]} files @returns {{ denied: string[], ownerOnly: string[] }} */
+/** @param {string} p @returns {boolean} a test file or a test helper */
+export function isTestFile(p) {
+  return /\.test\.(ts|tsx|mjs)$/.test(p) || /(^|\/)test-helpers\//.test(p);
+}
+
+/**
+ * @param {string[]} files
+ * @returns {{ denied: string[], ownerOnly: string[], ownerOnlyTests: string[] }}
+ *   `ownerOnlyTests` is the part of `ownerOnly` that is test files under `src/` (a test-looking file elsewhere, such
+ *   as `scripts/` or `.claude/`, runs or steers code and stays the owner's)
+ */
 export function classifyPaths(files) {
+  const ownerOnly = files.filter(
+    (f) => !DENIED_RE.some((r) => r.test(f)) && OWNER_RE.some((r) => r.test(f)),
+  );
   return {
     denied: files.filter((f) => DENIED_RE.some((r) => r.test(f))),
-    ownerOnly: files.filter(
-      (f) =>
-        !DENIED_RE.some((r) => r.test(f)) && OWNER_RE.some((r) => r.test(f)),
+    ownerOnly,
+    ownerOnlyTests: ownerOnly.filter(
+      (f) => f.startsWith('src/') && isTestFile(f),
     ),
   };
 }

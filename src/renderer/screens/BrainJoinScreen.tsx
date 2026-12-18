@@ -5,6 +5,7 @@ import { api } from '../api';
 import { BusyBar } from '../components/brain/BusyBar';
 import { GithubSignIn } from '../components/brain/GithubSignIn';
 import { PageHeader } from '../components/ui';
+import { nextStep, stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 
 /**
@@ -12,15 +13,20 @@ import { useStore } from '../store';
  * then asked again with it), then the brain and project, and Join. A GitHub repo nothing on the machine opens gets
  * Shellie's own sign-in first (`GithubSignIn`), with the token field behind "Other ways".
  * `via`: whether a link or the "Your team has a brain" card opened it (telemetry only).
+ * `from: 'get-started'`: opened inside first-run setup. Back then replaces "Not now", a join goes on to the next
+ * unfinished step (the brain's page when none is left) and "Add project" connects inside setup.
  */
 export function BrainJoinScreen({
   link,
   via = 'link',
+  from,
 }: {
   link: string;
   via?: 'link' | 'card';
+  from?: 'get-started';
 }) {
   const go = useStore((s) => s.go);
+  const back = useStore((s) => s.back);
   const [preview, setPreview] = useState<JoinPreview | null>(null);
   const [pat, setPat] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,7 +74,17 @@ export function BrainJoinScreen({
     try {
       const token = pat.trim() || undefined;
       const brain = await api().invoke('brain:join', link, token, via);
-      go({ kind: 'brain', brainId: brain.id });
+      const after = from
+        ? nextStep(
+            stepsFrom({ ...useStore.getState(), brains: [brain] }),
+            'brain',
+          )
+        : null;
+      go(
+        after && after.kind !== 'home'
+          ? after
+          : { kind: 'brain', brainId: brain.id },
+      );
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -160,7 +176,9 @@ export function BrainJoinScreen({
               <button
                 type="button"
                 className="btn"
-                onClick={() => go({ kind: 'connect', from: 'settings' })}
+                onClick={() =>
+                  go({ kind: 'connect', from: from ?? 'settings' })
+                }
               >
                 Add project
               </button>
@@ -191,9 +209,9 @@ export function BrainJoinScreen({
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={() => go({ kind: 'home' })}
+            onClick={() => (from ? back() : go({ kind: 'home' }))}
           >
-            Not now
+            {from ? 'Back' : 'Not now'}
           </button>
         </div>
       </div>

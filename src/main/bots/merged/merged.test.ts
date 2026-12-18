@@ -73,6 +73,7 @@ const pr = (over: Partial<BotPr> = {}): BotPr => ({
   target: 'main',
   isDraft: false,
   createdAt: '2026-12-15T10:00:00Z',
+  head: null,
   closedAt: '2026-12-16T10:00:00Z',
   merged: {
     commit: git(repo, 'rev-parse', 'main').trim(),

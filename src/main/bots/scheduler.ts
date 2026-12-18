@@ -6,7 +6,6 @@ import {
   waitingForTick,
   type BotBlocks,
   type BotPage,
-  type BotPageRead,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -15,6 +14,7 @@ import { BOT_TAGS, customTags } from '../../shared/botTags';
 import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
+import type { BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
 
@@ -109,7 +109,8 @@ export type BotSchedulerDeps = {
     /** Why a bot cannot run in this project yet (`botNotYet`); null when it can. Such a bot never runs or is tried. */
     notYet?: (bot: BotPage) => string | null;
   } | null;
-  listBots: (brainDir: string) => Promise<BotPageRead[]>;
+  /** The brain's bot pages, read once per HEAD (`readBotPages`). */
+  readPages: (brainDir: string) => Promise<BotPages>;
   /** Whether the brain holds a pause for the whole team. */
   teamPaused?: (brainDir: string) => Promise<boolean>;
   tracker: (connectionId: string) => {
@@ -300,18 +301,22 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     return out;
   };
 
+  const runnable = (
+    info: ReturnType<BotSchedulerDeps['project']>,
+    bots: BotPage[],
+  ) => bots.filter((b) => !info?.notYet?.(b));
+
   async function pages(project: string) {
     const info = d.project(project);
-    const read = info?.brainDir ? await d.listBots(info.brainDir) : [];
-    const all = read.flatMap((p) => (p.ok ? [p.bot] : []));
+    const read = info?.brainDir
+      ? await d.readPages(info.brainDir)
+      : { bots: [], broken: [] };
     return {
       info,
-      all,
+      all: read.bots,
       // A bot the project cannot run yet (the Wiki keeper of a GitHub project) never runs here.
-      bots: all.filter((b) => !info?.notYet?.(b)),
-      broken: read.flatMap((p) =>
-        p.ok ? [] : [{ id: p.id, reason: p.reason }],
-      ),
+      bots: runnable(info, read.bots),
+      broken: read.broken,
     };
   }
 
@@ -384,11 +389,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
 
   /** One project's turn; true when it ran an item. */
   async function turn(project: string, read: BotsSettings): Promise<boolean> {
-    const { info, bots, broken } = await pages(project);
+    const info = d.project(project);
     if (!info) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
     }
+    const found = info.brainDir
+      ? await d.readPages(info.brainDir)
+      : { bots: [], broken: [] };
+    const bots = runnable(info, found.bots);
+    const { broken } = found;
     // Bots are on for the project the colleague switched them on for. A connection saved with another organization
     // or project keeps its id, and with it these settings: nothing runs there until bots are switched on for it.
     if (read.enabled && read.onFor !== null && read.onFor !== info.onFor) {

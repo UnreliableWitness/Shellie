@@ -86,6 +86,14 @@ function redact(text: string, values: string[]): string {
   return out;
 }
 
+/** `text` with each value and its variants taken out, as a scrub takes them out of a file. */
+export function redactValues(text: string, values: string[]): string {
+  const variants = [...new Set(values.flatMap(scrubVariants))].sort(
+    (a, b) => b.length - a.length,
+  );
+  return redact(text, variants);
+}
+
 /** Renames every file and folder whose name holds a value, deepest first, each once; returns the pairs, final names. */
 async function renameAll(
   brainDir: string,

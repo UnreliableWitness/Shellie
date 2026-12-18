@@ -101,7 +101,7 @@ import {
 } from './keeper/store';
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
-import { listBots, readRunners, saveBot, setRunner } from './pages';
+import { readBotPages, readRunners, saveBot, setRunner } from './pages';
 import { readTeamPause, setTeamPause } from './teamPause';
 import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
 import { hasPrice } from '../dreams/limit';
@@ -309,14 +309,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
   const pagesOf = async (project: string) => {
     const brain = d.brainOf(project);
-    const pages = brain ? await listBots(d.git, brain.dir) : [];
-    return {
-      brain,
-      bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
-      broken: pages.flatMap((p) =>
-        p.ok ? [] : [{ id: p.id, reason: p.reason }],
-      ),
-    };
+    const pages = brain
+      ? await readBotPages(d.git, brain.dir)
+      : { bots: [], broken: [] };
+    return { brain, ...pages };
   };
   /**
    * The bot that is being made here, before anyone said what it should do: no name, no job, the least a bot can be.

@@ -203,7 +203,12 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     settings: () => ({ projects: settings }),
     store,
     project: () => ({ place: 'Shellie', brainDir: '/brain', onFor }),
-    listBots: async () => pages,
+    readPages: async () => ({
+      bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
+      broken: pages.flatMap((p) =>
+        p.ok ? [] : [{ id: p.id, reason: p.reason }],
+      ),
+    }),
     tracker: () => ({
       marks: {
         botCandidates: async (_p, since, skip = [], tags) => {

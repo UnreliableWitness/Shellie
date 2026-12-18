@@ -218,7 +218,7 @@ describe('two computers, one Azure DevOps', () => {
           brainDir: '/brain',
           onFor: 'org/shellie',
         }),
-        listBots: async () => [{ ok: true, bot }],
+        readPages: async () => ({ bots: [bot], broken: [] }),
         tracker: () => c.tracker,
         keeper: async () => ({ outcome: 'lost-claim', runId: null }),
         keeperLook: async () => [],

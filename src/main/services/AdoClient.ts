@@ -1583,6 +1583,7 @@ export class AdoClient {
         target: branch(d.targetRefName),
         isDraft: d.isDraft === true,
         createdAt: str(d.creationDate) ?? '',
+        head: commitOf(d.lastMergeSourceCommit),
         ...(closed && str(d.status) !== 'active' ? { closedAt: closed } : {}),
         ...(str(d.status) === 'completed'
           ? {

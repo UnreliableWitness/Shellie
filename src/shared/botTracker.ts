@@ -102,6 +102,8 @@ export type BotPr = {
   target: string;
   isDraft: boolean;
   createdAt: string;
+  /** The source branch's commit as the pull request last saw it; null when the tracker did not name one. */
+  head: string | null;
   /** When it was completed or abandoned; absent while it is open. */
   closedAt?: string;
   /**

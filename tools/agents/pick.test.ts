@@ -64,6 +64,35 @@ describe('ownerSkipReason', () => {
 });
 
 describe('pickForImplement', () => {
+  const one = [{ issue: issue(1), status: status() }] as never;
+  const limits = (over: Record<string, unknown>) =>
+    ctx({
+      config: {
+        ...parseConfig(''),
+        maxOpenAgentPrs: 3,
+        maxOpenAgentPrsTotal: 8,
+      },
+      ...over,
+    }) as never;
+  it('does not count parked agent PRs against the implementer limit', () => {
+    expect(
+      pickForImplement(one, limits({ openAgentPrs: 3, parkedAgentPrs: 3 })).pick
+        ?.issue.number,
+    ).toBe(1);
+    expect(
+      pickForImplement(one, limits({ openAgentPrs: 3, parkedAgentPrs: 0 })),
+    ).toEqual({ reason: 'pr-limit' });
+  });
+  it('stops at the total of open agent PRs, parked or not', () => {
+    expect(
+      pickForImplement(one, limits({ openAgentPrs: 8, parkedAgentPrs: 6 })),
+    ).toEqual({ reason: 'pr-limit-total' });
+  });
+  it('treats a missing parkedAgentPrs as none', () => {
+    expect(pickForImplement(one, limits({ openAgentPrs: 3 }))).toEqual({
+      reason: 'pr-limit',
+    });
+  });
   it('picks nothing while an agent PR is open', () => {
     const r = pickForImplement(
       [{ issue: issue(1), status: status() }] as never,

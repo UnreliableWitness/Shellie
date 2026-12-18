@@ -6,7 +6,7 @@ import {
   AZURE_OVERVIEW,
   environmentSlug,
 } from '../../shared/brainAzure';
-import { clip, plural } from '../../shared/text';
+import { clip, compareNames, plural } from '../../shared/text';
 import { writeAtomic } from '../fsRetry';
 import { readAzureConfig } from './azure/config';
 import { parseOverview } from './azure/render';
@@ -73,8 +73,8 @@ export function pageOrder(a: WikiPage, b: WikiPage): number {
   const r = rank(an) - rank(bn);
   if (r !== 0) return r;
   if (DATED.test(an) && DATED.test(bn) && datePrefix(an) === datePrefix(bn))
-    return bn.localeCompare(an);
-  return an.localeCompare(bn);
+    return compareNames(bn, an);
+  return compareNames(an, bn);
 }
 
 const line = (p: WikiPage) =>

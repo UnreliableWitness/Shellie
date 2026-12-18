@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "description": "The verification. pass only when every reason passed with evidence you ran yourself.",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "fail", "unsure"],
+      "description": "pass: every reason verified by something you ran. fail: you reproduced a defect. unsure: anything else."
+    },
+    "summary": {
+      "type": "string",
+      "description": "two or three plain sentences: what you ran and what came of it"
+    },
+    "reasons": {
+      "type": "array",
+      "description": "exactly one entry per line of <held-for>; a held reason left out cannot pass",
+      "items": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "the text of one held reason, copied verbatim from <held-for>; one entry per held reason"
+          },
+          "verdict": { "type": "string", "enum": ["pass", "fail", "unsure"] },
+          "checked": {
+            "type": "string",
+            "description": "what you ran for this reason and what you saw (commands, output, app errors)"
+          }
+        },
+        "required": ["reason", "verdict", "checked"]
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "defects you reproduced, each on a line the PR changed",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "description": "repo-relative path" },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "a line in the new version of the file that the PR changed"
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["critical", "important", "minor"]
+          },
+          "problem": {
+            "type": "string",
+            "description": "what is wrong, in one or two sentences"
+          },
+          "scenario": {
+            "type": "string",
+            "description": "the exact steps you ran and the wrong result"
+          }
+        },
+        "required": ["file", "line", "severity", "problem", "scenario"]
+      }
+    },
+    "question": {
+      "type": "string",
+      "description": "for unsure: the one thing the owner should look at"
+    }
+  },
+  "required": ["verdict", "summary", "reasons", "findings"]
+}

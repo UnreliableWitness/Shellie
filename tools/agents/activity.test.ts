@@ -49,7 +49,32 @@ describe('activity', () => {
   });
 });
 
+describe('renderActivity: notPicking', () => {
+  const now = at('2026-10-26T10:00:00Z');
+  it('shows the note under Not paused, and nothing without it', () => {
+    const a = emptyActivity();
+    const note = 'Not picking: 8 agent PRs are open, 6 wait for you';
+    const withNote = renderActivity(a, {}, now, 20, { ...a, notPicking: note });
+    expect(withNote).toContain(`- Not paused\n- ${note}\n`);
+    expect(renderActivity(a, {}, now, 20)).not.toContain('Not picking');
+  });
+});
+
 describe('mergeActivity', () => {
+  it("carries the implement poller's notPicking and no other poller's", () => {
+    const { mergeActivity } = activityModule;
+    const base = { v: 1, runsByDay: {}, shadowSeen: {} };
+    expect(
+      mergeActivity([
+        { ...base, poller: 'implement', notPicking: 'x' },
+        { ...base, poller: 'review' },
+      ]).notPicking,
+    ).toBe('x');
+    expect(
+      mergeActivity([{ ...base, poller: 'review', notPicking: 'y' }])
+        .notPicking,
+    ).toBeUndefined();
+  });
   it('sums run counts per day and keeps the latest pause', () => {
     const { mergeActivity } = activityModule;
     const m = mergeActivity([

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { BotPage } from '../../shared/bots';
+import { renderBotPage, type BotPage } from '../../shared/bots';
 import { GitClient } from '../services/GitClient';
 import {
   cleanupTempRepos,
@@ -12,6 +12,7 @@ import {
 import {
   listBots,
   mergeRunners,
+  readBotPages,
   readRunners,
   saveBot,
   setRunner,
@@ -74,6 +75,84 @@ describe('bot pages in a brain', () => {
       { ok: false, id: 'broken', reason: 'unreadable' },
       { ok: true, bot },
     ]);
+  });
+  it('reads the pages once per HEAD, and again when HEAD moves', async () => {
+    await saveBot({ git, person }, brain, bot);
+    commitFile(brain, 'bots/broken.md', 'no frontmatter');
+    const calls: string[] = [];
+    const counting = {
+      run: (dir: string, args: string[]) => {
+        calls.push(args.find((a) => ['ls-tree', 'show'].includes(a)) ?? '');
+        return git.run(dir, args);
+      },
+    };
+    const reads = () => calls.filter((c) => c !== '').length;
+    const first = await readBotPages(counting, brain);
+    expect(first).toEqual({
+      bots: [bot],
+      broken: [{ id: 'broken', reason: 'unreadable' }],
+    });
+    expect(reads()).toBe(3);
+    expect(await readBotPages(counting, brain)).toEqual(first);
+    expect(reads()).toBe(3);
+    commitFile(
+      brain,
+      'bots/broken.md',
+      renderBotPage({ ...bot, id: 'broken' }),
+    );
+    expect(await readBotPages(counting, brain)).toEqual({
+      bots: [{ ...bot, id: 'broken' }, bot],
+      broken: [],
+    });
+    expect(reads()).toBe(6);
+  });
+  it('reads afresh each time when HEAD cannot be read', async () => {
+    await saveBot({ git, person }, brain, bot);
+    let reads = 0;
+    const noHead = {
+      run: (dir: string, args: string[]) => {
+        if (args.includes('rev-parse')) return Promise.reject(new Error('no'));
+        if (args.includes('ls-tree')) reads += 1;
+        return git.run(dir, args);
+      },
+    };
+    expect(await readBotPages(noHead, brain)).toEqual({
+      bots: [bot],
+      broken: [],
+    });
+    await readBotPages(noHead, brain);
+    expect(reads).toBe(2);
+  });
+  it('does not keep a read in which git failed', async () => {
+    await saveBot({ git, person }, brain, bot);
+    let failLs = true;
+    const flaky = {
+      run: (dir: string, args: string[]) =>
+        failLs && args.includes('ls-tree')
+          ? Promise.reject(new Error('EBUSY'))
+          : git.run(dir, args),
+    };
+    expect(await readBotPages(flaky, brain)).toEqual({ bots: [], broken: [] });
+    failLs = false;
+    expect(await readBotPages(flaky, brain)).toEqual({
+      bots: [bot],
+      broken: [],
+    });
+  });
+  it('does not keep a page whose show failed', async () => {
+    await saveBot({ git, person }, brain, bot);
+    let failShow = true;
+    const flaky = {
+      run: (dir: string, args: string[]) =>
+        failShow && args.includes('show')
+          ? Promise.reject(new Error('EBUSY'))
+          : git.run(dir, args),
+    };
+    expect((await readBotPages(flaky, brain)).broken).toEqual([
+      { id: 'triage', reason: 'unreadable' },
+    ]);
+    failShow = false;
+    expect((await readBotPages(flaky, brain)).bots).toEqual([bot]);
   });
   it('refuses an id that could leave the folder', async () => {
     await expect(

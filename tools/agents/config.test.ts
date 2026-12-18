@@ -3,6 +3,15 @@ import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
 import { LABELS, missingLabels } from './labels.mjs';
 
 describe('parseConfig', () => {
+  it('defaults the verifier, the silent-merge timer and the total PR cap', () => {
+    const c = parseConfig('');
+    expect(c.verifier).toBe('off');
+    expect(c.silentMergeHours).toBe(48);
+    expect(c.maxOpenAgentPrsTotal).toBe(8);
+    expect(c.models.verify).toBe('claude-opus-5-5');
+    expect(c.maxTurns.verify).toBe(80);
+  });
+
   it('fills the spec defaults for an empty file', () => {
     const c = parseConfig('');
     expect(c.botLogin).toBe('shellie-agents[bot]');

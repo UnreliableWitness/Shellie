@@ -3,6 +3,7 @@ import {
   branchName,
   classifyPaths,
   countChangedLines,
+  isTestFile,
   prBody,
   prTitle,
   validateImplementResult,
@@ -26,7 +27,52 @@ describe('branchName', () => {
   });
 });
 
+describe('isTestFile', () => {
+  it('is true for test files and test helpers', () => {
+    for (const f of [
+      'src/main/secrets/RunHub.test.ts',
+      'a/b.test.tsx',
+      'tools/x.test.mjs',
+      'src/main/test-helpers/ptyHost.ts',
+    ])
+      expect(isTestFile(f)).toBe(true);
+  });
+  it('is false for everything else', () => {
+    for (const f of [
+      'src/main/secrets/RunHub.ts',
+      'package.json',
+      'src/latest.ts',
+    ])
+      expect(isTestFile(f)).toBe(false);
+  });
+});
+
 describe('classifyPaths', () => {
+  it('splits the test files out of the owner-only paths', () => {
+    const r = classifyPaths([
+      'src/main/secrets/RunHub.test.ts',
+      'package.json',
+    ]);
+    expect(r.ownerOnly).toEqual([
+      'src/main/secrets/RunHub.test.ts',
+      'package.json',
+    ]);
+    expect(r.ownerOnlyTests).toEqual(['src/main/secrets/RunHub.test.ts']);
+  });
+  it('counts an owner-only test file as a test only under src/', () => {
+    const outside = [
+      '.claude/skills/test-helpers/SKILL.md',
+      'scripts/test-helpers/a.mjs',
+      'scripts/x.test.mjs',
+    ];
+    const inside = [
+      'src/main/secrets/RunHub.test.ts',
+      'src/main/secrets/test-helpers/x.ts',
+    ];
+    const r = classifyPaths([...outside, ...inside]);
+    expect(r.ownerOnly).toEqual([...outside, ...inside]);
+    expect(r.ownerOnlyTests).toEqual(inside);
+  });
   it('finds denied and owner-only paths', () => {
     const r = classifyPaths([
       '.github/workflows/ci.yml',

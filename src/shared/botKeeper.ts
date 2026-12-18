@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { compareNames } from './text';
 
 /**
  * What the Brain keeper keeps in the brain (`brain/keeper.json`), so every colleague's Shellie has it: the pull
@@ -148,7 +149,7 @@ function firstAnswers<
       byId.set(p.id, p);
   }
   return [...byId.values()].sort(
-    (a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id),
+    (a, b) => compareNames(a.at, b.at) || compareNames(a.id, b.id),
   );
 }
 

@@ -403,7 +403,7 @@ describe('githubPulls for bots', () => {
     title: `PR ${number}`,
     body: 'Body',
     user: { login: 'ann' },
-    head: { ref: 'feature' },
+    head: { ref: 'feature', sha: `sha${number}` },
     base: { ref: 'main' },
     created_at: '2026-12-16T10:00:00Z',
     updated_at: '2026-12-16T11:00:00Z',
@@ -482,6 +482,7 @@ describe('githubPulls for bots', () => {
       target: 'main',
       isDraft: false,
       createdAt: '2026-12-16T10:00:00Z',
+      head: 'sha3',
       url: 'https://github.com/acme/api/pull/3',
     });
   });

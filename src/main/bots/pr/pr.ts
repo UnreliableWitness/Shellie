@@ -103,6 +103,9 @@ const latest = (versions: BotPrVersion[]): BotPrVersion | null =>
     null,
   );
 
+/** A pull request's newest version as a look found it, by its key (`jobKey` of a `prKey`), for the head it had then. */
+export type PrSeen = Map<string, { head: string; version: BotPrVersion }>;
+
 /** The pull requests the bot should run on now, oldest first. */
 export async function lookPrs(
   d: Pick<PrDeps, 'tracker' | 'clone' | 'now'>,
@@ -111,25 +114,44 @@ export async function lookPrs(
     bot: Pick<BotPage, 'id' | 'since'>;
     /** Keys (`jobKey` of a `prKey`) this computer leaves for now. */
     skip: string[];
+    /** What earlier looks of this bot found: the versions are asked again only when the head moved. */
+    seen?: PrSeen;
   },
 ): Promise<BotFound[]> {
   const open = (await d.tracker.pulls.open(o.place))
     .slice(0, PRS_LOOKED)
     .reverse();
+  const keyOf = (pr: BotPr) =>
+    jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) });
+  if (o.seen) {
+    const keys = new Set(open.map(keyOf));
+    for (const key of o.seen.keys()) if (!keys.has(key)) o.seen.delete(key);
+  }
   const out: BotFound[] = [];
   const clones = new Map<string, string | null>();
   for (const pr of open) {
-    if (o.skip.includes(jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) })))
-      continue;
+    const key = keyOf(pr);
+    if (o.skip.includes(key)) continue;
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
-    const version = latest(
-      await d.tracker.pulls.versions(o.place, pr.repoId, pr.id),
-    );
+    const known = o.seen?.get(key);
+    let version: BotPrVersion | null;
+    if (pr.head !== null && known?.head === pr.head) version = known.version;
+    else {
+      version = latest(
+        await d.tracker.pulls.versions(o.place, pr.repoId, pr.id),
+      );
+      // Kept only when the newest version is that head: a push whose version is not listed yet is asked again.
+      if (pr.head !== null && version?.head === pr.head)
+        o.seen?.set(key, { head: pr.head, version });
+      else o.seen?.delete(key);
+    }
     // Opened, or pushed to, after the bot's date.
     if (!version || !(Date.parse(version.createdAt) >= Date.parse(o.bot.since)))
       continue;
+    // Too fresh even for a first review is too fresh for any later one: its marks can wait.
+    if (!isQuiet(version, 0, d.now())) continue;
     const marks = await d.tracker.marks.prMarks(
       o.place,
       pr.repoId,

@@ -23,6 +23,20 @@ export const darwinKillTree: Platform['killTree'] = (_pid, kill, done) => {
   done();
 };
 
+/**
+ * For a process started in a group of its own: the whole group goes, so helpers it started (git's index-pack)
+ * do not outlive it. A group already gone is fine; anything else falls back to `kill`.
+ */
+export const darwinKillGroup: Platform['killTree'] = (pid, kill, done) => {
+  try {
+    if (pid === undefined) kill();
+    else process.kill(-pid, 'SIGKILL');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ESRCH') kill();
+  }
+  done();
+};
+
 export function darwinPlatform(env: NodeJS.ProcessEnv): Platform {
   const shell = env.SHELL && env.SHELL.length > 0 ? env.SHELL : '/bin/zsh';
   const login = (args: string[]): Command => ({
