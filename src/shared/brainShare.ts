@@ -80,13 +80,35 @@ function waitingWords(
   }, since ${momentWords(first.since, o.now)}`;
 }
 
+/** Why a held brain sends nothing. */
+export const heldWords = (
+  s: Pick<BrainSharing, 'heldReason' | 'heldFile'>,
+): string =>
+  s.heldReason === 'scrub'
+    ? SCRUB_AGAIN
+    : s.heldReason === 'unchecked'
+      ? "Held: the changes couldn't be checked for secrets"
+      : `Held: possible secret in ${s.heldFile ?? 'a file'}`;
+
+/** Said of a folder no account of OneDrive syncs, before it is used. */
+export const NOT_SYNCED =
+  'Nothing seems to sync this folder. Colleagues only get the brain if something does.';
+/** Said of a brain's folder in which OneDrive made a copy of the brain's file. */
+export const TWO_BRAIN_FILES =
+  'This folder has two brain files. Ask the person who shared it to remove the copy.';
+
 /**
  * What a brain in a Teams folder says, the same on every screen: the first that holds, and never up to date while
  * something is missing, failed or left undone. Null for a git home. `people`: the keeper and the members.
  */
 export function teamsStatus(
   s: BrainSharing,
-  o: { now: Date; people?: readonly { name: string }[] },
+  o: {
+    now: Date;
+    people?: readonly { name: string }[];
+    /** An archived brain is not synced: what it last said is old. */
+    archived?: boolean;
+  },
 ): TeamsStatus | null {
   if (!isFolderHome(s)) return null;
   const warn = (
@@ -103,20 +125,19 @@ export function teamsStatus(
     iso ? o.now.getTime() - Date.parse(iso) : NaN;
   const f = s.folder;
 
+  if (o.archived) return well('Archived · not synced');
   if (s.status === 'newer') return warn(NEWER_SHELLIE);
   if (s.status === 'noFolder')
     return warn("Can't find the Teams folder", 'relink');
   // the reason only of a brain that is held: an old one can remain
   if (s.status === 'held')
-    return s.heldReason === 'scrub'
-      ? warn(SCRUB_AGAIN, 'scrub')
-      : s.heldReason === 'unchecked'
-        ? warn("Held: the changes couldn't be checked for secrets")
-        : warn(
-            `Held: possible secret in ${s.heldFile ?? 'a file'}`,
-            null,
-            'Open Health to scrub it.',
-          );
+    return warn(
+      heldWords(s),
+      s.heldReason === 'scrub' ? 'scrub' : null,
+      s.heldReason === 'scrub' || s.heldReason === 'unchecked'
+        ? undefined
+        : 'Open Health to scrub it.',
+    );
   if (s.status === 'noOneDrive')
     return warn(
       "OneDrive isn't running · changes will go when it does",
@@ -134,8 +155,10 @@ export function teamsStatus(
     return warn(
       waitingWords(f.waiting, { now: o.now, people: o.people ?? [] }),
     );
-  if ((s.status !== 'ok' && !s.ahead) || f?.dirtySince)
-    return warn('Not in sync yet · trying again');
+  if ((s.status !== 'ok' && !s.ahead) || f?.dirtySince || f?.failedSince)
+    return warn(
+      `Not in sync yet · trying again${s.ahead ? ` · ${plural(s.ahead, 'change')} waiting` : ''}`,
+    );
   if (s.ahead) return well(`Sending ${plural(s.ahead, 'change')}`);
   if (f && f.wholeError !== null)
     return warn('Shared through Teams · a full copy could not be written');

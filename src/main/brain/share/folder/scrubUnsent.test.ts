@@ -10,6 +10,7 @@ import { forgetFolder, syncFolder } from './exchange';
 import { LINE_MERGER, listChangeFiles } from './layout';
 import { openLosses } from './losses';
 import { readRecord } from './record';
+import { beginScrub, gitDirOf, scrubUnfinished } from './scrubMarker';
 import { scrubWithUnsent } from './scrubUnsent';
 import {
   commit,
@@ -419,5 +420,37 @@ describe('a scrub of a brain in a Teams folder', () => {
     expect(JSON.stringify(run.mock.calls.map((c) => c[1]))).not.toContain(
       VALUE,
     );
+  });
+});
+
+describe('a text file too large to scan', () => {
+  const BIG = `${VALUE}\n${'0123456789abcde\n'.repeat(1_400_000)}`;
+  const open = async () => scrubUnfinished(await gitDirOf(git, a.dir));
+
+  it('in what waits to be sent keeps the hold, or begins one', async () => {
+    await commit(a, 'sources/big.txt', BIG);
+    // not in the last commit any more, still in one that goes out
+    await git.run(a.dir, ['rm', '-q', 'sources/big.txt']);
+    await git.run(a.dir, ['commit', '-q', '-m', 'gone']);
+    expect(await scrub(a)).toMatchObject({ skipped: 0, unscanned: 1 });
+    expect(await open()).toBe(true);
+    expect(await scrub(a)).toMatchObject({ unscanned: 1 });
+    expect(await open()).toBe(true);
+  });
+  it('that the next sync would commit counts too', async () => {
+    await write(a, 'sources/big.txt', BIG);
+    expect(await scrub(a)).toMatchObject({ skipped: 1, unscanned: 1 });
+    expect(await open()).toBe(true);
+  });
+  it('that was sent already, or another kind of file, holds nothing', async () => {
+    await commit(a, 'sources/big.txt', BIG);
+    await sync(a);
+    await commit(a, 'sources/big.bin', BIG);
+    await commit(a, 'wiki/p.md', `${VALUE}\n`);
+    await beginScrub(git, a.dir, [VALUE], true);
+    const r = await scrub(a);
+    expect(r).toMatchObject({ files: 1, skipped: 1, sentBefore: true });
+    expect(r.unscanned).toBeUndefined();
+    expect(await open()).toBe(false);
   });
 });

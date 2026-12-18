@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   alreadyHaveBrain,
+  TWO_BRAIN_FILES,
   type FolderInspect,
   type TeamsBrain,
 } from '../../../../shared/brainShare';
@@ -248,10 +249,7 @@ export function JoinTeams({
               <AddFolderLines project={null} />
             )}
             {twice ? (
-              <p role="alert">
-                This folder has two brain files. Ask the person who shared it to
-                remove the copy.
-              </p>
+              <p role="alert">{TWO_BRAIN_FILES}</p>
             ) : (
               saw && (
                 <p role="alert">There is no shared brain in this folder.</p>

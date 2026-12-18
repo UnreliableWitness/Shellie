@@ -2784,6 +2784,43 @@ describe('brain handlers', () => {
       });
     });
 
+    it('a scrub that could not scan a large file that waits says so, and the brain is held', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      await page(dir, 'sources/a.txt', '0123456789abcde\n'.repeat(1_400_000));
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 1,
+        note: '1 file over 20 MB was not scanned. Nothing is sent until you have checked it.',
+      });
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'held',
+        heldReason: 'scrub',
+      });
+    });
+
+    it('a brain with an unfinished scrub is not filled again, its marker neither', async () => {
+      const { id, dir, folder } = await shared();
+      const fillAgain = vi.fn(async () => undefined);
+      h = createBrainHandlers({
+        ...work,
+        sync: {
+          pull: async () => undefined,
+          push: async () => undefined,
+          squashUnsent: async () => false,
+          fillAgain,
+        },
+      });
+      await fs.rm(folder, { recursive: true });
+      await beginScrub(git, dir, [SECRET], true);
+      await expect(h['brain:fillFolderAgain'](id)).rejects.toThrow(
+        'Nothing is sent until you remove the secret again.',
+      );
+      expect(fillAgain).not.toHaveBeenCalled();
+      await expect(fs.readdir(folder)).rejects.toThrow('ENOENT');
+    });
+
     it('its folder is chosen again and lost jobs are dismissed by the syncer; only the person hears why not', async () => {
       const { id, folder } = await shared();
       const calls: unknown[] = [];

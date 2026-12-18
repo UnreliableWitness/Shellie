@@ -16,6 +16,7 @@ export const teamsStatusOf = (
   brain.sharing &&
   teamsStatus(brain.sharing, {
     now,
+    archived: brain.archived,
     people: brain.keeper ? [brain.keeper, ...brain.keeper.members] : [],
   });
 

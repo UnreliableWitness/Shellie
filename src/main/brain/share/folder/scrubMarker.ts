@@ -8,9 +8,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import type { Brain } from '../../../../shared/brain';
+import { heldWords, SCRUB_AGAIN } from '../../../../shared/brainShare';
 import { pathExists, writeJsonAtomic } from '../../../fsRetry';
 import { scrubValues } from '../../scrub';
 import type { GitRun } from '../gitUtil';
+import { OWN_FOLDER, plainError } from './checks';
 
 const NAME = 'shellie-scrub.json';
 const HASH_BYTES = 32;
@@ -41,6 +44,18 @@ export async function scrubUnfinished(gitDir: string): Promise<boolean> {
 /** The brain's own git dir: asked from git, as a worktree's is not `.git`. */
 export const gitDirOf = async (git: GitRun, dir: string): Promise<string> =>
   path.resolve(dir, (await git.run(dir, ['rev-parse', '--git-dir'])).trim());
+
+/** Rejects with the hold's words when the brain is held, or a scrub of it did not finish, also before a sync saw that. */
+export async function refuseHeld(
+  git: GitRun,
+  b: Pick<Brain, 'path' | 'sharing'>,
+): Promise<void> {
+  const gitDir = await gitDirOf(git, b.path).catch((e: unknown) => {
+    throw plainError(e, OWN_FOLDER);
+  });
+  if (await scrubUnfinished(gitDir)) throw new Error(`${SCRUB_AGAIN}.`);
+  if (b.sharing?.status === 'held') throw new Error(`${heldWords(b.sharing)}.`);
+}
 
 /**
  * Before a scrub changes anything: notes its values when `waiting` (something could be sent with them). The function

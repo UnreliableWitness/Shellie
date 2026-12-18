@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainSharing } from '../../../shared/brain';
+import type { FolderInspect } from '../../../shared/brainShare';
 import { brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
 import { FolderStatus } from './FolderStatus';
@@ -35,6 +36,7 @@ const inTeams = (
         dirtyFile: null,
         missing: 0,
         wholeError: null,
+        failedSince: null,
         left: 0,
         ...folder,
       },
@@ -52,10 +54,21 @@ const show = (brain = inTeams(), handlers: FakeHandlers = {}) => {
     </>
   );
   const { rerender } = render(both());
+  const steps = () =>
+    a.tracked.flatMap((t) =>
+      t.props?.action === 'teams-help' ? [t.props.step] : [],
+    );
   const asked = (channel: string) =>
     a.calls.filter((c) => c.channel === channel).map((c) => c.args);
-  return { asked, onScrub, now: (b: typeof brain) => rerender(both(b)) };
+  return { asked, steps, onScrub, now: (b: typeof brain) => rerender(both(b)) };
 };
+const saw = (over: Partial<FolderInspect> = {}): FolderInspect => ({
+  synced: true,
+  brain: null,
+  duplicateMarker: false,
+  writable: true,
+  ...over,
+});
 const press = (name: string) =>
   userEvent.click(screen.getByRole('button', { name }));
 const held = { status: 'held' as const, heldReason: 'scrub' as const };
@@ -116,14 +129,16 @@ describe('FolderStatus', () => {
   it('takes the folder the person picks, and says why not', async () => {
     let picked: string | null = null;
     let refuse = true;
-    const { asked, now } = show(inTeams({ status: 'noFolder' }), {
+    const { asked, steps, now } = show(inTeams({ status: 'noFolder' }), {
       'brain:pickFolder': () => picked,
+      'brain:teams:inspect': () => saw(),
       'brain:relinkFolder': () => {
         if (refuse) throw new Error('This folder holds another brain.');
       },
     });
     await press('Choose it again');
     expect(asked('brain:relinkFolder')).toEqual([]);
+    expect(steps()).toEqual([]);
     picked = '/od/General';
     await press('Choose it again');
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -141,12 +156,62 @@ describe('FolderStatus', () => {
     await waitFor(() => expect(screen.getAllByRole('status')[0]).toHaveFocus());
   });
 
+  it('a folder nothing syncs is taken only after a second press', async () => {
+    const { asked } = show(inTeams({ status: 'noFolder' }), {
+      'brain:pickFolder': () => '/home/General',
+      'brain:teams:inspect': () => saw({ synced: false }),
+    });
+    await press('Choose it again');
+    expect(
+      await screen.findByText(
+        'Nothing seems to sync this folder. Colleagues only get the brain if something does.',
+      ),
+    ).toBeInTheDocument();
+    expect(asked('brain:relinkFolder')).toEqual([]);
+    await press('Use this folder');
+    expect(asked('brain:relinkFolder')).toEqual([['b1', '/home/General']]);
+  });
+
+  it.each([
+    [
+      { duplicateMarker: true },
+      'This folder has two brain files. Ask the person who shared it to remove the copy.',
+    ],
+    [
+      { writable: false },
+      "You can't add files to this folder. Ask the person who manages the channel.",
+    ],
+  ])('never takes a folder with %j', async (over, words) => {
+    const { asked } = show(inTeams({ status: 'noFolder' }), {
+      'brain:pickFolder': () => '/od/General',
+      'brain:teams:inspect': () => saw(over),
+    });
+    await press('Choose it again');
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(asked('brain:relinkFolder')).toEqual([]);
+  });
+
+  it('an archived brain has no trouble and nothing to press', () => {
+    show(
+      inTeams(
+        { status: 'noFolder' },
+        {},
+        { archived: true, newerShellie: true },
+      ),
+    );
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toEqual([
+      'Archived · not synced',
+      '',
+    ]);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('fills the folder only after the second press', async () => {
     const { asked } = show(inTeams({}, { missing: 3 }));
     await press('Fill the folder again');
     expect(
       screen.getByText(
-        'Shellie puts the whole brain in the Teams folder again. Do this when someone emptied it by mistake. If OneDrive was just signed out or is still bringing files, wait for it instead.',
+        'Shellie puts the whole brain in the Teams folder again. Do this when someone emptied it by mistake. If OneDrive was just signed out or is still bringing files, wait for it instead. Everything that was ever sent goes in again, also what was taken out of the pages later.',
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -170,7 +235,7 @@ describe('FolderStatus', () => {
     });
     await press('Remove it');
     expect(onScrub).toHaveBeenCalledTimes(1);
-    await press("I can't name it any more");
+    await press('I checked it myself');
     expect(
       screen.getByText(
         'Shellie could not finish removing a secret. Changes that wait may still hold it, and what is sent to the Teams folder cannot be taken back.',
@@ -188,7 +253,7 @@ describe('FolderStatus', () => {
   ])('no release for %j', (over) => {
     show(inTeams(over));
     expect(
-      screen.queryByRole('button', { name: "I can't name it any more" }),
+      screen.queryByRole('button', { name: 'I checked it myself' }),
     ).not.toBeInTheDocument();
   });
 

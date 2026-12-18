@@ -745,7 +745,7 @@ function ScrubForm({
       trackBrain('scrub');
       notify(
         'info',
-        (r.released
+        (r.released && r.skipped === 0
           ? 'Done. Nothing that waits holds it any more.'
           : r.files === 0
             ? 'No file held that value'

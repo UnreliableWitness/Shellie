@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
 import { recordedDays } from '../../../../shared/brainRuns';
 import { shortDate } from '../../../format';
@@ -86,6 +86,7 @@ export function BrainSources({
   initial,
   onAction,
   onRefreshAll,
+  onTeamsShown,
 }: {
   brain: BrainView;
   lessonPages: number;
@@ -94,6 +95,8 @@ export function BrainSources({
   initial?: SourceId;
   onAction: (action: SourceAction, row: SourceId) => Promise<void> | void;
   onRefreshAll: () => Promise<void> | void;
+  /** Whether the panel shows the trouble of a brain in a Teams folder now. */
+  onTeamsShown?: (shown: boolean) => void;
 }) {
   const fetched = useBrainSources(brain, active);
   const { run, pending } = useOnce();
@@ -151,6 +154,15 @@ export function BrainSources({
     if (picked?.brainId !== brain.id) setPicked({ brainId: brain.id, id });
     selected = rows.find((r) => r.id === id) ?? rows[0];
   }
+
+  const teamsShown = selected?.teams !== undefined;
+  const tellShown = useRef(onTeamsShown);
+  tellShown.current = onTeamsShown;
+  useEffect(() => {
+    if (!teamsShown) return;
+    tellShown.current?.(true);
+    return () => tellShown.current?.(false);
+  }, [teamsShown]);
 
   const act = (action: SourceAction, row: SourceId) =>
     run(`${row}:${action}`, () => onAction(action, row));

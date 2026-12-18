@@ -177,6 +177,8 @@ export function BrainScreen({
   };
   // The Settle view, shown in place of Add: at one conflict (target) or its list (null).
   const [settle, setSettle] = useState<{ target: string | null } | null>(null);
+  /** Sources' panel shows the trouble of the Teams folder: it is not said twice. */
+  const [teamsShown, setTeamsShown] = useState(false);
   /** Counts the times the scrub form was asked for from the brain's status. */
   const [scrubAsk, setScrubAsk] = useState(0);
   // Open again while a share is under way or its end was not seen, so leaving the page does not lose it.
@@ -572,7 +574,11 @@ export function BrainScreen({
         <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
       )}
       {isFolderHome(brain.sharing) && (
-        <FolderStatus brain={brain} onScrub={openScrub} />
+        <FolderStatus
+          brain={brain}
+          elsewhere={teamsShown}
+          onScrub={openScrub}
+        />
       )}
       <div className="brain-body">
         {sharing && (
@@ -700,6 +706,7 @@ export function BrainScreen({
               initial={source}
               onAction={sourceAction}
               onRefreshAll={refreshAll}
+              onTeamsShown={setTeamsShown}
             />
           </div>
         )}

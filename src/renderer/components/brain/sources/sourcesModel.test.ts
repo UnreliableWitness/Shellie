@@ -695,6 +695,7 @@ describe('team row', () => {
                 dirtyFile: null,
                 missing: 0,
                 wholeError: null,
+                failedSince: null,
                 left: 0,
                 ...folder,
               },
@@ -745,6 +746,24 @@ describe('team row', () => {
           tone: 'warn',
           state: 'Not in sync yet · trying again',
         });
+    });
+    it('says that an archived brain is not synced, with nothing to press', () => {
+      const r = rowOf(
+        {
+          brain: brainView({
+            archived: true,
+            sharing: sharing({ home: 'folder', status: 'noFolder' }),
+          }),
+        },
+        'team',
+      );
+      expect(r).toMatchObject({
+        tone: 'off',
+        state: 'Archived · not synced',
+        needs: null,
+        action: null,
+      });
+      expect(r.teams).toBeUndefined();
     });
     it('trouble comes before differences to settle, and those before all is well', () => {
       expect(row({ status: 'noFolder' }, { missing: 2 })).toMatchObject({

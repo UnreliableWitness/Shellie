@@ -313,6 +313,31 @@ describe('folderOfBrain', () => {
       'This folder holds another brain.',
     );
   });
+  it('takes none of two copies, nor one while another is not here yet', async () => {
+    const id = 'General/Shellie brain - One';
+    const one = await brain(id);
+    const copy = path.join(work, 'General', 'Shellie brain - One (1)');
+    await fs.cp(one, copy, { recursive: true });
+    const channel = path.join(work, 'General');
+    await expect(of(channel, id)).rejects.toThrow(
+      'There are two copies of this brain in that folder. Choose the folder of the brain itself.',
+    );
+    expect(await of(copy, id)).toBe(copy);
+    const half = new MarkerReads((folder) =>
+      folder === copy ? new Promise(() => undefined) : readMarker(folder),
+    );
+    await expect(folderOfBrain(half, channel, id, 20)).rejects.toThrow(
+      'OneDrive has not brought the files',
+    );
+  });
+  it('refuses a brain whose file OneDrive made a copy of', async () => {
+    const at = await brain('Shellie brain - One');
+    const file = path.join(at, CHANGES_DIR, MARKER);
+    await fs.copyFile(file, file.replace(/\.json$/, '-PC.json'));
+    await expect(of(work, 'Shellie brain - One')).rejects.toThrow(
+      'This folder has two brain files. Ask the person who shared it to remove the copy.',
+    );
+  });
   it('says when there is none', async () => {
     await mk('OneDrive-Contoso', 'General');
     const none = 'There is no shared brain in this folder.';

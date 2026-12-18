@@ -525,6 +525,44 @@ describe('the status', () => {
     expect(await head((await joiner('d')).dir)).toBe(await head(a.b.dir));
   });
 
+  it('an emptied folder does not hide a hold, and is not filled during one', async () => {
+    const a = await laptop(await starter());
+    await a.sync.pull('x');
+    for (const f of await files()) await fs.rm(inShared(f));
+    const VALUE = 'the cellar door opens with bluebird';
+    const finish = await beginScrub(plainGit, a.b.dir, [VALUE], true);
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({
+      status: 'held',
+      heldReason: 'scrub',
+      folder: { missing: 1 },
+    });
+    await expect(a.sync.fillAgain('x')).rejects.toThrow(
+      'Nothing is sent until you remove the secret again.',
+    );
+    expect(await files()).toEqual([]);
+
+    // done: seen by the next look, though the folder is as it was
+    await finish();
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({ status: 'pending', heldReason: null });
+
+    await commit(a.b, 'wiki/s.md', `token ${TOKEN}\n`);
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({
+      status: 'held',
+      heldReason: 'secret',
+      heldFile: 'wiki/s.md',
+    });
+    await expect(a.sync.fillAgain('x')).rejects.toThrow(
+      'Held: possible secret in wiki/s.md.',
+    );
+    expect(await files()).toEqual([]);
+    await scrubWithUnsent(plainGit, a.b.dir, [TOKEN], { folder: true });
+    await a.sync.pull('x');
+    expect(a.sharing()).toMatchObject({ status: 'pending', heldFile: null });
+  });
+
   it('a fill that fails says so in plain words, with the original as cause', async () => {
     const a = await laptop(await starter());
     await a.sync.pull('x');
@@ -780,6 +818,7 @@ describe('the status', () => {
     await a.sync.pull('x');
     log.mockRestore();
     expect(a.sharing().status).toBe('pending');
+    expect(a.folder().failedSince).toBe(clock.toISOString());
     expect(outcomes(a)).toEqual(['idle', 'failed']);
     a.run.mockClear();
     await a.sync.pull('x');
@@ -787,6 +826,7 @@ describe('the status', () => {
     later(15 * MIN);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
+    expect(a.folder().failedSince).toBeNull();
   });
 
   it("a keeper's starting point that failed is said, and tried again by itself", async () => {

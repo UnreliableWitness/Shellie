@@ -10,7 +10,7 @@ import type {
 import type { OneDriveState } from '../../../platform/Platform';
 import type { BrainStore } from '../../BrainStore';
 import { connectionFor, haveBrain, type JoinDeps } from '../join';
-import { NEWER_SHELLIE } from '../../../../shared/brainShare';
+import { NEWER_SHELLIE, TWO_BRAIN_FILES } from '../../../../shared/brainShare';
 import { DAMAGED, gitAge } from './checks';
 import {
   brainNameOf,
@@ -128,10 +128,12 @@ async function brainsAt(p: string): Promise<At[]> {
 
 const NONE = 'There is no shared brain in this folder.';
 const ANOTHER = 'This folder holds another brain.';
+const COPIES =
+  'There are two copies of this brain in that folder. Choose the folder of the brain itself.';
 
 /**
- * Where the brain `id` is when the person picked `picked`: that folder, or one right inside it. Rejects with why it is
- * not there, in plain words.
+ * Where the brain `id` is when the person picked `picked`: that folder, or the one right inside it. Rejects with why it
+ * is not there, or cannot be told, in plain words.
  */
 export async function folderOfBrain(
   markers: MarkerReads,
@@ -142,32 +144,30 @@ export async function folderOfBrain(
   const p = path.resolve(picked);
   if (!(await isFolder(p).catch(notHereYet))) throw new Error(NONE);
   const at = await brainsAt(p).catch(notHereYet);
-  try {
-    // the first that is it: another brain's file may still hang
-    return await Promise.any(
-      at.map(async (b) => {
-        const m = await markers.read(b.path, ms, { first: true });
-        if (m?.id === id) return b.path;
-        throw new Error(m ? ANOTHER : NONE);
-      }),
-    );
-  } catch (e) {
-    const why: unknown[] = e instanceof AggregateError ? e.errors : [e];
-    // one that could not be read may be the brain's
-    const unread =
-      why.find((x) => x instanceof NotHereYetError) ??
-      why.find((x) => x instanceof NewerFormatError);
-    if (unread instanceof NewerFormatError)
-      throw new Error(NEWER_SHELLIE, { cause: unread });
-    if (unread) throw unread;
-    const said = (words: string) =>
-      why.some((x) => x instanceof Error && x.message === words);
-    const other = why.filter(
-      (x) => !(x instanceof Error && [NONE, ANOTHER].includes(x.message)),
-    );
-    if (other.length) throw new Error(DAMAGED, { cause: other[0] });
-    throw new Error(said(ANOTHER) ? ANOTHER : NONE);
+  const read = await Promise.allSettled(
+    at.map((b) => markers.read(b.path, ms, { first: true })),
+  );
+  const failed = read.flatMap((r): unknown[] =>
+    r.status === 'rejected' ? [r.reason] : [],
+  );
+  const here = at.filter((_, i) => {
+    const r = read[i];
+    return r.status === 'fulfilled' && r.value?.id === id;
+  });
+  if (here.length > 1) throw new Error(COPIES);
+  // it may be the brain, or a copy of the one that was found
+  const unread = failed.find((e) => e instanceof NotHereYetError);
+  if (unread) throw unread;
+  if (here.length) {
+    if (await hasCopy(here[0].path)) throw new Error(TWO_BRAIN_FILES);
+    return here[0].path;
   }
+  const newer = failed.find((e) => e instanceof NewerFormatError);
+  if (newer) throw new Error(NEWER_SHELLIE, { cause: newer });
+  if (failed.length) throw new Error(DAMAGED, { cause: failed[0] });
+  throw new Error(
+    read.some((r) => r.status === 'fulfilled' && r.value) ? ANOTHER : NONE,
+  );
 }
 
 export async function inspectFolder(

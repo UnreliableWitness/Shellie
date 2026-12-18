@@ -87,6 +87,7 @@ const sharedIn = (folder: string): BrainSharing => ({
     dirtyFile: null,
     missing: 0,
     wholeError: null,
+    failedSince: null,
     left: 0,
   },
 });

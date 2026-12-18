@@ -913,6 +913,22 @@ export async function joinFolder(
   }
 }
 
+/** Whether all that was not sent may be, asked as a sync asks it; nothing is written to the folder. */
+export function mayBeSent(
+  b: FolderBrain,
+  mayStillSend: SyncOptions['mayStillSend'],
+): Promise<boolean> {
+  return withBrainGit(b.dir, async () => {
+    for (const tip of [...(await keptOf(b)), await headOf(b.git, b.dir)])
+      if (
+        (await unsentOf(b, tip)).length &&
+        !(await mayStillSend(await rangeOf(b, tip)))
+      )
+        return false;
+    return true;
+  });
+}
+
 /**
  * Fills an emptied folder again: a whole file of the line, so a machine can join from it alone. Only when the
  * person asks, under the same lock as a sync. `marker`: the folder's, when the caller has read it.

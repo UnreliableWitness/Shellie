@@ -1121,6 +1121,7 @@ describe('BrainScreen of a brain in a Teams folder', () => {
           dirtyFile: null,
           missing: 0,
           wholeError: null,
+          failedSince: null,
           left: 0,
           ...folder,
         },
@@ -1154,6 +1155,23 @@ describe('BrainScreen of a brain in a Teams folder', () => {
     );
     await userEvent.click(detail.getByRole('button', { name: 'Remove it' }));
     expect(await field()).toHaveFocus();
+  });
+  it('the trouble stands once while Sources shows it', async () => {
+    setup(inTeams({ status: 'noFolder' }));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    await screen.findByRole('region', { name: 'Source: Colleagues' });
+    const again = () =>
+      screen.getAllByRole('button', { name: 'Choose it again' });
+    await waitFor(() => expect(again()).toHaveLength(1));
+    // another source's panel does not show it, nor does another view
+    await userEvent.click(
+      screen
+        .getByText('Azure DevOps wiki', { selector: '.brain-sources-name' })
+        .closest('button')!,
+    );
+    expect(again()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    expect(again()).toHaveLength(1);
   });
   it('Sources fills the folder again, after it asked', async () => {
     const a = setup(inTeams({}, { missing: 2 }));
@@ -1190,6 +1208,13 @@ describe('BrainScreen of a brain in a Teams folder', () => {
       expect(said()).toContain('Done. Nothing that waits holds it any more.'),
     );
     expect(said().join()).not.toContain('No file held that value');
+  });
+  it('does not say Done when a file was not scanned', async () => {
+    const note =
+      '1 file over 20 MB was not scanned. Nothing is sent until you have checked it.';
+    await doScrub({ skipped: 1, released: true, note });
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(said().join()).not.toContain('Done');
   });
   it('what stays in Teams after a scrub is said until the person closes it', async () => {
     const note = 'Files already sent stay in the Teams folder.';

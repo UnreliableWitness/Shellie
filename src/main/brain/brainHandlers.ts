@@ -177,6 +177,7 @@ import {
   dropScrubNote,
   gitDirOf,
   scrubUnfinished,
+  refuseHeld,
 } from './share/folder/scrubMarker';
 import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
@@ -194,6 +195,12 @@ import { oneLine } from '../../shared/text';
 /** After a scrub of a brain in a Teams folder that had sent the value already. */
 const SENT_BEFORE =
   "Files already sent stay in the Teams folder and in SharePoint's history. Change the secret itself.";
+
+/** After a scrub that left `n` files alone for their size, in what waits to be sent to a Teams folder. */
+const unscannedWords = (n: number): string =>
+  n === 1
+    ? '1 file over 20 MB was not scanned. Nothing is sent until you have checked it.'
+    : `${n} files over 20 MB were not scanned. Nothing is sent until you have checked them.`;
 
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
@@ -856,7 +863,14 @@ export function createBrainHandlers(
     await whenFree(b.path, async () => {
       r = await saidPlainly(scrub, b.path);
     });
-    return r.sentBefore ? { ...r, note: SENT_BEFORE } : r;
+    const { unscanned, ...told } = r;
+    const note = [
+      unscanned && unscannedWords(unscanned),
+      told.sentBefore && SENT_BEFORE,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return note ? { ...told, note } : told;
   };
   /** Whether a scrub of a brain in a Teams folder did not finish: nothing is sent. */
   const scrubOpen = async (b: Brain): Promise<boolean> =>
@@ -883,7 +897,12 @@ export function createBrainHandlers(
    * (in a Teams folder the scrub itself cleaned them), and sends.
    */
   const afterScrub = async (id: string) => {
-    if (d.sync && d.brains.get(id)?.sharing?.status === 'held') {
+    // held already, or from now on: the sync says so
+    if (
+      d.sync &&
+      (d.brains.get(id)?.sharing?.status === 'held' ||
+        (await scrubOpen(brainOf(id))))
+    ) {
       await d.sync
         .squashUnsent(id)
         .catch((e: unknown) =>
@@ -1709,6 +1728,7 @@ export function createBrainHandlers(
     'brain:fillFolderAgain': async (id) => {
       const b = live(id);
       if (!d.sync?.fillAgain) throw new Error('This brain does not sync here');
+      await refuseHeld(d.git, b);
       await restoreMarker({ git: d.git, markers: teams().markers }, b);
       await d.sync.fillAgain(id);
       changed(id);

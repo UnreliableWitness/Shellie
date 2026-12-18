@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Brain, BrainJob } from '../../../../shared/brain';
+import type { Brain, BrainJob, BrainSharing } from '../../../../shared/brain';
 import { isFolderHome } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { samePath } from '../../../paths';
@@ -25,7 +25,7 @@ import {
   plainError,
   whoseTrouble,
 } from './checks';
-import { fillAgain, syncFolder, type SyncResult } from './exchange';
+import { fillAgain, mayBeSent, syncFolder, type SyncResult } from './exchange';
 import {
   CHANGES_DIR,
   NewerFormatError,
@@ -52,7 +52,7 @@ import {
   nextTry,
   pausedUntil,
 } from './waits';
-import { gitDirOf, scrubUnfinished } from './scrubMarker';
+import { gitDirOf, refuseHeld, scrubUnfinished } from './scrubMarker';
 import { folderOfBrain } from './teams';
 import { afterWorkingDay } from './workingDay';
 
@@ -79,7 +79,7 @@ export type FolderSyncDeps = Omit<
 type Last = {
   listing: Listing | null;
   head: string | null;
-  /** No sync until the folder changes: it is gone, another brain's or a newer Shellie's. */
+  /** No sync until the folder changes: it is gone, another brain's or a newer Shellie's (`head` null), or emptied. */
   stuck: boolean;
   /** The status as it is when OneDrive runs; null: OneDrive has no say in it. */
   status: 'ok' | 'pending' | null;
@@ -90,6 +90,14 @@ type Last = {
   scrub: boolean;
   /** When outside edits were last looked for. */
   lookedAt: number;
+};
+
+/** The folder is there but somebody emptied it: how many files are gone, and whether the brain is held besides. */
+type Emptied = {
+  missing: number;
+  head: string;
+  held: BrainSharing['heldReason'];
+  heldFile: string | null;
 };
 
 type Asked = { lockHeld?: boolean; byHand?: boolean };
@@ -220,6 +228,7 @@ export class FolderSync {
       const s = this.shared(id);
       if (!s)
         throw new Error('This brain is not shared through a Teams folder');
+      await refuseHeld(this.d.git, s.b);
       const found = await this.marker(id, s.folder);
       if (found === 'newer')
         throw new Error("A colleague's Shellie is newer: update Shellie.");
@@ -357,14 +366,22 @@ export class FolderSync {
     last: Last,
   ): Promise<'sync' | 'look' | 'nothing'> {
     if (!sameListing(await listingOf(folder.path), last.listing)) return 'sync';
+    const dir = this.d.brains.get(id)?.path ?? '';
     if (last.stuck) {
+      // emptied: whether the brain is held besides can change
+      if (
+        last.head !== null &&
+        ((await this.headNow(id, dir)) !== last.head ||
+          (await this.scrubOpen(id)) !== last.scrub ||
+          this.now().getTime() >= last.again)
+      )
+        return 'sync';
       if (last.status)
         await this.tell.patch(id, {
           status: await this.tell.statusOf(last.status),
         });
       return 'nothing';
     }
-    const dir = this.d.brains.get(id)?.path ?? '';
     const now = this.now();
     if (
       (await this.headNow(id, dir)) !== last.head ||
@@ -466,14 +483,6 @@ export class FolderSync {
     const given = await this.redo.tidy(id, dir);
     if (given) await this.addLeft(id, given);
     const record = await readRecord(git, dir);
-    // Somebody emptied it: never written to until the person asks to fill it again.
-    if (before && !hasFiles(before))
-      return this.stuck(id, 'noFolder', before, {
-        startedAt,
-        byHand,
-        missing: Math.max(1, record.read.length),
-      });
-
     const now = this.now();
     const from = await headOf(git, dir);
     const tooBig = new Set<string>();
@@ -482,6 +491,23 @@ export class FolderSync {
     let hit: string | null = null;
     let scrub = await this.scrubOpen(id);
     const scan = mayStillSendOf(dir, clean, (file) => (hit = file));
+    const why = () => (scrub ? 'scrub' : hit === null ? 'unchecked' : 'secret');
+    // Somebody emptied it: never written to until the person asks to fill it again.
+    if (before && !hasFiles(before)) {
+      const held = scrub || !(await mayBeSent(b, scan));
+      return this.stuck(
+        id,
+        'noFolder',
+        before,
+        { startedAt, byHand },
+        {
+          missing: Math.max(1, record.read.length),
+          head: from,
+          held: held ? why() : null,
+          heldFile: held ? hit : null,
+        },
+      );
+    }
     const r = await syncFolder(b, {
       me: { installId: this.d.installId ?? '', keeper: this.isKeeper(id) },
       now,
@@ -558,13 +584,7 @@ export class FolderSync {
       {
         status: shown,
         heldFile: held ? hit : null,
-        heldReason: !held
-          ? null
-          : scrub
-            ? 'scrub'
-            : hit === null
-              ? 'unchecked'
-              : 'secret',
+        heldReason: held ? why() : null,
         ...(r.sent > 0 && { lastPushAt: at }),
         ...(r.read > 0 && { lastPullAt: at }),
       },
@@ -574,6 +594,7 @@ export class FolderSync {
         dirtyFile: r.dirtyFile ?? null,
         missing: r.missing,
         wholeError: r.wholeError ?? null,
+        failedSince: null,
       },
     );
     this.tell.event(id, {
@@ -595,29 +616,40 @@ export class FolderSync {
 
   /**
    * The folder cannot be synced with: said, and nothing is done until its listing changes or the person asks.
-   * `missing`: it is there but was emptied, so the status says that its files are gone, not the folder.
+   * `emptied`: the status says that its files are gone, not the folder, and first of all that the brain is held.
    */
   private async stuck(
     id: string,
     status: 'noFolder' | 'newer',
     listing: Listing | null,
-    o: Begun & { missing?: number },
+    o: Begun,
+    emptied?: Emptied,
   ): Promise<void> {
-    const emptied = o.missing !== undefined;
+    const open = emptied && !emptied.held;
     this.last.set(id, {
       listing,
-      head: null,
+      head: emptied?.head ?? null,
       stuck: true,
-      status: emptied ? 'pending' : null,
+      status: open ? 'pending' : null,
       waiting: [],
-      again: Infinity,
-      scrub: false,
+      // a secrets check that could not run is tried again
+      again:
+        emptied?.held === 'unchecked'
+          ? this.now().getTime() + LOOK_MS
+          : Infinity,
+      scrub: emptied?.held === 'scrub',
       lookedAt: this.now().getTime(),
     });
     await this.tell.patch(
       id,
-      { status: emptied ? await this.tell.statusOf('pending') : status },
-      emptied ? { missing: o.missing } : {},
+      emptied
+        ? {
+            status: emptied.held ? 'held' : await this.tell.statusOf('pending'),
+            heldReason: emptied.held,
+            heldFile: emptied.heldFile,
+          }
+        : { status },
+      emptied ? { missing: emptied.missing } : {},
     );
     this.tell.event(id, { outcome: status, waiting: 0 });
     this.tell.failed(id, { startedAt: o.startedAt, byHand: o.byHand });
@@ -652,8 +684,11 @@ export class FolderSync {
       scrub: await this.scrubOpen(id),
       lookedAt: this.now().getTime(),
     });
-    if (s.b.sharing?.status !== 'held')
-      await this.tell.patch(id, { status: 'pending' });
+    await this.tell.patch(
+      id,
+      s.b.sharing?.status === 'held' ? {} : { status: 'pending' },
+      { failedSince: s.folder.failedSince ?? this.now().toISOString() },
+    );
     this.tell.event(id, {
       outcome: 'failed',
       waiting: s.folder.waiting.length,

@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
-import { alreadyShared, STILL_BRINGING } from '../../../../shared/brainShare';
+import {
+  alreadyShared,
+  NOT_SYNCED,
+  STILL_BRINGING,
+} from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { api, tryInvoke } from '../../../api';
 import { useCopied } from '../../../hooks/useCopied';
@@ -269,10 +273,7 @@ export function ShareTeams({
                   the brain holds.
                 </p>
                 {folder && warned === folder.path && (
-                  <p role="alert">
-                    Nothing seems to sync this folder. Colleagues only get the
-                    brain if something does.
-                  </p>
+                  <p role="alert">{NOT_SYNCED}</p>
                 )}
               </>
             )}

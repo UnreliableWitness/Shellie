@@ -555,6 +555,8 @@ function teamRow(input: SourcesInput, log: Log): SourceRow {
       needs: { text: teamsSentences(teams), button: '', action: 'none' },
       teams: teams.action,
     };
+  if (teams && brain.archived)
+    return { ...base, tone: 'off', state: teams.text, action: null };
   const problem = teams ? null : teamProblem(sharing);
   if (problem)
     return {

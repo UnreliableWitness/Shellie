@@ -351,6 +351,7 @@ async function share(
           dirtyFile: null,
           missing: 0,
           wholeError: null,
+          failedSince: null,
           left: 0,
         },
       };

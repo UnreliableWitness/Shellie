@@ -171,6 +171,7 @@ describe('a folder home', () => {
       dirtyFile: null,
       missing: 0,
       wholeError: null,
+      failedSince: null,
       left: 0,
     });
   });
@@ -386,6 +387,27 @@ describe('a folder home', () => {
       expect(says({ lastPushAt: at(-5) })?.text).toBe(
         'Shared through Teams · up to date',
       );
+    });
+    it('a sync that failed is not sending, and says how many changes wait', () => {
+      const failed = { failedSince: at(5) };
+      for (const status of ['ok', 'pending'])
+        expect(says({ status, ahead: 0 }, failed)).toMatchObject({
+          text: 'Not in sync yet · trying again',
+          warn: true,
+        });
+      expect(says({ status: 'pending', ahead: 3 }, failed)).toMatchObject({
+        text: 'Not in sync yet · trying again · 3 changes waiting',
+        warn: true,
+      });
+    });
+    it('an archived brain is not synced, whatever it last was', () => {
+      for (const over of [{}, { status: 'noFolder' }])
+        expect(
+          teamsStatus(BrainSharingSchema.parse({ ...base, ...over }), {
+            now,
+            archived: true,
+          }),
+        ).toEqual({ text: 'Archived · not synced', warn: false, action: null });
     });
     it('is nothing for a git home', () => {
       expect(
