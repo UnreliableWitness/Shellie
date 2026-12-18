@@ -160,7 +160,7 @@ describe('AzureDevOpsTracker', () => {
     ];
     const fn = vi.fn().mockResolvedValue(refs);
     const tracker = new AzureDevOpsTracker(
-      { refsWithCreator: fn } as unknown as AdoClient,
+      { refsUnder: fn } as unknown as AdoClient,
       '',
     );
     expect(await tracker.marks.refsWithCreator('P', 'r', 'shellie/')).toBe(
