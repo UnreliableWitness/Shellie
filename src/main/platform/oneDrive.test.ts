@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -63,10 +63,28 @@ describe('darwin OneDrive', () => {
     expect(s.running).toBe(false);
     expect(s.accounts).toHaveLength(1);
   });
-  it('has no accounts without OneDrive', async () => {
-    const s = await darwinPlatform({}, { home, run: fake({}) }).oneDrive();
+  it('has no accounts and is not installed without OneDrive', async () => {
+    const s = await darwinPlatform(
+      {},
+      { home, run: fake({}), exists: () => false },
+    ).oneDrive();
+    expect(s).toEqual({ installed: false, running: false, accounts: [] });
+  });
+  it('is installed when only the app is there', async () => {
+    const s = await darwinPlatform(
+      {},
+      { home, run: fake({}), exists: () => true },
+    ).oneDrive();
+    expect(s).toEqual({ installed: true, running: false, accounts: [] });
+  });
+  it('ignores an OneDrive-* entry that is a file', async () => {
+    mkdirSync(path.join(home, 'Library', 'CloudStorage'), { recursive: true });
+    writeFileSync(path.join(home, 'Library', 'CloudStorage', 'OneDrive-X'), '');
+    const s = await darwinPlatform(
+      {},
+      { home, run: fake({}), exists: () => false },
+    ).oneDrive();
     expect(s.accounts).toEqual([]);
-    expect(s.running).toBe(false);
   });
   it('opens Teams, falling back to the web address', async () => {
     const calls: Call[] = [];
@@ -140,6 +158,18 @@ describe('windows OneDrive', () => {
       'tasklist',
       ['/FI', 'IMAGENAME eq OneDrive.exe', '/NH', '/FO', 'CSV'],
     ]);
+  });
+  it('ignores other keys such as Tenants', async () => {
+    const reg = [
+      'HKEY_CURRENT_USER\\Software\\Microsoft\\OneDrive\\Accounts\\Tenants',
+      '    UserFolder    REG_SZ    C:\\Users\\me\\Tenants',
+      '',
+      REG,
+    ].join('\r\n');
+    const s = await win(
+      fake({ reg: { code: 0, stdout: reg }, tasklist: { code: 1 } }),
+    ).oneDrive();
+    expect(s.accounts.map((a) => a.name)).toEqual(['Contoso', 'Personal']);
   });
   it('reads "no tasks" as not running, accounts kept', async () => {
     const s = await win(

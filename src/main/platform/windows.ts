@@ -97,8 +97,8 @@ export function parseOneDriveAccounts(out: string): OneDriveAccount[] {
   let values: Record<string, string> = {};
   const flush = () => {
     const folder = values.UserFolder;
-    if (key && folder) {
-      const personal = /^personal$/i.test(key);
+    const personal = key !== null && /^personal$/i.test(key);
+    if (key && folder && (personal || /^business\d*$/i.test(key))) {
       accounts.push({
         kind: personal ? 'personal' : 'work',
         name: personal

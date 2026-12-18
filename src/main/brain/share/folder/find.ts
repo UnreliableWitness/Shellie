@@ -27,8 +27,12 @@ async function listFolders(dir: string): Promise<string[] | null> {
     const out: string[] = [];
     for (const d of await fs.readdir(dir, { withFileTypes: true })) {
       if (d.name.startsWith('.') || d.isFile()) continue;
-      if (d.isDirectory() || (await isFolder(path.join(dir, d.name))))
-        out.push(d.name);
+      try {
+        if (d.isDirectory() || (await isFolder(path.join(dir, d.name))))
+          out.push(d.name);
+      } catch {
+        // this entry cannot be told (EACCES, ELOOP): skip it, keep the rest
+      }
     }
     return out.sort();
   } catch {
@@ -63,6 +67,7 @@ export async function findBrainFolders(
     for (let depth = 1; depth <= MAX_DEPTH && level.length > 0; depth++) {
       const next: string[] = [];
       for (const dir of level) {
+        if (visited >= MAX_VISITED) break;
         for (const name of (await listFolders(dir)) ?? []) {
           if (visited >= MAX_VISITED) break;
           visited++;
@@ -91,6 +96,11 @@ export function isSynced(p: string, accounts: OneDriveAccount[]): boolean {
   const target = real(p);
   return accounts.some((a) => {
     const rel = path.relative(real(a.root), target);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    return (
+      rel === '' ||
+      (rel !== '..' &&
+        !rel.startsWith('..' + path.sep) &&
+        !path.isAbsolute(rel))
+    );
   });
 }

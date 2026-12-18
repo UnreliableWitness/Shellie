@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -48,9 +48,14 @@ export const darwinKillGroup: Platform['killTree'] = (pid, kill, done) => {
 
 export function darwinPlatform(
   env: NodeJS.ProcessEnv,
-  deps: { run?: RunCommand; home?: string } = {},
+  deps: {
+    run?: RunCommand;
+    home?: string;
+    exists?: (p: string) => boolean;
+  } = {},
 ): Platform {
   const run = deps.run ?? execRun;
+  const exists = deps.exists ?? existsSync;
   const home = deps.home ?? os.homedir();
   const t = { timeoutMs: ONEDRIVE_TIMEOUT_MS };
   const opened = async (args: string[]) =>
@@ -66,6 +71,11 @@ export function darwinPlatform(
     return names.flatMap((n) => {
       if (!n.startsWith('OneDrive-') || n.length <= 'OneDrive-'.length)
         return [];
+      try {
+        if (!statSync(path.join(dir, n)).isDirectory()) return [];
+      } catch {
+        return [];
+      }
       const org = n.slice('OneDrive-'.length);
       return [
         {
@@ -184,8 +194,7 @@ export function darwinPlatform(
       const accounts = oneDriveAccounts();
       const running = (await run('pgrep', ['-x', 'OneDrive'], t)).code === 0;
       return {
-        installed:
-          accounts.length > 0 || existsSync('/Applications/OneDrive.app'),
+        installed: accounts.length > 0 || exists('/Applications/OneDrive.app'),
         running,
         accounts,
       };

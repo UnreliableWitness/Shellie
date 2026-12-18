@@ -88,7 +88,25 @@ describe('findBrainFolders', () => {
   });
 });
 
+describe('listing trouble', () => {
+  it('skips an entry that cannot be told, keeping the others', async () => {
+    mk('r', 'ok', 'Shellie brain - A');
+    symlinkSync('loop', path.join(tmp, 'r', 'loop')); // ELOOP on stat
+    expect(
+      (await findBrainFolders([path.join(tmp, 'r')])).map((f) => f.name),
+    ).toEqual(['A']);
+  });
+});
+
 describe('isSynced', () => {
+  it('treats a folder named ..foo as inside the root', () => {
+    mk('root', '..foo');
+    expect(
+      isSynced(path.join(tmp, 'root', '..foo'), [
+        { kind: 'work', name: 'X', root: path.join(tmp, 'root') },
+      ]),
+    ).toBe(true);
+  });
   it('is true inside a root reached through a symlink, false outside', () => {
     mk('real', 'Team');
     mk('other');
