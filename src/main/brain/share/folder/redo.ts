@@ -4,9 +4,12 @@
  * counts, also one that failed, and after `MAX_REDO` a loss is closed as left. Every call runs in the brain's sync
  * queue (`FolderSync`), which keeps the changes to the record apart.
  */
-import type { BrainJob } from '../../../../shared/brain';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { BrainJob, BrainJobKind } from '../../../../shared/brain';
 import { errorMessage } from '../../../../shared/errors';
 import { PENDING } from '../../bookPass';
+import type { JobRef } from '../../brainCommits';
 import { withBrainGit } from '../../gitMutex';
 import { enqueueAgain, sameJob } from '../afterSync';
 import { RAN_AGAIN, type SyncRunner } from '../BrainSync';
@@ -32,6 +35,28 @@ type Run = {
   end?: 'done' | 'failed' | 'stopped';
 };
 
+/**
+ * The jobs that read their source's file. Not a retract: it runs because its source was removed, and needs only the
+ * path.
+ */
+const READS_SOURCE: ReadonlySet<BrainJobKind> = new Set<BrainJobKind>([
+  'capture',
+  'lessons',
+  'pictures',
+]);
+
+/** Whether a lost job can do nothing any more, as the file it reads is gone. Any other trouble is no answer: false. */
+async function sourceGone(dir: string, job: JobRef): Promise<boolean> {
+  if (!job.source || !READS_SOURCE.has(job.kind)) return false;
+  try {
+    await fs.stat(path.join(dir, job.source));
+    return false;
+  } catch (e) {
+    const { code } = e as NodeJS.ErrnoException;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
+}
+
 export class Redo {
   private readonly runs = new Map<string, Run>();
 
@@ -41,13 +66,14 @@ export class Redo {
   ) {}
 
   /**
-   * Queues the jobs of the losses due here. Returns how many jobs were left instead, run again often enough already:
-   * their losses are closed and their last run reads failed.
+   * Queues the jobs of the losses due here. Returns how many jobs were left instead and their losses closed: run again
+   * often enough already (their last run then reads failed), or about a source that is gone from the brain.
    */
   async start(id: string, dir: string, losses: Loss[]): Promise<number> {
     const runner = this.runner();
     const { redone } = await readRecord(this.git, dir);
     const left = new Map<string, Loss[]>();
+    const gone = new Set<string>();
     for (const l of losses) {
       const key = jobKey(l.job);
       const last = runner.jobs(id).find((j) => sameJob(j, l.job));
@@ -66,7 +92,8 @@ export class Redo {
       }
       const times = redone[key] ?? 0;
       let job: BrainJob | null = null;
-      if (times < MAX_REDO)
+      if (await sourceGone(dir, l.job)) gone.add(key);
+      else if (times < MAX_REDO)
         try {
           job = enqueueAgain(runner, id, l.job, last, times + 1);
         } catch (e) {
@@ -90,7 +117,8 @@ export class Redo {
       await this.unstart(dir, commits);
       throw e;
     }
-    for (const [{ job }] of left.values()) {
+    for (const [key, [{ job }]] of left) {
+      if (gone.has(key)) continue;
       const last = runner.jobs(id).find((j) => sameJob(j, job));
       if (last) runner.fail(id, last.id, RAN_AGAIN);
     }
@@ -106,42 +134,43 @@ export class Redo {
   }
 
   /**
-   * A job ended. Well: the losses it made up for are closed. Not well: they are no longer started, so a later sync
-   * starts them again. Stopped by a person: they are closed as left, as nothing may start it again by itself. 'later'
-   * when that could not be written down, which the next sync does (`tidy`), never by running the job again.
+   * Notes how a job ended, at once and from the job itself: a sync already waiting its turn then knows, also when the
+   * runner lists the job no longer (it keeps a limited number). False when it made up for nothing.
+   */
+  note(job: Pick<BrainJob, 'id' | 'status' | 'startedAt'>): boolean {
+    const run = this.runs.get(job.id);
+    const { status } = job;
+    if (
+      !run ||
+      (status !== 'done' && status !== 'failed' && status !== 'stopped')
+    )
+      return false;
+    run.end = status;
+    // Stopped while it still waited: nothing ran, nothing was paid.
+    if (status === 'stopped' && !job.startedAt) run.counted = true;
+    return true;
+  }
+
+  /**
+   * Does what the noted end of a job asks for. Done: the losses it made up for are closed. Failed: they are no longer
+   * started, so a later sync starts them again. Stopped by a person: they are closed as left, as nothing may start it
+   * again by itself. 'later' when that could not be written down, which the next sync does (`tidy`), never by running
+   * the job again; 'none' when a sync did it already.
    */
   async ended(
-    id: string,
     dir: string,
-    job: { id: string; replayOf?: string[] },
-    ok: boolean,
+    jobId: string,
   ): Promise<'closed' | 'left' | 'again' | 'later' | 'none'> {
-    const listed = this.runner()
-      .jobs(id)
-      .find((j) => j.id === job.id);
-    const commits = job.replayOf ?? [];
-    const run: Run = this.runs.get(job.id) ?? {
-      id,
-      key: '',
-      commits,
-      counted: true,
-    };
-    if (!run.commits.length) return 'none';
-    run.end = ok ? 'done' : listed?.status === 'stopped' ? 'stopped' : 'failed';
-    // Stopped while it still waited: nothing ran, nothing was paid.
-    if (run.end === 'stopped' && !listed?.startedAt) run.counted = true;
-    this.runs.set(job.id, run);
+    const run = this.runs.get(jobId);
+    if (!run?.end) return 'none';
+    const { end } = run;
     try {
-      await this.settle(dir, job.id, run);
+      await this.settle(dir, jobId, run);
     } catch (e) {
       console.error('[brain] end of a lost job', errorMessage(e));
       return 'later';
     }
-    return run.end === 'done'
-      ? 'closed'
-      : run.end === 'stopped'
-        ? 'left'
-        : 'again';
+    return end === 'done' ? 'closed' : end === 'stopped' ? 'left' : 'again';
   }
 
   /**

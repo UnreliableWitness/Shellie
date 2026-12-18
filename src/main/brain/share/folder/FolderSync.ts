@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Brain } from '../../../../shared/brain';
+import type { Brain, BrainJob } from '../../../../shared/brain';
 import { isFolderHome } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { samePath } from '../../../paths';
@@ -217,16 +217,18 @@ export class FolderSync {
     });
   }
 
-  /** A job ended, well (`ok`) or not: when it made up for a loss, that loss is closed, or started again later. */
-  async jobEnded(
-    id: string,
-    job: { id: string; replayOf?: string[] },
-    ok: boolean,
-  ): Promise<void> {
+  /**
+   * A job of the runner ended: when it made up for a loss, that loss is closed, or started again later. Call it
+   * synchronously from the runner's `afterJob`, with that very job, for every one that is done, failed or stopped: how
+   * it ended is read before this returns, so a sync already waiting knows it too. Never throws.
+   */
+  async jobEnded(job: BrainJob): Promise<void> {
+    const id = job.brainId;
+    if (!this.redo.note(job)) return;
     await this.serial(id, async () => {
       const s = this.shared(id);
       if (!s) return;
-      const r = await this.redo.ended(id, s.dir, job, ok);
+      const r = await this.redo.ended(s.dir, job.id);
       if (r === 'left') await this.addLeft(id, 1);
       if (r === 'closed' || r === 'left') this.soon(id);
       const last = this.last.get(id);
@@ -242,7 +244,17 @@ export class FolderSync {
   private async turn(id: string, o: Asked): Promise<void> {
     const s = this.shared(id);
     if (!s || this.stopping.signal.aborted) return;
-    if (o.lockHeld) await this.redo.begun(id, s.dir);
+    const asked = {
+      startedAt: this.now().toISOString(),
+      byHand: o.byHand ?? false,
+    };
+    const failed = (e: unknown) => this.fail(id, s.dir, e, asked);
+    if (o.lockHeld)
+      try {
+        await this.redo.begun(id, s.dir);
+      } catch (e) {
+        return failed(e);
+      }
     // A job of this runner holds the brain (even past the lock's stale hour): it syncs itself before it starts.
     else if (this.d.runner().running(id)) return;
 
@@ -262,12 +274,7 @@ export class FolderSync {
       }
       await this.sync(id, s.folder, o);
     };
-    const startedAt = this.now().toISOString();
-    const byHand = o.byHand ?? false;
-    const run = () =>
-      work().catch((e: unknown) =>
-        this.fail(id, s.dir, e, { startedAt, byHand }),
-      );
+    const run = () => work().catch(failed);
     // Another process' job holds the brain when the lock is taken: the next look tries again.
     if (o.lockHeld) await run();
     else
@@ -408,10 +415,6 @@ export class FolderSync {
     });
     // What was scanned has been sent: it is never unsent again.
     if (r.outcome !== 'held') this.scannedClean.delete(id);
-    const timedOut = countTimeouts(record.timedOut, r, now);
-    const after = await readRecord(git, dir);
-    await writeRecord(git, dir, { ...after, timedOut });
-
     const follow =
       r.outcome === 'ok'
         ? await this.follow.run(id, b, from, r)
@@ -421,35 +424,36 @@ export class FolderSync {
       await this.addLeft(id, follow.left);
       this.soon(id);
     }
+    // after what follows: trouble with the record must not cost a note its capture
+    const timedOut = countTimeouts(record.timedOut, r, now);
+    const after = await readRecord(git, dir);
+    await writeRecord(git, dir, { ...after, timedOut });
 
     const held = r.outcome === 'held';
     const unsent = held ? 0 : (await unsentOf(b)).length;
     const status = unsent ? 'pending' : 'ok';
     const shown = held ? 'held' : await this.tell.statusOf(status);
     const at = now.toISOString();
+    const listing = settled(before, await listingOf(b.folder), b.installDir);
     this.last.set(id, {
-      listing: settled(before, await listingOf(b.folder), b.installDir),
+      listing,
       // a commit made since is not in it: the next look syncs
       head: r.outcome === 'ok' && r.line ? r.line : from,
       stuck: false,
       status: held ? null : status,
       waiting: r.waiting,
       again: nextTry(r, {
-        now,
+        now: this.now(),
+        retry: !follow.ok || !!r.wholeError || this.redo.owes(id),
         unchecked: held && hit === null,
         timedOut,
         tooBig,
-        dueAt: [
-          ...(follow.ok && !r.wholeError && !this.redo.owes(id)
-            ? []
-            : [now.getTime() + TICK_MS]),
-          // asked again: a hand-over can have come in with this sync
-          ...(this.isKeeper(id)
-            ? Object.entries(after.seenLosses)
-                .filter(([c]) => !after.started.includes(c))
-                .map(([, seen]) => afterWorkingDay(new Date(seen)).getTime())
-            : []),
-        ],
+        // asked again: a hand-over can have come in with this sync
+        dueAt: this.isKeeper(id)
+          ? Object.entries(after.seenLosses)
+              .filter(([c]) => !after.started.includes(c))
+              .map(([, seen]) => afterWorkingDay(new Date(seen)).getTime())
+          : [],
       }),
       lookedAt: now.getTime(),
     });

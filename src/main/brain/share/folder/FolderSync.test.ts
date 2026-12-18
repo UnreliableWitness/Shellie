@@ -50,6 +50,8 @@ const TOKEN = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
 const CAPTURE = 'Brain: capture sources/notes/a.md';
 const SOURCE = 'sources/notes/a.md';
 const KEY = `capture:${SOURCE}`;
+/** The source the lost jobs are about: one whose file is gone is not run again. */
+const SOURCES = { [SOURCE]: 'a note\n' };
 
 let tmp: string;
 let shared: string;
@@ -76,6 +78,7 @@ function fakeRunner() {
   ): BrainJob => {
     const job = {
       id: `j${++made}`,
+      brainId: 'x',
       kind,
       source,
       status,
@@ -241,10 +244,15 @@ const broken = async (who: string, name = '000001-aaaaaaaaaaaa.bundle') => {
 };
 
 /** A and B changed the same page in a job at once; A's is the older, so it wins. B's lost commit. */
-const clash = async (a: FolderBrain, b: FolderBrain, at = T0) => {
+const clash = async (
+  a: FolderBrain,
+  b: FolderBrain,
+  at = T0,
+  subject = CAPTURE,
+) => {
   await commit(a, 'wiki/x.md', `a wins ${at}\n`, { subject: CAPTURE, at });
   return commit(b, 'wiki/x.md', `b loses ${at}\n`, {
-    subject: CAPTURE,
+    subject,
     at: at + 60,
   });
 };
@@ -744,6 +752,29 @@ describe('a state that lasts', () => {
     expect(a.folder().dirtyFile).toBe('wiki/x.md');
   });
 
+  it('the two minutes count from the end of a sync that took longer', async () => {
+    let slow = true;
+    const a = await laptop(await starter(), {
+      commitOutsideEdits: async () => undefined,
+      oneDrive: async () => {
+        if (slow) later(5 * MIN);
+        return { installed: true, running: true, accounts: [] };
+      },
+    });
+    const b = await laptop(await joiner('b'));
+    await commit(b.b, 'wiki/x.md', 'from b\n');
+    await b.sync.pull('x');
+    await write(a.b, 'wiki/x.md', 'mine\n');
+    await a.sync.pull('x');
+    slow = false;
+    expect(exchanges(a)).toBe(1);
+    await a.sync.pull('x');
+    expect(exchanges(a)).toBe(1);
+    later(LOOK_MS);
+    await a.sync.pull('x');
+    expect(exchanges(a)).toBe(2);
+  });
+
   it('a secrets check that cannot run does not either', async () => {
     const a = await laptop(await starter());
     await commit(a.b, 'wiki/a.md', 'a\n');
@@ -797,10 +828,10 @@ describe('a state that lasts', () => {
 });
 
 describe('a job that lost a clash', () => {
-  const lost = async () => {
-    const a = await laptop(await starter());
+  const lost = async (subject = CAPTURE, files: object = SOURCES) => {
+    const a = await laptop(await starter({ ...files }));
     const b = await laptop(await joiner('b'));
-    const loss = await clash(a.b, b.b);
+    const loss = await clash(a.b, b.b, T0, subject);
     await a.sync.pull('x');
     return { a, b, loss };
   };
@@ -821,7 +852,7 @@ describe('a job that lost a clash', () => {
     const before = await files();
     const job = b.jobs.runner.jobs('x')[0];
     job.status = 'done';
-    await b.sync.jobEnded('x', job, true);
+    await b.sync.jobEnded(job);
     expect(await open(b.b)).toEqual([]);
     expect(
       (await plainGit.run(b.b.dir, ['log', '-1', '--format=%s'])).trim(),
@@ -838,7 +869,8 @@ describe('a job that lost a clash', () => {
     const waiting = b.jobs.add('capture', SOURCE, 'queued');
     await b.sync.pull('x');
     expect(b.jobs.queued).toEqual([]);
-    await b.sync.jobEnded('x', waiting, true);
+    waiting.status = 'done';
+    await b.sync.jobEnded(waiting);
     expect(await open(b.b)).toEqual([]);
   });
 
@@ -849,7 +881,7 @@ describe('a job that lost a clash', () => {
       expect(b.jobs.queued).toHaveLength(n);
       const job = b.jobs.runner.jobs('x')[0];
       job.status = 'failed';
-      await b.sync.jobEnded('x', job, false);
+      await b.sync.jobEnded(job);
       const r = await readRecord(plainGit, b.b.dir);
       expect(r.started).not.toContain(loss);
       expect(r.redone).toEqual({ [KEY]: n });
@@ -928,7 +960,7 @@ describe('a job that lost a clash', () => {
     const job = b.jobs.runner.jobs('x')[0];
     job.status = 'failed';
     trouble.on = true;
-    await b.sync.jobEnded('x', job, false);
+    await b.sync.jobEnded(job);
     trouble.on = false;
     log.mockRestore();
     later(15 * MIN);
@@ -945,7 +977,7 @@ describe('a job that lost a clash', () => {
     const job = b.jobs.runner.jobs('x')[0];
     job.status = 'done';
     trouble.on = true;
-    await b.sync.jobEnded('x', job, true);
+    await b.sync.jobEnded(job);
     expect(await open(b.b)).toHaveLength(1);
     await b.sync.pull('x', { byHand: true });
     trouble.on = false;
@@ -968,7 +1000,7 @@ describe('a job that lost a clash', () => {
       await b.sync.pull('x');
       const job = b.jobs.runner.jobs('x')[0];
       Object.assign(job, { status: 'stopped', startedAt });
-      await b.sync.jobEnded('x', job, false);
+      await b.sync.jobEnded(job);
       expect(await open(b.b)).toEqual([]);
       expect(b.folder().left).toBe(1);
       expect((await readRecord(plainGit, b.b.dir)).redone).toEqual(redone);
@@ -979,8 +1011,90 @@ describe('a job that lost a clash', () => {
     },
   );
 
+  it('one whose source is gone from the brain is left, not run', async () => {
+    const { b } = await lost(CAPTURE, {});
+    const last = b.jobs.add('capture', SOURCE, 'done');
+    await b.sync.pull('x');
+    expect(b.jobs.queued).toEqual([]);
+    expect(b.folder().left).toBe(1);
+    expect(await open(b.b)).toEqual([]);
+    // the run before did its work: it is not called failed for this
+    expect(b.jobs.failed).toEqual([]);
+    expect(last.status).toBe('done');
+  });
+
+  it.each([
+    [
+      'a retract, whose source is removed before it runs',
+      'Brain: retract sources/gone.md',
+    ],
+    ['a sync, which has none', 'Brain: sync'],
+    ['a long read', 'Brain: write reads/r.md'],
+  ])('%s runs again without a source file', async (_, subject) => {
+    const { b } = await lost(subject, {});
+    await b.sync.pull('x');
+    expect(b.jobs.queued).toHaveLength(1);
+    expect(b.folder().left).toBe(0);
+  });
+
+  it('the end of a job counts though the runner no longer lists it, and a sync is under way', async () => {
+    const { b } = await lost();
+    await b.sync.pull('x');
+    const job = b.jobs.runner.jobs('x')[0];
+    job.status = 'stopped';
+    // more than the runner keeps were waiting
+    b.jobs.forget();
+    const under = b.sync.pull('x', { byHand: true });
+    await b.sync.jobEnded(job);
+    await under;
+    expect(await open(b.b)).toEqual([]);
+    expect(b.folder().left).toBe(1);
+    expect(b.jobs.queued).toHaveLength(1);
+  });
+
+  it('a start that cannot be counted reads as a sync that failed', async () => {
+    const { b } = await lost();
+    await b.sync.pull('x');
+    await b.sync.pull('x');
+    expect(b.sharing().status).toBe('ok');
+    b.jobs.runner.jobs('x')[0].status = 'running';
+    const trouble = failing(b, (args) => args.includes('shellie-folder.json'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    trouble.on = true;
+    await b.sync.pull('x', { lockHeld: true });
+    trouble.on = false;
+    log.mockRestore();
+    expect(b.sharing().status).toBe('pending');
+    expect(outcomes(b)).toContain('failed');
+  });
+
+  it('a close still owed is tried again after 15 minutes while the brain is held', async () => {
+    const { b } = await lost();
+    await b.sync.pull('x');
+    const trouble = failing(b, (args) =>
+      args.some((x) => x.startsWith(REDONE_MESSAGE)),
+    );
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const job = b.jobs.runner.jobs('x')[0];
+    job.status = 'done';
+    trouble.on = true;
+    await b.sync.jobEnded(job);
+    await commit(b.b, 'wiki/s.md', `token ${TOKEN}\n`);
+    await b.sync.pull('x');
+    trouble.on = false;
+    log.mockRestore();
+    expect(b.sharing().status).toBe('held');
+    expect(await open(b.b)).toHaveLength(1);
+    later(15 * MIN);
+    await b.sync.pull('x');
+    expect(await open(b.b)).toEqual([]);
+    expect(b.jobs.queued).toHaveLength(1);
+  });
+
   it("the keeper runs another machine's after a working day, the machine itself at once", async () => {
-    const a = await laptop(await starter({ 'brain/origin.json': ORIGIN }));
+    const a = await laptop(
+      await starter({ ...SOURCES, 'brain/origin.json': ORIGIN }),
+    );
     const b = await laptop(await joiner('b'));
     await clash(a.b, b.b);
     await a.sync.pull('x');
@@ -1030,6 +1144,30 @@ describe('a note a merge kept', () => {
       expect(b.jobs.queued).toHaveLength(1);
     },
   );
+});
+
+it('a kept note is captured also when the record cannot be read after the exchange', async () => {
+  const a = await laptop(await starter());
+  const b = await laptop(await joiner('b'));
+  await commit(a.b, 'wiki/x.md', 'a wins\n', { at: T0 });
+  await commit(b.b, 'wiki/x.md', 'b by hand\n', { at: T0 + 60 });
+  await a.sync.pull('x');
+  const real = plainGit.run.bind(plainGit);
+  let records = -1;
+  b.run.mockImplementation((cwd, args, o) => {
+    // the exchange reads its losses last, then reads and writes the record once
+    if (args.includes('--fixed-strings')) records = 0;
+    if (records >= 0 && args.includes('shellie-folder.json') && ++records > 2)
+      return Promise.reject(new Error('git is in trouble'));
+    return real(cwd, args, o);
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  await b.sync.pull('x');
+  log.mockRestore();
+  b.run.mockImplementation(real);
+  expect(records).toBeGreaterThan(2);
+  const [note] = await fs.readdir(path.join(b.b.dir, 'sources/notes'));
+  expect(b.jobs.queued).toEqual([['capture', `sources/notes/${note}`, {}]]);
 });
 
 describe("a colleague's source left uncaptured", () => {

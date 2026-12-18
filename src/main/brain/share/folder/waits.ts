@@ -69,13 +69,15 @@ export function longWaits(
  * When (milliseconds) a sync is worth it though nothing in the folder or the brain changed: at the next look for a
  * person's file that was in the way or a secrets check that could not run, at the end of a waiting file's pause, after
  * a while for one that could not be read, and when the keeper's wait for a loss (`dueAt`) is over; a held sync never
- * gets to the losses. `tooBig` files wait for the person. Never before the next look: each sync is followed by a look
+ * gets to the losses. `retry`: something of this sync is still to be done, tried again after a while, held or not. `tooBig` files wait for the person. Never before the next look: each sync is followed by a look
  * of its own (`afterGit`), and would start the next at once.
  */
 export function nextTry(
   r: Pick<SyncResult, 'outcome' | 'waiting' | 'timedOut'>,
   o: {
+    /** When the sync ended: one that took minutes must not be followed at once. */
     now: Date;
+    retry: boolean;
     unchecked: boolean;
     timedOut: TimedOut;
     tooBig: ReadonlySet<string>;
@@ -85,6 +87,7 @@ export function nextTry(
   const soonest = o.now.getTime() + LOOK_MS;
   if (r.outcome === 'dirty' || o.unchecked) return soonest;
   const times = r.outcome === 'held' ? [] : [...o.dueAt];
+  if (o.retry) times.push(o.now.getTime() + TICK_MS);
   for (const { file } of r.waiting) {
     if (o.tooBig.has(file.rel)) continue;
     const pause = pausedUntil(o.timedOut[file.rel], o.now);
