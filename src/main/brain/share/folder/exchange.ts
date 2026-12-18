@@ -23,6 +23,7 @@ import {
 import {
   LINE_MERGER,
   listChangeFiles,
+  parseChangeFileName,
   readMarker,
   writeMarker,
   type ChangeFile,
@@ -71,7 +72,7 @@ export type SyncOptions = {
   skip?: (f: ChangeFile) => boolean | Promise<boolean>;
   /** When the keeper runs another machine's loss it first saw at `seen`; a working day later when left out. */
   keeperDue?: (seen: Date) => Date;
-  /** Stops git while it reads a change file: the sync then rejects. */
+  /** Stops git while it reads a change file, and a sync that has not begun to send: the sync then rejects. */
   signal?: AbortSignal;
 };
 
@@ -504,6 +505,31 @@ async function missingOf(b: FolderBrain): Promise<number> {
   return record.read.filter((r) => !listed.has(r)).length;
 }
 
+/**
+ * Forgets the files this machine read that are gone from the folder and whose commits `whole` holds: whoever joins
+ * finds them in it, so nothing is missing any more.
+ */
+async function forgetHeld(b: FolderBrain, whole: ChangeFile): Promise<void> {
+  const listed = new Set((await listChangeFiles(b.folder)).map((f) => f.rel));
+  const record = await readRecord(b.git, b.dir);
+  const gone = record.read.filter((rel) => !listed.has(rel));
+  if (!gone.length) return;
+  const held = new Set(
+    (await b.git.run(b.dir, ['rev-list', whole.tip, '--']))
+      .split('\n')
+      .map((c) => c.slice(0, 12)),
+  );
+  const forget = new Set(
+    gone.filter((rel) =>
+      held.has(parseChangeFileName(rel.split('/').pop() ?? '')?.tip ?? ''),
+    ),
+  );
+  await writeRecord(b.git, b.dir, {
+    ...record,
+    read: record.read.filter((rel) => !forget.has(rel)),
+  });
+}
+
 /** Writes a whole file of `commit` and notes the folder's count of files, so the next starting point counts from it. */
 async function writeWhole(b: FolderBrain, commit: string): Promise<ChangeFile> {
   const file = await writeChangeFile(b, commit, { whole: true });
@@ -512,6 +538,7 @@ async function writeWhole(b: FolderBrain, commit: string): Promise<ChangeFile> {
     ...(await readRecord(b.git, b.dir)),
     filesAtLastWhole: count,
   });
+  await forgetHeld(b, file);
   return file;
 }
 
@@ -522,6 +549,7 @@ type Try =
 
 /** One pass: send, read, compute the line, move. Starts over when HEAD changed after it was taken. */
 async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
+  o.signal?.throwIfAborted();
   // one id for the question, the file and the move
   const sha = await headOf(b.git, b.dir);
   try {
@@ -562,6 +590,7 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
     skip: o.skip,
     signal: o.signal,
   });
+  for (const f of got.read) if (f.whole) await forgetHeld(b, f);
   const base = {
     sent,
     read: got.read.length,

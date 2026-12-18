@@ -36,13 +36,17 @@ import {
 import { readRecord, writeRecord } from './record';
 import { Redo } from './redo';
 import { Telling, type Begun, type Folder } from './telling';
-import { countTimeouts, longWaits, nextTry, pausedUntil } from './waits';
+import {
+  countTimeouts,
+  LOOK_MS,
+  longWaits,
+  nextTry,
+  pausedUntil,
+} from './waits';
 import { afterWorkingDay } from './workingDay';
 
 export { MAX_REDO } from './redo';
-export { WAIT_SAY_MS } from './waits';
-/** How often the folder's listing is compared. */
-export const LOOK_MS = 2 * 60 * 1000;
+export { LOOK_MS, WAIT_SAY_MS } from './waits';
 /** A person's file in the way of a sync is named in the status after this long. */
 export const DIRTY_SAY_MS = 15 * 60 * 1000;
 const SEND_DELAY_MS = 2000;
@@ -208,13 +212,6 @@ export class FolderSync {
       if (found !== 'ok' || !b)
         throw new Error("Can't find the Teams folder of this brain.");
       await fillAgain(b);
-      // the files that are gone are in the new one: they are missing no longer
-      const listing = await listingOf(b.folder);
-      const r = await readRecord(b.git, b.dir);
-      await writeRecord(b.git, b.dir, {
-        ...r,
-        read: r.read.filter((rel) => listing?.has(rel)),
-      });
       await this.tell.patch(id, {}, { missing: 0 });
       await this.turn(id, { byHand: true });
     });
@@ -229,11 +226,12 @@ export class FolderSync {
     await this.serial(id, async () => {
       const s = this.shared(id);
       if (!s) return;
-      const r = await this.redo.ended(s.dir, job, ok);
-      if (r === 'closed') this.soon(id);
+      const r = await this.redo.ended(id, s.dir, job, ok);
+      if (r === 'left') await this.addLeft(id, 1);
+      if (r === 'closed' || r === 'left') this.soon(id);
       const last = this.last.get(id);
       // not at once: what made it fail is likely still so
-      if (r === 'again' && last)
+      if ((r === 'again' || r === 'later') && last)
         last.again = Math.min(last.again, this.now().getTime() + TICK_MS);
     }).catch((e: unknown) =>
       console.error('[brain] end of a lost job', errorMessage(e)),
@@ -343,11 +341,13 @@ export class FolderSync {
         this.d.installId,
         this.d.personName(),
       );
-    await this.redo.reset(dir);
     this.gitDirs.set(id, own);
   }
 
-  /** Whether the folder is there and this brain's; remembers the root its marker names. */
+  /**
+   * Whether the folder is there and this brain's; remembers the root its marker names. A marker that is there but
+   * cannot be read now throws: that passes, and is no reason to say the folder is gone.
+   */
   private async marker(
     id: string,
     folder: Folder,
@@ -358,7 +358,8 @@ export class FolderSync {
       this.roots.set(id, m.root);
       return 'ok';
     } catch (e) {
-      return e instanceof NewerFormatError ? 'newer' : 'noFolder';
+      if (e instanceof NewerFormatError) return 'newer';
+      throw e;
     }
   }
 
@@ -372,6 +373,8 @@ export class FolderSync {
     const { git, dir } = b;
     if (found !== 'ok')
       return this.stuck(id, found, before, { startedAt, byHand });
+    const given = await this.redo.tidy(id, dir);
+    if (given) await this.addLeft(id, given);
     const record = await readRecord(git, dir);
     // Somebody emptied it: never written to until the person asks to fill it again.
     if (before && !hasFiles(before))
@@ -394,7 +397,8 @@ export class FolderSync {
       signal: this.stopping.signal,
       skip: async (f: ChangeFile) => {
         if (byHand) return false;
-        if (now.getTime() < pausedUntil(record.timedOut[f.rel])) return true;
+        if (now.getTime() < pausedUntil(record.timedOut[f.rel], now))
+          return true;
         const file = path.join(b.folder, CHANGES_DIR, f.rel);
         const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
         if (size <= MAX_FILE_BYTES) return false;
@@ -413,7 +417,10 @@ export class FolderSync {
         ? await this.follow.run(id, b, from, r)
         : { left: 0, ok: true };
     // the commit that closed their losses goes out too
-    if (follow.left) this.soon(id);
+    if (follow.left) {
+      await this.addLeft(id, follow.left);
+      this.soon(id);
+    }
 
     const held = r.outcome === 'held';
     const unsent = held ? 0 : (await unsentOf(b)).length;
@@ -433,7 +440,9 @@ export class FolderSync {
         timedOut,
         tooBig,
         dueAt: [
-          ...(follow.ok && !r.wholeError ? [] : [now.getTime() + TICK_MS]),
+          ...(follow.ok && !r.wholeError && !this.redo.owes(id)
+            ? []
+            : [now.getTime() + TICK_MS]),
           // asked again: a hand-over can have come in with this sync
           ...(this.isKeeper(id)
             ? Object.entries(after.seenLosses)
@@ -459,7 +468,6 @@ export class FolderSync {
         dirtyFile: r.dirtyFile ?? null,
         missing: r.missing,
         wholeError: r.wholeError ?? null,
-        left: folder.left + follow.left,
       },
     );
     this.tell.event(id, {
@@ -517,7 +525,7 @@ export class FolderSync {
     if (!s) return;
     const listing = await listingOf(s.folder.path);
     // The folder went away while it synced.
-    const found = await this.marker(id, s.folder);
+    const found = await this.marker(id, s.folder).catch(() => 'ok' as const);
     if (found !== 'ok') return this.stuck(id, found, listing, o);
     this.last.set(id, {
       listing,
@@ -535,6 +543,12 @@ export class FolderSync {
       waiting: s.folder.waiting.length,
     });
     this.tell.failed(id, { startedAt: o.startedAt, byHand: o.byHand });
+  }
+
+  /** Lost jobs that were not run again: the status counts them. */
+  private async addLeft(id: string, n: number): Promise<void> {
+    const left = this.shared(id)?.folder.left ?? 0;
+    await this.tell.patch(id, {}, { left: left + n });
   }
 
   private isKeeper(id: string): boolean {

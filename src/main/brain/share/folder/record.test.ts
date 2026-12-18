@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -61,5 +61,13 @@ describe('folder record', () => {
     ).trim();
     await writeFile(path.resolve(dir, gitDir), '{ broken');
     expect(await readRecord(git, dir)).toEqual(empty);
+  });
+
+  it('rejects when the file is there but cannot be read, so nobody writes an empty one over it', async () => {
+    // a folder in its place: there, and no text
+    await mkdir(path.join(dir, '.git', 'shellie-folder.json'));
+    await expect(readRecord(git, dir)).rejects.toThrow();
+    const noGit: GitRun = { run: () => Promise.reject(new Error('no git')) };
+    await expect(readRecord(noGit, dir)).rejects.toThrow('no git');
   });
 });

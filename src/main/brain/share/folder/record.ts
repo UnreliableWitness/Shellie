@@ -59,14 +59,18 @@ async function recordPath(git: GitRun, dir: string): Promise<string> {
   return path.resolve(dir, rel);
 }
 
-/** The record; an empty one when missing or unreadable (the files are then read again, which is safe). */
+/**
+ * The record; an empty one when missing or not a record (the files are then read again, which is safe). One that is
+ * there but cannot be read now rejects: whoever changes the record writes it back whole, and an empty one would
+ * forget how often lost work was paid for.
+ */
 export async function readRecord(
   git: GitRun,
   dir: string,
 ): Promise<FolderRecord> {
+  const text = await readTextIfExists(await recordPath(git, dir));
+  if (text === null) return emptyRecord();
   try {
-    const text = await readTextIfExists(await recordPath(git, dir));
-    if (text === null) return emptyRecord();
     const parsed = shape.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : emptyRecord();
   } catch {

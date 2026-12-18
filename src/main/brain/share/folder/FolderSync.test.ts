@@ -68,13 +68,14 @@ function fakeRunner() {
   const queued: [BrainJobKind, string | null, unknown][] = [];
   const failed: [string, string][] = [];
   const state = { busy: false };
+  let made = 0;
   const add = (
     kind: BrainJobKind,
     source: string | null,
     status: BrainJob['status'],
   ): BrainJob => {
     const job = {
-      id: `j${list.length + 1}`,
+      id: `j${++made}`,
       kind,
       source,
       status,
@@ -96,7 +97,8 @@ function fakeRunner() {
     },
     release: () => undefined,
   };
-  return { runner, queued, failed, add, state };
+  const forget = () => list.splice(0);
+  return { runner, queued, failed, add, forget, state };
 }
 
 /** The brain's own record of who keeps it: install `a`. */
@@ -206,6 +208,23 @@ const opened = (l: Laptop, name: string) =>
     ([, args]) =>
       args.includes('verify') && args[args.length - 1].endsWith(name),
   ).length;
+
+/** How many exchanges ran: each looks once for commits a move had to step over. */
+const exchanges = (l: Laptop) =>
+  l.run.mock.calls.filter(([, args]) => args.includes('refs/shellie/kept/'))
+    .length;
+
+/** A git that fails the calls `bad` picks while `on()`. */
+const failing = (l: Laptop, bad: (args: string[]) => boolean) => {
+  const real = plainGit.run.bind(plainGit);
+  const state = { on: false };
+  l.run.mockImplementation((cwd, args, o) =>
+    state.on && bad(args)
+      ? Promise.reject(new Error('git is in trouble'))
+      : real(cwd, args, o),
+  );
+  return state;
+};
 
 const starter = (files?: Record<string, string>) =>
   starterIn(tmp, shared, {
@@ -400,8 +419,11 @@ describe('the status', () => {
 
   it('an emptied folder is filled only when the person asks', async () => {
     const a = await laptop(await starter());
+    const b = await laptop(await joiner('b'));
     await a.sync.pull('x');
     for (const f of await files()) await fs.rm(inShared(f));
+    await b.sync.pull('x');
+    expect(b.folder().missing).toBe(1);
     await commit(a.b, 'wiki/a.md', 'a\n');
     await a.sync.pull('x', { byHand: true });
     expect(await files()).toEqual([]);
@@ -413,6 +435,10 @@ describe('the status', () => {
     expect(await files()).toHaveLength(2);
     expect(a.sharing().status).toBe('ok');
     expect(a.folder().missing).toBe(0);
+    // a colleague misses nothing either once the new file is read
+    await b.sync.pull('x');
+    expect(b.sharing().status).toBe('ok');
+    expect(b.folder().missing).toBe(0);
     expect(await head((await joiner('d')).dir)).toBe(await head(a.b.dir));
   });
 
@@ -450,6 +476,7 @@ describe('the status', () => {
       heldReason: 'unchecked',
     });
     // a check that could not run is tried again by itself
+    later(LOOK_MS);
     await b.sync.pull('x');
     expect(b.sharing()).toMatchObject({
       status: 'ok',
@@ -476,6 +503,7 @@ describe('the status', () => {
     await a.sync.pull('x');
     expect(a.folder().dirtySince).toBe(since);
     await plainGit.run(a.b.dir, ['checkout', '--', 'wiki/x.md']);
+    later(LOOK_MS);
     await a.sync.pull('x');
     expect(a.folder()).toMatchObject({ dirtySince: null, dirtyFile: null });
     expect(await read(a.b, 'wiki/x.md')).toBe('from b\n');
@@ -678,6 +706,96 @@ describe('when there is nothing to do', () => {
   });
 });
 
+describe('a state that lasts', () => {
+  /** With the app's own wiring and a clock that stands still: one sync, at most one after it, then quiet. */
+  const settles = async (l: Laptop) => {
+    offs.push(onBrainGitIdle((dir) => l.sync.afterGit(dir)));
+    l.run.mockClear();
+    await l.sync.pull('x', { byHand: true });
+    await new Promise((r) => setTimeout(r, 8000));
+    expect(exchanges(l)).toBeGreaterThanOrEqual(1);
+    expect(exchanges(l)).toBeLessThanOrEqual(2);
+    // and a commit is not kept waiting
+    const before = exchanges(l);
+    await withBrainGit(l.b.dir, async () => {
+      await commit(l.b, 'wiki/new.md', 'new\n');
+    });
+    await vi.waitFor(() => expect(exchanges(l)).toBeGreaterThan(before), {
+      timeout: 20_000,
+      interval: 100,
+    });
+    // nor is a file
+    await l.sync.pull('x');
+    const quiet = exchanges(l);
+    await broken('zed-111111');
+    await l.sync.pull('x');
+    expect(exchanges(l)).toBe(quiet + 1);
+  };
+
+  it("a person's file in the way does not make syncs follow each other", async () => {
+    const a = await laptop(await starter(), {
+      commitOutsideEdits: async () => undefined,
+    });
+    const b = await laptop(await joiner('b'));
+    await commit(b.b, 'wiki/x.md', 'from b\n');
+    await b.sync.pull('x');
+    await write(a.b, 'wiki/x.md', 'mine\n');
+    await settles(a);
+    expect(a.folder().dirtyFile).toBe('wiki/x.md');
+  });
+
+  it('a secrets check that cannot run does not either', async () => {
+    const a = await laptop(await starter());
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    const scan = vi.mocked(unsentSecretFile);
+    const real = scan.getMockImplementation()!;
+    scan.mockRejectedValue(new Error('no git'));
+    try {
+      await settles(a);
+      expect(a.sharing().heldReason).toBe('unchecked');
+    } finally {
+      scan.mockImplementation(real);
+    }
+  });
+
+  it('a held brain whose keeper owes a loss does not either', async () => {
+    const a = await laptop(await starter({ 'brain/origin.json': ORIGIN }));
+    const b = await laptop(await joiner('b'));
+    await clash(a.b, b.b);
+    await a.sync.pull('x');
+    await b.sync.pull('x');
+    await a.sync.pull('x');
+    // the keeper's wait is long over
+    later(7 * 24 * HOUR);
+    await commit(a.b, 'wiki/s.md', `token ${TOKEN}\n`);
+    await settles(a);
+    expect(a.sharing().status).toBe('held');
+    expect(a.jobs.queued).toEqual([]);
+  });
+
+  it('a marker that could not be read once does not stop the sending', async () => {
+    const a = await laptop(await starter());
+    const at = new Date('2026-12-17T08:00:00Z');
+    const text = await fs.readFile(inShared(MARKER), 'utf8');
+    await fs.utimes(inShared(MARKER), at, at);
+    await a.sync.pull('x');
+    // as long and as old as before, so nothing in the listing tells
+    await fs.writeFile(inShared(MARKER), '?'.repeat(Buffer.byteLength(text)));
+    await fs.utimes(inShared(MARKER), at, at);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await a.sync.pull('x', { byHand: true });
+    log.mockRestore();
+    expect(a.sharing().status).toBe('pending');
+    await fs.writeFile(inShared(MARKER), text);
+    await fs.utimes(inShared(MARKER), at, at);
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    later(15 * MIN);
+    await a.sync.pull('x');
+    expect(await files()).toHaveLength(2);
+    expect(a.sharing().status).toBe('ok');
+  });
+});
+
 describe('a job that lost a clash', () => {
   const lost = async () => {
     const a = await laptop(await starter());
@@ -779,6 +897,87 @@ describe('a job that lost a clash', () => {
     await second.pull('x', { lockHeld: true });
     expect((await readRecord(plainGit, b.b.dir)).redone).toEqual({ [KEY]: 1 });
   });
+
+  it('a waiting run that was dropped, or never came, starts again', async () => {
+    const { b, loss } = await lost();
+    await b.sync.pull('x');
+    // the runner forgot it without a word
+    b.jobs.forget();
+    await b.sync.pull('x', { byHand: true });
+    expect(b.jobs.queued).toHaveLength(2);
+    expect((await readRecord(plainGit, b.b.dir)).redone).toEqual({});
+
+    // noted as started by an exchange, then the sync broke off
+    // (a new syncer takes the waiting job as it finds it)
+    const other = b.make();
+    await other.pull('x');
+    b.jobs.forget();
+    await writeRecord(plainGit, b.b.dir, {
+      ...(await readRecord(plainGit, b.b.dir)),
+      started: [loss],
+    });
+    await other.pull('x', { byHand: true });
+    expect(b.jobs.queued).toHaveLength(3);
+  });
+
+  it('an end that could not be written down is written at the next sync', async () => {
+    const { b } = await lost();
+    await b.sync.pull('x');
+    const trouble = failing(b, (args) => args.includes('shellie-folder.json'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const job = b.jobs.runner.jobs('x')[0];
+    job.status = 'failed';
+    trouble.on = true;
+    await b.sync.jobEnded('x', job, false);
+    trouble.on = false;
+    log.mockRestore();
+    later(15 * MIN);
+    await b.sync.pull('x');
+    expect(b.jobs.queued).toHaveLength(2);
+    expect((await readRecord(plainGit, b.b.dir)).redone).toEqual({ [KEY]: 1 });
+  });
+
+  it('a redo that worked is not paid again when only its closing failed', async () => {
+    const { b } = await lost();
+    await b.sync.pull('x');
+    const trouble = failing(b, (args) => args[0] === 'commit-tree');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const job = b.jobs.runner.jobs('x')[0];
+    job.status = 'done';
+    trouble.on = true;
+    await b.sync.jobEnded('x', job, true);
+    expect(await open(b.b)).toHaveLength(1);
+    await b.sync.pull('x', { byHand: true });
+    trouble.on = false;
+    log.mockRestore();
+    expect(b.jobs.queued).toHaveLength(1);
+    later(15 * MIN);
+    await b.sync.pull('x');
+    expect(await open(b.b)).toEqual([]);
+    expect(b.jobs.queued).toHaveLength(1);
+    expect((await readRecord(plainGit, b.b.dir)).redone).toEqual({ [KEY]: 1 });
+  });
+
+  it.each([
+    ['while it waited', null, {}],
+    ['while it ran', '2026-12-17T10:00:00.000Z', { [KEY]: 1 }],
+  ])(
+    'one a person stopped %s is left, not started again',
+    async (_, startedAt, redone) => {
+      const { b } = await lost();
+      await b.sync.pull('x');
+      const job = b.jobs.runner.jobs('x')[0];
+      Object.assign(job, { status: 'stopped', startedAt });
+      await b.sync.jobEnded('x', job, false);
+      expect(await open(b.b)).toEqual([]);
+      expect(b.folder().left).toBe(1);
+      expect((await readRecord(plainGit, b.b.dir)).redone).toEqual(redone);
+      later(HOUR);
+      await b.sync.pull('x', { byHand: true });
+      expect(b.jobs.queued).toHaveLength(1);
+      expect(b.folder().left).toBe(1);
+    },
+  );
 
   it("the keeper runs another machine's after a working day, the machine itself at once", async () => {
     const a = await laptop(await starter({ 'brain/origin.json': ORIGIN }));
@@ -905,6 +1104,23 @@ describe('start and stop', () => {
       expect(a.events).toEqual([]);
     },
   );
+
+  it('a sync under way sends nothing after the stop', async () => {
+    let stop = () => undefined as void;
+    const a = await laptop(await starter(), {
+      commitOutsideEdits: async () => stop(),
+    });
+    stop = a.sync.start();
+    stop();
+    stop = a.sync.start();
+    await a.sync.pull('x');
+    const before = a.sharing().status;
+    await commit(a.b, 'wiki/a.md', 'a\n');
+    await write(a.b, 'wiki/x.md', 'by hand\n');
+    await a.sync.pull('x');
+    expect(await files()).toHaveLength(1);
+    expect(a.sharing().status).toBe(before);
+  });
 
   it('a commit is sent after a moment, and the sync does not follow itself', async () => {
     const a = await laptop(await starter());

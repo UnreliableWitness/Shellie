@@ -14,11 +14,23 @@ import type { GitRun } from '../gitUtil';
 import { commitRedone, jobKey, type Loss } from './losses';
 import { readRecord, writeRecord, type FolderRecord } from './record';
 
-/** A job is run again at most this many times after it lost a clash. */
+/**
+ * A job is run again at most this many times after it lost a clash. Each machine counts its own runs; the first that
+ * gets there closes the loss for everyone, as left.
+ */
 export const MAX_REDO = 2;
 
-/** A runner job that makes up for lost commits; `counted` once its run is in the record (or it needs no counting). */
-type Run = { key: string; commits: string[]; counted: boolean };
+/**
+ * A runner job that makes up for lost commits. `counted` once its run is in the record (or it needs no counting);
+ * `end` once it ended, for as long as what that asks for could not be written down.
+ */
+type Run = {
+  id: string;
+  key: string;
+  commits: string[];
+  counted: boolean;
+  end?: 'done' | 'failed' | 'stopped';
+};
 
 export class Redo {
   private readonly runs = new Map<string, Run>();
@@ -44,7 +56,12 @@ export class Redo {
         const run = this.runs.get(last.id);
         if (run) run.commits.push(l.commit);
         else
-          this.runs.set(last.id, { key, commits: [l.commit], counted: true });
+          this.runs.set(last.id, {
+            id,
+            key,
+            commits: [l.commit],
+            counted: true,
+          });
         continue;
       }
       const times = redone[key] ?? 0;
@@ -57,7 +74,12 @@ export class Redo {
           console.error('[brain] lost job not run again', errorMessage(e));
         }
       if (job)
-        this.runs.set(job.id, { key, commits: [l.commit], counted: false });
+        this.runs.set(job.id, {
+          id,
+          key,
+          commits: [l.commit],
+          counted: false,
+        });
       else left.set(key, [...(left.get(key) ?? []), l]);
     }
     if (!left.size) return 0;
@@ -84,34 +106,90 @@ export class Redo {
   }
 
   /**
-   * A job ended. Well: the losses it made up for are closed. Not well: they are no longer started, so the next sync
-   * starts them again. 'none' when it made up for nothing.
+   * A job ended. Well: the losses it made up for are closed. Not well: they are no longer started, so a later sync
+   * starts them again. Stopped by a person: they are closed as left, as nothing may start it again by itself. 'later'
+   * when that could not be written down, which the next sync does (`tidy`), never by running the job again.
    */
   async ended(
+    id: string,
     dir: string,
     job: { id: string; replayOf?: string[] },
     ok: boolean,
-  ): Promise<'closed' | 'again' | 'none'> {
-    const run = this.runs.get(job.id);
-    const commits = run?.commits ?? job.replayOf ?? [];
-    if (!commits.length) return 'none';
-    this.runs.delete(job.id);
-    if (run) await this.count(dir, run);
-    if (ok)
-      try {
-        await this.close(dir, commits);
-        return 'closed';
-      } catch (e) {
-        console.error('[brain] loss not closed', errorMessage(e));
-      }
-    await this.unstart(dir, commits);
-    return 'again';
+  ): Promise<'closed' | 'left' | 'again' | 'later' | 'none'> {
+    const listed = this.runner()
+      .jobs(id)
+      .find((j) => j.id === job.id);
+    const commits = job.replayOf ?? [];
+    const run: Run = this.runs.get(job.id) ?? {
+      id,
+      key: '',
+      commits,
+      counted: true,
+    };
+    if (!run.commits.length) return 'none';
+    run.end = ok ? 'done' : listed?.status === 'stopped' ? 'stopped' : 'failed';
+    // Stopped while it still waited: nothing ran, nothing was paid.
+    if (run.end === 'stopped' && !listed?.startedAt) run.counted = true;
+    this.runs.set(job.id, run);
+    try {
+      await this.settle(dir, job.id, run);
+    } catch (e) {
+      console.error('[brain] end of a lost job', errorMessage(e));
+      return 'later';
+    }
+    return run.end === 'done'
+      ? 'closed'
+      : run.end === 'stopped'
+        ? 'left'
+        : 'again';
   }
 
-  /** At the app's start no job is queued: what the last run of the app started and did not close starts again. */
-  async reset(dir: string): Promise<void> {
+  /**
+   * Before each sync: ends that could not be written down are, and a loss noted as started that no job here makes up
+   * for (the app was closed, the job was dropped while it waited, a sync broke off) starts again. Returns how many jobs
+   * were left.
+   */
+  async tidy(id: string, dir: string): Promise<number> {
+    let left = 0;
+    const listed = new Set(
+      this.runner()
+        .jobs(id)
+        .map((j) => j.id),
+    );
+    const covered = new Set<string>();
+    for (const [jobId, run] of this.runs) {
+      if (run.id !== id) continue;
+      if (run.end)
+        try {
+          await this.settle(dir, jobId, run);
+          if (run.end === 'stopped') left++;
+          continue;
+        } catch (e) {
+          console.error('[brain] end of a lost job', errorMessage(e));
+        }
+      else if (!listed.has(jobId)) {
+        this.runs.delete(jobId);
+        continue;
+      }
+      for (const c of run.commits) covered.add(c);
+    }
     const { started } = await readRecord(this.git, dir);
-    if (started.length) await this.unstart(dir, started);
+    const loose = started.filter((c) => !covered.has(c));
+    if (loose.length) await this.unstart(dir, loose);
+    return left;
+  }
+
+  /** Whether an end of this brain still has to be written down. */
+  owes(id: string): boolean {
+    return [...this.runs.values()].some((r) => r.id === id && r.end);
+  }
+
+  /** Writes down what a run's end asks for, then forgets the run; one that fails is kept for `tidy`. */
+  private async settle(dir: string, jobId: string, run: Run): Promise<void> {
+    await this.count(dir, run);
+    if (run.end === 'failed') await this.unstart(dir, run.commits);
+    else await this.close(dir, run.commits);
+    this.runs.delete(jobId);
   }
 
   private close(dir: string, commits: string[]): Promise<void> {

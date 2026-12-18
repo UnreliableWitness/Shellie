@@ -622,12 +622,14 @@ describe('change files', () => {
     const b = await brain('b');
     await commit(a.dir, 'wiki/1.md', '1');
     await writeChangeFile(a, await head(a.dir));
+    let fetched = false;
     const full: FolderBrain = {
       ...b,
       git: stubGit((args) =>
         args.includes('fetch')
-          ? new GitError(args, 'fatal: No space left on device', 128)
-          : args.includes('shellie-folder.json')
+          ? ((fetched = true),
+            new GitError(args, 'fatal: No space left on device', 128))
+          : fetched && args.includes('shellie-folder.json')
             ? new GitError(args, 'fatal: cannot save', 128)
             : null,
       ),

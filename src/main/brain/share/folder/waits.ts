@@ -4,6 +4,8 @@ import { TICK_MS } from '../../scheduler';
 import type { SyncResult } from './exchange';
 import type { FolderRecord } from './record';
 
+/** How often the folder's listing is compared. */
+export const LOOK_MS = 2 * 60 * 1000;
 /** A file a colleague's is waited for longer than this is named in the status. */
 export const WAIT_SAY_MS = 60 * 60 * 1000;
 const FIRST_PAUSE_MS = 5 * 60 * 1000;
@@ -12,9 +14,15 @@ const MAX_PAUSE_MS = 6 * 60 * 60 * 1000;
 type TimedOut = FolderRecord['timedOut'];
 type Waiting = SyncResult['waiting'];
 
-/** Until when (milliseconds) a file that ran out of time is left alone: 5 minutes, twice as long each time, at most 6 hours. */
-export function pausedUntil(t: TimedOut[string] | undefined): number {
-  if (!t) return 0;
+/**
+ * Until when (milliseconds) a file that ran out of time is left alone: 5 minutes, twice as long each time, at most 6
+ * hours. A try noted in the future (the clock was ahead then) pauses nothing.
+ */
+export function pausedUntil(
+  t: TimedOut[string] | undefined,
+  now: Date,
+): number {
+  if (!t || Date.parse(t.at) > now.getTime()) return 0;
   const pause = Math.min(FIRST_PAUSE_MS * 2 ** (t.tries - 1), MAX_PAUSE_MS);
   return (Date.parse(t.at) || 0) + pause;
 }
@@ -58,10 +66,11 @@ export function longWaits(
 }
 
 /**
- * When (milliseconds) a sync is worth it though nothing in the folder or the brain changed: at once for a person's
- * file that was in the way or a secrets check that could not run, at the end of a waiting file's pause, after a while
- * for one that could not be read, and when the keeper's wait for a loss (`dueAt`) is over. `tooBig` files wait for the
- * person.
+ * When (milliseconds) a sync is worth it though nothing in the folder or the brain changed: at the next look for a
+ * person's file that was in the way or a secrets check that could not run, at the end of a waiting file's pause, after
+ * a while for one that could not be read, and when the keeper's wait for a loss (`dueAt`) is over; a held sync never
+ * gets to the losses. `tooBig` files wait for the person. Never before the next look: each sync is followed by a look
+ * of its own (`afterGit`), and would start the next at once.
  */
 export function nextTry(
   r: Pick<SyncResult, 'outcome' | 'waiting' | 'timedOut'>,
@@ -73,14 +82,15 @@ export function nextTry(
     dueAt: number[];
   },
 ): number {
-  if (r.outcome === 'dirty' || o.unchecked) return 0;
-  const times = [...o.dueAt];
+  const soonest = o.now.getTime() + LOOK_MS;
+  if (r.outcome === 'dirty' || o.unchecked) return soonest;
+  const times = r.outcome === 'held' ? [] : [...o.dueAt];
   for (const { file } of r.waiting) {
     if (o.tooBig.has(file.rel)) continue;
-    const pause = pausedUntil(o.timedOut[file.rel]);
+    const pause = pausedUntil(o.timedOut[file.rel], o.now);
     if (pause) times.push(pause);
     // two that ran out of time kept the rest from being tried
     else times.push(r.timedOut.length > 1 ? 0 : o.now.getTime() + TICK_MS);
   }
-  return Math.min(Infinity, ...times);
+  return Math.max(soonest, Math.min(Infinity, ...times));
 }
