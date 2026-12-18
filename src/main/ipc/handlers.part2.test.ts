@@ -535,6 +535,16 @@ describe('handlers: reopen a finished task', () => {
     expect(hx.store.state.tasks[0].status).toBe('done');
   });
 
+  it('reopening a task whose repo was removed says so clearly (#531)', async () => {
+    const hx = await finished({ removeWorktree: true, deleteBranch: false });
+    await hx.h['repos:remove'](hx.added.id);
+    const reopen = hx.h['tasks:reopen'](hx.t.id);
+    await expect(reopen).rejects.toThrow(
+      'The repo of this task was removed from Shellie; add it again to reopen the task',
+    );
+    expect(hx.store.state.tasks[0].status).toBe('done');
+  });
+
   it('Finish that deletes the branch does not fail when the branch is already gone (#437)', async () => {
     const hx = await finished(
       { removeWorktree: false, deleteBranch: true },
