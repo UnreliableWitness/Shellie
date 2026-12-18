@@ -75,6 +75,43 @@ describe('diagnoseExit', () => {
     });
   });
 
+  it.each([500, 60_000])(
+    'tells that the task folder is missing on Windows exit code 267 (after %i ms)',
+    (runMs) => {
+      const f = diagnoseExit({
+        kind: 'claude',
+        exitCode: 267,
+        output: '',
+        runMs,
+      });
+      expect(f?.reason).toBe('invalid-cwd');
+      expect(f?.title).toBe(
+        'Claude Code could not start: the task folder is missing',
+      );
+      expect(f?.hint).toMatch(/Restart/);
+    },
+  );
+
+  it('tells that the task folder is missing when the output says the directory name is invalid', () => {
+    const f = diagnoseExit({
+      kind: 'copilot',
+      exitCode: 1,
+      output: 'The directory name is invalid.\r\n',
+      runMs: 400,
+    });
+    expect(f?.reason).toBe('invalid-cwd');
+  });
+
+  it('still reports other early exits as crashed', () => {
+    const f = diagnoseExit({
+      kind: 'claude',
+      exitCode: 1,
+      output: '',
+      runMs: 500,
+    });
+    expect(f?.reason).toBe('crashed');
+  });
+
   it('leaves normal exits, late exits and non-agent tabs alone', () => {
     expect(
       diagnoseExit({ kind: 'opencode', exitCode: 0, output: '', runMs: 100 }),
