@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -68,6 +69,22 @@ export function pageFileOf(pagePath: string): string {
 }
 
 /**
+ * Whether a new page's path gives a plain file name: no empty part, `.` or `..`, nothing git keeps for itself (also
+ * in the spellings Windows reads as `.git`), no control character. Git would skip such a name without a word.
+ */
+const isPlainPath = (pagePath: string): boolean =>
+  pagePath
+    .replace(/^\//, '')
+    .split('/')
+    .every(
+      (part) =>
+        !/^\.{0,2}$/.test(part) &&
+        !/^(?:\.git|git~1)[ .]*$/i.test(part) &&
+        // eslint-disable-next-line no-control-regex
+        !/[\\\u0000-\u001f\u007f]/.test(part),
+    );
+
+/**
  * What makes two page paths the same page: GitHub does not tell a space from a hyphen, and names that differ in
  * case or Unicode form alone are one file in a colleague's clone on Windows and macOS.
  */
@@ -94,12 +111,16 @@ function inTurn<T>(dir: string, fn: (clone: Clone) => Promise<T>): Promise<T> {
 
 const NOT_FOUND =
   /repository not found|repository '[^']*' (?:not found|does not exist)/i;
-const NO_PERMISSION = /permission to .* denied|write access .* not granted/i;
+/** GitHub knows who asks and says no: no write access, an archived repository. */
+const REFUSED =
+  /permission to .* denied|write access .* not granted|returned error: 403\b/i;
+/** The one 403 a person mends at the sign-in: the organization wants the token authorised. */
+const SSO = /saml/i;
 const NETWORK =
   /could not resolve|unable to access 'https?:|connection (?:timed out|refused|reset)|failed to connect|early eof|rpc failed|hung up unexpectedly/i;
 /** The remote moved since the fetch. Not `[remote rejected]`: a push the remote never takes is no conflict. */
 const PUSH_LOST =
-  /! \[rejected\]|non-fast-forward|fetch first|cannot lock ref/i;
+  /! \[rejected\]|non-fast-forward|fetch first|cannot lock ref|incorrect old value/i;
 
 /** Whether git failed because of the remote, or could not run at all: a new clone would not help. */
 const isOutside = (e: unknown): boolean =>
@@ -107,7 +128,7 @@ const isOutside = (e: unknown): boolean =>
   (e instanceof GitError &&
     (e.code === null ||
       isGitAuthFailure(e.stderr) ||
-      [NOT_FOUND, NO_PERMISSION, NETWORK].some((re) => re.test(e.stderr))));
+      [NOT_FOUND, REFUSED, NETWORK].some((re) => re.test(e.stderr))));
 
 export function githubWiki(
   client: GitHubClient,
@@ -156,13 +177,28 @@ export function githubWiki(
       );
     if (!(e instanceof GitError)) return e;
     if (NOT_FOUND.test(e.stderr)) return missing(repo);
-    // Not a bad token: the connection keeps its status, as for a 403 from the API.
-    if (NO_PERMISSION.test(e.stderr))
+    if (REFUSED.test(e.stderr)) {
+      if (SSO.test(e.stderr))
+        return new TrackerError(
+          'unauthorized',
+          "Authorise this token for the organization in GitHub's token settings.",
+          403,
+          'sso',
+        );
+      // Not a bad token: the connection keeps its status, as for a 403 from the API.
+      const why = [...e.stderr.matchAll(/^remote: *(.+?)\s*$/gm)]
+        .map((m) => m[1])
+        .join(' ');
       return new TrackerError(
         'http',
-        "This GitHub sign-in may not change the repository's wiki.",
+        `${
+          e.args.includes('push')
+            ? "The repository's wiki could not be written."
+            : "The repository's wiki could not be read."
+        } ${why ? `GitHub said: ${why}` : 'GitHub refused it.'}`,
         403,
       );
+    }
     if (isGitAuthFailure(e.stderr))
       return new TrackerError(
         'unauthorized',
@@ -186,10 +222,15 @@ export function githubWiki(
   const inClone = (
     dir: string,
     args: string[],
-    o: { input?: string; env?: Record<string, string> } = {},
+    o: {
+      input?: string;
+      env?: Record<string, string>;
+      encoding?: 'latin1';
+    } = {},
   ) =>
     clonesAt.git.run(dir, ['-c', 'core.protectNTFS=false', ...args], {
       ...(o.input !== undefined && { input: o.input }),
+      ...(o.encoding && { encoding: o.encoding }),
       env: { ...o.env, LC_ALL: 'C', GIT_DIR: path.join(dir, '.git') },
     });
 
@@ -367,13 +408,16 @@ export function githubWiki(
 
     async saveWikiPage(_place, repo, pagePath, content, o) {
       const dir = dirOf(repo);
-      if (!path.posix.basename(pagePath))
-        throw new TrackerError('http', 'A wiki page needs a name.');
       const person = await me();
       return inTurn(dir, async (clone) => {
         const { head, pages } = await sync(clone, repo, dir);
         const there = pages.get(keyOf(pagePath));
         if ((there?.blob ?? null) !== o.etag) return { saved: false };
+        if (!there && !isPlainPath(pagePath))
+          throw new TrackerError(
+            'http',
+            `The wiki cannot have a page named ${JSON.stringify(pagePath)}.`,
+          );
         const file = there?.file ?? pageFileOf(pagePath);
         const url = pageUrl(repo, file);
         // An index of this save's own, so one that was cut short leaves no lock behind for the next.
@@ -387,6 +431,22 @@ export function githubWiki(
           ).trim();
           // The page says this already: there is nothing to commit.
           if (blob === there?.blob) return { saved: true, url };
+          // Its text was read with characters lost: a save would write the loss over the whole page.
+          if (
+            there &&
+            !isUtf8(
+              Buffer.from(
+                await inClone(dir, ['cat-file', 'blob', there.blob], {
+                  encoding: 'latin1',
+                }),
+                'latin1',
+              ),
+            )
+          )
+            throw new TrackerError(
+              'http',
+              `The page ${there.path} is not UTF-8 text, so Shellie does not change it.`,
+            );
           await inClone(dir, ['read-tree', head], inIndex);
           // The name goes in on stdin, where no platform changes its spelling.
           await inClone(dir, ['update-index', '-z', '--index-info'], {
@@ -394,6 +454,22 @@ export function githubWiki(
             input: `100644 ${blob}\t${file}\0`,
           });
           const tree = (await inClone(dir, ['write-tree'], inIndex)).trim();
+          // Git skips a name it will not have, and drops a file that stands where a folder is wanted, without an
+          // error: what goes out is this one page and nothing else.
+          const changed = await inClone(dir, [
+            'diff-tree',
+            '-r',
+            '-z',
+            '--no-renames',
+            '--name-only',
+            head,
+            tree,
+          ]);
+          if (changed !== `${file}\0`)
+            throw new TrackerError(
+              'http',
+              `The wiki cannot have a page at ${pagePath} without changing another one.`,
+            );
           const commit = (
             await inClone(
               dir,
@@ -415,6 +491,9 @@ export function githubWiki(
             'push',
             '--quiet',
             '--no-verify',
+            // Only onto the commit this save was made on: without it, a wiki someone just put back to an older
+            // commit would get the removed ones again.
+            `--force-with-lease=refs/heads/${branch}:${head}`,
             'origin',
             `${commit}:refs/heads/${branch}`,
           ]);

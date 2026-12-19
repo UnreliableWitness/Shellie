@@ -244,6 +244,69 @@ describe('githubWiki', () => {
     });
   });
 
+  it('does not bring back what a colleague just removed from the history', async () => {
+    const wiki = make();
+    const page = await wiki.wikiPage('web', 'web', '/Home');
+    before = (args) => {
+      if (!args.includes('push')) return;
+      before = () => undefined;
+      git(colleague, 'push', '-q', '--force', 'origin', 'HEAD~1:main');
+    };
+    expect(await save(wiki, '/Home', 'Mine\n', page!.etag)).toEqual({
+      saved: false,
+    });
+    expect(git(bare, 'rev-parse', 'main')).toBe(
+      git(colleague, 'rev-parse', 'HEAD~1'),
+    );
+  });
+
+  it.each([
+    '',
+    '/',
+    '/../x',
+    '/..',
+    '/./x',
+    '/.git/x',
+    '/.GIT/x',
+    '/git~1/x',
+    '//x',
+    '/a//b',
+    '/a/',
+    '/a\\b',
+    '/a\0' + '0 0000000000000000000000000000000000000000\tHome.md',
+    // A page used as a folder: git would drop Home.md for it.
+    '/Home.md/Setup',
+  ])('refuses a page that cannot be one file of its own: %j', async (page) => {
+    const head = git(bare, 'rev-parse', 'main');
+    await expect(save(make(), page, 'x\n', null)).rejects.toMatchObject({
+      name: 'TrackerError',
+      kind: 'http',
+      message: expect.stringContaining('cannot have a page'),
+    });
+    expect(git(bare, 'rev-parse', 'main')).toBe(head);
+  });
+
+  it('reads a page that is not UTF-8 but never writes it', async () => {
+    writeFileSync(
+      path.join(colleague, 'Old.md'),
+      Buffer.from('caf\u00e9\n', 'latin1'),
+    );
+    git(colleague, 'add', 'Old.md');
+    git(colleague, 'commit', '-q', '-m', 'old');
+    git(colleague, 'push', '-q', 'origin', 'main');
+    const wiki = make();
+    const page = await wiki.wikiPage('web', 'web', '/Old');
+    expect(page?.content).toMatch(/^caf/);
+    const head = git(bare, 'rev-parse', 'main');
+    await expect(
+      save(wiki, '/Old', `${page!.content}more\n`, page!.etag),
+    ).rejects.toMatchObject({
+      kind: 'http',
+      message: expect.stringContaining('not UTF-8'),
+    });
+    expect(git(bare, 'rev-parse', 'main')).toBe(head);
+  });
+
   it('takes saves at once in turn', async () => {
     const wiki = make();
     const page = await wiki.wikiPage('web', 'web', '/Home');
@@ -309,6 +372,16 @@ describe('githubWiki', () => {
       'unauthorized',
       'rejected the token',
     ],
+    [
+      "remote: The 'acme' organization has enabled or enforced SAML SSO.\nfatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 403",
+      'unauthorized',
+      'Authorise this token',
+    ],
+    [
+      "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 403",
+      'http',
+      'could not be read',
+    ],
     ['fatal: no space left on device', 'http', 'no space left'],
   ])('says what git said: %s', async (stderr, kind, message) => {
     const wiki = make({
@@ -323,29 +396,45 @@ describe('githubWiki', () => {
     });
   });
 
-  it('does not blame the sign-in, or try again, for a push it may not make', async () => {
-    const wiki = make({
-      run: (cwd, args, opts) =>
-        args.includes('push')
-          ? Promise.reject(
-              new GitError(
-                args,
-                'remote: Permission to acme/web.wiki.git denied to dries.\nfatal: unable to access: The requested URL returned error: 403',
-                128,
-              ),
-            )
-          : run(cwd, args, opts),
-    });
-    const page = await wiki.wikiPage('web', 'web', '/Home');
-    await expect(save(wiki, '/Home', 'x\n', page!.etag)).rejects.toMatchObject({
-      kind: 'http',
-      status: 403,
-    });
-    // The commit that never left is not read back as a page.
-    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
-      'Welcome\n',
-    );
-  });
+  it.each([
+    [
+      'no write access',
+      "remote: Permission to acme/web.wiki.git denied to dries.\nfatal: unable to access 'https://github.com/acme/web.wiki.git/': The requested URL returned error: 403",
+      'could not be written. GitHub said: Permission to acme/web.wiki.git denied to dries.',
+    ],
+    [
+      'an archived repository',
+      "remote: This repository was archived so it is read-only.\nfatal: unable to access 'https://github.com/acme/web.wiki.git/': The requested URL returned error: 403",
+      'could not be written. GitHub said: This repository was archived',
+    ],
+    [
+      'no reason',
+      "fatal: unable to access 'https://github.com/acme/web.wiki.git/': The requested URL returned error: 403",
+      'could not be written. GitHub refused it.',
+    ],
+  ])(
+    'does not blame the sign-in for a refused push: %s',
+    async (_what, stderr, message) => {
+      const wiki = make({
+        run: (cwd, args, opts) =>
+          args.includes('push')
+            ? Promise.reject(new GitError(args, stderr, 128))
+            : run(cwd, args, opts),
+      });
+      const page = await wiki.wikiPage('web', 'web', '/Home');
+      await expect(
+        save(wiki, '/Home', 'x\n', page!.etag),
+      ).rejects.toMatchObject({
+        kind: 'http',
+        status: 403,
+        message: expect.stringContaining(message),
+      });
+      // The commit that never left is not read back as a page.
+      expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+        'Welcome\n',
+      );
+    },
+  );
 
   it('keeps the clone when the network is down', async () => {
     const wiki = make();
