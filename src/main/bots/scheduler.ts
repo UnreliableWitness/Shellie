@@ -94,8 +94,12 @@ export type BotStatus = {
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
   /** Bots whose own last look failed (a token without Build read), and why; the others still run. */
   lookFailed: { id: string; reason: string }[];
+  /** Bots whose last look left some repositories alone, with a sentence for each; they run on the others. */
+  notFor: { id: string; reason: string }[];
 };
-type Status = Omit<BotStatus, 'lookFailed'>;
+type Status = Omit<BotStatus, 'lookFailed' | 'notFor'>;
+/** What a bot's last look has to say: it failed (or left work alone), or it was not for some repositories. */
+type LookNote = { kind: 'lookFailed' | 'notFor'; reason: string };
 
 export type BotSchedulerDeps = {
   settings: () => BotsAll;
@@ -163,6 +167,8 @@ export type BotSchedulerDeps = {
   }) => Promise<{
     found: BotFound[];
     note?: string;
+    /** A sentence per repository the bot cannot work in, beside the ones it can. */
+    notFor?: string;
   }>;
   /** The same three for a bot that starts on a failed build. */
   fix: (job: BotJob) => Promise<BotResult>;
@@ -232,7 +238,9 @@ type StartWiring = {
     place: string;
     bot: BotPage;
     skip: string[];
-  }) => Promise<BotFound[] | { found: BotFound[]; note?: string }>;
+  }) => Promise<
+    BotFound[] | { found: BotFound[]; note?: string; notFor?: string }
+  >;
   run: (job: BotJob) => Promise<BotResult>;
   tryRun: (job: BotJob) => Promise<BotResult>;
 };
@@ -279,14 +287,17 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const lookFailed = new Set<string>();
   /** Per project, how many looks it had: which bot's items go first in the next one. */
   const lookTurns = new Map<string, number>();
-  /** Per project, the bots whose own last look failed, and why. */
-  const botLooks = new Map<string, Map<string, string>>();
-  const setLookFailures = (project: string, now: Map<string, string>) => {
-    const was = botLooks.get(project) ?? new Map<string, string>();
+  /** Per project, the bots whose own last look has something to say. */
+  const botLooks = new Map<string, Map<string, LookNote>>();
+  const setLookNotes = (project: string, now: Map<string, LookNote>) => {
+    const was = botLooks.get(project) ?? new Map<string, LookNote>();
     botLooks.set(project, now);
     if (
       was.size !== now.size ||
-      [...now].some(([id, why]) => was.get(id) !== why)
+      [...now].some(
+        ([id, n]) =>
+          was.get(id)?.kind !== n.kind || was.get(id)?.reason !== n.reason,
+      )
     )
       d.changed();
   };
@@ -343,7 +354,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     skip: string[],
     staleBefore: string,
     /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
-    note: (why: string) => void = () => undefined,
+    note: (n: LookNote) => void = () => undefined,
   ): Promise<Queued[]> {
     const mine = (found: BotFound[]) =>
       found.map((q) => ({ ...q, botId: bot.id }));
@@ -361,7 +372,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (wiring) {
       const looked = await wiring.look({ project, place, bot, skip });
       if (Array.isArray(looked)) return mine(looked);
-      if (looked.note) note(looked.note);
+      if (looked.note) note({ kind: 'lookFailed', reason: looked.note });
+      else if (looked.notFor) note({ kind: 'notFor', reason: looked.notFor });
       return mine(looked.found);
     }
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
@@ -471,7 +483,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // Each bot looks for its own kind of work. A look that fails is that bot's: it waits with its reason and the
       // others carry on. Only when every look fails (no network) is it the project's failure.
       const lists: Queued[][] = [];
-      const failedLooks = new Map<string, string>();
+      const lookNotes = new Map<string, LookNote>();
       let firstError: unknown = null;
       for (const bot of step.run) {
         // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
@@ -488,16 +500,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               tracker,
               shadow ? [...new Set([...skip, ...shadow.targets])] : skip,
               staleBefore,
-              (why) => failedLooks.set(bot.id, why),
+              (n) => lookNotes.set(bot.id, n),
             ),
           );
         } catch (e) {
-          failedLooks.set(bot.id, reason(e));
+          lookNotes.set(bot.id, { kind: 'lookFailed', reason: reason(e) });
           firstError ??= e;
         }
       }
       if (lists.length === 0 && firstError !== null) throw firstError;
-      setLookFailures(project, failedLooks);
+      setLookNotes(project, lookNotes);
       // Bots take turns in the line, one item each, and the bot that goes first moves on with every look: a bot
       // with many items, or one late in the brain's order, never keeps the others waiting.
       const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
@@ -634,13 +646,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     status(project: string): BotStatus {
       if (!botsOf(d.settings(), project).enabled)
-        return { wait: 'off', broken: [], lookFailed: [] };
+        return { wait: 'off', broken: [], lookFailed: [], notFor: [] };
+      const said = (kind: LookNote['kind']) =>
+        [...(botLooks.get(project) ?? [])]
+          .filter(([, n]) => n.kind === kind)
+          .map(([id, n]) => ({ id, reason: n.reason }));
       return {
         ...(statuses.get(project) ?? { wait: 'nothing-new', broken: [] }),
-        lookFailed: [...(botLooks.get(project) ?? [])].map(([id, reason]) => ({
-          id,
-          reason,
-        })),
+        lookFailed: said('lookFailed'),
+        notFor: said('notFor'),
       };
     },
     running(): {

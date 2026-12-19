@@ -39,6 +39,8 @@ export type BotCard = {
   state: BotCardState;
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
+  /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
+  notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
   /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */

@@ -1241,6 +1241,41 @@ describe('the bot scheduler', () => {
     expect(jobs.at(-1)).toMatchObject({ itemId: -3, repo: 'api' });
   });
 
+  it('a bot that left a repository alone says which, runs on the others, and nothing is counted', async () => {
+    const wikiKeeper: BotPage = {
+      id: 'wiki-keeper',
+      name: 'Wiki keeper',
+      kind: 'custom',
+      since: '2026-12-02T00:00:00.000Z',
+      job: 'Keep the wiki true.',
+      blocks: {
+        starts: 'merged-pull-request',
+        reads: ['pull-requests', 'wiki'],
+        writes: ['wiki'],
+        tags: [],
+        creature: 'crab',
+      },
+    };
+    pages = [{ ok: true, bot: wikiKeeper }];
+    settings.c1 = on({ accepted: { 'wiki-keeper': botGrant(wikiKeeper) } });
+    const notFor = 'Not for web: this repository is archived.';
+    let found = [{ itemId: prKey(3), takeOver: false, repo: 'api' }];
+    const s = start({ mergedLook: async () => ({ found, notFor }) });
+    await tick();
+    expect(mergedJobs.map((j) => [j.itemId, j.repo])).toEqual([
+      [prKey(3), 'api'],
+    ]);
+    found = [];
+    now += LOOK_MS;
+    await tick();
+    expect(mergedJobs).toHaveLength(1);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(s.status('c1')).toMatchObject({
+      lookFailed: [],
+      notFor: [{ id: 'wiki-keeper', reason: notFor }],
+    });
+  });
+
   it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {
     const fixer: BotPage = {
       id: 'ci-fixer',

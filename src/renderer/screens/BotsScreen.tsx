@@ -622,6 +622,8 @@ export function BotsScreen() {
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
                         </span>
+                      ) : b.notFor && b.state === 'on' ? (
+                        <span className="text-warn">{b.notFor}</span>
                       ) : b.bot.shadow ? (
                         <span className="muted">
                           {shadowRunsWords(b.shadowRuns)}

@@ -12,7 +12,11 @@ import {
   type GitClient,
 } from '../../services/GitClient';
 import type { TrackerWiki, WikiPart } from '../Tracker';
-import { TrackerError, TrackerNoWikiPages } from '../TrackerError';
+import {
+  TrackerError,
+  TrackerNoWikiPages,
+  TrackerRateLimited,
+} from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { BOT_TAGGER_EMAIL } from './refs';
@@ -142,13 +146,15 @@ export function githubWiki(
     clonesAt.remoteUrl ??
     ((repo: string) => `https://github.com/${owner}/${repo}.wiki.git`);
 
-  const hasWiki = async (repo: string): Promise<boolean> =>
-    (
-      await client.rest<{ has_wiki?: boolean }>(
-        'GET',
-        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      )
-    ).has_wiki === true;
+  const repoOf = (repo: string) =>
+    client.rest<{
+      has_wiki?: boolean;
+      archived?: boolean;
+      permissions?: { push?: boolean };
+    }>(
+      'GET',
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    );
 
   const pageUrl = (repo: string, file: string): string =>
     `https://github.com/${owner}/${repo}/wiki/${encodeURIComponent(
@@ -164,7 +170,7 @@ export function githubWiki(
 
   /** GitHub answers for a wiki without pages as for one that is not there: the API tells them apart. */
   const missing = async (repo: string): Promise<TrackerError> =>
-    (await hasWiki(repo))
+    (await repoOf(repo)).has_wiki === true
       ? new TrackerNoWikiPages("This repository's wiki has no pages yet.")
       : new TrackerNoWikiPages("This repository's wiki is switched off.");
 
@@ -345,13 +351,28 @@ export function githubWiki(
     async wikis() {
       const found = await Promise.all(
         (await scope.repos()).map(async (repo): Promise<TrackerWiki | null> => {
+          let unusable: string | null = null;
           try {
-            if (!(await hasWiki(repo))) return null;
+            const r = await repoOf(repo);
+            if (r.has_wiki !== true) return null;
+            if (r.archived === true)
+              unusable =
+                'This repository is archived, so its wiki cannot change.';
+            else if (r.permissions?.push === false)
+              unusable =
+                "Your GitHub sign-in may not change this repository's wiki.";
           } catch (e) {
-            // A repository that is gone takes no other's wiki away.
-            if (e instanceof TrackerError && e.kind === 'not-found')
-              return null;
-            throw e;
+            // The sign-in, the network or the request limit: the same for every repository.
+            if (
+              !(e instanceof TrackerError) ||
+              e instanceof TrackerRateLimited ||
+              e.kind === 'unauthorized' ||
+              e.kind === 'unreachable'
+            )
+              throw e;
+            // One that is gone, or that GitHub will not show, takes no other's wiki away.
+            if (e.kind === 'not-found') return null;
+            unusable = e.message;
           }
           return {
             id: repo,
@@ -361,6 +382,7 @@ export function githubWiki(
             version: 'master',
             mappedPath: '/',
             gitUrl: remoteUrl(repo),
+            ...(unusable !== null && { unusable }),
           };
         }),
       );

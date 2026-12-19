@@ -400,7 +400,10 @@ export interface MarksPart {
 }
 
 /** A wiki and a page in its tree, for every provider; the names are from when there was one. */
-export type TrackerWiki = AdoWiki;
+export type TrackerWiki = AdoWiki & {
+  /** Why nothing can be saved in it, as a sentence; left out when nothing is known against it. */
+  unusable?: string;
+};
 export type TrackerWikiPage = AdoWikiPage;
 
 /** The wiki part of a tracker. */

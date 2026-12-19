@@ -504,6 +504,9 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
+        {card.notFor && card.state === 'on' && (
+          <p className="text-warn small">{card.notFor}</p>
+        )}
         {card.lookFailed && card.state === 'on' && (
           <p className="text-warn small">
             It cannot look for work on this computer: {card.lookFailed}. The

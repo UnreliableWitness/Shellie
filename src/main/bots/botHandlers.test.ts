@@ -413,7 +413,11 @@ describe('switching on', () => {
       wait: 'nothing-new',
       broken: [],
       lookFailed: [{ id: 'triage', reason: 'needs Build: Read' }],
+      notFor: [{ id: 'triage', reason: 'Not for web: no wiki.' }],
     });
+    expect((await h()['bot:get'](P)).bots[0].notFor).toBe(
+      'Not for web: no wiki.',
+    );
     expect((await h()['bot:get'](P)).bots[0].lookFailed).toBe(
       'needs Build: Read',
     );

@@ -958,6 +958,20 @@ describe('a bot', () => {
     ).toBeVisible();
   });
 
+  it('a bot that is not for some repositories says which, not that it cannot look', async () => {
+    const notFor = "Not for web: this repository's wiki has no pages yet.";
+    const view = botsView({ bots: [botCard({ notFor })] });
+    open(view);
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(await screen.findByText(notFor)).toBeVisible();
+    expect(screen.queryByText(/cannot look for work/i)).toBeNull();
+    unmount();
+    open(view);
+    render(<BotsScreen />);
+    expect(await screen.findByText(notFor)).toBeVisible();
+    expect(screen.queryByText(/cannot look for work/i)).toBeNull();
+  });
+
   it('a changed bot waits for its tick while the others keep running', async () => {
     open(
       botsView({

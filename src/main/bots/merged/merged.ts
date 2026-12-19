@@ -24,6 +24,7 @@ import type {
   ItemsPart,
   MarksPart,
   PullsPart,
+  TrackerWiki,
   WikiPart,
 } from '../../trackers/Tracker';
 import { marksIn } from '../marks';
@@ -107,6 +108,7 @@ export type MergedDeps = RunDeps & {
 };
 
 type Wiki = Pick<AdoWiki, 'id' | 'name'>;
+type FoundWiki = Wiki & Pick<TrackerWiki, 'unusable'>;
 /**
  * The wiki a bot changes: with `repo` (GitHub) that repository's, else the project's own, or the first one published
  * from a repository.
@@ -115,23 +117,31 @@ export async function wikiOf(
   d: { tracker: { wiki: Pick<WikiPart, 'wikis'> } },
   place: string,
   repo: string | null,
-): Promise<Wiki | null> {
+): Promise<FoundWiki | null> {
   const all = await d.tracker.wiki.wikis(place);
   const wiki =
     repo !== null
       ? all.find((w) => w.repositoryId.toLowerCase() === repo.toLowerCase())
       : (all.find((w) => w.type === 'projectWiki') ?? all[0]);
-  return wiki ? { id: wiki.id, name: wiki.name } : null;
+  return wiki
+    ? {
+        id: wiki.id,
+        name: wiki.name,
+        ...(wiki.unusable !== undefined && { unusable: wiki.unusable }),
+      }
+    : null;
 }
 
 type PerRepo = NonNullable<MergedDeps['wikiPerRepo']>;
-/** Why a repository's wiki cannot be used; null when it has pages. Throws when the tracker could not say. */
-async function noPagesWhy(
+/** Why a repository's wiki cannot be used; null when it can. Throws when the tracker could not say. */
+async function whyUnusable(
   d: Pick<MergedDeps, 'tracker' | 'now'>,
   { noPages }: PerRepo,
   place: string,
-  wiki: Wiki,
+  wiki: FoundWiki | null,
 ): Promise<string | null> {
+  if (!wiki) return NO_REPO_WIKI;
+  if (wiki.unusable !== undefined) return wiki.unusable;
   try {
     await d.tracker.wiki.wikiPages(place, wiki.id);
   } catch (e) {
@@ -156,11 +166,11 @@ function repoWikis(
   const whys = new Map<string, string | null>();
   const ask = async (repo: string): Promise<string | null> => {
     const wiki = await wikiOf({ tracker }, place, repo);
-    if (!wiki) return NO_REPO_WIKI;
-    const before = perRepo.noPages.get(wiki.id);
+    const before =
+      wiki && wiki.unusable === undefined && perRepo.noPages.get(wiki.id);
     if (before && d.now() - before.at < NO_PAGES_MS) return before.why;
     // One wiki that cannot be read is no reason to leave the other repositories' pull requests.
-    return noPagesWhy(d, perRepo, place, wiki).catch((e: unknown) =>
+    return whyUnusable(d, perRepo, place, wiki).catch((e: unknown) =>
       e instanceof Error ? e.message : String(e),
     );
   };
@@ -174,6 +184,10 @@ type Merged = BotPr & { merged: { commit: string; onto: string | null } };
 const isMerged = (pr: BotPr): pr is Merged =>
   typeof pr.merged?.commit === 'string';
 
+/** "Not for web: this repository has no wiki." */
+const notFor = (repo: string, why: string): string =>
+  `Not for ${repo}: ${/^(This|Your|The|Could) /.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}${why.endsWith('.') ? '' : '.'}`;
+
 /** The newest of each repository, so a busy one does not push the others out. */
 const newestPerRepo = (prs: Merged[]): Merged[] => {
   const taken = new Map<string, number>();
@@ -186,7 +200,7 @@ const newestPerRepo = (prs: Merged[]): Merged[] => {
 
 /**
  * The merged pull requests the bot should run on now, oldest first; with a note when the project has no wiki, or
- * per repository whose wiki cannot be used.
+ * `notFor`: a sentence per repository whose wiki cannot be used, when each has its own.
  */
 export async function lookMerged(
   d: Pick<MergedDeps, 'tracker' | 'clone' | 'now' | 'wikiPerRepo'>,
@@ -196,7 +210,7 @@ export async function lookMerged(
     /** Keys (`jobKey` of a `prKey`) this computer leaves for now. */
     skip: string[];
   },
-): Promise<{ found: BotFound[]; note?: string }> {
+): Promise<{ found: BotFound[]; note?: string; notFor?: string }> {
   if (!d.wikiPerRepo && !(await wikiOf(d, o.place, null)))
     return { found: [], note: NO_WIKI };
   const merged = (await d.tracker.pulls.closed(o.place, o.bot.since)).filter(
@@ -219,7 +233,7 @@ export async function lookMerged(
     if (await marks.has(pr.repoId, mergedMark(o.bot.id, pr.id))) continue;
     const why = (await whyNot?.(pr.repo)) ?? null;
     if (why !== null) {
-      notes.set(pr.repo, `${pr.repo}: ${why.replace(/\.$/, '')}`);
+      notes.set(pr.repo, notFor(pr.repo, why));
       continue;
     }
     found.push({
@@ -230,7 +244,7 @@ export async function lookMerged(
   }
   return {
     found,
-    ...(notes.size > 0 ? { note: [...notes.values()].sort().join('; ') } : {}),
+    ...(notes.size > 0 ? { notFor: [...notes.values()].sort().join(' ') } : {}),
   };
 }
 
@@ -298,10 +312,10 @@ function mergedPath(
       const wiki = await wikiOf(d, o.place, d.wikiPerRepo ? pr.repo : null);
       // Before the claim: nothing is claimed and no agent runs for a wiki that cannot be used.
       if (d.wikiPerRepo)
-        whyNot = wiki
-          ? await noPagesWhy(d, d.wikiPerRepo, o.place, wiki)
-          : NO_REPO_WIKI;
-      return wiki && whyNot === null ? { pr, wiki, place: o.place } : null;
+        whyNot = await whyUnusable(d, d.wikiPerRepo, o.place, wiki);
+      return wiki && whyNot === null
+        ? { pr, wiki: { id: wiki.id, name: wiki.name }, place: o.place }
+        : null;
     },
     get gone() {
       return (

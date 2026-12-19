@@ -499,12 +499,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return by && at ? { by, at: new Date(at).toISOString() } : null;
   };
 
-  const lookFailedOf = (project: string, botId: string) => {
-    const why = d
-      .bots()
-      ?.status(project)
-      .lookFailed?.find((f) => f.id === botId)?.reason;
-    return why ? { lookFailed: why } : {};
+  /** What the bot's last look has to say on its card. */
+  const lookOf = (
+    project: string,
+    botId: string,
+  ): Pick<BotCard, 'lookFailed' | 'notFor'> => {
+    const status = d.bots()?.status(project);
+    const failed = status?.lookFailed?.find((f) => f.id === botId)?.reason;
+    const notFor = status?.notFor?.find((f) => f.id === botId)?.reason;
+    return {
+      ...(failed ? { lookFailed: failed } : {}),
+      ...(notFor ? { notFor } : {}),
+    };
   };
   const cardOf = async (
     project: string,
@@ -544,7 +550,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       shadowRuns: d.store
         .runs(project)
         .filter((r) => r.botId === bot.id && r.shadow === true).length,
-      ...lookFailedOf(project, bot.id),
+      ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,

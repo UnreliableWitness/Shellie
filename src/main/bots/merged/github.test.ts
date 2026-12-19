@@ -49,6 +49,9 @@ let code: Record<string, string>;
 /** A colleague's clone of each wiki and the remote it pushes to; a repository without one has no wiki remote. */
 let wikis: Record<string, { clone: string; bare: string }>;
 let hasWiki: Record<string, boolean>;
+/** What else GitHub says of a repository, or that it fails. */
+let about: Record<string, object>;
+let answers: Record<string, number>;
 let prs: BotPr[];
 let refs: string[];
 let prompts: string[];
@@ -123,6 +126,8 @@ beforeEach(async () => {
   wikis = {};
   makeWiki('api');
   hasWiki = { api: true, web: false };
+  about = {};
+  answers = {};
   prs = [pr('web'), pr('api')];
   refs = [];
   prompts = [];
@@ -168,7 +173,12 @@ beforeEach(async () => {
           async () => 't',
           fakeGithub({}, undefined, (_m, p) => {
             const repo = /^\/repos\/acme\/(\w+)$/.exec(p)?.[1];
-            return repo ? { body: { has_wiki: hasWiki[repo] } } : undefined;
+            return repo
+              ? {
+                  status: answers[repo] ?? 200,
+                  body: { has_wiki: hasWiki[repo], ...about[repo] },
+                }
+              : undefined;
           }).fetch,
         ),
         { owner: 'acme', repos: async () => ['web', 'api'] },
@@ -226,7 +236,7 @@ describe('the Wiki keeper on a GitHub project', () => {
   it('changes the wiki of the repository that has one, and notes the one that has none', async () => {
     expect(await look()).toEqual({
       found: [found('api')],
-      note: 'web: This repository has no wiki',
+      notFor: 'Not for web: this repository has no wiki.',
     });
     const r = await mergedItem(deps, job('api'));
     expect(r.outcome).toBe('posted');
@@ -258,7 +268,7 @@ describe('the Wiki keeper on a GitHub project', () => {
     hasWiki.web = true;
     const noted = {
       found: [found('api')],
-      note: "web: This repository's wiki has no pages yet",
+      notFor: "Not for web: this repository's wiki has no pages yet.",
     };
     expect(await look()).toEqual(noted);
     clock += 5 * 60_000;
@@ -276,7 +286,8 @@ describe('the Wiki keeper on a GitHub project', () => {
     hasWiki.api = false;
     expect(await look()).toEqual({
       found: [],
-      note: 'api: This repository has no wiki; web: This repository has no wiki',
+      notFor:
+        'Not for api: this repository has no wiki. Not for web: this repository has no wiki.',
     });
   });
 
@@ -286,10 +297,59 @@ describe('the Wiki keeper on a GitHub project', () => {
     unreachable = 'web';
     expect(await look()).toEqual({
       found: [found('api')],
-      note: 'web: Could not reach GitHub. Check your connection and try again',
+      notFor:
+        'Not for web: could not reach GitHub. Check your connection and try again.',
     });
     unreachable = null;
     expect((await look()).found).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      'archived',
+      { archived: true, permissions: { push: true } },
+      'this repository is archived, so its wiki cannot change.',
+    ],
+    [
+      'not writable',
+      { permissions: { push: false } },
+      "your GitHub sign-in may not change this repository's wiki.",
+    ],
+  ])(
+    'a repository that is %s is never claimed, run on or counted as a failure',
+    async (_what, says, why) => {
+      makeWiki('web');
+      hasWiki.web = true;
+      about.web = says;
+      expect(await look()).toEqual({
+        found: [found('api')],
+        notFor: `Not for web: ${why}`,
+      });
+      // Also when it changed after the look: no failure, so nothing for the scheduler to count.
+      expect(await mergedItem(deps, job('web'))).toEqual({
+        outcome: 'lost-claim',
+        runId: null,
+      });
+      expect((await tryMerged(deps, job('web'))).reason?.toLowerCase()).toBe(
+        why.toLowerCase(),
+      );
+      expect(refs).toEqual([]);
+      expect(prompts).toEqual([]);
+      expect(cloned).not.toContain('web');
+      expect(store.runs('g1')).toEqual([]);
+      expect(store.setup('g1').failures).toBe(0);
+    },
+  );
+
+  it('one repository GitHub fails on is left alone; a refused sign-in fails the look', async () => {
+    makeWiki('web');
+    hasWiki.web = true;
+    answers.web = 500;
+    const got = await look();
+    expect(got.found).toEqual([found('api')]);
+    expect(got.notFor).toMatch(/^Not for web: .+[^.]\.$/);
+    answers.web = 401;
+    await expect(look()).rejects.toThrow('GitHub rejected the token');
   });
 
   it('a busy repository without a wiki does not push the others out of the look', async () => {
