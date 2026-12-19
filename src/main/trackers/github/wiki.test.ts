@@ -1,12 +1,13 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient, GitError } from '../../services/GitClient';
 import { fakeGithub } from '../../test-helpers/fakeGithub';
 import {
@@ -362,17 +363,19 @@ describe('githubWiki', () => {
   });
 
   it.each([
-    ['no index', () => rmSync(path.join(clone, '.git', 'index'))],
     ['no HEAD', () => rmSync(path.join(clone, '.git', 'HEAD'))],
     [
-      'a lock left behind',
-      () => writeFileSync(path.join(clone, '.git', 'index.lock'), ''),
+      'no objects',
+      () =>
+        rmSync(path.join(clone, '.git', 'objects'), {
+          recursive: true,
+          force: true,
+        }),
     ],
     [
       'no .git',
       () => rmSync(path.join(clone, '.git'), { recursive: true, force: true }),
     ],
-    ['a changed file', () => writeFileSync(path.join(clone, 'Home.md'), 'x')],
   ])('recovers from a broken clone: %s', async (_what, broken) => {
     const wiki = make();
     const page = await wiki.wikiPage('web', 'web', '/Home');
@@ -392,7 +395,7 @@ describe('githubWiki', () => {
     const around = path.dirname(dir);
     const wiki = make();
     await wiki.wikiPages('web', 'web');
-    // It has an origin with a default branch too, so a reset that strays there would succeed.
+    // It has an origin with a default branch too, so git that strays there would succeed.
     git(around, 'init', '-q', '-b', 'main');
     git(around, 'remote', 'add', 'origin', bare);
     git(around, 'fetch', '-q', 'origin');
@@ -404,9 +407,96 @@ describe('githubWiki', () => {
     rmSync(path.join(clone, '.git', 'HEAD'));
     later();
     expect(await wiki.wikiPages('web', 'web')).toHaveLength(4);
+    // Read from a new clone, not from the repository around it.
+    expect(existsSync(path.join(clone, '.git', 'HEAD'))).toBe(true);
     expect(readFileSync(path.join(around, 'mine.txt'), 'utf8')).toBe(
       'not committed',
     );
+  });
+
+  it('makes the clone again when a page’s text is missing from it', async () => {
+    const wiki = make();
+    await wiki.wikiPages('web', 'web');
+    let failed = false;
+    before = (args) => {
+      if (failed || !args.includes('cat-file')) return;
+      failed = true;
+      throw new GitError(args, 'fatal: git cat-file: bad file', 128);
+    };
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(2);
+  });
+
+  it('lists, reads and saves beside a page name Windows cannot hold, and that page', async () => {
+    // Made from objects, so this test runs on Windows too.
+    const blob = git(colleague, 'rev-parse', 'HEAD:Home.md').trim();
+    const ntfs = ['-c', 'core.protectNTFS=false'];
+    const odd = 'What-is-this?.md';
+    git(
+      colleague,
+      ...ntfs,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `100644,${blob},${odd}`,
+    );
+    const tree = git(colleague, ...ntfs, 'write-tree').trim();
+    const commit = git(
+      colleague,
+      'commit-tree',
+      tree,
+      '-p',
+      'HEAD',
+      '-m',
+      'odd',
+    ).trim();
+    git(colleague, 'push', '-q', 'origin', `${commit}:refs/heads/main`);
+
+    const wiki = make();
+    expect((await wiki.wikiPages('web', 'web')).map((p) => p.path)).toContain(
+      '/What is this?',
+    );
+    const page = await wiki.wikiPage('web', 'web', '/What is this?');
+    expect(page).toMatchObject({
+      content: 'Welcome\n',
+      url: 'https://github.com/acme/web/wiki/What-is-this%3F',
+    });
+    const home = await wiki.wikiPage('web', 'web', '/Home');
+    expect(await save(wiki, '/Home', 'Hello\n', home!.etag)).toMatchObject({
+      saved: true,
+    });
+    expect(onRemote(odd)).toBe('Welcome\n');
+    expect(
+      await save(wiki, '/What is this?', 'A wiki\n', page!.etag),
+    ).toMatchObject({ saved: true });
+    expect(onRemote(odd)).toBe('A wiki\n');
+    expect(onRemote('Home.md')).toBe('Hello\n');
+    // No page is ever a file on this computer, and a save leaves no index behind.
+    expect(readdirSync(clone)).toEqual(['.git']);
+    expect(
+      readdirSync(path.join(clone, '.git')).filter((n) => n.includes('index')),
+    ).toEqual([]);
+  });
+
+  it('keeps line endings, also where git is set to convert them', async () => {
+    const config = path.join(path.dirname(bare), 'gitconfig');
+    writeFileSync(config, '[core]\n\tautocrlf = true\n\tsafecrlf = false\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    try {
+      const wiki = make();
+      const before = git(bare, 'rev-parse', 'main:My-Page.md');
+      const home = await wiki.wikiPage('web', 'web', '/Home');
+      await save(wiki, '/Home', 'Hello\n', home!.etag);
+      expect(git(bare, 'rev-parse', 'main:My-Page.md')).toBe(before);
+      const page = await wiki.wikiPage('web', 'web', '/My Page');
+      expect(page?.content).toBe('one\r\ntwo\n');
+      await save(wiki, '/My Page', 'one\r\nthree\r\n', page!.etag);
+      expect(onRemote('My-Page.md')).toBe('one\r\nthree\r\n');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('follows a wiki whose history was replaced', async () => {

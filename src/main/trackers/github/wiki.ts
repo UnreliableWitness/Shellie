@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BotWikiPage } from '../../../shared/botTracker';
@@ -21,8 +22,9 @@ import { BOT_TAGGER_EMAIL } from './refs';
  * it reads or saves, and saves by commit and push. A push the remote rejects is a conflict, as an old ETag is.
  * A wiki's id is its repository's name.
  *
- * Pages are read from, and written to, git's objects and not the checked out files: what is read is what the remote
- * has, byte for byte, whatever the machine's line endings and file names do.
+ * The clone has no checked out files: pages are read from git's objects, and a save makes its commit from objects
+ * too. So a page is what the remote has, byte for byte, and a name Windows cannot hold (`What-is-this?.md`) never
+ * becomes a file name.
  */
 
 /** Where the clones are and how git signs in. */
@@ -47,7 +49,7 @@ const REMOTE_TIMEOUT_MS = 120_000;
 /** A page's file in the clone. */
 type PageFile = { path: string; file: string; blob: string };
 /** The wiki as the remote had it at the last fetch: its pages by `keyOf` their path. */
-type Fetched = { at: number; pages: Map<string, PageFile> };
+type Fetched = { at: number; head: string; pages: Map<string, PageFile> };
 
 const EXT = /\.(?:md|markdown)$/i;
 
@@ -67,7 +69,7 @@ export function pageFileOf(pagePath: string): string {
 
 /**
  * What makes two page paths the same page: GitHub does not tell a space from a hyphen, and names that differ in
- * case or Unicode form alone cannot both be checked out on Windows and macOS.
+ * case or Unicode form alone are one file in a colleague's clone on Windows and macOS.
  */
 const keyOf = (pagePath: string): string =>
   pageFileOf(pagePath).normalize('NFC').toLowerCase();
@@ -177,20 +179,18 @@ export function githubWiki(
     );
   };
 
-  /** Git in the clone itself. The folders are named, so a broken clone never leads git to a repository around it. */
+  /**
+   * Git in the clone itself. Its folder is named, so a broken clone never leads git to a repository around it. Git
+   * for Windows refuses names Windows cannot hold even in an index; nothing is checked out here, so it need not.
+   */
   const inClone = (
     dir: string,
     args: string[],
     o: { input?: string; env?: Record<string, string> } = {},
   ) =>
-    clonesAt.git.run(dir, args, {
+    clonesAt.git.run(dir, ['-c', 'core.protectNTFS=false', ...args], {
       ...(o.input !== undefined && { input: o.input }),
-      env: {
-        ...o.env,
-        LC_ALL: 'C',
-        GIT_DIR: path.join(dir, '.git'),
-        GIT_WORK_TREE: dir,
-      },
+      env: { ...o.env, LC_ALL: 'C', GIT_DIR: path.join(dir, '.git') },
     });
 
   /** Git that talks to the remote: with the connection's token and no other sign-in, and never a question. */
@@ -214,15 +214,15 @@ export function githubWiki(
       },
     });
   const remoteInClone = (dir: string, args: string[]) =>
-    remote(dir, args, {
-      GIT_DIR: path.join(dir, '.git'),
-      GIT_WORK_TREE: dir,
-    });
+    remote(dir, args, { GIT_DIR: path.join(dir, '.git') });
 
   const HEAD = 'refs/remotes/origin/HEAD';
 
-  const readPages = async (dir: string): Promise<Fetched['pages']> => {
-    const out = await inClone(dir, ['ls-tree', '-r', '-z', HEAD]);
+  const readPages = async (
+    dir: string,
+    head: string,
+  ): Promise<Fetched['pages']> => {
+    const out = await inClone(dir, ['ls-tree', '-r', '-z', head]);
     const pages: Fetched['pages'] = new Map();
     for (const line of out.split('\0')) {
       // A link or a submodule is no page.
@@ -237,6 +237,16 @@ export function githubWiki(
     return pages;
   };
 
+  const headOf = async (dir: string) =>
+    (
+      await inClone(dir, [
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${HEAD}^{commit}`,
+      ])
+    ).trim();
+
   /** Brings the clone to what the remote has, whatever state it was in; makes it when there is none. */
   const sync = async (
     clone: Clone,
@@ -248,8 +258,12 @@ export function githubWiki(
     if (await pathExists(path.join(dir, '.git'))) {
       try {
         await remoteInClone(dir, ['fetch', '--quiet', '--prune', 'origin']);
-        await inClone(dir, ['reset', '--quiet', '--hard', HEAD]);
-        return (clone.fetched = { at, pages: await readPages(dir) });
+        const head = await headOf(dir);
+        return (clone.fetched = {
+          at,
+          head,
+          pages: await readPages(dir, head),
+        });
       } catch (e) {
         if (!(e instanceof GitError) || isOutside(e))
           throw await explain(repo, e);
@@ -263,13 +277,9 @@ export function githubWiki(
       await remote(parent, [
         'clone',
         '--quiet',
-        '-c',
-        'core.autocrlf=false',
+        '--no-checkout',
         '-c',
         'core.longpaths=true',
-        // A link in the wiki is a small file here, never a way out of the folder.
-        '-c',
-        'core.symlinks=false',
         remoteUrl(repo),
         dir,
       ]);
@@ -277,14 +287,9 @@ export function githubWiki(
       throw await explain(repo, e);
     }
     // A remote without a single commit can be cloned; it has no pages either.
-    const some = await inClone(dir, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `${HEAD}^{commit}`,
-    ]).catch(() => null);
-    if (some === null) throw await missing(repo);
-    return (clone.fetched = { at, pages: await readPages(dir) });
+    const head = await headOf(dir).catch(() => null);
+    if (head === null) throw await missing(repo);
+    return (clone.fetched = { at, head, pages: await readPages(dir, head) });
   };
 
   /** The wiki for a read: as the last fetch left it when that was just now, else fetched. */
@@ -334,14 +339,29 @@ export function githubWiki(
     async wikiPage(_place, repo, pagePath): Promise<BotWikiPage | null> {
       const dir = dirOf(repo);
       return inTurn(dir, async (clone) => {
-        const page = (await pagesNow(clone, repo, dir)).get(keyOf(pagePath));
-        if (!page) return null;
-        return {
-          path: page.path,
-          content: await inClone(dir, ['cat-file', 'blob', page.blob]),
-          etag: page.blob,
-          url: pageUrl(repo, page.file),
+        const read = async (
+          pages: Fetched['pages'],
+        ): Promise<BotWikiPage | null> => {
+          const page = pages.get(keyOf(pagePath));
+          if (!page) return null;
+          return {
+            path: page.path,
+            content: await inClone(dir, ['cat-file', 'blob', page.blob]),
+            etag: page.blob,
+            url: pageUrl(repo, page.file),
+          };
         };
+        const pages = await pagesNow(clone, repo, dir);
+        try {
+          return await read(pages);
+        } catch {
+          // The text is not in the clone though its tree is: a damaged clone, which a fetch does not mend.
+          await removeTree(dir);
+          const again = (await sync(clone, repo, dir)).pages;
+          return read(again).catch(async (e: unknown) => {
+            throw await explain(repo, e);
+          });
+        }
       });
     },
 
@@ -351,10 +371,14 @@ export function githubWiki(
         throw new TrackerError('http', 'A wiki page needs a name.');
       const person = await me();
       return inTurn(dir, async (clone) => {
-        const there = (await sync(clone, repo, dir)).pages.get(keyOf(pagePath));
+        const { head, pages } = await sync(clone, repo, dir);
+        const there = pages.get(keyOf(pagePath));
         if ((there?.blob ?? null) !== o.etag) return { saved: false };
         const file = there?.file ?? pageFileOf(pagePath);
         const url = pageUrl(repo, file);
+        // An index of this save's own, so one that was cut short leaves no lock behind for the next.
+        const index = path.join(dir, '.git', `shellie-index-${randomUUID()}`);
+        const inIndex = { env: { GIT_INDEX_FILE: index } };
         try {
           const blob = (
             await inClone(dir, ['hash-object', '-w', '--stdin'], {
@@ -363,28 +387,27 @@ export function githubWiki(
           ).trim();
           // The page says this already: there is nothing to commit.
           if (blob === there?.blob) return { saved: true, url };
+          await inClone(dir, ['read-tree', head], inIndex);
+          // The name goes in on stdin, where no platform changes its spelling.
           await inClone(dir, ['update-index', '-z', '--index-info'], {
+            ...inIndex,
             input: `100644 ${blob}\t${file}\0`,
           });
-          await inClone(
-            dir,
-            [
-              'commit',
-              '--quiet',
-              '--no-verify',
-              '--no-gpg-sign',
-              '-m',
-              o.comment,
-            ],
-            {
-              env: {
-                GIT_AUTHOR_NAME: person,
-                GIT_AUTHOR_EMAIL: BOT_TAGGER_EMAIL,
-                GIT_COMMITTER_NAME: person,
-                GIT_COMMITTER_EMAIL: BOT_TAGGER_EMAIL,
+          const tree = (await inClone(dir, ['write-tree'], inIndex)).trim();
+          const commit = (
+            await inClone(
+              dir,
+              ['commit-tree', tree, '-p', head, '-m', o.comment],
+              {
+                env: {
+                  GIT_AUTHOR_NAME: person,
+                  GIT_AUTHOR_EMAIL: BOT_TAGGER_EMAIL,
+                  GIT_COMMITTER_NAME: person,
+                  GIT_COMMITTER_EMAIL: BOT_TAGGER_EMAIL,
+                },
               },
-            },
-          );
+            )
+          ).trim();
           const branch = (await inClone(dir, ['symbolic-ref', HEAD]))
             .trim()
             .replace(/^refs\/remotes\/origin\//, '');
@@ -393,15 +416,19 @@ export function githubWiki(
             '--quiet',
             '--no-verify',
             'origin',
-            `HEAD:refs/heads/${branch}`,
+            `${commit}:refs/heads/${branch}`,
           ]);
         } catch (e) {
           if (e instanceof GitError && PUSH_LOST.test(e.stderr)) {
             await sync(clone, repo, dir);
             return { saved: false };
           }
+          // Git failed in the clone itself: the next call makes it again.
+          if (e instanceof GitError && !isOutside(e))
+            await removeTree(dir).catch(() => undefined);
           throw await explain(repo, e);
         } finally {
+          await fs.rm(index, { force: true }).catch(() => undefined);
           // The next read fetches: it sees the save, and what others saved around it.
           clone.fetched = null;
         }
