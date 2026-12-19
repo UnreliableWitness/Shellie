@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { wikiPages } from './hooks';
+import { readPages } from '../pages';
+import { validateOntology } from './validate';
 import { GitClient } from '../../services/GitClient';
 import { brainActivity } from '../activity';
 import { isPersonFree, ONTOLOGY_EDITED_MESSAGE } from '../brainCommits';
@@ -21,6 +23,16 @@ import {
   readRecord,
   type ProposalRead,
 } from './proposal';
+
+// Counted, so a check can be held to one read of the pages and one validation of the draft.
+vi.mock('../pages', async (actual) => {
+  const m = await actual<typeof import('../pages')>();
+  return { ...m, readPages: vi.fn(m.readPages) };
+});
+vi.mock('./validate', async (actual) => {
+  const m = await actual<typeof import('./validate')>();
+  return { ...m, validateOntology: vi.fn(m.validateOntology) };
+});
 
 // The names here are fixtures, as the project's rule allows.
 const git = new GitClient();
@@ -119,6 +131,26 @@ describe('checkDraft', () => {
       kind.inside.find((p) => p.page === 'wiki/mapping-b.md')!.issues,
     ).toEqual(['The field "source" is required for "mapping" and missing.']);
     expect(await status()).toBe('');
+  });
+
+  it('reads the pages once and validates the draft once; the saved ontology is validated only when not known', async () => {
+    vi.mocked(readPages).mockClear();
+    vi.mocked(validateOntology).mockClear();
+    const known: { unfit?: ReadonlySet<string> } = {};
+    const first = await checkDraft(dir, 'Acme Corp', TEXT, STATE, false, known);
+    expect(readPages).toHaveBeenCalledTimes(1);
+    // The draft, and the saved ontology once to know what fits now.
+    expect(validateOntology).toHaveBeenCalledTimes(2);
+    expect(known.unfit).toBeDefined();
+
+    vi.mocked(readPages).mockClear();
+    vi.mocked(validateOntology).mockClear();
+    const again = await checkDraft(dir, 'Acme Corp', TEXT, STATE, false, known);
+    expect(readPages).toHaveBeenCalledTimes(1);
+    expect(validateOntology).toHaveBeenCalledTimes(1);
+    expect(again).toEqual(first);
+    if (!('map' in again)) throw new Error('problems');
+    expect(again.stopFitting).toBe(2);
   });
 });
 
