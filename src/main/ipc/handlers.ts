@@ -2428,6 +2428,8 @@ export function createHandlers(s: Services): Handlers {
   const WORK_ITEM_DETAILS_TIMEOUT_MS = 8_000;
   /** The whole read behind the setup step's label (item and states); past it the step keeps its old wording. */
   const START_LABEL_TIMEOUT_MS = 3_000;
+  /** How long the update step trusts the label's read; an older one is read again. */
+  const START_READ_MAX_AGE_MS = 60_000;
   const workItemDetails = async (
     task: Task,
     repo: Repo,
@@ -2654,12 +2656,22 @@ export function createHandlers(s: Services): Handlers {
     };
   };
 
-  /** What the work item step will do, by the rule Start uses; undefined when the item or its states are not known. */
-  const startUpdateDetail = async (
+  type StartRead = {
+    detail: string;
+    current: Parameters<typeof planStartUpdate>[0];
+    states: Parameters<typeof planStartUpdate>[1];
+    at: number;
+  };
+
+  /**
+   * The work item and its states as Start reads them, with what the work item step will do by the rule Start uses;
+   * undefined when the item or its states are not known. The update step reuses the read (#565).
+   */
+  const startRead = async (
     task: Task,
     repo: Repo,
     startSettings: StartSettings,
-  ): Promise<string | undefined> => {
+  ): Promise<StartRead | undefined> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!task.workItem || !connectionId) return undefined;
     if (!startSettings.moveToInProgress && !startSettings.assignToMe)
@@ -2679,13 +2691,14 @@ export function createHandlers(s: Services): Handlers {
             connection.project,
             current.type,
           );
-          return planStartUpdate(
+          const { detail } = planStartUpdate(
             current,
             states,
             startSettings,
             user,
             connection.provider,
-          ).detail;
+          );
+          return { detail, current, states, at: Date.now() };
         })(),
         START_LABEL_TIMEOUT_MS,
         () => undefined,
@@ -2695,14 +2708,21 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  const buildPlan = async (task: Task): Promise<SetupPlan> => {
-    if (task.repoId === null) return noRepoPlan(task);
+  /** The setup plan, with the work item read behind its label for the update step to reuse. */
+  const buildPlan = async (
+    task: Task,
+  ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
+    if (task.repoId === null) return { plan: noRepoPlan(task) };
     const repo = s.repos.get(task.repoId);
     const config = await s.loadConfig(repo.path);
-    const details = await workItemDetails(task, repo);
-    const brainOfTask = await setupBrain(task, repo, details);
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
+    // Side by side, so Start waits for the slower read and not for both.
+    const [details, read] = await Promise.all([
+      workItemDetails(task, repo),
+      reopening ? undefined : startRead(task, repo, startSettings),
+    ]);
+    const brainOfTask = await setupBrain(task, repo, details);
     const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
     const hasApm =
       config.apm !== false &&
@@ -2716,12 +2736,10 @@ export function createHandlers(s: Services): Handlers {
         }
       }),
     );
-    const updateDetail = reopening
-      ? undefined
-      : await startUpdateDetail(task, repo, startSettings);
+    const updateDetail = read?.detail;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d);
-    return {
+    const plan: SetupPlan = {
       taskId: task.id,
       repoId: repo.id,
       repoPath: repo.path,
@@ -2767,6 +2785,7 @@ export function createHandlers(s: Services): Handlers {
         : {}),
       ...(brainOfTask ? { brain: brainOfTask } : {}),
     };
+    return read ? { plan, read } : { plan };
   };
 
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
@@ -2790,7 +2809,10 @@ export function createHandlers(s: Services): Handlers {
       );
     try {
       const task = taskById(taskId);
-      const plan = await buildPlan(task);
+      const built = await buildPlan(task);
+      const { plan } = built;
+      // A retry reads the item again: its state may have changed since.
+      let preread = fromStep === undefined ? built.read : undefined;
       steps = planSteps(plan);
       const current: SetupState = {
         steps: steps.map((def) => ({ def, status: 'todo' })),
@@ -2865,11 +2887,17 @@ export function createHandlers(s: Services): Handlers {
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
             const key = itemKeyOf(task, connection);
-            const current = await client.items.forStart(key);
-            const states = await client.items.typeStates(
-              connection.project,
-              current.type,
-            );
+            // The label's read when it is fresh, used once; otherwise read again.
+            const fresh =
+              preread && Date.now() - preread.at < START_READ_MAX_AGE_MS
+                ? preread
+                : undefined;
+            preread = undefined;
+            const current =
+              fresh?.current ?? (await client.items.forStart(key));
+            const states =
+              fresh?.states ??
+              (await client.items.typeStates(connection.project, current.type));
             // Connections saved before the unique name was stored have none; look it up once.
             let user = connection.userUniqueName;
             if (!user && startSettings.assignToMe)
