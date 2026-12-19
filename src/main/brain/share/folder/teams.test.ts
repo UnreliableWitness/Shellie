@@ -11,6 +11,7 @@ import {
   gitOnce,
   inspectFolder,
   lookAtTeams,
+  shareInFlight,
   type TeamsDeps,
 } from './teams';
 
@@ -260,6 +261,42 @@ describe('gitOnce', () => {
     expect(await git()).toEqual({ git: 'ok', gitVersion: '2.33.0' });
     expect(await git()).toEqual({ git: 'ok', gitVersion: '2.33.0' });
     expect(asked).toBe(3);
+  });
+});
+
+describe('shareInFlight', () => {
+  it('gives calls made while one runs its answer, and asks again after', async () => {
+    let finish: (n: number) => void = () => undefined;
+    const fn = vi.fn(
+      () => new Promise<number>((resolve) => (finish = resolve)),
+    );
+    const look = shareInFlight(fn);
+    const a = look();
+    const b = look();
+    expect(fn).toHaveBeenCalledTimes(1);
+    finish(1);
+    expect(await a).toBe(1);
+    expect(await b).toBe(1);
+    const c = look();
+    expect(fn).toHaveBeenCalledTimes(2);
+    finish(2);
+    expect(await c).toBe(2);
+  });
+
+  it('gives a failure to every caller, and the next call tries again', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    const fn = vi
+      .fn<() => Promise<number>>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValueOnce(3);
+    const look = shareInFlight(fn);
+    const a = look();
+    const b = look();
+    fail(new Error('no OneDrive'));
+    await expect(a).rejects.toThrow('no OneDrive');
+    await expect(b).rejects.toThrow('no OneDrive');
+    expect(await look()).toBe(3);
+    expect(fn).toHaveBeenCalledTimes(2);
   });
 });
 
