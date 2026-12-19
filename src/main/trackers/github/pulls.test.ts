@@ -546,6 +546,93 @@ describe('githubPulls for bots', () => {
     expect(closed.at(-1)).toMatchObject({ repo: 'api', id: 3 });
   });
 
+  it('leaves merged pull requests from forks out, in the list and by number', async () => {
+    const fork = pull('web', 8, {
+      state: 'closed',
+      closed_at: '2026-12-16T09:00:00Z',
+      merged_at: '2026-12-16T09:00:00Z',
+      merge_commit_sha: 'm8',
+      commits: 1,
+      head: { ref: 'main', sha: 's', repo: { full_name: 'eve/web' } },
+      base: { ref: 'main', repo: { full_name: 'acme/web' } },
+    });
+    const own = {
+      ...fork,
+      number: 7,
+      head: { ref: 'f', sha: 's', repo: { full_name: 'acme/web' } },
+    };
+    const gone = {
+      ...fork,
+      number: 6,
+      head: { ref: 'f', sha: 's', repo: null },
+    };
+    const { pulls } = bots({
+      'GET /repos/acme/web/pulls': { body: [fork, own, gone] },
+      'GET /repos/acme/api/pulls': { body: [] },
+      'GET /repos/acme/web/pulls/8': { body: fork },
+      'GET /repos/acme/web/pulls/7': { body: own },
+    });
+    const closed = await pulls.closed('S', '2026-12-15T00:00:00Z');
+    expect(closed.map((p) => p.id)).toEqual([7]);
+    expect(await pulls.forBot('S', 8, 'web')).toBeNull();
+    // One commit: nothing more to ask.
+    expect((await pulls.forBot('S', 7, 'web'))?.merged).toEqual({
+      commit: 'm8',
+      onto: null,
+    });
+  });
+
+  it('gives where a rebased pull request began, and says when that is not certain', async () => {
+    const commit = (oid: string, parent: string, message: string) => ({
+      oid,
+      message,
+      authoredDate: `2026-12-01T00:00:00Z`,
+      committedDate: '2026-12-16T09:00:00Z',
+      committedViaWeb: false,
+      author: { email: 'ann@x' },
+      parents: { totalCount: 1, nodes: [{ oid: parent }] },
+    });
+    let own = [commit('a', 'old', 'one'), commit('b', 'a', 'two')];
+    const landed = [commit('m2', 'm1', 'two'), commit('m1', 'tip', 'one')];
+    const { pulls } = bots(
+      {
+        'GET /repos/acme/web/pulls/5': {
+          body: pull('web', 5, {
+            state: 'closed',
+            merged_at: '2026-12-16T09:00:00Z',
+            merge_commit_sha: 'm2',
+            commits: 2,
+          }),
+        },
+      },
+      () => ({
+        body: {
+          data: {
+            repository: {
+              pullRequest: {
+                commits: {
+                  totalCount: 2,
+                  nodes: own.map((c) => ({ commit: c })),
+                },
+                mergeCommit: { ...landed[0], history: { nodes: landed } },
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect((await pulls.forBot('S', 5, 'web'))?.merged).toEqual({
+      commit: 'm2',
+      onto: 'tip',
+    });
+    own = [commit('x', 'old', 'else'), commit('y', 'x', 'else two')];
+    expect((await pulls.forBot('S', 5, 'web'))?.merged).toEqual({
+      commit: 'm2',
+      onto: null,
+      unsure: true,
+    });
+  });
+
   it('reads one pull request in its repository, null when gone or outside the project', async () => {
     const { pulls, calls } = bots({
       'GET /repos/acme/web/pulls/3': { body: pull('web', 3) },

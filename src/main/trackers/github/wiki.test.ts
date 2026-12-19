@@ -346,6 +346,30 @@ describe('githubWiki', () => {
     );
   });
 
+  it('says a wiki with pages in other formats only has no Markdown pages', async () => {
+    const other = makeRepo('adoc');
+    git(other, 'mv', 'README.md', 'Home.asciidoc');
+    git(other, 'commit', '-q', '-m', 'AsciiDoc');
+    const e = await make({ remoteUrl: addOrigin(other) })
+      .wikiPages('web', 'web')
+      .catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TrackerNoWikiPages);
+    expect(e).toMatchObject({
+      message: "This repository's wiki has no Markdown pages.",
+    });
+  });
+
+  it('reads a wiki also where git gives a clone’s remote another name', async () => {
+    const config = path.join(path.dirname(bare), 'gitconfig');
+    writeFileSync(config, '[clone]\n\tdefaultRemoteName = upstream\n');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    try {
+      expect(await make().wikiPages('web', 'web')).toHaveLength(4);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('says a remote without a commit has no pages, and reads the first one later', async () => {
     const root = path.dirname(bare);
     git(root, 'init', '-q', '--bare', '-b', 'main', 'fresh.git');
@@ -371,6 +395,11 @@ describe('githubWiki', () => {
       "fatal: Authentication failed for 'https://github.com/a/b/'",
       'unauthorized',
       'rejected the token',
+    ],
+    [
+      "fatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 429",
+      'http',
+      'request limit is reached',
     ],
     [
       "remote: The 'acme' organization has enabled or enforced SAML SSO.\nfatal: unable to access 'https://github.com/a/b/': The requested URL returned error: 403",

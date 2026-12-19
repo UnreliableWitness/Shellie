@@ -45,8 +45,8 @@ export class TrackerTeamUnread extends TrackerError {
 }
 
 /**
- * A wiki there is nothing to read in, for a reason worth showing as it is: it has no pages yet, or it is switched
- * off. A call of kind `http`: the sign-in is fine, and asking again gives the same answer until a person acts.
+ * A wiki there is nothing to read in, for a reason worth showing as it is: it has no pages yet, none in
+ * Markdown, or it is switched off. A call of kind `http`: the sign-in is fine, and asking again gives the same answer until a person acts.
  */
 export class TrackerNoWikiPages extends TrackerError {
   constructor(message: string) {

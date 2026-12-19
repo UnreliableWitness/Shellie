@@ -17,9 +17,12 @@ The wiki part (`src/main/trackers/github/wiki.ts`):
 The bot (`src/main/bots/merged/merged.ts`):
 
 - The wiki is the one of the pull request's repository. Two pull requests `#3` in two repositories each change their own wiki.
-- A repository is left alone, with no claim, no agent run and no counted failure, when its wiki is switched off or has no pages, when the repository is archived, or when the sign-in may not change it. The other repositories carry on.
+- A repository is left alone, with no claim, no agent run and no counted failure, when its wiki is switched off, has no pages or has none in Markdown, when the repository is archived, or when the sign-in may not change it. The other repositories carry on.
 - The bot's card and page then say so per repository: "Not for web: this repository's wiki has no pages yet."
-- One repository that GitHub fails on is left alone in the same way. A refused sign-in, no network or a reached request limit fails the whole look, because it is the same for every repository.
+- One repository that GitHub fails on is left alone in the same way, and so is one whose wiki git cannot reach. A refused sign-in or a reached request limit fails the whole look, because it is the same for every repository. So does no network when Shellie asks GitHub about the repositories.
+- Pull requests from forks are left out, also after the merge: an outsider's text must not reach the agent or the wiki. `closed()` and `forBot()` leave them out as `open()` does.
+- The whole pull request is read, however it was merged (`github/landed.ts`). GitHub names only the last commit a merge left. A merge commit and a squash began at their first parent. A rebase merge is a copy of every commit, with the author, author date and message kept, so the copies are followed back to the first.
+- When it cannot be told for certain how a pull request was merged, the run says that the bot may have read only a part of it. This is so for commits pushed by hand, commits a rebase left out, and more than 100 commits.
 - "No pages yet" is remembered for an hour, so that wiki is not cloned at every look.
 - When another page was saved first, the save is tried up to three times. After that the pull request is given back for later.
 - A save the wiki refuses is that pull request's own failure, so it is not run again every hour.
@@ -32,6 +35,7 @@ The "comes in a later release" gate is gone. The Wiki keeper is offered, added, 
 - `npm run typecheck`, `npm run lint`, `npm test`.
 - `wiki.test.ts` runs real git against a local bare repository: reading, saving, conflicts, broken clones, refused names.
 - `merged/github.test.ts` runs the bot over that wiki part with two repositories: own wiki, no wiki, no pages, archived, no write access, GitHub failing for one or for all, saves that meet.
+- `github/landed.ts` was tried, read-only, on 360 merged pull requests of nine public repositories: merge commits, squashes and rebases were told apart, and two whose commits could not all be followed were marked as not certain.
 - App walk: see the pull request.
 
 ## Rulings

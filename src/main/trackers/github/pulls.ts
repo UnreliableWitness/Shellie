@@ -4,6 +4,7 @@ import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import { REPOS_PER_SEARCH, type GitHubScope } from './items';
+import { LANDED_QUERY, landedOnto, type LandedPull } from './landed';
 import { toPulse, type GraphPull } from './pulse';
 
 type RestPull = {
@@ -22,6 +23,8 @@ type RestPull = {
   updated_at?: string;
   closed_at?: string | null;
   merge_commit_sha?: string | null;
+  /** How many commits it has; only on a pull request read by its number. */
+  commits?: number;
 };
 
 type RestComment = {
@@ -282,7 +285,8 @@ export function githubPulls(
     createdAt: p.created_at ?? '',
     head: p.head?.sha ?? null,
     ...(p.state !== 'open' && p.closed_at ? { closedAt: p.closed_at } : {}),
-    // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then.
+    // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then, and
+    // `forBot` finds where a rebase began.
     ...(p.merged_at
       ? { merged: { commit: p.merge_commit_sha ?? null, onto: null } }
       : {}),
@@ -462,7 +466,8 @@ export function githubPulls(
             `${restPath(name)}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
           );
           for (const p of got)
-            if (p.closed_at && Date.parse(p.closed_at) >= from)
+            // A fork's text is an outsider's: it reaches no bot, also after the merge.
+            if (p.closed_at && Date.parse(p.closed_at) >= from && !fromFork(p))
               mine.push(botPr(name, p));
           const last = got.at(-1);
           if (
@@ -479,10 +484,26 @@ export function githubPulls(
     async forBot(_place, prId, repo) {
       if (repo === null || !(await inProject(repo))) return null;
       try {
-        return botPr(
-          repo,
-          await client.rest<RestPull>('GET', `${restPath(repo)}/pulls/${prId}`),
+        const p = await client.rest<RestPull>(
+          'GET',
+          `${restPath(repo)}/pulls/${prId}`,
         );
+        if (fromFork(p)) return null;
+        const pr = botPr(repo, p);
+        // One commit began at its parent, however it was merged.
+        if (!pr.merged?.commit || p.commits === 1) return pr;
+        const landed = (
+          await client.graphql<{
+            repository: { pullRequest: LandedPull | null } | null;
+          }>(LANDED_QUERY, { owner, name: repo, n: prId })
+        ).repository?.pullRequest;
+        const { onto, unsure } = landed
+          ? landedOnto(landed)
+          : { onto: null, unsure: true };
+        return {
+          ...pr,
+          merged: { ...pr.merged, onto, ...(unsure ? { unsure } : {}) },
+        };
       } catch (e) {
         if (e instanceof TrackerError && e.kind === 'not-found') return null;
         throw e;

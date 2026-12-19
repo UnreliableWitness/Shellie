@@ -109,8 +109,9 @@ export type BotPr = {
   /**
    * There for a completed pull request: the commit the merge left on the target branch, and the target's tip right
    * before it (what the merge brought is the difference of the two). Null when the tracker did not name one.
+   * `unsure`: where it began could not be told for certain, so the difference may be only a part of it.
    */
-  merged?: { commit: string | null; onto: string | null };
+  merged?: { commit: string | null; onto: string | null; unsure?: boolean };
   url: string;
 };
 

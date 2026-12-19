@@ -56,7 +56,8 @@ let prs: BotPr[];
 let refs: string[];
 let prompts: string[];
 let cloned: string[];
-let unreachable: string | null;
+/** What git says when it clones a repository's wiki, instead of cloning it. */
+let gitSays: Record<string, string>;
 let agent: (work: string, out: string) => void;
 let deps: MergedDeps;
 
@@ -132,7 +133,7 @@ beforeEach(async () => {
   refs = [];
   prompts = [];
   cloned = [];
-  unreachable = null;
+  gitSays = {};
   agent = (_work, out) =>
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(THREE));
   const real = new GitClient();
@@ -190,12 +191,7 @@ beforeEach(async () => {
               if (at !== -1) {
                 const repo = path.basename(args[args.length - 1]);
                 cloned.push(repo);
-                if (repo === unreachable)
-                  throw new GitError(
-                    args,
-                    'fatal: could not resolve host: github.com',
-                    128,
-                  );
+                if (gitSays[repo]) throw new GitError(args, gitSays[repo], 128);
               }
               return real.run(cwd, args, o);
             },
@@ -294,13 +290,13 @@ describe('the Wiki keeper on a GitHub project', () => {
   it('a wiki that cannot be reached leaves the other repositories their turn, and is asked again', async () => {
     makeWiki('web');
     hasWiki.web = true;
-    unreachable = 'web';
+    gitSays.web = 'fatal: could not resolve host: github.com';
     expect(await look()).toEqual({
       found: [found('api')],
       notFor:
         'Not for web: could not reach GitHub. Check your connection and try again.',
     });
-    unreachable = null;
+    gitSays = {};
     expect((await look()).found).toHaveLength(2);
   });
 
@@ -350,6 +346,46 @@ describe('the Wiki keeper on a GitHub project', () => {
     expect(got.notFor).toMatch(/^Not for web: .+[^.]\.$/);
     answers.web = 401;
     await expect(look()).rejects.toThrow('GitHub rejected the token');
+  });
+
+  it.each([
+    [
+      "fatal: Authentication failed for 'https://github.com/acme/web.wiki.git/'",
+      'GitHub rejected the token',
+    ],
+    ['The requested URL returned error: 429', 'request limit is reached'],
+  ])(
+    'a refused token or the request limit fails the look: %s',
+    async (stderr, why) => {
+      makeWiki('web');
+      hasWiki.web = true;
+      gitSays.web = stderr;
+      await expect(look()).rejects.toThrow(why);
+    },
+  );
+
+  it('reads all of a rebased pull request, and says when a part may be missing', async () => {
+    const repo = code.api;
+    const onto = git(repo, 'rev-parse', 'main').trim();
+    commitFile(repo, 'first.ts', 'export const first = 1;\n');
+    commitFile(repo, 'second.ts', 'export const second = 2;\n');
+    const commit = git(repo, 'rev-parse', 'main').trim();
+    let diff = '';
+    agent = (work, out) => {
+      diff = fs.readFileSync(path.join(work, 'change.diff'), 'utf8');
+      fs.writeFileSync(path.join(out, 'report.json'), '{ "nothing": true }');
+    };
+    prs = [pr('api', { merged: { commit, onto } })];
+    const whole = await mergedItem(deps, job('api'));
+    expect(diff).toContain('first.ts');
+    expect(diff).toContain('second.ts');
+    expect(store.run('g1', whole.runId!)?.notes).toEqual([]);
+    refs = [];
+    prs = [pr('api', { merged: { commit, onto: null, unsure: true } })];
+    const part = await mergedItem(deps, job('api'));
+    expect(store.run('g1', part.runId!)?.notes).toEqual([
+      'How this pull request was merged could not be told for certain: the bot may have read only a part of it',
+    ]);
   });
 
   it('a busy repository without a wiki does not push the others out of the look', async () => {

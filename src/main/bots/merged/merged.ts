@@ -74,6 +74,8 @@ const PAGE_MOVED =
   'The page was changed by someone while the bot wrote; nothing was saved, and the pull request is read again later';
 const WIKI_BUSY =
   'Others kept saving in the wiki while the bot saved; nothing was saved, and the pull request is read again later';
+const PART_READ =
+  'How this pull request was merged could not be told for certain: the bot may have read only a part of it';
 /** How often a save is tried when only other pages of a repository's wiki changed under it. */
 const SAVE_TRIES = 3;
 /** How long a wiki without pages is not asked again by the looks. */
@@ -170,9 +172,15 @@ function repoWikis(
       wiki && wiki.unusable === undefined && perRepo.noPages.get(wiki.id);
     if (before && d.now() - before.at < NO_PAGES_MS) return before.why;
     // One wiki that cannot be read is no reason to leave the other repositories' pull requests.
-    return whyUnusable(d, perRepo, place, wiki).catch((e: unknown) =>
-      e instanceof Error ? e.message : String(e),
-    );
+    return whyUnusable(d, perRepo, place, wiki).catch((e: unknown) => {
+      // The sign-in and the request limit are the same for every repository: the look fails.
+      if (
+        e instanceof TrackerRateLimited ||
+        (e instanceof TrackerError && e.kind === 'unauthorized')
+      )
+        throw e;
+      return e instanceof Error ? e.message : String(e);
+    });
   };
   return async (repo) => {
     if (!whys.has(repo)) whys.set(repo, await ask(repo));
@@ -180,7 +188,9 @@ function repoWikis(
   };
 }
 
-type Merged = BotPr & { merged: { commit: string; onto: string | null } };
+type Merged = BotPr & {
+  merged: { commit: string; onto: string | null; unsure?: boolean };
+};
 const isMerged = (pr: BotPr): pr is Merged =>
   typeof pr.merged?.commit === 'string';
 
@@ -321,7 +331,7 @@ function mergedPath(
       return (
         whyNot ??
         (d.wikiPerRepo
-          ? 'The pull request was not merged'
+          ? 'The pull request was not merged, or it comes from a fork'
           : 'The pull request was not completed, or the project has no wiki in Azure DevOps')
       );
     },
@@ -377,7 +387,15 @@ function mergedPath(
         { work: folder.work, wikiName: f.wiki.name, signal: job.signal },
       );
       return {
-        folder: { ...folder, wiki, notes: [...folder.notes, ...wiki.notes] },
+        folder: {
+          ...folder,
+          wiki,
+          notes: [
+            ...(f.pr.merged.unsure ? [PART_READ] : []),
+            ...folder.notes,
+            ...wiki.notes,
+          ],
+        },
       };
     },
     prompt: (folder, _f, job) =>

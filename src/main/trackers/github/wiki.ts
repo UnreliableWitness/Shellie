@@ -120,6 +120,8 @@ const REFUSED =
   /permission to .* denied|write access .* not granted|returned error: 403\b/i;
 /** The one 403 a person mends at the sign-in: the organization wants the token authorised. */
 const SSO = /saml/i;
+/** Too many requests: the same for every repository, and over by itself. */
+const RATE = /returned error: 429\b|rate limit/i;
 const NETWORK =
   /could not resolve|unable to access 'https?:|connection (?:timed out|refused|reset)|failed to connect|early eof|rpc failed|hung up unexpectedly/i;
 /** The remote moved since the fetch. Not `[remote rejected]`: a push the remote never takes is no conflict. */
@@ -132,7 +134,7 @@ const isOutside = (e: unknown): boolean =>
   (e instanceof GitError &&
     (e.code === null ||
       isGitAuthFailure(e.stderr) ||
-      [NOT_FOUND, REFUSED, NETWORK].some((re) => re.test(e.stderr))));
+      [RATE, NOT_FOUND, REFUSED, NETWORK].some((re) => re.test(e.stderr))));
 
 export function githubWiki(
   client: GitHubClient,
@@ -182,6 +184,11 @@ export function githubWiki(
         'GitHub did not answer in time. Try again.',
       );
     if (!(e instanceof GitError)) return e;
+    if (RATE.test(e.stderr))
+      return new TrackerRateLimited(
+        "GitHub's request limit is reached. Try again later.",
+        429,
+      );
     if (NOT_FOUND.test(e.stderr)) return missing(repo);
     if (REFUSED.test(e.stderr)) {
       if (SSO.test(e.stderr))
@@ -325,6 +332,9 @@ export function githubWiki(
         'clone',
         '--quiet',
         '--no-checkout',
+        // Whatever name the person's git config gives a clone's remote.
+        '--origin',
+        'origin',
         '-c',
         'core.longpaths=true',
         remoteUrl(repo),
@@ -392,6 +402,11 @@ export function githubWiki(
     async wikiPages(_place, repo) {
       const dir = dirOf(repo);
       const pages = await inTurn(dir, (c) => pagesNow(c, repo, dir));
+      // GitHub also takes AsciiDoc, MediaWiki and others. Without this, such a wiki would look empty to a bot.
+      if (pages.size === 0)
+        throw new TrackerNoWikiPages(
+          "This repository's wiki has no Markdown pages.",
+        );
       return [...pages.values()].map((p) => ({
         path: p.path,
         gitItemPath: `/${p.file}`,
