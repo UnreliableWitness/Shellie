@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activityText } from '../../shared/brainShare';
 import { GitClient } from '../services/GitClient';
 import { brainActivity, forgetBrainActivity } from './activity';
-import type { AzResource } from './azure/az';
-import { renderResource } from './azure/render';
 import {
   AZURE_MESSAGE,
   INDEX_MESSAGE,
@@ -178,96 +176,59 @@ describe('brainActivity', () => {
   });
 
   describe('an Azure read', () => {
-    const res = (name: string): AzResource => ({
-      id: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.App/containerApps/${name}`,
-      name,
-      type: 'Microsoft.App/containerApps',
-      location: 'westeurope',
-      tags: {},
-    });
-    const file = (name: string, signIn: string) =>
-      renderResource({
-        res: res(name),
-        environment: 'Prod',
-        group: 'rg',
-        lines: [{ label: 'Sign-in', text: signIn }],
-        props: { name },
-        kept: [],
-      });
     const overview = (at: string) =>
       `# Azure: Prod\n\nRead on ${at}\n\n## Resources\n\nNo resources.\n`;
-    const ON = 'Easy Auth on, Entra ID';
 
-    it('is its own kind, with what changed in plain words', async () => {
-      await commit(AZURE_MESSAGE, {
+    it('is its own kind, with what changed in plain words from its commit body', async () => {
+      await commit(`${AZURE_MESSAGE}\n\nProd: 1 new resource`, {
         'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
-        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', ON),
+        'sources/azure/prod/containerapps-ca-a.md': 'a',
       });
-      await commit(AZURE_MESSAGE, {
-        'sources/azure/prod/overview.md': overview('2026-12-11 09:00 UTC'),
-        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', 'off'),
-        'sources/azure/prod/containerapps-ca-b.md': file('ca-b', ON),
-      });
+      await commit(
+        `${AZURE_MESSAGE}\n\nProd: 1 new resource\nProd: sign-in turned off on ca-a`,
+        {
+          'sources/azure/prod/overview.md': overview('2026-12-11 09:00 UTC'),
+          'sources/azure/prod/containerapps-ca-a.md': 'a, off',
+          'sources/azure/prod/containerapps-ca-b.md': 'b',
+          'wiki/azure.md': '# Azure',
+        },
+      );
       await commit(AZURE_MESSAGE, {
         'sources/azure/prod/overview.md': overview('2026-12-12 09:00 UTC'),
       });
+      const run = vi.spyOn(git, 'run');
       const entries = await brainActivity(git, dir, { installId: 'me' });
       expect(
-        entries.slice(0, 3).map((e) => [e.kind, activityText(e), e.lines]),
+        entries
+          .slice(0, 3)
+          .map((e) => [e.kind, activityText(e), e.lines, e.pages]),
       ).toEqual([
-        ['azure', 'checked Azure, nothing changed', []],
+        ['azure', 'checked Azure, nothing changed', [], []],
         [
           'azure',
           'read Azure',
           ['Prod: 1 new resource', 'Prod: sign-in turned off on ca-a'],
+          // The --name-status lines after the body are still read as files.
+          [{ path: 'wiki/azure.md', added: true }],
         ],
-        ['azure', 'read Azure', ['Prod: 1 new resource']],
+        ['azure', 'read Azure', ['Prod: 1 new resource'], []],
       ]);
-      expect(entries[0].pages).toEqual([]);
-    });
-
-    it('says only "read Azure" when the changes cannot be read, and tries again next time', async () => {
-      await commit(AZURE_MESSAGE, {
-        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
-        'sources/azure/prod/containerapps-ca-a.md': file('ca-a', ON),
-      });
-      const real = git.run.bind(git);
-      const run = vi
-        .spyOn(git, 'run')
-        .mockImplementation((cwd, args, opts) =>
-          args.includes('show')
-            ? Promise.reject(new Error('no show'))
-            : real(cwd, args, opts),
-        );
-      const [e] = await brainActivity(git, dir, { installId: 'me' });
-      expect(e.kind).toBe('azure');
-      expect(e.lines).toBeUndefined();
-      expect(activityText(e)).toBe('read Azure');
-      run.mockRestore();
-      // HEAD moves: the log is read again, and the failed show was not kept.
-      await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
-      const [, again] = await brainActivity(git, dir, { installId: 'me' });
-      expect(again.lines).toEqual(['Prod: 1 new resource']);
-    });
-
-    it('lists no changes of a read that touched more than 400 files', async () => {
-      const files: Record<string, string> = {
-        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
-      };
-      for (let i = 0; i < 400; i++)
-        files[`sources/azure/prod/containerapps-ca-${i}.md`] = file(
-          `ca-${i}`,
-          ON,
-        );
-      await commit(AZURE_MESSAGE, files);
-      const run = vi.spyOn(git, 'run');
-      const [e] = await brainActivity(git, dir, { installId: 'me' });
-      expect(e.kind).toBe('azure');
-      expect(e.lines).toEqual(['401 files changed, too many to list']);
+      // Only the log: no commit is shown again.
       expect(run.mock.calls.some(([, args]) => args.includes('show'))).toBe(
         false,
       );
       run.mockRestore();
+    });
+
+    it('says only "read Azure" for a read with no body that changed a resource (made before reads wrote one)', async () => {
+      await commit(AZURE_MESSAGE, {
+        'sources/azure/prod/overview.md': overview('2026-12-10 09:00 UTC'),
+        'sources/azure/prod/containerapps-ca-a.md': 'a',
+      });
+      const [e] = await brainActivity(git, dir, { installId: 'me' });
+      expect(e.kind).toBe('azure');
+      expect(e.lines).toBeUndefined();
+      expect(activityText(e)).toBe('read Azure');
     });
   });
 
