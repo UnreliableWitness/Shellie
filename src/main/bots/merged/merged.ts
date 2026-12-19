@@ -26,6 +26,7 @@ import type {
   PullsPart,
   WikiPart,
 } from '../../trackers/Tracker';
+import { marksIn } from '../marks';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from '../pr/prepare';
 import {
   ItemFailure,
@@ -119,30 +120,14 @@ export async function lookMerged(
     .reverse();
   const found: BotFound[] = [];
   const clones = new Map<string, string | null>();
-  const marks = new Map<string, Set<string>>();
+  const marks = marksIn(d.tracker.marks, o.place, mergedMarks(o.bot.id));
   for (const pr of closed) {
     if (o.skip.includes(jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) })))
       continue;
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
-    if (!marks.has(pr.repoId))
-      marks.set(
-        pr.repoId,
-        new Set(
-          await d.tracker.marks.refsUnder(
-            o.place,
-            pr.repoId,
-            mergedMarks(o.bot.id),
-          ),
-        ),
-      );
-    if (
-      marks
-        .get(pr.repoId)
-        ?.has(mergedMark(o.bot.id, pr.id).replace(/^refs\//, ''))
-    )
-      continue;
+    if (await marks.has(pr.repoId, mergedMark(o.bot.id, pr.id))) continue;
     found.push({
       itemId: prKey(pr.id),
       takeOver: false,

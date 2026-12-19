@@ -13,6 +13,7 @@ import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
+import { marksIn } from './marks';
 import {
   blocksOf,
   botGrant,
@@ -766,20 +767,37 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     risk: riskOf(i.tags),
   });
 
-  /** The bot when it starts there (also one that is being made here); else null. */
-  const startBotOf = async (
+  /** The bot (also one that is being made here) and where it starts; null when there is no such bot. */
+  const startOf = async (
     project: string,
     botId: unknown,
-    starts: BotBlocks['starts'],
-  ): Promise<BotPage | null> => {
+  ): Promise<{ bot: BotPage; starts: BotBlocks['starts'] } | null> => {
     if (typeof botId !== 'string') return null;
     const { bots, broken } = await pagesOf(project);
     const bot =
       botId === NEW_BOT
         ? await madeBot(project, bots, broken)
         : bots.find((b) => b.id === botId);
-    return bot && blocksOf(bot).starts === starts ? bot : null;
+    return bot ? { bot, starts: blocksOf(bot).starts } : null;
   };
+
+  /** Whether a pick matches the search: its number, in `numbered`'s form, or every word of it in the title. */
+  const searchOf = (query: unknown, numbered: RegExp) => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = numbered.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    return (id: number, title: string): boolean =>
+      number
+        ? id === Number(number[1])
+        : words.every((w) => title.toLowerCase().includes(w));
+  };
+  const BUILD_NUMBER = /^(?:#|build ?)?(\d{1,9})$/;
+  const PR_NUMBER = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/;
+  /** A picks list shows a mark it could not read as no mark. */
+  const marksOrNone = (t: ReturnType<typeof trackerOf>) => ({
+    refsUnder: (place: string, repoId: string, prefix: string) =>
+      t.marks.refsUnder(place, repoId, prefix).catch((): string[] => []),
+  });
 
   /** The newest failed builds a failed-build bot can be tried on, each under its `buildKey`. */
   const buildPicks = async (
@@ -788,22 +806,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|build ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, BUILD_NUMBER);
     // A try is for seeing what the bot does: builds from before it was added count too.
     const since = new Date(
       d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
     ).toISOString();
-    const failed = (await t.builds.failedBuilds(c.project, since)).filter(
-      (b) => {
-        const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
-        return number
-          ? b.id === Number(number[1])
-          : words.every((w) => title.includes(w));
-      },
+    const failed = (await t.builds.failedBuilds(c.project, since)).filter((b) =>
+      matches(b.id, `${b.pipeline} ${b.number} ${b.branch}`),
     );
-    const marks = new Map<string, string[]>();
+    const marks = marksIn(marksOrNone(t), c.project, buildMarks(bot.id));
     const out: BotPick[] = [];
     const shown = failed.slice(0, 20);
     // A try works on any build; the list says which a real run would leave alone.
@@ -820,20 +831,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const why = team === null && unread !== null ? membersNote(unread) : null;
     const teamWhy = why !== null && why !== MEMBERS_UNREAD ? why : null;
     for (const b of shown) {
-      if (!marks.has(b.repoId))
-        marks.set(
-          b.repoId,
-          await t.marks
-            .refsUnder(c.project, b.repoId, buildMarks(bot.id))
-            .catch(() => []),
-        );
       out.push({
         id: buildKey(b.id),
         title: `${b.pipeline} ${b.number} on ${b.branch}`,
         type: b.repo,
-        state: marks
-          .get(b.repoId)
-          ?.includes(buildMark(bot.id, b.id).replace(/^refs\//, ''))
+        state: (await marks.has(b.repoId, buildMark(bot.id, b.id)))
           ? 'triaged'
           : 'new',
         changedAt: b.finishedAt,
@@ -855,15 +857,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, PR_NUMBER);
     const open = (await t.pulls.open(c.project))
-      .filter((p) =>
-        number
-          ? p.id === Number(number[1])
-          : words.every((w) => p.title.toLowerCase().includes(w)),
-      )
+      .filter((p) => matches(p.id, p.title))
       .slice(0, 20);
     const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
     return Promise.all(
@@ -908,47 +904,36 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, PR_NUMBER);
     const since = new Date(
       d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
     ).toISOString();
     const merged = (await t.pulls.closed(c.project, since))
-      .filter(
-        (p) =>
-          p.merged?.commit &&
-          (number
-            ? p.id === Number(number[1])
-            : words.every((w) => p.title.toLowerCase().includes(w))),
-      )
+      .filter((p) => p.merged?.commit && matches(p.id, p.title))
       .slice(0, 20);
-    const marks = new Map<string, Set<string>>();
-    for (const p of merged)
-      if (!marks.has(p.repoId))
-        marks.set(
-          p.repoId,
-          new Set(
-            await t.marks
-              .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
-              .catch(() => []),
-          ),
-        );
-    return merged.map((p) => ({
-      id: prKey(p.id),
-      ...withRepo(p.keyRepo),
-      title: p.title,
-      type: p.repo,
-      state: marks
-        .get(p.repoId)
-        ?.has(mergedMark(bot.id, p.id).replace(/^refs\//, ''))
-        ? ('triaged' as const)
-        : ('new' as const),
-      changedAt: p.closedAt ?? p.createdAt,
-      by: p.author,
-      size: null,
-      risk: null,
-    }));
+    const marks = marksIn(marksOrNone(t), c.project, mergedMarks(bot.id));
+    return Promise.all(
+      merged.map(async (p) => ({
+        id: prKey(p.id),
+        ...withRepo(p.keyRepo),
+        title: p.title,
+        type: p.repo,
+        state: (await marks.has(p.repoId, mergedMark(bot.id, p.id)))
+          ? ('triaged' as const)
+          : ('new' as const),
+        changedAt: p.closedAt ?? p.createdAt,
+        by: p.author,
+        size: null,
+        risk: null,
+      })),
+    );
+  };
+
+  /** What a bot can be tried on, by where it starts; one that starts on a work item picks from work items. */
+  const picksByStart: Partial<Record<BotBlocks['starts'], typeof prPicks>> = {
+    'pull-request': prPicks,
+    'merged-pull-request': mergedPicks,
+    'failed-build': buildPicks,
   };
 
   /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
@@ -1328,12 +1313,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const prBot = await startBotOf(project, botId, 'pull-request');
-      if (prBot) return prPicks(c, t, prBot, query);
-      const wikiBot = await startBotOf(project, botId, 'merged-pull-request');
-      if (wikiBot) return mergedPicks(c, t, wikiBot, query);
-      const fixBot = await startBotOf(project, botId, 'failed-build');
-      if (fixBot) return buildPicks(c, t, fixBot, query);
+      // A bot that starts on something other than a work item picks from its own list; the others from work items.
+      const start = await startOf(project, botId);
+      const picks = start && picksByStart[start.starts];
+      if (start && picks) return picks(c, t, start.bot, query);
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
@@ -1856,16 +1839,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (isPrKey(itemId)) {
         if (typeof botId === 'string') {
           // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
-          if (await startBotOf(project, botId, 'merged-pull-request'))
-            await forgiveMerged(
-              { tracker: t },
-              { place: c.project, itemId, repo, botId },
-            );
-          else
-            await forgivePr(
-              { tracker: t },
-              { place: c.project, itemId, repo, botId },
-            );
+          const forgive =
+            (await startOf(project, botId))?.starts === 'merged-pull-request'
+              ? forgiveMerged
+              : forgivePr;
+          await forgive(
+            { tracker: t },
+            { place: c.project, itemId, repo, botId },
+          );
         }
         await d.store.clearItem(project, { repo, itemId });
         d.changed();

@@ -223,15 +223,21 @@ export function shadowDone(
   };
 }
 
-/** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
-const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'pull-request';
-/** Whether it starts on a merged pull request: its work is pull requests too, kept under `prKey`. */
-const onMerged = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'merged-pull-request';
-/** Whether it starts on a failed build: its work is builds, kept under `buildKey`. */
-const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'failed-build';
+/**
+ * How a bot that starts on something other than a work item looks for its work, runs, and is tried (a bot in shadow
+ * runs as its try). Its work is pull requests (`prKey`) or builds (`buildKey`). A bot whose start has none is a
+ * keeper, a bot made of blocks or Triage, and goes the work-item way.
+ */
+type StartWiring = {
+  look: (o: {
+    project: string;
+    place: string;
+    bot: BotPage;
+    skip: string[];
+  }) => Promise<BotFound[] | { found: BotFound[]; note?: string }>;
+  run: (job: BotJob) => Promise<BotResult>;
+  tryRun: (job: BotJob) => Promise<BotResult>;
+};
 
 /** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
 export function interleave<T>(lists: T[][]): T[] {
@@ -242,6 +248,27 @@ export function interleave<T>(lists: T[][]): T[] {
 }
 
 export function startBotScheduler(d: BotSchedulerDeps) {
+  /** A new start kind is one more entry here, with its three in `BotSchedulerDeps`. */
+  const byStart: Partial<Record<BotBlocks['starts'], StartWiring>> = {
+    'pull-request': {
+      look: (o) => d.prLook(o),
+      run: (job) => d.pr(job),
+      tryRun: (job) => d.tryPr(job),
+    },
+    'merged-pull-request': {
+      look: (o) => d.mergedLook(o),
+      run: (job) => d.merged(job),
+      tryRun: (job) => d.tryMerged(job),
+    },
+    'failed-build': {
+      look: (o) => d.fixLook(o),
+      run: (job) => d.fix(job),
+      tryRun: (job) => d.tryFix(job),
+    },
+  };
+  const wiringOf = (
+    bot: Pick<BotPage, 'kind' | 'blocks'>,
+  ): StartWiring | undefined => byStart[blocksOf(bot).starts];
   const queues = new Map<string, Queued[]>();
   const statuses = new Map<string, Status>();
   const released = new Set<string>();
@@ -343,18 +370,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           staleBefore,
         }),
       );
-    if (onBuild(bot)) {
-      const looked = await d.fixLook({ project, place, bot, skip });
+    const wiring = wiringOf(bot);
+    if (wiring) {
+      const looked = await wiring.look({ project, place, bot, skip });
       if (Array.isArray(looked)) return mine(looked);
       if (looked.note) note(looked.note);
       return mine(looked.found);
     }
-    if (onMerged(bot)) {
-      const looked = await d.mergedLook({ project, place, bot, skip });
-      if (looked.note) note(looked.note);
-      return mine(looked.found);
-    }
-    if (onPr(bot)) return mine(await d.prLook({ project, place, bot, skip }));
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
     const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
     const closed = blocksOf(bot).starts === 'closed-work-item';
@@ -531,29 +553,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     try {
       // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain.
       const shadowRun = bot.shadow === true;
+      const wiring = wiringOf(bot);
       const run = shadowRun
         ? bot.kind === 'keeper'
           ? d.shadowKeeper
-          : onPr(bot)
-            ? d.tryPr
-            : onMerged(bot)
-              ? d.tryMerged
-              : onBuild(bot)
-                ? d.tryFix
-                : bot.kind === 'custom'
-                  ? d.tryCustom
-                  : d.tryItem
+          : (wiring?.tryRun ??
+            (bot.kind === 'custom' ? d.tryCustom : d.tryItem))
         : bot.kind === 'keeper'
           ? d.keeper
-          : onPr(bot)
-            ? d.pr
-            : onMerged(bot)
-              ? d.merged
-              : onBuild(bot)
-                ? d.fix
-                : bot.kind === 'custom'
-                  ? d.custom
-                  : d.triage;
+          : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
       if (!run) throw new Error('This bot cannot run in shadow here');
       result = await run({
         project,
@@ -761,15 +769,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         d.changed();
         const tried = draft ? { ...bot, ...draft } : bot;
         return (
-          onPr(tried)
-            ? d.tryPr
-            : onMerged(tried)
-              ? d.tryMerged
-              : onBuild(tried)
-                ? d.tryFix
-                : tried.kind === 'custom'
-                  ? d.tryCustom
-                  : d.tryItem
+          wiringOf(tried)?.tryRun ??
+          (tried.kind === 'custom' ? d.tryCustom : d.tryItem)
         )({
           project,
           place: info.place,

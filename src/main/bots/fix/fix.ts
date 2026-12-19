@@ -15,6 +15,7 @@ import {
 } from '../../../shared/botTracker';
 import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
 import { TrackerTeamUnread } from '../../trackers/TrackerError';
+import { marksIn } from '../marks';
 import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
 import {
   ItemFailure,
@@ -168,7 +169,7 @@ export async function lookBuilds(
     return team;
   };
   const clones = new Map<string, { path: string; main: string } | null>();
-  const marks = new Map<string, Set<string>>();
+  const marks = marksIn(d.tracker.marks, o.place, buildMarks(o.bot.id));
   for (const b of failed) {
     // Build ids are the place's on every tracker (a GitHub run's id is GitHub's): no repository in the key.
     if (o.skip.includes(jobKey({ repo: null, itemId: buildKey(b.id) })))
@@ -190,21 +191,7 @@ export async function lookBuilds(
     if (b.prId !== null && notTheTeams(b, await members())) continue;
     if (fixedToday(d, o.project, b).length >= FIX_LIMITS.perBranchPerDay)
       continue;
-    if (!marks.has(b.repoId))
-      marks.set(
-        b.repoId,
-        new Set(
-          await d.tracker.marks.refsUnder(
-            o.place,
-            b.repoId,
-            buildMarks(o.bot.id),
-          ),
-        ),
-      );
-    if (
-      marks.get(b.repoId)?.has(buildMark(o.bot.id, b.id).replace(/^refs\//, ''))
-    )
-      continue;
+    if (await marks.has(b.repoId, buildMark(o.bot.id, b.id))) continue;
     // A newer build of the pipeline there says more than this one.
     if (
       !(await d.tracker.builds.isNewestBuild(o.place, {

@@ -452,6 +452,48 @@ describe('a bot in shadow', () => {
     expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
+  it.each([
+    ['pull-request', () => prJobs, () => (openPrs = [prKey(3)]), prKey(3)],
+    [
+      'merged-pull-request',
+      () => mergedJobs,
+      () => (mergedPrs = [prKey(3)]),
+      prKey(3),
+    ],
+    [
+      'failed-build',
+      () => fixJobs,
+      () => (failedBuilds = [buildKey(3)]),
+      buildKey(3),
+    ],
+  ] as const)(
+    'a bot that starts on %s runs in shadow as its own try',
+    async (starts, made, found, itemId) => {
+      const starter: BotPage = {
+        ...bot,
+        id: 'starter',
+        kind: 'custom',
+        shadow: true,
+        blocks: {
+          starts,
+          reads: ['pull-requests'],
+          writes: [],
+          tags: [],
+          creature: 'crab',
+        },
+      };
+      pages = [{ ok: true, bot: starter }];
+      settings = { c1: on({ accepted: { starter: botGrant(starter) } }) };
+      found();
+      shadowStart();
+      await tick();
+      // The try records itself with the target negated; nothing else ran.
+      expect(made()).toMatchObject([{ itemId: -itemId, shadow: true }]);
+      expect(customJobs).toEqual([]);
+      expect(shadowJobs).toEqual([]);
+    },
+  );
+
   it('a Brain keeper in shadow runs as its own shadow run', async () => {
     const keeperBot = {
       ...bot,
