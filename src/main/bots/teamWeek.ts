@@ -92,6 +92,8 @@ export async function readTeamWeek(
 
   // Pull requests: the reviewer's marks, and the fixes opened as pull requests.
   let prs: BotPr[] = [];
+  /** The list itself was read, whatever became of the reviewer's marks. */
+  let listed = false;
   await part('pull requests', async () => {
     const [open, closed] = await Promise.all([
       t.pulls.open(o.place),
@@ -105,6 +107,7 @@ export async function readTeamWeek(
       .sort((a, b) =>
         (b.closedAt ?? b.createdAt).localeCompare(a.closedAt ?? a.createdAt),
       );
+    listed = true;
     for (const p of prs)
       // The branch an opened fix is pushed to names its build.
       if (buildOfFixBranch(p.source) !== null && p.createdAt >= since)
@@ -139,8 +142,7 @@ export async function readTeamWeek(
   // mark says no time, so it stands at the merge; a run that is still going, or failed, has its mark too.
   if (o.bots.some((b) => blocksOf(b).starts === 'merged-pull-request'))
     await part('merged pull requests', async () => {
-      if (unread.includes('pull requests'))
-        throw new Error('The pull requests were not read');
+      if (!listed) throw new Error('The pull requests were not read');
       const byRepo = new Map<string, Map<number, BotPr>>();
       for (const p of prs
         .filter((x) => x.merged && (x.closedAt ?? '') >= since)

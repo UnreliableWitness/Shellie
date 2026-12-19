@@ -1,5 +1,6 @@
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
+import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { mergedMark } from '../../shared/botWiki';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -72,7 +73,8 @@ const fakeScheduler = () => {
   const s = {
     now: null as Running,
     looked: [] as string[],
-    forgotten: [] as Parameters<Bots['forget']>[1][],
+    waits: false,
+    forgotten: [] as Parameters<Bots['forget']>[2][],
     stopped: 0,
     tries: [] as {
       project: string;
@@ -102,7 +104,12 @@ const fakeScheduler = () => {
     lookNow: async (project: string) => {
       s.looked.push(project);
     },
-    forget: (_project: string, target: Parameters<Bots['forget']>[1]) => {
+    waits: () => s.waits,
+    forget: (
+      _project: string,
+      _botId: string,
+      target: Parameters<Bots['forget']>[2],
+    ) => {
       s.forgotten.push(target);
     },
     busy: () => s.busy,
@@ -1486,6 +1493,46 @@ describe('the Brain keeper on the screens', () => {
     expect(scheduler.s.looked).toEqual([P]);
     expect(deleted).toEqual([mergedMark('wiki-keeper', 8)]);
     expect(store.skippedItems(P, 3_600_000)).toEqual([]);
+
+    // An old failed row: a newer run waits, is going or posted, so its mark stays and nothing is asked for.
+    const retry = (repo: string | null = null) =>
+      h({ tracker })['bot:retry'](P, prKey(8), 'wiki-keeper', repo);
+    const wiki = (over: Partial<BotRun>) =>
+      run({ botId: 'wiki-keeper', itemId: prKey(8), ...over });
+    await store.start(P, wiki({ id: 'old', outcome: 'failed', posted: false }));
+    deleted.length = 0;
+    scheduler.s.looked = [];
+    scheduler.s.waits = true;
+    await expect(retry()).rejects.toThrow(NEWER_GOING);
+    scheduler.s.waits = false;
+    await store.start(P, wiki({ id: 'new', outcome: 'posted' }));
+    await expect(retry()).rejects.toThrow(NEWER_DONE);
+    expect((await h()['bot:run'](P, 'old'))?.newer).toBe(NEWER_DONE);
+    expect(deleted).toEqual([]);
+    expect(scheduler.s.looked).toEqual([]);
+    // The same number in another repository is another pull request.
+    await retry('web');
+    expect(deleted).toHaveLength(1);
+  });
+
+  it('two clicks on Try again take the mark off once', async () => {
+    await h()['bot:add'](P, 'wiki-keeper');
+    let asked = 0;
+    const tracker = () =>
+      overlay(
+        deps().tracker(P)!,
+        inParts({
+          'pulls.forBot': async () => {
+            asked += 1;
+            return null;
+          },
+        }),
+      );
+    const handlers = h({ tracker });
+    const click = () => handlers['bot:retry'](P, prKey(8), 'wiki-keeper');
+    const both = await Promise.allSettled([click(), click()]);
+    expect(both.map((b) => b.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(asked).toBe(1);
   });
 
   it('a failed-build bot is tried on failed builds, its fix waits in the view, and the colleague decides', async () => {

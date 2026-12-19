@@ -1287,13 +1287,41 @@ describe('the bot scheduler', () => {
     await s.lookNow('c1');
     expect(jobs.map((j) => j.itemId)).toEqual([7]);
     // Another target, or the same number in a repository, is not this one.
-    s.forget('c1', { itemId: 8, repo: null });
-    s.forget('c1', { itemId: 7, repo: 'web' });
+    s.forget('c1', 'triage', { itemId: 8, repo: null });
+    s.forget('c1', 'triage', { itemId: 7, repo: 'web' });
     await s.lookNow('c1');
     expect(jobs).toHaveLength(1);
-    s.forget('c1', { itemId: 7, repo: null });
+    s.forget('c1', 'triage', { itemId: 7, repo: null });
     await s.lookNow('c1');
     expect(jobs.map((j) => j.itemId)).toEqual([7, 7]);
+  });
+
+  it('a target waits from the moment it is given back until its run ends', async () => {
+    const seven = { itemId: 7, repo: null };
+    candidates = [8, 7];
+    let during: boolean | null = null;
+    const s = start({
+      triage: async (job) => {
+        if (job.itemId === 7) during = s.waits('c1', 'triage', seven);
+        return { outcome: 'posted', runId: 'r' };
+      },
+    });
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
+    s.forget('c1', 'triage', seven);
+    expect(s.waits('c1', 'triage', seven)).toBe(true);
+    expect(s.waits('c1', 'guard', seven)).toBe(false);
+    expect(s.waits('c1', 'triage', { itemId: 7, repo: 'web' })).toBe(false);
+    // Looked for, and second in the line.
+    await s.lookNow('c1');
+    expect(s.waits('c1', 'triage', seven)).toBe(true);
+    await tick();
+    expect(during).toBe(true);
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
+    // A look that does not find it any more: it waits for nothing.
+    candidates = [];
+    s.forget('c1', 'triage', seven);
+    await s.lookNow('c1');
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
   });
 
   it('says which bot is running, before its run is recorded', async () => {

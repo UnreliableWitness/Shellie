@@ -318,6 +318,21 @@ describe('what the bots did on every computer this week', () => {
       expect(refs).toHaveLength(REPOS_READ);
     });
 
+    it('shows them also when only the reviewer’s marks could not be read', async () => {
+      const { t } = fake({
+        closed: async () => [pr(9, { closedAt: iso(3), merged })],
+        prMarks: async () => {
+          throw new Error('denied');
+        },
+        refsWithCreator: async () => [
+          { name: 'shellie/bots/wiki-keeper/pr-9', creator: null },
+        ],
+      });
+      const week = await read([page('pr-reviewer'), page('wiki-keeper')], t);
+      expect(week.unread).toEqual(['pull requests']);
+      expect(week.did.map((d) => d.kind)).toContain('merged-read');
+    });
+
     it('says so when the marks, or the pull requests, could not be read', async () => {
       const denied = fake({
         closed: async () => [pr(9, { closedAt: iso(3), merged })],

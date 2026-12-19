@@ -283,6 +283,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const lastRan = new Map<string, number>();
   /** Items left alone for an hour, by `project:key` (`jobKey`), and since when: the person stopped them, or the setup failed on them. */
   const stopped = new Map<string, number>();
+  /** What the person gave back and no look was made for yet, by `givenKey`: it waits for its run. */
+  const given = new Set<string>();
+  const givenKey = (
+    project: string,
+    botId: string,
+    t: { itemId: number; repo?: string | null },
+  ) => `${project}:${botId}:${keyOf(t)}`;
   /** Projects whose last look failed: the next look that works takes that failure back. */
   const lookFailed = new Set<string>();
   /** Per project, how many looks it had: which bot's items go first in the next one. */
@@ -482,6 +489,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         ]),
       ];
       const staleBefore = new Date(now - STALE_CLAIM_MS).toISOString();
+      // What is given back while this look goes waits for the next one.
+      const lookedFor = [...given].filter((k) => k.startsWith(`${project}:`));
       // Each bot looks for its own kind of work. A look that fails is that bot's: it waits with its reason and the
       // others carry on. Only when every look fails (no network) is it the project's failure.
       const lists: Queued[][] = [];
@@ -517,6 +526,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
       lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
       queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
+      // From here the line says what waits.
+      queues.set(project, queue);
+      for (const k of lookedFor) given.delete(k);
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
@@ -690,9 +702,31 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     /** The person gives a target back to the bots: it is not left alone for the rest of its hour. */
     forget(
       project: string,
+      botId: string,
       target: { itemId: number; repo: string | null },
     ): void {
       stopped.delete(`${project}:${keyOf(target)}`);
+      given.add(givenKey(project, botId, target));
+    },
+    /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */
+    waits(
+      project: string,
+      botId: string,
+      target: { itemId: number; repo: string | null },
+    ): boolean {
+      const same = (t: {
+        botId: string;
+        itemId: number;
+        repo?: string | null;
+      }) => t.botId === botId && keyOf(t) === keyOf(target);
+      return (
+        given.has(givenKey(project, botId, target)) ||
+        (queues.get(project) ?? []).some(same) ||
+        (current !== null &&
+          !current.isTry &&
+          current.project === project &&
+          same(current))
+      );
     },
     /** Looks at the project now instead of when the five minutes are over. */
     lookNow(project: string): Promise<void> {

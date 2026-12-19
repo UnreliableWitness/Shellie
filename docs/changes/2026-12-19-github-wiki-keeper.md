@@ -35,6 +35,7 @@ The "comes in a later release" gate is gone. The Wiki keeper is offered, added, 
 Found in the app walk. They were already there, on Azure DevOps too:
 
 - "Try again" works at once. The scheduler kept a target it had given back on a list in memory for an hour, and "Try again" did not take it off. This goes for every kind of bot. A failed build is now looked at right away too.
+- "Try again" on an old failed run does nothing when a newer run of the same bot on the same target waits, is going or posted. It says "A newer run already handled this." and leaves the mark, so one click never pays for a second read or adds a passage twice. The button is not shown where Shellie knows it. This goes by the runs of this computer: a colleague's run is not known here.
 - "The team this week" shows the bots that start on a merged pull request: which pull request, and whose computer. The marks hold no time, so a row stands at the moment of the merge. A run that is still going or failed has its mark too and shows as well. The newest 50 merged pull requests are read, in at most 10 repositories.
 - The strip names the bot that is working from the first moment, and on GitHub the repository. It said "Triaging" for every bot until the run was recorded, and always for the Brain keeper.
 - The page of a run that added a passage or made a page no longer says that a passage was on the page. It says what the change is.

@@ -306,6 +306,8 @@ export type BotRunLog = {
 };
 
 export type BotRunView = {
+  /** On a failed run whose target a newer run has or had (`newerRun`): why it cannot be tried again. */
+  newer?: string;
   run: BotRunDetail;
   bot: BotPage | null;
   itemUrl: string | null;

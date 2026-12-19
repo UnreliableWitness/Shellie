@@ -18,6 +18,7 @@ import type {
 } from '../../shared/botView';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
+import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { useStore } from '../store';
 import {
   botCard,
@@ -405,6 +406,35 @@ describe('the Bots page', () => {
       await screen.findByRole('button', { name: 'Try again' }),
     );
     expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage', null]]);
+  });
+
+  it('does not offer Try again on a failed run that a newer one took care of', async () => {
+    const failed = { outcome: 'failed' as const, reason: 'No report' };
+    open(
+      botsView({
+        runs: [
+          botRow({ id: 'n', itemId: 413 }),
+          botRow({ id: 'w', itemId: 413, repo: 'web', ...failed }),
+          botRow({ id: 'o', itemId: 413, ...failed }),
+          botRow({ id: 'g', itemId: 414, ...failed }),
+        ],
+        // Working again on 414, before its run has a row.
+        running: {
+          runId: null,
+          botId: 'triage',
+          itemId: 414,
+          itemTitle: null,
+          startedAt: null,
+          kind: 'run',
+          step: null,
+        },
+      }),
+    );
+    render(<BotsScreen />);
+    // Only web#413 is left to try.
+    expect(
+      await screen.findAllByRole('button', { name: 'Try again' }),
+    ).toHaveLength(1);
   });
 
   it('a long title is cut on its own; the number beside it stays whole', async () => {
@@ -2287,6 +2317,31 @@ describe('one run', () => {
     expect(
       await screen.findByRole('button', { name: 'Given to the bots again' }),
     ).toBeDisabled();
+  });
+
+  it('a failed run that a newer one took care of says so and has no Try again; a refusal shows', async () => {
+    const first = own(failed(), {
+      'bot:run': () => ({
+        run: failed(),
+        bot: botCard().bot,
+        itemUrl: null,
+        newer: NEWER_DONE,
+      }),
+    });
+    const { unmount } = render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText(NEWER_DONE)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(callsOf(first.calls, 'bot:retry')).toEqual([]);
+    unmount();
+    own(failed(), {
+      'bot:retry': () => {
+        throw new Error(NEWER_GOING);
+      },
+    });
+    render(<BotRunScreen runId="r1" />);
+    await screen.findByRole('button', { name: 'Try again' });
+    await click('Try again');
+    expect(await screen.findByText(NEWER_GOING)).toBeVisible();
   });
 
   it('a Brain keeper’s run says it checked, not triaged', async () => {
