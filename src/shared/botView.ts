@@ -269,7 +269,12 @@ export type BotTeamDid = {
   at: string;
   /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
   botId: string | null;
-  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  kind:
+    | 'reviewed'
+    | 'merged-read'
+    | 'build-read'
+    | 'fix-opened'
+    | 'item-checked';
   /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
   what: string;
   /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */

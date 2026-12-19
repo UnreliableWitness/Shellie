@@ -611,7 +611,11 @@ function OwnRun({
                           ? 'The log of the failed step and the code. Shellie did not build or test this fix; the next build will.'
                           : wiki
                             ? wiki.change
-                              ? 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
+                              ? wiki.change.kind === 'new'
+                                ? 'The wiki had no page there when the bot read it. Whether the words are right is yours to judge.'
+                                : wiki.change.kind === 'append'
+                                  ? 'The passage goes at the end of the page; the rest of the page stays. Whether the words are right is yours to judge.'
+                                  : 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
                               : 'It found nothing in the wiki that the pull request made untrue.'
                             : custom.nothing
                               ? 'It had nothing to say.'

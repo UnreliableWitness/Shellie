@@ -1276,6 +1276,45 @@ describe('the bot scheduler', () => {
     });
   });
 
+  it('a target given back is left for an hour, unless the person tries it again', async () => {
+    candidates = [7];
+    results = [
+      { outcome: 'failed', kind: 'setup', reason: 'git', runId: 'r' },
+      { outcome: 'posted', runId: 'r2' },
+    ];
+    const s = start();
+    await tick();
+    await s.lookNow('c1');
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    // Another target, or the same number in a repository, is not this one.
+    s.forget('c1', { itemId: 8, repo: null });
+    s.forget('c1', { itemId: 7, repo: 'web' });
+    await s.lookNow('c1');
+    expect(jobs).toHaveLength(1);
+    s.forget('c1', { itemId: 7, repo: null });
+    await s.lookNow('c1');
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 7]);
+  });
+
+  it('says which bot is running, before its run is recorded', async () => {
+    candidates = [7];
+    let seen: unknown = null;
+    const s = start({
+      triage: async () => {
+        seen = s.running();
+        return { outcome: 'posted', runId: 'r' };
+      },
+    });
+    await tick();
+    expect(seen).toEqual({
+      project: 'c1',
+      botId: 'triage',
+      itemId: 7,
+      repo: null,
+      runId: null,
+    });
+  });
+
   it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {
     const fixer: BotPage = {
       id: 'ci-fixer',

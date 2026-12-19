@@ -14,6 +14,8 @@ export function didWords(d: BotTeamDid, v: BotsView): string {
   switch (d.kind) {
     case 'reviewed':
       return `Read ${d.what}`;
+    case 'merged-read':
+      return `Read merged ${d.what}`;
     case 'build-read':
       return `Read the failed build ${d.what}`;
     case 'fix-opened':

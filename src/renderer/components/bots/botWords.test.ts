@@ -60,6 +60,38 @@ describe('how the bots are doing now, in the words of the boards', () => {
       nowLine(botsView({ running: { ...running, kind: 'try' } }), null).text,
     ).toBe('Trying Triage on #418');
   });
+  it('names the bot that works and, on GitHub, the repository; never Triage for another', () => {
+    const wiki = readyBot('wiki-keeper')!;
+    const bots = [
+      botCard({
+        bot: {
+          ...botCard().bot,
+          id: 'wiki-keeper',
+          name: 'Wiki keeper',
+          kind: 'custom',
+          blocks: wiki.blocks,
+        },
+      }),
+    ];
+    // Before the run is recorded: no title, no time.
+    const early = {
+      ...running,
+      runId: null,
+      itemTitle: null,
+      startedAt: null,
+      itemId: prKey(27),
+    };
+    const text = (over: object) =>
+      nowLine(botsView({ bots, running: { ...early, ...over } }), null).text;
+    expect(text({ botId: 'wiki-keeper', repo: 'web' })).toBe(
+      `Wiki keeper is reading ${itemName(prKey(27), null, 'web')}`,
+    );
+    expect(itemName(prKey(27), null, 'web')).toContain('web');
+    expect(text({ botId: 'wiki-keeper', repo: 'web', kind: 'try' })).toBe(
+      `Trying Wiki keeper on ${itemName(prKey(27), null, 'web')}`,
+    );
+    expect(text({ botId: 'gone' })).toMatch(/^A bot is reading /);
+  });
   it('a colleague’s computer is working', () => {
     const team = botTeam({
       claims: [

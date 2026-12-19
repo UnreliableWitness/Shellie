@@ -303,6 +303,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   };
   let current: {
     project: string;
+    /** The bot that has the turn; empty for an ask. */
+    botId: string;
     itemId: number;
     repo: string | null;
     abort: AbortController;
@@ -540,6 +542,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const abort = new AbortController();
     current = {
       project,
+      botId: bot.id,
       itemId: next.itemId,
       repo: next.repo ?? null,
       abort,
@@ -659,12 +662,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     running(): {
       project: string;
+      /** Known before the run has its record (`runId`). */
+      botId: string;
       itemId: number;
       repo: string | null;
       runId: string | null;
     } | null {
       if (!current || current.isAsk) return null;
-      const { project, itemId, repo } = current;
+      const { project, botId, itemId, repo } = current;
       const run = d.store
         .unfinished()
         .find(
@@ -673,7 +678,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             u.run.itemId === itemId &&
             (u.run.repo ?? null) === repo,
         );
-      return { project, itemId, repo, runId: run?.run.id ?? null };
+      return { project, botId, itemId, repo, runId: run?.run.id ?? null };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
@@ -681,6 +686,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         stopped.set(`${current.project}:${keyOf(current)}`, d.now());
       abortRun();
       await chain;
+    },
+    /** The person gives a target back to the bots: it is not left alone for the rest of its hour. */
+    forget(
+      project: string,
+      target: { itemId: number; repo: string | null },
+    ): void {
+      stopped.delete(`${project}:${keyOf(target)}`);
     },
     /** Looks at the project now instead of when the five minutes are over. */
     lookNow(project: string): Promise<void> {
@@ -717,6 +729,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       busy = true;
       current = {
         project,
+        botId: '',
         itemId: 0,
         repo: null,
         abort,
@@ -763,7 +776,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const model = botsOf(d.settings(), project).model;
         if (!model) throw new Error('Choose a model first');
         const abort = new AbortController();
-        current = { project, itemId, repo, abort, isTry: true };
+        current = {
+          project,
+          botId: bot.id,
+          itemId,
+          repo,
+          abort,
+          isTry: true,
+        };
         d.changed();
         const tried = draft ? { ...bot, ...draft } : bot;
         return (

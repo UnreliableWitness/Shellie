@@ -6,6 +6,7 @@ import {
 import { blocksOf, type BotPage } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
+import { parseMergedMark } from '../../shared/botWiki';
 import type { BotPr } from '../../shared/botTracker';
 import { mapLimit } from '../async';
 import type {
@@ -21,16 +22,20 @@ import type {
  *
  *   open pull requests (1) and pull requests closed this week (1)
  *   the bots' marks on at most `PRS_READ` of them (each 1): the reviewer's `checked` marks, and whose computer
+ *   the bots' marks on this week's merged pull requests, in at most `REPOS_READ` of their repositories (each 1)
  *   the project's repositories (1), and the bots' build marks in at most `REPOS_READ` of them (each 1)
  *   the marked builds (1): their pipeline, number and date
  *   the work items the work item bots marked this week: one query and one read (2)
  *
- * That is at most 2 + 25 + 1 + 10 + 1 + 2 = 41 requests. A fix a colleague pushed to a pull request's branch is not
+ * That is at most 2 + 25 + 10 + 1 + 10 + 1 + 2 = 51 requests; on GitHub, whose computer made a mark is one more for
+ * each mark shown. A fix a colleague pushed to a pull request's branch is not
  * marked in Azure DevOps, and a fix kept on a computer never leaves it: only an opened fix pull request shows.
  */
 export const TEAM_WEEK_MS = 7 * 24 * 60 * 60_000;
 export const PRS_READ = 25;
 export const REPOS_READ = 10;
+/** The most merged pull requests whose marks are read, newest first. */
+export const MERGED_READ = 50;
 /** The most marked builds read, newest first. */
 export const BUILDS_READ = 100;
 /** How long a read is kept before the view reads again. */
@@ -129,6 +134,50 @@ export async function readTeamWeek(
             url: p.url,
           });
   });
+
+  // Merged pull requests a bot read: its mark in the pull request's repository, with who made it. As for a build, the
+  // mark says no time, so it stands at the merge; a run that is still going, or failed, has its mark too.
+  if (o.bots.some((b) => blocksOf(b).starts === 'merged-pull-request'))
+    await part('merged pull requests', async () => {
+      if (unread.includes('pull requests'))
+        throw new Error('The pull requests were not read');
+      const byRepo = new Map<string, Map<number, BotPr>>();
+      for (const p of prs
+        .filter((x) => x.merged && (x.closedAt ?? '') >= since)
+        .slice(0, MERGED_READ)) {
+        const mine = byRepo.get(p.repoId) ?? new Map<number, BotPr>();
+        byRepo.set(p.repoId, mine.set(p.id, p));
+      }
+      await mapLimit(
+        [...byRepo].slice(0, REPOS_READ),
+        5,
+        async ([repoId, mine]) => {
+          const prOf = (name: string) => {
+            const x = parseMergedMark(name);
+            const p = x && mine.get(x.prId);
+            return p ? { botId: x.botId, p } : null;
+          };
+          const marks = await t.marks.refsWithCreator(
+            o.place,
+            repoId,
+            BOT_MARKS_PREFIX,
+            (names) => names.filter((n) => prOf(n) !== null),
+          );
+          for (const m of marks) {
+            const x = prOf(m.name);
+            if (x)
+              did.push({
+                at: x.p.closedAt ?? x.p.createdAt,
+                botId: x.botId,
+                kind: 'merged-read',
+                what: `pull request ${prName(x.p)}: ${x.p.title}`,
+                by: m.creator,
+                url: x.p.url,
+              });
+          }
+        },
+      );
+    });
 
   // Failed builds a bot took: its mark in the build's repository, with who made it.
   if (o.bots.some((b) => blocksOf(b).starts === 'failed-build'))

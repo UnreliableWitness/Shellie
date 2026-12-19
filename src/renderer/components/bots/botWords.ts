@@ -283,17 +283,20 @@ export function nowLine(
 ): BotLine {
   if (v.running) {
     const r = v.running;
-    const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
-    const name = bot?.name ?? 'Triage';
+    const bot = [...v.bots, ...(v.making ? [v.making] : [])].find(
+      (b) => r.botId !== null && (b.asId ?? b.bot.id) === r.botId,
+    )?.bot;
+    const name = bot?.name ?? 'A bot';
+    const on = item(r.itemId, r.itemTitle, r.repo);
     const since = r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined;
     return {
       tone: 'work',
       text:
         r.kind === 'try'
-          ? `Trying ${name} on ${item(r.itemId, r.itemTitle)}`
-          : bot?.kind === 'custom'
-            ? `${name} is reading ${item(r.itemId, r.itemTitle)}`
-            : `Triaging ${item(r.itemId)}`,
+          ? `Trying ${bot?.name ?? 'a bot'} on ${on}`
+          : bot?.kind === 'triage'
+            ? `Triaging ${on}`
+            : `${name} is reading ${on}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
     };

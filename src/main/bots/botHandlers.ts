@@ -583,7 +583,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const asked = tries.get(project);
     return {
       runId: now.runId,
-      botId: run?.botId ?? null,
+      botId: run?.botId ?? now.botId,
       itemId: now.itemId,
       ...withRepo(now.repo),
       itemTitle: run?.itemTitle ?? null,
@@ -1820,11 +1820,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const c = connectionOf(project);
       const t = trackerOf(project);
       const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
+      /** This computer forgets that it left the target, in its files and in the scheduler, and looks now. */
+      const again = async (inRepo: string | null): Promise<void> => {
+        const target = { itemId, repo: inRepo };
+        await d.store.clearItem(project, target);
+        d.bots()?.forget(project, target);
+        d.changed();
+        void d
+          .bots()
+          ?.lookNow(project)
+          .catch(() => undefined);
+      };
       // A build is tried once across computers; here it is only this computer that forgets it left it.
       if (isBuildKey(itemId)) {
-        await d.store.clearItem(project, itemId);
-        d.changed();
-        return;
+        return again(null);
       }
       // A pull request has no tag to take off: the bot's failed marks come off its newest version.
       if (isPrKey(itemId)) {
@@ -1839,13 +1848,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             { place: c.project, itemId, repo, botId },
           );
         }
-        await d.store.clearItem(project, { repo, itemId });
-        d.changed();
-        void d
-          .bots()
-          ?.lookNow(project)
-          .catch(() => undefined);
-        return;
+        return again(repo);
       }
       const tags = await tagsOfBot(project, botId);
       const item = await t.items.forBot(c.project, itemId, repo);
@@ -1859,12 +1862,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         if (r === 'moved')
           throw new Error('The item changed just now; try again');
       }
-      await d.store.clearItem(project, { repo, itemId });
-      d.changed();
-      void d
-        .bots()
-        ?.lookNow(project)
-        .catch(() => undefined);
+      await again(repo);
     },
   };
 

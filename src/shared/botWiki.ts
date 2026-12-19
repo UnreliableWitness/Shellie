@@ -22,6 +22,13 @@ export const mergedMark = (botId: string, prId: number): string =>
   `refs/shellie/bots/${botId}/pr-${prId}`;
 export const mergedMarks = (botId: string): string =>
   `shellie/bots/${botId}/pr-`;
+/** The bot and pull request of a `mergedMark`, with or without `refs/`; null for any other name. */
+export function parseMergedMark(
+  ref: string,
+): { botId: string; prId: number } | null {
+  const m = /^(?:refs\/)?shellie\/bots\/([a-z][a-z0-9-]*)\/pr-(\d+)$/.exec(ref);
+  return m ? { botId: m[1], prId: Number(m[2]) } : null;
+}
 
 /** One change to the wiki, as the bot proposed it and Shellie checked it. */
 export type WikiChange = {

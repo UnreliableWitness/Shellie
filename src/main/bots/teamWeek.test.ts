@@ -244,6 +244,101 @@ describe('what the bots did on every computer this week', () => {
     expect(Math.min(...asked[0])).toBe(51);
   });
 
+  describe('a bot that starts on merged pull requests', () => {
+    const merged = { commit: 'c', onto: null };
+
+    it('its marks on the week’s merged pull requests, with whose computer', async () => {
+      const refs: string[] = [];
+      const { t, asked } = fake({
+        open: async () => [pr(12)],
+        closed: async () => [
+          pr(9, { closedAt: iso(3), merged }),
+          pr(8, { closedAt: iso(4), merged }),
+          // Abandoned: no bot of this kind reads it.
+          pr(7, { closedAt: iso(1) }),
+        ],
+        refsWithCreator: async (
+          _p: string,
+          repo: string,
+          _prefix: string,
+          pick: (names: string[]) => string[],
+        ) => {
+          refs.push(repo);
+          return pick([
+            'shellie/bots/wiki-keeper/pr-9',
+            'shellie/bots/wiki-keeper/pr-7',
+            // Merged before the week.
+            'shellie/bots/wiki-keeper/pr-2',
+            'shellie/bots/ci-fixer/build-9',
+          ]).map((name) => ({ name, creator: 'Anna Peeters' }));
+        },
+      });
+      const week = await read([page('wiki-keeper')], t);
+      expect(week.did).toEqual([
+        {
+          at: iso(3),
+          botId: 'wiki-keeper',
+          kind: 'merged-read',
+          what: 'pull request 9: Change 9',
+          by: 'Anna Peeters',
+          url: 'https://ado.example/pr/9',
+        },
+      ]);
+      expect(week.unread).toEqual([]);
+      expect(refs).toEqual(['r1']);
+      expect(asked).toEqual([]);
+    });
+
+    it('on GitHub #3 of two repositories are two, and the repositories asked are bounded', async () => {
+      const refs: string[] = [];
+      const { t } = fake({
+        open: async () => [],
+        closed: async () =>
+          Array.from({ length: 30 }, (_, i) =>
+            pr(3, {
+              repo: `web${i}`,
+              repoId: `web${i}`,
+              keyRepo: `web${i}`,
+              closedAt: iso(1 + i / 100),
+              merged,
+              url: `u${i}`,
+            }),
+          ),
+        refsWithCreator: async (_p: string, repo: string) => {
+          refs.push(repo);
+          return repo === 'web1'
+            ? [{ name: 'shellie/bots/wiki-keeper/pr-3', creator: null }]
+            : [];
+        },
+      });
+      const week = await read([page('wiki-keeper')], t);
+      expect(week.did.map((d) => [d.what, d.url])).toEqual([
+        ['pull request web1#3: Change 3', 'u1'],
+      ]);
+      expect(refs).toHaveLength(REPOS_READ);
+    });
+
+    it('says so when the marks, or the pull requests, could not be read', async () => {
+      const denied = fake({
+        closed: async () => [pr(9, { closedAt: iso(3), merged })],
+        refsWithCreator: async () => {
+          throw new Error('denied');
+        },
+      });
+      expect((await read([page('wiki-keeper')], denied.t)).unread).toEqual([
+        'merged pull requests',
+      ]);
+      const down = fake({
+        closed: async () => {
+          throw new Error('offline');
+        },
+      });
+      await expect(read([page('wiki-keeper')], down.t)).rejects.toThrow(
+        'could not be asked',
+      );
+    });
+  });
+
   it('asks only what the crew can have done, says what it could not read, and fails when nothing could be read', async () => {
     const { t, asked } = fake();
     expect((await read([triage], t)).did.map((d) => d.kind)).toEqual([

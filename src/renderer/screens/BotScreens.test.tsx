@@ -3263,6 +3263,32 @@ describe('a bot that starts on a merged pull request', () => {
     expect(callsOf(api.calls, 'bot:postTry')).toEqual([['w1']]);
   });
 
+  it.each([
+    ['replace', /^The passage was on the page, once,/],
+    ['append', /^The passage goes at the end of the page/],
+    ['new', /^The wiki had no page there/],
+  ] as const)('what a %s rests on', async (kind, says) => {
+    const change = {
+      ...CHANGE,
+      kind,
+      find: kind === 'replace' ? CHANGE.find : null,
+    };
+    open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run: wikiRun({
+          wiki: { ...wikiRun().wiki!, change },
+          wikiChange: change,
+        }),
+        bot: wikiKeeperCard().bot,
+        itemUrl: null,
+      }),
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(await screen.findByText(says)).toBeVisible();
+    if (kind !== 'replace')
+      expect(screen.queryByText(/The passage was on the page/)).toBeNull();
+  });
+
   it('a run that saved reads as the change, with a way to the page', async () => {
     const api = open(withWikiKeeper(), botTeam(), {
       'bot:run': () => ({
@@ -3920,6 +3946,14 @@ describe('the team this week', () => {
                 url: 'https://ado.example/build/31',
               },
               {
+                at: '2026-12-04T12:00:00.000Z',
+                botId: 'wiki-keeper',
+                kind: 'merged-read',
+                what: 'pull request web#27: Retry uploads',
+                by: null,
+                url: null,
+              },
+              {
                 at: '2026-12-04T10:00:00.000Z',
                 botId: 'triage',
                 kind: 'item-checked',
@@ -3936,6 +3970,9 @@ describe('the team this week', () => {
     render(<BotTeamWeekScreen />);
     expect(
       await screen.findByText('Read pull request 12, version 2: Retry uploads'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Read merged pull request web#27: Retry uploads'),
     ).toBeVisible();
     expect(screen.getByText('Anna’s computer')).toBeVisible();
     expect(

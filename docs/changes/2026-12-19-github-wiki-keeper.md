@@ -30,6 +30,15 @@ The bot (`src/main/bots/merged/merged.ts`):
 
 The "comes in a later release" gate is gone. The Wiki keeper is offered, added, tried and run in a GitHub project like any bot.
 
+## Bot fixes that came along
+
+Found in the app walk. They were already there, on Azure DevOps too:
+
+- "Try again" works at once. The scheduler kept a target it had given back on a list in memory for an hour, and "Try again" did not take it off. This goes for every kind of bot. A failed build is now looked at right away too.
+- "The team this week" shows the bots that start on a merged pull request: which pull request, and whose computer. The marks hold no time, so a row stands at the moment of the merge. A run that is still going or failed has its mark too and shows as well. The newest 50 merged pull requests are read, in at most 10 repositories.
+- The strip names the bot that is working from the first moment, and on GitHub the repository. It said "Triaging" for every bot until the run was recorded, and always for the Brain keeper.
+- The page of a run that added a passage or made a page no longer says that a passage was on the page. It says what the change is.
+
 ## Verified
 
 - `npm run typecheck`, `npm run lint`, `npm test`.
