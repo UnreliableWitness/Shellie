@@ -176,6 +176,17 @@ describe('githubWiki', () => {
     );
   });
 
+  it('a fresh read fetches, however short ago the last one was', async () => {
+    const wiki = make();
+    await wiki.wikiPages('web', 'web');
+    push('Home.md', 'Hello\n');
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    const fresh = await wiki.wikiPage('web', 'web', '/Home', { fresh: true });
+    expect(fresh?.content).toBe('Hello\n');
+  });
+
   it('saves a page as a commit by the person', async () => {
     const wiki = make();
     const page = await wiki.wikiPage('web', 'web', '/My Page');

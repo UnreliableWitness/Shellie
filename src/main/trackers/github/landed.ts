@@ -28,6 +28,9 @@ const COMMIT =
   'oid message authoredDate committedDate committedViaWeb author { email } parents(first: 2) { totalCount nodes { oid } }';
 export const LANDED_QUERY = `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) { commits(last: ${LANDED_MAX}) { totalCount nodes { commit { ${COMMIT} } } } mergeCommit { ${COMMIT} history(first: ${LANDED_MAX}) { nodes { ${COMMIT} } } } } } }`;
 
+/** One rebase makes its copies together: a copy this much older than the last was left by an earlier merge. */
+const TOGETHER_MS = 60_000;
+
 /** What a rebase keeps of a commit. */
 const keyOf = (c: LandedCommit): string =>
   JSON.stringify([c.authoredDate, c.author?.email ?? null, c.message.trim()]);
@@ -50,12 +53,19 @@ export function landedOnto(p: LandedPull): {
     if (c.parents.totalCount < 2)
       left.set(keyOf(c), (left.get(keyOf(c)) ?? 0) + 1);
   const unread = p.commits.totalCount > own.length;
+  // Commits pushed as they were keep the dates they were made on.
+  const copied = !own.some((c) => c.oid === tip.oid);
   const onTarget = new Map(tip.history.nodes.map((c) => [c.oid, c]));
   let onto: string | null = null;
   let at: LandedCommit | undefined = tip;
   while (at && at.parents.totalCount === 1) {
     const n = left.get(keyOf(at)) ?? 0;
     if (n === 0) break;
+    if (
+      copied &&
+      Date.parse(tip.committedDate) - Date.parse(at.committedDate) > TOGETHER_MS
+    )
+      break;
     if (n === 1) left.delete(keyOf(at));
     else left.set(keyOf(at), n - 1);
     onto = at.parents.nodes[0].oid;

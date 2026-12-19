@@ -410,11 +410,15 @@ export type TrackerWikiPage = AdoWikiPage;
 export interface WikiPart {
   wikis(place: string): Promise<TrackerWiki[]>;
   wikiPages(place: string, wikiId: string): Promise<TrackerWikiPage[]>;
-  /** One page with its text and ETag; null when the wiki has no page there. */
+  /**
+   * One page with its text and ETag; null when the wiki has no page there. `fresh`: as the tracker has it now, for
+   * the read a save is made on; a provider that always asks (Azure DevOps) does nothing more for it.
+   */
   wikiPage(
     place: string,
     wikiId: string,
     path: string,
+    o?: { fresh?: boolean },
   ): Promise<BotWikiPage | null>;
   /** Saves a page; not saved when the page changed since its ETag. */
   saveWikiPage(

@@ -460,7 +460,9 @@ function mergedPath(
       const c = made.result.change;
       if (!c) return {};
       // Read here, right before the save: the change is made on the page as it is now, and the save names that text.
-      const now = await d.tracker.wiki.wikiPage(f.place, f.wiki.id, c.page);
+      const now = await d.tracker.wiki.wikiPage(f.place, f.wiki.id, c.page, {
+        fresh: true,
+      });
       const fits = applyWikiChange(now?.content ?? null, c);
       // The page moved under the change since the run read it: the pull request's own matter, said on its run.
       if (!fits.ok)

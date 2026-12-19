@@ -44,8 +44,8 @@ export type WikiClones = {
 };
 
 /**
- * Reads this soon after a fetch use what it brought: a run reads every page in one go, a request each. A save
- * always fetches first.
+ * Reads this soon after a fetch use what it brought: a run reads every page in one go, a request each. A save, and
+ * the `fresh` read it is made on, always fetch first.
  */
 const FRESH_MS = 10_000;
 /** A hung network ends here; a wiki is small. */
@@ -414,7 +414,7 @@ export function githubWiki(
       }));
     },
 
-    async wikiPage(_place, repo, pagePath): Promise<BotWikiPage | null> {
+    async wikiPage(_place, repo, pagePath, o): Promise<BotWikiPage | null> {
       const dir = dirOf(repo);
       return inTurn(dir, async (clone) => {
         const read = async (
@@ -429,7 +429,9 @@ export function githubWiki(
             url: pageUrl(repo, page.file),
           };
         };
-        const pages = await pagesNow(clone, repo, dir);
+        const pages = o?.fresh
+          ? (await sync(clone, repo, dir)).pages
+          : await pagesNow(clone, repo, dir);
         try {
           return await read(pages);
         } catch {

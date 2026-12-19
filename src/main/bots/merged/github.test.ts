@@ -409,6 +409,24 @@ describe('the Wiki keeper on a GitHub project', () => {
     expect(prompts).toEqual([]);
   });
 
+  it('a colleague’s edit to another line while the bot worked stays, beside the bot’s', async () => {
+    const write = agent;
+    agent = (work, out) => {
+      const { clone } = wikis.api;
+      commitFile(
+        clone,
+        'Uploads.md',
+        'An upload is tried twice.\n\nFiles are kept a year.\n',
+      );
+      git(clone, 'push', '-q', 'origin', 'main');
+      write(work, out);
+    };
+    expect((await mergedItem(deps, job('api'))).outcome).toBe('posted');
+    expect(pageOf('api')).toBe(
+      'An upload is tried three times.\n\nFiles are kept a year.\n',
+    );
+  });
+
   it('a save the wiki refuses is the pull request’s own failure, not a run every hour', async () => {
     deps.tracker.wiki.saveWikiPage = async () => {
       throw new TrackerError('http', 'The wiki could not be written.', 403);

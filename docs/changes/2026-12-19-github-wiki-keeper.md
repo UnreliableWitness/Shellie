@@ -22,7 +22,7 @@ The bot (`src/main/bots/merged/merged.ts`):
 - One repository that GitHub fails on is left alone in the same way, and so is one whose wiki git cannot reach. A refused sign-in or a reached request limit fails the whole look, because it is the same for every repository. So does no network when Shellie asks GitHub about the repositories.
 - Pull requests from forks are left out, also after the merge: an outsider's text must not reach the agent or the wiki. `closed()` and `forBot()` leave them out as `open()` does.
 - The whole pull request is read, however it was merged (`github/landed.ts`). GitHub names only the last commit a merge left. A merge commit and a squash began at their first parent. A rebase merge is a copy of every commit, with the author, author date and message kept, so the copies are followed back to the first.
-- When it cannot be told for certain how a pull request was merged, the run says that the bot may have read only a part of it. This is so for commits pushed by hand, commits a rebase left out, and more than 100 commits.
+- When it cannot be told for certain how a pull request was merged, the run says that the bot may have read only a part of it. This is so for commits pushed by hand, commits a rebase left out, and more than 100 commits. It is also so for a pull request stacked on one that was rebased earlier: the copies that the earlier merge left are not read again.
 - "No pages yet" is remembered for an hour, so that wiki is not cloned at every look.
 - When another page was saved first, the save is tried up to three times. After that the pull request is given back for later.
 - A save the wiki refuses is that pull request's own failure, so it is not run again every hour.
@@ -42,7 +42,7 @@ The "comes in a later release" gate is gone. The Wiki keeper is offered, added, 
 
 - No checked out files: Windows cannot hold some page names (`What-is-this?.md`), and a checkout would then fail for the whole wiki.
 - The commit's author is the signed-in GitHub login. The commit message names the bot, the pull request and the person.
-- Reads within 10 seconds of a fetch use what it brought, because a run reads up to 150 pages with a call each. A save always fetches.
+- Reads within 10 seconds of a fetch use what it brought, because a run reads up to 150 pages with a call each. The read right before a save and the save itself always fetch, so a colleague's edit to another line of the page stays.
 - The wiki is the pull request's own repository's, not one for the project.
 - A repository whose wiki is switched off says "this repository has no wiki".
 - A project without unread merged pull requests shows no such sentence, also when it has no wiki.

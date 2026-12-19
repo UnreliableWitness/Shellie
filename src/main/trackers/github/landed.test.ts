@@ -86,6 +86,17 @@ describe('where a merged pull request began', () => {
     expect(landedOnto(pull(false, 130))).toEqual({ onto, unsure: true });
   });
 
+  it('copies an earlier merge left are not this one’s', () => {
+    // A pull request stacked on another that was rebased before it: it still names the other's commit.
+    git(repo, 'cherry-pick', ...own);
+    const p = pull();
+    const [tip, first] = p.mergeCommit!.history.nodes;
+    first.committedDate = new Date(
+      Date.parse(tip.committedDate) - 60 * 60_000,
+    ).toISOString();
+    expect(landedOnto(p)).toEqual({ onto: first.oid, unsure: true });
+  });
+
   it('a rebase leaves out the merges the pull request had', () => {
     git(repo, 'checkout', '-q', 'feature');
     git(repo, 'merge', '-q', '--no-ff', '-m', 'Merge main', 'main');

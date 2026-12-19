@@ -82,7 +82,8 @@ export class AzureDevOpsTracker implements Tracker {
   readonly wiki: WikiPart = {
     wikis: (...a) => this.#client.wikis(...a),
     wikiPages: (...a) => this.#client.wikiPages(...a),
-    wikiPage: (...a) => this.#client.wikiPage(...a),
+    wikiPage: (place, wikiId, path) =>
+      this.#client.wikiPage(place, wikiId, path),
     saveWikiPage: (...a) => this.#client.saveWikiPage(...a),
   };
 
