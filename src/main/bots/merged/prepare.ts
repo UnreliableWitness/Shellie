@@ -29,7 +29,7 @@ export const wikiFile = (pagePath: string): string =>
  *   <work>/wiki.md        every page of the wiki by its path, and the file its text is in
  *   <work>/wiki/**.md     the pages' texts, a file each
  *
- * One request for the tree and one per page: Azure DevOps hands a page's text out only page by page. A wiki with
+ * One request for the tree and one per page: a page's text is handed out only page by page. A wiki with
  * more pages than a bot reads keeps its first ones (the wiki's own order), and the list names them all.
  */
 export async function placeWiki(

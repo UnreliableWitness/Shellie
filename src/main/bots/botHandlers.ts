@@ -23,7 +23,6 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
-  botNotYet,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
@@ -507,12 +506,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       .lookFailed?.find((f) => f.id === botId)?.reason;
     return why ? { lookFailed: why } : {};
   };
-  /** Why the bot cannot run in this project yet (the Wiki keeper of a GitHub project). */
-  const notYetOf = (project: string, bot: BotPage) => {
-    const c = d.connection(project);
-    const why = c ? botNotYet(c, bot) : null;
-    return why ? { notYet: why } : {};
-  };
   const cardOf = async (
     project: string,
     dir: string,
@@ -552,7 +545,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .runs(project)
         .filter((r) => r.botId === bot.id && r.shadow === true).length,
       ...lookFailedOf(project, bot.id),
-      ...notYetOf(project, bot),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,
@@ -713,16 +705,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       signedInAs: c.user,
       making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
-      // One the project could not run yet (the Wiki keeper of a GitHub project) is not offered.
       addable: brain
         ? READY_BOTS.filter(
             (r) =>
-              !botNotYet(c, r) &&
               !bots.some(
                 (b) =>
                   b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
-              ) &&
-              !broken.some((b) => b.id === r.id),
+              ) && !broken.some((b) => b.id === r.id),
           ).map((r) => r.id)
         : [],
       fixes: d.store
@@ -1030,8 +1019,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const c = connectionOf(project);
       const ready = typeof which === 'string' ? readyBot(which) : undefined;
       if (!ready) throw new Error(BOT_REFUSALS.kind);
-      const notYet = botNotYet(c, ready);
-      if (notYet) throw new Error(notYet);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       // One of each: under its own id, and for Triage and the Brain keeper one per kind.
@@ -1678,8 +1665,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         throw new Error(
           made === null ? BOT_REFUSALS.noDraft : BOT_REFUSALS.gone,
         );
-      const notYet = botNotYet(c, bot);
-      if (notYet) throw new Error(notYet);
       if (tries.has(project))
         throw new Error('A try is already going or waiting');
       const draft = made

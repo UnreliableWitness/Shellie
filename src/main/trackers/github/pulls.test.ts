@@ -522,6 +522,30 @@ describe('githubPulls for bots', () => {
     ]);
   });
 
+  it('a repository with many closed pull requests does not push out another’s', async () => {
+    const { pulls } = bots({
+      'GET /repos/acme/web/pulls': {
+        body: Array.from({ length: 60 }, (_, i) =>
+          pull('web', 100 + i, {
+            state: 'closed',
+            closed_at: '2026-12-16T09:00:00Z',
+          }),
+        ),
+      },
+      'GET /repos/acme/api/pulls': {
+        body: [
+          pull('api', 3, {
+            state: 'closed',
+            closed_at: '2026-12-15T09:00:00Z',
+          }),
+        ],
+      },
+    });
+    const closed = await pulls.closed('S', '2026-12-15T00:00:00Z');
+    expect(closed).toHaveLength(51);
+    expect(closed.at(-1)).toMatchObject({ repo: 'api', id: 3 });
+  });
+
   it('reads one pull request in its repository, null when gone or outside the project', async () => {
     const { pulls, calls } = bots({
       'GET /repos/acme/web/pulls/3': { body: pull('web', 3) },

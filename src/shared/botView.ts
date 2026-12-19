@@ -39,8 +39,6 @@ export type BotCard = {
   state: BotCardState;
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
-  /** Why it cannot run in this project yet (the Wiki keeper of a GitHub project): it never runs or is tried here. */
-  notYet?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
   /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */

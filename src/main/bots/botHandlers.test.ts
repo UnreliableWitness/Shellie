@@ -754,47 +754,41 @@ describe('the view', () => {
       'The project is not in Shellie any more',
     );
   });
-  it('a GitHub project has bots; its Wiki keeper says it comes later and is not offered or tried', async () => {
+  it('a GitHub project has bots, the Wiki keeper too: offered, added and tried in a repository', async () => {
     const gh = {
       ...connection,
       id: 'g1',
       organizationUrl: 'https://github.com/acme',
       provider: 'github',
     } as Connection;
-    const NOT_YET =
-      'The Wiki keeper for GitHub projects comes in a later release.';
-    const handlers = h({
-      connection: (id) => (id === 'g1' ? gh : id === P ? connection : null),
-    });
-    expect((await handlers['bot:get'](P)).addable).toContain('wiki-keeper');
-    expect((await handlers['bot:get']('g1')).addable).not.toContain(
-      'wiki-keeper',
-    );
-    await expect(handlers['bot:add']('g1', 'wiki-keeper')).rejects.toThrow(
-      NOT_YET,
-    );
-    // The brain is the team's: the Azure DevOps project adds it, and the GitHub project shows it, saying why.
-    await handlers['bot:add'](P, 'wiki-keeper');
+    const started = () =>
+      h({
+        connection: (id) => (id === 'g1' ? gh : id === P ? connection : null),
+      });
+    const handlers = started();
+    expect((await handlers['bot:get']('g1')).addable).toContain('wiki-keeper');
+    await handlers['bot:add']('g1', 'wiki-keeper');
     await handlers['bot:add']('g1');
     const v = await handlers['bot:get']('g1');
-    expect(v.bots.find((b) => b.bot.id === 'triage')?.notYet).toBeUndefined();
-    expect(v.bots.find((b) => b.bot.id === 'wiki-keeper')?.notYet).toBe(
-      NOT_YET,
-    );
-    expect(
-      (await handlers['bot:get'](P)).bots.find(
-        (b) => b.bot.id === 'wiki-keeper',
-      )?.notYet,
-    ).toBeUndefined();
+    expect(v.bots.map((b) => b.bot.id).sort()).toEqual([
+      'triage',
+      'wiki-keeper',
+    ]);
+    expect(v.addable).not.toContain('wiki-keeper');
     all = {
       projects: {
         ...all.projects,
         g1: { ...defaultBots(), model: MODEL, testedModel: MODEL },
       },
     };
-    await expect(
-      handlers['bot:try']('g1', 'wiki-keeper', 3, undefined, 'web'),
-    ).rejects.toThrow(NOT_YET);
+    // One try at a time: this one has handlers of its own.
+    await started()['bot:try']('g1', 'wiki-keeper', prKey(3), undefined, 'web');
+    expect(scheduler.s.tries.at(-1)).toEqual({
+      project: 'g1',
+      botId: 'wiki-keeper',
+      itemId: prKey(3),
+      repo: 'web',
+    });
     await expect(handlers['bot:teamRun']('g1', 999, 'web')).rejects.toThrow(
       'The issue is gone',
     );

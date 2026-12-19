@@ -1221,41 +1221,9 @@ describe('the bot scheduler', () => {
     expect(mergedJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
   });
 
-  it('a bot the project cannot run yet never looks, runs or is tried; the others run, with their repository', async () => {
-    const wikiKeeper: BotPage = {
-      id: 'wiki-keeper',
-      name: 'Wiki keeper',
-      kind: 'custom',
-      since: '2026-12-02T00:00:00.000Z',
-      job: 'Keep the wiki true.',
-      blocks: {
-        starts: 'merged-pull-request',
-        reads: ['pull-requests', 'wiki'],
-        writes: ['wiki'],
-        tags: [],
-        creature: 'crab',
-      },
-    };
-    const NOT_YET = 'Not here yet.';
-    pages = [
-      { ok: true, bot: wikiKeeper },
-      { ok: true, bot },
-    ];
-    settings.c1 = on({
-      accepted: {
-        'wiki-keeper': botGrant(wikiKeeper),
-        triage: botGrant('triage'),
-      },
-    });
-    mergedPrs = [prKey(8)];
+  it('a run and a try carry the repository the number counts in', async () => {
     candidates = [];
     const s = start({
-      project: () => ({
-        place: 'acme',
-        brainDir: '/brain',
-        onFor,
-        notYet: (b) => (b.id === 'wiki-keeper' ? NOT_YET : null),
-      }),
       tracker: () => ({
         marks: {
           botCandidates: async () => [{ id: 3, repo: 'web' } as BotItem],
@@ -1266,14 +1234,9 @@ describe('the bot scheduler', () => {
       }),
     });
     await tick();
-    expect(mergedJobs).toEqual([]);
     expect(jobs.map((j) => [j.bot.id, j.itemId, j.repo])).toEqual([
       ['triage', 3, 'web'],
     ]);
-    await expect(s.tryItem('c1', 'wiki-keeper', prKey(4))).rejects.toThrow(
-      NOT_YET,
-    );
-    expect(mergedJobs).toEqual([]);
     await s.tryItem('c1', 'triage', 3, undefined, undefined, 'api');
     expect(jobs.at(-1)).toMatchObject({ itemId: -3, repo: 'api' });
   });

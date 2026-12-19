@@ -106,8 +106,6 @@ export type BotSchedulerDeps = {
     brainDir: string | null;
     /** The organization and project the connection points at now (`botsPlace`), as `BotsSettings.onFor` keeps it. */
     onFor: string;
-    /** Why a bot cannot run in this project yet (`botNotYet`); null when it can. Such a bot never runs or is tried. */
-    notYet?: (bot: BotPage) => string | null;
   } | null;
   /** The brain's bot pages, read once per HEAD (`readBotPages`). */
   readPages: (brainDir: string) => Promise<BotPages>;
@@ -328,23 +326,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     return out;
   };
 
-  const runnable = (
-    info: ReturnType<BotSchedulerDeps['project']>,
-    bots: BotPage[],
-  ) => bots.filter((b) => !info?.notYet?.(b));
-
   async function pages(project: string) {
     const info = d.project(project);
     const read = info?.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
-    return {
-      info,
-      all: read.bots,
-      // A bot the project cannot run yet (the Wiki keeper of a GitHub project) never runs here.
-      bots: runnable(info, read.bots),
-      broken: read.broken,
-    };
+    return { info, bots: read.bots };
   }
 
   /** What one bot finds to do: new work first, then claims other computers left. */
@@ -419,8 +406,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const found = info.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
-    const bots = runnable(info, found.bots);
-    const { broken } = found;
+    const { bots, broken } = found;
     // Bots are on for the project the colleague switched them on for. A connection saved with another organization
     // or project keeps its id, and with it these settings: nothing runs there until bots are switched on for it.
     if (read.enabled && read.onFor !== null && read.onFor !== info.onFor) {
@@ -754,11 +740,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       if (closed) throw new Error('Shellie is closing');
       busy = true;
       const run = (async () => {
-        const { info, all } = await pages(project);
-        const bot = fresh ?? all.find((b) => b.id === botId);
+        const { info, bots } = await pages(project);
+        const bot = fresh ?? bots.find((b) => b.id === botId);
         if (!info || !bot) throw new Error('That bot is not in the brain');
-        const notYet = info.notYet?.(draft ? { ...bot, ...draft } : bot);
-        if (notYet) throw new Error(notYet);
         // A try is a run without the post; a keeper has no such run yet.
         if (bot.kind === 'keeper')
           throw new Error('This bot cannot be tried on an item yet');

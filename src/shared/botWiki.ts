@@ -48,7 +48,7 @@ export type WikiResult = {
   wiki: { id: string; name: string };
   /** Null: the bot found nothing in the wiki to change. */
   change: WikiChange | null;
-  /** Where the page is in Azure DevOps, once it was saved. */
+  /** Where the page is in the tracker, once it was saved. */
   url: string | null;
 };
 

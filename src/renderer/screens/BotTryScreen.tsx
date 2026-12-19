@@ -117,16 +117,6 @@ export function BotTryScreen({
         </div>
       </div>
     );
-  // A bot the project cannot run yet (the Wiki keeper of a GitHub project) is not tried either.
-  if (card.notYet)
-    return (
-      <div className="page">
-        <PageHeader inline title={`Try ${card.bot.name}`} before={back} />
-        <div className="page-body">
-          <p>{card.notYet}</p>
-        </div>
-      </div>
-    );
   return (
     <Try
       view={view}

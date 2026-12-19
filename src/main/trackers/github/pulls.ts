@@ -33,7 +33,10 @@ type RestComment = {
   in_reply_to_id?: number;
 };
 
-/** Open pull requests a bot looks at, and closed ones it reads, as on Azure DevOps. */
+/**
+ * Open pull requests a bot looks at, as on Azure DevOps, and closed ones it reads of each repository: one with many
+ * does not push out the others, whose bots' work it is too.
+ */
 const OPEN_MAX = 100;
 const CLOSED_MAX = 50;
 /** Pages of closed pull requests read per repository, newest changed first. */
@@ -447,8 +450,11 @@ export function githubPulls(
     },
     async closed(_place, since) {
       const from = Date.parse(since);
+      const newest = (prs: BotPr[]) =>
+        prs.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
       const all: BotPr[] = [];
-      for (const name of await scope.repos())
+      for (const name of await scope.repos()) {
+        const mine: BotPr[] = [];
         // Newest changed first: a pull request closed since `since` has changed since then too.
         for (let page = 1; page <= CLOSED_PAGES; page++) {
           const got = await client.rest<RestPull[]>(
@@ -457,7 +463,7 @@ export function githubPulls(
           );
           for (const p of got)
             if (p.closed_at && Date.parse(p.closed_at) >= from)
-              all.push(botPr(name, p));
+              mine.push(botPr(name, p));
           const last = got.at(-1);
           if (
             got.length < 100 ||
@@ -466,9 +472,9 @@ export function githubPulls(
           )
             break;
         }
-      return all
-        .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
-        .slice(0, CLOSED_MAX);
+        all.push(...newest(mine).slice(0, CLOSED_MAX));
+      }
+      return newest(all);
     },
     async forBot(_place, prId, repo) {
       if (repo === null || !(await inProject(repo))) return null;

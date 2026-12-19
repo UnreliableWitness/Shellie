@@ -662,7 +662,7 @@ export const READY_BOTS: readonly {
       // It keeps still by the page it holds on to.
       creature: 'seahorse',
     },
-    does: 'Reads each merged pull request against the project’s wiki in Azure DevOps, and changes the one page that is no longer true.',
+    does: 'Reads each merged pull request against the project’s wiki, and changes the one page that is no longer true.',
   },
 ];
 export const readyBot = (id: string) => READY_BOTS.find((b) => b.id === id);
@@ -774,20 +774,6 @@ export const botsPlace = (c: {
   project: string;
 }): string =>
   `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
-/** What a GitHub project's Wiki keeper says on its card, its page and a refused try. */
-export const WIKI_KEEPER_NOT_YET =
-  'The Wiki keeper for GitHub projects comes in a later release.';
-/**
- * Why the bot cannot run in this project yet; null when it can. A bot that starts on a merged pull request changes
- * the wiki, which GitHub projects do not have in Shellie yet: it never runs there.
- */
-export const botNotYet = (
-  c: { provider?: string },
-  bot: Pick<BotPage, 'kind' | 'blocks'>,
-): string | null =>
-  c.provider === 'github' && blocksOf(bot).starts === 'merged-pull-request'
-    ? WIKI_KEEPER_NOT_YET
-    : null;
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

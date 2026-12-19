@@ -211,43 +211,19 @@ describe('a GitHub project', () => {
     useStore.setState({ connections: [c] });
     return c;
   };
-  const NOT_YET =
-    'The Wiki keeper for GitHub projects comes in a later release.';
-  const wiki = () =>
-    botCard({
-      bot: {
-        ...botCard().bot,
-        id: 'wiki-keeper',
-        name: 'Wiki keeper',
-        kind: 'custom',
-        blocks: readyBot('wiki-keeper')!.blocks,
-      },
-      notYet: NOT_YET,
-    });
-
-  it('its bots load like any project’s; the Wiki keeper says it comes later', async () => {
+  it('the Wiki keeper’s page names the wiki of the pull request’s repository, and no Azure DevOps scopes', async () => {
     github();
-    const api = open(botsView({ bots: [botCard(), wiki()] }));
-    render(<BotsScreen />);
-    expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(screen.getByText(botDoes(botCard().bot))).toBeVisible();
-    expect(callsOf(api.calls, 'bot:get')).not.toEqual([]);
-  });
-
-  it('the Bots band shows the bots, and the Wiki keeper’s line', async () => {
-    open(botsView({ bots: [botCard(), wiki()] }));
-    render(<BotsBand connection={github()} />);
-    expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(screen.getByText(botCard().bot.name)).toBeVisible();
-  });
-
-  it('the Wiki keeper cannot be tried', async () => {
-    github();
-    const api = open(botsView({ bots: [botCard(), wiki()] }));
-    render(<BotTryScreen botId="wiki-keeper" />);
-    expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(screen.queryByRole('button', { name: /^Run / })).toBeNull();
-    expect(callsOf(api.calls, 'bot:items')).toEqual([]);
+    open(botsView({ bots: [wikiKeeperCard()], provider: 'github' }));
+    render(<BotScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByText(
+        'The pages of the wiki of the pull request’s repository',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/One change to one page of the wiki of the pull/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Read & write/)).toBeNull();
   });
 
   it('tries an issue of one repository: the repository goes with it', async () => {

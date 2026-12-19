@@ -48,6 +48,10 @@ const MERGED_READS = {
     `The ${trackerWords(v).items} the pull request is linked to`,
   'pull-requests': () =>
     'The pull request: its title, description and what it brought',
+  wiki: (v: BotsView) =>
+    v.provider === 'github'
+      ? 'The pages of the wiki of the pull request’s repository'
+      : READS.wiki(v),
 } as const;
 
 const PR_READS = {
@@ -165,8 +169,11 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
         <div className="bot-rail-row">
           <span className="bot-rail-label">May write</span>
           <span>
-            One change to one page of the project&rsquo;s wiki: a passage
-            replaced, a passage added at the end, or one new page
+            One change to one page of{' '}
+            {view.provider === 'github'
+              ? 'the wiki of the pull request’s repository'
+              : 'the project’s wiki'}
+            : a passage replaced, a passage added at the end, or one new page
           </span>
           <span>
             A mark in the pull request&rsquo;s repository, so no computer reads
@@ -196,8 +203,11 @@ export function BotMay({ view, card }: { view: BotsView; card: BotCard }) {
           <span className="bot-rail-label">Runs where</span>
           <span>
             On a computer that has the pull request&rsquo;s repository in
-            Shellie, with a token that can change the wiki and make the mark
-            (Wiki: Read &amp; write, Code: Read &amp; write)
+            Shellie, with a {view.provider === 'github' ? 'sign-in' : 'token'}{' '}
+            that can change the wiki and make the mark
+            {view.provider === 'github'
+              ? ''
+              : ' (Wiki: Read & write, Code: Read & write)'}
           </span>
         </div>
       </>
@@ -494,7 +504,6 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
-        {card.notYet && <p className="text-warn small">{card.notYet}</p>}
         {card.lookFailed && card.state === 'on' && (
           <p className="text-warn small">
             It cannot look for work on this computer: {card.lookFailed}. The

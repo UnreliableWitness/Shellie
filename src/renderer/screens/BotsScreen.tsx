@@ -618,8 +618,6 @@ export function BotsScreen() {
                             view.running.repo,
                           )}
                         </>
-                      ) : b.notYet ? (
-                        <span className="muted">{b.notYet}</span>
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
