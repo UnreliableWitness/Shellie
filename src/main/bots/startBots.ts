@@ -5,7 +5,6 @@ import { botItemKey } from '../../shared/botTracker';
 import {
   blocksOf,
   botAgentOf,
-  botNotYet,
   botsOf,
   botsPlace,
   claudeModelOf,
@@ -459,15 +458,24 @@ export async function startBots(d: StartBotsDeps): Promise<
   /** What each pull request bot's looks found, by project and bot, for as long as the app runs. */
   const prSeen = new Map<string, PrSeen>();
 
+  /** Per GitHub project, the repositories whose wiki had no pages, for as long as the app runs. */
+  const noWikiPages = new Map<
+    string,
+    NonNullable<MergedDeps['wikiPerRepo']>['noPages']
+  >();
+
   /** A wiki bot's run: the pull request's folder as what landed, in a folder of its own, and the mark as its lock. */
   const mergedDeps = (project: string): MergedDeps => {
     const base = triageDeps(project);
     const conn = connection(project);
     const t = tracker(project);
     if (!conn || !t) throw new Error('The project’s connection is not there');
+    const noPages = noWikiPages.get(project) ?? new Map();
+    noWikiPages.set(project, noPages);
     return {
       ...base,
       tracker: t,
+      ...(conn.provider === 'github' ? { wikiPerRepo: { noPages } } : {}),
       clone: cloneOf(project),
       prepare: (o) =>
         preparePr(
@@ -513,7 +521,6 @@ export async function startBots(d: StartBotsDeps): Promise<
             place: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,
             onFor: botsPlace(conn),
-            notYet: (bot) => botNotYet(conn, bot),
           }
         : null;
     },

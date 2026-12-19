@@ -161,7 +161,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
         new AdoClient(ORG, async () => pat),
         ORG,
       );
-      const wiki = await wikiOf({ tracker }, PROJECT);
+      const wiki = await wikiOf({ tracker }, PROJECT, null);
       if (!wiki) throw new Error('The test project has no wiki');
       const pagePath = `/Bot real run ${tag}`;
       const made = await tracker.wiki.saveWikiPage(

@@ -1,5 +1,6 @@
 import { fixSaid, isBuildKey } from '../../shared/botFix';
 import { itemName, prSaid } from '../../shared/botPr';
+import { newerRun } from '../../shared/botRetry';
 import { wikiSaid } from '../../shared/botWiki';
 import { useMemo, useState } from 'react';
 import { blocksOf, botDoes, NEW_BOT, readyBot } from '../../shared/bots';
@@ -70,6 +71,14 @@ type Row = {
 export function runRows(v: BotsView, team: BotTeam | null): Row[] {
   const isTriage = (botId: string) =>
     (v.bots.find((b) => b.bot.id === botId)?.bot.kind ?? 'triage') === 'triage';
+  // A run that is going has no row of its own in the first moments.
+  const going =
+    v.running?.kind === 'run' && v.running.botId !== null
+      ? [
+          { ...v.running, botId: v.running.botId, outcome: 'running' },
+          ...v.runs,
+        ]
+      : v.runs;
   const mine: Row[] = v.runs.map((r) => ({
     key: `run:${r.id}`,
     at: r.endedAt ?? r.startedAt,
@@ -102,7 +111,15 @@ export function runRows(v: BotsView, team: BotTeam | null): Row[] {
     tokens: r.tokens,
     open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
     // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
-    retry: r.outcome === 'failed' && !isBuildKey(r.itemId),
+    // Nor is it offered when a newer run has the target, or had it.
+    retry:
+      r.outcome === 'failed' &&
+      !isBuildKey(r.itemId) &&
+      newerRun(going, {
+        botId: r.botId,
+        itemId: r.itemId,
+        repo: r.repo ?? null,
+      }) === null,
     botId: r.botId,
     running: r.outcome === 'running',
   }));
@@ -618,12 +635,12 @@ export function BotsScreen() {
                             view.running.repo,
                           )}
                         </>
-                      ) : b.notYet ? (
-                        <span className="muted">{b.notYet}</span>
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}
                         </span>
+                      ) : b.notFor && b.state === 'on' ? (
+                        <span className="text-warn">{b.notFor}</span>
                       ) : b.bot.shadow ? (
                         <span className="muted">
                           {shadowRunsWords(b.shadowRuns)}

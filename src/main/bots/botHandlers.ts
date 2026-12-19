@@ -8,6 +8,7 @@ import {
 } from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
+import { NEWER_GOING, newerRun } from '../../shared/botRetry';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
@@ -23,7 +24,6 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
-  botNotYet,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
@@ -84,7 +84,12 @@ import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import { botItemKey, withRepo, type BotItem } from '../../shared/botTracker';
+import {
+  jobKey,
+  botItemKey,
+  withRepo,
+  type BotItem,
+} from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import type {
   BuildsPart,
@@ -500,18 +505,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return by && at ? { by, at: new Date(at).toISOString() } : null;
   };
 
-  const lookFailedOf = (project: string, botId: string) => {
-    const why = d
-      .bots()
-      ?.status(project)
-      .lookFailed?.find((f) => f.id === botId)?.reason;
-    return why ? { lookFailed: why } : {};
-  };
-  /** Why the bot cannot run in this project yet (the Wiki keeper of a GitHub project). */
-  const notYetOf = (project: string, bot: BotPage) => {
-    const c = d.connection(project);
-    const why = c ? botNotYet(c, bot) : null;
-    return why ? { notYet: why } : {};
+  /** What the bot's last look has to say on its card. */
+  const lookOf = (
+    project: string,
+    botId: string,
+  ): Pick<BotCard, 'lookFailed' | 'notFor'> => {
+    const status = d.bots()?.status(project);
+    const failed = status?.lookFailed?.find((f) => f.id === botId)?.reason;
+    const notFor = status?.notFor?.find((f) => f.id === botId)?.reason;
+    return {
+      ...(failed ? { lookFailed: failed } : {}),
+      ...(notFor ? { notFor } : {}),
+    };
   };
   const cardOf = async (
     project: string,
@@ -551,8 +556,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       shadowRuns: d.store
         .runs(project)
         .filter((r) => r.botId === bot.id && r.shadow === true).length,
-      ...lookFailedOf(project, bot.id),
-      ...notYetOf(project, bot),
+      ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,
@@ -585,7 +589,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const asked = tries.get(project);
     return {
       runId: now.runId,
-      botId: run?.botId ?? null,
+      botId: run?.botId ?? now.botId,
       itemId: now.itemId,
       ...withRepo(now.repo),
       itemTitle: run?.itemTitle ?? null,
@@ -713,16 +717,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       signedInAs: c.user,
       making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
-      // One the project could not run yet (the Wiki keeper of a GitHub project) is not offered.
       addable: brain
         ? READY_BOTS.filter(
             (r) =>
-              !botNotYet(c, r) &&
               !bots.some(
                 (b) =>
                   b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
-              ) &&
-              !broken.some((b) => b.id === r.id),
+              ) && !broken.some((b) => b.id === r.id),
           ).map((r) => r.id)
         : [],
       fixes: d.store
@@ -956,6 +957,74 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : BOT_TAGS;
   };
 
+  /** Try-agains under way, by project, bot and target. */
+  const retrying = new Set<string>();
+  /** Why a failed run's target is not to be given back: a newer run has it, or had it. */
+  const newerOf = (
+    project: string,
+    botId: string,
+    target: { itemId: number; repo: string | null },
+  ): string | null =>
+    newerRun(d.store.runs(project), { botId, ...target }) ??
+    (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
+
+  /** Takes the bot's failed marks off the target and lets this computer look for it again. */
+  const giveBack = async (
+    project: string,
+    target: { itemId: number; repo: string | null },
+    botId: unknown,
+  ): Promise<void> => {
+    const { itemId, repo } = target;
+    const c = connectionOf(project);
+    const t = trackerOf(project);
+    /** This computer forgets that it left the target, in its files and in the scheduler, and looks now. */
+    const again = async (): Promise<void> => {
+      await d.store.clearItem(project, target);
+      d.bots()?.forget(
+        project,
+        typeof botId === 'string' ? botId : 'triage',
+        target,
+      );
+      d.changed();
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+    };
+    // A build is tried once across computers; here it is only this computer that forgets it left it.
+    if (isBuildKey(itemId)) {
+      return again();
+    }
+    // A pull request has no tag to take off: the bot's failed marks come off its newest version.
+    if (isPrKey(itemId)) {
+      if (typeof botId === 'string') {
+        // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
+        const forgive =
+          (await startOf(project, botId))?.starts === 'merged-pull-request'
+            ? forgiveMerged
+            : forgivePr;
+        await forgive(
+          { tracker: t },
+          { place: c.project, itemId, repo, botId },
+        );
+      }
+      return again();
+    }
+    const tags = await tagsOfBot(project, botId);
+    const item = await t.items.forBot(c.project, itemId, repo);
+    if (item && hasTag(item.tags, tags.failed)) {
+      const r = await t.marks.updateItemTags(
+        item.id,
+        item.rev,
+        tagOps(tags).withoutFailed(item.tags),
+        item.repo,
+      );
+      if (r === 'moved')
+        throw new Error('The item changed just now; try again');
+    }
+    await again();
+  };
+
   const handlers: BotHandlers = {
     'bot:get': getView,
 
@@ -1030,8 +1099,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const c = connectionOf(project);
       const ready = typeof which === 'string' ? readyBot(which) : undefined;
       if (!ready) throw new Error(BOT_REFUSALS.kind);
-      const notYet = botNotYet(c, ready);
-      if (notYet) throw new Error(notYet);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       // One of each: under its own id, and for Triage and the Brain keeper one per kind.
@@ -1678,8 +1745,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         throw new Error(
           made === null ? BOT_REFUSALS.noDraft : BOT_REFUSALS.gone,
         );
-      const notYet = botNotYet(c, bot);
-      if (notYet) throw new Error(notYet);
       if (tries.has(project))
         throw new Error('A try is already going or waiting');
       const draft = made
@@ -1737,7 +1802,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const run = d.store.run(project, runId);
       if (!run) return null;
       const { bots } = await pagesOf(project);
+      const newer =
+        run.outcome === 'failed'
+          ? newerOf(project, run.botId, {
+              itemId: run.itemId,
+              repo: run.repo ?? null,
+            })
+          : null;
       return {
+        ...(newer ? { newer } : {}),
         run: detailOf(run, steps.get(run.id)?.read ?? []),
         bot: bots.find((b) => b.id === run.botId) ?? null,
         itemUrl: run.pr
@@ -1826,54 +1899,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:retry': async (project, itemId, botId, repoOf) => {
-      const c = connectionOf(project);
-      const t = trackerOf(project);
-      const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
-      // A build is tried once across computers; here it is only this computer that forgets it left it.
-      if (isBuildKey(itemId)) {
-        await d.store.clearItem(project, itemId);
-        d.changed();
-        return;
+      // A build's number is one of the whole project's.
+      const repo =
+        typeof repoOf === 'string' && repoOf !== '' && !isBuildKey(itemId)
+          ? repoOf
+          : null;
+      const target = { itemId, repo };
+      const bot = typeof botId === 'string' ? botId : 'triage';
+      // An old row: what it failed on is another run's by now, and its mark is that run's.
+      const newer = newerOf(project, bot, target);
+      if (newer) throw new Error(newer);
+      const key = `${project}:${bot}:${jobKey(target)}`;
+      // A second click, before the first took the marks off.
+      if (retrying.has(key)) throw new Error(NEWER_GOING);
+      retrying.add(key);
+      try {
+        await giveBack(project, target, botId);
+      } finally {
+        retrying.delete(key);
       }
-      // A pull request has no tag to take off: the bot's failed marks come off its newest version.
-      if (isPrKey(itemId)) {
-        if (typeof botId === 'string') {
-          // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
-          const forgive =
-            (await startOf(project, botId))?.starts === 'merged-pull-request'
-              ? forgiveMerged
-              : forgivePr;
-          await forgive(
-            { tracker: t },
-            { place: c.project, itemId, repo, botId },
-          );
-        }
-        await d.store.clearItem(project, { repo, itemId });
-        d.changed();
-        void d
-          .bots()
-          ?.lookNow(project)
-          .catch(() => undefined);
-        return;
-      }
-      const tags = await tagsOfBot(project, botId);
-      const item = await t.items.forBot(c.project, itemId, repo);
-      if (item && hasTag(item.tags, tags.failed)) {
-        const r = await t.marks.updateItemTags(
-          item.id,
-          item.rev,
-          tagOps(tags).withoutFailed(item.tags),
-          item.repo,
-        );
-        if (r === 'moved')
-          throw new Error('The item changed just now; try again');
-      }
-      await d.store.clearItem(project, { repo, itemId });
-      d.changed();
-      void d
-        .bots()
-        ?.lookNow(project)
-        .catch(() => undefined);
     },
   };
 

@@ -399,15 +399,26 @@ export interface MarksPart {
   ): Promise<{ name: string; creator: string | null }[]>;
 }
 
+/** A wiki and a page in its tree, for every provider; the names are from when there was one. */
+export type TrackerWiki = AdoWiki & {
+  /** Why nothing can be saved in it, as a sentence; left out when nothing is known against it. */
+  unusable?: string;
+};
+export type TrackerWikiPage = AdoWikiPage;
+
 /** The wiki part of a tracker. */
 export interface WikiPart {
-  wikis(place: string): Promise<AdoWiki[]>;
-  wikiPages(place: string, wikiId: string): Promise<AdoWikiPage[]>;
-  /** One page with its text and ETag; null when the wiki has no page there. */
+  wikis(place: string): Promise<TrackerWiki[]>;
+  wikiPages(place: string, wikiId: string): Promise<TrackerWikiPage[]>;
+  /**
+   * One page with its text and ETag; null when the wiki has no page there. `fresh`: as the tracker has it now, for
+   * the read a save is made on; a provider that always asks (Azure DevOps) does nothing more for it.
+   */
   wikiPage(
     place: string,
     wikiId: string,
     path: string,
+    o?: { fresh?: boolean },
   ): Promise<BotWikiPage | null>;
   /** Saves a page; not saved when the page changed since its ETag. */
   saveWikiPage(

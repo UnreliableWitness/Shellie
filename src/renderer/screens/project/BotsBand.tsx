@@ -56,9 +56,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   </span>
                 </span>
                 <span className="muted small">{botDoes(b.bot)}</span>
-                <span className="muted small">
-                  {b.notYet ?? weekWords(b.week, b.bot)}
-                </span>
+                <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button
                     type="button"

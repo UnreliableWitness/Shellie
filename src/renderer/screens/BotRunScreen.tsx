@@ -243,7 +243,7 @@ function OwnRun({
         </div>
       </div>
     );
-  const { run, itemUrl, bot } = s.value;
+  const { run, itemUrl, bot, newer } = s.value;
   const rep = run.report;
   const custom = run.custom;
   const pr = run.pr;
@@ -328,13 +328,14 @@ function OwnRun({
                     Try it on a failed build
                   </button>
                 )
-              ) : (
+              ) : newer ? null : (
                 <button
                   type="button"
                   className="btn"
                   disabled={retried}
                   onClick={() => {
                     setRetried(true);
+                    setRefused(null);
                     void api()
                       .invoke(
                         'bot:retry',
@@ -343,7 +344,10 @@ function OwnRun({
                         run.botId,
                         run.repo ?? null,
                       )
-                      .catch(() => setRetried(false));
+                      .catch((e: unknown) => {
+                        setRetried(false);
+                        setRefused(botError(e));
+                      });
                   }}
                 >
                   {retried ? 'Given to the bots again' : 'Try again'}
@@ -354,6 +358,14 @@ function OwnRun({
         }
       />
       <div className="page-body bots-body">
+        {run.outcome === 'failed' && newer && (
+          <p className="muted small">{newer}</p>
+        )}
+        {run.outcome === 'failed' && refused && (
+          <p role="alert" className="text-red">
+            {refused}
+          </p>
+        )}
         <p className="muted small bot-where">{facts.join(' · ')}</p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
@@ -611,7 +623,11 @@ function OwnRun({
                           ? 'The log of the failed step and the code. Shellie did not build or test this fix; the next build will.'
                           : wiki
                             ? wiki.change
-                              ? 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
+                              ? wiki.change.kind === 'new'
+                                ? 'The wiki had no page there when the bot read it. Whether the words are right is yours to judge.'
+                                : wiki.change.kind === 'append'
+                                  ? 'The passage goes at the end of the page; the rest of the page stays. Whether the words are right is yours to judge.'
+                                  : 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
                               : 'It found nothing in the wiki that the pull request made untrue.'
                             : custom.nothing
                               ? 'It had nothing to say.'

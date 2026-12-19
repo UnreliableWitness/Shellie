@@ -440,9 +440,9 @@ Step 3 is built (`docs/changes/2026-12-17-github-projects-sprints.md`). Left for
 
 ## What step 4 left
 
-Step 4 is built (`docs/changes/2026-12-17-github-projects-bots.md`). Left for later:
+Step 4 is complete: the bots (`docs/changes/2026-12-17-github-projects-bots.md`) and, in its own pull request, the Wiki keeper (`docs/changes/2026-12-19-github-wiki-keeper.md`). Left for later:
 
-- The Wiki keeper for GitHub projects, as its own pull request (a clone of `<repo>.wiki.git`).
+- The Wiki keeper has not run on Windows.
 - Pull requests from forks are left out of the bots.
 - Each claim on GitHub takes 3 seconds more (the settle before the read-back).
 - A summary may say "version 1003" (force pushes times 1000 plus position).

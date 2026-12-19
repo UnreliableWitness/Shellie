@@ -39,8 +39,8 @@ export type BotCard = {
   state: BotCardState;
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
-  /** Why it cannot run in this project yet (the Wiki keeper of a GitHub project): it never runs or is tried here. */
-  notYet?: string;
+  /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
+  notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
   /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
@@ -269,7 +269,12 @@ export type BotTeamDid = {
   at: string;
   /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
   botId: string | null;
-  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  kind:
+    | 'reviewed'
+    | 'merged-read'
+    | 'build-read'
+    | 'fix-opened'
+    | 'item-checked';
   /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
   what: string;
   /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */
@@ -301,6 +306,8 @@ export type BotRunLog = {
 };
 
 export type BotRunView = {
+  /** On a failed run whose target a newer run has or had (`newerRun`): why it cannot be tried again. */
+  newer?: string;
   run: BotRunDetail;
   bot: BotPage | null;
   itemUrl: string | null;

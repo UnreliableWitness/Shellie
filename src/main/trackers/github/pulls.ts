@@ -4,6 +4,7 @@ import type { BotPrState, HomePrRow, PrVote, PullsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import { REPOS_PER_SEARCH, type GitHubScope } from './items';
+import { LANDED_QUERY, landedOnto, type LandedPull } from './landed';
 import { toPulse, type GraphPull } from './pulse';
 
 type RestPull = {
@@ -22,6 +23,8 @@ type RestPull = {
   updated_at?: string;
   closed_at?: string | null;
   merge_commit_sha?: string | null;
+  /** How many commits it has; only on a pull request read by its number. */
+  commits?: number;
 };
 
 type RestComment = {
@@ -33,7 +36,10 @@ type RestComment = {
   in_reply_to_id?: number;
 };
 
-/** Open pull requests a bot looks at, and closed ones it reads, as on Azure DevOps. */
+/**
+ * Open pull requests a bot looks at, as on Azure DevOps, and closed ones it reads of each repository: one with many
+ * does not push out the others, whose bots' work it is too.
+ */
 const OPEN_MAX = 100;
 const CLOSED_MAX = 50;
 /** Pages of closed pull requests read per repository, newest changed first. */
@@ -279,7 +285,8 @@ export function githubPulls(
     createdAt: p.created_at ?? '',
     head: p.head?.sha ?? null,
     ...(p.state !== 'open' && p.closed_at ? { closedAt: p.closed_at } : {}),
-    // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then.
+    // GitHub names the merge's commit, not the target's tip before it: the bots take its first parent then, and
+    // `forBot` finds where a rebase began.
     ...(p.merged_at
       ? { merged: { commit: p.merge_commit_sha ?? null, onto: null } }
       : {}),
@@ -447,8 +454,11 @@ export function githubPulls(
     },
     async closed(_place, since) {
       const from = Date.parse(since);
+      const newest = (prs: BotPr[]) =>
+        prs.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''));
       const all: BotPr[] = [];
-      for (const name of await scope.repos())
+      for (const name of await scope.repos()) {
+        const mine: BotPr[] = [];
         // Newest changed first: a pull request closed since `since` has changed since then too.
         for (let page = 1; page <= CLOSED_PAGES; page++) {
           const got = await client.rest<RestPull[]>(
@@ -456,8 +466,9 @@ export function githubPulls(
             `${restPath(name)}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
           );
           for (const p of got)
-            if (p.closed_at && Date.parse(p.closed_at) >= from)
-              all.push(botPr(name, p));
+            // A fork's text is an outsider's: it reaches no bot, also after the merge.
+            if (p.closed_at && Date.parse(p.closed_at) >= from && !fromFork(p))
+              mine.push(botPr(name, p));
           const last = got.at(-1);
           if (
             got.length < 100 ||
@@ -466,17 +477,33 @@ export function githubPulls(
           )
             break;
         }
-      return all
-        .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))
-        .slice(0, CLOSED_MAX);
+        all.push(...newest(mine).slice(0, CLOSED_MAX));
+      }
+      return newest(all);
     },
     async forBot(_place, prId, repo) {
       if (repo === null || !(await inProject(repo))) return null;
       try {
-        return botPr(
-          repo,
-          await client.rest<RestPull>('GET', `${restPath(repo)}/pulls/${prId}`),
+        const p = await client.rest<RestPull>(
+          'GET',
+          `${restPath(repo)}/pulls/${prId}`,
         );
+        if (fromFork(p)) return null;
+        const pr = botPr(repo, p);
+        // One commit began at its parent, however it was merged.
+        if (!pr.merged?.commit || p.commits === 1) return pr;
+        const landed = (
+          await client.graphql<{
+            repository: { pullRequest: LandedPull | null } | null;
+          }>(LANDED_QUERY, { owner, name: repo, n: prId })
+        ).repository?.pullRequest;
+        const { onto, unsure } = landed
+          ? landedOnto(landed)
+          : { onto: null, unsure: true };
+        return {
+          ...pr,
+          merged: { ...pr.merged, onto, ...(unsure ? { unsure } : {}) },
+        };
       } catch (e) {
         if (e instanceof TrackerError && e.kind === 'not-found') return null;
         throw e;

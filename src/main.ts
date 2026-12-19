@@ -1754,6 +1754,7 @@ async function boot(): Promise<void> {
       connections,
       timedFetch(telemetry),
       async (id) => (await githubReposOf(id)).map((r) => r.name),
+      { git, dir: path.join(userData, 'github-wikis') },
     );
     const botTrackers = trackers;
     // The project's team members, for the failed-build bots: read at most once an hour, shared by looks and tries.

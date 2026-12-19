@@ -1221,7 +1221,27 @@ describe('the bot scheduler', () => {
     expect(mergedJobs.at(-1)).toMatchObject({ itemId: -prKey(4) });
   });
 
-  it('a bot the project cannot run yet never looks, runs or is tried; the others run, with their repository', async () => {
+  it('a run and a try carry the repository the number counts in', async () => {
+    candidates = [];
+    const s = start({
+      tracker: () => ({
+        marks: {
+          botCandidates: async () => [{ id: 3, repo: 'web' } as BotItem],
+          staleBotClaims: async () => [],
+          keeperCandidates: async () => [],
+          staleKeeperClaims: async () => [],
+        },
+      }),
+    });
+    await tick();
+    expect(jobs.map((j) => [j.bot.id, j.itemId, j.repo])).toEqual([
+      ['triage', 3, 'web'],
+    ]);
+    await s.tryItem('c1', 'triage', 3, undefined, undefined, 'api');
+    expect(jobs.at(-1)).toMatchObject({ itemId: -3, repo: 'api' });
+  });
+
+  it('a bot that left a repository alone says which, runs on the others, and nothing is counted', async () => {
     const wikiKeeper: BotPage = {
       id: 'wiki-keeper',
       name: 'Wiki keeper',
@@ -1236,46 +1256,91 @@ describe('the bot scheduler', () => {
         creature: 'crab',
       },
     };
-    const NOT_YET = 'Not here yet.';
-    pages = [
-      { ok: true, bot: wikiKeeper },
-      { ok: true, bot },
+    pages = [{ ok: true, bot: wikiKeeper }];
+    settings.c1 = on({ accepted: { 'wiki-keeper': botGrant(wikiKeeper) } });
+    const notFor = 'Not for web: this repository is archived.';
+    let found = [{ itemId: prKey(3), takeOver: false, repo: 'api' }];
+    const s = start({ mergedLook: async () => ({ found, notFor }) });
+    await tick();
+    expect(mergedJobs.map((j) => [j.itemId, j.repo])).toEqual([
+      [prKey(3), 'api'],
+    ]);
+    found = [];
+    now += LOOK_MS;
+    await tick();
+    expect(mergedJobs).toHaveLength(1);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(s.status('c1')).toMatchObject({
+      lookFailed: [],
+      notFor: [{ id: 'wiki-keeper', reason: notFor }],
+    });
+  });
+
+  it('a target given back is left for an hour, unless the person tries it again', async () => {
+    candidates = [7];
+    results = [
+      { outcome: 'failed', kind: 'setup', reason: 'git', runId: 'r' },
+      { outcome: 'posted', runId: 'r2' },
     ];
-    settings.c1 = on({
-      accepted: {
-        'wiki-keeper': botGrant(wikiKeeper),
-        triage: botGrant('triage'),
+    const s = start();
+    await tick();
+    await s.lookNow('c1');
+    expect(jobs.map((j) => j.itemId)).toEqual([7]);
+    // Another target, or the same number in a repository, is not this one.
+    s.forget('c1', 'triage', { itemId: 8, repo: null });
+    s.forget('c1', 'triage', { itemId: 7, repo: 'web' });
+    await s.lookNow('c1');
+    expect(jobs).toHaveLength(1);
+    s.forget('c1', 'triage', { itemId: 7, repo: null });
+    await s.lookNow('c1');
+    expect(jobs.map((j) => j.itemId)).toEqual([7, 7]);
+  });
+
+  it('a target waits from the moment it is given back until its run ends', async () => {
+    const seven = { itemId: 7, repo: null };
+    candidates = [8, 7];
+    let during: boolean | null = null;
+    const s = start({
+      triage: async (job) => {
+        if (job.itemId === 7) during = s.waits('c1', 'triage', seven);
+        return { outcome: 'posted', runId: 'r' };
       },
     });
-    mergedPrs = [prKey(8)];
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
+    s.forget('c1', 'triage', seven);
+    expect(s.waits('c1', 'triage', seven)).toBe(true);
+    expect(s.waits('c1', 'guard', seven)).toBe(false);
+    expect(s.waits('c1', 'triage', { itemId: 7, repo: 'web' })).toBe(false);
+    // Looked for, and second in the line.
+    await s.lookNow('c1');
+    expect(s.waits('c1', 'triage', seven)).toBe(true);
+    await tick();
+    expect(during).toBe(true);
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
+    // A look that does not find it any more: it waits for nothing.
     candidates = [];
+    s.forget('c1', 'triage', seven);
+    await s.lookNow('c1');
+    expect(s.waits('c1', 'triage', seven)).toBe(false);
+  });
+
+  it('says which bot is running, before its run is recorded', async () => {
+    candidates = [7];
+    let seen: unknown = null;
     const s = start({
-      project: () => ({
-        place: 'acme',
-        brainDir: '/brain',
-        onFor,
-        notYet: (b) => (b.id === 'wiki-keeper' ? NOT_YET : null),
-      }),
-      tracker: () => ({
-        marks: {
-          botCandidates: async () => [{ id: 3, repo: 'web' } as BotItem],
-          staleBotClaims: async () => [],
-          keeperCandidates: async () => [],
-          staleKeeperClaims: async () => [],
-        },
-      }),
+      triage: async () => {
+        seen = s.running();
+        return { outcome: 'posted', runId: 'r' };
+      },
     });
     await tick();
-    expect(mergedJobs).toEqual([]);
-    expect(jobs.map((j) => [j.bot.id, j.itemId, j.repo])).toEqual([
-      ['triage', 3, 'web'],
-    ]);
-    await expect(s.tryItem('c1', 'wiki-keeper', prKey(4))).rejects.toThrow(
-      NOT_YET,
-    );
-    expect(mergedJobs).toEqual([]);
-    await s.tryItem('c1', 'triage', 3, undefined, undefined, 'api');
-    expect(jobs.at(-1)).toMatchObject({ itemId: -3, repo: 'api' });
+    expect(seen).toEqual({
+      project: 'c1',
+      botId: 'triage',
+      itemId: 7,
+      repo: null,
+      runId: null,
+    });
   });
 
   it('one bot whose look fails waits with its reason; the others carry on and nothing is counted', async () => {

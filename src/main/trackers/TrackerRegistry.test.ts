@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConnectionStore } from '../services/ConnectionStore';
-import { adoClientOf } from '../test-helpers/trackerParts';
+import { adoClientOf, NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { TrackerRegistry } from './TrackerRegistry';
 
 function registry(provider: 'azure-devops' | 'github', github = true) {
@@ -18,6 +18,7 @@ function registry(provider: 'azure-devops' | 'github', github = true) {
     connections,
     (async () => new Response('{}')) as typeof fetch,
     async () => [],
+    NO_WIKI_CLONES,
   );
 }
 

@@ -6,6 +6,7 @@ import { BOT_KINDS, type BotPage } from '../../shared/bots';
 import { GitClient } from '../services/GitClient';
 import { runWithInput } from '../services/prSummary';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import {
   addOrigin,
@@ -143,6 +144,7 @@ function github() {
       board: null,
       repos: async () => ['web', 'api'],
     },
+    NO_WIKI_CLONES,
   );
   return { tracker, issues, add, writes, repoLabels };
 }
