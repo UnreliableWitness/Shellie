@@ -113,8 +113,9 @@ function inTurn<T>(dir: string, fn: (clone: Clone) => Promise<T>): Promise<T> {
   return run;
 }
 
+/** The last wording is git's on Windows for a folder that is not there (a remote on disk, as in the tests). */
 const NOT_FOUND =
-  /repository not found|repository '[^']*' (?:not found|does not exist)/i;
+  /repository not found|repository '[^']*' (?:not found|does not exist)|does not appear to be a git repository/i;
 /** GitHub knows who asks and says no: no write access, an archived repository. */
 const REFUSED =
   /permission to .* denied|write access .* not granted|returned error: 403\b/i;

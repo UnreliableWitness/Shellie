@@ -361,7 +361,10 @@ describe('githubWiki', () => {
     const other = makeRepo('adoc');
     git(other, 'mv', 'README.md', 'Home.asciidoc');
     git(other, 'commit', '-q', '-m', 'AsciiDoc');
-    const e = await make({ remoteUrl: addOrigin(other) })
+    const origin = addOrigin(other);
+    // Without it the bare repository's HEAD is this computer's `init.defaultBranch`.
+    git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    const e = await make({ remoteUrl: origin })
       .wikiPages('web', 'web')
       .catch((x: unknown) => x);
     expect(e).toBeInstanceOf(TrackerNoWikiPages);
