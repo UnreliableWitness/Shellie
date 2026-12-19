@@ -102,8 +102,16 @@ export async function harness(
   servers.push(server);
   const opened: string[] = [];
   const git = new GitClient();
-  // `apm` is stubbed so tests can make the setup fail at the apm step (see failSetup).
+  // `apm` is stubbed so tests can make the setup fail at the apm step (see failSetup). A failing
+  // `apm install` is only a warning (#550), so the step fails on the `git diff HEAD` it runs first.
   const apm = { fail: false };
+  const setupGit = new (class extends GitClient {
+    override run(...a: Parameters<GitClient['run']>) {
+      return apm.fail && a[1][0] === 'diff' && a[1][1] === 'HEAD'
+        ? Promise.reject(new Error('git diff failed'))
+        : super.run(...a);
+    }
+  })();
   const base = testPlatform();
   const platform = {
     ...base,
@@ -164,7 +172,7 @@ export async function harness(
     openExternal: async (url) => {
       opened.push(url);
     },
-    runner: new SetupRunner(git, platform),
+    runner: new SetupRunner(setupGit, platform),
     loadConfig: (p, opts) =>
       loadEffectiveConfig(
         p,
