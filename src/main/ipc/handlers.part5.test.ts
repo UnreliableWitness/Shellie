@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
-import { adoClientOf } from '../test-helpers/trackerParts';
+import { adoClientOf, NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { fakeGithub } from '../test-helpers/fakeGithub';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
 import { TimeStore } from '../time/TimeStore';
@@ -171,6 +171,7 @@ describe('handlers: estimate baseline at create', () => {
       hx.connections,
       offline,
       async () => ['web'],
+      NO_WIKI_CLONES,
     );
     const c = await hx.connections.save({
       provider: 'github',
@@ -1203,7 +1204,12 @@ describe('handlers: connecting a GitHub project', () => {
     // Calls through a saved connection's tracker go to the same stand-in GitHub.
     const h = createHandlers({
       ...hx.services,
-      trackers: new TrackerRegistry(hx.connections, gh.fetch, async () => []),
+      trackers: new TrackerRegistry(
+        hx.connections,
+        gh.fetch,
+        async () => [],
+        NO_WIKI_CLONES,
+      ),
     });
     return { hx, h, gh, tel, forget };
   }
@@ -1414,6 +1420,7 @@ describe('handlers: connecting a GitHub project', () => {
         t.hx.connections,
         revoked.fetch,
         async () => [],
+        NO_WIKI_CLONES,
       ),
     });
     await expect(
@@ -1492,6 +1499,7 @@ describe('handlers: connecting a GitHub project', () => {
         t.hx.connections,
         sso.fetch,
         async () => [],
+        NO_WIKI_CLONES,
       ),
     });
     await expect(h['connections:verify'](c.id)).rejects.toMatchObject({

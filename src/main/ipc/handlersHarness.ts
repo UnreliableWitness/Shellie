@@ -18,6 +18,7 @@ import { scaffoldBrain } from '../brain/scaffold';
 import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { ConnectionStore, type TokenCrypto } from '../services/ConnectionStore';
 import { SecretStore } from '../secrets/SecretStore';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { priceBook } from '../pricing/priceBook';
@@ -160,7 +161,12 @@ export async function harness(
     repos,
     connections,
     secrets,
-    trackers: new TrackerRegistry(connections, fetch, async () => []),
+    trackers: new TrackerRegistry(
+      connections,
+      fetch,
+      async () => [],
+      NO_WIKI_CLONES,
+    ),
     openExternal: async (url) => {
       opened.push(url);
     },

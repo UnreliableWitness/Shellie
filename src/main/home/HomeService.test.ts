@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Connection, SprintItem } from '../../shared/types';
 import { AdoError, type RawHomePr } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { fakeGithub } from '../test-helpers/fakeGithub';
 import { adoHomeRow } from '../trackers/azure/pulls';
 import { GitHubClient } from '../trackers/github/GitHubClient';
@@ -377,6 +378,7 @@ describe('HomeService', () => {
           board: null,
           repos: async () => ['web', 'api'],
         },
+        NO_WIKI_CLONES,
       );
       const { home } = service([gh], {}, undefined, {
         tracker: () => tracker,

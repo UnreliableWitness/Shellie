@@ -399,10 +399,14 @@ export interface MarksPart {
   ): Promise<{ name: string; creator: string | null }[]>;
 }
 
+/** A wiki and a page in its tree, for every provider; the names are from when there was one. */
+export type TrackerWiki = AdoWiki;
+export type TrackerWikiPage = AdoWikiPage;
+
 /** The wiki part of a tracker. */
 export interface WikiPart {
-  wikis(place: string): Promise<AdoWiki[]>;
-  wikiPages(place: string, wikiId: string): Promise<AdoWikiPage[]>;
+  wikis(place: string): Promise<TrackerWiki[]>;
+  wikiPages(place: string, wikiId: string): Promise<TrackerWikiPage[]>;
   /** One page with its text and ETag; null when the wiki has no page there. */
   wikiPage(
     place: string,
