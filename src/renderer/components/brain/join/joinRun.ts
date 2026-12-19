@@ -4,7 +4,7 @@ import { parseJoinLink, parseRepoJoin } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { pathTextKey } from '../../../../shared/samePath';
 import { api } from '../../../api';
-import { useActiveBrains } from '../../../hooks/useBrains';
+import { useActiveBrains, watchBrainList } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { guideRunEnded } from '../guide/guideCount';
 import { lastPart } from '../guide/TeamsParts';
@@ -130,21 +130,16 @@ const succeed = (key: string, brain: Brain) => {
  */
 function follow(key: string, place: JoinPlace, project?: Project) {
   unfollow(key);
-  const look = () =>
-    void api()
-      .invoke('brain:list')
-      .then(
-        (brains) => {
-          const made = brains.find(
-            (b) =>
-              isBrainOf(b, place) ||
-              (project && !b.archived && sameProject(b, project)),
-          );
-          if (made && followers.get(key) === me) succeed(key, made);
-        },
-        () => undefined,
-      );
-  const off = api().on('brain:changed', look);
+  const look = (brains: BrainView[]) => {
+    const made = brains.find(
+      (b) =>
+        isBrainOf(b, place) ||
+        (project && !b.archived && sameProject(b, project)),
+    );
+    if (made && followers.get(key) === me) succeed(key, made);
+  };
+  // Subscribing asks for a fresh list: the first look.
+  const off = watchBrainList(look);
   const wait = () => setTimeout(() => giveUp(key, LOST), SILENCE_MS);
   let timer = wait();
   const me: Follower = {
@@ -159,7 +154,6 @@ function follow(key: string, place: JoinPlace, project?: Project) {
     project,
   };
   followers.set(key, me);
-  look();
 }
 
 /** Hears how far the joins from Teams folders are, and takes up one this window did not start. */
