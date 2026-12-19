@@ -92,6 +92,7 @@ import {
   gitOnce,
   inspectFolder,
   lookAtTeams,
+  shareInFlight,
   type TeamsDeps,
   syncedBy,
 } from './share/folder/teams';
@@ -835,6 +836,7 @@ export function createBrainHandlers(
     oneDrive: teams().oneDrive,
     git: gitLook,
   });
+  const teamsLook = shareInFlight(async () => lookAtTeams(teamsDeps()));
   /** The shared brains found per connection this app session (the Join card). */
   const discovered: DiscoverCache = new Map();
   const brainOf = (id: string): Brain => {
@@ -1677,7 +1679,7 @@ export function createBrainHandlers(
         d.event('brain.share', { home, outcome });
       }
     },
-    'brain:teams:look': async () => lookAtTeams(teamsDeps()),
+    'brain:teams:look': teamsLook,
     'brain:teams:inspect': async (folder) => inspectFolder(teamsDeps(), folder),
     'brain:teams:open': async (what) =>
       what === 'onedrive' ? teams().openOneDrive() : teams().openTeams(),

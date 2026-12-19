@@ -89,6 +89,15 @@ export function gitOnce(
   };
 }
 
+/** Calls made while `fn` runs share its answer (each guide looks every few seconds); once it settles, the next call runs it again. */
+export function shareInFlight<T>(fn: () => Promise<T>): () => Promise<T> {
+  let running: Promise<T> | null = null;
+  return () =>
+    (running ??= fn().finally(() => {
+      running = null;
+    }));
+}
+
 const oneDriveOf = (s: OneDriveState): TeamsLook['oneDrive'] => {
   if (!s.installed) return 'missing';
   // not known: no reason to send the person to start it
