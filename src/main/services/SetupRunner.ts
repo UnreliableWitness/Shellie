@@ -680,7 +680,11 @@ export class SetupRunner {
     return { detail: `Cloned from ${name}, npm ci skipped` };
   }
 
-  /** `apm install --target <t>` per target. A missing apm is a warning; a failing install fails the step. */
+  /**
+   * `apm install --target <t>` per target. A missing apm or a failing install is a warning, so the task
+   * still starts without the packages (#550); the full apm output is in the log. Nothing is retried or
+   * cleaned: a hash mismatch may be a supply-chain attack, so the user decides.
+   */
   private async installAgentPackages(
     plan: SetupPlan,
     log: (l: string) => void,
@@ -705,19 +709,30 @@ export class SetupRunner {
     const targets = plan.apmTargets ?? [];
     const changedBefore = await this.changedTrackedFiles(plan.worktreePath);
     let restored: string[] = [];
+    const installed: string[] = [];
+    const failed: string[] = [];
+    let firstError = '';
     try {
       for (const target of targets) {
         const cmd = `apm install --target ${target}`;
         log(`$ ${cmd}`);
-        await this.spawnLogged(
-          this.platform.shellCommand(cmd),
-          plan.worktreePath,
-          log,
-          cmd,
-        );
+        try {
+          await this.spawnLogged(
+            this.platform.shellCommand(cmd),
+            plan.worktreePath,
+            log,
+            cmd,
+          );
+          installed.push(target);
+        } catch (e) {
+          const message = errorMessage(e);
+          log(message);
+          if (failed.length === 0) firstError = message.split(/\r?\n/)[0];
+          failed.push(target);
+        }
       }
       // Before restoreTouched, so an agent file committed in the repo goes back to how it was committed.
-      if (targets.includes('opencode'))
+      if (installed.includes('opencode'))
         await normalizeOpenCodeAgents(plan.worktreePath, log);
     } finally {
       restored = await this.restoreTouched(
@@ -726,8 +741,15 @@ export class SetupRunner {
         log,
       );
     }
+    const kept =
+      restored.length > 0 ? `; kept ${restored.join(', ')} as committed` : '';
+    if (failed.length === 0)
+      return { detail: `Installed for ${targets.join(', ')}${kept}` };
+    const rest =
+      installed.length > 0 ? `. Installed for ${installed.join(', ')}` : '';
     return {
-      detail: `Installed for ${targets.join(', ')}${restored.length > 0 ? `; kept ${restored.join(', ')} as committed` : ''}`,
+      detail: `apm install failed for ${failed.join(', ')}: ${firstError}; continuing without it${rest}${kept}`,
+      warn: true,
     };
   }
 
