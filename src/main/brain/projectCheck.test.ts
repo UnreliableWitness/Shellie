@@ -276,6 +276,52 @@ describe('projectCheck', () => {
     expect(projectCheck(noBoard, github(3))).toEqual([]);
   });
 
+  it("reads page paths written with backslashes as Shellie's names", () => {
+    const forward = [
+      page('wiki/shellie-project.md', front('type: decision\n')),
+      page(
+        'wiki/shellie-repo-web.md',
+        front(
+          'type: shellieRepository\naddress: https://github.com/acme/web\n',
+        ),
+      ),
+    ];
+    const back = forward.map((p) => ({
+      ...p,
+      path: p.path.replaceAll('/', '\\'),
+    }));
+    expect(back.every(isProjectCheckCandidate)).toBe(true);
+    expect(projectCheck(back, none)).toEqual(projectCheck(forward, none));
+    expect(projectCheck(back, none).length).toBeGreaterThan(0);
+  });
+
+  it('takes an Azure DevOps organization written as its address the same as its name', () => {
+    const at = (organization: string) => [
+      page(
+        'wiki/shellie-project.md',
+        front(
+          `type: shellieProject\nname: Shop\ntracker:\n  kind: azure-devops\n  organization: ${organization}\n  project: Shop\n`,
+        ),
+      ),
+    ];
+    for (const organization of [
+      'contoso',
+      'Contoso',
+      'https://dev.azure.com/contoso',
+      'https://dev.azure.com/contoso/',
+      'https://contoso.visualstudio.com',
+    ])
+      expect(projectCheck(at(organization), azure)).toEqual([]);
+    expect(projectCheck(at('https://dev.azure.com/fabrikam'), azure)).toEqual([
+      {
+        page: 'wiki/shellie-project.md',
+        record: null,
+        detail:
+          'This page says the project is fabrikam/Shop on Azure DevOps, but this brain belongs to contoso/Shop on Azure DevOps.',
+      },
+    ]);
+  });
+
   it('flags the second of two repository pages for the same repository', () => {
     const pages = [
       page(
@@ -309,43 +355,75 @@ describe('withProjectCheck', () => {
     edges: [],
   });
 
-  it("puts the project check's issues in place of the generic ones on Shellie's fields", () => {
+  const repoWeb = front(
+    'type: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\ndefaultBranch: main\ncallsRepository: [wiki/x.md]\n',
+  );
+  const generic = (at: string) => [
+    {
+      page: at,
+      record: null,
+      detail:
+        'The field "role" is "boss", which is not one of work, reference, sample.',
+      about: 'role',
+    },
+    {
+      page: at,
+      record: null,
+      detail:
+        'The relation "callsRepository" points at "wiki/x.md", which does not exist.',
+      about: 'callsRepository',
+    },
+    {
+      page: at,
+      record: null,
+      detail:
+        'The relation "mentions" points at "wiki/y.md", which does not exist.',
+      about: 'mentions',
+    },
+  ];
+
+  it("puts the project check's issues in place of the generic ones on Shellie's fields, by what they are about", () => {
     const pages = [
-      page(
-        'wiki/shellie-repo-web.md',
-        front(
-          'type: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\ndefaultBranch: main\ncallsRepository: [wiki/x.md]\n',
-        ),
-      ),
+      page('wiki/shellie-repo-web.md', repoWeb),
       page('wiki/other.md', front('owner: me\n')),
     ];
-    const generic = [
-      {
-        page: 'wiki/shellie-repo-web.md',
-        record: null,
-        detail:
-          'The field "role" is "boss", which is not one of work, reference, sample.',
-      },
-      {
-        page: 'wiki/shellie-repo-web.md',
-        record: null,
-        detail:
-          'The relation "callsRepository" points at "wiki/x.md", which does not exist.',
-      },
-      {
-        page: 'wiki/shellie-repo-web.md',
-        record: null,
-        detail:
-          'The relation "mentions" points at "wiki/y.md", which does not exist.',
-      },
-      { page: 'wiki/other.md', record: null, detail: 'Something of its own.' },
-    ];
-    const merged = withProjectCheck(check(generic), pages, none);
+    const merged = withProjectCheck(
+      check([
+        ...generic('wiki/shellie-repo-web.md'),
+        // Not about a field: kept, whatever its words.
+        {
+          page: 'wiki/shellie-repo-web.md',
+          record: null,
+          detail: 'The field "role" in words only.',
+        },
+        {
+          page: 'wiki/other.md',
+          record: null,
+          detail: 'Something of its own.',
+        },
+      ]),
+      pages,
+      none,
+    );
     expect(merged.issues.map((i) => i.detail)).toEqual([
       'The relation "mentions" points at "wiki/y.md", which does not exist.',
+      'The field "role" in words only.',
       'Something of its own.',
       'role must be work, reference or sample.',
       'Item 1 of callsRepository must be a repository page like wiki/shellie-repo-name.md.',
+    ]);
+  });
+
+  it("keeps the generic issues on a page of Shellie's kind at a wrong name, beside the one finding about its name", () => {
+    const pages = [page('wiki/repo-web.md', repoWeb)];
+    const merged = withProjectCheck(
+      check(generic('wiki/repo-web.md')),
+      pages,
+      none,
+    );
+    expect(merged.issues.map((i) => i.detail)).toEqual([
+      ...generic('wiki/repo-web.md').map((i) => i.detail),
+      'This page says it is a repository page, but Shellie reads repository pages only at wiki/shellie-repo-<name>.md.',
     ]);
   });
 

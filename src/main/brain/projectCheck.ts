@@ -44,13 +44,14 @@ export const isProjectCheckCandidate = (
 
 type Tracker = ProjectFacts['tracker'];
 
+/** Names compared as the trackers do: case does not count, accents do. */
 const sameName = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
 
 /** A tracker in words: `contoso/Shop on Azure DevOps`, `board 3 of acme on GitHub`. */
 function trackerWords(t: Tracker): string {
   if (t.kind === 'azure-devops')
-    return `${t.organization}/${t.project} on Azure DevOps`;
+    return `${organizationOf(t.organization) ?? t.organization}/${t.project} on Azure DevOps`;
   return t.board === null
     ? `${t.owner} on GitHub`
     : `board ${t.board} of ${t.owner} on GitHub`;
@@ -91,14 +92,16 @@ function differs(page: Tracker, brain: Tracker): boolean {
       !sameName(page.owner, brain.owner) ||
       (page.board !== null && page.board !== brain.board)
     );
-  if (page.kind === 'azure-devops' && brain.kind === 'azure-devops')
-    return (
-      // An organization the connection's address does not name cannot be compared.
-      (brain.organization !== '' &&
-        !sameName(page.organization, brain.organization)) ||
-      !sameName(page.project, brain.project)
-    );
-  return true;
+  if (page.kind === 'github' || brain.kind === 'github') return true;
+  // A page may give its organization as its address (https://dev.azure.com/contoso): the name in it counts.
+  const pageOrganization =
+    organizationOf(page.organization) ?? page.organization;
+  return (
+    // An organization the connection's address does not name cannot be compared.
+    (brain.organization !== '' &&
+      !sameName(pageOrganization, brain.organization)) ||
+    !sameName(page.project, brain.project)
+  );
 }
 
 /** A relation's values that name a repository page; any other value is a form problem the reader names. */
@@ -109,6 +112,26 @@ const repositoryPaths = (v: unknown): string[] =>
           typeof x === 'string' && x !== PROJECT_PAGE && isShelliePagePath(x),
       )
     : [];
+
+/** A brain-relative path with forward slashes, as Shellie's page names are written. */
+const slashes = (path: string) => path.replaceAll('\\', '/');
+
+/** Which of Shellie's kinds a page at a path must be: null for a path that is not one of Shellie's names. */
+const kindAt = (path: string) =>
+  !isShelliePagePath(path)
+    ? null
+    : slashes(path) === PROJECT_PAGE
+      ? PROJECT_TYPE
+      : REPOSITORY_TYPE;
+
+/**
+ * Whether the project check reads a page's form: it is at one of Shellie's names and says it is that kind, or has no
+ * front matter Shellie can read (the reader says why).
+ */
+const formChecked = (p: ProjectCheckPage): boolean => {
+  const kind = kindAt(p.path);
+  return kind !== null && (p.data === null || p.type === kind);
+};
 
 const label = (type: string) =>
   type === PROJECT_TYPE ? 'the project page' : 'a repository page';
@@ -126,6 +149,7 @@ export function projectCheck(
     issues.push({ page, record: null, detail });
   const own = pages
     .filter(isProjectCheckCandidate)
+    .map((p) => ({ ...p, path: slashes(p.path) }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const byPath = new Map(own.map((p) => [p.path, p]));
   const projectAtItsName = byPath.get(PROJECT_PAGE)?.type === PROJECT_TYPE;
@@ -134,11 +158,7 @@ export function projectCheck(
   const repositories: { path: string; facts: RepositoryFacts }[] = [];
 
   for (const p of own) {
-    const expected = !isShelliePagePath(p.path)
-      ? null
-      : p.path === PROJECT_PAGE
-        ? PROJECT_TYPE
-        : REPOSITORY_TYPE;
+    const expected = kindAt(p.path);
     if (expected === null) {
       // Shellie's kind at another name: Shellie does not read it.
       if (p.type === PROJECT_TYPE)
@@ -157,7 +177,7 @@ export function projectCheck(
     }
     // A page with front matter that names no type, or another one, is not Shellie's. Without readable front matter
     // the reader says what is wrong with it.
-    if (p.data !== null && p.type !== expected) {
+    if (!formChecked(p)) {
       add(
         p.path,
         isShellieType(p.type)
@@ -215,15 +235,13 @@ export function projectCheck(
   return issues;
 }
 
-/** The generic issues the project check says better: Shellie's own fields and relations on its kinds' pages. */
-const OWN_DETAIL = new RegExp(
-  `^The (field "role"|relation "(${RELATIONS.join('|')})") `,
-);
+/** The fields and relations the project check owns on the pages it reads: the generic issues about them give way. */
+const OWN_KEYS: ReadonlySet<string> = new Set(['role', ...RELATIONS]);
 
 /**
- * The ontology's check with the project check's issues added. On pages that say they are Shellie's kinds, the
- * generic issues about Shellie's own fields and relations give way to the project check's, so one fault is one
- * finding. The same check back when the brain has none of these pages.
+ * The ontology's check with the project check's issues added. On the pages the project check reads, the generic
+ * issues about Shellie's own fields and relations give way to the project check's, so one fault is one finding; any
+ * other page keeps them. The same check back when the brain has none of these pages.
  */
 export function withProjectCheck(
   check: OntologyCheck,
@@ -231,14 +249,17 @@ export function withProjectCheck(
   facts: ProjectCheckFacts,
 ): OntologyCheck {
   if (!pages.some(isProjectCheckCandidate)) return check;
-  const ours = new Set(
-    pages.filter((p) => isShellieType(p.type)).map((p) => p.path),
-  );
+  const read = new Set(pages.filter(formChecked).map((p) => slashes(p.path)));
   return {
     ...check,
     issues: [
       ...check.issues.filter(
-        (i) => !(ours.has(i.page) && OWN_DETAIL.test(i.detail)),
+        (i) =>
+          !(
+            read.has(slashes(i.page)) &&
+            i.about !== undefined &&
+            OWN_KEYS.has(i.about)
+          ),
       ),
       ...projectCheck(pages, facts),
     ],

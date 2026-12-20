@@ -7,6 +7,8 @@ export type OntologyIssue = {
   /** The record's `id`, else `<list>[<index>]`; null for the page itself. */
   record: string | null;
   detail: string;
+  /** The field or relation the issue is about (`role`, `callsRepository`); absent for the page or module as a whole. */
+  about?: string;
 };
 
 export type TypeCount = {
@@ -148,9 +150,10 @@ export function validateOntology(
     page: string,
     detail: string,
     record: string | null = inst.label,
+    about?: string,
   ) => {
     inst.bad = true;
-    issues.push({ page, record, detail });
+    issues.push({ page, record, detail, ...(about ? { about } : {}) });
     if (inst.type !== null) {
       const list = kindIssues.get(inst.type) ?? [];
       if (!list.includes(detail)) list.push(detail);
@@ -280,6 +283,8 @@ export function validateOntology(
         inst,
         where,
         `The relation "${name}" is not a text or a list of texts.`,
+        inst.label,
+        name,
       );
       return;
     }
@@ -290,12 +295,16 @@ export function validateOntology(
         inst,
         where,
         `The relation "${name}" cannot start from something ${describe(inst)}.`,
+        inst.label,
+        name,
       );
     if (rel.cardinality === 'one' && values.length > 1)
       issue(
         inst,
         where,
         `The relation "${name}" takes one value, not several.`,
+        inst.label,
+        name,
       );
     if (rel.to === 'text') return;
     for (const v of values) {
@@ -305,6 +314,8 @@ export function validateOntology(
           inst,
           where,
           `The relation "${name}" points at "${v}", which does not exist.`,
+          inst.label,
+          name,
         );
       } else if (endpointAllows(rel.to, target)) {
         if (fromOk) {
@@ -332,6 +343,8 @@ export function validateOntology(
           inst,
           where,
           `The relation "${name}" points at "${v}", which is ${describe(target)} and not allowed there.`,
+          inst.label,
+          name,
         );
       }
     }
@@ -356,6 +369,8 @@ export function validateOntology(
             inst,
             where,
             `The field "${field}" is required for "${t.name}" and missing.`,
+            inst.label,
+            field,
           );
         continue;
       }
@@ -367,6 +382,8 @@ export function validateOntology(
           inst,
           where,
           `The field "${field}" is ${show(value)}, which is not one of ${spec.values.join(', ')}.`,
+          inst.label,
+          field,
         );
     }
     for (const name of t.required ?? []) {
@@ -378,6 +395,8 @@ export function validateOntology(
           inst,
           where,
           `"${name}" is required for "${t.name}" and missing.`,
+          inst.label,
+          name,
         );
     }
     for (const name of t.incoming ?? []) {

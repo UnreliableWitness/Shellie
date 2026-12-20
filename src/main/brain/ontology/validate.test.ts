@@ -70,6 +70,19 @@ const only = (issues: OntologyIssue[]) => {
 };
 
 describe('validateOntology: the rules', () => {
+  it('says which field or relation an issue is about, and nothing for the page as a whole', async () => {
+    const { issues } = await check([
+      page('meeting-a', 'covers: [wiki/area-gone.md]\n'),
+      page('area-b', 'type: nothing\n'),
+    ]);
+    expect(issues.map(({ page, about }) => ({ page, about }))).toEqual(
+      expect.arrayContaining([
+        { page: 'wiki/meeting-a.md', about: 'covers' },
+        { page: 'wiki/area-b.md', about: undefined },
+      ]),
+    );
+  });
+
   it('a module problem is reported on the module file', async () => {
     const out = await check([], 'module: other\nversion: 1\n');
     const i = only(out.issues);
