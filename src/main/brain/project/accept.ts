@@ -150,15 +150,45 @@ function canonical(v: unknown): string {
 const sameValue = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /**
+ * A list of names both sides changed, as a set: the page's list now, without what the person removed since `base`,
+ * with what they added (in their order). So two people adding different names both keep theirs. Names are the same
+ * by `key` (sign-ins: case ignored, as the card refuses a duplicate); the spelling that came first stays.
+ */
+function mergeSet(
+  base: string[],
+  now: string[],
+  next: string[],
+  key: (x: string) => string = (x) => x,
+): string[] {
+  const had = new Set(base.map(key));
+  const keeps = new Set(next.map(key));
+  const out = now.filter((x) => !had.has(key(x)) || keeps.has(key(x)));
+  const seen = new Set(out.map(key));
+  for (const x of next)
+    if (!had.has(key(x)) && !seen.has(key(x))) {
+      out.push(x);
+      seen.add(key(x));
+    }
+  return out;
+}
+
+/** Sign-ins are the same name whatever their case; bots are ids. */
+const SET_KEYS: Readonly<Record<string, (x: string) => string>> = {
+  signIns: (x) => x.toLowerCase(),
+};
+
+/**
  * The facts to write: per field, the person's value where only they changed it since the view (`base`), the page's
- * value now where only a colleague did. A field both changed to different values refuses the save. `now` null: there
- * is no page to keep anything of (none, or one whose facts cannot be read).
+ * value now where only a colleague did. A field both changed to different values refuses the save, except a list in
+ * `sets`, merged as a set (`mergeSet`). `now` null: there is no page to keep anything of (none, or one whose facts
+ * cannot be read).
  */
 function mergeFacts<F extends object>(
   label: string,
   base: F | null,
   now: F | null,
   next: F,
+  sets: readonly (keyof F & string)[] = [],
 ): F {
   if (now === null) return next;
   const out = { ...next };
@@ -167,6 +197,15 @@ function mergeFacts<F extends object>(
     if (sameValue(now[key], b)) continue;
     if (sameValue(next[key], b)) {
       out[key] = now[key];
+      continue;
+    }
+    if (sets.includes(key)) {
+      out[key] = mergeSet(
+        (b ?? []) as string[],
+        now[key] as string[],
+        next[key] as string[],
+        SET_KEYS[key],
+      ) as F[typeof key];
       continue;
     }
     if (!sameValue(next[key], now[key]))
@@ -316,6 +355,8 @@ export function saveProjectPages(
         save.project.base,
         read?.ok ? read.facts : null,
         save.project.facts,
+        // Names each person adds or removes on their own: two people adding different bots both keep theirs.
+        ['signIns', 'bots'],
       );
       out.push({
         rel: PROJECT_PAGE,

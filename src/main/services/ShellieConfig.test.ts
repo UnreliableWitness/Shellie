@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { GitClient } from './GitClient';
 import { loadShellieConfig, ShellieConfigError } from './ShellieConfig';
@@ -233,5 +233,26 @@ describe('default base branch (#120)', () => {
     await expect(client.fetch(r, 'origin/main')).rejects.toThrow(
       /origin has no branch 'main'.*default branch is 'master'.*base: master/,
     );
+  });
+});
+
+describe('the default branch keep', () => {
+  it('a fetched repository loaded by six callers reads its default branch once', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-base-'));
+    try {
+      const git = {
+        defaultBaseRef: vi.fn(async () => 'origin/main'),
+        currentBranch: vi.fn(async () => 'main'),
+      };
+      // Three at once, as the screens and handlers ask on repos:changed, then three more in a row.
+      const together = await Promise.all(
+        [1, 2, 3].map(() => loadShellieConfig(dir, git)),
+      );
+      for (let i = 0; i < 3; i++) await loadShellieConfig(dir, git);
+      expect(together.map((c) => c.base)).toEqual(['main', 'main', 'main']);
+      expect(git.defaultBaseRef).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

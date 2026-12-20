@@ -1,9 +1,10 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Repo } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { useStore } from '../store';
+import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi, noOverrides } from '../test-helpers/fakeApi';
 import { NewTaskScreen } from './NewTaskScreen';
 
@@ -1030,5 +1031,109 @@ describe('NewTaskScreen: from a dream', () => {
         fromDream: '2026-11-20-1',
       }),
     );
+  });
+
+  describe('the computer line', () => {
+    const api: Repo = { ...webshop, connectionId: 'c1' };
+    // The report names the brain it was built from (main's rule picks it): See what is missing opens that one.
+    const lacking = {
+      connectionId: 'c1',
+      brainId: 'b2',
+      at: '2026-12-21T10:00:00.000Z',
+      summary: { text: '1 thing needs you.', open: true, toLookAt: true },
+      lines: [
+        {
+          id: 'need:x:node',
+          about: 'need' as const,
+          repository: 'webshop',
+          repoIds: ['r0', 'r1'],
+          state: 'missing' as const,
+          text: 'webshop needs Node 20 or newer. Node is not on this computer.',
+          fix: null,
+        },
+      ],
+    };
+    const conn = {
+      id: 'c1',
+      provider: 'ado' as const,
+      name: 'acme',
+    };
+    const brain = brainView({ id: 'b1', connectionId: 'c1' });
+    const open = () => {
+      useStore.setState({
+        repos: [api],
+        connections: [conn as never],
+        connectionId: 'c1',
+      });
+    };
+
+    it('shows one quiet line from the kept report, reads it without building, and opens the Project view', async () => {
+      open();
+      const fake = installFakeApi({
+        'repos:config': () => config,
+        'brain:list': () => [brain],
+        'project:report': () => lacking,
+      });
+      render(<NewTaskScreen />);
+      expect(
+        await screen.findByText(/webshop needs Node 20/),
+      ).toBeInTheDocument();
+      expect(
+        fake.calls
+          .filter((c) => c.channel === 'project:report')
+          .map((c) => c.args),
+      ).toEqual([['c1', { kept: true }]]);
+      const go = vi.fn();
+      useStore.setState({ go });
+      await userEvent.click(
+        screen.getByRole('button', { name: 'See what is missing' }),
+      );
+      expect(go).toHaveBeenCalledWith({
+        kind: 'brain',
+        brainId: 'b2',
+        focus: 'project',
+      });
+    });
+
+    it('shows no line when main has kept no report yet', async () => {
+      open();
+      installFakeApi({
+        'repos:config': () => config,
+        'brain:list': () => [brain],
+        'project:report': () => null,
+      });
+      render(<NewTaskScreen />);
+      await screen.findByLabelText('Branch');
+      expect(screen.queryByTestId('nt-computer-line')).toBeNull();
+    });
+
+    it('follows the connection’s report changes only', async () => {
+      open();
+      let current: typeof lacking | null = null;
+      const fake = installFakeApi({
+        'repos:config': () => config,
+        'brain:list': () => [brain],
+        'project:report': () => current,
+      });
+      render(<NewTaskScreen />);
+      await screen.findByLabelText('Branch');
+      current = lacking;
+      await act(async () => {
+        fake.emit('project:reportChanged', {
+          connectionId: 'other',
+          brainId: 'bx',
+        });
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId('nt-computer-line')).toBeNull();
+      await act(async () => {
+        fake.emit('project:reportChanged', {
+          connectionId: 'c1',
+          brainId: 'b2',
+        });
+        await Promise.resolve();
+      });
+      expect(await screen.findByTestId('nt-computer-line')).toBeInTheDocument();
+    });
   });
 });

@@ -255,13 +255,57 @@ describe('looksLikeToken', () => {
       'glcbt-x',
       'glrt-x',
       'ATBBx',
-      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
+      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0',
     ])
       expect(looksLikeToken(t), t).toBe(true);
     for (const n of [
       'npm-feed-contoso-internal-packages-and-more',
       'Azure DevOps contoso',
       'api',
+    ])
+      expect(looksLikeToken(n), n).toBe(false);
+  });
+
+  it('finds a token inside a name: each part split on spaces and :=,;"\'() is tested', () => {
+    const pat = `${'a1B2'.repeat(19)}AZDOx9Y8`;
+    for (const t of [
+      'npm ghp_abc123',
+      'token: ghp_abc123',
+      'token:ghp_abc123',
+      'feed=glpat-xyz',
+      'npm, github_pat_11AAA',
+      '"ghp_abc"',
+      "'ghp_abc'",
+      '(ghp_abc)',
+      'a;ghp_abc',
+      `Azure DevOps ${pat}`,
+      'npm a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0',
+      'gho_abc',
+      'AWS AKIAIOSFODNN7EXAMPLE',
+      'key -----BEGIN',
+      // An Azure DevOps token has no prefix: its shape is the only guard, whatever stands around it.
+      `npm ${pat}.`,
+      `https://me:${pat}@dev.azure.com/acme`,
+      `npm [${pat}]`,
+      `npm <${pat}>`,
+      `npm {${pat}}`,
+      `npm ${pat}!`,
+    ])
+      expect(looksLikeToken(t), t).toBe(true);
+    for (const n of [
+      'Is this the feed? Yes!',
+      'npm [contoso feed] <internal>',
+      'me@contoso.com',
+      'Azure DevOps contoso',
+      'npm: contoso-feed',
+      'GitHub acme (board 3)',
+      'Azure DevOps contoso, NuGet feed',
+      // A GUID, an address with digits, a version, a host name, an ordinary word.
+      'NuGet 3f2504e0-4f89-11d3-9a0c-0305e82c3301',
+      'npm https://pkgs.dev.azure.com/contoso/_packaging/feed1/npm/registry/',
+      'Node 22.11.0',
+      'registry.npmjs.org',
+      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
     ])
       expect(looksLikeToken(n), n).toBe(false);
   });

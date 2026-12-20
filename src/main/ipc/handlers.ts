@@ -1,3 +1,7 @@
+import { z } from 'zod';
+import { readRemote } from '../projects/remotes';
+import { isInstallPage } from '../setup/installPages';
+import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
   noProjectHandlers,
@@ -553,6 +557,13 @@ export type Services = {
     lastRefreshAt: () => number | null,
     snapshot: () => Promise<PulseSnapshot>,
   ) => void;
+  /** Told once with the setup check's last report and its one-line probe (the project reports read them). */
+  setupReady?: (check: {
+    cached: () => SetupReport | null;
+    recheck: (id: SetupCheckId) => Promise<SetupReport>;
+  }) => void;
+  /** A repository was left out of a brain's project on this computer, or proposed again. */
+  projectLeftOut?: (brainId: string) => void;
   /** Told when the pulse snapshot changed (a pull request completed, say). */
   pulseChanged?: () => void;
   budget?: BudgetService;
@@ -1061,6 +1072,10 @@ export function createHandlers(s: Services): Handlers {
     onChanged: (r) => s.broadcast('setup:changed', r),
     event: (name, props) => tel.event(name, props),
   });
+  s.setupReady?.({
+    cached: () => setupCheck.cached(),
+    recheck: (id) => setupCheck.recheck(id),
+  });
   const setupFixes =
     s.setupFixes ??
     createSetupFixes({
@@ -1096,6 +1111,15 @@ export function createHandlers(s: Services): Handlers {
       },
     });
 
+  /**
+   * A connection's sign-in was saved or proved good: the setup check's line for it is probed again (once the check has
+   * run), so the setup list and the project reports that read it say so without a Check again.
+   */
+  const signInChanged = (connectionId: string) => {
+    if (!setupCheck.cached()) return;
+    void setupCheck.recheck(`ado:${connectionId}`).catch(() => undefined);
+  };
+
   const verifyConnection = async (
     connectionId: string,
   ): Promise<Connection> => {
@@ -1110,6 +1134,7 @@ export function createHandlers(s: Services): Handlers {
       uniqueName,
     );
     connectionsChanged();
+    signInChanged(connectionId);
     return updated;
   };
 
@@ -1215,6 +1240,7 @@ export function createHandlers(s: Services): Handlers {
       uniqueName,
     );
     connectionsChanged();
+    signInChanged(saved.id);
     tel.event('connection.saved', {
       connections: s.connections.list().length,
       provider: saved.provider,
@@ -1230,8 +1256,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132).
+  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132);
+  // and exactly the install pages Shellie names itself (a repository's tools, the setup check's vendors).
   const allowedExternal = (url: string): boolean => {
+    if (isInstallPage(url)) return true;
     try {
       const u = new URL(url);
       return (
@@ -1377,6 +1405,7 @@ export function createHandlers(s: Services): Handlers {
     brainDeleted: (connectionId) => {
       if (connectionId) s.projectGone?.(connectionId, 'brain');
     },
+    leftOutChanged: (brainId) => s.projectLeftOut?.(brainId),
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,
@@ -4464,6 +4493,31 @@ export function createHandlers(s: Services): Handlers {
     'repos:dismissKept': async (id) => {
       await s.repos.dismissKept(id);
       reposChanged();
+    },
+    'repos:acceptRemote': async (id, identity) => {
+      const repoId = z.string().min(1).max(200).parse(id);
+      const accepted = z.string().min(1).max(500).nullable().parse(identity);
+      if (accepted !== null) {
+        const r = s.repos.list().find((x) => x.id === repoId);
+        if (!r) throw new Error('That repository is no longer in Shellie.');
+        // Only the address the folder has now, read through main's shared remote cache: a stale screen confirms nothing.
+        const now = await readRemote(
+          {
+            remoteUrl:
+              s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+                ? s.brain.remoteUrl
+                : (p) => s.git.remoteUrl(p, 'origin'),
+          },
+          r.path,
+        );
+        if (!now.ok || now.identity !== accepted)
+          throw new Error(
+            `The folder of ${r.name} no longer has that address. Check again, then answer for the address it has now.`,
+          );
+      }
+      const repo = await s.repos.setAcceptedRemote(repoId, accepted);
+      reposChanged();
+      return repo;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),

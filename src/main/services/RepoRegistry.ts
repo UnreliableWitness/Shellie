@@ -187,7 +187,8 @@ export class RepoRegistry {
         throw new Error(`${path.basename(top)} is already registered`);
       oldPath = now.path;
       // The settings as they are now (one may have changed while the copy was fetched), on the copy's facts.
-      const { agentCommands: _drop, ...facts } = next;
+      // Shellie's copy has the page's own address: a fork confirmed for the old folder is not its.
+      const { agentCommands: _drop, acceptedRemote: _old, ...facts } = next;
       s.repos[i] = {
         ...facts,
         connectionId: now.connectionId,
@@ -205,6 +206,14 @@ export class RepoRegistry {
   dismissKept(id: string): Promise<Repo> {
     return this.patch(id, (r) => {
       delete r.keptFrom;
+    });
+  }
+
+  /** The remote the person confirmed is right for their own folder (see `Repo.acceptedRemote`); null takes it back. */
+  setAcceptedRemote(repoId: string, identity: string | null): Promise<Repo> {
+    return this.patch(repoId, (r) => {
+      if (identity === null) delete r.acceptedRemote;
+      else r.acceptedRemote = identity;
     });
   }
 
@@ -390,6 +399,7 @@ export class RepoRegistry {
           | 'overrides'
           | 'removing'
           | 'keptFrom'
+          | 'acceptedRemote'
         >
       >,
   ): Promise<Repo> {
@@ -413,6 +423,7 @@ export class RepoRegistry {
       ...(base.agentCommands && { agentCommands: base.agentCommands }),
       ...(base.removing && { removing: base.removing }),
       ...(base.keptFrom && { keptFrom: base.keptFrom }),
+      ...(base.acceptedRemote && { acceptedRemote: base.acceptedRemote }),
     };
   }
 

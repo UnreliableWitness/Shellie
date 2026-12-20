@@ -24,7 +24,7 @@ import {
   isShelliePageType,
   SHELLIE_KIND_WORDS,
 } from '../../../shared/shelliePages';
-import { remoteIdentity } from '../../../shared/remoteIdentity';
+import { looksLikeToken, remoteIdentity } from '../../../shared/remoteIdentity';
 import {
   connectionTracker,
   differs,
@@ -144,6 +144,12 @@ export function projectCheck(
       const read = readProjectPage(p.text);
       if (read.ok) project = read.facts;
       else for (const problem of read.problems) add(p.path, problem.message);
+      // Read so the card can remove it; never quoted.
+      if (read.ok && read.facts.signIns.some((n) => looksLikeToken(n)))
+        add(
+          p.path,
+          'A sign-in on this page looks like a token. Remove it on the project card, and treat the token as seen by everyone who has the brain.',
+        );
     } else {
       const read = readRepositoryPage(p.text);
       if (read.ok) repositories.push({ path: p.path, facts: read.facts });

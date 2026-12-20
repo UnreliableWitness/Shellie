@@ -705,6 +705,30 @@ export {
   type ShelliePageType,
 } from './shelliePages';
 
+/** Whether a brain is one of a connection's project that takes work (not archived). */
+export const isProjectBrain = (
+  b: Pick<Brain, 'connectionId' | 'project' | 'archived'>,
+  connectionId: string,
+  project: string,
+): boolean =>
+  b.connectionId === connectionId && b.project === project && !b.archived;
+
+/**
+ * The brain of a connection's project: the first brain of that connection and project that is not archived. The one
+ * rule for which brain a task (`BrainStore.forProject`), the New task screen, Settings › project and the project
+ * report use.
+ */
+export function projectBrainOf<
+  B extends Pick<Brain, 'connectionId' | 'project' | 'archived'>,
+>(
+  brains: readonly B[],
+  connectionId: string | null,
+  project: string | null | undefined,
+): B | null {
+  if (!connectionId || !project) return null;
+  return brains.find((b) => isProjectBrain(b, connectionId, project)) ?? null;
+}
+
 /** What Shellie answers when anything but a person in the Project view would change one of Shellie's pages. */
 export const SHELLIE_PAGES_REFUSAL =
   "Shellie's project and repository pages are changed in the Project view.";

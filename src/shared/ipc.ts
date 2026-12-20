@@ -25,6 +25,7 @@ import type {
 } from './brain';
 import type { BrainUse } from './brainUse';
 import type { FetchState } from './projectFetch';
+import type { ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
@@ -229,6 +230,15 @@ export type Channels = {
   };
   /** The person read where their old folder is after "Let Shellie keep it": the Project view no longer names it. */
   'repos:dismissKept': { args: [id: string]; result: void };
+  /**
+   * The person confirmed that their own folder's remote, which differs from the project's repository page (a fork, a
+   * moved repository), is right (`identity`: the remote's identity the report showed); null takes it back. The
+   * project report then says so quietly while the folder's remote is still that one.
+   */
+  'repos:acceptRemote': {
+    args: [id: string, identity: string | null];
+    result: Repo;
+  };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
   'repos:pickFolder': { args: []; result: string | null };
@@ -1231,6 +1241,23 @@ export type Channels = {
     args: [connectionId: string];
     result: Record<string, FetchState>;
   };
+  /**
+   * What this computer still lacks to work on the connection's project, one plain line each: the pages, the tracker's
+   * sign-in, the repositories and their tools, an agent, the bots. The kept report while nothing it reads changed;
+   * `fresh` (the person asks again) builds it anew and reads the tools' versions again. Null when the connection has
+   * no brain here or its brain has no project page. `kept` only reads the report last built (null when there is none)
+   * and never starts a build that waits: for screens that must not wait. Never throws for a part that cannot be
+   * checked: that line says so. `brainId`: the report of that brain of the connection (the Project view, Settings, the
+   * join); absent: of the connection's project brain (`projectBrainOf`, the New task screen). The report names its
+   * brain.
+   */
+  'project:report': {
+    args: [
+      connectionId: string,
+      o?: { fresh?: boolean; kept?: boolean; brainId?: string },
+    ];
+    result: ProjectReport | null;
+  };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
@@ -1846,6 +1873,8 @@ export type Events = {
     connectionId: string;
     states: Record<string, FetchState>;
   };
+  /** A brain's project report was built again (something it reads changed) or dropped: ask `project:report`. */
+  'project:reportChanged': { connectionId: string; brainId: string };
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
   /** A brain's Azure read in progress: the environment and how far; null when it ended. */

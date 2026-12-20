@@ -60,6 +60,14 @@ import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
+import { connectionTracker } from './main/projects/projectTracker';
+import { botsHere } from './main/projects/botsHere';
+import {
+  createProjectReports,
+  reportsHear,
+  type ProjectReports,
+} from './main/projects/projectReport';
+import { findGit } from './main/services/gitBinary';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -93,10 +101,12 @@ import {
   type Bots,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
+import { readBotPages } from './main/bots/pages';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
 import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
+import type { SetupReport } from './shared/setup';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -542,6 +552,13 @@ let botsQuit: Promise<void> | null = null;
 let fetchQueue: FetchQueue | null = null;
 /** The registered folders' remotes, read once for the Project view, the fetch queue, the join and keep. */
 let remoteCache: RemoteCache | null = null;
+/** The project reports, kept per connection; rebuilt when an event they read passes `broadcast`. */
+let projectReports: ProjectReports | null = null;
+/** Which brain's report a screen asks for (`project:report`); set where the reports are made. */
+let reportBrainOf: (
+  connectionId: string,
+  brainId?: string,
+) => string | null = () => null;
 /** Set on quit while repositories are fetched: their stop (temporary folders removed), waited for at most 3 s. */
 let fetchesQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
@@ -612,6 +629,8 @@ function brainFilesChanged(brainId: string): void {
 function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
   if (event === 'repos:changed') remoteCache?.clear();
+  // After the cache is cleared: a report built again reads the remotes anew.
+  if (projectReports) reportsHear(projectReports, event, payload);
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
   broadcastEvent({ send, filesChanged: brainFilesChanged }, event, payload);
 }
@@ -1924,6 +1943,69 @@ async function boot(): Promise<void> {
         }),
       event: (name, props) => telemetry.event(name, props),
     });
+    /** What the reports read from the handlers once they are made: the setup check's last report, the left-out list. */
+    const reportSources = {
+      setup: async (): Promise<SetupReport | null> => null,
+      recheck: async (_connectionId: string): Promise<SetupReport> => {
+        throw new Error('The setup check is not ready yet.');
+      },
+      leftOut: async (_brainId: string): Promise<readonly string[]> => [],
+    };
+    const brainOfConnection = (connectionId: string) =>
+      taskBrainOf(brains, connectionId, null, (id) =>
+        connectionProject(connections, id),
+      );
+    /** A brain a report is built for: one that is not archived, of a connection that is still here. */
+    const reportBrain = (brainId: string) => {
+      const b = brains.get(brainId);
+      if (
+        !b ||
+        b.archived ||
+        connectionProject(connections, b.connectionId) === null
+      )
+        return null;
+      return { id: b.id, path: b.path, connectionId: b.connectionId };
+    };
+    reportBrainOf = (connectionId, brainId) =>
+      brainId
+        ? reportBrain(brainId)?.connectionId === connectionId
+          ? brainId
+          : null
+        : (brainOfConnection(connectionId)?.id ?? null);
+    projectReports = createProjectReports({
+      brain: reportBrain,
+      signInName: (connectionId) => {
+        try {
+          return (
+            connectionTracker(connections.get(connectionId))?.words ?? null
+          );
+        } catch {
+          return null;
+        }
+      },
+      repos: () => repos.list(),
+      remotes: { remoteUrl: registeredRemoteUrl },
+      leftOut: (brainId) => reportSources.leftOut(brainId),
+      fetchStates: (connectionId) => fetchQueue?.states(connectionId) ?? {},
+      setup: () => reportSources.setup(),
+      // Each bot as its card shows it, read from the bot pages once per brain commit.
+      bots: (brain) =>
+        botsHere(settings.get().bots, brain.connectionId, () =>
+          readBotPages(git, brain.path),
+        ),
+      recheckSignIn: (connectionId) => reportSources.recheck(connectionId),
+      // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
+      tools: {
+        run: runProbe,
+        platform,
+        findGit: () => findGit(),
+        now: Date.now,
+      },
+      now: Date.now,
+      changed: (connectionId, brainId) =>
+        broadcast('project:reportChanged', { connectionId, brainId }),
+      event: (name, props) => telemetry.event(name, props),
+    });
     void fetchQueue
       .start()
       .catch((e: unknown) =>
@@ -1956,9 +2038,10 @@ async function boot(): Promise<void> {
           busy: (repo) => repoBusy(repo),
         },
         brainDirOf: (connectionId) =>
-          taskBrainOf(brains, connectionId, null, (id) =>
-            connectionProject(connections, id),
-          )?.path ?? null,
+          brainOfConnection(connectionId)?.path ?? null,
+        reports: projectReports,
+        reportBrainOf: (connectionId, brainId) =>
+          reportBrainOf(connectionId, brainId),
       }),
       projectGone: (connectionId, why) => {
         const brainLeft =
@@ -1974,6 +2057,13 @@ async function boot(): Promise<void> {
         env: process.env,
         platform,
       }),
+      setupReady: (check) => {
+        reportSources.setup = async () => check.cached();
+        reportSources.recheck = (connectionId) =>
+          check.recheck(`ado:${connectionId}`);
+      },
+      // Leaving a repository out (or proposing it again) changes what the brain's project reports say.
+      projectLeftOut: (brainId) => projectReports?.brainChanged(brainId),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
         pulseSnapshot = snapshot;
@@ -2259,6 +2349,8 @@ async function boot(): Promise<void> {
         broadcast(event, payload);
       },
     });
+    reportSources.leftOut = (brainId) =>
+      handlers['brain:project:leftOut'](brainId);
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
     lap('handlersMs');
     // A removal of Shellie's copy that stopped half way (a file was in use) was confirmed then: it is finished now.
@@ -2883,6 +2975,8 @@ app.on('before-quit', (e) => {
   const fetching = fetchQueue?.fetching() ?? false;
   const fetchesStopped = fetchQueue?.stop() ?? null;
   fetchesQuit ??= fetching ? fetchesStopped : null;
+  // No project report starts a build during quit's waits.
+  projectReports?.dispose();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
+import type { ProjectReport } from '../../shared/projectReport';
 import { writeRepositoryPage } from '../../shared/projectPages';
 import { NO_WORK } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
@@ -67,6 +68,8 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
+  const reported: [string, boolean | undefined][] = [];
+  let keptNow: ProjectReport | null = null;
   const handlers = createProjectHandlers({
     keep,
     queue: {
@@ -82,11 +85,79 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
       states: () => ({}),
     },
     brainDirOf: () => dir,
+    // The connection's project brain is `b-<connection>`; a named brain only when it is `b-<connection>` or `b2-a`.
+    reportBrainOf: (connectionId, brainId) =>
+      brainId === undefined
+        ? `b-${connectionId}`
+        : brainId === `b-${connectionId}` || brainId === 'b2-a'
+          ? brainId
+          : null,
+    reports: {
+      report: async (connectionId, o) => {
+        reported.push([connectionId, o?.fresh]);
+        return null;
+      },
+      kept: (connectionId) => {
+        reported.push([connectionId, 'kept' as never]);
+        return keptNow;
+      },
+      warm: (connectionId) => {
+        reported.push([connectionId, 'warm' as never]);
+      },
+    },
   });
-  return { handlers, asked, cancelled, kept };
+  return {
+    handlers,
+    asked,
+    cancelled,
+    kept,
+    reported,
+    keep: (r: ProjectReport | null) => (keptNow = r),
+  };
 }
 
 describe('project handlers', () => {
+  it('asks the reports for a connection’s report, fresh when the person asks again', async () => {
+    const t = setup(null);
+    await t.handlers['project:report']('a');
+    await t.handlers['project:report']('a', { fresh: true });
+    expect(t.reported).toEqual([
+      ['b-a', undefined],
+      ['b-a', true],
+    ]);
+    await expect(t.handlers['project:report']('')).rejects.toThrow();
+    await expect(
+      t.handlers['project:report']('a', { fresh: 'yes' } as never),
+    ).rejects.toThrow();
+  });
+
+  it('reads only the kept report when asked for it and never waits; the reports start a build when none or an old one is kept', async () => {
+    const t = setup(null);
+    await t.handlers['project:report']('a', { kept: true });
+    // It answers what is kept at once; `warm` starts one background build when none is kept or it is old.
+    expect(t.reported).toEqual([
+      ['b-a', 'kept'],
+      ['b-a', 'warm'],
+    ]);
+  });
+
+  it('asks for the brain the window names, only when it is one of the connection', async () => {
+    const t = setup(null);
+    await t.handlers['project:report']('a', { brainId: 'b2-a' });
+    expect(t.reported).toEqual([['b2-a', undefined]]);
+    t.reported.length = 0;
+    expect(
+      await t.handlers['project:report']('a', { brainId: 'b-other' }),
+    ).toBeNull();
+    expect(
+      await t.handlers['project:report']('a', {
+        brainId: 'b-other',
+        kept: true,
+      }),
+    ).toBeNull();
+    expect(t.reported).toEqual([]);
+  });
+
   it('fetches by identity with the address and branch of the brain’s page', async () => {
     const t = setup(
       brain({

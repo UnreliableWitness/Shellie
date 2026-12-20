@@ -243,6 +243,8 @@ const defaults: FakeHandlers = {
   'brain:abandonJoin': () => undefined,
   'brain:joinRunning': () => null,
   'project:fetchStates': () => ({}),
+  // No project report (no project page): the Project view, Settings and the join screen ask on every mount.
+  'project:report': () => null,
   'project:fetch': () => undefined,
   'project:fetchCancel': () => undefined,
   'project:keepCheck': () => ({ refusal: null, work: null, seen: 'seen-1' }),

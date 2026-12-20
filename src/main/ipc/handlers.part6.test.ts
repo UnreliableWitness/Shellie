@@ -326,6 +326,9 @@ describe('handlers: environment per task', () => {
   it('answers concurrent secrets:status calls for a repo with one computation', async () => {
     const e = await envScenario();
     const repoId = e.hx.added.id;
+    // The task's tabs are stopped first: a tab's output reads the stored values too (the leak watch), at a moment
+    // of its own, and would be counted here.
+    await e.hx.terminals.killAllForTask(e.task.id);
     const spy = vi.spyOn(e.hx.services.secrets, 'allValues');
     const [a, b, c] = await Promise.all([
       e.hx.h['secrets:status'](repoId),
@@ -337,12 +340,14 @@ describe('handlers: environment per task', () => {
     expect(c).toBe(a);
     await e.hx.h['secrets:status'](repoId);
     expect(spy).toHaveBeenCalledTimes(2);
-    await e.hx.terminals.killAllForTask(e.task.id);
   });
 
   it('starts a fresh status after secrets change or a clean finishes', async () => {
     const e = await envScenario();
     const repoId = e.hx.added.id;
+    // The task's tabs are stopped first: a tab's output reads the stored values too (the leak watch), at a moment
+    // of its own, and would be counted here.
+    await e.hx.terminals.killAllForTask(e.task.id);
     const spy = vi.spyOn(e.hx.services.secrets, 'allValues');
     const first = e.hx.h['secrets:status'](repoId);
     // A secret saved meanwhile broadcasts a change: the pending answer is stale.
@@ -351,7 +356,6 @@ describe('handlers: environment per task', () => {
     expect(second).not.toBe(first);
     await Promise.all([first, second]);
     expect(spy).toHaveBeenCalledTimes(2);
-    await e.hx.terminals.killAllForTask(e.task.id);
   });
 
   it('reports an old worktree copy and cleans it, restarting only the secret tabs', async () => {

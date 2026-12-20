@@ -70,7 +70,13 @@ describe('BrainProject', () => {
     expect(within(project).getByText('Shop')).toBeTruthy();
     expect(within(project).getByText('Azure DevOps: acme / Shop')).toBeTruthy();
     expect(within(project).getByText('Azure DevOps (acme)')).toBeTruthy();
-    expect(within(project).getByText('scope-guard')).toBeTruthy();
+    expect(
+      (
+        within(project).getByRole('checkbox', {
+          name: 'Scope guard',
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
 
     const api = within(await card('api'));
     expect(

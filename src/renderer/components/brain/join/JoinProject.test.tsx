@@ -147,6 +147,7 @@ const joinedView = (): ProjectView => ({
     viewRepo(OLD),
     viewRepo(LEFT),
   ],
+  bots: [],
   notProposed: [],
 });
 /** What main has once the join is in: the brain's pages, its left-out list and the fetches. */
@@ -332,6 +333,43 @@ describe('joining a brain with a project page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Look at them' }));
     expect(useStore.getState().connectionId).toBe('made-1');
     expect(useStore.getState().screen).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('after Set up it says what this computer lacks for the project, with See what is missing', async () => {
+    const { a } = open({
+      ...afterJoin(() => ({ [API.identity]: { state: 'waiting' } })),
+      'project:report': () => ({
+        connectionId: 'made-1',
+        brainId: 'joined',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
+        lines: [
+          {
+            id: 'agent',
+            about: 'agent',
+            state: 'missing',
+            text: 'No agent is installed.',
+            fix: { kind: 'setup-fix', checkId: 'claude' },
+          },
+        ],
+      }),
+    });
+    await userEvent.click(await setUp());
+    expect(
+      await screen.findByText('This computer: 1 thing needs you.'),
+    ).toBeVisible();
+    expect(calls(a, 'project:report').at(-1)?.args).toEqual([
+      'made-1',
+      { brainId: 'joined' },
+    ]);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'See what is missing' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'joined',
+      focus: 'project',
+    });
   });
 
   it('a refused Try again says why in plain words, never Electron’s wrapper', async () => {

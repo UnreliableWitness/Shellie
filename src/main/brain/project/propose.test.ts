@@ -68,7 +68,7 @@ const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({
     repo({ name: 'web', discovered: true, baseBranch: 'develop' }),
     repo({ name: 'local' }),
   ],
-  bots: ['triage'],
+  bots: [{ id: 'triage', name: 'Triage' }],
   remoteUrl: async (p) => REMOTES[p] ?? null,
   ...over,
 });
@@ -88,10 +88,10 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
 describe('projectView', () => {
   it('reads the remotes while the bot pages are still being read, not after them', async () => {
     const remoteReads: string[] = [];
-    let botsRead!: (ids: string[]) => void;
+    let botsRead!: (bots: { id: string; name: string }[]) => void;
     const view = projectView(
       deps({
-        bots: new Promise<string[]>((r) => (botsRead = r)),
+        bots: new Promise((r) => (botsRead = r)),
         remoteUrl: async (p) => {
           remoteReads.push(p);
           return REMOTES[p] ?? null;
@@ -100,7 +100,7 @@ describe('projectView', () => {
     );
     // Before, the caller read the bot pages first and only then asked for the view.
     await vi.waitFor(() => expect(remoteReads).toHaveLength(3));
-    botsRead(['triage']);
+    botsRead([{ id: 'triage', name: 'Triage' }]);
     expect((await view).project.facts?.bots).toEqual(['triage']);
   });
 
@@ -368,6 +368,22 @@ describe('projectView', () => {
     expect(v.notProposed).toEqual([
       { folder: '/code/gone', reason: 'Its remote could not be read.' },
     ]);
+  });
+
+  it('lists the brain’s bots by name for the project card, in the order of their names', async () => {
+    const v = await projectView(
+      deps({
+        bots: [
+          { id: 'triage', name: 'Triage' },
+          { id: 'ci-fixer', name: 'CI fixer' },
+        ],
+      }),
+    );
+    expect(v.bots).toEqual([
+      { id: 'ci-fixer', name: 'CI fixer' },
+      { id: 'triage', name: 'Triage' },
+    ]);
+    expect(v.project.facts?.bots).toEqual(['ci-fixer', 'triage']);
   });
 
   it('proposes the Azure DevOps tracker from the connection and the brain’s project', async () => {

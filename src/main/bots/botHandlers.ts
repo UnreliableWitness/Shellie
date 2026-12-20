@@ -247,7 +247,8 @@ const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   wikiChange: r.wiki?.change ?? null,
 });
 
-const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
+/** A bot's card state on this computer; the project report counts its bots by it too. */
+export const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
   !s.enabled
     ? 'not-on'
     : s.off.includes(b.id)

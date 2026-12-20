@@ -273,6 +273,28 @@ describe('RepoRegistry', () => {
       /Unknown repo/,
     );
   });
+
+  it('remembers a confirmed remote across a refresh and a reload, and takes it back', async () => {
+    const file = path.join(tempDir('shellie-reg-'), 'state.json');
+    const store = new TaskStore(file);
+    await store.load();
+    const reg = new RepoRegistry(store, new GitClient());
+    const repo = await reg.add(makeRepo('forked'));
+    expect(repo.acceptedRemote).toBeUndefined();
+    const set = await reg.setAcceptedRemote(repo.id, 'github.com/me/forked');
+    expect(set.acceptedRemote).toBe('github.com/me/forked');
+    expect((await reg.refresh(repo.id)).acceptedRemote).toBe(
+      'github.com/me/forked',
+    );
+    const again = new TaskStore(file);
+    await again.load();
+    expect(
+      new RepoRegistry(again, new GitClient()).get(repo.id).acceptedRemote,
+    ).toBe('github.com/me/forked');
+    expect(
+      (await reg.setAcceptedRemote(repo.id, null)).acceptedRemote,
+    ).toBeUndefined();
+  });
 });
 
 describe('RepoRegistry.add options', () => {

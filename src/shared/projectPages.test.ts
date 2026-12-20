@@ -265,21 +265,43 @@ describe('the project page', () => {
     });
   });
 
-  it('refuses a token in signIns, and never writes one', () => {
+  it('reads a page whose sign-in looks like a token, but never writes one', () => {
     const page = writeProjectPage(project, {
       summary: 's',
       body: 'b\n',
       today: TODAY,
     }).replace('npm feed contoso', 'ghp_abcdefghijklmnopqrstuvwxyz0123456789');
-    expect(problemsOf(readProjectPage(page)).map((p) => p.field)).toEqual([
-      'signIns.2',
-    ]);
+    // The page still loads: its card can remove the name, and Health flags it.
+    expect(readProjectPage(page)).toMatchObject({
+      ok: true,
+      facts: {
+        signIns: [
+          'Azure DevOps contoso',
+          'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+        ],
+      },
+    });
+    let refusal: unknown = null;
+    try {
+      writeProjectPage(
+        {
+          ...project,
+          signIns: ['npm ghp_abcdefghijklmnopqrstuvwxyz0123456789'],
+        },
+        { summary: 's', body: 'b', today: TODAY },
+      );
+    } catch (e) {
+      refusal = e;
+    }
+    expect(refusal).toBeInstanceOf(PageNotWritten);
+    expect(String((refusal as Error).message)).toMatch(/looks like a token/);
+    expect(String((refusal as Error).message)).not.toMatch(/ghp_|abcdef/);
     expect(() =>
       writeProjectPage(
         { ...project, signIns: ['ghp_abcdefghijklmnopqrstuvwxyz0123456789'] },
         { summary: 's', body: 'b', today: TODAY },
       ),
-    ).toThrow(/sign-ins/);
+    ).toThrow(/looks like a token/);
   });
 });
 

@@ -410,6 +410,11 @@ export function windowsPlatform(
           `(Get-Item 'HKCU:\\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')`,
         ].join('; '),
       ),
+    // The py launcher first: `python` may be the Store's stand-in.
+    pythonVersionArgs: () => [
+      ['py', '-3', '--version'],
+      ['python', '--version'],
+    ],
     installers: ['winget', 'npm'],
     installWays: (check, has): SetupWay[] => {
       const winget = (id: string) => (has.winget ? [wingetWay(id)] : []);

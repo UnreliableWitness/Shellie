@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PROJECT_PAGE,
+  readProjectPage,
   readRepositoryPage,
   repositoryPageName,
   writeRepositoryPage,
@@ -422,32 +423,152 @@ describe('saveProjectPages', () => {
       expect(r.roles).toEqual({ work: 0, reference: 1, sample: 0 });
     });
 
-    it('works for the project page too', async () => {
+    it('works for the project page too: a value both changed is refused', async () => {
       await save({ project: { facts: project, base: null }, repositories: [] });
       await save({
-        project: { facts: { ...project, bots: ['triage'] }, base: project },
+        project: {
+          facts: {
+            ...project,
+            tracker: { kind: 'github', owner: 'acme', board: 4 },
+          },
+          base: project,
+        },
         repositories: [],
       });
       await expect(
         save({
           project: {
-            facts: { ...project, bots: ['scope-guard'] },
+            facts: {
+              ...project,
+              tracker: { kind: 'github', owner: 'acme', board: 5 },
+            },
             base: project,
           },
           repositories: [],
         }),
       ).rejects.toThrow(
-        "The project's bots changed while you were editing. Choose Load again to see it with your changes.",
+        "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
       );
+    });
+
+    it('keeps the bots and sign-ins two people added, and what one removed stays removed', async () => {
+      const both = {
+        ...project,
+        signIns: ['GitHub acme', 'npm'],
+        bots: ['triage', 'keeper'],
+      };
+      await save({ project: { facts: both, base: null }, repositories: [] });
+      // A colleague adds Scope guard and removes npm.
       await save({
         project: {
-          facts: { ...project, signIns: ['GitHub acme', 'npm'] },
+          facts: {
+            ...both,
+            signIns: ['GitHub acme'],
+            bots: ['triage', 'keeper', 'scope-guard'],
+          },
+          base: both,
+        },
+        repositories: [],
+      });
+      // The person, from the view before that, adds a bot and a sign-in and removes the Brain keeper.
+      await save({
+        project: {
+          facts: {
+            ...both,
+            signIns: ['GitHub acme', 'npm', 'Azure DevOps contoso'],
+            bots: ['triage', 'ci-fixer'],
+          },
+          base: both,
+        },
+        repositories: [],
+      });
+      const page = await read(PROJECT_PAGE);
+      const r = readProjectPage(page);
+      expect(r.ok && r.facts.bots).toEqual([
+        'triage',
+        'scope-guard',
+        'ci-fixer',
+      ]);
+      expect(r.ok && r.facts.signIns).toEqual([
+        'GitHub acme',
+        'Azure DevOps contoso',
+      ]);
+    });
+
+    it('a sign-in both added once, case ignored as the card does, in the spelling that came first', async () => {
+      await save({ project: { facts: project, base: null }, repositories: [] });
+      await save({
+        project: {
+          facts: { ...project, signIns: [...project.signIns, 'npm Registry'] },
           base: project,
         },
         repositories: [],
       });
-      expect(await read(PROJECT_PAGE)).toMatch(/bots:\n {2}- triage/);
-      expect(await read(PROJECT_PAGE)).toContain('- npm');
+      await save({
+        project: {
+          facts: {
+            ...project,
+            signIns: [...project.signIns, 'NPM registry', 'Vault'],
+            bots: [...project.bots, 'triage'],
+          },
+          base: project,
+        },
+        repositories: [],
+      });
+      const r = readProjectPage(await read(PROJECT_PAGE));
+      expect(r.ok && r.facts.signIns).toEqual([
+        ...project.signIns,
+        'npm Registry',
+        'Vault',
+      ]);
+    });
+
+    it('a proposal saved after a colleague’s page arrived keeps both people’s sign-ins and bots', async () => {
+      // A colleague's page arrives while the person looks at a proposal (no page when they looked).
+      await save({
+        project: {
+          facts: { ...project, signIns: ['npm'], bots: ['keeper'] },
+          base: null,
+        },
+        repositories: [],
+      });
+      await save({
+        project: {
+          facts: { ...project, signIns: ['Vault'], bots: ['triage'] },
+          base: null,
+        },
+        repositories: [],
+      });
+      const r = readProjectPage(await read(PROJECT_PAGE));
+      expect(r.ok && r.facts.signIns).toEqual(['npm', 'Vault']);
+      expect(r.ok && r.facts.bots).toEqual(['keeper', 'triage']);
+    });
+
+    it('refuses a sign-in that looks like a token, with nothing written', async () => {
+      await save({ project: { facts: project, base: null }, repositories: [] });
+      const was = await read(PROJECT_PAGE);
+      await expect(
+        save({
+          project: {
+            facts: { ...project, signIns: ['ghp_' + 'a'.repeat(36)] },
+            base: project,
+          },
+          repositories: [],
+        }),
+      ).rejects.toThrow(/The project was not saved: .*token/);
+      expect(await read(PROJECT_PAGE)).toBe(was);
+      // A token inside a name is refused too.
+      for (const name of ['npm ghp_abc123', 'token: ghp_abc123'])
+        await expect(
+          save({
+            project: {
+              facts: { ...project, signIns: [name] },
+              base: project,
+            },
+            repositories: [],
+          }),
+        ).rejects.toThrow(/The project was not saved: .*token/);
+      expect(await read(PROJECT_PAGE)).toBe(was);
     });
   });
 

@@ -28,6 +28,7 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
+import { NewTaskComputerLine } from '../components/brain/project/NewTaskComputerLine';
 import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
@@ -564,6 +565,12 @@ export function NewTaskScreen({
                   A folder of its own with terminals and the project&apos;s
                   brain: no branch, no changes to review, no pull request.
                 </p>
+              )}
+              {!noRepo && repo && (
+                <NewTaskComputerLine
+                  connectionId={connectionId}
+                  repoId={repo.id}
+                />
               )}
               {!noRepo && config?.fileError != null && (
                 // A task never starts on a broken file's defaults: Create stays off until it is fixed.

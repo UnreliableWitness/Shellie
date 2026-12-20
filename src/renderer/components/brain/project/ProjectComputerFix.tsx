@@ -1,0 +1,299 @@
+import { useState, type ReactNode } from 'react';
+import { errorMessage } from '../../../../shared/errors';
+import { isUnderWay, type FetchState } from '../../../../shared/projectFetch';
+import { KNOWN_TOOLS } from '../../../../shared/projectNeeds';
+import { repositoryDisplayName } from '../../../../shared/projectPages';
+import type { ReportFix, ReportLine } from '../../../../shared/projectReport';
+import { api } from '../../../api';
+import { useStore } from '../../../store';
+import { connectionSection } from '../../GitAuthNotice';
+import { ManualWay } from '../../setup/ManualWay';
+import { FIX_LABEL } from '../../setup/setupWords';
+import type { useSetupFix } from '../../setup/useSetupFix';
+import { trackBrain } from '../brainActions';
+import { RepositoryFetch } from './RepositoryFetch';
+
+/** What a line's fix needs from the section. */
+export type FixContext = {
+  connectionId: string;
+  brainId: string;
+  /** The fetch queue's states of the connection's repositories, by identity. */
+  fetches: Record<string, FetchState>;
+  setup: ReturnType<typeof useSetupFix>;
+};
+
+const counted = (kind: string) =>
+  trackBrain('project-computer-fix', { fix: kind });
+
+/**
+ * Asked in place under a line whose own folder has another address than the page: "This is the right folder" remembers
+ * the address the line names; the other way adds the folder that has the page's address, as a repository of its own.
+ */
+function ForkQuestion({
+  line,
+  fix,
+  ctx,
+}: {
+  line: ReportLine;
+  fix: Extract<ReportFix, { kind: 'confirm-fork' }>;
+  ctx: FixContext;
+}) {
+  const go = useStore((s) => s.go);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = line.identity
+    ? repositoryDisplayName(line.identity)
+    : (line.repository ?? 'this repository');
+  const call = async (run: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await run();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="setup-line-fix small">
+      <span>Is this the right folder?</span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        onClick={() =>
+          void call(async () => {
+            counted('confirm-fork');
+            await api().invoke('repos:acceptRemote', fix.repoId, fix.identity);
+          })
+        }
+      >
+        This is the right folder
+      </button>
+      <button
+        type="button"
+        className="btn btn-sm btn-ghost"
+        disabled={busy}
+        onClick={() =>
+          void call(async () => {
+            counted('choose-folder');
+            const folder = await api().invoke('repos:pickFolder');
+            if (!folder) return;
+            go({
+              kind: 'add-repo',
+              from: 'settings',
+              folder,
+              connectionId: ctx.connectionId,
+              returnTo: {
+                kind: 'brain',
+                brainId: ctx.brainId,
+                focus: 'project',
+              },
+            });
+          })
+        }
+      >
+        Add the folder that has the address of {name}
+      </button>
+      {error && (
+        <span className="brain-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A repository line's fetch row (progress, Cancel, Try again, Fetch), from the fetch states the view follows: shown
+ * while its fetch waits, runs or failed, whatever the line's fix, and for a line whose fix is Fetch.
+ */
+function fetchRow(line: ReportLine, ctx: FixContext): ReactNode {
+  const identity = line.identity;
+  if (line.about !== 'repository' || !identity) return null;
+  const state = ctx.fetches[identity];
+  const isFetch = line.fix?.kind === 'fetch';
+  const shown =
+    isFetch || (state && (isUnderWay(state) || state.state === 'failed'));
+  if (!shown) return null;
+  return (
+    <RepositoryFetch
+      name={line.repository ?? repositoryDisplayName(identity)}
+      identity={identity}
+      connectionId={ctx.connectionId}
+      state={state}
+      notHere
+    />
+  );
+}
+
+/** What a line says when main would not open its page. */
+export const NOT_OPENED =
+  'Shellie could not open this page. Look it up in your browser.';
+
+/** A page to open in the browser, under a line; when it cannot be opened, one quiet sentence says so in place. */
+function OpenPage({
+  url,
+  label,
+  fix,
+}: {
+  url: string;
+  label: string;
+  fix: string;
+}) {
+  const [refused, setRefused] = useState(false);
+  return (
+    <div className="setup-line-fix small">
+      <a
+        href={url}
+        className="link"
+        onClick={(e) => {
+          e.preventDefault();
+          counted(fix);
+          setRefused(false);
+          void api()
+            .invoke('shell:openExternal', url)
+            .catch(() => setRefused(true));
+        }}
+      >
+        {label} &#8599;
+      </a>
+      {refused && (
+        <span className="muted" role="status">
+          {NOT_OPENED}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A line's fix: a button beside it, or what goes under its text. */
+export function useLineFix(
+  line: ReportLine,
+  ctx: FixContext,
+): { action: ReactNode; below: ReactNode } {
+  const go = useStore((s) => s.go);
+  const setConnectionId = useStore((s) => s.setConnectionId);
+  const fetch = fetchRow(line, ctx);
+  const fix = line.fix;
+  if (!fix || fix.kind === 'fetch') return { action: null, below: fetch };
+  switch (fix.kind) {
+    // The project and repository cards below say what does not fit, with Open the page.
+    case 'open-project-view':
+      return { action: null, below: fetch };
+    case 'sign-in':
+      return {
+        below: null,
+        action: (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              counted('sign-in');
+              go({
+                kind: 'settings',
+                scope: 'project',
+                connectionId: fix.connectionId,
+                section: connectionSection(fix.connectionId),
+              });
+            }}
+          >
+            Sign in
+          </button>
+        ),
+      };
+    // The single sign-on page the setup check's line gave.
+    case 'link':
+      return {
+        action: null,
+        below: (
+          <OpenPage url={fix.url} label="Authorise on GitHub" fix="link" />
+        ),
+      };
+    // Only Shellie's own table names the page: nothing from a brain's page reaches the browser.
+    case 'get-tool': {
+      const url = KNOWN_TOOLS.find((t) => t.id === fix.toolId)?.installUrl;
+      return {
+        action: null,
+        below: url ? (
+          <OpenPage url={url} label="How to get it" fix="link" />
+        ) : null,
+      };
+    }
+    case 'bots':
+      return {
+        below: null,
+        action: (
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              counted('bots');
+              setConnectionId(ctx.connectionId);
+              go({ kind: 'bot-setup' });
+            }}
+          >
+            {fix.expected === 1 ? 'Look at it' : 'Look at them'}
+          </button>
+        ),
+      };
+    case 'confirm-fork':
+      return {
+        action: null,
+        below: (
+          <>
+            <ForkQuestion line={line} fix={fix} ctx={ctx} />
+            {fetch}
+          </>
+        ),
+      };
+    case 'setup-fix': {
+      const s = ctx.setup;
+      const found = s.fixes.find((f) => f.checkId === fix.checkId);
+      const first = found?.ways[0];
+      if (found && first && found.kind !== 'identity')
+        return {
+          below: null,
+          action: (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={s.busy}
+              onClick={() => {
+                counted('setup-fix');
+                s.start([{ checkId: fix.checkId, wayId: first.id }]);
+              }}
+            >
+              {FIX_LABEL[found.kind]}
+            </button>
+          ),
+        };
+      if (found?.manualUrl)
+        return {
+          action: null,
+          below: (
+            <div className="setup-line-fix small">
+              <ManualWay url={found.manualUrl} commandLine={null} />
+            </div>
+          ),
+        };
+      // The fixes are not known here (yet): the This computer page has them all.
+      return {
+        below: null,
+        action: (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => {
+              counted('setup-fix');
+              go({ kind: 'computer', from: 'home' });
+            }}
+          >
+            Open This computer
+          </button>
+        ),
+      };
+    }
+  }
+}

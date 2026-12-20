@@ -111,6 +111,26 @@ describe('projectCheck', () => {
     ]);
   });
 
+  it('flags a sign-in that looks like a token, never quoting it, and reads the page all the same', () => {
+    const pages = [
+      page(
+        'wiki/shellie-project.md',
+        front(
+          `${PROJECT_AZURE}signIns:\n  - npm ghp_abcdefghijklmnopqrstuvwxyz0123456789\n`,
+        ),
+      ),
+    ];
+    const issues = projectCheck(pages, azure);
+    expect(issues).toEqual([
+      {
+        page: 'wiki/shellie-project.md',
+        record: null,
+        detail:
+          'A sign-in on this page looks like a token. Remove it on the project card, and treat the token as seen by everyone who has the brain.',
+      },
+    ]);
+  });
+
   it('says which field broke when the front matter was broken by hand', () => {
     const issues = projectCheck(
       [

@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { projectReady } from '../../../../shared/brain';
+import { projectBrainOf, projectReady } from '../../../../shared/brain';
 import {
   ROLE_WORDS,
   trackerWords,
@@ -19,6 +19,7 @@ import {
 import { useActiveBrains, useBrainQuery } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { Failed } from '../../../components/ui/LoadState';
+import { ComputerSummary } from '../../../components/brain/project/ProjectComputer';
 
 /** One page of the brain, in any state: in the brain (opens), not yet (only the Project view adds it) or not fitting. */
 function PageRow({
@@ -76,7 +77,12 @@ export function ProjectPagesCategory({
 }) {
   const go = useStore((s) => s.go);
   const openInBrain = useStore((s) => s.openInBrain);
-  const brain = useActiveBrains().find((b) => b.connectionId === connection.id);
+  // The project's brain, by the one rule the New task screen and the project report use.
+  const brain = projectBrainOf(
+    useActiveBrains(),
+    connection.id,
+    connection.project,
+  );
   const ready = !!brain && projectReady(brain);
   const brainId = brain?.id ?? '';
   const load = useCallback(
@@ -164,6 +170,13 @@ export function ProjectPagesCategory({
             />
           );
         })}
+        {ready && (
+          // What this computer still lacks for the project, in one line; the Project view has the lines.
+          <ComputerSummary
+            connectionId={active ? connection.id : null}
+            brainId={brain.id}
+          />
+        )}
         <div className="actions actions-start">
           <button type="button" className="btn btn-sm" onClick={openView}>
             Open the Project view

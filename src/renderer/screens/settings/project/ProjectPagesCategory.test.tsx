@@ -15,7 +15,8 @@ import { ProjectPagesCategory } from './ProjectPagesCategory';
 const conn = {
   id: 'c1',
   name: 'acme',
-  project: 'Shop',
+  // The brain's project: Settings shows the project's brain by the one rule.
+  project: 'Shellie',
   provider: 'azure-devops',
 } as unknown as Connection;
 
@@ -234,5 +235,51 @@ describe('ProjectPagesCategory', () => {
       await screen.findByRole('button', { name: 'Open the Project view' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: /Repository/ })).toBeNull();
+  });
+
+  it('shows what this computer lacks for the project in one line, read only while the scope is shown', async () => {
+    const a = installFakeApi({
+      'brain:list': () => [ready],
+      'brain:project:get': () => projectView(),
+      'project:report': () => ({
+        connectionId: 'c1',
+        brainId: 'b1',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
+        lines: [
+          {
+            id: 'agent',
+            about: 'agent',
+            state: 'missing',
+            text: 'No agent is installed.',
+            fix: { kind: 'setup-fix', checkId: 'claude' },
+          },
+        ],
+      }),
+    });
+    const { rerender } = render(
+      <ProjectPagesCategory
+        connection={conn}
+        active={false}
+        title="Project in the brain"
+      />,
+    );
+    await screen.findByRole('button', { name: 'Open the Project view' });
+    expect(a.calls.some((c) => c.channel === 'project:report')).toBe(false);
+    rerender(
+      <ProjectPagesCategory
+        connection={conn}
+        active
+        title="Project in the brain"
+      />,
+    );
+    expect(
+      await screen.findByText('This computer: 1 thing needs you.'),
+    ).toBeInTheDocument();
+    // The report of the brain Settings shows, picked by the one rule (`projectBrainOf`).
+    expect(a.calls.find((c) => c.channel === 'project:report')?.args).toEqual([
+      'c1',
+      { brainId: 'b1' },
+    ]);
   });
 });
