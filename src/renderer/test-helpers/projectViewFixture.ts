@@ -1,4 +1,5 @@
 import type { RepositoryFacts } from '../../shared/projectPages';
+import { remoteIdentity } from '../../shared/remoteIdentity';
 import type {
   ProjectView,
   ProjectViewRepository,
@@ -22,16 +23,24 @@ export const repoFacts = (
 /** A repository as the Project view lists it: a page in the brain that fits the form, on this computer. */
 export const viewRepo = (
   over: Partial<ProjectViewRepository> = {},
-): ProjectViewRepository => ({
-  name: 'api',
-  path: 'wiki/shellie-repo-api.md',
-  state: 'there',
-  facts: repoFacts(),
-  summary: 'The shop backend.',
-  here: 'added',
-  problems: [],
-  ...over,
-});
+): ProjectViewRepository => {
+  const facts = over.facts !== undefined ? over.facts : repoFacts();
+  return {
+    name: 'api',
+    path: 'wiki/shellie-repo-api.md',
+    state: 'there',
+    summary: 'The shop backend.',
+    here: 'added',
+    problems: [],
+    ...over,
+    facts,
+    // As main's view gives it: the identity of the facts' address.
+    identity:
+      over.identity !== undefined
+        ? over.identity
+        : facts && remoteIdentity(facts.address),
+  };
+};
 
 /** A Project view of a brain on templates v20: its project page there, the given repositories, nothing left out. */
 export const projectView = (over: Partial<ProjectView> = {}): ProjectView => ({

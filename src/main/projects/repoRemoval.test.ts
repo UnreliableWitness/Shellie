@@ -12,18 +12,16 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, commitFile, git } from '../test-helpers/gitRepo';
-import { moreThan, NO_WORK, workWords } from '../../shared/repoRemoval';
+import { moreThan, NO_WORK, workWords } from '../../shared/workAtRisk';
 import {
   deletesFolder,
   inUse,
   openTasksRefusal,
   removalCheck,
   removeWorktreeFolder,
-  seenRefusal,
-  ShownWork,
-  workAtRisk,
   type RemovalDeps,
 } from './repoRemoval';
+import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -228,6 +226,32 @@ describe('workAtRisk', () => {
     rmSync(folder, { recursive: true, force: true });
     expect(await workAtRisk(g, folder, { worktrees: true })).toEqual(NO_WORK);
   });
+  it('reads with six git processes, however many branches the folder has', async () => {
+    const { folder } = fetched();
+    for (const b of ['one', 'two', 'three', 'four']) {
+      git(folder, 'switch', '-q', '-c', b, 'main');
+      commitFile(folder, `${b}.txt`, `${b}\n`);
+    }
+    git(folder, 'switch', '-q', '-c', 'pushed', 'main');
+    git(folder, 'switch', '-q', 'main');
+    const commands: string[][] = [];
+    const real = new GitClient();
+    const counted = {
+      run: (cwd: string, args: string[]) => {
+        commands.push(args);
+        return real.run(cwd, args);
+      },
+    };
+    const w = await workAtRisk(
+      { git: counted, copySources: async () => [] },
+      folder,
+      { worktrees: false },
+    );
+    expect(w.unpushed.sort()).toEqual(['four', 'one', 'three', 'two']);
+    // Before: a `rev-list --count` per branch (six here), so eleven in all; now one `rev-list` for every branch.
+    expect(commands).toHaveLength(6);
+    expect(commands.filter((a) => a.includes('rev-list'))).toHaveLength(1);
+  });
 });
 
 describe('what was shown', () => {
@@ -238,13 +262,13 @@ describe('what was shown', () => {
     expect(shown.get(token, 'remove:r2')).toBeUndefined();
     expect(shown.get('nope', 'remove:r1')).toBeUndefined();
     const was = shown.get(token, 'remove:r1');
-    expect(seenRefusal(undefined, NO_WORK, moreThan)).toMatch(/did not show/);
-    expect(seenRefusal(was, more, moreThan)).toMatch(/more work/);
-    expect(seenRefusal(was, NO_WORK, moreThan)).toBeNull();
-    expect(seenRefusal(was, null, moreThan)).toMatch(/cannot read/);
+    expect(seenRefusal(undefined, NO_WORK)).toMatch(/did not show/);
+    expect(seenRefusal(was, more)).toMatch(/more work/);
+    expect(seenRefusal(was, NO_WORK)).toBeNull();
+    expect(seenRefusal(was, null)).toMatch(/cannot read/);
     // Shown as unreadable and still unreadable: the person saw that.
-    expect(seenRefusal(null, null, moreThan)).toBeNull();
-    expect(seenRefusal(null, NO_WORK, moreThan)).toMatch(/more work/);
+    expect(seenRefusal(null, null)).toBeNull();
+    expect(seenRefusal(null, NO_WORK)).toMatch(/more work/);
   });
 
   it('counts as more: a new branch, settings name, task folder or settings file, never less', () => {

@@ -4,14 +4,16 @@
  */
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
+import { dayKey } from '../../../shared/time';
 import {
-  FIELD_WORDS,
+  fieldWords,
   PageNotWritten,
   PROJECT_PAGE,
   readProjectPage,
   readRepositoryPage,
   RELATIONS,
   repositoryDisplayName,
+  split,
   writeProjectPage,
   writeRepositoryPage,
   type ProjectFacts,
@@ -19,7 +21,7 @@ import {
   type RepositoryRole,
 } from '../../../shared/projectPages';
 import type { ProjectSave } from '../../../shared/projectView';
-import { checkAddress, remoteIdentity } from '../../../shared/remoteIdentity';
+import { checkAddress } from '../../../shared/remoteIdentity';
 import type { GitClient } from '../../services/GitClient';
 import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
@@ -36,7 +38,7 @@ import {
   readShelliePages,
   repositoryPagePath,
   TWO_PAGES,
-} from './propose';
+} from './pages';
 import { takeOutUsed } from './suggestions';
 
 type Git = Pick<GitClient, 'run'>;
@@ -106,11 +108,7 @@ export type SaveResult = {
 };
 
 /** The page's body below its front matter, in LF, or '' when it has none to keep. */
-function bodyOf(page: string): string {
-  const lf = page.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
-  const m = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(lf);
-  return m ? lf.slice(m[0].length).replace(/^\n+/, '') : '';
-}
+const bodyOf = (page: string): string => split(page)?.body ?? '';
 
 const summaryOf = (page: string): string | null => {
   const v = splitFrontmatter(page).data?.summary;
@@ -119,12 +117,6 @@ const summaryOf = (page: string): string | null => {
 
 /** What a refusal about a colleague's change tells the person to do: the button the card offers. */
 const LOAD_AGAIN = ' Choose Load again to see it with your changes.';
-
-/** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
-const fieldWords = (key: string): string => {
-  const words = FIELD_WORDS[key] ?? key;
-  return (RELATIONS as readonly string[]).includes(key) ? `"${words}"` : words;
-};
 
 /** What the page's index says when it was not brought up to date. */
 export const INDEX_NOT_UPDATED =
@@ -208,9 +200,6 @@ function mergeSummary(
   return next;
 }
 
-const yyyymmdd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 /**
  * Writes the project page (when given) and each repository's page, then commits exactly those pages and index.md in
  * one commit (`Brain: project pages`). Each page is read as it is now and only Shellie's keys are written, so a
@@ -232,7 +221,7 @@ export function saveProjectPages(
     return Promise.reject(new Error('The pages to save could not be read.'));
   const save: ProjectSave = parsed.data;
   return withBrainGit(dir, async () => {
-    const today = yyyymmdd(now);
+    const today = dayKey(now);
     const pages = await readShelliePages(dir);
     const taken = pageIdentities(pages.repositories);
 
@@ -243,9 +232,7 @@ export function saveProjectPages(
       const check = checkAddress(r.facts.address);
       if (!check.ok)
         throw new Error(`The address of ${given} ${check.problem}.`);
-      const identity = remoteIdentity(check.clean);
-      if (identity === null)
-        throw new Error(`The address of ${given} is not a git remote address.`);
+      const { identity } = check;
       // The name the card shows (its capitals kept); the address's last part when the view gave none.
       const label = r.label?.trim() || repositoryDisplayName(identity);
       if (r.facts.role === null)

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AzureReadResultSchema } from './brainAzure';
+import { SHELLIE_PAGE_TYPES } from './shelliePages';
 import { TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
@@ -698,19 +699,11 @@ export type BrainKeeper = {
   members: { installId: string; name: string }[];
 };
 
-/**
- * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name): the project page and the
- * repository pages. Only a person changes them, through Shellie; agents are denied them and refused after a run.
- * The same values as `PROJECT_TYPE` and `REPOSITORY_TYPE` in projectPages.ts (a test holds them equal): written out
- * here because projectPages.ts imports bots.ts, which imports this file.
- */
-export const SHELLIE_PAGE_TYPES = [
-  'shellieProject',
-  'shellieRepository',
-] as const;
-export type ShelliePageType = (typeof SHELLIE_PAGE_TYPES)[number];
-export const isShelliePageType = (t: unknown): t is ShelliePageType =>
-  (SHELLIE_PAGE_TYPES as readonly unknown[]).includes(t);
+export {
+  isShelliePageType,
+  SHELLIE_PAGE_TYPES,
+  type ShelliePageType,
+} from './shelliePages';
 
 /** What Shellie answers when anything but a person in the Project view would change one of Shellie's pages. */
 export const SHELLIE_PAGES_REFUSAL =

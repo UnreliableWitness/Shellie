@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
+import { errorMessage } from '../../../../shared/errors';
 import type { FetchState, FetchStep } from '../../../../shared/projectFetch';
-import { workWords, type KeepCheck } from '../../../../shared/repoRemoval';
+import { workWords, type KeepCheck } from '../../../../shared/workAtRisk';
 import { api } from '../../../api';
 import { ConfirmBar } from '../../ui/ConfirmBar';
 import { trackBrain } from '../brainActions';
@@ -57,7 +57,7 @@ export function RepositoryFetch({
     try {
       await run();
     } catch (e) {
-      setError(plainRemoteMessage(errorMessage(e)));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -89,7 +89,7 @@ export function RepositoryFetch({
         },
         (e: unknown) => {
           setAsking(null);
-          setError(plainRemoteMessage(errorMessage(e)));
+          setError(errorMessage(e));
         },
       );
   };

@@ -29,9 +29,9 @@ import {
   type RepositorySuggestion,
 } from '../../../shared/projectRelations';
 import type { ProjectView } from '../../../shared/projectView';
-import { remoteIdentity } from '../../../shared/remoteIdentity';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
+import { mapLimit } from '../../async';
 import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
 import { withBrainGit } from '../gitMutex';
 import type { JobRights } from '../jobs';
@@ -59,7 +59,6 @@ type Git = Pick<GitClient, 'run'>;
 
 /** What the job's result says when the agent found nothing to suggest. */
 export const NOTHING_SUGGESTED = 'The agent found nothing to suggest.';
-export { BRAIN_CHANGED, FOLDER_CHANGED, NO_ANSWER };
 const STASH = 'Shellie: what a refused relate run wrote';
 /** What a relate run could write in the brain at all, as for other jobs: their output paths and the suggestions. */
 const BRAIN_SCOPE = [...JOB_OUTPUT, RELATIONS_FILE];
@@ -77,7 +76,7 @@ export function relateRepositories(
   const out: RelateInput = [];
   const seen = new Set<string>();
   for (const r of view.repositories) {
-    const identity = r.facts && remoteIdentity(r.facts.address);
+    const { identity } = r;
     if (!identity || seen.has(identity) || unsafeText(identity)) continue;
     // A proposal left out is not read; a page in the brain is, whatever this computer chose before it was saved.
     if (r.state === 'proposed' && leftOut.has(identity)) continue;
@@ -274,12 +273,33 @@ export function secretIn(f: RelationsFile): string | null {
   return null;
 }
 
+/** Where a repository folder's git settings file is, found through git (a linked worktree's `.git` is a file); null when git cannot say. */
+async function configPathOf(git: Git, dir: string): Promise<string | null> {
+  try {
+    const rel = (
+      await git.run(dir, [
+        '--no-optional-locks',
+        'rev-parse',
+        '--git-path',
+        'config',
+      ])
+    ).trim();
+    return path.resolve(dir, rel);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A repository folder's fingerprint: git's status of its tracked files (porcelain v2, submodules included) and a hash
- * of git's settings file, found through git (a linked worktree's `.git` is a file). No file's content is read, nothing
+ * of git's settings file at `config` (`configPathOf`, found once before the pass). No file's content is read, nothing
  * is written (`--no-optional-locks`), and it never throws: a part that cannot be read is a constant marker.
  */
-async function fingerprint(git: Git, dir: string): Promise<string> {
+async function fingerprint(
+  git: Git,
+  dir: string,
+  config: string | null,
+): Promise<string> {
   const h = createHash('sha256');
   const part = async (label: string, read: () => Promise<string>) => {
     let v: string;
@@ -300,22 +320,18 @@ async function fingerprint(git: Git, dir: string): Promise<string> {
     ]),
   );
   await part('config', async () => {
-    const rel = (
-      await git.run(dir, [
-        '--no-optional-locks',
-        'rev-parse',
-        '--git-path',
-        'config',
-      ])
-    ).trim();
-    const bytes = await fs.readFile(path.resolve(dir, rel));
+    if (config === null) throw new Error('no settings file');
+    const bytes = await fs.readFile(config);
     return createHash('sha256').update(bytes).digest('hex');
   });
   return h.digest('hex');
 }
 
-/** A repository folder before the pass. */
-type FolderState = { dir: string; print: string };
+/** How many repository folders are fingerprinted at once: each is a git process, and Windows starts them slowly. */
+const FINGERPRINTS_AT_ONCE = 8;
+
+/** A repository folder before the pass: its fingerprint and where its git settings file is. */
+type FolderState = { dir: string; print: string; config: string | null };
 
 /** The tree before a relate run: the brain's (what a job may write) and each folder it was given. */
 type Before = {
@@ -359,9 +375,14 @@ export function createRelateHooks(d: {
 
   /** Whether any repository folder changed during the pass: detected only, never put back. */
   const folderChanged = async (b: Before): Promise<boolean> => {
-    for (const f of b.folders)
-      if ((await fingerprint(d.git, f.dir)) !== f.print) return true;
-    return false;
+    let changed = false;
+    // Several at once; once one differs, no other is read.
+    await mapLimit(b.folders, FINGERPRINTS_AT_ONCE, async (f) => {
+      if (changed) return;
+      if ((await fingerprint(d.git, f.dir, f.config)) !== f.print)
+        changed = true;
+    });
+    return changed;
   };
 
   const keep = async (job: BrainJob, b: Before, message: string) => {
@@ -413,14 +434,14 @@ export function createRelateHooks(d: {
       const brain = await withBrainGit(dir, () =>
         snapshot(d.git, dir, [], BRAIN_SCOPE),
       );
-      const folders: FolderState[] = [];
-      for (const r of input)
-        if (r.folder) {
-          folders.push({
-            dir: r.folder,
-            print: await fingerprint(d.git, r.folder),
-          });
-        }
+      const folders: FolderState[] = await mapLimit(
+        input.flatMap((r) => (r.folder ? [r.folder] : [])),
+        FINGERPRINTS_AT_ONCE,
+        async (dir) => {
+          const config = await configPathOf(d.git, dir);
+          return { dir, config, print: await fingerprint(d.git, dir, config) };
+        },
+      );
       before.set(job.id, {
         brain,
         folders,

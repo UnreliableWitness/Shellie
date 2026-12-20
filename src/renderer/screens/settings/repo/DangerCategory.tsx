@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
-import { workWords, type RemovalCheck } from '../../../../shared/repoRemoval';
+import { workWords, type RemovalCheck } from '../../../../shared/workAtRisk';
 import type { Repo } from '../../../../shared/types';
 import { api, tryInvoke } from '../../../api';
 import {

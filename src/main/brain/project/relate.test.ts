@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../shared/brain';
 import type { BrainRunView } from '../../../shared/brainRuns';
 import {
+  BRAIN_CHANGED,
+  FOLDER_CHANGED,
+  NO_ANSWER,
   RELATE_RUN_COUNT,
   RELATIONS_FILE,
   type RelationsFile,
@@ -22,12 +25,9 @@ import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import {
   answerJson,
-  BRAIN_CHANGED,
   cleanSuggestions,
   createRelateHooks,
-  FOLDER_CHANGED,
   lastRelateCost,
-  NO_ANSWER,
   NOTHING_SUGGESTED,
   plainAnswer,
   relateRepositories,
@@ -126,9 +126,13 @@ const answer = (o: unknown) =>
 type Agent = (cwd: string) => Promise<string>;
 
 /** A runner as main wires it for a relate job, with a stand-in agent. */
-function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
+function setup(
+  agent: Agent,
+  over: Partial<BrainJobDeps> = {},
+  hooksGit: Pick<GitClient, 'run'> = git,
+) {
   const hooks = createRelateHooks({
-    git,
+    git: hooksGit,
     brainDir: () => dir,
     now: () => NOW,
     opencodeConfigs: () => [],
@@ -417,6 +421,28 @@ describe('a relate pass with a stand-in agent', () => {
     ).toBe('origin');
   });
 
+  it('finds each folder’s git settings once: a status per folder after the pass, two before it', async () => {
+    const folderRuns: string[][] = [];
+    const counting = {
+      run: (
+        cwd: string,
+        args: string[],
+        o?: Parameters<GitClient['run']>[2],
+      ) => {
+        if (cwd !== dir) folderRuns.push(args);
+        return git.run(cwd, args, o);
+      },
+    };
+    const t = setup(async () => answer(GOOD), {}, counting);
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('done');
+    // Two folders given: before the pass `rev-parse` and `status` each, after it `status` each. Before this, each pass
+    // asked git for the settings file again: eight.
+    expect(folderRuns).toHaveLength(6);
+    expect(folderRuns.filter((a) => a.includes('rev-parse'))).toHaveLength(2);
+  });
+
   it('reads a linked worktree (its .git is a file): a settings change there refuses, none keeps the answer', async () => {
     const wt = path.join(path.dirname(apiRepo), 'api-wt');
     gitIn(apiRepo, 'worktree', 'add', '-q', wt);
@@ -611,10 +637,19 @@ describe('the pass’s input and rights', () => {
   it('lists every repository with facts once, by identity, with its folder here', () => {
     const view = {
       repositories: [
-        { facts: { address: 'https://github.com/acme/api.git', role: 'work' } },
-        { facts: { address: 'git@github.com:acme/api.git', role: 'work' } },
-        { facts: { address: 'https://github.com/acme/web', role: null } },
-        { facts: null },
+        {
+          facts: { address: 'https://github.com/acme/api.git', role: 'work' },
+          identity: API,
+        },
+        {
+          facts: { address: 'git@github.com:acme/api.git', role: 'work' },
+          identity: API,
+        },
+        {
+          facts: { address: 'https://github.com/acme/web', role: null },
+          identity: WEB,
+        },
+        { facts: null, identity: null },
       ],
     } as unknown as ProjectView;
     expect(
@@ -638,10 +673,12 @@ describe('the pass’s input and rights', () => {
         {
           state: 'there',
           facts: { address: 'https://github.com/acme/api', role: 'work' },
+          identity: API,
         },
         {
           state: 'proposed',
           facts: { address: 'https://github.com/acme/web', role: null },
+          identity: WEB,
         },
       ],
     } as unknown as ProjectView;

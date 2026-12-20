@@ -1,5 +1,4 @@
 import {
-  isShelliePageType,
   ontologyReady,
   type Brain,
   type BrainJob,
@@ -10,7 +9,7 @@ import {
   proposeGaveUp,
   type OntologyRecord,
 } from '../../../shared/brainOntology';
-import { isShelliePagePath } from '../../../shared/projectPages';
+import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_PREFIX,
@@ -103,12 +102,7 @@ function since(r: OntologyRecord): string | null {
  */
 export async function taggablePages(dir: string): Promise<string[]> {
   return (await readPages(dir))
-    .filter(
-      (p) =>
-        p.path !== 'wiki/index.md' &&
-        !isShelliePageType(p.type) &&
-        !isShelliePagePath(p.path),
-    )
+    .filter((p) => p.path !== 'wiki/index.md' && !isShelliePage(p))
     .map((p) => p.path);
 }
 

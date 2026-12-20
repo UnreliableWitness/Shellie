@@ -227,6 +227,54 @@ describe('githubWiki', () => {
     );
   });
 
+  it('reads every page of a run with one git process, from one fetch', async () => {
+    const texts: Record<string, string> = { '/Één Überblick': 'Één — ✓\n' };
+    for (let i = 0; i < 8; i++) texts[`/Page ${i}`] = `Page ${i}\n`.repeat(i);
+    for (const [page, text] of Object.entries(texts))
+      commitFile(colleague, pageFileOf(page), text);
+    git(colleague, 'push', '-q', 'origin', 'main');
+    const wiki = make();
+    const catFiles = () => calls.filter((c) => c.args.includes('cat-file'));
+    const pages = await wiki.wikiPages('web', 'web');
+    // As a run reads them: a few at once, each waiting its turn on the clone.
+    const read = await Promise.all(
+      pages.map((p) => wiki.wikiPage('web', 'web', p.path)),
+    );
+    expect(catFiles()).toHaveLength(1);
+    for (const [page, text] of Object.entries(texts)) {
+      const got = read.find((r) => r?.path === page);
+      expect(got?.content).toBe(text);
+      expect(got?.etag).toBe(
+        git(colleague, 'rev-parse', `HEAD:${pageFileOf(page)}`).trim(),
+      );
+    }
+    expect(read.find((r) => r?.path === '/My Page')?.content).toBe(
+      'one\r\ntwo\n',
+    );
+
+    push('Home.md', 'Hello\n');
+    time += 10_000;
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Hello\n',
+    );
+    expect(catFiles()).toHaveLength(2);
+  });
+
+  it('makes the clone again when a page’s text is gone from it', async () => {
+    const wiki = make();
+    await wiki.wikiPages('web', 'web');
+    push('New.md', 'New\n');
+    later();
+    await wiki.wikiPages('web', 'web');
+    // A small fetch leaves its objects loose.
+    const blob = git(colleague, 'rev-parse', 'HEAD:New.md').trim();
+    rmSync(
+      path.join(clone, '.git', 'objects', blob.slice(0, 2), blob.slice(2)),
+    );
+    expect((await wiki.wikiPage('web', 'web', '/New'))?.content).toBe('New\n');
+    expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(2);
+  });
+
   it('a fresh read fetches, however short ago the last one was', async () => {
     const wiki = make();
     await wiki.wikiPages('web', 'web');
@@ -603,13 +651,36 @@ describe('githubWiki', () => {
     let failed = false;
     before = (args) => {
       if (failed || !args.includes('cat-file')) return;
-      failed = true;
+      // The batch read fails, and so does the page's own read after it.
+      if (args.includes('blob')) failed = true;
       throw new GitError(args, 'fatal: git cat-file: bad file', 128);
     };
     expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
       'Welcome\n',
     );
     expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(2);
+  });
+
+  it('reads the pages one by one when the wiki is too big for one git answer', async () => {
+    push('Other.md', 'Other\n');
+    const wiki = make();
+    await wiki.wikiPages('web', 'web');
+    before = (args) => {
+      if (args.includes('--batch'))
+        throw new Error('stdout maxBuffer length exceeded');
+    };
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    expect((await wiki.wikiPage('web', 'web', '/Other'))?.content).toBe(
+      'Other\n',
+    );
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(1);
+    expect(calls.filter((c) => c.args.includes('--batch'))).toHaveLength(1);
+    expect(calls.filter((c) => c.args.includes('blob'))).toHaveLength(2);
   });
 
   it('lists, reads and saves beside a page name Windows cannot hold, and that page', async () => {

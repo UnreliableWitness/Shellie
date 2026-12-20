@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROJECT_PAGE,
   repositoryPageName,
@@ -11,13 +11,15 @@ import {
 } from '../../../shared/projectPages';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
+import { gitRemoteUrl, REMOTE_READS_AT_ONCE } from '../../projects/remotes';
 import {
-  gitRemoteUrl,
-  projectView,
-  REMOTE_READS_AT_ONCE,
+  projectViewWithFolders,
   type LocalRepo,
   type ProposeDeps,
 } from './propose';
+
+const projectView = async (d: ProposeDeps) =>
+  (await projectViewWithFolders(d)).view;
 
 /** The page a repository identity gets in a brain with no other repository pages. */
 const pageOf = (identity: string) => repositoryPageName(identity, new Map());
@@ -84,6 +86,24 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
 });
 
 describe('projectView', () => {
+  it('reads the remotes while the bot pages are still being read, not after them', async () => {
+    const remoteReads: string[] = [];
+    let botsRead!: (ids: string[]) => void;
+    const view = projectView(
+      deps({
+        bots: new Promise<string[]>((r) => (botsRead = r)),
+        remoteUrl: async (p) => {
+          remoteReads.push(p);
+          return REMOTES[p] ?? null;
+        },
+      }),
+    );
+    // Before, the caller read the bot pages first and only then asked for the view.
+    await vi.waitFor(() => expect(remoteReads).toHaveLength(3));
+    botsRead(['triage']);
+    expect((await view).project.facts?.bots).toEqual(['triage']);
+  });
+
   it('proposes the project and each repository with a readable remote on a scaffolded brain', async () => {
     const v = await projectView(deps());
     expect(v.ready).toBe(true);
@@ -109,6 +129,7 @@ describe('projectView', () => {
           address: 'https://github.com/acme/api.git',
           role: 'work',
         }),
+        identity: 'github.com/acme/api',
         summary: '',
         here: 'added',
         repoId: 'id-api',
@@ -123,6 +144,7 @@ describe('projectView', () => {
           role: null,
           defaultBranch: 'develop',
         }),
+        identity: 'github.com/acme/web',
         summary: '',
         here: 'discovered',
         repoId: 'id-web',
@@ -151,6 +173,7 @@ describe('projectView', () => {
         path: 'wiki/shellie-repo-api.md',
         state: 'there',
         facts: facts(),
+        identity: 'github.com/acme/api',
         summary: 'The API.',
         here: 'added',
         repoId: 'id-api',

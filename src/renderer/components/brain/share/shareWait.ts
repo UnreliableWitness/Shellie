@@ -10,6 +10,7 @@ import {
 import { errorMessage } from '../../../../shared/errors';
 import type { Channels } from '../../../../shared/ipc';
 import { api } from '../../../api';
+import { brainListAsks, watchBrainList } from '../../../hooks/useBrains';
 import { guideRunEnded, shareKey } from '../guide/guideCount';
 
 export type Where = 'company' | 'customer' | 'repo';
@@ -57,6 +58,8 @@ export type Run = {
   error: string | null;
   /** A card showed how it ended. */
   seen: boolean;
+  /** The `brain:list` calls made before it ended: their answers say nothing of how it ended. */
+  listsBefore: number;
 };
 
 const runs = new Map<string, Run>();
@@ -84,9 +87,10 @@ const patch = (brainId: string, id: number, change: Partial<Run>): boolean => {
   const run = runs.get(brainId);
   if (run?.id !== id) return false;
   const next = { ...run, ...change };
+  const ends = run.phase !== 'ended' && next.phase === 'ended';
+  if (ends) next.listsBefore = brainListAsks();
   runs.set(brainId, next);
-  if (run.phase !== 'ended' && next.phase === 'ended')
-    guideRunEnded(shareKey(brainId), isShared(next));
+  if (ends) guideRunEnded(shareKey(brainId), isShared(next));
   emit();
   return true;
 };
@@ -130,25 +134,22 @@ function listen(brainId: string, id: number): () => void {
       opened: run.opened || e.step !== 'opening',
     });
   });
-  const changed = api().on('brain:changed', (e) => {
-    if (e.brainId !== brainId) return;
+  let from = 0;
+  const changed = watchBrainList((brains, asked) => {
+    // Only a list asked after a change says the brain went: not the one its start asks for.
+    if (asked <= from) return;
     // Asked when it was shared already: a list from before the end of the share says nothing.
-    const asked = runs.get(brainId);
-    const wasShared = asked?.phase === 'ended' && isShared(asked);
-    api()
-      .invoke('brain:list')
-      .then(
-        (brains) => {
-          const b = brains.find((x) => x.id === brainId);
-          const keep = b && !b.archived && (b.sharing || !wasShared);
-          if (keep || runs.get(brainId)?.id !== id) return;
-          forget(brainId);
-          guideRunEnded(shareKey(brainId), false);
-          emit();
-        },
-        () => undefined,
-      );
+    const run = runs.get(brainId);
+    const wasShared =
+      run?.phase === 'ended' && isShared(run) && asked > run.listsBefore;
+    const b = brains.find((x) => x.id === brainId);
+    const keep = b && !b.archived && (b.sharing || !wasShared);
+    if (keep || run?.id !== id) return;
+    forget(brainId);
+    guideRunEnded(shareKey(brainId), false);
+    emit();
   });
+  from = brainListAsks();
   return () => {
     progress();
     changed();
@@ -289,6 +290,7 @@ function startShare(brain: BrainView, target: Target) {
     result: null,
     error: null,
     seen: false,
+    listsBefore: 0,
   });
   offs.set(brain.id, listen(brain.id, id));
   void share(brain.id, id, false);

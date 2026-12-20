@@ -4,36 +4,29 @@ import type { Handlers } from '../../shared/ipc';
 import type { FetchItem } from '../../shared/projectFetch';
 import { readRepositoryPage } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
-import { moreThan, type KeepCheck } from '../../shared/repoRemoval';
+import type { KeepCheck } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
-import {
-  readRemote,
-  readShelliePages,
-  type ProposeDeps,
-} from '../brain/project/propose';
+import { readShelliePages } from '../brain/project/pages';
+import { readRemote, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import { isInsideWorkspaces } from './projectFolder';
-import {
-  openTasksRefusal,
-  seenRefusal,
-  ShownWork,
-  workAtRisk,
-} from './repoRemoval';
+import { openTasksRefusal } from './repoRemoval';
+import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
 
 type ProjectChannel = Extract<keyof Handlers, `project:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 export type ProjectHandlerDeps = {
   queue: Pick<FetchQueue, 'fetch' | 'cancel' | 'states' | 'keep'>;
-  /** What "Let Shellie keep it" reads; absent (tests that do not care): it is refused. */
-  keep?: {
+  /** What "Let Shellie keep it" reads. */
+  keep: {
     /** The data folder: a folder inside `<root>/workspaces` is Shellie's already. */
     root: string;
     git: Pick<GitClient, 'run'>;
     repo: (id: string) => Repo | undefined;
     tasks: () => readonly Task[];
-    remoteUrl: ProposeDeps['remoteUrl'];
+    remoteUrl: RemoteUrl;
     /** Why the repository's dreams hold its folder (a dream running, a result to review), else null. */
     dreams?: (repo: Repo) => string | null;
     /** Why something else that runs git in it uses it now (a bot's run), else null. */
@@ -75,7 +68,7 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
   const shown = new ShownWork();
   /** What the person's folder holds that Shellie's copy will not have; null when it cannot be read. */
   const keepWork = (repo: Repo) =>
-    workAtRisk(d.keep!, repo.path, { worktrees: false }).catch((e: unknown) => {
+    workAtRisk(d.keep, repo.path, { worktrees: false }).catch((e: unknown) => {
       console.warn('[projects] what the folder holds could not be read', e);
       return null;
     });
@@ -91,8 +84,8 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
     | { ok: false; refusal: string; repo: Repo | null }
   > => {
     const k = d.keep;
-    const repo = k?.repo(repoId) ?? null;
-    if (!k || !repo)
+    const repo = k.repo(repoId) ?? null;
+    if (!repo)
       return { ok: false, refusal: 'This repository is no longer here.', repo };
     const no = (refusal: string) => ({ ok: false as const, refusal, repo });
     if (repo.managed || isInsideWorkspaces(k.root, repo.path))
@@ -146,7 +139,6 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       const refusal = seenRefusal(
         shown.get(z.string().max(200).parse(seen), `keep:${k.repo.id}`),
         await keepWork(k.repo),
-        moreThan,
       );
       if (refusal) throw new Error(refusal);
       await d.queue.keep(id, k.item, k.repo.id);

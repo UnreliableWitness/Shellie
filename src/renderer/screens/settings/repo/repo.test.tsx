@@ -5,7 +5,7 @@ import type { Channels } from '../../../../shared/ipc';
 import type { ConfigSource } from '../../../../shared/repoConfig';
 import type { Repo, ShellieConfig } from '../../../../shared/types';
 import { useStore } from '../../../store';
-import { NO_WORK } from '../../../../shared/repoRemoval';
+import { NO_WORK } from '../../../../shared/workAtRisk';
 import { installFakeApi, noOverrides } from '../../../test-helpers/fakeApi';
 import { useWorkItemTypes } from '../../../workItemTypes';
 import { RepoScope } from '../RepoScope';

@@ -184,3 +184,43 @@ describe('the suggestions file, which only a relate pass’s answer becomes', ()
     expect(await putBackSuggestions(git, dir)).toBe(false);
   });
 });
+
+describe('what the guard costs in git processes', () => {
+  /** The real git, every command recorded by its subcommand. */
+  const counting = () => {
+    const commands: string[] = [];
+    const counted = {
+      run: (
+        cwd: string,
+        args: string[],
+        o?: Parameters<GitClient['run']>[2],
+      ) => {
+        commands.push(
+          args.find((a) => !a.startsWith('-') && !a.includes('=')) ?? '',
+        );
+        return git.run(cwd, args, o);
+      },
+    };
+    return { commands, git: counted };
+  };
+
+  it('reads the changed pages’ last commit in one git, whatever their number: one status and one batch', async () => {
+    for (let i = 0; i < 6; i++)
+      await write(`wiki/subject-${i}.md`, ordinary(`Subject ${i}`));
+    await write('wiki/subject-billing.md', ordinary('Billing', 'New text.\n'));
+    const c = counting();
+    await expect(refuseShellieEdits(c.git, dir)).resolves.toBeUndefined();
+    // Before: a status for the suggestions, a status for the wiki and one `git show` per changed page (nine here).
+    expect(c.commands).toEqual(['status', 'cat-file']);
+  });
+
+  it('still finds a page that was one of Shellie’s kinds before the run', async () => {
+    await write('wiki/shellie-repo-api.md', ordinary('Not a repository page'));
+    await write('wiki/subject-new.md', ordinary('New'));
+    const c = counting();
+    await expect(refuseShellieEdits(c.git, dir)).rejects.toThrow(
+      'The job changed a repository page,',
+    );
+    expect(c.commands.slice(0, 2)).toEqual(['status', 'cat-file']);
+  });
+});

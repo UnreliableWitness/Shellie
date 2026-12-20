@@ -6,12 +6,7 @@ import type {
   PictureCounts,
   SourcePictures,
 } from '../../shared/brain';
-import {
-  CONFLICT_KINDS,
-  conflictIdOf,
-  isShelliePageType,
-  TIDY_KINDS,
-} from '../../shared/brain';
+import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
@@ -25,12 +20,9 @@ import {
   isProjectCheckCandidate,
   withProjectCheck,
   type ProjectCheckFacts,
-} from './projectCheck';
-import {
-  isShelliePagePath,
-  PROJECT_PAGE,
-  PROJECT_TYPE,
-} from '../../shared/projectPages';
+} from './project/health';
+import { PROJECT_PAGE, PROJECT_TYPE } from '../../shared/projectPages';
+import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -240,9 +232,7 @@ export async function brainHealth(
   // Shellie's own pages (by `type:` or at their names) are never something to tidy: their problems show once, in
   // the project check's findings, titled by the page's title.
   const shellie = new Map(
-    pages
-      .filter((p) => isShelliePageType(p.type) || isShelliePagePath(p.path))
-      .map((p) => [p.path, shellieTitle(p)]),
+    pages.filter(isShelliePage).map((p) => [p.path, shellieTitle(p)]),
   );
   // Ontology findings are report only: they are on their own, never in what a tidy or a person's list goes by.
   const own = checked.filter(

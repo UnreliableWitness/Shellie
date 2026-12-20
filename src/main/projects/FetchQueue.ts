@@ -12,19 +12,22 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
-import type {
-  FetchItem,
-  FetchState,
-  FetchStep,
-} from '../../shared/projectFetch';
-import { checkAddress, remoteIdentity } from '../../shared/remoteIdentity';
-import type { Repo } from '../../shared/types';
 import {
-  mapLimited,
+  isUnderWay,
+  type FetchItem,
+  type FetchState,
+  type FetchStep,
+} from '../../shared/projectFetch';
+import { isBranchName } from '../../shared/projectPages';
+import { checkAddress } from '../../shared/remoteIdentity';
+import type { Repo } from '../../shared/types';
+import { mapLimit, serial } from '../async';
+import {
   readRemote,
   REMOTE_READS_AT_ONCE,
-  type ProposeDeps,
-} from '../brain/project/propose';
+  remotesOf,
+  type RemoteUrl,
+} from './remotes';
 import { pathExists, removeTree, writeJsonAtomic } from '../fsRetry';
 import { samePath } from '../paths';
 import type { FetchProgress, FetchResult } from './fetchRepository';
@@ -57,16 +60,21 @@ export type FetchQueueDeps = {
   addManaged: (folder: string, connectionId: string) => Promise<{ id: string }>;
   /**
    * `RepoRegistry.switchToManaged`: a kept repository's record now uses the copy in `folder`; returns where its old
-   * folder is. Absent: a keep ends failed.
+   * folder is.
    */
-  switchToManaged?: (
+  switchToManaged: (
     repoId: string,
     folder: string,
   ) => Promise<{ id: string; oldPath: string }>;
   /** The registered repositories. */
   repos: () => Pick<Repo, 'id' | 'path' | 'connectionId'>[];
   /** A folder's `origin` URL (`gitRemoteUrl`), read as the Project view reads it. */
-  remoteUrl: ProposeDeps['remoteUrl'];
+  remoteUrl: RemoteUrl;
+  /**
+   * A registered repository's `origin` URL, through main's remote cache (`RemoteCache`); a folder no record has
+   * (one the queue fetched, a clone to adopt) is read with `remoteUrl`.
+   */
+  registeredRemoteUrl: RemoteUrl;
   timeoutMs?: number;
   /** The project's name of a connection; null when the connection is gone. */
   projectName: (connectionId: string) => string | null;
@@ -108,12 +116,12 @@ const GONE = 'The project is no longer connected on this computer.';
 const IN_THE_WAY =
   'Shellie could not find a free folder name for this repository. Try again.';
 
-/** A default branch git takes as a branch name: no option, no space or character a ref refuses. */
-const isBranchName = (b: string): boolean =>
-  !b.startsWith('-') &&
-  !b.includes('..') &&
-  !/[\s~^:?*[\\]/.test(b) &&
-  ![...b].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
+/** A fetch that ended without the repository: why, in a sentence, and the reason for telemetry. */
+const failed = (message: string, reason = 'failed'): FetchState => ({
+  state: 'failed',
+  reason,
+  message,
+});
 
 const keyOf = (connectionId: string, identity: string) =>
   `${connectionId}\n${identity}`;
@@ -144,7 +152,7 @@ function checkItem(
       problem: 'The project is not connected on this computer.',
     };
   const check = checkAddress(it.address);
-  if (!check.ok || remoteIdentity(check.clean) !== it.identity)
+  if (!check.ok || check.identity !== it.identity)
     return {
       ok: false,
       problem: 'The repository page has an address Shellie cannot fetch.',
@@ -163,7 +171,7 @@ export class FetchQueue {
   private projects: Record<string, string> = {};
   private readonly running = new Set<Promise<void>>();
   /** Asks and the start are taken one at a time, so two never choose the same folder. */
-  private lock: Promise<unknown> = Promise.resolve();
+  private readonly locked = serial();
   private writes: Promise<void> = Promise.resolve();
   private stopping = false;
 
@@ -207,7 +215,7 @@ export class FetchQueue {
     return this.locked(async () => {
       const was = this.entries.get(keyOf(connectionId, it.identity));
       // A fetch of it that waits or runs would end as a second record, not as a switch.
-      if (was?.state.state === 'waiting' || was?.state.state === 'fetching')
+      if (was !== undefined && isUnderWay(was.state))
         throw new Error(
           'Shellie is already fetching this repository. Try again when it is done.',
         );
@@ -255,9 +263,7 @@ export class FetchQueue {
   /** Whether a keep of the repository `repoId` waits or runs (its record switches to the copy when it is in). */
   keeping(repoId: string): boolean {
     return [...this.entries.values()].some(
-      (e) =>
-        e.keeps === repoId &&
-        (e.state.state === 'waiting' || e.state.state === 'fetching'),
+      (e) => e.keeps === repoId && isUnderWay(e.state),
     );
   }
 
@@ -302,12 +308,6 @@ export class FetchQueue {
     }
   }
 
-  private locked<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.lock.then(f, f);
-    this.lock = run.catch(() => undefined);
-    return run;
-  }
-
   private async read(): Promise<QueueFile> {
     let text: string;
     try {
@@ -330,9 +330,7 @@ export class FetchQueue {
     const value: QueueFile = {
       projects: { ...this.projects },
       pending: [...this.entries.values()]
-        .filter(
-          (e) => e.state.state === 'waiting' || e.state.state === 'fetching',
-        )
+        .filter((e) => isUnderWay(e.state))
         .map(
           ({
             connectionId,
@@ -390,14 +388,13 @@ export class FetchQueue {
         Number(b.connectionId === connectionId) -
         Number(a.connectionId === connectionId),
     );
-    const read = await mapLimited(all, REMOTE_READS_AT_ONCE, async (r) =>
-      (await pathExists(r.path))
-        ? { repo: r, remote: await readRemote(this.d, r.path) }
-        : null,
-    );
+    const read = await remotesOf(all, {
+      remoteUrl: this.d.registeredRemoteUrl,
+      timeoutMs: this.d.timeoutMs,
+    });
     const out = new Map<string, Pick<Repo, 'id' | 'connectionId'>>();
     for (const x of read)
-      if (x?.remote.ok && !out.has(x.remote.identity))
+      if (x.remote?.ok && !out.has(x.remote.identity))
         out.set(x.remote.identity, x.repo);
     return out;
   }
@@ -411,11 +408,7 @@ export class FetchQueue {
     for (const it of items) {
       const key = keyOf(connectionId, it.identity);
       const was = this.entries.get(key);
-      if (
-        was &&
-        (was.state.state === 'waiting' || was.state.state === 'fetching')
-      )
-        continue;
+      if (was && isUnderWay(was.state)) continue;
       const entry: Entry = {
         connectionId,
         identity: it.identity,
@@ -441,12 +434,7 @@ export class FetchQueue {
           found.connectionId === connectionId
             ? { state: 'done', repoId: found.id }
             : { state: 'done', repoId: found.id, note: ALREADY_HERE };
-      else if (!checked.ok)
-        entry.state = {
-          state: 'failed',
-          reason: 'failed',
-          message: checked.problem,
-        };
+      else if (!checked.ok) entry.state = failed(checked.problem);
       else {
         entry.address = checked.address;
         // Its folder stays only while nothing else is there; else it is decided again (a clone of it is adopted).
@@ -479,11 +467,7 @@ export class FetchQueue {
     const repos = this.reposOf(project);
     const held = new Set(
       [...this.entries.values()]
-        .filter(
-          (e) =>
-            e.folder &&
-            (e.state.state === 'waiting' || e.state.state === 'fetching'),
-        )
+        .filter((e) => e.folder && isUnderWay(e.state))
         .map((e) => e.folder.toLowerCase()),
     );
     const onDisk = await fs.readdir(repos).catch(() => [] as string[]);
@@ -496,7 +480,7 @@ export class FetchQueue {
           !held.has(f.toLowerCase()) &&
           !registered.some((r) => samePath(r.path, f)),
       );
-    const remotes = await mapLimited(unclaimed, REMOTE_READS_AT_ONCE, (f) =>
+    const remotes = await mapLimit(unclaimed, REMOTE_READS_AT_ONCE, (f) =>
       readRemote(this.d, f),
     );
     const adopt = unclaimed.find((_f, i) => {
@@ -538,11 +522,7 @@ export class FetchQueue {
     this.d.changed(e.connectionId);
     const run = this.run(e, stop.signal)
       .catch((err: unknown) => {
-        e.state = {
-          state: 'failed',
-          reason: 'failed',
-          message: errorMessage(err),
-        };
+        e.state = failed(errorMessage(err));
       })
       .finally(() => {
         this.running.delete(run);
@@ -564,7 +544,7 @@ export class FetchQueue {
         duration: durationBucket(now() - began),
       });
     if (e.forgotten || this.d.projectName(e.connectionId) === null) {
-      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      e.state = failed(GONE);
       return;
     }
     // A fetch that completed before the app quit, but was not registered: register it.
@@ -580,7 +560,7 @@ export class FetchQueue {
         ? await this.locked(() => this.folderFor(project, e.identity))
         : null;
       if (next === null || samePath(next, e.folder)) {
-        e.state = { state: 'failed', reason: 'failed', message: IN_THE_WAY };
+        e.state = failed(IN_THE_WAY);
         end('failed');
         return;
       }
@@ -609,12 +589,12 @@ export class FetchQueue {
       e.state =
         result.reason === 'cancelled'
           ? { state: 'cancelled' }
-          : { state: 'failed', reason: result.reason, message: result.message };
+          : failed(result.message, result.reason);
       end(result.reason);
       return;
     }
     // A fetch may say something about how it went (a branch fallback): the window shows it.
-    await this.register(e, end, (result as { note?: string }).note);
+    await this.register(e, end, result.note);
   }
 
   private async completedBefore(e: Entry): Promise<boolean> {
@@ -631,15 +611,13 @@ export class FetchQueue {
     // Never registered against a connection that is gone, and its clone is removed: the project's folder name went with
     // the connection, so nothing would ever find that clone again.
     if (e.forgotten || this.d.projectName(e.connectionId) === null) {
-      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      e.state = failed(GONE);
       end('gone');
       await this.removeUnregistered(e.folder);
       return;
     }
     try {
       if (e.keeps) {
-        if (!this.d.switchToManaged)
-          throw new Error('Shellie cannot switch to its copy here.');
         // Where the old folder is lives on the record (`keptFrom`) until the person dismisses it.
         const { id } = await this.d.switchToManaged(e.keeps, e.folder);
         e.state = { state: 'done', repoId: id };
@@ -647,16 +625,10 @@ export class FetchQueue {
         return;
       }
       const repo = await this.d.addManaged(e.folder, e.connectionId);
-      e.state = note
-        ? { state: 'done', repoId: repo.id, note }
-        : { state: 'done', repoId: repo.id };
+      e.state = { state: 'done', repoId: repo.id, ...(note ? { note } : {}) };
       end('ok');
     } catch (err) {
-      e.state = {
-        state: 'failed',
-        reason: 'failed',
-        message: errorMessage(err),
-      };
+      e.state = failed(errorMessage(err));
       end('not-registered');
     }
   }

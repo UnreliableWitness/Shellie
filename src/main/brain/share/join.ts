@@ -33,7 +33,7 @@ import {
   addressName,
   readProjectPage,
   readRepositoryPage,
-  REPOSITORY_PAGE_PREFIX,
+  repositoryPageStem,
   type FormProblem,
 } from '../../../shared/projectPages';
 import type { SignInForProject } from '../../../shared/projectConnection';
@@ -51,17 +51,14 @@ import {
   connectionForProject,
   type ConnectionForProjectDeps,
 } from '../../projects/connectionFromProject';
-import { fetchableAddress } from '../../projects/fetchRepository';
+import {
+  fetchableAddress,
+  NOT_FETCHABLE,
+} from '../../projects/fetchRepository';
 import { JOIN_MESSAGE } from '../brainCommits';
 import type { LeftOutStore } from '../project/leftOutStore';
-import {
-  mapLimited,
-  pageIdentities,
-  readRemote,
-  readShelliePages,
-  REMOTE_READS_AT_ONCE,
-  type ProposeDeps,
-} from '../project/propose';
+import { pageIdentities, readShelliePages } from '../project/pages';
+import { remotesOf, type RemoteUrl } from '../../projects/remotes';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
@@ -128,7 +125,7 @@ export type JoinProjectDeps = {
   /** The registered repositories: one whose remote is a page's repository is here already. */
   repos: () => { path: string }[];
   /** A folder's `origin` remote (`gitRemoteUrl`). */
-  remoteUrl: ProposeDeps['remoteUrl'];
+  remoteUrl: RemoteUrl;
   /** Hands the repositories to the fetch queue (`FetchQueue.fetch`). */
   fetch: (connectionId: string, items: FetchItem[]) => Promise<void>;
   leftOut: Pick<LeftOutStore, 'add'>;
@@ -505,7 +502,6 @@ function waitingClone(
 const COPY_GONE =
   "Shellie's copy of the brain for this join is gone. Look again.";
 /** What the join would act on is not what the preview showed. */
-export { PROJECT_CHANGED };
 
 /**
  * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
@@ -538,16 +534,28 @@ const REFRESH_TIMEOUT_MS = 30_000;
  * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
  * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
  */
+/**
+ * git's environment for a brain's repo: an Azure DevOps token in a header (never on the command line), else no
+ * prompt and, for a repo of the keeper's own, the sign-in found for it (`own`).
+ */
+async function signInEnv(
+  remoteUrl: string,
+  token: () => Promise<string>,
+  own: Record<string, string> | undefined,
+): Promise<Record<string, string>> {
+  const scope = own ? null : azureHeaderScope(remoteUrl);
+  return scope
+    ? extraHeaderEnv(scope, await token())
+    : { ...NO_PROMPT, ...own };
+}
+
 async function refreshClone(
   git: GitClient,
   dir: string,
   i: Opened,
 ): Promise<void> {
   try {
-    const scope = i.own ? null : azureHeaderScope(i.repo.remoteUrl);
-    const env = scope
-      ? extraHeaderEnv(scope, await i.token())
-      : { ...NO_PROMPT, ...i.own?.env };
+    const env = await signInEnv(i.repo.remoteUrl, i.token, i.own?.env);
     await git.run(dir, ['fetch', '--quiet', 'origin'], {
       env,
       timeoutMs: REFRESH_TIMEOUT_MS,
@@ -560,12 +568,6 @@ async function refreshClone(
   }
 }
 
-/** The part of `seen` that is the pages the join acts on (not the brain's commit, which moves with every member). */
-const pagesOf = (seen: string | undefined) =>
-  seen === undefined ? undefined : seen.slice(seen.indexOf(':') + 1);
-
-const NOT_FETCHABLE =
-  'Shellie fetches a repository only from an https or ssh address.';
 const SAME_ADDRESS = 'Another repository page has the same address.';
 
 /** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
@@ -577,16 +579,15 @@ const pageProjectName = (f: NonNullable<JoinProject['facts']>) =>
 
 /**
  * The project pages in the brain's clone `dir`. A folder that is gone or is no brain is an error, never an older
- * brain. `seen` binds what the join acts on to what was shown: the clone's commit, the tracker and the repositories.
+ * brain. `seen` binds what the join acts on to what was shown: a hash of the tracker and the repositories (not the
+ * brain's commit, which moves with every member).
  */
 async function projectPagesIn(
-  git: GitClient,
   dir: string,
   origin: Origin,
 ): Promise<ProjectPages | null> {
   if (!(await pathExists(dir))) throw new Error(COPY_GONE);
   if (!(await isBrainFolder(dir))) throw new Error('This repo is not a brain');
-  const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
   const shared = await readShared(dir);
   if (!projectReady({ templatesVersion: shared?.templatesVersion ?? 0 }))
     return null;
@@ -606,9 +607,7 @@ async function projectPagesIn(
       if (identity) seen.add(identity);
       return {
         identity,
-        name:
-          (r.ok && addressName(r.facts.address)) ||
-          rel.slice(REPOSITORY_PAGE_PREFIX.length, -'.md'.length),
+        name: (r.ok && addressName(r.facts.address)) || repositoryPageStem(rel),
         role: r.ok ? r.facts.role : null,
         address: r.ok ? r.facts.address : '',
         defaultBranch: r.ok ? r.facts.defaultBranch : '',
@@ -645,18 +644,14 @@ async function projectPagesIn(
       named !== null && !sameName(named, origin.project)
         ? `This brain was made for ${origin.project}. Its project page says ${named}.`
         : null,
-    seen: `${head}:${hash}`,
+    seen: hash,
   };
 }
 
 /** The identities of the registered repositories whose folders are on this computer. */
 async function hereIdentities(p: JoinProjectDeps): Promise<Set<string>> {
-  const read = await mapLimited(p.repos(), REMOTE_READS_AT_ONCE, async (r) =>
-    (await pathExists(r.path))
-      ? readRemote({ remoteUrl: p.remoteUrl }, r.path)
-      : null,
-  );
-  return new Set(read.flatMap((x) => (x?.ok ? [x.identity] : [])));
+  const read = await remotesOf(p.repos(), { remoteUrl: p.remoteUrl });
+  return new Set(read.flatMap(({ remote: x }) => (x?.ok ? [x.identity] : [])));
 }
 
 /**
@@ -685,7 +680,7 @@ async function previewProject(
   i: Opened,
   given: SignInForProject | undefined,
 ): Promise<JoinProject | null> {
-  const read = await projectPagesIn(d.git, dir, i.origin);
+  const read = await projectPagesIn(dir, i.origin);
   if (!read) return null;
   const facts = read.facts;
   const [connection, here] = await Promise.all([
@@ -845,9 +840,9 @@ export async function joinBrain(
     let connection: JoinConnection | null = i.connection;
     // The slow work first: the brain's copy is there before any connection is made.
     staged = p ? await joinClone(d, p, link, i, o.project?.joinKey) : null;
-    read = p && staged ? await projectPagesIn(d.git, staged, origin) : null;
+    read = p && staged ? await projectPagesIn(staged, origin) : null;
     if (p && read) {
-      if (!o.project || pagesOf(o.project.seen) !== pagesOf(read.seen))
+      if (!o.project || o.project.seen !== read.seen)
         throw new Error(PROJECT_CHANGED);
       if (!read.facts) throw new Error(pageProblems(read.problems));
       const c = await projectConnection(
@@ -966,13 +961,12 @@ async function joinAs(
         await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
         if (haveBrain(d, connection.id, project))
           throw new Error('You already have a brain for this project');
-        const typedToken = pat?.trim();
-        if (i.own?.signIn?.kind === 'token' && typedToken)
-          await d.signIn?.tokens.set(id, typedToken);
+        const typed = pat?.trim();
+        if (i.own?.signIn?.kind === 'token' && typed)
+          await d.signIn?.tokens.set(id, typed);
         // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
         await d.brains.add(brain);
         // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
-        const typed = pat?.trim();
         if (typed && home === 'company' && !d.home.get())
           try {
             await d.home.save({
@@ -1014,13 +1008,12 @@ async function clone(
   /** A repo of the keeper's own: the sign-in found for it, instead of an Azure DevOps token. */
   own?: Record<string, string>,
 ): Promise<void> {
-  const scope = own ? null : azureHeaderScope(remoteUrl);
-  const env = scope ? extraHeaderEnv(scope, await token()) : {};
+  const env = await signInEnv(remoteUrl, token, own);
   try {
     // The same line endings on every machine: git for Windows would check a brain out with CRLF otherwise.
     const args = ['clone', '--quiet', '-c', 'core.autocrlf=false'];
     await git.run(cwd, [...args, '--', remoteUrl, dir], {
-      env: scope ? env : { ...NO_PROMPT, ...own },
+      env,
       timeoutMs: CLONE_TIMEOUT_MS,
     });
   } catch (e) {

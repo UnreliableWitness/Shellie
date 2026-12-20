@@ -1,4 +1,4 @@
-import type { FetchState } from '../shared/projectFetch';
+import { isUnderWay, type FetchState } from '../shared/projectFetch';
 import type { AppSettings } from '../shared/usage';
 import type { OnboardingStep } from './components/ui/StepStrip';
 import type { Screen } from './store';
@@ -25,9 +25,7 @@ type Inputs = {
 
 /** Whether any of a project's fetches is still under way (`project:fetchStates`). */
 export const anyFetching = (states: Record<string, FetchState>): boolean =>
-  Object.values(states).some(
-    (f) => f.state === 'waiting' || f.state === 'fetching',
-  );
+  Object.values(states).some(isUnderWay);
 
 /** Which first-run steps are done: agents checked, a tracker connected (or none chosen), a repository added, a brain made or skipped. */
 export function onboardingSteps({

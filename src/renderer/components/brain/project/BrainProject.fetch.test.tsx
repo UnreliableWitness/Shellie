@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ProjectView } from '../../../../shared/projectView';
 import type { Repo, TaskView } from '../../../../shared/types';
-import { NO_WORK } from '../../../../shared/repoRemoval';
+import { NO_WORK } from '../../../../shared/workAtRisk';
 import { useStore } from '../../../store';
 import {
   installFakeApi,
@@ -68,7 +68,7 @@ function setup(
   const push = async (next: Record<string, FetchState>) => {
     states = next;
     await act(async () => {
-      fake.emit('project:fetchChanged', { connectionId: 'c1' });
+      fake.emit('project:fetchChanged', { connectionId: 'c1', states });
       await Promise.resolve();
     });
   };
@@ -133,6 +133,8 @@ describe('BrainProject: fetching', () => {
         'The default branch main is gone; Shellie took develop.',
       ),
     ).toBeTruthy();
+    // The states come with each event: asked once, on mount (before: once more on every event, four in all).
+    expect(callsOf(t.fake, 'project:fetchStates')).toHaveLength(1);
     expect(t.actions()).toEqual([
       'project-fetch',
       'project-fetch-cancel',

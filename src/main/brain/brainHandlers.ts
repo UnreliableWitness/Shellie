@@ -119,6 +119,7 @@ import {
   ontologyMapOf,
   ontologyStatusOf,
   type BackfillHere,
+  type MapState,
 } from './ontology/map';
 import {
   acceptProposal,
@@ -157,10 +158,11 @@ import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import { readBotPages } from '../bots/pages';
 import { saveProjectPages } from './project/accept';
-import { gitRemoteUrl, projectViewWithFolders } from './project/propose';
+import { gitRemoteUrl, type RemoteUrl } from '../projects/remotes';
+import { projectViewWithFolders } from './project/propose';
 import { lastRelateCost, relateRepositories } from './project/relate';
 import { dismissSuggestions, readSuggestions } from './project/suggestions';
-import type { ProjectCheckFacts } from './projectCheck';
+import type { ProjectCheckFacts } from './project/health';
 import {
   canTakeBackOntology,
   takeBackOntology,
@@ -349,6 +351,8 @@ export type BrainRunner = Pick<
 
 export type BrainHandlerDeps = {
   brains: BrainStore;
+  /** A registered folder's `origin` URL, through main's remote cache (`RemoteCache`); absent: git is asked each time. */
+  remoteUrl?: RemoteUrl;
   /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
   brainDeleted?: (connectionId: string | null) => void;
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
@@ -780,6 +784,7 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
+  const remoteUrl = d.remoteUrl ?? gitRemoteUrl(d.git);
   /**
    * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
    * paused already: that one becomes the person's.
@@ -876,7 +881,7 @@ export function createBrainHandlers(
         ...d.projectJoin,
         waiting,
         repos: d.repos,
-        remoteUrl: gitRemoteUrl(d.git),
+        remoteUrl: remoteUrl,
         leftOut,
       },
     }),
@@ -1035,7 +1040,6 @@ export function createBrainHandlers(
         return null;
       }
     })();
-    const bots = await readBotPages(d.git, b.path);
     return projectViewWithFolders({
       dir: b.path,
       brain: b,
@@ -1045,8 +1049,9 @@ export function createBrainHandlers(
         github: connection.github,
       },
       repos: d.repos().filter((r) => r.connectionId === b.connectionId),
-      bots: bots.bots.map((x) => x.id),
-      remoteUrl: gitRemoteUrl(d.git),
+      // Read alongside the remotes, not before them.
+      bots: readBotPages(d.git, b.path).then((p) => p.bots.map((x) => x.id)),
+      remoteUrl: remoteUrl,
     });
   };
   /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
@@ -1062,6 +1067,16 @@ export function createBrainHandlers(
       now: now().getTime(),
     };
   };
+  /**
+   * What a draft check takes from the saved map, per brain: the answers that cost git, and the pages that do not fit
+   * the saved ontology. Kept from each map read (the tab reads the map again whenever the brain changes).
+   */
+  const draftBase = new Map<
+    string,
+    Pick<MapState, 'canTakeBack' | 'addedAfterAccept'> & {
+      unfit?: ReadonlySet<string>;
+    }
+  >();
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
@@ -1439,6 +1454,7 @@ export function createBrainHandlers(
         dir,
         record.acceptedAt,
       );
+      draftBase.set(id, { canTakeBack, addedAfterAccept });
       return ontologyMapOf(dir, {
         proposal,
         record,
@@ -1472,12 +1488,23 @@ export function createBrainHandlers(
       if (typeof text !== 'string')
         throw new Error('The text could not be read.');
       const dir = b.path;
-      const [proposal, record, canTakeBack, here] = await Promise.all([
+      const [proposal, record, here] = await Promise.all([
         readProposal(dir),
         readRecord(dir),
-        canTakeBackOntology(d.git, dir),
         backfillHere(b),
       ]);
+      let base = draftBase.get(id);
+      if (!base) {
+        base = {
+          canTakeBack: await canTakeBackOntology(d.git, dir),
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+        };
+        draftBase.set(id, base);
+      }
       return checkDraft(
         dir,
         b.name,
@@ -1485,15 +1512,12 @@ export function createBrainHandlers(
         {
           proposal,
           record,
-          canTakeBack,
-          addedAfterAccept: await pagesAddedSince(
-            d.git,
-            dir,
-            record.acceptedAt,
-          ),
+          canTakeBack: base.canTakeBack,
+          addedAfterAccept: base.addedAfterAccept,
           ...here,
         },
         asYaml === true,
+        base,
       );
     },
     'brain:ontology:save': async (id, text, asYaml, version) => {

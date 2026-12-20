@@ -35,20 +35,35 @@ export function useBrainChanged(brainId: string | null, run: () => void): void {
 /**
  * A `useLiveQuery` read of the brain `brainId`: `load` runs on mount and again (throttled like `useBrainChanged`)
  * when that brain changes. A null `load` asks nothing; the value resets when `brainId` changes or `load` turns null.
+ * While `hidden` (a view kept mounted but not shown) a change only marks the value stale: it is read once when the
+ * view shows again.
  */
 export function useBrainQuery<T>(
   load: (() => Promise<T>) | null,
   brainId: string,
+  hidden = false,
 ): { value: T | null; error: boolean; reload: () => void } {
-  return useLiveQuery(
+  const hiddenNow = useRef(hidden);
+  hiddenNow.current = hidden;
+  const stale = useRef(false);
+  const query = useLiveQuery(
     load,
     (refetch) =>
       api().on('brain:changed', (e) => {
-        if (e.brainId === brainId) refetch();
+        if (e.brainId !== brainId) return;
+        if (hiddenNow.current) stale.current = true;
+        else refetch();
       }),
     [brainId, load === null],
     { throttleMs: DEBOUNCE_MS },
   );
+  const { reload } = query;
+  useEffect(() => {
+    if (hidden || !stale.current) return;
+    stale.current = false;
+    reload();
+  }, [hidden, reload]);
+  return query;
 }
 
 type BrainList = { brains: BrainView[]; loaded: boolean };
@@ -123,6 +138,25 @@ const subscribeList = (fn: () => void): (() => void) => {
 };
 
 const listNow = (): BrainList => list.state;
+
+/** How many `brain:list` calls were made so far: an answer numbered at most this was asked before now. */
+export const brainListAsks = (): number => list.asked;
+
+/**
+ * The window's one brain list, for code outside React: `fn` gets every new answer with the number of its call
+ * (failed answers are skipped). Subscribing asks for a fresh list. Returns the unsubscribe.
+ */
+export function watchBrainList(
+  fn: (brains: BrainView[], asked: number) => void,
+): () => void {
+  let last = listNow().brains;
+  return subscribeList(() => {
+    const { brains, loaded } = listNow();
+    if (!loaded || brains === last) return;
+    last = brains;
+    fn(brains, list.shown);
+  });
+}
 
 /** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
 function useBrainList(): BrainList {

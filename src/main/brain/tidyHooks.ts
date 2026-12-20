@@ -1,13 +1,12 @@
 import {
   findingKey,
-  isShelliePageType,
   tidyReady,
   type Brain,
   type BrainFinding,
   type BrainJob,
 } from '../../shared/brain';
 import { anyPending, ENDED, kindPending } from './bookPass';
-import { isShelliePagePath } from '../../shared/projectPages';
+import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
 import { NOTHING_TO_TIDY } from './jobResults';
 import { readPages } from './pages';
 import type { BrainJobRunner, JobPrompt } from './jobs';
@@ -61,9 +60,7 @@ export function createTidyHooks(d: {
     const s = sortFindings(findings, await readTidy(brain.path));
     if (!s.fixable.length) return s;
     const shellie = new Set(
-      (await readPages(brain.path))
-        .filter((p) => isShelliePageType(p.type))
-        .map((p) => p.path),
+      (await readPages(brain.path)).filter(isShelliePage).map((p) => p.path),
     );
     const closed = (f: BrainFinding) =>
       shellie.has(f.page) || isShelliePagePath(f.page);

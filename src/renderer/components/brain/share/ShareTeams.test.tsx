@@ -16,6 +16,7 @@ import {
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
 import { ShareDialog } from '../ShareDialog';
+import { followJoins, forgetJoins } from '../join/joinRun';
 import { forgetShareWaiting, shareWaiting } from './shareWait';
 
 const webshop = {
@@ -824,10 +825,50 @@ describe('a share belongs to the brain, not to the card', () => {
     await click('Share in Webshop - General');
     await screen.findByText('Pasted');
     await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(count(a, 'brain:list')).toBe(2));
     expect(shareWaiting('b1')).toBe(true);
     sharing = null;
     await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
-    expect(shareWaiting('b1')).toBe(false);
+    await waitFor(() => expect(shareWaiting('b1')).toBe(false));
+  });
+
+  it('a list asked before the share ended does not take its result away', async () => {
+    const h = held();
+    const lists: ((b: BrainView[]) => void)[] = [];
+    const { a } = await toCheck({
+      'brain:shareFolder': h['brain:shareFolder'],
+      'brain:list': () => new Promise<BrainView[]>((r) => lists.push(r)),
+    });
+    await click('Share in Webshop - General');
+    await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(lists).toHaveLength(2));
+    await act(async () => h.answers[0](shared));
+    await act(async () => lists[1]([brainView({ sharing: null })]));
+    expect(shareWaiting('b1')).toBe(true);
+  });
+
+  it('a burst of changes asks for the list once, with a share and a followed join open', async () => {
+    const h = held();
+    const { a } = await toCheck({
+      'brain:shareFolder': h['brain:shareFolder'],
+      'brain:list': () => [brainView()],
+    });
+    await click('Share in Webshop - General');
+    const off = followJoins();
+    act(() =>
+      a.emit('brain:joinProgress', { folder: '/od/Intranet', read: 1, of: 2 }),
+    );
+    off();
+    await act(async () => undefined);
+    const before = count(a, 'brain:list');
+    await act(async () => {
+      for (let i = 0; i < 5; i++) a.emit('brain:changed', { brainId: 'b1' });
+    });
+    await waitFor(() => expect(count(a, 'brain:list')).toBe(before + 1));
+    await new Promise((r) => setTimeout(r, 250));
+    expect(count(a, 'brain:list')).toBe(before + 1);
+    expect(shareWaiting('b1')).toBe(true);
+    forgetJoins();
   });
 
   it('while main works the card only closes; opened again it shows the same share, and starts no second one', async () => {
@@ -933,7 +974,7 @@ describe('a share belongs to the brain, not to the card', () => {
     await click('Scrub them');
     expect(button('Close')).toBeInTheDocument();
     await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
-    expect(shareWaiting('b1')).toBe(false);
+    await waitFor(() => expect(shareWaiting('b1')).toBe(false));
     await act(async () => scrubbed({ values: 1, files: 1 }));
     expect(count(a, 'brain:shareFolder')).toBe(1);
   });
@@ -946,6 +987,7 @@ describe('a share belongs to the brain, not to the card', () => {
     });
     await click('Share in Webshop - General');
     await act(async () => a.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(count(a, 'brain:list')).toBe(2));
     expect(shareWaiting('b1')).toBe(true);
   });
 

@@ -105,6 +105,17 @@ function parseRemote(url: string): Remote | null {
   };
 }
 
+/**
+ * The scheme (lower-cased; null for the scp form `host:path`), the user part as written (password included; null when
+ * there is none) and the host of a remote; null for a local path or an unreadable URL.
+ */
+export function remoteParts(
+  url: string,
+): Pick<Remote, 'scheme' | 'user' | 'host'> | null {
+  const r = parseRemote(url);
+  return r && { scheme: r.scheme, user: r.user, host: r.host };
+}
+
 const pathParts = (r: Remote): string[] => r.path.split('/').filter(Boolean);
 
 /** The ssh user name without its password, as written; null when there is none or it is empty. */
@@ -142,14 +153,14 @@ export const tokenInAddress = (url: string): boolean => {
 };
 
 export type AddressCheck =
-  | { ok: true; clean: string }
+  | { ok: true; clean: string; identity: string }
   | { ok: false; problem: string };
 
 /**
  * Whether an address may go in a page, before anything is written. Refused: a character no address has, a token in
  * it, an address that is not a git remote, and one that carries what a page never keeps (a password, a user name on
  * http or https, a query or a fragment). Otherwise its clean form, which differs from `raw` only in case or
- * surrounding spaces. `problem` ends a sentence that starts with `address`, and never repeats a secret.
+ * surrounding spaces, and its `remoteIdentity`. `problem` ends a sentence that starts with `address`, and never repeats a secret.
  */
 export function checkAddress(raw: string): AddressCheck {
   if (hasForeign(raw))
@@ -165,7 +176,8 @@ export function checkAddress(raw: string): AddressCheck {
     };
   const r = parseRemote(raw);
   const clean = cleanAddress(raw);
-  if (!r || clean === null || remoteIdentity(clean) === null)
+  const identity = clean === null ? null : remoteIdentity(clean);
+  if (!r || clean === null || identity === null)
     return { ok: false, problem: 'is not a git remote address' };
   const sshLike = r.scheme === null || SSH_SCHEMES.has(r.scheme);
   const dropped =
@@ -176,7 +188,7 @@ export function checkAddress(raw: string): AddressCheck {
       ok: false,
       problem: `must be written as ${clean}; an address in a page never carries a password, a query or a fragment, nor a user name on https`,
     };
-  return { ok: true, clean };
+  return { ok: true, clean, identity };
 }
 
 const AZURE_SSH_HOSTS = new Set([
@@ -242,4 +254,23 @@ export function remoteIdentity(url: string): string | null {
   const path = parts.filter(Boolean).join('/').toLowerCase();
   if (!path || parts.includes('_git')) return null;
   return `${r.host}/${path}`;
+}
+
+/**
+ * The parts of an identity (`github.com/acme/api`): every part, the host, the path after it, the repository's `name`
+ * (the last part) and its `owner` (the part before the name; absent when the path has one part).
+ */
+export function identityParts(identity: string): {
+  parts: string[];
+  path: string[];
+  owner: string | undefined;
+  name: string | undefined;
+} {
+  const parts = identity.split('/').filter(Boolean);
+  return {
+    parts,
+    path: parts.slice(1),
+    owner: parts.length > 2 ? parts.at(-2) : undefined,
+    name: parts.at(-1),
+  };
 }

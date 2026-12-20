@@ -636,6 +636,41 @@ describe('brain handlers', () => {
       );
       expect(events).toHaveLength(asked);
     });
+
+    it('checks a draft after the map was read with no git, and answers as a check that read everything', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.mkdir(path.join(v.path, 'wiki'), { recursive: true });
+      await fs.writeFile(
+        path.join(v.path, 'wiki', 'widget-a.md'),
+        '---\ntitle: A\n---\n\nBody\n',
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: capture sources/a.md',
+      ]);
+      // A first check with nothing kept reads everything itself.
+      const fresh = await createBrainHandlers(deps)['brain:ontology:check'](
+        v.id,
+        TEXT,
+        false,
+      );
+
+      await h['brain:ontology:map'](v.id);
+      const run = vi.spyOn(git, 'run');
+      try {
+        const first = await h['brain:ontology:check'](v.id, TEXT, false);
+        const again = await h['brain:ontology:check'](v.id, TEXT, false);
+        expect(run).not.toHaveBeenCalled();
+        expect('map' in first && first.stopFitting).toBe(1);
+        expect(first).toEqual(fresh);
+        expect(again).toEqual(first);
+      } finally {
+        run.mockRestore();
+      }
+    });
   });
 
   describe('deciding on the ontology', () => {
