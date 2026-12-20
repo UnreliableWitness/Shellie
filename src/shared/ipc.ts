@@ -24,6 +24,7 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
+import type { FetchItem, FetchState } from './projectFetch';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -1146,6 +1147,26 @@ export type Channels = {
     args: [brainId: string, at: string, repositories: string[] | null];
     result: void;
   };
+  /**
+   * Fetches the connection's repositories into its project's folder (`<data>/workspaces/<project>/repos/<repo>`), at
+   * most three at once over all projects, each registered as a managed repository of the connection when it is in.
+   * One already on this computer (by its remote) is `done` at once; one that waits or is being fetched is not asked
+   * again. How each goes arrives as `project:fetchChanged` events.
+   */
+  'project:fetch': {
+    args: [connectionId: string, items: FetchItem[]];
+    result: void;
+  };
+  /** Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. */
+  'project:fetchCancel': {
+    args: [connectionId: string, identity: string];
+    result: void;
+  };
+  /** Where each repository asked for since the app started is, by identity. */
+  'project:fetchStates': {
+    args: [connectionId: string];
+    result: Record<string, FetchState>;
+  };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
@@ -1724,6 +1745,8 @@ export type Events = {
   'budget:open': Record<string, never>;
   /** The main window entered or left full screen (also sent on every load). */
   'window:fullScreen': boolean;
+  /** A repository fetch of this connection's project waits, moved on or ended; the renderer asks `project:fetchStates`. */
+  'project:fetchChanged': { connectionId: string };
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
   /** A brain's Azure read in progress: the environment and how far; null when it ended. */

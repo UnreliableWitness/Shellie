@@ -239,7 +239,7 @@ function withTimeout<T>(
 }
 
 /** `f` over `items`, at most `n` at once, results in the order of `items`. */
-async function mapLimited<T, R>(
+export async function mapLimited<T, R>(
   items: readonly T[],
   n: number,
   f: (item: T) => Promise<R>,
@@ -256,12 +256,18 @@ async function mapLimited<T, R>(
   return out;
 }
 
-type RemoteRead =
+export type RemoteRead =
   | { ok: true; address: string; identity: string }
   | { ok: false; reason: string };
 
-/** A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. */
-async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
+/**
+ * A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. Gives
+ * up after `timeoutMs` (default 10 s); the fetch queue reads remotes through it too.
+ */
+export async function readRemote(
+  d: Pick<ProposeDeps, 'remoteUrl' | 'timeoutMs'>,
+  folder: string,
+): Promise<RemoteRead> {
   const stop = new AbortController();
   let url: string | null | typeof TIMED_OUT;
   try {
