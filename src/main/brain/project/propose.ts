@@ -270,6 +270,16 @@ const pageName = (rel: string, text: string): string =>
  * at most `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason.
  */
 export async function projectView(d: ProposeDeps): Promise<ProjectView> {
+  return (await projectViewWithFolders(d)).view;
+}
+
+/**
+ * The view and, by identity, the folder of each repository on this computer (an added clone before a discovered one):
+ * what a pass that reads the repositories is given.
+ */
+export async function projectViewWithFolders(
+  d: ProposeDeps,
+): Promise<{ view: ProjectView; folders: Map<string, string> }> {
   const [pages, remotes] = await Promise.all([
     readShelliePages(d.dir),
     mapLimited(d.repos, REMOTE_READS_AT_ONCE, async (r) => ({
@@ -279,7 +289,10 @@ export async function projectView(d: ProposeDeps): Promise<ProjectView> {
   ]);
 
   // What this computer has of each identity: added when any clone of it was added by the person.
-  const here = new Map<string, { name: string; here: RepositoryHere }>();
+  const here = new Map<
+    string,
+    { name: string; here: RepositoryHere; folder: string }
+  >();
   const notProposed: ProjectView['notProposed'] = [];
   for (const { repo, remote } of remotes) {
     if (!remote.ok) {
@@ -291,6 +304,7 @@ export async function projectView(d: ProposeDeps): Promise<ProjectView> {
       here.set(remote.identity, {
         name: repo.name,
         here: repo.discovered ? 'discovered' : 'added',
+        folder: repo.path,
       });
   }
 
@@ -354,9 +368,12 @@ export async function projectView(d: ProposeDeps): Promise<ProjectView> {
     a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0,
   );
   return {
-    ready: projectReady(d.brain),
-    project: { ...project, path: PROJECT_PAGE },
-    repositories,
-    notProposed,
+    view: {
+      ready: projectReady(d.brain),
+      project: { ...project, path: PROJECT_PAGE },
+      repositories,
+      notProposed,
+    },
+    folders: new Map([...here].map(([id, h]) => [id, h.folder])),
   };
 }

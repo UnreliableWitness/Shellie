@@ -25,7 +25,8 @@ function rulePath(folder: string): string[] {
     : [`//${p}`];
 }
 /** A folder's rule paths, as given and as its real path: a rule is matched against the real one. */
-const rulePaths = (folder: string) => folderPaths(folder).flatMap(rulePath);
+export const rulePaths = (folder: string) =>
+  folderPaths(folder).flatMap(rulePath);
 
 /**
  * What the run may do, as Claude Code's settings: read the run's two folders, write in `out`, nothing else. There

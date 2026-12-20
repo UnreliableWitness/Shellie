@@ -431,6 +431,149 @@ describe('brain handlers', () => {
     });
   });
 
+  describe('working out how the repositories relate', () => {
+    const shared = {
+      home: 'company' as const,
+      remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+      repositoryId: 'r',
+      homeOrganizationUrl: 'https://dev.azure.com/org',
+      homeProject: 'Default',
+      joinedAt: '2026-11-13T09:00:00.000Z',
+      lastPullAt: null,
+      lastPushAt: null,
+      status: 'ok' as const,
+      heldFile: null,
+    };
+    /** A clone of the brain's project on this computer, so the pass has a folder to read. */
+    const withClone = () => {
+      const repo = makeRepo('api');
+      sh(
+        repo,
+        'remote',
+        'add',
+        'origin',
+        'https://dev.azure.com/org/Acme/_git/api',
+      );
+      h = createBrainHandlers({
+        ...deps,
+        repos: () => [
+          {
+            id: 'r1',
+            connectionId: 'c1',
+            name: 'api',
+            path: repo,
+            baseBranch: 'main',
+            discovered: false,
+          } as Repo,
+        ],
+      });
+      return repo;
+    };
+
+    it('queues the pass by hand with the repositories by identity and their folders, counts only to telemetry', async () => {
+      const repo = withClone();
+      const v = await h['brain:create'](NEW);
+      await h['brain:project:relate'](v.id);
+      expect(enqueued.at(-1)).toEqual([
+        v.id,
+        'relate',
+        null,
+        {
+          input: JSON.stringify([
+            {
+              repository: 'dev.azure.com/org/acme/api',
+              folder: repo,
+              role: 'work',
+            },
+          ]),
+          byHand: true,
+        },
+      ]);
+      expect(events).toContainEqual([
+        'brain.project',
+        { action: 'relateAsked', repositories: 1, here: 1 },
+      ]);
+    });
+
+    it('is refused while one waits or runs, with nothing on this computer, and on a shared brain another computer keeps', async () => {
+      const v = await h['brain:create'](NEW);
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'None of these repositories is on this computer',
+      );
+      withClone();
+      pending = [{ ...job(v.id, 'relate', null), status: 'paused' }];
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'Shellie is already working out how these repositories relate.',
+      );
+      pending = [];
+      await writeOrigin(v.path, {
+        format: 1,
+        organizationUrl: 'https://dev.azure.com/org',
+        project: 'Default',
+        name: 'Acme',
+        keeper: { installId: 'someone-else', name: 'Dries' },
+        sharedAt: '2026-11-13T09:00:00.000Z',
+      });
+      await brains.patch(v.id, { sharing: shared });
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        "Dries's Shellie keeps this brain and runs its agent passes; ask there.",
+      );
+      await brains.patch(v.id, { templatesVersion: 19 });
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'Update skills',
+      );
+      expect(enqueued.filter((e) => e[1] === 'relate')).toEqual([]);
+      // Only from the Project view, with its repositories.
+      await expect(h['brain:run'](v.id, 'relate' as never)).rejects.toThrow(
+        'Ask for this on the Project view',
+      );
+    });
+
+    it('gives the waiting suggestions, no figure without a pass, and dismisses them', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:project:suggestions'](v.id)).toEqual({
+        suggestions: null,
+        lastPass: null,
+      });
+      const file = {
+        format: 1,
+        at: '2026-12-20T10:00:00.000Z',
+        repositories: [
+          {
+            repository: 'dev.azure.com/org/acme/api',
+            read: true,
+            role: null,
+            summary: { value: 'The API.', reason: 'Its README.' },
+            needs: [],
+            relations: [],
+          },
+        ],
+      };
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'project-relations.json'),
+        JSON.stringify(file),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: project relations suggested',
+      ]);
+      expect((await h['brain:project:suggestions'](v.id)).suggestions).toEqual(
+        file,
+      );
+      await h['brain:project:dismissSuggestions'](v.id, file.at, null);
+      expect(
+        (await h['brain:project:suggestions'](v.id)).suggestions,
+      ).toBeNull();
+      expect(events).toContainEqual([
+        'brain.project',
+        { action: 'suggestionsDismissed', all: true, repositories: 0 },
+      ]);
+    });
+  });
+
   describe('the ontology as text', () => {
     const TEXT =
       'A widget is a page, in files named widget-*.\n  It must have an owner.';

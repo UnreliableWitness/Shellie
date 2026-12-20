@@ -481,6 +481,11 @@ export const BRAIN_JOB_KINDS = [
   'tidy',
   /** The brain's own ontology proposed (`/ontology propose`) or applied to listed pages (`/ontology apply`). */
   'ontology',
+  /**
+   * How the project's repositories relate, suggested on a person's word (`/relate`, the repositories as its input):
+   * writes `brain/project-relations.json` and nothing else.
+   */
+  'relate',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([
@@ -514,7 +519,10 @@ export type BrainJob = {
    * job's mode: `propose` or `apply`.
    */
   target?: string;
-  /** An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). */
+  /**
+   * An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). A
+   * relate job's argument: the repositories (`RelateInput`).
+   */
   input?: string;
   /** How many times the job ran again because its output clashed with a colleague's change (shared brains). */
   replays: number;

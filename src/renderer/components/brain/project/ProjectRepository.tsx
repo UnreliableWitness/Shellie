@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import {
   RELATIONS,
   type RepositoryFacts,
@@ -69,6 +69,7 @@ export function ProjectRepository({
   onLoadAgain,
   leftOut,
   onLeaveOut,
+  suggestions,
 }: {
   repo: ProjectViewRepository;
   /** What is shown: the person's edit, else the view's facts; null for a broken page. */
@@ -91,6 +92,8 @@ export function ProjectRepository({
   /** For a proposed repository: whether it is left out on this computer (Leave out, Propose again). */
   leftOut?: boolean;
   onLeaveOut?: (out: boolean) => void;
+  /** What the agent suggested for this repository, with the reasons (`RepositorySuggestions`); shown above the buttons. */
+  suggestions?: ReactNode;
 }) {
   const id = useId();
   // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
@@ -289,6 +292,8 @@ export function ProjectRepository({
               </span>
             )}
           </div>
+
+          {suggestions}
 
           <div className="actions actions-start">
             {proposed ? (

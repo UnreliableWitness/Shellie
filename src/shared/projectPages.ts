@@ -152,8 +152,12 @@ const GithubTracker = z.object({
     .transform((v) => v ?? null),
 });
 
-const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
-const RANGE = /^[A-Za-z0-9.*^~<>=|\s-]+$/;
+/** A need's tool: a name like node or dotnet, never a command. */
+export const NEED_TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+/** A need's version range: like >=22, never a command. */
+export const NEED_RANGE = /^[A-Za-z0-9.*^~<>=|\s-]+$/;
+const TOOL = NEED_TOOL;
+const RANGE = NEED_RANGE;
 const BRANCH =
   /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
 

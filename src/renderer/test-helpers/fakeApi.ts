@@ -73,6 +73,8 @@ const defaults: FakeHandlers = {
   'bot:get': () => botsOff({ brain: null, bots: [], runners: [] }),
   'bot:team': () => ({ claims: [], triaged: [], waiting: 0 }),
   'brain:conflicts': () => ({ open: [], parked: [], settled: [], answers: [] }),
+  // The Project view asks for the agent's suggestions on every mount: none waiting, no pass yet.
+  'brain:project:suggestions': () => ({ suggestions: null, lastPass: null }),
   'budget:get': (_vendor, monthOffset) => ({
     monthOffset,
     startDay: '2026-10-01',

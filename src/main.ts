@@ -59,6 +59,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
@@ -1437,6 +1438,11 @@ async function boot(): Promise<void> {
       git,
       brainDir: (id) => brainOf(id).path,
     });
+    // "Work out how these repositories relate": its one file checked and committed, anything else put back.
+    const relateHooks = createRelateHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
     const ontologyPass = createOntologyPass({
       brains,
       runner: () => brainRunner,
@@ -1536,6 +1542,7 @@ async function boot(): Promise<void> {
       ...brainRunDeps,
       discard: async (id) => {
         await ontologyHooks.discard(id);
+        await relateHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
       progress: (_brainId, jobId, p) =>
@@ -1543,6 +1550,7 @@ async function boot(): Promise<void> {
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
+        if (job.kind === 'relate') return relateHooks.commit(job, message);
         // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
         await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
@@ -1561,6 +1569,7 @@ async function boot(): Promise<void> {
           readsHooks,
           tidyHooks,
           ontologyHooks,
+          relateHooks,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -1568,8 +1577,9 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
-      // A tidy or an ontology job runs unattended, and what it changes can be taken back.
-      unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
+      // A tidy, an ontology or a relate job runs unattended, and what it changes can be taken back.
+      unattended: (j) =>
+        j.kind === 'tidy' || j.kind === 'ontology' || j.kind === 'relate',
       afterJob: (j) => {
         // First, whatever the other hooks do.
         brainSyncing.jobEnded(j);
@@ -1584,6 +1594,8 @@ async function boot(): Promise<void> {
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
         ontologyHooks.afterJob(j);
+        const relateEvent = relateHooks.afterJob(j);
+        if (relateEvent) telemetry.event('brain.project', relateEvent);
         const ontologyEvent = ontologyJobProps(j);
         if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass

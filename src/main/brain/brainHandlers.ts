@@ -153,7 +153,9 @@ import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import { readBotPages } from '../bots/pages';
 import { saveProjectPages } from './project/accept';
-import { gitRemoteUrl, projectView } from './project/propose';
+import { gitRemoteUrl, projectViewWithFolders } from './project/propose';
+import { lastRelateCost, relateRepositories } from './project/relate';
+import { dismissSuggestions, readSuggestions } from './project/suggestions';
 import type { ProjectCheckFacts } from './projectCheck';
 import {
   canTakeBackOntology,
@@ -250,6 +252,9 @@ type BrainChannels =
   | 'brain:ontology:continue'
   | 'brain:project:get'
   | 'brain:project:save'
+  | 'brain:project:relate'
+  | 'brain:project:suggestions'
+  | 'brain:project:dismissSuggestions'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -930,6 +935,32 @@ export function createBrainHandlers(
   };
   /** Whether an ontology job of the brain is queued, running or paused here. */
   const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
+  /** Whether a relate pass of the brain is queued, running or paused here. */
+  const relatePending = (id: string) =>
+    d.runner.jobs(id).some((j) => j.kind === 'relate' && PENDING.has(j.status));
+  /** The Project view of a brain, with each repository's folder on this computer by identity. */
+  const projectViewOf = async (b: Brain) => {
+    const connection = (() => {
+      try {
+        return d.connections.get(b.connectionId);
+      } catch {
+        return null;
+      }
+    })();
+    const bots = await readBotPages(d.git, b.path);
+    return projectViewWithFolders({
+      dir: b.path,
+      brain: b,
+      connection: connection && {
+        organizationUrl: connection.organizationUrl,
+        provider: connection.provider ?? 'azure-devops',
+        github: connection.github,
+      },
+      repos: d.repos().filter((r) => r.connectionId === b.connectionId),
+      bots: bots.bots.map((x) => x.id),
+      remoteUrl: gitRemoteUrl(d.git),
+    });
+  };
   /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
   const backfillHere = async (b: Brain): Promise<BackfillHere> => {
     const keptHere = isAutomatic(b, await myInstall());
@@ -1498,37 +1529,90 @@ export function createBrainHandlers(
       await d.ontology?.queueBackfill(id);
       changed(id);
     },
-    'brain:project:get': async (id) => {
-      const b = brainOf(id);
-      const connection = (() => {
-        try {
-          return d.connections.get(b.connectionId);
-        } catch {
-          return null;
-        }
-      })();
-      const bots = await readBotPages(d.git, b.path);
-      return projectView({
-        dir: b.path,
-        brain: b,
-        connection: connection && {
-          organizationUrl: connection.organizationUrl,
-          provider: connection.provider ?? 'azure-devops',
-          github: connection.github,
-        },
-        repos: d.repos().filter((r) => r.connectionId === b.connectionId),
-        bots: bots.bots.map((x) => x.id),
-        remoteUrl: gitRemoteUrl(d.git),
-      });
-    },
+    'brain:project:get': async (id) => (await projectViewOf(brainOf(id))).view,
     'brain:project:save': async (id, save) => {
       const b = live(id);
       if (!projectReady(b))
         throw new Error('Update skills to describe the project in this brain.');
       const r = await saveProjectPages(b.path, d.git, b.name, save, now());
       d.event('brain.project', projectSavedProps(r));
-      if (r.saved.length) changed(id);
+      if (save.suggestions?.used.length)
+        d.event('brain.project', {
+          action: 'suggestionsUsed',
+          repositories: save.suggestions.used.length,
+        });
+      // The suggestions file may have changed without a page.
+      if (r.saved.length || save.suggestions) changed(id);
       return { saved: r.saved, note: r.note };
+    },
+    'brain:project:relate': async (id) => {
+      const b = live(id);
+      if (!projectReady(b))
+        throw new Error('Update skills to describe the project in this brain.');
+      if (b.sharing && !isAutomatic(b, await myInstall())) {
+        const keeper = await keeperOf(b.path, await myInstall());
+        throw new Error(
+          keeper
+            ? `${keeper.name}'s Shellie keeps this brain and runs its agent passes; ask there.`
+            : 'The Shellie that keeps this brain runs its agent passes; ask there.',
+        );
+      }
+      if (relatePending(id))
+        throw new Error(
+          'Shellie is already working out how these repositories relate.',
+        );
+      const { view, folders } = await projectViewOf(b);
+      const input = relateRepositories(view, folders);
+      if (!input.some((r) => r.folder !== null))
+        throw new Error(
+          'None of these repositories is on this computer, so there is nothing to read. Add one in Settings first.',
+        );
+      d.runner.enqueue(id, 'relate', null, {
+        input: JSON.stringify(input),
+        byHand: true,
+      });
+      d.event('brain.project', {
+        action: 'relateAsked',
+        repositories: input.length,
+        here: input.filter((r) => r.folder !== null).length,
+      });
+      changed(id);
+    },
+    'brain:project:suggestions': async (id) => {
+      const b = brainOf(id);
+      const [suggestions, logged = [], ledger] = await Promise.all([
+        readSuggestions(b.path),
+        d.runLog?.read(id),
+        d.runLedger?.(),
+      ]);
+      const runs = withTokens(
+        [...logged].sort((x, y) => Date.parse(x.at) - Date.parse(y.at)),
+        ledger?.records ?? [],
+        ledger?.sessionOf ?? (() => null),
+      );
+      return { suggestions, lastPass: lastRelateCost(runs) };
+    },
+    'brain:project:dismissSuggestions': async (id, at, repositories) => {
+      const b = live(id);
+      if (
+        typeof at !== 'string' ||
+        (repositories !== null &&
+          (!Array.isArray(repositories) ||
+            repositories.some((r) => typeof r !== 'string')))
+      )
+        throw new Error('The suggestions to dismiss could not be read.');
+      const done = await dismissSuggestions(
+        d.git,
+        b.path,
+        at,
+        repositories ?? 'all',
+      );
+      d.event('brain.project', {
+        action: 'suggestionsDismissed',
+        all: repositories === null,
+        repositories: repositories?.length ?? 0,
+      });
+      if (done) changed(id);
     },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
@@ -1544,6 +1628,9 @@ export function createBrainHandlers(
       // A long read is written about something (brain:write).
       if ((kind as string) === 'write')
         throw new Error('A long read needs something to write about');
+      // The repositories' pass is asked for on the Project view (brain:project:relate), with its repositories.
+      if ((kind as string) === 'relate')
+        throw new Error('Ask for this on the Project view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);

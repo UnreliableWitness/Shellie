@@ -79,6 +79,14 @@ export type BrainAction =
   | 'project-leave-out'
   | 'project-propose-again'
   /**
+   * The Project view's agent pass: asked for (Work out how these repositories relate), one repository's suggestions
+   * dismissed, all of them dismissed, a suggested line used in place of the one there.
+   */
+  | 'project-relate'
+  | 'project-suggestions-dismiss'
+  | 'project-suggestions-dismiss-all'
+  | 'project-suggestion-line'
+  /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.
    */

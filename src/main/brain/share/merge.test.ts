@@ -1362,6 +1362,65 @@ describe('mergeServer', () => {
     });
   });
 
+  describe('the suggestions for the project’s repositories', () => {
+    const FILE = 'brain/project-relations.json';
+    const entry = (repository: string) => ({
+      repository,
+      read: true,
+      role: null,
+      summary: { value: `About ${repository}.`, reason: 'Its README.' },
+      needs: [],
+      relations: [],
+    });
+    const file = (at: string, repositories: string[]) =>
+      `${JSON.stringify(
+        { format: 1, at, repositories: repositories.map(entry) },
+        null,
+        2,
+      )}\n`;
+    const T1 = '2026-12-20T10:00:00.000Z';
+    const T2 = '2026-12-20T11:00:00.000Z';
+    const shared = async () => {
+      await write(b, FILE, file(T1, ['x', 'y', 'z']));
+      await commit(b, 'Brain: project relations suggested');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+
+    it('two passes: the newer file wins whole, either way round', async () => {
+      await write(a, FILE, file(T2, ['a']));
+      await commit(a, 'Brain: project relations suggested');
+      await write(b, FILE, file(T1, ['b']));
+      await commit(b, 'Brain: project relations suggested');
+      expect((await serverThenMerge()).merged).toBe(true);
+      expect(await read(a, FILE)).toBe(file(T2, ['a']));
+      await expectCleanTree(a);
+    });
+
+    it('one pass thinned on both sides keeps what both left; never conflict markers', async () => {
+      await shared();
+      await write(a, FILE, file(T1, ['y', 'z']));
+      await commit(a, 'Brain: project relations dismissed');
+      await write(b, FILE, file(T1, ['x', 'z']));
+      await commit(b, 'Brain: project relations dismissed');
+      await serverThenMerge();
+      expect(await read(a, FILE)).toBe(file(T1, ['z']));
+      await expectCleanTree(a);
+    });
+
+    it('used up on one side while the other dismissed one: removed', async () => {
+      await shared();
+      await fs.rm(path.join(a, FILE));
+      await commit(a, 'Brain: project relations dismissed');
+      await write(b, FILE, file(T1, ['x', 'y']));
+      await commit(b, 'Brain: project relations dismissed');
+      await serverThenMerge();
+      await expect(read(a, FILE)).rejects.toThrow();
+      await expectCleanTree(a);
+    });
+  });
+
   it('offers a page again whose ontology tags lost a clash, with no note', async () => {
     await write(
       a,

@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { projectReady } from '../../../../shared/brain';
+import { projectReady, type BrainJob } from '../../../../shared/brain';
 import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
   type ProjectFacts,
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
+import {
+  suggestsSomething,
+  type RelateStatus,
+  type RepositorySuggestion,
+} from '../../../../shared/projectRelations';
 import type {
   ProjectSave,
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
+import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
@@ -24,6 +30,13 @@ import {
 import { takeOfferRead } from './ProjectOffer';
 import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
 import { ownName, repositoryNames } from './repositoryNames';
+import {
+  RelatePass,
+  RepositorySuggestions,
+  withoutSuggestion,
+  withSuggestion,
+  type Targets,
+} from './ProjectSuggestions';
 
 export { ownName } from './repositoryNames';
 
@@ -165,6 +178,29 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
 const same = (a: RepositoryDraft | null, b: RepositoryDraft | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
+/** A repository's identity in the view (its address's), or null for a page whose facts cannot be read. */
+const identityIn = (r: ProjectViewRepository): string | null =>
+  r.facts && remoteIdentity(r.facts.address);
+
+/** The repositories a relation can name, by identity: those with a page in the brain. */
+const targetsOf = (view: ProjectView): Targets =>
+  new Map(
+    view.repositories.flatMap((r) => {
+      const id = r.state === 'proposed' ? null : identityIn(r);
+      return id ? [[id, r.path] as const] : [];
+    }),
+  );
+
+/** The pass is queued, running or paused at the daily budget. */
+const relatePending = (jobs: readonly BrainJob[]) =>
+  jobs.some(
+    (j) =>
+      j.kind === 'relate' &&
+      (j.status === 'queued' ||
+        j.status === 'running' ||
+        j.status === 'paused'),
+  );
+
 /**
  * The brain's Project view: its project page and one card per repository page, each either in the brain, proposed by
  * Shellie from this computer ("Not in the brain yet", added with Add to the brain) or broken (its problems and Open the
@@ -177,6 +213,7 @@ export function BrainProject({
   onOpenPage,
   onUpdateSkills,
   onView,
+  jobs = [],
 }: {
   brainId: string;
   templatesVersion: number;
@@ -184,6 +221,8 @@ export function BrainProject({
   onUpdateSkills: () => void;
   /** Each view read, so the header's offer follows it (after a save too) without a read of its own. */
   onView?: (view: ProjectView) => void;
+  /** The brain's jobs: a pass that works out how the repositories relate shows as under way. */
+  jobs?: BrainJob[];
 }) {
   const ready = projectReady({ templatesVersion });
   const load = useCallback(
@@ -218,6 +257,19 @@ export function BrainProject({
   const [showLeftOut, setShowLeftOut] = useState(false);
   // When the view shown was read: a failed read again says from when.
   const [at, setAt] = useState(() => new Date());
+  // The agent's suggestions waiting for the cards, and what the last pass cost.
+  const loadRelate = useCallback(
+    () => api().invoke('brain:project:suggestions', brainId),
+    [brainId],
+  );
+  const { value: relate, reload: reloadRelate } = useBrainQuery<RelateStatus>(
+    ready ? loadRelate : null,
+    brainId,
+  );
+  const [asking, setAsking] = useState(false);
+  const [relateError, setRelateError] = useState<string | null>(null);
+  // Suggestions already laid into a card, by `<file's at> <identity>`: each is laid in once.
+  const laidIn = useRef(new Set<string>());
   useEffect(() => {
     if (!view) return;
     onView?.(view);
@@ -249,6 +301,42 @@ export function BrainProject({
     setEdits(next);
     if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
   }, [view]);
+
+  // The agent's suggestions become unsaved edits on their cards (matched by identity), each once.
+  useEffect(() => {
+    const file = relate?.suggestions;
+    if (!view || !file) return;
+    const targets = targetsOf(view);
+    const lay: {
+      path: string;
+      r: ProjectViewRepository;
+      s: RepositorySuggestion;
+    }[] = [];
+    for (const r of view.repositories) {
+      const id = identityIn(r);
+      const s = id && file.repositories.find((x) => x.repository === id);
+      if (!id || !s || !suggestsSomething(s)) continue;
+      const key = `${file.at} ${id}`;
+      if (laidIn.current.has(key)) continue;
+      laidIn.current.add(key);
+      lay.push({ path: r.path, r, s });
+    }
+    if (!lay.length) return;
+    setEdits((e) => {
+      const next = { ...e };
+      for (const { path, r, s } of lay) {
+        const was = next[path] ?? startOf(r);
+        if (!was) continue;
+        const draft = withSuggestion(
+          next[path]?.draft ?? was.start,
+          s,
+          targets,
+        );
+        if (!same(draft, was.start)) next[path] = { ...was, draft };
+      }
+      return next;
+    });
+  }, [view, relate]);
 
   if (!ready || view?.ready === false)
     return (
@@ -282,6 +370,7 @@ export function BrainProject({
       // The edit stays until the new view shows what was saved.
       waiting.current[key] = { kind: 'saved' };
       reload();
+      if (body.suggestions) reloadRelate();
     } catch (e) {
       setProblems((p) => ({
         ...p,
@@ -319,6 +408,60 @@ export function BrainProject({
     setLeftOut(brainId, id, out);
     setLeftOutIds(readLeftOut(brainId));
     onView?.(view);
+  };
+
+  const file = relate?.suggestions ?? null;
+  const suggestionOf = (r: ProjectViewRepository) => {
+    const id = identityIn(r);
+    return (id && file?.repositories.find((x) => x.repository === id)) || null;
+  };
+  const targets = targetsOf(view);
+  const ask = async () => {
+    trackBrain('project-relate');
+    setAsking(true);
+    setRelateError(null);
+    try {
+      await api().invoke('brain:project:relate', brainId);
+    } catch (e) {
+      setRelateError(plainRemoteMessage(errorMessage(e)));
+    } finally {
+      setAsking(false);
+    }
+  };
+  /** Dismisses suggestions (of the repositories given, or all): taken out of the cards' edits and out of the file. */
+  const dismiss = async (rs: ProjectViewRepository[] | 'all') => {
+    if (!file) return;
+    trackBrain(
+      rs === 'all'
+        ? 'project-suggestions-dismiss-all'
+        : 'project-suggestions-dismiss',
+    );
+    const of = rs === 'all' ? view.repositories : rs;
+    setRelateError(null);
+    try {
+      await api().invoke(
+        'brain:project:dismissSuggestions',
+        brainId,
+        file.at,
+        rs === 'all' ? null : rs.flatMap((r) => identityIn(r) ?? []),
+      );
+    } catch (e) {
+      setRelateError(plainRemoteMessage(errorMessage(e)));
+      return;
+    }
+    setEdits((e) => {
+      const next = { ...e };
+      for (const r of of) {
+        const s = suggestionOf(r);
+        const edit = next[r.path];
+        if (!s || !edit) continue;
+        const draft = withoutSuggestion(edit.draft, edit.start, s, targets);
+        if (same(draft, edit.start)) delete next[r.path];
+        else next[r.path] = { ...edit, draft };
+      }
+      return next;
+    });
+    reloadRelate();
   };
 
   const project = view.project;
@@ -436,6 +579,23 @@ export function BrainProject({
         )}
       </section>
 
+      {repositories.some((r) => r.facts) && (
+        <RelatePass
+          status={relate}
+          running={relatePending(jobs)}
+          asking={asking}
+          error={relateError}
+          waiting={
+            view.repositories.filter((r) => {
+              const s = suggestionOf(r);
+              return !!s && suggestsSomething(s);
+            }).length
+          }
+          onAsk={() => void ask()}
+          onDismissAll={() => void dismiss('all')}
+        />
+      )}
+
       {repositories.length === 0 && view.notProposed.length === 0 && (
         <p className="muted small">
           No repositories yet. Add a repository of this project in Settings and
@@ -451,6 +611,7 @@ export function BrainProject({
           .filter((o) => o.path !== r.path)
           .map((o) => ({ name: o.name, path: o.path }));
         const raw = original.get(r.path)!;
+        const suggestion = suggestionOf(raw);
         return (
           <ProjectRepository
             key={r.path}
@@ -476,9 +637,45 @@ export function BrainProject({
             onUndo={() => setEdits((e) => without(e, r.path))}
             onSave={() => {
               const from = edit ?? startOf(raw);
+              const id = identityIn(raw);
               if (draft && from)
-                void save(r.path, { repositories: [saved(raw, draft, from)] });
+                void save(r.path, {
+                  repositories: [saved(raw, draft, from)],
+                  // Saving the card uses its suggestions, whatever the person kept of them.
+                  ...(suggestion && file && id
+                    ? { suggestions: { at: file.at, used: [id] } }
+                    : {}),
+                });
             }}
+            suggestions={
+              suggestion &&
+              draft && (
+                <RepositorySuggestions
+                  suggestion={suggestion}
+                  name={r.name}
+                  nameOf={(id) => {
+                    const o = repositories.find((x) => identityIn(x) === id);
+                    return o ? o.name : null;
+                  }}
+                  targets={targets}
+                  summaryNow={draft.summary}
+                  busy={busy !== null}
+                  onUseSummary={(line) => {
+                    trackBrain('project-suggestion-line');
+                    setEdits((e) => {
+                      const was = e[r.path] ?? startOf(raw);
+                      if (!was) return e;
+                      const next = {
+                        ...(e[r.path]?.draft ?? was.start),
+                        summary: line,
+                      };
+                      return { ...e, [r.path]: { ...was, draft: next } };
+                    });
+                  }}
+                  onDismiss={() => void dismiss([raw])}
+                />
+              )
+            }
             leftOut={r.state === 'proposed' ? out : undefined}
             onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}

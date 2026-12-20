@@ -38,6 +38,7 @@ import type {
 } from './brainOntologyMap';
 import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
+import type { RelateStatus } from './projectRelations';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -1121,6 +1122,25 @@ export type Channels = {
   'brain:project:save': {
     args: [brainId: string, save: ProjectSave];
     result: { saved: string[]; note: string | null };
+  };
+  /**
+   * Starts "Work out how these repositories relate" on a person's word: an agent reads the repositories' folders on
+   * this computer and writes suggestions (`brain/project-relations.json`). Throws with one sentence when it cannot run
+   * here (old skills, a shared brain another computer keeps, one already running, nothing to read).
+   */
+  'brain:project:relate': { args: [brainId: string]; result: void };
+  /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
+  'brain:project:suggestions': {
+    args: [brainId: string];
+    result: RelateStatus;
+  };
+  /**
+   * Dismisses the suggestions made at `at` for the repositories given (by identity), or all of them (null): taken out
+   * of the file, removed with the last, committed alone. Nothing happens when the file is another pass's.
+   */
+  'brain:project:dismissSuggestions': {
+    args: [brainId: string, at: string, repositories: string[] | null];
+    result: void;
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };

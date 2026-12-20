@@ -5,6 +5,7 @@ import {
   type BrainRun,
   type BrainRunOutcome,
 } from '../../shared/brainRuns';
+import { RELATE_RUN_COUNT } from '../../shared/projectRelations';
 import { dayKey } from '../../shared/time';
 import { NOTHING_TO_REEVALUATE, NOTHING_TO_TIDY } from './jobResults';
 import type { RunLog } from './runLog';
@@ -97,7 +98,8 @@ export function createRunRecorder(d: {
     byHand: j.byHand === true,
     // Every job that ends ran (or tried to run) its agent.
     agent: true,
-    counts: {},
+    // A relate pass is marked, so the Project view can say what the last one cost.
+    counts: j.kind === 'relate' ? { [RELATE_RUN_COUNT]: 1 } : {},
   });
 
   return {

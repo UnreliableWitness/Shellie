@@ -21,7 +21,11 @@ import {
 import type { ProjectSave } from '../../../shared/projectView';
 import { checkAddress, remoteIdentity } from '../../../shared/remoteIdentity';
 import type { GitClient } from '../../services/GitClient';
-import { PROJECT_PAGES_MESSAGE } from '../brainCommits';
+import { RELATIONS_FILE } from '../../../shared/projectRelations';
+import {
+  PROJECT_PAGES_MESSAGE,
+  RELATIONS_DISMISSED_MESSAGE,
+} from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { rebuildIndex } from '../indexPage';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
@@ -32,6 +36,7 @@ import {
   readShelliePages,
   repositoryPagePath,
 } from './propose';
+import { takeOutUsed } from './suggestions';
 
 type Git = Pick<GitClient, 'run'>;
 
@@ -81,6 +86,9 @@ const SaveSchema = z.object({
       base: RepositoryFactsSchema.nullable(),
     }),
   ),
+  suggestions: z
+    .object({ at: z.string(), used: z.array(z.string()) })
+    .optional(),
 });
 
 /** What a save did, for its caller: the pages it changed, which of them are new, and the roles saved. */
@@ -373,7 +381,28 @@ export function saveProjectPages(
       changed: changed.filter((p) => p.was !== null).length,
       roles,
     };
-    if (!changed.length) return result;
+    // The suggestions the saved cards carried are used: taken out of their file with the save, or alone.
+    const suggestionsFile = absPath(dir, RELATIONS_FILE);
+    const used = save.suggestions
+      ? await takeOutUsed(dir, save.suggestions.at, save.suggestions.used)
+      : { changed: false, was: null };
+    const putSuggestionsBack = () =>
+      used.changed ? putBytes(suggestionsFile, used.was) : Promise.resolve();
+    if (!changed.length) {
+      if (used.changed)
+        try {
+          await commitPaths(
+            git,
+            dir,
+            [RELATIONS_FILE],
+            RELATIONS_DISMISSED_MESSAGE,
+          );
+        } catch (e) {
+          await putSuggestionsBack();
+          throw e;
+        }
+      return result;
+    }
 
     const indexFile = absPath(dir, 'index.md');
     const indexWas = await readOrNull(indexFile);
@@ -384,6 +413,7 @@ export function saveProjectPages(
     /** Every step tried, whatever one of them throws: the save's own failure is what the person is told. */
     const putBack = async () => {
       const steps = [
+        putSuggestionsBack,
         ...changed.map(
           (p) => () =>
             putBytes(
@@ -399,6 +429,7 @@ export function saveProjectPages(
             '-q',
             '--',
             ...(indexClean ? ['index.md'] : []),
+            ...(used.changed ? [RELATIONS_FILE] : []),
             ...changed.map((p) => p.rel),
           ]),
       ];
@@ -417,7 +448,11 @@ export function saveProjectPages(
       await commitPaths(
         git,
         dir,
-        [...changed.map((p) => p.rel), ...index],
+        [
+          ...changed.map((p) => p.rel),
+          ...index,
+          ...(used.changed ? [RELATIONS_FILE] : []),
+        ],
         PROJECT_PAGES_MESSAGE,
       );
     } catch (e) {

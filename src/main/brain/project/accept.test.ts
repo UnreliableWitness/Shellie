@@ -717,3 +717,88 @@ describe('saveProjectPages', () => {
     });
   });
 });
+
+describe('saveProjectPages with the agent’s suggestions', () => {
+  const suggested = (repositories: string[]) => ({
+    format: 1,
+    at: '2026-12-20T10:00:00.000Z',
+    repositories: repositories.map((repository) => ({
+      repository,
+      read: true,
+      role: null,
+      summary: { value: 'Suggested.', reason: 'Its README.' },
+      needs: [],
+      relations: [],
+    })),
+  });
+  const API_ID = 'github.com/acme/api';
+  const WEB_ID = 'github.com/acme/web';
+  const FILE = 'brain/project-relations.json';
+  const withFile = async (repositories: string[]) => {
+    await write(FILE, JSON.stringify(suggested(repositories)));
+    await commitAll('Brain: project relations suggested');
+  };
+  const saveApi = (used: string[], at = '2026-12-20T10:00:00.000Z') =>
+    saveProjectPages(
+      dir,
+      git,
+      'Acme',
+      {
+        repositories: [
+          item({ name: 'api', summary: 'Suggested.', facts: facts() }),
+        ],
+        suggestions: { at, used },
+      },
+      NOW,
+    );
+
+  it('takes the card’s suggestions out of the file in the save’s own commit; another card’s stay', async () => {
+    await withFile([API_ID, WEB_ID]);
+    await saveApi([API_ID]);
+    expect((await commits())[0]).toBe(PROJECT_PAGES_MESSAGE);
+    expect(await headFiles()).toEqual(['index.md', API, FILE].sort());
+    const left = JSON.parse(await read(FILE)) as {
+      repositories: { repository: string }[];
+    };
+    expect(left.repositories.map((r) => r.repository)).toEqual([WEB_ID]);
+    expect(await status()).toBe('');
+  });
+
+  it('removes the file with the last suggestion, in the same commit', async () => {
+    await withFile([API_ID]);
+    await saveApi([API_ID]);
+    expect(await exists(FILE)).toBe(false);
+    expect(
+      (
+        await git.run(dir, ['show', '--name-status', '--format=', 'HEAD'])
+      ).trim(),
+    ).toContain(`D\t${FILE}`);
+    expect(await status()).toBe('');
+  });
+
+  it('leaves a newer pass’s file alone', async () => {
+    await withFile([API_ID]);
+    await saveApi([API_ID], '2026-01-01T00:00:00.000Z');
+    expect(await exists(FILE)).toBe(true);
+    expect(await headFiles()).not.toContain(FILE);
+  });
+
+  it('a refused save leaves the file as it was', async () => {
+    await withFile([API_ID]);
+    const before = await read(FILE);
+    await expect(
+      saveProjectPages(
+        dir,
+        git,
+        'Acme',
+        {
+          repositories: [item({ name: 'api', facts: facts({ role: null }) })],
+          suggestions: { at: '2026-12-20T10:00:00.000Z', used: [API_ID] },
+        },
+        NOW,
+      ),
+    ).rejects.toThrow('Choose a role');
+    expect(await read(FILE)).toBe(before);
+    expect(await status()).toBe('');
+  });
+});

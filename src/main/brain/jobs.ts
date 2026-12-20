@@ -29,6 +29,11 @@ import {
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
 import { opencodeResultWithSession } from './opencodeResult';
+import {
+  relateClaudeFlags,
+  relateInput,
+  relateOpencodePermission,
+} from './project/relateAgent';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
 
@@ -97,11 +102,13 @@ export function opencodeJobArgs(
 export function opencodeJobEnv(
   base: Record<string, string>,
   plugin: string | null = null,
+  /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
+  permission: object = brainOpencodePermission(),
 ): Record<string, string> {
   return {
     ...base,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission: brainOpencodePermission(),
+      permission,
       ...(plugin ? { plugin: [plugin] } : {}),
     }),
   };
@@ -207,9 +214,11 @@ const prompt = (j: BrainJob) =>
     ? '/sync book'
     : j.kind === 'ontology'
       ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
-      : j.source
-        ? `/${j.kind} ${j.source}`
-        : `/${j.kind}`;
+      : j.kind === 'relate'
+        ? `/relate ${j.input ?? ''}`.trim()
+        : j.source
+          ? `/${j.kind} ${j.source}`
+          : `/${j.kind}`;
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -716,7 +725,14 @@ export class BrainJobRunner {
               cwd: dir,
               input: opencodeInput(job.kind, input),
               timeoutMs,
-              env: opencodeJobEnv(d.env(brainId)),
+              env: opencodeJobEnv(
+                d.env(brainId),
+                null,
+                // A relate job writes one file and reads the repositories' folders outside the brain.
+                job.kind === 'relate'
+                  ? relateOpencodePermission(relateInput(job))
+                  : undefined,
+              ),
               signal,
               onLine: (line) => {
                 const step = opencodeStep(line, dir);
@@ -730,14 +746,17 @@ export class BrainJobRunner {
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
         const stdout = await d.run(
-          d.platform.claudeCommand(
-            null,
-            brainJobFlags(
+          d.platform.claudeCommand(null, [
+            ...brainJobFlags(
               job.model && isBrainModel(job.model)
                 ? job.model
                 : d.model(brainId),
             ),
-          ),
+            // A relate job reads the repositories' folders, and may not write in them.
+            ...(job.kind === 'relate'
+              ? relateClaudeFlags(relateInput(job))
+              : []),
+          ]),
           {
             cwd: dir,
             input,

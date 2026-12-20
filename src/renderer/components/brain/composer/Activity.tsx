@@ -263,6 +263,14 @@ function ActivityLine({
     }
     // No Try again is offered for an ontology job yet; this only narrows the kind.
     if (kind === 'ontology') return;
+    // A relate pass is asked for again with the repositories as they are now.
+    if (kind === 'relate') {
+      void tryInvoke(
+        () => api().invoke('brain:project:relate', brain.id),
+        notify,
+      );
+      return;
+    }
     void tryInvoke(
       () =>
         job.source
@@ -402,6 +410,7 @@ function LiveStep({ jobId }: { jobId: string }) {
 
 /** What a row without a source is called: its kind, or for an ontology job what it does. */
 function jobTitle(job: BrainJob): string {
+  if (job.kind === 'relate') return 'Working out how repositories relate';
   if (job.kind !== 'ontology') return job.kind;
   return job.target === 'apply' ? 'Tagging pages' : 'Proposing an ontology';
 }

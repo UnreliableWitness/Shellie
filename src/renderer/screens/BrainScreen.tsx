@@ -792,6 +792,7 @@ export function BrainScreen({
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
               onView={projectOffer.follow}
+              jobs={brain.jobs}
             />
           </div>
         )}

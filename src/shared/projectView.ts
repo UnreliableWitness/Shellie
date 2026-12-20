@@ -2,6 +2,7 @@
  * What the Project view shows of a brain's project and repository pages, and what a person saves from it. Shared by
  * main (which makes the view and saves) and the window.
  */
+import type { SuggestionsUsed } from './projectRelations';
 import type {
   FormProblem,
   ProjectFacts,
@@ -50,6 +51,11 @@ export type ProjectView = {
  */
 export type ProjectSave = {
   project?: { facts: ProjectFacts; base: ProjectFacts | null };
+  /**
+   * The agent's suggestions the saved cards carried (`brain/project-relations.json`): taken out of the file in the
+   * save's commit, and the file removed with the last of them. Left out when the cards carried none.
+   */
+  suggestions?: SuggestionsUsed;
   repositories: {
     /** The page's title for a new page (the repository's name). */
     name: string;

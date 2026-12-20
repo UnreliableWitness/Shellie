@@ -20,6 +20,8 @@ import {
 } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { pageIdentities, readShelliePages } from '../project/propose';
+import { mergeSuggestions } from '../project/suggestions';
+import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
   DREAM_PREFIX,
   isOntologyApply,
@@ -297,6 +299,18 @@ const PATH_RULES: [
   ],
   // Shellie's project and repository pages: no settle job may change them, so the rule settles every clash itself.
   [isShelliePagePath, resolveShelliePage],
+  // The suggestions for the project's repositories: the newer pass wins whole; one pass thinned on both sides keeps
+  // what both left; never conflict markers.
+  [
+    (p) => p === RELATIONS_FILE,
+    async (_, c) => {
+      const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
+      const merged = mergeSuggestions(b, o, t);
+      if (merged === null)
+        await c.git.run(c.dir, ['rm', '-q', '-f', '--', RELATIONS_FILE]);
+      else await c.put(merged);
+    },
+  ],
   [(p) => p.startsWith('wiki/') || p.startsWith('reads/'), resolvePage],
   [isOwnModule, resolveOwnModule],
 ];
