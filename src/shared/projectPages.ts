@@ -615,9 +615,7 @@ const slug = (text: string): string =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
-    .replace(/-+$/, '');
+    .replace(/^-+|-+$/g, '');
 
 /** FNV-1a, 32 bits, in base 36: short and the same on every computer. */
 function shortHash(text: string): string {
@@ -629,13 +627,20 @@ function shortHash(text: string): string {
   return (h >>> 0).toString(36);
 }
 
+/** The longest name after `wiki/shellie-repo-`; a longer one is cut and given a hash so it stays one repository's. */
+const NAME_MAX = 80;
+
+/** A slug cut to leave room for `-<hash>`, and the hash. */
+const hashed = (name: string, identity: string): string =>
+  `${name.slice(0, NAME_MAX - 9).replace(/-+$/, '')}-${shortHash(identity)}`;
+
 /**
- * The path of the page for a repository identity (see `remoteIdentity`), the same on every computer: it depends on
- * the identity and on which identities own the names, never on the order pages were made in.
- * `wiki/shellie-repo-<last path part>.md`; when `taken` shows that name belongs to another identity,
- * `…-<owner>-<name>.md` (the owner is the first path part: GitHub owner, Azure DevOps organization, GitLab group);
- * when that is another's too, `…-<owner>-<name>-<hash of the identity>.md`. A name `taken` gives to this identity is
- * its own and is answered again.
+ * The path of the page for a repository identity (see `remoteIdentity`), from the identity alone, so every computer
+ * names one repository's page the same and two repositories never share one: `wiki/shellie-repo-<slug of the
+ * identity's path>.md` (owner and name, `acme-api`; for Azure DevOps organization, project and repository,
+ * `contoso-web-api`). The host is not in the name. Only when `taken` shows that name belongs to another identity (the
+ * same path on another host), a short hash of the identity is added; a name over 80 characters is cut and given the
+ * hash too.
  *
  * `taken` maps the path of every repository page the brain has to the identity of its address (any other text, such
  * as an empty string, for a page whose address cannot be read: it is another's).
@@ -644,22 +649,26 @@ export function repositoryPageName(
   identity: string,
   taken: ReadonlyMap<string, string>,
 ): string {
-  const free = (path: string) => {
-    const owner = taken.get(path);
+  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
+  const free = (name: string) => {
+    const owner = taken.get(pathOf(name));
     return owner === undefined || owner === identity;
   };
-  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
-  const parts = identity.split('/').filter(Boolean);
-  const name = slug(parts.at(-1) ?? '') || 'repository';
-  const plain = pathOf(name);
-  if (free(plain)) return plain;
-  const owner = parts.length > 2 ? slug(parts[1]) : '';
-  const ownedName = owner ? `${owner}-${name}` : name;
-  if (free(pathOf(ownedName))) return pathOf(ownedName);
-  for (let salt = 0; ; salt++) {
-    const hashed = pathOf(
-      `${ownedName}-${shortHash(salt ? `${identity}#${salt}` : identity)}`,
-    );
-    if (free(hashed)) return hashed;
+  const full =
+    slug(identity.split('/').filter(Boolean).slice(1).join('-')) ||
+    'repository';
+  const name = full.length > NAME_MAX ? hashed(full, identity) : full;
+  if (free(name)) return pathOf(name);
+  const withHash = hashed(full, identity);
+  if (free(withHash)) return pathOf(withHash);
+  // Two identities whose hashes meet: salted until the name is this one's.
+  for (let salt = 1; ; salt++) {
+    const salted = hashed(full, `${identity}#${salt}`);
+    if (free(salted)) return pathOf(salted);
   }
+}
+
+/** The name of a repository for screens: the last part of its identity (`api` for `github.com/acme/api`). */
+export function repositoryDisplayName(identity: string): string {
+  return identity.split('/').filter(Boolean).at(-1) ?? identity;
 }

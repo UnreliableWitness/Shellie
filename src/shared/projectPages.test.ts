@@ -5,6 +5,7 @@ import {
   PageNotWritten,
   PROJECT_PAGE,
   REPOSITORY_PAGE_PREFIX,
+  repositoryDisplayName,
   repositoryPageName,
   type PageRead,
   type ProjectFacts,
@@ -908,85 +909,93 @@ describe("where Shellie's pages live", () => {
 describe('repositoryPageName', () => {
   const none = new Map<string, string>();
 
-  it('is shellie-repo- and the last path part, lower-cased and slugged', () => {
+  it("is the slug of the identity's whole path, without the host", () => {
+    expect(repositoryPageName('github.com/acme/api', none)).toBe(
+      'wiki/shellie-repo-acme-api.md',
+    );
+    expect(repositoryPageName('dev.azure.com/contoso/web/api', none)).toBe(
+      'wiki/shellie-repo-contoso-web-api.md',
+    );
     expect(repositoryPageName('dev.azure.com/contoso/web shop/dxp', none)).toBe(
-      'wiki/shellie-repo-dxp.md',
+      'wiki/shellie-repo-contoso-web-shop-dxp.md',
     );
-    expect(repositoryPageName('github.com/acme/web.site', none)).toBe(
-      'wiki/shellie-repo-web-site.md',
+    expect(repositoryPageName('github.com/acme/Été_Tool.site', none)).toBe(
+      'wiki/shellie-repo-acme-ete-tool-site.md',
     );
-    expect(repositoryPageName('github.com/acme/Été_Tool', none)).toBe(
-      'wiki/shellie-repo-ete-tool.md',
+    expect(repositoryPageName('gitlab.com/group/sub/tool', none)).toBe(
+      'wiki/shellie-repo-group-sub-tool.md',
     );
-    expect(repositoryPageName('example.com/acme/___', none)).toBe(
+    expect(repositoryPageName('example.com/___/___', none)).toBe(
       'wiki/shellie-repo-repository.md',
     );
-    for (const id of ['github.com/acme/api', 'example.com/acme/___'])
+    for (const id of ['github.com/acme/api', 'example.com/___/___'])
       expect(isShelliePagePath(repositoryPageName(id, none))).toBe(true);
+  });
+
+  it('gives two repositories with the same name two pages, on any computer, in any order', () => {
+    // Each computer knows only its own repository: the names still differ, so a sync never blends them.
+    expect(repositoryPageName('github.com/acme/api', none)).not.toBe(
+      repositoryPageName('github.com/other/api', none),
+    );
+    expect(repositoryPageName('dev.azure.com/contoso/one/api', none)).not.toBe(
+      repositoryPageName('dev.azure.com/fabrikam/one/api', none),
+    );
   });
 
   it('answers the name a repository already owns', () => {
     const taken = new Map([
-      ['wiki/shellie-repo-api.md', 'github.com/acme/api'],
+      ['wiki/shellie-repo-acme-api.md', 'github.com/acme/api'],
     ]);
     expect(repositoryPageName('github.com/acme/api', taken)).toBe(
-      'wiki/shellie-repo-api.md',
+      'wiki/shellie-repo-acme-api.md',
     );
   });
 
-  it('adds the owner when the name belongs to another repository, then a hash', () => {
-    const a = 'dev.azure.com/contoso/one/api';
-    const b = 'dev.azure.com/fabrikam/web/api';
-    const c = 'dev.azure.com/fabrikam/other/api';
-    const taken = new Map([['wiki/shellie-repo-api.md', a]]);
-    expect(repositoryPageName(b, taken)).toBe(
-      'wiki/shellie-repo-fabrikam-api.md',
+  it('adds a hash of the identity only when the same path on another host owns the name', () => {
+    const taken = new Map([
+      ['wiki/shellie-repo-acme-api.md', 'github.com/acme/api'],
+    ]);
+    const other = repositoryPageName('gitlab.com/acme/api', taken);
+    expect(other).toMatch(/^wiki\/shellie-repo-acme-api-[a-z0-9]{1,7}\.md$/);
+    // The same on another computer, and it owns its name once its page exists.
+    expect(repositoryPageName('gitlab.com/acme/api', new Map(taken))).toBe(
+      other,
     );
-    taken.set('wiki/shellie-repo-fabrikam-api.md', b);
-    expect(repositoryPageName(b, taken)).toBe(
-      'wiki/shellie-repo-fabrikam-api.md',
-    );
-    const hashed = repositoryPageName(c, taken);
-    expect(hashed).toMatch(
-      /^wiki\/shellie-repo-fabrikam-api-[a-z0-9]{1,8}\.md$/,
-    );
+    taken.set(other, 'gitlab.com/acme/api');
+    expect(repositoryPageName('gitlab.com/acme/api', taken)).toBe(other);
+    // A third host gets its own hash.
+    expect(repositoryPageName('example.com/acme/api', taken)).not.toBe(other);
     // An unreadable page's address is another's.
     expect(
-      repositoryPageName(a, new Map([['wiki/shellie-repo-api.md', '']])),
-    ).toBe('wiki/shellie-repo-contoso-api.md');
+      repositoryPageName(
+        'github.com/acme/api',
+        new Map([['wiki/shellie-repo-acme-api.md', '']]),
+      ),
+    ).toMatch(/^wiki\/shellie-repo-acme-api-[a-z0-9]+\.md$/);
   });
 
-  it('is the same on every computer, whatever order the pages were made in', () => {
-    const a = 'github.com/acme/api';
-    const b = 'github.com/other/api';
-    // Two computers that each knew only their own repository both pick the plain name for it…
-    expect(repositoryPageName(a, none)).toBe('wiki/shellie-repo-api.md');
-    expect(repositoryPageName(b, none)).toBe('wiki/shellie-repo-api.md');
-    // …and once a page exists, each answer depends only on who owns which name, not on what was asked first.
-    const afterA = new Map([['wiki/shellie-repo-api.md', a]]);
-    const askFirstB = [
-      repositoryPageName(b, afterA),
-      repositoryPageName(a, afterA),
-    ];
-    const askFirstA = [
-      repositoryPageName(a, afterA),
-      repositoryPageName(b, afterA),
-    ];
-    expect(askFirstB).toEqual([
-      'wiki/shellie-repo-other-api.md',
-      'wiki/shellie-repo-api.md',
-    ]);
-    expect(askFirstA.reverse()).toEqual(askFirstB);
-    // The hash depends on the identity alone.
-    const full = new Map([
-      ['wiki/shellie-repo-api.md', a],
-      ['wiki/shellie-repo-other-api.md', 'example.com/x/y'],
-    ]);
-    expect(repositoryPageName(b, full)).toBe(
-      repositoryPageName(b, new Map(full)),
-    );
-    expect(repositoryPageName(b, full)).not.toBe(
-      repositoryPageName('gitlab.com/other/api', full),
+  it('keeps names within 80 characters, cut and given the hash', () => {
+    const long = `github.com/${'a'.repeat(60)}/${'b'.repeat(60)}`;
+    const p = repositoryPageName(long, none);
+    const name = p.slice('wiki/shellie-repo-'.length, -'.md'.length);
+    expect(name.length).toBeLessThanOrEqual(80);
+    expect(name).toMatch(/^a+-?b*-[a-z0-9]{1,7}$/);
+    expect(repositoryPageName(long, none)).toBe(p);
+    expect(
+      repositoryPageName(
+        `github.com/${'a'.repeat(60)}/${'b'.repeat(61)}`,
+        none,
+      ),
+    ).not.toBe(p);
+    expect(isShelliePagePath(p)).toBe(true);
+  });
+});
+
+describe('repositoryDisplayName', () => {
+  it('is the last part of the identity', () => {
+    expect(repositoryDisplayName('github.com/acme/api')).toBe('api');
+    expect(repositoryDisplayName('dev.azure.com/contoso/web shop/dxp')).toBe(
+      'dxp',
     );
   });
 });
