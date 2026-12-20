@@ -59,7 +59,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
-import { gitRemoteUrl } from './main/brain/project/propose';
+import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -540,6 +540,8 @@ let bots: Bots | null = null;
 let botsQuit: Promise<void> | null = null;
 /** The fetch queue of projects' repositories, once made; null before. */
 let fetchQueue: FetchQueue | null = null;
+/** The registered folders' remotes, read once for the Project view, the fetch queue, the join and keep. */
+let remoteCache: RemoteCache | null = null;
 /** Set on quit while repositories are fetched: their stop (temporary folders removed), waited for at most 3 s. */
 let fetchesQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
@@ -608,6 +610,8 @@ function brainFilesChanged(brainId: string): void {
 }
 
 function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
+  // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
+  if (event === 'repos:changed') remoteCache?.clear();
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
   broadcastEvent({ send, filesChanged: brainFilesChanged }, event, payload);
 }
@@ -1877,6 +1881,8 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
     });
+    remoteCache = new RemoteCache(gitRemoteUrl(git));
+    const registeredRemoteUrl = remoteCache.remoteUrl;
     // Repositories fetched into a project's folder sign in with that project's connection first.
     fetchQueue = new FetchQueue({
       root: userData,
@@ -1907,10 +1913,15 @@ async function boot(): Promise<void> {
       },
       repos: () => repos.list(),
       remoteUrl: gitRemoteUrl(git),
+      registeredRemoteUrl,
       projectName: (id) =>
         connections.list().find((c) => c.id === id)?.project ?? null,
       changed: (connectionId) =>
-        broadcast('project:fetchChanged', { connectionId }),
+        broadcast('project:fetchChanged', {
+          connectionId,
+          // The states ride along: a window does not ask for them on every step of a fetch.
+          states: fetchQueue?.states(connectionId) ?? {},
+        }),
       event: (name, props) => telemetry.event(name, props),
     });
     void fetchQueue
@@ -1940,7 +1951,7 @@ async function boot(): Promise<void> {
           git,
           repo: (id) => repos.find(id),
           tasks: () => store.state.tasks,
-          remoteUrl: gitRemoteUrl(git),
+          remoteUrl: registeredRemoteUrl,
           dreams: (repo) => dreamApi.holding(repo),
           busy: (repo) => repoBusy(repo),
         },
@@ -1993,6 +2004,7 @@ async function boot(): Promise<void> {
           pendingJoin = null;
           return link;
         },
+        remoteUrl: registeredRemoteUrl,
         // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
         projectFetch: (connectionId, items) =>
           fetchQueue

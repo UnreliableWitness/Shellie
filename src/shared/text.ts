@@ -37,3 +37,9 @@ export function slugify(name: string): string {
     .join('-');
   return slug.slice(0, 60).replace(/-+$/, '');
 }
+
+/** Words as a list in a sentence: `a`, `a and b`, `a, b and c`. */
+export const andList = (xs: readonly string[]): string =>
+  xs.length < 2
+    ? xs.join('')
+    : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;

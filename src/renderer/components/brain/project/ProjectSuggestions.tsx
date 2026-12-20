@@ -1,8 +1,5 @@
 import { useState } from 'react';
-import {
-  FIELD_WORDS,
-  type RepositoryRole,
-} from '../../../../shared/projectPages';
+import { FIELD_WORDS, ROLE_WORDS } from '../../../../shared/projectPages';
 import type {
   RelateStatus,
   RepositorySuggestion,
@@ -10,12 +7,6 @@ import type {
 import { compact, eur } from '../../../format';
 import { HelpTip } from '../../ui';
 import type { RepositoryDraft } from './ProjectRepository';
-
-const ROLE_WORDS: Record<RepositoryRole, string> = {
-  work: 'Work',
-  reference: 'Reference',
-  sample: 'Sample',
-};
 
 /** The repositories a relation may name, by identity: those with a page in the brain, to their page path. */
 export type Targets = ReadonlyMap<string, string>;

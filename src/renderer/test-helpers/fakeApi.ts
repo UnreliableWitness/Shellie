@@ -1,3 +1,4 @@
+import { errorMessage, plainRemoteMessage } from '../../shared/errors';
 import { StartSettingsSchema } from '../../shared/types';
 import { defaultDreaming, defaultDreamingAll } from '../../shared/dreams';
 import { viewOf } from './dreamFixtures';
@@ -534,7 +535,14 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
       calls.push({ channel, args });
       const fn = handlers[channel] as AnyFn | undefined;
       if (!fn) throw new Error(`No fake handler for ${channel}`);
-      return (await fn(...(args as never[]))) as never;
+      try {
+        return (await fn(...(args as never[]))) as never;
+      } catch (e) {
+        // As the preload hands it on: a message Electron wrapped arrives plain.
+        const message = errorMessage(e);
+        if (plainRemoteMessage(message) === message) throw e;
+        throw new Error(plainRemoteMessage(message));
+      }
     },
     on: (event, listener) => {
       const set = listeners.get(event) ?? new Set();

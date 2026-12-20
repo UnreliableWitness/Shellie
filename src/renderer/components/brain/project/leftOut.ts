@@ -1,5 +1,4 @@
 import type { ProjectViewRepository } from '../../../../shared/projectView';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { api } from '../../../api';
 import { local } from '../../../localStorage';
 
@@ -69,15 +68,11 @@ export async function setLeftOut(
   return readLeftOut(brainId);
 }
 
-/** A repository's identity, from its address; null when the view has none (a broken page). */
-export const identityOf = (r: ProjectViewRepository): string | null =>
-  r.facts && remoteIdentity(r.facts.address);
-
 /**
  * Whether a repository is left out on this computer: a proposed one (not put in the brain), or a page in the brain
  * the person chose not to fetch here (at the join or in the Project view). One list serves both.
  */
 export const isLeftOut = (r: ProjectViewRepository, ids: Set<string>) => {
-  const id = identityOf(r);
+  const id = r.identity;
   return id !== null && ids.has(id);
 };

@@ -58,3 +58,16 @@ export async function mapLimit<T, R>(
   if (failed) throw failure;
   return out;
 }
+
+/**
+ * A lock as a promise chain: each call's `f` runs after the one before it has ended, whether it resolved or failed.
+ * Its own result (or failure) goes to its caller only.
+ */
+export function serial(): <T>(f: () => Promise<T>) => Promise<T> {
+  let lock: Promise<unknown> = Promise.resolve();
+  return <T>(f: () => Promise<T>): Promise<T> => {
+    const run = lock.then(f, f);
+    lock = run.catch(() => undefined);
+    return run;
+  };
+}

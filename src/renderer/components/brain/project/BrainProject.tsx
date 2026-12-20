@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { projectReady, type BrainJob } from '../../../../shared/brain';
-import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
+import { errorMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
-  type ProjectFacts,
+  trackerWords,
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import {
@@ -17,11 +17,11 @@ import type {
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
+import { lastPart } from '../guide/TeamsParts';
 import {
   draftOf,
   ProjectRepository,
@@ -36,14 +36,8 @@ import {
   useProjectFetches,
 } from './useProjectFetches';
 import { useStore } from '../../../store';
-import {
-  identityOf,
-  isLeftOut,
-  loadLeftOut,
-  readLeftOut,
-  setLeftOut,
-} from './leftOut';
-import { repositoryNames, titleName } from './repositoryNames';
+import { isLeftOut, loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
+import { ownName, repositoryNames } from './repositoryNames';
 import {
   RelatePass,
   RepositorySuggestions,
@@ -52,26 +46,11 @@ import {
   type Targets,
 } from './ProjectSuggestions';
 
-export { ownName } from './repositoryNames';
-
 /** A window focus reads the view again only when the one shown is older than this. */
 export const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
-
-/** The tracker in words; a GitHub board by its title when the connection knows it, else by its number. */
-export const trackerWords = (
-  t: ProjectFacts['tracker'],
-  boardTitle?: string | null,
-): string =>
-  t.kind === 'azure-devops'
-    ? `Azure DevOps: ${t.organization} / ${t.project}`
-    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
-
-/** The last part of a folder path, either slash. */
-const folderName = (folder: string) =>
-  folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 
 /**
  * A person's edit of one repository card: what they made of it (`draft`), what the card showed when they started
@@ -178,7 +157,7 @@ const saved = (
   /** The name its card shows. */
   label: string,
 ): ProjectSave['repositories'][number] => ({
-  name: titleName(r),
+  name: ownName(r),
   label,
   path: r.path,
   base: from.base,
@@ -202,15 +181,11 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
 const same = (a: RepositoryDraft | null, b: RepositoryDraft | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** A repository's identity in the view (its address's), or null for a page whose facts cannot be read. */
-const identityIn = (r: ProjectViewRepository): string | null =>
-  r.facts && remoteIdentity(r.facts.address);
-
 /** The repositories a relation can name, by identity: those with a page in the brain. */
 const targetsOf = (view: ProjectView): Targets =>
   new Map(
     view.repositories.flatMap((r) => {
-      const id = r.state === 'proposed' ? null : identityIn(r);
+      const id = r.state === 'proposed' ? null : r.identity;
       return id ? [[id, r.path] as const] : [];
     }),
   );
@@ -252,6 +227,7 @@ export function BrainProject({
   onView,
   jobs = [],
   connectionId = null,
+  hidden = false,
 }: {
   brainId: string;
   /** The brain's connection: its project's repositories are fetched through it. Null: Fetch is not offered. */
@@ -263,6 +239,11 @@ export function BrainProject({
   onView?: (view: ProjectView) => void;
   /** The brain's jobs: a pass that works out how the repositories relate shows as under way. */
   jobs?: BrainJob[];
+  /**
+   * The view is kept mounted but not shown (another view of the brain is open): the suggestions are read once when it
+   * shows again, and the cards keep what they showed; the view itself is still read, for the header's offer.
+   */
+  hidden?: boolean;
 }) {
   const ready = projectReady({ templatesVersion });
   const load = useCallback(
@@ -270,11 +251,20 @@ export function BrainProject({
     () => takeOfferRead(brainId) ?? api().invoke('brain:project:get', brainId),
     [brainId],
   );
+  // The view is read on every change of the brain even while hidden: the header's "Describe the project" follows it
+  // (`onView`). The cards keep the view they last showed until the Project view is shown again.
   const {
-    value: view,
+    value: latest,
     error: failed,
     reload,
   } = useBrainQuery<ProjectView>(ready ? load : null, brainId);
+  const shown = useRef<ProjectView | null>(null);
+  if (!hidden || shown.current === null) shown.current = latest;
+  const view = shown.current;
+  useEffect(() => {
+    if (latest) onView?.(latest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `onView` is the screen's: a new one reports nothing new
+  }, [latest]);
   // The person's edits, by page path; a card without one shows the view's facts.
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   // The edits as last rendered, for the effect that lays them over a new view.
@@ -312,6 +302,7 @@ export function BrainProject({
   const { value: relate, reload: reloadRelate } = useBrainQuery<RelateStatus>(
     ready ? loadRelate : null,
     brainId,
+    hidden,
   );
   const [asking, setAsking] = useState(false);
   const fetches = useProjectFetches(ready ? connectionId : null) ?? NO_FETCHES;
@@ -350,7 +341,6 @@ export function BrainProject({
   const laidIn = useRef(new Set<string>());
   useEffect(() => {
     if (!view) return;
-    onView?.(view);
     setAt(new Date());
     lastRead.current = Date.now();
     const w = waiting.current;
@@ -392,7 +382,7 @@ export function BrainProject({
       s: RepositorySuggestion;
     }[] = [];
     for (const r of view.repositories) {
-      const id = identityIn(r);
+      const id = r.identity;
       const s = id && file.repositories.find((x) => x.repository === id);
       if (!id || !s || !suggestsSomething(s)) continue;
       const key = `${file.at} ${id}`;
@@ -453,7 +443,7 @@ export function BrainProject({
     } catch (e) {
       setProblems((p) => ({
         ...p,
-        [key]: plainRemoteMessage(errorMessage(e)),
+        [key]: errorMessage(e),
       }));
     } finally {
       setBusy(null);
@@ -484,7 +474,7 @@ export function BrainProject({
    * fetched here; the header's offer follows.
    */
   const leave = (r: ProjectViewRepository, out: boolean) => {
-    const id = identityOf(r);
+    const id = r.identity;
     if (!id) return;
     trackBrain(out ? 'project-leave-out' : 'project-propose-again');
     void setLeftOut(brainId, id, out).then(
@@ -500,7 +490,7 @@ export function BrainProject({
 
   const file = relate?.suggestions ?? null;
   const suggestionOf = (r: ProjectViewRepository) => {
-    const id = identityIn(r);
+    const id = r.identity;
     return (id && file?.repositories.find((x) => x.repository === id)) || null;
   };
   const targets = targetsOf(view);
@@ -513,7 +503,7 @@ export function BrainProject({
         ...(await loadLeftOut(brainId)),
       ]);
     } catch (e) {
-      setRelateError(plainRemoteMessage(errorMessage(e)));
+      setRelateError(errorMessage(e));
     } finally {
       setAsking(false);
     }
@@ -533,10 +523,10 @@ export function BrainProject({
         'brain:project:dismissSuggestions',
         brainId,
         file.at,
-        rs === 'all' ? null : rs.flatMap((r) => identityIn(r) ?? []),
+        rs === 'all' ? null : rs.flatMap((r) => r.identity ?? []),
       );
     } catch (e) {
-      setRelateError(plainRemoteMessage(errorMessage(e)));
+      setRelateError(errorMessage(e));
       return;
     }
     setEdits((e) => {
@@ -563,7 +553,7 @@ export function BrainProject({
     name: string,
     leftOutHere: boolean,
   ) => {
-    const identity = identityIn(r);
+    const identity = r.identity;
     if (!connectionId || r.state !== 'there' || !identity) return undefined;
     const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
     const openTask = tasks.some(
@@ -777,7 +767,7 @@ export function BrainProject({
             onUndo={() => setEdits((e) => without(e, r.path))}
             onSave={() => {
               const from = edit ?? startOf(raw);
-              const id = identityIn(raw);
+              const id = raw.identity;
               if (draft && from)
                 void save(r.path, {
                   repositories: [saved(raw, draft, from, r.name)],
@@ -794,7 +784,7 @@ export function BrainProject({
                   suggestion={suggestion}
                   name={r.name}
                   nameOf={(id) => {
-                    const o = repositories.find((x) => identityIn(x) === id);
+                    const o = repositories.find((x) => x.identity === id);
                     return o ? o.name : null;
                   }}
                   targets={targets}
@@ -850,7 +840,7 @@ export function BrainProject({
           <ul className="brain-project-not small">
             {view.notProposed.map((n) => (
               <li key={n.folder}>
-                <span>{folderName(n.folder)}</span>
+                <span>{lastPart(n.folder)}</span>
                 <span className="muted">{n.reason}</span>
               </li>
             ))}

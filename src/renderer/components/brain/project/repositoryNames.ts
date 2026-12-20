@@ -3,25 +3,15 @@ import {
   repositoryDisplayName,
 } from '../../../../shared/projectPages';
 import type { ProjectViewRepository } from '../../../../shared/projectView';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
-
-const identityOf = (r: ProjectViewRepository): string | null =>
-  r.facts && remoteIdentity(r.facts.address);
 
 /** A repository's own name, from its address when the view has one (its capitals kept); else the name the view gives. */
 export const ownName = (r: ProjectViewRepository): string => {
-  const identity = identityOf(r);
+  const { identity } = r;
   if (!identity) return r.name;
   const own = repositoryDisplayName(identity);
   const written = addressName(r.facts!.address);
   return written && written.toLowerCase() === own ? written : own;
 };
-
-/**
- * The title a new page gets: the repository's own name from its address (its last part, the address's capitals
- * kept), never the folder's name on this computer.
- */
-export const titleName = (r: ProjectViewRepository): string => ownName(r);
 
 /**
  * The name each repository goes by on screen, by page path: its own name when no other repository of the view has
@@ -32,7 +22,7 @@ export function repositoryNames(
 ): Map<string, string> {
   const parts = new Map(
     repos.map((r) => {
-      const identity = identityOf(r);
+      const { identity } = r;
       return [
         r.path,
         identity ? identity.split('/').filter(Boolean) : [ownName(r)],

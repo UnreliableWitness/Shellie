@@ -20,6 +20,7 @@ import { findSecrets } from '../secrets';
 import { withBrainGit } from '../gitMutex';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { absPath } from '../paths';
+import { headText } from '../projectGuard';
 
 type Git = Pick<GitClient, 'run'>;
 
@@ -110,10 +111,7 @@ export async function fromShellie(
 
 /** The file's text in the last commit; null when it has none. */
 const committedText = (git: Git, dir: string): Promise<string | null> =>
-  git.run(dir, ['--literal-pathspecs', 'show', `HEAD:${RELATIONS_FILE}`]).then(
-    (t) => t,
-    () => null,
-  );
+  headText(git, dir, RELATIONS_FILE);
 
 /**
  * The suggestions waiting in the brain, as the last commit has them and only when Shellie committed them

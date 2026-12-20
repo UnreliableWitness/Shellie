@@ -16,7 +16,10 @@ import { brainActivity } from '../activity';
 import { PROJECT_PAGES_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { INDEX_NOT_UPDATED, saveProjectPages } from './accept';
-import { projectView } from './propose';
+import { projectViewWithFolders, type ProposeDeps } from './propose';
+
+const projectView = async (d: ProposeDeps) =>
+  (await projectViewWithFolders(d)).view;
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 
 const git = new GitClient();

@@ -21,7 +21,7 @@ import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { isWindows, sleepCmd, writeLineCmd } from '../test-helpers/shell';
 import { noDreams } from '../dreams/dreamHandlers';
-import { NO_WORK } from '../../shared/repoRemoval';
+import { NO_WORK } from '../../shared/workAtRisk';
 import { createHandlers } from './handlers';
 import {
   connDirs,

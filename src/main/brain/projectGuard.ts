@@ -5,8 +5,12 @@
  * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back.
  */
 import fs from 'node:fs/promises';
-import { isShelliePageType, type ShelliePageType } from '../../shared/brain';
-import { isShelliePagePath } from '../../shared/projectPages';
+import {
+  isShelliePagePath,
+  isShelliePageType,
+  SHELLIE_KIND_WORDS,
+  type ShelliePageType,
+} from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
@@ -33,13 +37,8 @@ export const isShellieTarget = (
 ): boolean =>
   isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
 
-const KIND_WORDS: Record<ShelliePageType, string> = {
-  shellieProject: 'the project page',
-  shellieRepository: 'a repository page',
-};
-
 /** A path's text in the last commit; null when the commit does not have it (or there is no commit). */
-async function headText(
+export async function headText(
   git: Git,
   dir: string,
   p: string,
@@ -75,18 +74,77 @@ async function changedUnder(
 }
 
 /**
+ * The texts of `paths` in the last commit, by path (null: the commit does not have it, or there is no commit), read by
+ * one git for all of them (`cat-file --batch`) instead of one `git show` each. A path the batch cannot name (one with a
+ * line break) is read on its own.
+ */
+async function headTexts(
+  git: Git,
+  dir: string,
+  paths: string[],
+): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  const batched = paths.filter((p) => !/[\r\n]/.test(p));
+  if (batched.length) {
+    // Byte for byte: a blob's size is in bytes, and a path or a page may hold any character.
+    const input = Buffer.from(
+      batched.map((p) => `HEAD:${p}\n`).join(''),
+      'utf8',
+    ).toString('latin1');
+    const raw = await git
+      .run(dir, ['cat-file', '--batch'], { input, encoding: 'latin1' })
+      .catch(() => null);
+    if (raw !== null) {
+      let at = 0;
+      for (const p of batched) {
+        const eol = raw.indexOf('\n', at);
+        if (eol < 0) break;
+        const header = raw.slice(at, eol);
+        at = eol + 1;
+        const m = /^[0-9a-f]+ (\S+) (\d+)$/.exec(header);
+        if (!m) {
+          // `<name> missing` (or ambiguous): not in the last commit.
+          out.set(p, null);
+          continue;
+        }
+        const size = Number(m[2]);
+        const body = raw.slice(at, at + size);
+        at += size + 1;
+        out.set(
+          p,
+          m[1] === 'blob' ? Buffer.from(body, 'latin1').toString('utf8') : null,
+        );
+      }
+    }
+  }
+  for (const p of paths)
+    if (!out.has(p)) out.set(p, await headText(git, dir, p));
+  return out;
+}
+
+/** The paths Shellie guards that differ from the last commit: the wiki, its project module and the suggestions file. */
+const guarded = (git: Git, dir: string) =>
+  changedUnder(git, dir, ['wiki', PROJECT_MODULE_PATH, RELATIONS_FILE]);
+
+/**
  * Why the run may not be kept: the first of Shellie's pages or its module it touched, as a sentence; null when it
  * touched none. Pages are judged against the last commit (a job's `beforeJob` committed every edit made before it,
  * so what differs now is the run's): a page whose type was or is one of Shellie's kinds. The module is judged when
  * the last commit or the file now is Shellie's module, or one of the two is missing: a brain's own module of that name
- * that a person is editing (from before v20) is not the run's.
+ * that a person is editing (from before v20) is not the run's. `changed`: the paths under the wiki and the module that
+ * differ (read when not given).
  */
 export async function shellieEditOf(
   git: Git,
   dir: string,
+  changed?: string[],
 ): Promise<string | null> {
-  for (const p of await changedUnder(git, dir, ['wiki', PROJECT_MODULE_PATH])) {
-    const before = await headText(git, dir, p);
+  const looked = (
+    changed ?? (await changedUnder(git, dir, ['wiki', PROJECT_MODULE_PATH]))
+  ).filter((p) => p === PROJECT_MODULE_PATH || p.toLowerCase().endsWith('.md'));
+  const befores = await headTexts(git, dir, looked);
+  for (const p of looked) {
+    const before = befores.get(p) ?? null;
     const now = await fs
       .readFile(absPath(dir, p), 'utf8')
       .catch((e: NodeJS.ErrnoException) => {
@@ -103,10 +161,9 @@ export async function shellieEditOf(
         return "The job changed Shellie's project module, which only Shellie changes; nothing it wrote was kept.";
       continue;
     }
-    if (!p.toLowerCase().endsWith('.md')) continue;
     const kind = shellieKindOf(before) ?? shellieKindOf(now);
     if (kind)
-      return `The job changed ${KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
+      return `The job changed ${SHELLIE_KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
   }
   return null;
 }
@@ -116,9 +173,15 @@ export async function shellieEditOf(
  * the file by any other job (or left there by anyone) is set aside in the brain's git (a stash, so nothing is lost) and
  * the file is as the last commit has it. Call under the brain's git lock.
  */
-async function putBackSuggestionsHeld(git: Git, dir: string): Promise<boolean> {
-  const changed = await changedUnder(git, dir, [RELATIONS_FILE]);
-  if (!changed.length) return false;
+async function putBackSuggestionsHeld(
+  git: Git,
+  dir: string,
+  changed?: string[],
+): Promise<boolean> {
+  const held = (
+    changed ?? (await changedUnder(git, dir, [RELATIONS_FILE]))
+  ).filter((p) => p === RELATIONS_FILE);
+  if (!held.length) return false;
   await git.run(dir, [
     '-c',
     'core.autocrlf=false',
@@ -147,8 +210,14 @@ export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
  */
 export function refuseShellieEdits(git: Git, dir: string): Promise<void> {
   return withBrainGit(dir, async () => {
-    await putBackSuggestionsHeld(git, dir);
-    const offence = await shellieEditOf(git, dir);
+    // One status for both checks: the suggestions file, and the wiki with the module.
+    const guardedNow = await guarded(git, dir);
+    await putBackSuggestionsHeld(git, dir, guardedNow);
+    const offence = await shellieEditOf(
+      git,
+      dir,
+      guardedNow.filter((p) => p !== RELATIONS_FILE),
+    );
     if (!offence) return;
     const changed = await changedUnder(git, dir, [
       ...JOB_OUTPUT,

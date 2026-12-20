@@ -1,7 +1,5 @@
-import { PROJECT_TYPE, REPOSITORY_TYPE } from './projectPages';
 import { describe, expect, it } from 'vitest';
 import {
-  SHELLIE_PAGE_TYPES,
   BRAIN_AGENT_LABELS,
   BrainOptionsSchema,
   BrainSchema,
@@ -166,11 +164,5 @@ describe('tidy', () => {
       'stale',
     ]);
     expect(BRAIN_JOB_KINDS).toContain('tidy');
-  });
-});
-
-describe("Shellie's page types", () => {
-  it('are the types projectPages.ts writes', () => {
-    expect([...SHELLIE_PAGE_TYPES]).toEqual([PROJECT_TYPE, REPOSITORY_TYPE]);
   });
 });

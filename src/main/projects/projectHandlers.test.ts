@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import { writeRepositoryPage } from '../../shared/projectPages';
-import { NO_WORK } from '../../shared/repoRemoval';
+import { NO_WORK } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { addOrigin, cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';
@@ -54,7 +54,16 @@ function brain(pages: Record<string, string>): string {
   return dir;
 }
 
-function setup(dir: string | null, keep?: ProjectHandlerDeps['keep']) {
+/** A keep that knows no repository: tests that do not keep pass it. */
+const NO_KEEP: ProjectHandlerDeps['keep'] = {
+  root: '/data',
+  git: { run: async () => '' },
+  repo: () => undefined,
+  tasks: () => [],
+  remoteUrl: async () => null,
+};
+
+function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];

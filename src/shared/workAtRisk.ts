@@ -3,6 +3,8 @@
  * confirms, shown in place, and read again by main when the person confirms. Shared by main and the window.
  */
 
+import { plural } from './text';
+
 /** Work in a repository's folder that exists nowhere else. Names only, never contents. */
 export type WorkAtRisk = {
   /** Files with changes not committed (each untracked file counts). */
@@ -72,9 +74,6 @@ export const NO_WORK: WorkAtRisk = {
   ignored: { count: 0, names: [] },
   worktrees: [],
 };
-
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
 
 /**
  * The work in plain sentences, one per kind; empty when there is none. `keep`: said of what Shellie's copy will not

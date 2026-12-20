@@ -347,17 +347,15 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { throttleByKey } from './throttleByKey';
-import { moreThan } from '../../shared/repoRemoval';
 import {
   deletesFolder,
   removalCheck,
   removalRefusal,
   removalWork,
   removeWorktreeFolder,
-  seenRefusal,
-  ShownWork,
   type RemovalDeps,
 } from '../projects/repoRemoval';
+import { seenRefusal, ShownWork } from '../projects/workAtRisk';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -417,6 +415,8 @@ export type Services = {
     ontology?: BrainHandlerDeps['ontology'];
     /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
     projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
+    /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
+    remoteUrl?: BrainHandlerDeps['remoteUrl'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -1417,6 +1417,7 @@ export function createHandlers(s: Services): Handlers {
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,
+    remoteUrl: 'remoteUrl' in brain ? brain.remoteUrl : undefined,
     // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
     // and save, and one it made is removed again when the join fails after.
     projectJoin:
@@ -4433,7 +4434,6 @@ export function createHandlers(s: Services): Handlers {
           const seen = seenRefusal(
             shownRemovals.get(options.seen, `remove:${repo.id}`),
             await removalWork(d, repo),
-            moreThan,
           );
           if (seen) throw new Error(seen);
         }
