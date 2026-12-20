@@ -5,6 +5,7 @@
  */
 
 import {
+  FIELD_WORDS,
   isShelliePagePath,
   PROJECT_PAGE,
   PROJECT_TYPE,
@@ -12,6 +13,7 @@ import {
   readRepositoryPage,
   RELATIONS,
   REPOSITORY_TYPE,
+  repositoryDisplayName,
   type ProjectFacts,
   type RepositoryFacts,
 } from '../../shared/projectPages';
@@ -113,6 +115,19 @@ const repositoryPaths = (v: unknown): string[] =>
       )
     : [];
 
+/** How a sentence names the page at a path: its title, else its file name without Shellie's prefix and `.md`. */
+function pageNameOf(
+  path: string,
+  data?: Record<string, unknown> | null,
+): string {
+  const title = data?.title;
+  if (typeof title === 'string' && title.trim()) return title.trim();
+  const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+  return file.startsWith('shellie-repo-')
+    ? file.slice('shellie-repo-'.length)
+    : file;
+}
+
 /** A brain-relative path with forward slashes, as Shellie's page names are written. */
 const slashes = (path: string) => path.replaceAll('\\', '/');
 
@@ -198,15 +213,16 @@ export function projectCheck(
       for (const relation of RELATIONS)
         for (const target of repositoryPaths(p.data?.[relation])) {
           const to = byPath.get(target);
+          const words = `"${FIELD_WORDS[relation]}"`;
           if (!to)
             add(
               p.path,
-              `${relation} names ${target}, but there is no such page.`,
+              `${words} names the repository ${pageNameOf(target)}, which has no page in this brain.`,
             );
           else if (to.type !== REPOSITORY_TYPE)
             add(
               p.path,
-              `${relation} names ${target}, which is not a repository page.`,
+              `${words} names the page "${pageNameOf(target, to.data)}", which is not a repository page.`,
             );
         }
     }
@@ -228,7 +244,7 @@ export function projectCheck(
     if (first)
       add(
         path,
-        `This repository page is for the same repository as ${first}. Keep one of them.`,
+        `This page is for the repository ${repositoryDisplayName(identity)}, and so is ${first}. Keep one of them.`,
       );
     else seen.set(identity, path);
   }

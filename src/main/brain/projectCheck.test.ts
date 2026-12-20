@@ -96,17 +96,17 @@ describe('projectCheck', () => {
       {
         page: 'wiki/shellie-project.md',
         record: null,
-        detail: 'name is missing.',
+        detail: 'Name is missing.',
       },
       {
         page: 'wiki/shellie-project.md',
         record: null,
-        detail: 'tracker.owner is missing.',
+        detail: 'Tracker owner is missing.',
       },
       {
         page: 'wiki/shellie-repo-web.md',
         record: null,
-        detail: 'role must be work, reference or sample.',
+        detail: 'Role must be work, reference or sample.',
       },
     ]);
   });
@@ -123,7 +123,9 @@ describe('projectCheck', () => {
     );
     expect(issues).toHaveLength(1);
     expect(issues[0].page).toBe('wiki/shellie-project.md');
-    expect(issues[0].detail).toMatch(/at name/);
+    expect(issues[0].detail).toBe(
+      'The front matter is broken at line 3, near name: Flow sequence in block collection must be sufficiently indented and end with a ].',
+    );
   });
 
   it('flags a second project page', () => {
@@ -210,14 +212,13 @@ describe('projectCheck', () => {
       {
         page: 'wiki/shellie-repo-web.md',
         record: null,
-        detail:
-          'callsRepository names wiki/shellie-repo-api.md, which is not a repository page.',
+        detail: '"Calls" names the page "T", which is not a repository page.',
       },
       {
         page: 'wiki/shellie-repo-web.md',
         record: null,
         detail:
-          'dependsOnRepository names wiki/shellie-repo-gone.md, but there is no such page.',
+          '"Depends on" names the repository gone, which has no page in this brain.',
       },
     ]);
   });
@@ -338,7 +339,7 @@ describe('projectCheck', () => {
         page: 'wiki/shellie-repo-web.md',
         record: null,
         detail:
-          'This repository page is for the same repository as wiki/shellie-repo-acme-web.md. Keep one of them.',
+          'This page is for the repository web, and so is wiki/shellie-repo-acme-web.md. Keep one of them.',
       },
     ]);
   });
@@ -409,8 +410,8 @@ describe('withProjectCheck', () => {
       'The relation "mentions" points at "wiki/y.md", which does not exist.',
       'The field "role" in words only.',
       'Something of its own.',
-      'role must be work, reference or sample.',
-      'Item 1 of callsRepository must be a repository page like wiki/shellie-repo-name.md.',
+      'Role must be work, reference or sample.',
+      'Item 1 of Calls must point to a repository page of this brain.',
     ]);
   });
 

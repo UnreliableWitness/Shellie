@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import {
+  FIELD_WORDS,
   PageNotWritten,
   PROJECT_PAGE,
   readProjectPage,
@@ -105,40 +106,26 @@ const summaryOf = (page: string): string | null => {
   return typeof v === 'string' ? v : null;
 };
 
-/** The fields as a person reads them on screen: never a key. */
-const FIELD_WORDS: Record<string, string> = {
-  name: 'name',
-  tracker: 'tracker',
-  signIns: 'sign-ins',
-  bots: 'bots',
-  address: 'address',
-  role: 'role',
-  defaultBranch: 'default branch',
-  needs: 'needs',
-  callsRepository: '"Calls"',
-  dependsOnRepository: '"Depends on"',
-  usesRepositoryAsReference: '"Uses as reference"',
-  showsHowToUseRepository: '"Shows how to use"',
+/** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
+const fieldWords = (key: string): string => {
+  const words = FIELD_WORDS[key] ?? key;
+  return (RELATIONS as readonly string[]).includes(key) ? `"${words}"` : words;
 };
-const fieldWords = (key: string) => FIELD_WORDS[key] ?? key;
 
 /** What the page's index says when it was not brought up to date. */
 export const INDEX_NOT_UPDATED =
   "The brain's index has a change that is not committed, so it does not list these pages yet.";
 
-/** A writer's refusal as a sentence that names the repository (or the project) and its fields in plain words. */
+/** A writer's refusal as a sentence that names the repository (or the project); its problems name fields in words. */
 function built(label: string, write: () => string): string {
   try {
     return write();
   } catch (e) {
     if (!(e instanceof PageNotWritten)) throw e;
-    const problems = e.problems.map((p) => {
-      const key = p.field.split('.')[0];
-      return key in FIELD_WORDS
-        ? p.message.replaceAll(key, fieldWords(key))
-        : p.message;
-    });
-    throw new Error(`${label} was not saved: ${problems.join(' ')}`);
+    // The form's own sentences are in plain words already (FIELD_WORDS).
+    throw new Error(
+      `${label} was not saved: ${e.problems.map((p) => p.message).join(' ')}`,
+    );
   }
 }
 

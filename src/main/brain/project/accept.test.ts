@@ -564,7 +564,7 @@ describe('saveProjectPages', () => {
             { name: 'api', facts: facts({ defaultBranch: 'no branch' }) },
           ],
         },
-        'api was not saved: default branch is not a branch name.',
+        'api was not saved: Default branch is not a branch name.',
       ));
 
     it('an address with a password and no name: the sentence names neither the password nor the address as given', async () => {
