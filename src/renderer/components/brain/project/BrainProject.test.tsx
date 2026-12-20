@@ -583,7 +583,7 @@ describe('BrainProject', () => {
     expect(screen.getByRole('region', { name: 'Repository api' })).toBeTruthy();
   });
 
-  it('names a repository by its own name, from its address, and titles a new page with the folder’s name when the address has no capitals', async () => {
+  it('names a repository by its own name, from its address, and titles a new page with it', async () => {
     const proposed = viewRepo({
       name: 'api-clone-2',
       path: 'wiki/shellie-repo-api.md',
@@ -595,8 +595,9 @@ describe('BrainProject', () => {
     expect(screen.queryByText('api-clone-2')).toBeNull();
     await userEvent.click(c.getByRole('button', { name: 'Add to the brain' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    // Titled by the repository's own name from its address, never the folder's.
     expect(saves(fake)[0][1].repositories[0]).toMatchObject({
-      name: 'api-clone-2',
+      name: 'api',
       label: 'api',
     });
   });
@@ -779,6 +780,38 @@ describe('BrainProject after the app walk', () => {
     });
     await waitFor(() => expect(reads()).toBe(before + 1));
     clock.mockRestore();
+  });
+
+  it('says on both cards from the start when two pages are for one repository, each with Open the page', async () => {
+    const twice = [
+      {
+        field: 'address',
+        message: 'Another page is for this repository. Keep one of them first.',
+      },
+    ];
+    show(
+      projectView({
+        repositories: [
+          viewRepo({ problems: twice }),
+          viewRepo({ path: 'wiki/shellie-repo-api-copy.md', problems: twice }),
+        ],
+      }),
+    );
+    // Same repository twice: both named by its whole address.
+    const cards = await screen.findAllByRole('region', {
+      name: /^Repository .*api$/,
+    });
+    expect(cards).toHaveLength(2);
+    for (const c of cards) {
+      expect(
+        within(c).getByText(
+          'Another page is for this repository. Keep one of them first.',
+        ),
+      ).toBeTruthy();
+      expect(
+        within(c).getByRole('button', { name: 'Open the page' }),
+      ).toBeTruthy();
+    }
   });
 
   it('never offers a page Shellie cannot read as a relation choice', async () => {

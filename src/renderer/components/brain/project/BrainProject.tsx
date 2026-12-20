@@ -462,7 +462,9 @@ export function BrainProject({
     setAsking(true);
     setRelateError(null);
     try {
-      await api().invoke('brain:project:relate', brainId);
+      await api().invoke('brain:project:relate', brainId, [
+        ...readLeftOut(brainId),
+      ]);
     } catch (e) {
       setRelateError(plainRemoteMessage(errorMessage(e)));
     } finally {

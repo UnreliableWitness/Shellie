@@ -71,12 +71,16 @@ const BRAIN_SCOPE = [...JOB_OUTPUT, RELATIONS_FILE];
 export function relateRepositories(
   view: ProjectView,
   folders: ReadonlyMap<string, string>,
+  /** Identities the person left out of the brain on this computer: never read, never suggested for. */
+  leftOut: ReadonlySet<string> = new Set(),
 ): RelateInput {
   const out: RelateInput = [];
   const seen = new Set<string>();
   for (const r of view.repositories) {
     const identity = r.facts && remoteIdentity(r.facts.address);
     if (!identity || seen.has(identity) || unsafeText(identity)) continue;
+    // A proposal left out is not read; a page in the brain is, whatever this computer chose before it was saved.
+    if (r.state === 'proposed' && leftOut.has(identity)) continue;
     seen.add(identity);
     const folder = folders.get(identity) ?? null;
     out.push({

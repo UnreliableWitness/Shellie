@@ -416,6 +416,8 @@ export async function projectViewWithFolders(
     const read = readRepositoryPage(text);
     const local = here.get(taken.get(rel) || claimed.get(rel) || '');
     const id = taken.get(rel);
+    // Two pages for one repository: both say so from the start, before any save.
+    const twice = !!id && pagesOf(id, taken).length > 1;
     repositories.push({
       // A page Shellie cannot read is named for what it is, never by its file name.
       name: read.ok
@@ -426,7 +428,10 @@ export async function projectViewWithFolders(
       facts: read.ok ? read.facts : null,
       summary: fieldOf(text, 'summary'),
       here: local?.here ?? 'not-here',
-      problems: read.ok ? [] : read.problems,
+      problems: [
+        ...(twice ? [{ field: 'address', message: TWO_PAGES }] : []),
+        ...(read.ok ? [] : read.problems),
+      ],
     });
   }
 

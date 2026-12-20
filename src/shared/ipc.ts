@@ -1128,7 +1128,11 @@ export type Channels = {
    * this computer and writes suggestions (`brain/project-relations.json`). Throws with one sentence when it cannot run
    * here (old skills, a shared brain another computer keeps, one already running, nothing to read).
    */
-  'brain:project:relate': { args: [brainId: string]; result: void };
+  'brain:project:relate': {
+    /** `leftOut`: the identities left out on this computer; the pass skips them. */
+    args: [brainId: string, leftOut?: string[]];
+    result: void;
+  };
   /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
   'brain:project:suggestions': {
     args: [brainId: string];

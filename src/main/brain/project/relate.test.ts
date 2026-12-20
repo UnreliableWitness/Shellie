@@ -632,6 +632,36 @@ describe('the pass’s input and rights', () => {
     ]);
   });
 
+  it('skips a proposed repository the person left out: never read, never suggested for', () => {
+    const view = {
+      repositories: [
+        {
+          state: 'there',
+          facts: { address: 'https://github.com/acme/api', role: 'work' },
+        },
+        {
+          state: 'proposed',
+          facts: { address: 'https://github.com/acme/web', role: null },
+        },
+      ],
+    } as unknown as ProjectView;
+    const folders = new Map([
+      [API, '/work/api'],
+      [WEB, '/work/web'],
+    ]);
+    expect(
+      relateRepositories(view, folders, new Set([WEB])).map(
+        (r) => r.repository,
+      ),
+    ).toEqual([API]);
+    // A page in the brain is read whatever was left out before it was saved.
+    expect(
+      relateRepositories(view, folders, new Set([API])).map(
+        (r) => r.repository,
+      ),
+    ).toEqual([API, WEB]);
+  });
+
   it('refuses an input it cannot read', () => {
     expect(() => relateInput({ input: '[]' })).toThrow(
       'The repositories to read could not be read.',

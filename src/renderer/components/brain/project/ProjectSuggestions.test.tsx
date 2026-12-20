@@ -264,7 +264,27 @@ describe('Work out how these repositories relate', () => {
         name: 'Work out how these repositories relate',
       }),
     );
-    expect(calls(fake, 'brain:project:relate')).toEqual([['b1']]);
+    expect(calls(fake, 'brain:project:relate')).toEqual([['b1', []]]);
+  });
+
+  it('sends the repositories left out on this computer with the request, so the pass skips them', async () => {
+    localStorage.setItem(
+      'shellie.brain.project.leftOut.b1',
+      '["github.com/acme/scratch"]',
+    );
+    const fake = setup({ status: { suggestions: null, lastPass: null } });
+    const pass = await screen.findByRole('region', {
+      name: 'How these repositories relate',
+    });
+    await userEvent.click(
+      within(pass).getByRole('button', {
+        name: 'Work out how these repositories relate',
+      }),
+    );
+    expect(calls(fake, 'brain:project:relate')).toEqual([
+      ['b1', ['github.com/acme/scratch']],
+    ]);
+    localStorage.removeItem('shellie.brain.project.leftOut.b1');
   });
 
   it('says what the last pass cost when the ledger has a figure', async () => {

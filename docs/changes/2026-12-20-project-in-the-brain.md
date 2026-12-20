@@ -122,6 +122,9 @@ Each with what it costs if wrong.
 - The Project view is read again when the window comes back and the view shown is older than 30 seconds; an older read that lands after a newer one is ignored (a hand edit in another app sends no change event); cards being edited keep their edit and base.
 - Wording: refusals about a colleague's change name the field as the card labels it and say "Choose Load again"; a relation to a repository with no page says which relation and what to do; the GitHub board by its title when the connection knows it; "The top of the page is broken at line …"; "This folder has no git address."; Settings says "Project in the brain" once; a job refused for these pages says they are changed in the Project view, with no path; a new page's title keeps the address's capitals, else the folder's name; "A repository can be chosen here once it is in the brain." only when there is nothing to choose; the Ontology list shows Shellie's kinds as "Project" and "Repository" (built in), the module's names unchanged.
 - "Dismiss all" asks once in place (Yes / No).
+- A new page's title is the repository's own name from its address (its last part, capitals kept), never the folder's name.
+- Two pages for one repository say so on both cards from the start ("Another page is for this repository. Keep one of them first."), each with Open the page.
+- The relations pass skips repositories left out on this computer: the view (and Activity's Try again) sends their identities, and they are neither read nor suggested for.
 
 ## Known gaps
 
@@ -138,6 +141,10 @@ Each with what it costs if wrong.
 - A job refused for these pages still offers "Continue in terminal" (its sentence says the pages are changed in the Project view).
 - Health shows only form problems for Shellie's own pages: a broken link in such a page's text is not reported.
 - An edit to a tracked file that was already changed before the pass is not seen by the folder fingerprint (status only, no contents).
+- A refused pass can leave files the agent wrote, untracked, in a repository folder: Shellie no longer touches those folders.
+- Health refreshes only when the brain is opened again.
+- Health's "Edited outside the brain" list and "Open its kind" on a repository page's finding are not in plain words yet.
+- Settings does not show that a repository was left out.
 - The suggestions file is trusted by its commit subject (`fromShellie`): a hand commit with Shellie's subject is trusted too. It still passes the schema and the secret check, and a person accepts each card.
 - Opening a brain reads the remote of every repository of the connection, eight at a time. On Windows each is a synchronous process start. A cache is not built. "Open the Project view" from Settings reads three times.
 - A dev build that shares the default data folder can lock the installed app out of a brain it updated.

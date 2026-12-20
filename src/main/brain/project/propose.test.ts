@@ -188,6 +188,32 @@ describe('projectView', () => {
     expect(v.repositories).toHaveLength(3);
   });
 
+  it('says on both pages for one repository from the start that another page is for it', async () => {
+    for (const rel of [
+      pageOf('github.com/acme/api'),
+      'wiki/shellie-repo-api-copy.md',
+    ])
+      await write(
+        rel,
+        writeRepositoryPage(
+          'api',
+          facts({ address: 'https://github.com/acme/api' }),
+          {
+            summary: '',
+            body: '',
+            today: '2026-12-20',
+          },
+        ),
+      );
+    const v = await projectView(deps());
+    const api = v.repositories.filter((r) => r.state === 'there');
+    expect(api).toHaveLength(2);
+    for (const r of api)
+      expect(r.problems.map((p) => p.message)).toEqual([
+        'Another page is for this repository. Keep one of them first.',
+      ]);
+  });
+
   it('gives the board’s title when the page names the board the connection is bound to', async () => {
     const v = await projectView(
       deps({

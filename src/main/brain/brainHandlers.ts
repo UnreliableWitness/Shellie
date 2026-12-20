@@ -1545,7 +1545,7 @@ export function createBrainHandlers(
       if (r.saved.length || save.suggestions) changed(id);
       return { saved: r.saved, note: r.note };
     },
-    'brain:project:relate': async (id) => {
+    'brain:project:relate': async (id, leftOut) => {
       const b = live(id);
       if (!projectReady(b))
         throw new Error('Update skills to describe the project in this brain.');
@@ -1562,7 +1562,15 @@ export function createBrainHandlers(
           'Shellie is already working out how these repositories relate.',
         );
       const { view, folders } = await projectViewOf(b);
-      const input = relateRepositories(view, folders);
+      const input = relateRepositories(
+        view,
+        folders,
+        new Set(
+          Array.isArray(leftOut)
+            ? leftOut.filter((x): x is string => typeof x === 'string')
+            : [],
+        ),
+      );
       if (!input.some((r) => r.folder !== null))
         throw new Error(
           'None of these repositories is on this computer, so there is nothing to read. Add one in Settings first.',

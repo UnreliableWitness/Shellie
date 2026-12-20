@@ -150,6 +150,16 @@ export function ProjectRepository({
         )}
       </div>
 
+      {repo.state !== 'broken' &&
+        facts &&
+        draft &&
+        repo.problems.length > 0 && (
+          <ul className="brain-problems small">
+            {repo.problems.map((p, i) => (
+              <li key={i}>{p.message}</li>
+            ))}
+          </ul>
+        )}
       {repo.state === 'broken' || !facts || !draft ? (
         <ul className="brain-problems small">
           {repo.problems.map((p, i) => (

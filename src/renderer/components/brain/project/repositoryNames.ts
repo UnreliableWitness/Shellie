@@ -18,13 +18,10 @@ export const ownName = (r: ProjectViewRepository): string => {
 };
 
 /**
- * The title a new page gets: the repository's own name when its address has capitals, else the folder's name (the
- * name the view gives a repository on this computer).
+ * The title a new page gets: the repository's own name from its address (its last part, the address's capitals
+ * kept), never the folder's name on this computer.
  */
-export const titleName = (r: ProjectViewRepository): string => {
-  const own = ownName(r);
-  return own !== own.toLowerCase() || !r.name.trim() ? own : r.name;
-};
+export const titleName = (r: ProjectViewRepository): string => ownName(r);
 
 /**
  * The name each repository goes by on screen, by page path: its own name when no other repository of the view has
