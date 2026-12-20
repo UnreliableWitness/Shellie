@@ -39,6 +39,8 @@ export type BotCard = {
   state: BotCardState;
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
+  /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
+  notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
   /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
@@ -105,6 +107,8 @@ export type BotRunRow = {
   id: string;
   botId: string;
   itemId: number;
+  /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
+  repo?: string | null;
   itemTitle: string;
   startedAt: string;
   endedAt: string | null;
@@ -150,6 +154,8 @@ export type BotRunning = {
   runId: string | null;
   botId: string | null;
   itemId: number;
+  /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
+  repo?: string | null;
   itemTitle: string | null;
   startedAt: string | null;
   kind: 'run' | 'try';
@@ -161,6 +167,8 @@ export type BotRunning = {
 export type BotsView = {
   /** The Azure DevOps project's name. */
   project: string;
+  /** There for a GitHub project, whose screens say GitHub and issue; absent on Azure DevOps. */
+  provider?: 'github';
   brain: { id: string; name: string; shared: boolean } | null;
   /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
   brainOutdated: boolean;
@@ -188,9 +196,14 @@ export type BotsView = {
   runners: { name: string; since: string; me: boolean }[];
   running: BotRunning | null;
   /** A try that waits for the run that is going. */
-  queuedTry: { itemId: number } | null;
+  queuedTry: { itemId: number; repo?: string | null } | null;
   /** The last try that ended, until the next one starts. */
-  tried: { itemId: number; runId: string | null; reason: string | null } | null;
+  tried: {
+    itemId: number;
+    repo?: string | null;
+    runId: string | null;
+    reason: string | null;
+  } | null;
   /** The ask about a bot that is being worked on, or waits for the run that is going. */
   asking: {
     botId: string;
@@ -229,10 +242,17 @@ export type BotsView = {
 /** What Azure DevOps shows of every computer's bot work (`bot:team`). */
 export type BotTeam = {
   /** Items a computer is triaging now, this computer's own run left out. */
-  claims: { itemId: number; title: string; by: string | null; since: string }[];
+  claims: {
+    itemId: number;
+    repo?: string | null;
+    title: string;
+    by: string | null;
+    since: string;
+  }[];
   /** Items triaged in the last 14 days, newest first. `by` is who last changed the item. */
   triaged: {
     itemId: number;
+    repo?: string | null;
     title: string;
     by: string | null;
     at: string;
@@ -249,7 +269,12 @@ export type BotTeamDid = {
   at: string;
   /** The bot, by its id in the brain; null when Azure DevOps does not say which. */
   botId: string | null;
-  kind: 'reviewed' | 'build-read' | 'fix-opened' | 'item-checked';
+  kind:
+    | 'reviewed'
+    | 'merged-read'
+    | 'build-read'
+    | 'fix-opened'
+    | 'item-checked';
   /** What it was about, in a few words: "pull request 12, version 3: Retry uploads", "CI 20261206.3". */
   what: string;
   /** Whose name Azure DevOps holds for it (the status's words, the mark's creator); null when it holds none. */
@@ -281,6 +306,8 @@ export type BotRunLog = {
 };
 
 export type BotRunView = {
+  /** On a failed run whose target a newer run has or had (`newerRun`): why it cannot be tried again. */
+  newer?: string;
   run: BotRunDetail;
   bot: BotPage | null;
   itemUrl: string | null;
@@ -289,6 +316,8 @@ export type BotRunView = {
 /** A triage as Azure DevOps has it: any computer's. */
 export type BotTeamRun = {
   itemId: number;
+  /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
+  repo?: string | null;
   title: string;
   comment: string | null;
   by: string | null;
@@ -308,6 +337,8 @@ export type BotFixCard = FixResult & {
 
 export type BotPick = {
   id: number;
+  /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
+  repo?: string | null;
   title: string;
   type: string;
   state: 'new' | 'claimed' | 'triaged' | 'left';
@@ -317,6 +348,8 @@ export type BotPick = {
   risk: BotRisk | null;
   /** A failed build a real run would leave alone: a pull request's, not by a member of the project's team. */
   notTeam?: boolean;
+  /** Why nobody counts as team, when the tracker said (GitHub without push access); with `notTeam`. */
+  notTeamWhy?: string;
 };
 
 export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;

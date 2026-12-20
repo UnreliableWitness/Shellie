@@ -167,15 +167,16 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
           },
           {
             project: 'real',
-            adoProject: PROJECT,
+            place: PROJECT,
             bot,
             itemId: id,
+            repo: null,
             model: MODEL,
             signal: new AbortController().signal,
           },
         );
         const run = store.run('real', 'real-1');
-        const after = await tracker.items.forBot(PROJECT, id);
+        const after = await tracker.items.forBot(PROJECT, id, null);
         const comments = await tracker.items.comments(
           { place: PROJECT, id },
           {
@@ -210,7 +211,9 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
         expect(run?.comment).not.toContain('example.com');
         expect(comments).toHaveLength(1);
       } finally {
-        const item = await tracker.items.forBot(PROJECT, id).catch(() => null);
+        const item = await tracker.items
+          .forBot(PROJECT, id, null)
+          .catch(() => null);
         await patch(`/_apis/wit/workitems/${id}?api-version=7.1`, 'PATCH', [
           { op: 'add', path: '/fields/System.State', value: 'Done' },
           {

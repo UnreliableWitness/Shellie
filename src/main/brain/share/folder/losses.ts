@@ -9,7 +9,9 @@ import {
   type JobRef,
 } from '../../brainCommits';
 import { READ_FLAGS, type GitRun } from '../gitUtil';
+import { installOf } from '../keeper';
 import type { FolderRecord } from './record';
+import { afterWorkingDay } from './workingDay';
 
 export type Loss = {
   commit: string;
@@ -18,10 +20,13 @@ export type Loss = {
   job: JobRef;
 };
 
-/** How long the keeper waits, from first seeing a loss, before running another machine's job. */
-const KEEPER_WAIT_MS = 60 * 60 * 1000;
+/** A job's count of redos is forgotten once no loss of it was open for this long. */
+const KEEP_REDONE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const INSTALL_EMAIL = /^(.+)@install\.shellie$/;
+/** A job as one text, the same for the jobs `sameJob` takes as one: at most one of source and target is set. */
+export const jobKey = (j: JobRef): string =>
+  `${j.kind}:${j.source ?? j.target ?? ''}`;
+
 const LOST = /^Lost: ([0-9a-f]{40}) (.+)$/;
 const REDONE = /^Redone: ([0-9a-f]{40})$/;
 /** Merge and redone commits read in one call: bounds the output to this many bodies, far below git's 16 MB. */
@@ -115,7 +120,7 @@ export async function openLosses(
     for (let j = 0; j + 3 < fields.length; j += 4) {
       const [commit, email, at, subject] = fields.slice(j, j + 4);
       const job = parseJobSubject(subject);
-      const install = INSTALL_EMAIL.exec(email)?.[1];
+      const install = installOf(email);
       if (outside.has(commit) || !job || !install) continue;
       found.push({
         commit,
@@ -131,15 +136,17 @@ export async function openLosses(
 }
 
 /**
- * Which of the open losses this machine runs now: its own at once, and for the keeper any other's once an hour has
- * passed since the keeper first saw it (not since its commit, which can be days old). Each is started once: what is
- * started and first seen is kept only while the loss is open.
+ * Which of the open losses this machine runs now: its own at once, and for the keeper any other's once the wait of
+ * `keeperDue` is over, from when the keeper first saw it (not from its commit, which can be days old). Each is started
+ * once: what is started and first seen is kept only while the loss is open. A job's count of redos goes once no loss
+ * of it was open for a week, so an old clash does not stop a new one for ever.
  */
 export function dueLosses(
   open: Loss[],
   me: { installId: string; keeper: boolean },
   record: FolderRecord,
   now: Date,
+  keeperDue: (seen: Date) => Date = afterWorkingDay,
 ): { due: Loss[]; record: FolderRecord } {
   const seenLosses: Record<string, string> = {};
   const started = new Set<string>();
@@ -153,16 +160,28 @@ export function dueLosses(
       started.add(l.commit);
       continue;
     }
-    const mine = l.installId === me.installId;
     if (
-      mine ||
-      (me.keeper && now.getTime() - Date.parse(seen) >= KEEPER_WAIT_MS)
+      l.installId === me.installId ||
+      (me.keeper && now >= keeperDue(new Date(seen)))
     ) {
       due.push(l);
       started.add(l.commit);
     }
   }
-  return { due, record: { ...record, seenLosses, started: [...started] } };
+  const openKeys = new Set(open.map((l) => jobKey(l.job)));
+  const redone: Record<string, number> = {};
+  const redoneAt: Record<string, string> = {};
+  for (const [key, times] of Object.entries(record.redone)) {
+    const last = record.redoneAt[key];
+    const at = !last || openKeys.has(key) ? now.toISOString() : last;
+    if (now.getTime() - Date.parse(at) > KEEP_REDONE_MS) continue;
+    redone[key] = times;
+    redoneAt[key] = at;
+  }
+  return {
+    due,
+    record: { ...record, seenLosses, started: [...started], redone, redoneAt },
+  };
 }
 
 /**

@@ -7,7 +7,8 @@ import { nextStep, stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 import { JoinCard } from '../components/brain/JoinCard';
-import { CreateBrainForm, JoinSharedBrain } from './settings/BrainsSection';
+import { JoinSharedBrain } from '../components/brain/join/JoinChoice';
+import { CreateBrainForm } from './settings/BrainsSection';
 
 /**
  * First-run step 4: the create-brain form as a page, with the step strip and Back / Skip for now. A team's brain is

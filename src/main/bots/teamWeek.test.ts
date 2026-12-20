@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
-import type { BotPr, BotPrStatus } from '../services/AdoClient';
+import type { BotPr, BotPrStatus } from '../../shared/botTracker';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
 import { inParts } from '../test-helpers/trackerParts';
+import { prMarksOf } from '../trackers/azure/prLock';
 
 const NOW = Date.parse('2026-12-07T12:00:00Z');
 const DAY = 24 * 60 * 60_000;
@@ -32,6 +33,7 @@ const pr = (id: number, over: Partial<BotPr> = {}): BotPr => ({
   id,
   repo: 'api',
   repoId: 'r1',
+  keyRepo: null,
   title: `Change ${id}`,
   description: '',
   author: 'Bram Claes',
@@ -65,20 +67,24 @@ const fake = (over: Record<string, unknown> = {}) => {
       asked.push('closed');
       return [pr(9, { closedAt: iso(3) })];
     },
-    prStatuses: async (_p: string, _r: string, id: number) => {
+    prMarks: async (_p: string, _r: string, id: number) => {
       asked.push(`statuses ${id}`);
+      // The Azure DevOps statuses, as the tracker gives them back.
       return id === 12
-        ? [
-            status({
-              id: 1,
-              description: 'checking abc · Anna’s computer',
-              state: 'pending',
-            }),
-            status({ id: 2 }),
-            // Older than a week, and another kind's status: left out.
-            status({ id: 3, version: 1, createdAt: iso(9) }),
-            status({ id: 4, genre: 'other' }),
-          ]
+        ? prMarksOf(
+            [
+              status({
+                id: 1,
+                description: 'checking abc · Anna’s computer',
+                state: 'pending',
+              }),
+              status({ id: 2 }),
+              // Older than a week, and another kind's status: left out.
+              status({ id: 3, version: 1, createdAt: iso(9) }),
+              status({ id: 4, genre: 'other' }),
+            ],
+            null,
+          )
         : [];
     },
     'repos.list': async () => {
@@ -132,7 +138,8 @@ const fake = (over: Record<string, unknown> = {}) => {
 describe('what the bots did on every computer this week', () => {
   const read = (bots: BotPage[], t: never) =>
     readTeamWeek(t, {
-      adoProject: 'Shellie',
+      trackerName: 'Azure DevOps',
+      place: 'Shellie',
       bots,
       now: NOW,
       itemUrl: (id) => `https://ado.example/wi/${id}`,
@@ -237,6 +244,116 @@ describe('what the bots did on every computer this week', () => {
     expect(Math.min(...asked[0])).toBe(51);
   });
 
+  describe('a bot that starts on merged pull requests', () => {
+    const merged = { commit: 'c', onto: null };
+
+    it('its marks on the week’s merged pull requests, with whose computer', async () => {
+      const refs: string[] = [];
+      const { t, asked } = fake({
+        open: async () => [pr(12)],
+        closed: async () => [
+          pr(9, { closedAt: iso(3), merged }),
+          pr(8, { closedAt: iso(4), merged }),
+          // Abandoned: no bot of this kind reads it.
+          pr(7, { closedAt: iso(1) }),
+        ],
+        refsWithCreator: async (
+          _p: string,
+          repo: string,
+          _prefix: string,
+          pick: (names: string[]) => string[],
+        ) => {
+          refs.push(repo);
+          return pick([
+            'shellie/bots/wiki-keeper/pr-9',
+            'shellie/bots/wiki-keeper/pr-7',
+            // Merged before the week.
+            'shellie/bots/wiki-keeper/pr-2',
+            'shellie/bots/ci-fixer/build-9',
+          ]).map((name) => ({ name, creator: 'Anna Peeters' }));
+        },
+      });
+      const week = await read([page('wiki-keeper')], t);
+      expect(week.did).toEqual([
+        {
+          at: iso(3),
+          botId: 'wiki-keeper',
+          kind: 'merged-read',
+          what: 'pull request 9: Change 9',
+          by: 'Anna Peeters',
+          url: 'https://ado.example/pr/9',
+        },
+      ]);
+      expect(week.unread).toEqual([]);
+      expect(refs).toEqual(['r1']);
+      expect(asked).toEqual([]);
+    });
+
+    it('on GitHub #3 of two repositories are two, and the repositories asked are bounded', async () => {
+      const refs: string[] = [];
+      const { t } = fake({
+        open: async () => [],
+        closed: async () =>
+          Array.from({ length: 30 }, (_, i) =>
+            pr(3, {
+              repo: `web${i}`,
+              repoId: `web${i}`,
+              keyRepo: `web${i}`,
+              closedAt: iso(1 + i / 100),
+              merged,
+              url: `u${i}`,
+            }),
+          ),
+        refsWithCreator: async (_p: string, repo: string) => {
+          refs.push(repo);
+          return repo === 'web1'
+            ? [{ name: 'shellie/bots/wiki-keeper/pr-3', creator: null }]
+            : [];
+        },
+      });
+      const week = await read([page('wiki-keeper')], t);
+      expect(week.did.map((d) => [d.what, d.url])).toEqual([
+        ['pull request web1#3: Change 3', 'u1'],
+      ]);
+      expect(refs).toHaveLength(REPOS_READ);
+    });
+
+    it('shows them also when only the reviewer’s marks could not be read', async () => {
+      const { t } = fake({
+        closed: async () => [pr(9, { closedAt: iso(3), merged })],
+        prMarks: async () => {
+          throw new Error('denied');
+        },
+        refsWithCreator: async () => [
+          { name: 'shellie/bots/wiki-keeper/pr-9', creator: null },
+        ],
+      });
+      const week = await read([page('pr-reviewer'), page('wiki-keeper')], t);
+      expect(week.unread).toEqual(['pull requests']);
+      expect(week.did.map((d) => d.kind)).toContain('merged-read');
+    });
+
+    it('says so when the marks, or the pull requests, could not be read', async () => {
+      const denied = fake({
+        closed: async () => [pr(9, { closedAt: iso(3), merged })],
+        refsWithCreator: async () => {
+          throw new Error('denied');
+        },
+      });
+      expect((await read([page('wiki-keeper')], denied.t)).unread).toEqual([
+        'merged pull requests',
+      ]);
+      const down = fake({
+        closed: async () => {
+          throw new Error('offline');
+        },
+      });
+      await expect(read([page('wiki-keeper')], down.t)).rejects.toThrow(
+        'could not be asked',
+      );
+    });
+  });
+
   it('asks only what the crew can have done, says what it could not read, and fails when nothing could be read', async () => {
     const { t, asked } = fake();
     expect((await read([triage], t)).did.map((d) => d.kind)).toEqual([
@@ -262,6 +379,92 @@ describe('what the bots did on every computer this week', () => {
     });
     await expect(read([triage], down.t)).rejects.toThrow(
       'Azure DevOps could not be asked what the bots did',
+    );
+  });
+
+  it('on GitHub: #3 of two repositories are two, items link to their repository, only build marks are read', async () => {
+    const picked: string[][] = [];
+    const urls: (string | null)[] = [];
+    const { t } = fake({
+      open: async () => [
+        pr(3, {
+          repo: 'web',
+          repoId: 'web',
+          keyRepo: 'web',
+          url: 'https://github.com/acme/web/pull/3',
+        }),
+        pr(3, {
+          repo: 'api',
+          repoId: 'api',
+          keyRepo: 'api',
+          source: 'bot/ci-fix-31',
+          url: 'https://github.com/acme/api/pull/3',
+        }),
+      ],
+      closed: async () => [],
+      prMarks: async () => [],
+      refsWithCreator: async (
+        _p: string,
+        _r: string,
+        _prefix: string,
+        pick: (names: string[]) => string[],
+      ) => {
+        const all = [
+          'shellie/bots/ci-fixer/build-31',
+          'shellie/bots/pr-reviewer/pr-web-3-abc',
+          'shellie/bots/ci-fixer/build-20',
+        ];
+        // GitHub reads a tagger per ref it is asked for: only the build marks, newest first.
+        const kept = pick(all);
+        picked.push(kept);
+        return kept.map((name) => ({ name, creator: 'Anna Peeters' }));
+      },
+      markedItems: async () => [
+        {
+          id: 412,
+          repo: 'web',
+          title: 'Reorder a past order',
+          tags: ['triaged'],
+          changedDate: iso(4),
+        },
+      ],
+    });
+    const week = await readTeamWeek(t, {
+      trackerName: 'GitHub',
+      place: 'acme',
+      bots: [triage, page('pr-reviewer'), page('ci-fixer')],
+      now: NOW,
+      itemUrl: (id, repo) => {
+        const url = `https://github.com/acme/${repo}/issues/${id}`;
+        urls.push(url);
+        return url;
+      },
+    });
+    expect(picked).toEqual([
+      ['shellie/bots/ci-fixer/build-31', 'shellie/bots/ci-fixer/build-20'],
+    ]);
+    expect(week.did.map((d) => [d.kind, d.what, d.by, d.url])).toEqual([
+      [
+        'build-read',
+        'CI 20261206.3',
+        'Anna Peeters',
+        'https://ado.example/build/31',
+      ],
+      [
+        'fix-opened',
+        'pull request api#3: Change 3',
+        'Bram Claes',
+        'https://github.com/acme/api/pull/3',
+      ],
+      [
+        'item-checked',
+        'web#412: Reorder a past order',
+        null,
+        'https://github.com/acme/web/issues/412',
+      ],
+    ]);
+    expect(week.did.find((d) => d.kind === 'fix-opened')?.botId).toBe(
+      'ci-fixer',
     );
   });
 });

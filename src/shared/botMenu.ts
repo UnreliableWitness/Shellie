@@ -192,7 +192,7 @@ export function readMenu(
     case 'wiki':
       return {
         name: 'The wiki',
-        what: 'The pages of the project’s wiki in Azure DevOps.',
+        what: 'The pages of the project’s wiki.',
       };
   }
 }

@@ -84,6 +84,8 @@ export type BrainAction =
   /** The Sources page: Refresh all, and a step of a source's panel (with `step` and `source`, fixed ids). */
   | 'sources-refresh-all'
   | 'sources-action'
+  /** A step that helps a brain in a Teams folder (with `step`, a fixed id). */
+  | 'teams-help'
   /** Pictures: a re-evaluation queued (source panel or Health), a drop accepted with Fine, I know. */
   | 'reevaluate'
   | 'accept-drop'

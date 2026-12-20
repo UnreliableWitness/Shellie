@@ -193,6 +193,32 @@ describe('BrainNewScreen', () => {
     ).toBeNull();
   });
 
+  it('joining is a choice of two ways while Teams sharing is on', async () => {
+    installFakeApi();
+    useStore.setState({ settings: { ...settings(), teamsSharing: true } });
+    render(<BrainNewScreen way="join" />);
+    expect(
+      screen.queryByRole('textbox', { name: 'Join a shared brain' }),
+    ).toBeNull();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Join through Teams' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      way: 'teams',
+      from: 'get-started',
+    });
+    useStore.setState({ screen: { kind: 'brain-new', from: 'get-started' } });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Join through git' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      way: 'git',
+      from: 'get-started',
+    });
+  });
+
   it('the create form offers joining', async () => {
     installFakeApi();
     render(<BrainNewScreen />);

@@ -23,3 +23,33 @@ export class TrackerError extends Error {
     this.name = 'TrackerError';
   }
 }
+
+/**
+ * The tracker's request limit is reached (GitHub's 403 with no requests left, or 429): a call of kind `http` that
+ * works again later. Nothing about the target or the token is wrong, so a bot run that meets it is a setup failure.
+ */
+export class TrackerRateLimited extends TrackerError {
+  constructor(message: string, status?: number) {
+    super('http', message, status);
+  }
+}
+
+/**
+ * The tracker would not say who the team is, for a reason worth showing as it is (GitHub lists a repository's
+ * collaborators only to someone with push access). Nobody counts as team; the message says why.
+ */
+export class TrackerTeamUnread extends TrackerError {
+  constructor(message: string, status?: number) {
+    super('http', message, status);
+  }
+}
+
+/**
+ * A wiki there is nothing to read in, for a reason worth showing as it is: it has no pages yet, none in
+ * Markdown, or it is switched off. A call of kind `http`: the sign-in is fine, and asking again gives the same answer until a person acts.
+ */
+export class TrackerNoWikiPages extends TrackerError {
+  constructor(message: string) {
+    super('http', message);
+  }
+}

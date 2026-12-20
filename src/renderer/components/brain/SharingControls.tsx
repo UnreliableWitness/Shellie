@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { BrainSharing, BrainView } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
+import { isFolderHome } from '../../../shared/brainShare';
 import { api } from '../../api';
 import { orgName } from './sharing';
 
@@ -9,7 +10,7 @@ type Step = null | 'ask' | 'stop' | 'take' | 'leave';
 /** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
 const signedInAs = (sharing: BrainSharing): string =>
-  sharing.home !== 'repo'
+  sharing.home !== 'repo' // Azure DevOps homes and a Teams folder sign in nowhere
     ? ''
     : sharing.signIn?.kind === 'gh'
       ? `, signed in as ${sharing.signIn.user} (GitHub CLI)`
@@ -161,11 +162,19 @@ export function SharingControls({ brain }: { brain: BrainView }) {
     }
   };
   const id = `keeper-${brain.id}`;
+  const teams = isFolderHome(sharing);
   return (
     <div className="small">
       <div>
-        Shared on {orgName(sharing.homeOrganizationUrl)}/{sharing.homeProject}
-        {signedInAs(sharing)}. Keeper: {keeper.me ? 'you' : keeper.name}.
+        {teams ? (
+          `Shared through a Teams folder, kept by ${keeper.me ? 'you' : keeper.name}.`
+        ) : (
+          <>
+            Shared on {orgName(sharing.homeOrganizationUrl)}/
+            {sharing.homeProject}
+            {signedInAs(sharing)}. Keeper: {keeper.me ? 'you' : keeper.name}.
+          </>
+        )}
       </div>
       <div className="row">
         {keeper.me && keeper.members.length > 0 && (
@@ -228,9 +237,10 @@ export function SharingControls({ brain }: { brain: BrainView }) {
         <div className="conn-confirm" role="status">
           <span>
             This brain becomes local again. Its folder and history stay; what
-            colleagues already have stays with them. The repo stays; delete it{' '}
-            {sharing.home === 'repo' ? 'on its host' : 'in Azure DevOps'} to end
-            it for everyone.
+            colleagues already have stays with them.{' '}
+            {teams
+              ? 'The Teams folder stays; delete it in Teams to end it for everyone.'
+              : `The repo stays; delete it ${sharing.home === 'repo' ? 'on its host' : 'in Azure DevOps'} to end it for everyone.`}
           </span>
           <button
             type="button"
@@ -254,8 +264,9 @@ export function SharingControls({ brain }: { brain: BrainView }) {
       {step === 'leave' && (
         <div className="conn-confirm" role="status">
           <span>
-            Leave this brain? Colleagues keep it. Your copy stops syncing and is
-            archived, or deleted.
+            {teams
+              ? 'Leave this brain? Your copy stays on this computer, archived, unless you delete it. The Teams folder stays as it is, and colleagues keep the brain.'
+              : 'Leave this brain? Colleagues keep it. Your copy stops syncing and is archived, or deleted.'}
           </span>
           <label className="row small">
             <input
@@ -263,7 +274,9 @@ export function SharingControls({ brain }: { brain: BrainView }) {
               checked={withFolder}
               onChange={(e) => setWithFolder(e.target.checked)}
             />
-            Also delete the folder
+            {teams
+              ? "Also delete the brain's folder on this computer"
+              : 'Also delete the folder'}
           </label>
           <button
             type="button"

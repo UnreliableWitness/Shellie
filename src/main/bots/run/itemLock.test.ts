@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TRIAGE_OPS } from '../../../shared/botTags';
+import type { BotItem } from '../../../shared/botTracker';
+import { itemLock } from './itemLock';
+
+const tokenOf = (who: 'A' | 'B') => (who === 'A' ? 'aaaaaa' : 'bbbbbb');
+
+/**
+ * One issue on a tracker that tests the revision and writes in two calls (GitHub): a write passes the test at once
+ * and lands after `lag[who]` milliseconds.
+ */
+function race(
+  settle: number | undefined,
+  lag: { A: number; B: number },
+  // GitHub was seen to merge two label writes of one moment: both marks end up on the issue.
+  merge = false,
+) {
+  const issue = { rev: 1000, tags: [] as string[] };
+  const item = (): BotItem => ({
+    id: 3,
+    rev: issue.rev,
+    project: 'web',
+    repo: 'web',
+    type: 'Issue',
+    title: 'Issue 3',
+    state: 'Open',
+    tags: [...issue.tags],
+    createdDate: '2026-12-17T08:00:00Z',
+    changedDate: '2026-12-17T08:00:00Z',
+    changedBy: null,
+    closedDate: null,
+  });
+  const lock = (who: 'A' | 'B') =>
+    itemLock(
+      {
+        tracker: {
+          items: { forBot: async () => item() },
+          marks: {
+            claimSettleMs: settle,
+            async updateItemTags(_id, rev, tags) {
+              if (rev !== issue.rev) return 'moved';
+              await new Promise((r) => setTimeout(r, lag[who]));
+              // A claim write lands beside the other claim; any other write replaces the tags.
+              const claiming = tags.includes(`triaging-${tokenOf(who)}`);
+              issue.tags =
+                merge && claiming
+                  ? [...new Set([...issue.tags, ...tags])]
+                  : tags;
+              issue.rev += 1000;
+              return 'ok';
+            },
+          },
+        },
+        now: () => Date.now(),
+        claimToken: () => tokenOf(who),
+      },
+      'Shellie',
+      TRIAGE_OPS,
+    );
+  const claim = (who: 'A' | 'B', found: BotItem) =>
+    lock(who).claim(found, { takeOver: false, posting: false });
+  return { item, claim, issue };
+}
+
+describe('itemLock on a tracker that tests and writes apart', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('lets one of two claims through when the second write lands before the first read-back', async () => {
+    const r = race(3000, { A: 0, B: 1000 });
+    const seen = r.item();
+    // Both tested the same revision; B's write lands a second after A's.
+    const a = r.claim('A', seen);
+    const b = r.claim('B', seen);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const won = [await a, await b].map((h) => h !== null);
+    expect(won).toEqual([false, true]);
+    expect(r.issue.tags).toEqual(['triaging', 'triaging-bbbbbb']);
+  });
+
+  for (const lag of [
+    { A: 0, B: 1000 },
+    { A: 1000, B: 0 },
+  ])
+    it(`lets exactly one through when both marks end up on the issue (A lands after ${lag.A} ms, B after ${lag.B} ms)`, async () => {
+      const r = race(3000, lag, true);
+      const seen = r.item();
+      const a = r.claim('A', seen);
+      const b = r.claim('B', seen);
+      await vi.advanceTimersByTimeAsync(20_000);
+      const [ha, hb] = [await a, await b];
+      // The smallest mark wins, whoever wrote last; the loser took off its own mark only.
+      expect([ha !== null, hb !== null]).toEqual([true, false]);
+      expect(r.issue.tags).toEqual(['triaging', 'triaging-aaaaaa']);
+      // The winner's revision is the one after the loser's clean-up, so its release still finds it.
+      const done = ha!.release(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      await done;
+      expect(r.issue.tags).toEqual([]);
+    });
+
+  it('lets one through on a tracker that accepted both writes (Azure DevOps, 200 and 200)', async () => {
+    const r = race(undefined, { A: 0, B: 0 }, true);
+    const seen = r.item();
+    const a = r.claim('A', seen);
+    const b = r.claim('B', seen);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([await a, await b].map((h) => h !== null)).toEqual([true, false]);
+    expect(r.issue.tags).toEqual(['triaging', 'triaging-aaaaaa']);
+  });
+
+  it('would let both through without the wait', async () => {
+    const r = race(undefined, { A: 0, B: 1000 });
+    const seen = r.item();
+    const a = r.claim('A', seen);
+    const b = r.claim('B', seen);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await a, await b].map((h) => h !== null)).toEqual([true, true]);
+  });
+
+  it('turns away a claim that tests the revision after the first write', async () => {
+    const r = race(3000, { A: 0, B: 0 });
+    const seen = r.item();
+    const a = r.claim('A', seen);
+    await vi.advanceTimersByTimeAsync(100);
+    // A's write has landed; B still holds the item as it read it before.
+    const b = r.claim('B', seen);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await a, await b].map((h) => h !== null)).toEqual([true, false]);
+    expect(r.issue.tags).toEqual(['triaging', 'triaging-aaaaaa']);
+  });
+});

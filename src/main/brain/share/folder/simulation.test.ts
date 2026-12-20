@@ -326,6 +326,8 @@ async function runSeed(seed: number): Promise<string[]> {
       me: { installId: l.id, keeper: l.keeper },
       now: new Date(clock),
       mayStillSend: async () => true,
+      // an hour, not the working day of the app: the clock here covers hours
+      keeperDue: (seen) => new Date(seen.getTime() + 60 * 60_000),
     });
     log(
       `sync ${l.id}: ${r.outcome}, sent ${r.sent}, read ${r.read}, waiting ${r.waiting.length}, ` +

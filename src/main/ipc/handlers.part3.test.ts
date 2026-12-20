@@ -1605,6 +1605,78 @@ describe('handlers: work item on start', () => {
     ).toBe('Move to In Progress');
   }, 20_000);
 
+  it('reads the work item and its states once for the label and the update', async () => {
+    const hx = await harness();
+    const { client, update } = await connected(hx);
+    const forStart = vi.mocked(client.workItemForStart);
+    const typeStates = vi.mocked(client.typeStates);
+    const { finished, state } = await createAndWait(hx);
+    expect(finished.ok).toBe(true);
+    expect(forStart).toHaveBeenCalledTimes(1);
+    expect(typeStates).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith(48231, {
+      state: 'Doing',
+      assignedTo: 'me@x.com',
+    });
+    expect(
+      state?.steps.find((s) => s.def.kind === 'work-item')?.def.detail,
+    ).toBe(`To Do ${String.fromCharCode(0x2192)} Doing, assigned to you`);
+  });
+
+  it('starts the label read while the item details are still being read', async () => {
+    const hx = await harness();
+    const { client } = await connected(hx);
+    const forStart = vi.mocked(client.workItemForStart);
+    let startedBefore: boolean | undefined;
+    vi.spyOn(client, 'workItemDetails').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      startedBefore = forStart.mock.calls.length > 0;
+      throw new Error('offline');
+    });
+    await createAndWait(hx);
+    expect(startedBefore).toBe(true);
+  });
+
+  it('reads again in the update step when the label read failed', async () => {
+    const hx = await harness();
+    const { client, update } = await connected(hx);
+    const forStart = vi.mocked(client.workItemForStart);
+    forStart.mockRejectedValueOnce(new Error('offline'));
+    const { finished } = await createAndWait(hx);
+    expect(finished.ok).toBe(true);
+    expect(forStart).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledWith(48231, {
+      state: 'Doing',
+      assignedTo: 'me@x.com',
+    });
+  });
+
+  it('reads the work item again on a retry', async () => {
+    const hx = await harness();
+    const { client, update } = await connected(hx);
+    hx.failSetup();
+    const { t, finished } = await createAndWait(hx);
+    expect(finished.ok).toBe(false);
+    const forStart = vi.mocked(client.workItemForStart);
+    forStart.mockClear();
+    update.mockClear();
+    hx.fixSetup();
+    // The retry resumes past the work item step; run that step alone to see what it reads.
+    vi.spyOn(hx.services.runner, 'run').mockImplementationOnce(
+      async (plan, hooks) => {
+        await hooks.updateWorkItem!();
+        hooks.onEvent({ taskId: plan.taskId, type: 'finished', ok: true });
+        return { ok: true };
+      },
+    );
+    const retried = hx.setupDone();
+    await hx.h['tasks:retrySetup'](t.id);
+    await retried;
+    // Once for the label, once for the update.
+    expect(forStart).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('looks up the unique name for a connection saved before it was stored', async () => {
     const hx = await harness();
     const { c, update } = await connected(hx);

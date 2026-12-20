@@ -624,6 +624,9 @@ describe('team row', () => {
     expect(text({ status: 'held', heldReason: 'unchecked' })).toBe(
       "Sending is held: the changes couldn't be checked for secrets.",
     );
+    expect(text({ status: 'held', heldReason: 'scrub' })).toBe(
+      'Nothing is sent until you remove the secret again.',
+    );
     expect(text({ status: 'unreachable', ahead: 2 })).toBe(
       "Shellie can't reach acme; 2 changes wait to be sent.",
     );
@@ -669,6 +672,113 @@ describe('team row', () => {
     );
     expect(r.tone).toBe('run');
     expect(r.state).toBe('Sending changes');
+  });
+
+  describe('through a Teams folder', () => {
+    const SINCE = '2026-12-18T09:00:00.000Z';
+    const row = (
+      over: object = {},
+      folder: object = {},
+      more: Partial<SourcesInput> = {},
+    ) =>
+      rowOf(
+        {
+          brain: brainView({
+            sharing: sharing({
+              home: 'folder',
+              folder: {
+                path: '/od/Shellie brain - X',
+                id: 'x',
+                installDir: 'anna-1',
+                waiting: [],
+                dirtySince: null,
+                dirtyFile: null,
+                missing: 0,
+                wholeError: null,
+                failedSince: null,
+                left: 0,
+                synced: true,
+                ...folder,
+              },
+              ...over,
+            }),
+          }),
+          ...more,
+        },
+        'team',
+      );
+    it('says what the page says, with the step that helps', () => {
+      const r = row({}, { missing: 1 });
+      expect(r).toMatchObject({
+        tone: 'warn',
+        state: 'Files are gone from the Teams folder',
+        teams: 'fill',
+        needs: { text: 'Files are gone from the Teams folder.', button: '' },
+      });
+      expect(
+        row({}, { waiting: [{ from: 'bert', since: SINCE }] }).state,
+      ).toMatch(/^Waiting for a file from Bert, since /);
+      expect(row({}, { left: 1 })).toMatchObject({
+        teams: 'dismissLeft',
+        needs: {
+          text: '1 lost job was not run again. What it wrote can be added again by hand.',
+        },
+      });
+      expect(
+        row({ status: 'held', heldReason: 'secret', heldFile: 'sources/a.md' })
+          .needs?.text,
+      ).toBe('Held: possible secret in sources/a.md. Open Health to scrub it.');
+    });
+    it('is up to date with nothing missing', () => {
+      const r = row({ lastPushAt: null });
+      expect(r.tone).toBe('ok');
+      expect(r.state).toBe('Shared through Teams · up to date');
+      expect(r.needs).toBeNull();
+      expect(r.teams).toBeUndefined();
+    });
+    it('says what it sends, or that it tries again', () => {
+      expect(row({ status: 'pending', ahead: 2 })).toMatchObject({
+        tone: 'run',
+        state: 'Sending 2 changes',
+        needs: null,
+      });
+      for (const ahead of [0, undefined])
+        expect(row({ status: 'pending', ahead })).toMatchObject({
+          tone: 'warn',
+          state: 'Not in sync yet · trying again',
+        });
+    });
+    it('says that an archived brain is not synced, with nothing to press', () => {
+      const r = rowOf(
+        {
+          brain: brainView({
+            archived: true,
+            sharing: sharing({ home: 'folder', status: 'noFolder' }),
+          }),
+        },
+        'team',
+      );
+      expect(r).toMatchObject({
+        tone: 'off',
+        state: 'Archived · not synced',
+        needs: null,
+        action: null,
+      });
+      expect(r.teams).toBeUndefined();
+    });
+    it('trouble comes before differences to settle, and those before all is well', () => {
+      expect(row({ status: 'noFolder' }, { missing: 2 })).toMatchObject({
+        tone: 'bad',
+        state: "Can't find the Teams folder",
+        teams: 'relink',
+      });
+      expect(row({}, { missing: 2 }, { conflicts: 1 }).state).toBe(
+        'Files are gone from the Teams folder',
+      );
+      expect(row({}, {}, { conflicts: 1 }).state).toBe(
+        '1 difference to settle',
+      );
+    });
   });
 
   it('otherwise in sync, last is the later of the last pull and push', () => {
@@ -780,7 +890,7 @@ describe('keeper row', () => {
   });
 
   it('says why when the project has no bots on purpose, else could not be read', () => {
-    const why = 'Bots for GitHub projects come in a later release.';
+    const why = 'The project has no bots here on purpose.';
     const r = rowOf({ bots: { ok: false, why } }, 'keeper');
     expect(r).toMatchObject({ tone: 'off', state: why, action: null });
     expect(rowOf({ bots: { ok: false } }, 'keeper')).toMatchObject({

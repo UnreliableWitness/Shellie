@@ -11,6 +11,7 @@ import { shortDate } from '../../format';
 import { BotAvatar } from './BotAvatar';
 import { ItemId } from './BotBits';
 import { botError } from './useBotActions';
+import { useTrackerWords } from './useBots';
 import { wordDiff } from './wordDiff';
 
 /** What a Brain keeper's run came to, for a row. */
@@ -25,6 +26,7 @@ export const KEEPER_SAID: Record<KeeperResult, string> = {
 export const pageName = (page: string) => page.replace(/^wiki\//, '');
 
 function Evidence({ e }: { e: KeeperEvidence }) {
+  const { item } = useTrackerWords();
   if (e.kind === 'pr') return <li>Pull request {e.id}</li>;
   if (e.kind === 'file')
     return (
@@ -45,7 +47,7 @@ function Evidence({ e }: { e: KeeperEvidence }) {
       <span className="keeper-quote">“{e.quote}”</span>
       <span className="muted">
         {' '}
-        {e.by ? `${e.by}, on the work item` : 'the work item'}
+        {e.by ? `${e.by}, on the ${item}` : `the ${item}`}
       </span>
     </li>
   );

@@ -22,6 +22,7 @@ import {
   computerOf,
 } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
+import { useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, duration, eur, plural } from '../format';
 import { activeConnection, useStore } from '../store';
@@ -140,14 +141,14 @@ function useLoaded<T>(
   return [s, () => setN((x) => x + 1)];
 }
 
-const openItem = (url: string | null) =>
+const openItem = (url: string | null, tracker: string) =>
   url && (
     <button
       type="button"
       className="btn"
       onClick={() => void api().invoke('shell:openExternal', url)}
     >
-      Open in Azure DevOps
+      Open in {tracker}
     </button>
   );
 
@@ -155,9 +156,12 @@ const openItem = (url: string | null) =>
 export function BotRunScreen({
   runId,
   itemId,
+  repo,
 }: {
   runId?: string;
   itemId?: number;
+  /** The repository the item's number counts in (GitHub). */
+  repo?: string;
 }) {
   const project = useStore((s) => activeConnection(s)?.id ?? null);
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
@@ -173,7 +177,12 @@ export function BotRunScreen({
   return runId !== undefined ? (
     <OwnRun project={project} runId={runId} back={back} />
   ) : (
-    <TeamRun project={project} itemId={itemId!} back={back} />
+    <TeamRun
+      project={project}
+      itemId={itemId!}
+      repo={repo ?? null}
+      back={back}
+    />
   );
 }
 
@@ -216,6 +225,7 @@ function OwnRun({
   runId: string;
   back: React.ReactNode;
 }) {
+  const words = useTrackerWords();
   const [retried, setRetried] = useState(false);
   const [posting, setPosting] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -233,7 +243,7 @@ function OwnRun({
         </div>
       </div>
     );
-  const { run, itemUrl, bot } = s.value;
+  const { run, itemUrl, bot, newer } = s.value;
   const rep = run.report;
   const custom = run.custom;
   const pr = run.pr;
@@ -294,7 +304,7 @@ function OwnRun({
         title={
           <>
             {bot ? `${bot.name} · ` : ''}
-            <ItemId id={run.itemId} /> {run.itemTitle}
+            <ItemId id={run.itemId} repo={run.repo} /> {run.itemTitle}
           </>
         }
         before={
@@ -318,26 +328,44 @@ function OwnRun({
                     Try it on a failed build
                   </button>
                 )
-              ) : (
+              ) : newer ? null : (
                 <button
                   type="button"
                   className="btn"
                   disabled={retried}
                   onClick={() => {
                     setRetried(true);
+                    setRefused(null);
                     void api()
-                      .invoke('bot:retry', project, run.itemId, run.botId)
-                      .catch(() => setRetried(false));
+                      .invoke(
+                        'bot:retry',
+                        project,
+                        run.itemId,
+                        run.botId,
+                        run.repo ?? null,
+                      )
+                      .catch((e: unknown) => {
+                        setRetried(false);
+                        setRefused(botError(e));
+                      });
                   }}
                 >
                   {retried ? 'Given to the bots again' : 'Try again'}
                 </button>
               ))}
-            {openItem(itemUrl)}
+            {openItem(itemUrl, words.tracker)}
           </>
         }
       />
       <div className="page-body bots-body">
+        {run.outcome === 'failed' && newer && (
+          <p className="muted small">{newer}</p>
+        )}
+        {run.outcome === 'failed' && refused && (
+          <p role="alert" className="text-red">
+            {refused}
+          </p>
+        )}
         <p className="muted small bot-where">{facts.join(' · ')}</p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
@@ -494,7 +522,7 @@ function OwnRun({
                       disabled={posting}
                       onClick={() => void postIt()}
                     >
-                      Post it to {itemName(run.itemId, run.itemTitle)}
+                      Post it to {itemName(run.itemId, run.itemTitle, run.repo)}
                     </button>
                     <span className="muted small">
                       {run.shadow
@@ -524,7 +552,7 @@ function OwnRun({
                 <strong>{customSaid(custom)}</strong>
                 <span className="muted">
                   {run.posted
-                    ? `No comment was written.${custom.tags.length > 0 ? ` The work item got ${custom.tags.join(', ')}.` : ''} It is not looked at again.`
+                    ? `No comment was written.${custom.tags.length > 0 ? ` The ${words.item} got ${custom.tags.join(', ')}.` : ''} It is not looked at again.`
                     : `Nothing was posted.${custom.tags.length > 0 ? ` It would add ${custom.tags.join(', ')}.` : ''}`}
                 </span>
               </div>
@@ -533,8 +561,8 @@ function OwnRun({
                 <strong>{KEEPER_SAID[run.keeper]}</strong>
                 <span className="muted">
                   {run.keeper === 'proposal' || run.keeper === 'question'
-                    ? 'It waits for you on the Bots page. Nothing was written to the work item but a tag, so it is not read twice.'
-                    : 'Nothing was proposed. The work item got a tag, so it is not read again.'}
+                    ? `It waits for you on the Bots page. Nothing was written to the ${words.item} but a tag, so it is not read twice.`
+                    : `Nothing was proposed. The ${words.item} got a tag, so it is not read again.`}
                 </span>
               </div>
             ) : (
@@ -595,13 +623,17 @@ function OwnRun({
                           ? 'The log of the failed step and the code. Shellie did not build or test this fix; the next build will.'
                           : wiki
                             ? wiki.change
-                              ? 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
+                              ? wiki.change.kind === 'new'
+                                ? 'The wiki had no page there when the bot read it. Whether the words are right is yours to judge.'
+                                : wiki.change.kind === 'append'
+                                  ? 'The passage goes at the end of the page; the rest of the page stays. Whether the words are right is yours to judge.'
+                                  : 'The passage was on the page, once, when the bot read it and again when it was saved. Whether the new words are right is yours to judge.'
                               : 'It found nothing in the wiki that the pull request made untrue.'
                             : custom.nothing
                               ? 'It had nothing to say.'
                               : pr
                                 ? 'Every comment is on a line the change has; Shellie left out the others.'
-                                : 'What it points at is in the comment: only pages, files and work items Shellie could open are kept there.'}
+                                : `What it points at is in the comment: only pages, files and ${words.items} Shellie could open are kept there.`}
                       </span>
                     ) : (
                       <span className="muted small">Nothing was kept.</span>
@@ -631,7 +663,7 @@ function OwnRun({
                       <span>
                         <ItemId id={c.id} />
                       </span>
-                      <span className="muted small">Work item</span>
+                      <span className="muted small">{words.Item}</span>
                     </div>
                   ))}
                 </section>
@@ -767,15 +799,18 @@ function Feedback({
 function TeamRun({
   project,
   itemId,
+  repo,
   back,
 }: {
   project: string;
   itemId: number;
+  repo: string | null;
   back: React.ReactNode;
 }) {
+  const words = useTrackerWords();
   const [s, reload] = useLoaded<BotTeamRun>(
-    () => api().invoke('bot:teamRun', project, itemId),
-    `${project}:item:${itemId}`,
+    () => api().invoke('bot:teamRun', project, itemId, repo),
+    `${project}:item:${repo ?? ''}#${itemId}`,
   );
   if (s.state !== 'ok') return <Waiting back={back} s={s} retry={reload} />;
   const t = s.value;
@@ -785,25 +820,26 @@ function TeamRun({
         inline
         title={
           <>
-            <ItemId id={t.itemId} /> {t.title}
+            <ItemId id={t.itemId} repo={t.repo} /> {t.title}
           </>
         }
         before={back}
-        commands={openItem(t.itemUrl)}
+        commands={openItem(t.itemUrl, words.tracker)}
       />
       <div className="page-body bots-body">
         <p className="muted small bot-where">
           {t.at
             ? `Triaged ${dateTime(t.at)} on ${computerOf(t.by)}`
             : 'Triaged on a colleague’s computer'}
-          {' · '}what Azure DevOps has; the run itself is kept on that computer
+          {' · '}what {words.tracker} has; the run itself is kept on that
+          computer
         </p>
         <div className="bot-cols">
           <section className="bot-main" aria-label="The comment">
             {t.comment ? (
               <>
                 <span className="bot-rail-label">
-                  The comment, as it is on the work item
+                  The comment, as it is on the {words.item}
                 </span>
                 <div className="card bot-comment-card">
                   <BotComment text={t.comment} />

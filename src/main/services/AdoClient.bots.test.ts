@@ -78,6 +78,7 @@ describe('bot reads and writes', () => {
       id: 7,
       rev: 12,
       project: 'Shellie',
+      repo: null,
       type: 'Issue',
       title: 'T',
       state: 'To Do',
@@ -570,6 +571,7 @@ describe('pull requests for a bot', () => {
         id: 9,
         repo: 'fenix export',
         repoId: 'r1',
+        keyRepo: null,
         title: 'Retry uploads',
         description: 'Three times.',
         author: 'Anna Peeters',
@@ -941,8 +943,8 @@ describe('what a bot that starts on a failed build asks', () => {
     expect(
       await client.refsUnder('Shellie', 'r1', 'shellie/bots/ci-fixer/'),
     ).toEqual([
-      'shellie/bots/ci-fixer/build-31',
-      'shellie/bots/ci-fixer/build-32',
+      { name: 'shellie/bots/ci-fixer/build-31', creator: null },
+      { name: 'shellie/bots/ci-fixer/build-32', creator: null },
     ]);
   });
 });
@@ -996,9 +998,7 @@ describe('what the team view asks', () => {
         ],
       },
     });
-    expect(
-      await client.refsWithCreator('Shellie', 'r1', 'shellie/bots/'),
-    ).toEqual([
+    expect(await client.refsUnder('Shellie', 'r1', 'shellie/bots/')).toEqual([
       { name: 'shellie/bots/ci-fixer/build-31', creator: 'Dries' },
       { name: 'shellie/bots/ci-fixer/build-32', creator: null },
     ]);

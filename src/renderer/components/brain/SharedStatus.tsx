@@ -1,14 +1,17 @@
 import { useState } from 'react';
-import type { BrainView } from '../../../shared/brain';
+import type { BrainSharing, BrainView } from '../../../shared/brain';
 import {
+  heldWords,
+  homeLabel,
+  isFolderHome,
   NEWER_SHELLIE,
   parseRepoUrl,
   repoFullName,
 } from '../../../shared/brainShare';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
+import { FolderLine } from './FolderStatus';
 import { GithubSignIn } from './GithubSignIn';
-import { orgName } from './sharing';
 
 const RAN_AGAIN_MS = 60 * 60 * 1000;
 
@@ -23,13 +26,14 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
   const [signingIn, setSigningIn] = useState(false);
   const s = brain.sharing;
   if (!s) return null;
-  const org = orgName(s.homeOrganizationUrl);
+  const org = homeLabel(s);
   const ahead = s.ahead ?? 0;
   // A brain signed in through Shellie's GitHub sign-in: main asked GitHub why the sign-in is refused.
   const shellie = s.signIn?.kind === 'shellie' ? s.signIn.user : null;
   const ended =
     s.status === 'unauthorized' && shellie !== null && s.signInEnded === true;
-  const text = {
+  // The other statuses are a Teams folder's, which has a line of its own.
+  const words: Partial<Record<BrainSharing['status'], string>> = {
     ok: 'Shared · up to date',
     pending: `Sending ${plural(ahead, 'change')}`,
     unreachable: `Can't reach ${org} · ${plural(ahead, 'change')} waiting`,
@@ -38,11 +42,9 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
       : shellie !== null && s.signInEnded === false
         ? `${shellie} can no longer open this repo`
         : `Can't sign in to ${org}`,
-    held:
-      s.heldReason === 'unchecked'
-        ? "Held: the changes couldn't be checked for secrets"
-        : `Held: possible secret in ${s.heldFile ?? 'a file'}`,
-  }[s.status];
+    held: heldWords(s),
+  };
+  const text = words[s.status];
   // Only while it is on, or for an hour after it ended.
   const ranAgain = brain.jobs.some(
     (j) =>
@@ -53,11 +55,12 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
         (j.endedAt !== null &&
           Date.now() - Date.parse(j.endedAt) < RAN_AGAIN_MS)),
   );
+  if (isFolderHome(s)) return <FolderLine brain={brain} ranAgain={ranAgain} />;
   return (
     <>
       <span
         role="status"
-        className={`small ${s.status === 'ok' ? 'muted' : 'brain-shared-warn'}`}
+        className={`small ${s.status !== 'ok' ? 'brain-shared-warn' : 'muted'}`}
       >
         {text}
         {ranAgain && ' · Ran a capture again'}

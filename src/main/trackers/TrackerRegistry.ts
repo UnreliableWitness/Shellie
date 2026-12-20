@@ -2,6 +2,7 @@ import { AdoClient } from '../services/AdoClient';
 import type { ConnectionStore } from '../services/ConnectionStore';
 import { AzureDevOpsTracker } from './AzureDevOpsTracker';
 import { GitHubClient } from './github/GitHubClient';
+import type { WikiClones } from './github/wiki';
 import { GitHubTracker } from './GitHubTracker';
 import { TrackerError } from './TrackerError';
 import type { Tracker } from './Tracker';
@@ -16,6 +17,8 @@ export class TrackerRegistry {
     private readonly fetchImpl: typeof fetch = fetch,
     /** Names of the repositories added to Shellie for a connection. */
     private readonly reposOf: (connectionId: string) => Promise<string[]>,
+    /** Where the clones of GitHub wikis are kept, and the git that makes them. */
+    private readonly wikiClones: Pick<WikiClones, 'git' | 'dir'>,
   ) {}
 
   /** The Azure DevOps client under a connection's tracker. Tests reach it through `adoClientOf`. */
@@ -51,12 +54,19 @@ export class TrackerRegistry {
         () => this.connections.token(connectionId),
         this.fetchImpl,
       );
-      tracker = new GitHubTracker(client, {
-        owner: c.github.owner,
-        ownerKind: c.github.ownerKind,
-        board: c.github.board,
-        repos: () => this.reposOf(connectionId),
-      });
+      tracker = new GitHubTracker(
+        client,
+        {
+          owner: c.github.owner,
+          ownerKind: c.github.ownerKind,
+          board: c.github.board,
+          repos: () => this.reposOf(connectionId),
+        },
+        {
+          ...this.wikiClones,
+          token: () => this.connections.token(connectionId),
+        },
+      );
     } else {
       tracker = new AzureDevOpsTracker(
         this.adoClient(connectionId),

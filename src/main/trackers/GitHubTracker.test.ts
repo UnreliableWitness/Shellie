@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { GitHubClient } from './github/GitHubClient';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { GitHubTracker } from './GitHubTracker';
 
-describe('GitHubTracker stand-ins', () => {
+describe('GitHubTracker without repositories', () => {
   const tracker = new GitHubTracker(
     {
       rest: vi.fn(),
@@ -15,14 +16,13 @@ describe('GitHubTracker stand-ins', () => {
       board: null,
       repos: async () => [],
     },
+    NO_WIKI_CLONES,
   );
-  it('says the wiki comes, and that bots come', async () => {
-    await expect(tracker.wiki.wikis('x')).rejects.toThrow(
-      'The wiki for GitHub projects comes in a later release.',
-    );
-    await expect(tracker.builds.failedBuilds('x', 'y')).rejects.toThrow(
-      'Bots for GitHub projects come in a later release.',
-    );
+  it('has no wikis and no builds, and asks nothing', async () => {
+    expect(await tracker.wiki.wikis('x')).toEqual([]);
+    expect(
+      await tracker.builds.failedBuilds('x', '2026-12-01T00:00:00Z'),
+    ).toEqual([]);
   });
 });
 
@@ -75,6 +75,7 @@ describe('GitHubTracker sprints', () => {
         board: b,
         repos: async () => [],
       },
+      NO_WIKI_CLONES,
     );
     return { tracker, graphql };
   };

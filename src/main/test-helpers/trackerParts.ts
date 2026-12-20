@@ -1,7 +1,19 @@
 /** For tests only: helpers to build a tracker out of fakes, in its parts. */
 
 import type { AdoClient } from '../services/AdoClient';
+import type { WikiClones } from '../trackers/github/wiki';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
+
+/** For a tracker whose wiki a test does not use: git refuses to run. */
+export const NO_WIKI_CLONES: WikiClones = {
+  git: {
+    run: async () => {
+      throw new Error('This test has no wiki clones');
+    },
+  },
+  dir: 'no-wiki-clones',
+  token: async () => 't',
+};
 
 /** The Azure DevOps client under a connection's tracker, for tests that spy on its calls. Production code goes through the tracker. */
 export function adoClientOf(
@@ -65,9 +77,11 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'keeperCandidates',
     'staleKeeperClaims',
     'markedItems',
-    'prStatuses',
-    'addPrStatus',
-    'deletePrStatus',
+    'prMarks',
+    'prClaim',
+    'prRelease',
+    'prMark',
+    'prForgive',
     'createRef',
     'deleteRef',
     'refsUnder',

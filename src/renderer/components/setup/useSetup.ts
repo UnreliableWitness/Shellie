@@ -11,11 +11,14 @@ import { useStore } from '../../store';
 export function useSetup({ run }: { run: boolean }): {
   report: SetupReport | null;
   checking: boolean;
+  /** The question on opening failed: nothing is known, and no report is on its way. */
+  failed: boolean;
   again(): void;
 } {
   const notify = useStore((s) => s.notify);
   const [report, setReport] = useState<SetupReport | null>(null);
   const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState(false);
   // Answers can cross (a `setup:changed` before the first answer): the newer report wins.
   const keepNewer = useCallback(
     (r: SetupReport) =>
@@ -30,7 +33,7 @@ export function useSetup({ run }: { run: boolean }): {
       .then((r) => {
         if (live && r) keepNewer(r);
       })
-      .catch(() => undefined);
+      .catch(() => live && setFailed(true));
     return () => {
       live = false;
       off();
@@ -47,5 +50,5 @@ export function useSetup({ run }: { run: boolean }): {
     );
   }, [notify, keepNewer]);
 
-  return { report, checking, again };
+  return { report, checking, failed, again };
 }

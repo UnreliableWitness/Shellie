@@ -12,13 +12,22 @@ import {
 import type { AdoWiki } from '../../../shared/brain';
 import type { ItemDetails } from '../../../shared/tracker';
 import { findSecrets } from '../../brain/secrets';
-import type { BotPr, BotPrVersion } from '../../services/AdoClient';
+import {
+  botItemKey,
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotPr,
+  type BotPrVersion,
+} from '../../../shared/botTracker';
 import type {
   ItemsPart,
   MarksPart,
   PullsPart,
+  TrackerWiki,
   WikiPart,
 } from '../../trackers/Tracker';
+import { marksIn } from '../marks';
 import { FetchFailed, NOT_FETCHED, type PrFolder } from '../pr/prepare';
 import {
   ItemFailure,
@@ -32,13 +41,19 @@ import {
   type RunDeps,
 } from '../run/driver';
 import type { Lock } from '../run/lock';
+import {
+  TrackerError,
+  TrackerNoWikiPages,
+  TrackerRateLimited,
+} from '../../trackers/TrackerError';
 import { placeWiki, type WikiFolder } from './prepare';
 import { wikiPrompt } from './prompt';
 import { checkWikiReport, isWikiReport } from './report';
 
 /**
- * A run of a bot that starts on a merged pull request and keeps the project's wiki true: once per pull request,
- * across computers.
+ * A run of a bot that starts on a merged pull request and keeps the wiki true: once per pull request, across
+ * computers. On Azure DevOps that is the project's wiki. On GitHub (`wikiPerRepo`) it is the wiki of the pull
+ * request's repository; one whose wiki cannot be used is left alone, unclaimed, and the look says so.
  *
  *   look     the project's pull requests completed after the bot's `since`, in a repository this computer has a
  *            clone of, that do not carry the bot's mark
@@ -54,17 +69,34 @@ import { checkWikiReport, isWikiReport } from './report';
  */
 export const MERGED_LOOKED = 50;
 export const NO_WIKI = 'The project has no wiki in Azure DevOps';
+const NO_REPO_WIKI = 'This repository has no wiki.';
 const PAGE_MOVED =
   'The page was changed by someone while the bot wrote; nothing was saved, and the pull request is read again later';
+const WIKI_BUSY =
+  'Others kept saving in the wiki while the bot saved; nothing was saved, and the pull request is read again later';
+const PART_READ =
+  'How this pull request was merged could not be told for certain: the bot may have read only a part of it';
+/** How often a save is tried when only other pages of a repository's wiki changed under it. */
+const SAVE_TRIES = 3;
+/** How long a wiki without pages is not asked again by the looks. */
+const NO_PAGES_MS = 60 * 60_000;
 
 export type MergedDeps = RunDeps & {
   tracker: {
     pulls: Pick<PullsPart, 'closed' | 'forBot' | 'workItems'>;
     items: Pick<ItemsPart, 'details'>;
     marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
-    wiki: Pick<WikiPart, 'wikis' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'>;
+    wiki: Pick<
+      WikiPart,
+      'wikis' | 'wiki' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'
+    >;
   };
-  /** The colleague's clone of a repository of the project, by its Azure DevOps name; null when there is none. */
+  /**
+   * Each repository has a wiki of its own (GitHub); left out, the project has one. `noPages` is the project's
+   * memory between looks: the repositories whose wiki had no pages, when that was asked, and what was answered.
+   */
+  wikiPerRepo?: { noPages: Map<string, { at: number; why: string }> };
+  /** The colleague's clone of a repository of the project, by the tracker's name for it; null when there is none. */
   clone: (repo: string) => Promise<string | null>;
   /** The pull request's folder (`preparePr` with what landed). */
   prepare: (o: {
@@ -81,66 +113,165 @@ export type MergedDeps = RunDeps & {
 };
 
 type Wiki = Pick<AdoWiki, 'id' | 'name'>;
-/** The wiki a bot changes: the project's own, or the first one published from a repository. */
+type FoundWiki = Wiki & Pick<TrackerWiki, 'unusable'>;
+/**
+ * The wiki a bot changes: with `repo` (GitHub) that repository's, else the project's own, or the first one published
+ * from a repository.
+ */
 export async function wikiOf(
-  d: { tracker: { wiki: Pick<WikiPart, 'wikis'> } },
-  adoProject: string,
-): Promise<Wiki | null> {
-  const all = await d.tracker.wiki.wikis(adoProject);
-  const wiki = all.find((w) => w.type === 'projectWiki') ?? all[0];
-  return wiki ? { id: wiki.id, name: wiki.name } : null;
+  d: { tracker: { wiki: Pick<WikiPart, 'wikis' | 'wiki'> } },
+  place: string,
+  repo: string | null,
+): Promise<FoundWiki | null> {
+  const { wiki: part } = d.tracker;
+  let wiki: TrackerWiki | null | undefined;
+  // One repository's wiki without asking about every other's.
+  if (repo !== null && part.wiki) wiki = await part.wiki(place, repo);
+  else {
+    const all = await part.wikis(place);
+    wiki =
+      repo !== null
+        ? all.find((w) => w.repositoryId.toLowerCase() === repo.toLowerCase())
+        : (all.find((w) => w.type === 'projectWiki') ?? all[0]);
+  }
+  return wiki
+    ? {
+        id: wiki.id,
+        name: wiki.name,
+        ...(wiki.unusable !== undefined && { unusable: wiki.unusable }),
+      }
+    : null;
 }
 
-type Merged = BotPr & { merged: { commit: string; onto: string | null } };
+type PerRepo = NonNullable<MergedDeps['wikiPerRepo']>;
+/** Why a repository's wiki cannot be used; null when it can. Throws when the tracker could not say. */
+async function whyUnusable(
+  d: Pick<MergedDeps, 'tracker' | 'now'>,
+  { noPages }: PerRepo,
+  place: string,
+  wiki: FoundWiki | null,
+): Promise<string | null> {
+  if (!wiki) return NO_REPO_WIKI;
+  if (wiki.unusable !== undefined) return wiki.unusable;
+  try {
+    await d.tracker.wiki.wikiPages(place, wiki.id);
+  } catch (e) {
+    if (!(e instanceof TrackerNoWikiPages)) throw e;
+    noPages.set(wiki.id, { at: d.now(), why: e.message });
+    return e.message;
+  }
+  noPages.delete(wiki.id);
+  return null;
+}
+
+/** For one look: why a repository's wiki cannot be used now, each asked once, and only when a pull request needs it. */
+function repoWikis(
+  d: Pick<MergedDeps, 'tracker' | 'now'>,
+  perRepo: PerRepo,
+  place: string,
+): (repo: string) => Promise<string | null> {
+  // Listed once for the look, where a tracker has no read of one wiki.
+  let listed: ReturnType<WikiPart['wikis']> | null = null;
+  const tracker = {
+    wiki: {
+      wikis: () => (listed ??= d.tracker.wiki.wikis(place)),
+      wiki: d.tracker.wiki.wiki?.bind(d.tracker.wiki),
+    },
+  };
+  const whys = new Map<string, string | null>();
+  const ask = async (repo: string): Promise<string | null> => {
+    const wiki = await wikiOf({ tracker }, place, repo);
+    const before =
+      wiki && wiki.unusable === undefined && perRepo.noPages.get(wiki.id);
+    if (before && d.now() - before.at < NO_PAGES_MS) return before.why;
+    // One wiki that cannot be read is no reason to leave the other repositories' pull requests.
+    return whyUnusable(d, perRepo, place, wiki).catch((e: unknown) => {
+      // The sign-in and the request limit are the same for every repository: the look fails.
+      if (
+        e instanceof TrackerRateLimited ||
+        (e instanceof TrackerError && e.kind === 'unauthorized')
+      )
+        throw e;
+      return e instanceof Error ? e.message : String(e);
+    });
+  };
+  return async (repo) => {
+    if (!whys.has(repo)) whys.set(repo, await ask(repo));
+    return whys.get(repo) ?? null;
+  };
+}
+
+type Merged = BotPr & {
+  merged: { commit: string; onto: string | null; unsure?: boolean };
+};
 const isMerged = (pr: BotPr): pr is Merged =>
   typeof pr.merged?.commit === 'string';
 
-/** The merged pull requests the bot should run on now, oldest first; with a note when it can run on none. */
+/** "Not for web: this repository has no wiki." */
+const notFor = (repo: string, why: string): string =>
+  `Not for ${repo}: ${/^(This|Your|The|Could) /.test(why) ? why.charAt(0).toLowerCase() + why.slice(1) : why}${why.endsWith('.') ? '' : '.'}`;
+
+/** The newest of each repository, so a busy one does not push the others out. */
+const newestPerRepo = (prs: Merged[]): Merged[] => {
+  const taken = new Map<string, number>();
+  return prs.filter((pr) => {
+    const n = (taken.get(pr.repo) ?? 0) + 1;
+    taken.set(pr.repo, n);
+    return n <= MERGED_LOOKED;
+  });
+};
+
+/**
+ * The merged pull requests the bot should run on now, oldest first; with a note when the project has no wiki, or
+ * `notFor`: a sentence per repository whose wiki cannot be used, when each has its own.
+ */
 export async function lookMerged(
-  d: Pick<MergedDeps, 'tracker' | 'clone'>,
+  d: Pick<MergedDeps, 'tracker' | 'clone' | 'now' | 'wikiPerRepo'>,
   o: {
-    adoProject: string;
+    place: string;
     bot: Pick<BotPage, 'id' | 'since'>;
-    /** Keys (`prKey`) this computer leaves for now. */
-    skip: number[];
+    /** Keys (`jobKey` of a `prKey`) this computer leaves for now. */
+    skip: string[];
   },
-): Promise<{ found: { itemId: number; takeOver: boolean }[]; note?: string }> {
-  if (!(await wikiOf(d, o.adoProject))) return { found: [], note: NO_WIKI };
-  const closed = (await d.tracker.pulls.closed(o.adoProject, o.bot.since))
-    .filter(isMerged)
-    .slice(0, MERGED_LOOKED)
-    .reverse();
-  const found: { itemId: number; takeOver: boolean }[] = [];
+): Promise<{ found: BotFound[]; note?: string; notFor?: string }> {
+  if (!d.wikiPerRepo && !(await wikiOf(d, o.place, null)))
+    return { found: [], note: NO_WIKI };
+  const merged = (await d.tracker.pulls.closed(o.place, o.bot.since)).filter(
+    isMerged,
+  );
+  const closed = (
+    d.wikiPerRepo ? newestPerRepo(merged) : merged.slice(0, MERGED_LOOKED)
+  ).reverse();
+  const whyNot = d.wikiPerRepo ? repoWikis(d, d.wikiPerRepo, o.place) : null;
+  const notes = new Map<string, string>();
+  const found: BotFound[] = [];
   const clones = new Map<string, string | null>();
-  const marks = new Map<string, Set<string>>();
+  const marks = marksIn(d.tracker.marks, o.place, mergedMarks(o.bot.id));
   for (const pr of closed) {
-    if (o.skip.includes(prKey(pr.id))) continue;
+    if (o.skip.includes(jobKey({ repo: pr.keyRepo, itemId: prKey(pr.id) })))
+      continue;
     if (!clones.has(pr.repo)) clones.set(pr.repo, await d.clone(pr.repo));
     // Left for a colleague's computer that has the repository.
     if (!clones.get(pr.repo)) continue;
-    if (!marks.has(pr.repoId))
-      marks.set(
-        pr.repoId,
-        new Set(
-          await d.tracker.marks.refsUnder(
-            o.adoProject,
-            pr.repoId,
-            mergedMarks(o.bot.id),
-          ),
-        ),
-      );
-    if (
-      marks
-        .get(pr.repoId)
-        ?.has(mergedMark(o.bot.id, pr.id).replace(/^refs\//, ''))
-    )
+    if (await marks.has(pr.repoId, mergedMark(o.bot.id, pr.id))) continue;
+    const why = (await whyNot?.(pr.repo)) ?? null;
+    if (why !== null) {
+      notes.set(pr.repo, notFor(pr.repo, why));
       continue;
-    found.push({ itemId: prKey(pr.id), takeOver: false });
+    }
+    found.push({
+      itemId: prKey(pr.id),
+      takeOver: false,
+      ...withRepo(pr.keyRepo),
+    });
   }
-  return { found };
+  return {
+    found,
+    ...(notes.size > 0 ? { notFor: [...notes.values()].sort().join(' ') } : {}),
+  };
 }
 
-type Found = { pr: Merged; wiki: Wiki; adoProject: string };
+type Found = { pr: Merged; wiki: Wiki; place: string };
 type Folder = PrFolder & { wiki: WikiFolder };
 type Made = { result: WikiResult; notes: string[] };
 
@@ -156,7 +287,7 @@ function mergedLock(
       // Of the computers that try, one makes it.
       if (
         !(await d.tracker.marks.createRef(
-          f.adoProject,
+          f.place,
           f.pr.repoId,
           mark,
           f.pr.merged.commit,
@@ -169,7 +300,7 @@ function mergedLock(
         release: async (wrote) => {
           if (!wrote)
             await d.tracker.marks
-              .deleteRef(f.adoProject, f.pr.repoId, mark, f.pr.merged.commit)
+              .deleteRef(f.place, f.pr.repoId, mark, f.pr.merged.commit)
               .catch(() => false);
         },
         failed: async () => undefined,
@@ -190,14 +321,33 @@ function mergedPath(
   d: MergedDeps,
   bot: Pick<BotPage, 'id' | 'name'>,
 ): BotPath<Found, Folder, Made> {
+  /** Why `find` found no wiki to change in the pull request's repository. */
+  let whyNot: string | null = null;
   return {
     async find(o) {
-      const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
+      whyNot = null;
+      const pr = await d.tracker.pulls.forBot(
+        o.place,
+        prOfKey(o.itemId),
+        o.repo,
+      );
       if (!pr || !isMerged(pr)) return null;
-      const wiki = await wikiOf(d, o.adoProject);
-      return wiki ? { pr, wiki, adoProject: o.adoProject } : null;
+      const wiki = await wikiOf(d, o.place, d.wikiPerRepo ? pr.repo : null);
+      // Before the claim: nothing is claimed and no agent runs for a wiki that cannot be used.
+      if (d.wikiPerRepo)
+        whyNot = await whyUnusable(d, d.wikiPerRepo, o.place, wiki);
+      return wiki && whyNot === null
+        ? { pr, wiki: { id: wiki.id, name: wiki.name }, place: o.place }
+        : null;
     },
-    gone: 'The pull request was not completed, or the project has no wiki in Azure DevOps',
+    get gone() {
+      return (
+        whyNot ??
+        (d.wikiPerRepo
+          ? 'The pull request was not merged, or it comes from a fork'
+          : 'The pull request was not completed, or the project has no wiki in Azure DevOps')
+      );
+    },
     lock: mergedLock(d, bot.id),
     about: (f) => ({ title: f.pr.title, record: { wiki: resultOf(f, null) } }),
     async prepare(f, job) {
@@ -209,11 +359,11 @@ function mergedPath(
         );
       const items: { id: number; details: ItemDetails }[] = [];
       if (blocks.reads.includes('work-items'))
-        for (const id of (
-          await d.tracker.pulls.workItems(job.adoProject, f.pr.repoId, f.pr.id)
+        for (const { repo, id } of (
+          await d.tracker.pulls.workItems(job.place, f.pr.repoId, f.pr.id)
         ).slice(0, 5)) {
           const details = await d.tracker.items
-            .details({ place: job.adoProject, id })
+            .details(botItemKey(job.place, repo, id))
             .catch(() => null);
           if (details) items.push({ id, details });
         }
@@ -242,15 +392,23 @@ function mergedPath(
       const wiki = await placeWiki(
         {
           paths: async () =>
-            (await d.tracker.wiki.wikiPages(job.adoProject, f.wiki.id)).map(
+            (await d.tracker.wiki.wikiPages(job.place, f.wiki.id)).map(
               (p) => p.path,
             ),
-          page: (p) => d.tracker.wiki.wikiPage(job.adoProject, f.wiki.id, p),
+          page: (p) => d.tracker.wiki.wikiPage(job.place, f.wiki.id, p),
         },
         { work: folder.work, wikiName: f.wiki.name, signal: job.signal },
       );
       return {
-        folder: { ...folder, wiki, notes: [...folder.notes, ...wiki.notes] },
+        folder: {
+          ...folder,
+          wiki,
+          notes: [
+            ...(f.pr.merged.unsure ? [PART_READ] : []),
+            ...folder.notes,
+            ...wiki.notes,
+          ],
+        },
       };
     },
     prompt: (folder, _f, job) =>
@@ -315,44 +473,57 @@ function mergedPath(
       const c = made.result.change;
       if (!c) return {};
       // Read here, right before the save: the change is made on the page as it is now, and the save names that text.
-      const now = await d.tracker.wiki.wikiPage(
-        f.adoProject,
-        f.wiki.id,
-        c.page,
-      );
+      const now = await d.tracker.wiki.wikiPage(f.place, f.wiki.id, c.page, {
+        fresh: true,
+      });
       const fits = applyWikiChange(now?.content ?? null, c);
       // The page moved under the change since the run read it: the pull request's own matter, said on its run.
       if (!fits.ok)
         throw new ItemFailure(
           `The page ${c.page} is no longer what the bot read: ${fits.why}`,
         );
-      const saved = await d.tracker.wiki.saveWikiPage(
-        f.adoProject,
-        f.wiki.id,
-        c.page,
-        fits.content,
-        {
-          etag: now?.etag ?? null,
-          comment: wikiSaveComment({
-            bot: bot.name,
-            prId: f.pr.id,
-            person: d.person,
-          }),
-        },
-      );
-      if (!saved.saved) {
+      const save = () =>
+        d.tracker.wiki
+          .saveWikiPage(f.place, f.wiki.id, c.page, fits.content, {
+            etag: now?.etag ?? null,
+            comment: wikiSaveComment({
+              bot: bot.name,
+              prId: f.pr.id,
+              person: d.person,
+            }),
+          })
+          .catch((e: unknown) => {
+            // A repository's wiki that refuses this save (the name, the page's encoding, no write access) refuses it
+            // the next time too: the pull request's own failure, not a run every hour.
+            if (
+              d.wikiPerRepo &&
+              e instanceof TrackerError &&
+              e.kind === 'http' &&
+              !(e instanceof TrackerRateLimited)
+            )
+              throw new ItemFailure(e.message);
+            throw e;
+          });
+      let saved = await save();
+      for (let tries = 1; !saved.saved; tries += 1) {
         // Someone saved the page in between: the pull request is read again later. The same text still there means
         // Azure DevOps will not take this save at all, and trying again every hour would change nothing.
         const after = await d.tracker.wiki
-          .wikiPage(f.adoProject, f.wiki.id, c.page)
+          .wikiPage(f.place, f.wiki.id, c.page)
           .catch(() => undefined);
         if (
           after !== undefined &&
           (after?.etag ?? null) === (now?.etag ?? null)
-        )
-          throw new ItemFailure(
-            `Azure DevOps did not take the change to ${c.page}; nothing was saved`,
-          );
+        ) {
+          if (!d.wikiPerRepo)
+            throw new ItemFailure(
+              `Azure DevOps did not take the change to ${c.page}; nothing was saved`,
+            );
+          // A GitHub wiki is saved as a whole: another page was saved first, and this one is still as it was read.
+          if (tries >= SAVE_TRIES) throw new SetupFailure(WIKI_BUSY);
+          saved = await save();
+          continue;
+        }
         throw new SetupFailure(PAGE_MOVED);
       }
       wrote();
@@ -384,7 +555,7 @@ export const postMergedTry = (
   d: MergedDeps,
   o: {
     project: string;
-    adoProject: string;
+    place: string;
     runId: string;
     bot: Pick<BotPage, 'id' | 'name'>;
   },
@@ -398,12 +569,12 @@ export async function forgiveMerged(
       marks: Pick<MarksPart, 'deleteRef'>;
     };
   },
-  o: { adoProject: string; itemId: number; botId: string },
+  o: { place: string; itemId: number; repo: string | null; botId: string },
 ): Promise<void> {
-  const pr = await d.tracker.pulls.forBot(o.adoProject, prOfKey(o.itemId));
+  const pr = await d.tracker.pulls.forBot(o.place, prOfKey(o.itemId), o.repo);
   if (!pr || !isMerged(pr)) return;
   await d.tracker.marks.deleteRef(
-    o.adoProject,
+    o.place,
     pr.repoId,
     mergedMark(o.botId, pr.id),
     pr.merged.commit,

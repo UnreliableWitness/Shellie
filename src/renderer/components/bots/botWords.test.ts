@@ -23,7 +23,13 @@ import {
   usageWords,
   waitingForYou,
   weekWords,
+  botsDo,
+  GITHUB_WORDS,
+  mayWords,
 } from './botWords';
+import { readyBot } from '../../../shared/bots';
+import { itemName } from '../../../shared/botPr';
+import { prKey } from '../../../shared/botPr';
 
 const at = (h: number, m: number) => new Date(2026, 11, 5, h, m).toISOString();
 const running = {
@@ -53,6 +59,38 @@ describe('how the bots are doing now, in the words of the boards', () => {
     expect(
       nowLine(botsView({ running: { ...running, kind: 'try' } }), null).text,
     ).toBe('Trying Triage on #418');
+  });
+  it('names the bot that works and, on GitHub, the repository; never Triage for another', () => {
+    const wiki = readyBot('wiki-keeper')!;
+    const bots = [
+      botCard({
+        bot: {
+          ...botCard().bot,
+          id: 'wiki-keeper',
+          name: 'Wiki keeper',
+          kind: 'custom',
+          blocks: wiki.blocks,
+        },
+      }),
+    ];
+    // Before the run is recorded: no title, no time.
+    const early = {
+      ...running,
+      runId: null,
+      itemTitle: null,
+      startedAt: null,
+      itemId: prKey(27),
+    };
+    const text = (over: object) =>
+      nowLine(botsView({ bots, running: { ...early, ...over } }), null).text;
+    expect(text({ botId: 'wiki-keeper', repo: 'web' })).toBe(
+      `Wiki keeper is reading ${itemName(prKey(27), null, 'web')}`,
+    );
+    expect(itemName(prKey(27), null, 'web')).toContain('web');
+    expect(text({ botId: 'wiki-keeper', repo: 'web', kind: 'try' })).toBe(
+      `Trying Wiki keeper on ${itemName(prKey(27), null, 'web')}`,
+    );
+    expect(text({ botId: 'gone' })).toMatch(/^A bot is reading /);
   });
   it('a colleague’s computer is working', () => {
     const team = botTeam({
@@ -432,5 +470,47 @@ describe('this computer’s limit for all projects', () => {
         }),
       ),
     ).not.toBeNull();
+  });
+});
+
+describe('words for a GitHub project', () => {
+  it('says GitHub and issue there, and Azure DevOps and work item elsewhere', () => {
+    expect(
+      nowLine(
+        botsView({ provider: 'github', off: 'The token is not allowed' }),
+        null,
+      ),
+    ).toMatchObject({
+      text: 'Your GitHub sign-in may not comment in Fenix Logistics.',
+    });
+    expect(botsDo(GITHUB_WORDS)).toBe(
+      'Bots read new issues, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.',
+    );
+    expect(botsDo()).toContain('new work items');
+    const triage = readyBot('triage')!;
+    expect(mayWords(triage, GITHUB_WORDS)).toEqual({
+      reads: 'May read the brain, the repositories and issues.',
+      writes: 'May write one comment and three tags on a new issue.',
+    });
+    expect(mayWords(triage).writes).toBe(
+      'May write one comment and three tags on a new work item.',
+    );
+    expect(mayWords(readyBot('wiki-keeper')!, GITHUB_WORDS).writes).toContain(
+      'wiki in GitHub',
+    );
+  });
+
+  it('names the repository an item counts in, where it has one', () => {
+    expect(itemName(3, 'Export', 'web')).toBe('web#3');
+    expect(itemName(3, 'Export')).toBe('#3');
+    expect(itemName(prKey(3), null, 'api')).toBe('pull request api#3');
+    expect(itemName(prKey(3))).toBe('pull request 3');
+    expect(
+      navMark(
+        botsView({
+          running: { ...running, itemId: 3, repo: 'web', itemTitle: 'x' },
+        }),
+      )?.note,
+    ).toBe('working on web#3');
   });
 });

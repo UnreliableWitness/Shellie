@@ -88,7 +88,9 @@ export function SecretsEnvCategory({
       void loadSecrets();
       void loadCopy();
     });
-    const offRepos = api().on('repos:changed', () => {
+    const offRepos = api().on('repos:changed', (repos) => {
+      // This repo was just removed (#531): nothing left to load.
+      if (!repos.some((r) => r.id === repo.id)) return;
       void loadSecrets();
       void loadCopy();
     });

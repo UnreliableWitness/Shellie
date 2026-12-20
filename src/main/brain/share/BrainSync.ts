@@ -6,19 +6,13 @@
  */
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
-import type { Brain, BrainJob, BrainSharing } from '../../../shared/brain';
-import { isAzureFile } from '../../../shared/brainAzure';
+import type { Brain, BrainSharing } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import { samePath } from '../../paths';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
-import {
-  jobTarget,
-  jobTargetOpts,
-  SQUASH_MESSAGE,
-  type JobRef,
-} from '../brainCommits';
+import { SQUASH_MESSAGE, type JobRef } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import type { BrainJobRunner } from '../jobs';
@@ -26,8 +20,14 @@ import { TICK_MS } from '../scheduler';
 import { absPath } from '../paths';
 import { READS_RECORD } from '../reads';
 import { recordRun, type RunRecorder } from '../runRecorder';
-import { readState, withBrainLock } from '../state';
-import { readShared } from './files';
+import { withBrainLock } from '../state';
+import {
+  captureNotes,
+  copySharedFacts,
+  enqueueAgain,
+  pickUpUncaptured,
+  sameJob,
+} from './afterSync';
 import {
   headOf,
   isRecord,
@@ -39,7 +39,6 @@ import {
   unsentRange,
   withPrivateIndex,
 } from './gitUtil';
-import { factsFromShared, isAutomatic } from './keeper';
 import { mergeServer } from './merge';
 import { unsentSecretFile } from './secretScan';
 
@@ -48,8 +47,6 @@ export const RAN_AGAIN =
 /** A job runs again at most this many times after a clash; the next clash fails it (two runs that both clashed). */
 const MAX_REPLAYS = 1;
 const PUSH_DELAY_MS = 2000;
-/** A colleague's source still uncaptured this long after it arrived is captured by the keeper. */
-const UNCAPTURED_MS = 3600_000;
 /** The brain's history from before it was shared (`shareBrain`), dropped after the first successful pull. */
 export const PRE_SHARE_REF = 'refs/shellie/pre-share';
 
@@ -58,7 +55,7 @@ export type SyncRunner = Pick<
   'enqueue' | 'jobs' | 'running' | 'fail' | 'release'
 >;
 
-type BrainSyncDeps = {
+export type BrainSyncDeps = {
   brains: BrainStore;
   git: GitClient;
   runner: () => SyncRunner;
@@ -84,9 +81,6 @@ type BrainSyncDeps = {
   /** The secrets scan of the unsent commits (`unsentSecretFile`; tests pass one that fails or races). */
   scanUnsent?: typeof unsentSecretFile;
 };
-
-const sameJob = (j: BrainJob, r: JobRef) =>
-  j.kind === r.kind && j.source === r.source && jobTarget(j) === r.target;
 
 const rejected = (e: unknown) =>
   /\[rejected\]|non-fast-forward|fetch first/i.test(errorMessage(e));
@@ -138,10 +132,10 @@ export class BrainSync {
     this.now = d.now ?? (() => new Date());
   }
 
-  /** The brain when it is shared and live. */
+  /** The brain when it is shared through git and live; a Teams folder brain is not this class's to sync. */
   private shared(id: string): Brain | null {
     const b = this.d.brains.get(id);
-    return b?.sharing && !b.archived ? b : null;
+    return b?.sharing && b.sharing.home !== 'folder' && !b.archived ? b : null;
   }
 
   private serial(id: string, fn: () => Promise<void>): Promise<void> {
@@ -171,7 +165,7 @@ export class BrainSync {
     // A merge that could not run leaves the status: it says how the server is, and the next pull tries again.
     const status = failureStatus(e);
     if (status === 'unreachable' || status === 'unauthorized')
-      this.report({ outcome: status, replays: 0 });
+      this.report(id, { outcome: status, replays: 0 });
     if (!status) return;
     const brain = this.d.brains.get(id);
     const was = brain?.sharing;
@@ -194,11 +188,19 @@ export class BrainSync {
   }
 
   /** One `brain.sync` event: no names, paths or URLs. */
-  private report(r: {
-    outcome: SyncOutcome['outcome'] | 'unreachable' | 'unauthorized';
-    replays: number;
-  }) {
-    this.d.event?.('brain.sync', { outcome: r.outcome, replays: r.replays });
+  private report(
+    id: string,
+    r: {
+      outcome: SyncOutcome['outcome'] | 'unreachable' | 'unauthorized';
+      replays: number;
+    },
+  ) {
+    const home = this.d.brains.get(id)?.sharing?.home;
+    this.d.event?.('brain.sync', {
+      ...(home && { home }),
+      outcome: r.outcome,
+      replays: r.replays,
+    });
   }
 
   /**
@@ -251,7 +253,7 @@ export class BrainSync {
       return work().then(
         (r) => {
           if (!r) return;
-          this.report(r);
+          this.report(id, r);
           this.logRun(id, startedAt, kind, r, byHand);
         },
         (e: unknown) => {
@@ -355,10 +357,10 @@ export class BrainSync {
           .catch(() => undefined);
       return merged;
     });
-    await this.copySharedFacts(id, dir);
+    await copySharedFacts(this.d, id, dir);
     const replays = this.runAgain(id, r.rerun);
-    this.captureNotes(id, r.notes);
-    await this.pickUpUncaptured(id, dir);
+    captureNotes(this.d.runner(), id, r.notes);
+    await pickUpUncaptured(this.d, id, dir, this.now());
     const status = this.d.brains.get(id)?.sharing?.status;
     await this.patch(id, {
       lastPullAt: this.now().toISOString(),
@@ -370,26 +372,6 @@ export class BrainSync {
             : 'ok',
     });
     return r.merged ? { outcome: 'merged', replays } : null;
-  }
-
-  /**
-   * The brain facts every machine shares (wiki link, last refresh and digest, skills version) as the server has them
-   * now go into the record. A skills version newer than this Shellie knows stops the brain's jobs (`shellieOutdated`),
-   * not its pulls.
-   */
-  private async copySharedFacts(id: string, dir: string) {
-    const shared = await readShared(dir).catch((e: unknown) => {
-      console.error('[brain] shared facts unreadable', errorMessage(e));
-      return null;
-    });
-    const b = this.d.brains.get(id);
-    if (!shared || !b) return;
-    const change = factsFromShared(b, shared);
-    if (!change) return;
-    await this.d.brains.patch(id, change);
-    // Jobs held for skills this Shellie did not know, or for OpenCode's, start once the brain is ready again.
-    if (change.templatesVersion !== undefined) this.d.runner().release(id);
-    this.d.changed(id);
   }
 
   /**
@@ -408,98 +390,10 @@ export class BrainSync {
         if (last) runner.fail(id, last.id, RAN_AGAIN);
         continue;
       }
-      runner.enqueue(id, ref.kind, ref.source, {
-        front: true,
-        replays: replays + 1,
-        ...jobTargetOpts(ref.kind, ref.target),
-        // The run log keeps who queued it first and why (a sync of a refresh stays on the wiki).
-        ...(last?.byHand && { byHand: true }),
-        ...(last?.cause && { cause: last.cause }),
-      });
+      enqueueAgain(runner, id, ref, last, replays + 1);
       queued++;
     }
     return queued;
-  }
-
-  /**
-   * The source notes a merge kept for this machine's outside edits that lost a clash: captured here, where the edit
-   * was made (the keeper's hour-later pick-up is for a colleague's source).
-   */
-  private captureNotes(id: string, notes: string[]) {
-    const runner = this.d.runner();
-    for (const note of notes) {
-      const pending = runner
-        .jobs(id)
-        .some(
-          (j) =>
-            j.kind === 'capture' && j.source === note && PENDING.has(j.status),
-        );
-      if (!pending) runner.enqueue(id, 'capture', note);
-    }
-  }
-
-  /**
-   * On the keeper's machine: sources (not the wiki mirror, not the Azure files) still uncaptured an hour after their last commit, with no
-   * job of this runner on them (queued, running, or one that failed: a person retries that), are captured in the
-   * background.
-   */
-  private async pickUpUncaptured(id: string, dir: string) {
-    const b = this.d.brains.get(id);
-    const installId = this.d.installId;
-    if (!b || !installId || !isAutomatic(b, installId)) return;
-    const { state } = await readState(dir);
-    if (!state) return;
-    const raw = ['-c', 'core.quotepath=off'];
-    const files = (
-      await this.d.git.run(dir, [...raw, 'ls-files', '-z', '--', 'sources'])
-    )
-      .split('\0')
-      .filter(
-        (p) =>
-          p.endsWith('.md') &&
-          !p.startsWith('sources/wiki/') &&
-          !isAzureFile(p),
-      );
-    const runner = this.d.runner();
-    const jobs = runner.jobs(id);
-    const waiting = files.filter(
-      (p) =>
-        !state.captured[p] &&
-        !jobs.some(
-          (j) =>
-            j.source === p && (PENDING.has(j.status) || j.status === 'failed'),
-        ),
-    );
-    if (!waiting.length) return;
-    const last = await this.lastCommitTimes(dir);
-    for (const p of waiting) {
-      const at = last.get(p) ?? 0;
-      if (!at || this.now().getTime() - at * 1000 <= UNCAPTURED_MS) continue;
-      runner.enqueue(id, 'capture', p, { background: true });
-    }
-  }
-
-  /** The time (seconds) of the newest commit that touched each path under sources/, from one `git log`. */
-  private async lastCommitTimes(dir: string): Promise<Map<string, number>> {
-    const log = await this.d.git.run(dir, [
-      '-c',
-      'core.quotepath=off',
-      'log',
-      '--format=%x01%ct',
-      // A merge names the paths it made itself (a clash's `-local` source), as `git log -- <path>` shows it.
-      '--cc',
-      '--name-only',
-      '--',
-      'sources',
-    ]);
-    const out = new Map<string, number>();
-    // Newest first: a path's first commit is its newest.
-    for (const block of log.split('\x01').slice(1)) {
-      const [time, ...paths] = block.split('\n');
-      for (const p of paths)
-        if (p && !out.has(p)) out.set(p, Number(time.trim()));
-    }
-    return out;
   }
 
   /** Null when nothing waited to be sent. */

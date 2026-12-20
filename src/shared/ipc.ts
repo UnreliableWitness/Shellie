@@ -15,6 +15,7 @@ import type {
   BrainSearchHit,
   BrainCounts,
   BrainSourceRow,
+  Brain,
   BrainView,
   BrainWiki,
   RefreshResult,
@@ -41,8 +42,11 @@ import type {
   BrainHome,
   BrainHomeInput,
   DiscoveredBrain,
+  FolderInspect,
+  FolderShareResult,
   JoinPreview,
   ShareStep,
+  TeamsLook,
 } from './brainShare';
 import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
@@ -880,14 +884,29 @@ export type Channels = {
    */
   'brain:scrub': {
     args: [brainId: string, value: string];
-    /** `files` changed; `skipped`: too large to scan. */
-    result: { files: number; skipped: number };
+    /**
+     * `files` changed; `skipped`: too large to scan. `sentBefore`: a Teams folder holds the value already, and `note`
+     * says what that means.
+     */
+    result: {
+      files: number;
+      skipped: number;
+      sentBefore?: boolean;
+      note?: string;
+      /** This scrub ended the hold of one that did not finish. */
+      released?: true;
+    };
   };
   /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
   'brain:scrubFound': {
     args: [brainId: string, files: string[]];
     /** `values` found and scrubbed; `files` changed by them. */
-    result: { values: number; files: number };
+    result: {
+      values: number;
+      files: number;
+      sentBefore?: boolean;
+      note?: string;
+    };
   };
   /** Every wiki page as the front page shows it, in its order. */
   'brain:pages': { args: [brainId: string]; result: BrainPageRow[] };
@@ -1144,21 +1163,60 @@ export type Channels = {
         repoUrl?: string;
         /** A token typed for that repo, after `needsToken`; kept encrypted in main, for this brain. */
         repoToken?: string;
+        /** The call that follows the /sync: it never queues another one, and answers `changed` when one is needed. */
+        afterSync?: true;
       },
     ];
     result:
       | { status: 'shared'; joinLink: string }
       | { status: 'secrets'; files: string[] }
       | { status: 'syncing' }
+      | { status: 'changed' }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
       | { status: 'needsToken'; host: string; tried: string[] };
   };
   /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home it carries the repo's address. */
-  'brain:joinLink': { args: [brainId: string]; result: string };
+  'brain:joinLink': { args: [brainId: string]; result: string | null };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
   /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
   'brain:runs': { args: [brainId: string]; result: BrainRunsView };
+  /**
+   * What the Teams guides check: OneDrive, git, the channel folders and the brains found in them. Asked again every few
+   * seconds while a guide waits.
+   */
+  'brain:teams:look': { args: []; result: TeamsLook };
+  /** A folder picked by hand, to share into or to join from. */
+  'brain:teams:inspect': { args: [path: string]; result: FolderInspect };
+  /** Opens the Teams or the OneDrive app. */
+  'brain:teams:open': { args: [what: 'teams' | 'onedrive']; result: void };
+  /** Shares a local brain through a folder of its own in `parent`, a Teams channel's folder; results as `brain:share`. */
+  'brain:shareFolder': {
+    args: [input: { brainId: string; parent: string; afterSync?: true }];
+    result: FolderShareResult;
+  };
+  /** Joins the brain in a Teams folder; `via` (telemetry only): the folder in the guide, or the "Your team has a brain" card. */
+  'brain:joinFolder': {
+    args: [input: { folder: string; via: 'folder' | 'card' }];
+    result: Brain;
+  };
+  /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
+  'brain:fillFolderAgain': { args: [brainId: string]; result: void };
+  /**
+   * The Teams folder of the brain is elsewhere now: the brain's folder, or the channel's it is in. Stored when it is
+   * this brain's, then synced; rejects with why it is not.
+   */
+  'brain:relinkFolder': {
+    args: [brainId: string, folder: string];
+    result: void;
+  };
+  /** The person saw that lost jobs were not run again: they are no longer counted. */
+  'brain:dismissLeft': { args: [brainId: string]; result: void };
+  /**
+   * Ends the hold of a secret's removal that did not finish (`heldReason: 'scrub'`) without doing it again, then syncs:
+   * what waits is sent, that secret too if it is still in it. Rejects when the brain has no such hold.
+   */
+  'brain:releaseHold': { args: [brainId: string]; result: void };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
   'brain:stopSharing': { args: [brainId: string]; result: void };
   /**
@@ -1355,6 +1413,8 @@ export type Channels = {
       itemId: number,
       /** Run the bot's draft of this computer instead of its page. */
       draft?: boolean,
+      /** The repository the item's number counts in (a GitHub issue's); left out on Azure DevOps. */
+      repo?: string | null,
     ];
     result: { queued: boolean };
   };
@@ -1398,7 +1458,8 @@ export type Channels = {
   /** What a run of this computer printed and wrote, for the person who wants to see why. */
   'bot:log': { args: [connectionId: string, runId: string]; result: BotRunLog };
   'bot:teamRun': {
-    args: [connectionId: string, itemId: number];
+    /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
+    args: [connectionId: string, itemId: number, repo?: string | null];
     result: BotTeamRun;
   };
   'bot:postTry': {
@@ -1423,7 +1484,13 @@ export type Channels = {
   };
   /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
   'bot:retry': {
-    args: [connectionId: string, itemId: number, botId?: string];
+    /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
+    args: [
+      connectionId: string,
+      itemId: number,
+      botId?: string,
+      repo?: string | null,
+    ];
     result: void;
   };
   /**
@@ -1627,6 +1694,8 @@ export type Events = {
     step: ShareStep;
     percent: number | null;
   };
+  /** A join from a Teams folder in progress: how many of its files are in. */
+  'brain:joinProgress': { folder: string; read: number; of: number };
   /** Where Shellie's GitHub sign-in is: waiting for the person, done, or how it ended. */
   'brain:githubSignIn': GithubSignInState;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */

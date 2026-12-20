@@ -64,6 +64,7 @@ export function ConnectScreen() {
     brains,
   });
   const onboarding = from === 'get-started';
+  const returnTo = screen.kind === 'connect' ? screen.returnTo : undefined;
   const existing = connectionId
     ? connections.find((c) => c.id === connectionId)
     : undefined;
@@ -153,7 +154,8 @@ export function ConnectScreen() {
   const goBack = () => {
     if (onboarding)
       track('onboarding.step', { step: 'connect', outcome: 'back' });
-    if (onboarding) back();
+    if (returnTo) go(returnTo);
+    else if (onboarding) back();
     else leave();
   };
 
@@ -165,7 +167,9 @@ export function ConnectScreen() {
   const finish = () => {
     if (onboarding)
       track('onboarding.step', { step: 'connect', outcome: 'continued' });
-    leave();
+    // Without a tracker there is no project to go on with.
+    if (returnTo && choice !== 'none') go(returnTo);
+    else leave();
   };
 
   const proceed = async () => {

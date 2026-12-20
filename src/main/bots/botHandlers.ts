@@ -7,12 +7,14 @@ import {
   type FixResult,
 } from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './run/itemLock';
-import { isPrKey, prKey } from '../../shared/botPr';
+import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
+import { NEWER_GOING, newerRun } from '../../shared/botRetry';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
-import { PR_FAILURES, prState } from './pr/lock';
+import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
-import { notTheTeams } from './fix/fix';
+import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
+import { marksIn } from './marks';
 import {
   blocksOf,
   botGrant,
@@ -22,8 +24,6 @@ import {
   newBotId,
   starterBlocks,
   botsOf,
-  BOTS_NOT_YET,
-  botsAvailable,
   botsPlace,
   claudeModelOf,
   computerLimitOf,
@@ -84,7 +84,12 @@ import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import type { BotItem } from '../services/AdoClient';
+import {
+  jobKey,
+  botItemKey,
+  withRepo,
+  type BotItem,
+} from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import type {
   BuildsPart,
@@ -146,8 +151,8 @@ export type BotHandlerDeps = {
       MarksPart,
       | 'botCandidates'
       | 'updateItemTags'
-      | 'prStatuses'
-      | 'deletePrStatus'
+      | 'prMarks'
+      | 'prForgive'
       | 'refsUnder'
       | 'deleteRef'
       | 'refsWithCreator'
@@ -199,6 +204,7 @@ const rowOf = (r: BotRun): BotRunRow => ({
   id: r.id,
   botId: r.botId,
   itemId: r.itemId,
+  ...withRepo(r.repo ?? null),
   itemTitle: r.itemTitle,
   startedAt: r.startedAt,
   endedAt: r.endedAt,
@@ -282,7 +288,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const connectionOf = (project: string): Connection => {
     const c = d.connection(project);
     if (!c) throw new Error('The project is not in Shellie any more');
-    if (!botsAvailable(c)) throw new Error(BOTS_NOT_YET);
     return c;
   };
   const writer = (c: Connection) => ({
@@ -295,9 +300,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return t;
   };
   // A link is only a convenience: a connection without a tracker gives none, and never fails a view.
-  const urlOf = (c: Connection, id: number): string | null => {
+  const urlOf = (
+    c: Connection,
+    id: number,
+    repo: string | null | undefined,
+  ): string | null => {
     try {
-      return trackerOf(c.id).items.link({ place: c.project, id });
+      return trackerOf(c.id).items.link(
+        botItemKey(c.project, repo ?? null, id),
+      );
     } catch {
       return null;
     }
@@ -362,10 +373,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const weeks = new Map<string, BotTeamWeek>();
 
   /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
-  const tries = new Map<string, { itemId: number; botId: string }>();
+  const tries = new Map<
+    string,
+    { itemId: number; repo: string | null; botId: string }
+  >();
   const tried = new Map<
     string,
-    { itemId: number; runId: string | null; reason: string | null }
+    {
+      itemId: number;
+      repo?: string;
+      runId: string | null;
+      reason: string | null;
+    }
   >();
   /** The ask about a bot that is going or waits its turn, one per project. */
   type Asking = {
@@ -486,12 +505,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return by && at ? { by, at: new Date(at).toISOString() } : null;
   };
 
-  const lookFailedOf = (project: string, botId: string) => {
-    const why = d
-      .bots()
-      ?.status(project)
-      .lookFailed?.find((f) => f.id === botId)?.reason;
-    return why ? { lookFailed: why } : {};
+  /** What the bot's last look has to say on its card. */
+  const lookOf = (
+    project: string,
+    botId: string,
+  ): Pick<BotCard, 'lookFailed' | 'notFor'> => {
+    const status = d.bots()?.status(project);
+    const failed = status?.lookFailed?.find((f) => f.id === botId)?.reason;
+    const notFor = status?.notFor?.find((f) => f.id === botId)?.reason;
+    return {
+      ...(failed ? { lookFailed: failed } : {}),
+      ...(notFor ? { notFor } : {}),
+    };
   };
   const cardOf = async (
     project: string,
@@ -531,7 +556,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       shadowRuns: d.store
         .runs(project)
         .filter((r) => r.botId === bot.id && r.shadow === true).length,
-      ...lookFailedOf(project, bot.id),
+      ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
         posted: posted.length,
@@ -564,11 +589,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const asked = tries.get(project);
     return {
       runId: now.runId,
-      botId: run?.botId ?? null,
+      botId: run?.botId ?? now.botId,
       itemId: now.itemId,
+      ...withRepo(now.repo),
       itemTitle: run?.itemTitle ?? null,
       startedAt: run?.startedAt ?? null,
-      kind: asked?.itemId === now.itemId ? 'try' : 'run',
+      kind:
+        asked?.itemId === now.itemId && asked.repo === now.repo ? 'try' : 'run',
       step: (now.runId ? steps.get(now.runId)?.step : null) ?? null,
     };
   };
@@ -595,7 +622,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                 pageTitle:
                   (page?.now && /^#\s+(.+)$/m.exec(page.now)?.[1].trim()) ||
                   null,
-                itemUrl: urlOf(c, p.itemId),
+                itemUrl: urlOf(c, p.itemId, p.repo),
                 fits: page !== null && applyProposal(page.now, p) !== 'stale',
               };
             }),
@@ -636,6 +663,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           }
         : null,
       project: c.project,
+      ...(c.provider === 'github' ? { provider: 'github' as const } : {}),
       brain: brain
         ? { id: brain.id, name: brain.name, shared: brain.shared }
         : null,
@@ -671,7 +699,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       })),
       running,
       queuedTry:
-        asked && !(running?.kind === 'try') ? { itemId: asked.itemId } : null,
+        asked && !(running?.kind === 'try')
+          ? { itemId: asked.itemId, ...withRepo(asked.repo) }
+          : null,
       tried: tried.get(project) ?? null,
       usage: {
         tokens: d.usage(project).tokens,
@@ -715,13 +745,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       proposals,
       questions: file.questions
         .filter((q) => q.state === 'open')
-        .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId) })),
+        .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId, q.repo) })),
       keeperUnreadable: keeper === null,
     };
   };
 
   const pickOf = (i: BotItem, tags: KindTags = BOT_TAGS): BotPick => ({
     id: i.id,
+    ...withRepo(i.repo),
     title: i.title,
     type: i.type,
     state: hasTag(i.tags, tags.claim)
@@ -737,20 +768,37 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     risk: riskOf(i.tags),
   });
 
-  /** The bot when it starts there (also one that is being made here); else null. */
-  const startBotOf = async (
+  /** The bot (also one that is being made here) and where it starts; null when there is no such bot. */
+  const startOf = async (
     project: string,
     botId: unknown,
-    starts: BotBlocks['starts'],
-  ): Promise<BotPage | null> => {
+  ): Promise<{ bot: BotPage; starts: BotBlocks['starts'] } | null> => {
     if (typeof botId !== 'string') return null;
     const { bots, broken } = await pagesOf(project);
     const bot =
       botId === NEW_BOT
         ? await madeBot(project, bots, broken)
         : bots.find((b) => b.id === botId);
-    return bot && blocksOf(bot).starts === starts ? bot : null;
+    return bot ? { bot, starts: blocksOf(bot).starts } : null;
   };
+
+  /** Whether a pick matches the search: its number, in `numbered`'s form, or every word of it in the title. */
+  const searchOf = (query: unknown, numbered: RegExp) => {
+    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
+    const number = numbered.exec(q);
+    const words = q.split(/\s+/).filter(Boolean);
+    return (id: number, title: string): boolean =>
+      number
+        ? id === Number(number[1])
+        : words.every((w) => title.toLowerCase().includes(w));
+  };
+  const BUILD_NUMBER = /^(?:#|build ?)?(\d{1,9})$/;
+  const PR_NUMBER = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/;
+  /** A picks list shows a mark it could not read as no mark. */
+  const marksOrNone = (t: ReturnType<typeof trackerOf>) => ({
+    refsUnder: (place: string, repoId: string, prefix: string) =>
+      t.marks.refsUnder(place, repoId, prefix).catch((): string[] => []),
+  });
 
   /** The newest failed builds a failed-build bot can be tried on, each under its `buildKey`. */
   const buildPicks = async (
@@ -759,52 +807,45 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|build ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, BUILD_NUMBER);
     // A try is for seeing what the bot does: builds from before it was added count too.
     const since = new Date(
       d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
     ).toISOString();
-    const failed = (await t.builds.failedBuilds(c.project, since)).filter(
-      (b) => {
-        const title = `${b.pipeline} ${b.number} ${b.branch}`.toLowerCase();
-        return number
-          ? b.id === Number(number[1])
-          : words.every((w) => title.includes(w));
-      },
+    const failed = (await t.builds.failedBuilds(c.project, since)).filter((b) =>
+      matches(b.id, `${b.pipeline} ${b.number} ${b.branch}`),
     );
-    const marks = new Map<string, string[]>();
+    const marks = marksIn(marksOrNone(t), c.project, buildMarks(bot.id));
     const out: BotPick[] = [];
     const shown = failed.slice(0, 20);
     // A try works on any build; the list says which a real run would leave alone.
+    let unread: unknown = null;
     const team = shown.some((b) => b.prId !== null)
       ? await (d.teamMembers?.(c.id) ?? Promise.reject(new Error())).catch(
-          () => null,
+          (e: unknown) => {
+            unread = e;
+            return null;
+          },
         )
       : null;
+    // The tracker's own reason the team could not be read (GitHub without push access); the usual words otherwise.
+    const why = team === null && unread !== null ? membersNote(unread) : null;
+    const teamWhy = why !== null && why !== MEMBERS_UNREAD ? why : null;
     for (const b of shown) {
-      if (!marks.has(b.repoId))
-        marks.set(
-          b.repoId,
-          await t.marks
-            .refsUnder(c.project, b.repoId, buildMarks(bot.id))
-            .catch(() => []),
-        );
       out.push({
         id: buildKey(b.id),
         title: `${b.pipeline} ${b.number} on ${b.branch}`,
         type: b.repo,
-        state: marks
-          .get(b.repoId)
-          ?.includes(buildMark(bot.id, b.id).replace(/^refs\//, ''))
+        state: (await marks.has(b.repoId, buildMark(bot.id, b.id)))
           ? 'triaged'
           : 'new',
         changedAt: b.finishedAt,
         by: null,
         size: null,
         risk: null,
-        ...(notTheTeams(b, team) ? { notTeam: true } : {}),
+        ...(notTheTeams(b, team)
+          ? { notTeam: true, ...(teamWhy ? { notTeamWhy: teamWhy } : {}) }
+          : {}),
       });
     }
     return out;
@@ -817,15 +858,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, PR_NUMBER);
     const open = (await t.pulls.open(c.project))
-      .filter((p) =>
-        number
-          ? p.id === Number(number[1])
-          : words.every((w) => p.title.toLowerCase().includes(w)),
-      )
+      .filter((p) => matches(p.id, p.title))
       .slice(0, 20);
     const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
     return Promise.all(
@@ -835,12 +870,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           .catch(() => []);
         const version = Math.max(0, ...versions.map((v) => v.id));
         const state = prState(
-          await t.marks.prStatuses(c.project, p.repoId, p.id).catch(() => []),
+          await t.marks
+            .prMarks(c.project, p.repoId, p.id, bot.id)
+            .catch(() => []),
           { botId: bot.id, version },
           staleBefore,
         );
         return {
           id: prKey(p.id),
+          ...withRepo(p.keyRepo),
           title: p.title,
           type: p.repo,
           state: state.done
@@ -867,46 +905,36 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     bot: BotPage,
     query: unknown,
   ): Promise<BotPick[]> => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const matches = searchOf(query, PR_NUMBER);
     const since = new Date(
       d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
     ).toISOString();
     const merged = (await t.pulls.closed(c.project, since))
-      .filter(
-        (p) =>
-          p.merged?.commit &&
-          (number
-            ? p.id === Number(number[1])
-            : words.every((w) => p.title.toLowerCase().includes(w))),
-      )
+      .filter((p) => p.merged?.commit && matches(p.id, p.title))
       .slice(0, 20);
-    const marks = new Map<string, Set<string>>();
-    for (const p of merged)
-      if (!marks.has(p.repoId))
-        marks.set(
-          p.repoId,
-          new Set(
-            await t.marks
-              .refsUnder(c.project, p.repoId, mergedMarks(bot.id))
-              .catch(() => []),
-          ),
-        );
-    return merged.map((p) => ({
-      id: prKey(p.id),
-      title: p.title,
-      type: p.repo,
-      state: marks
-        .get(p.repoId)
-        ?.has(mergedMark(bot.id, p.id).replace(/^refs\//, ''))
-        ? ('triaged' as const)
-        : ('new' as const),
-      changedAt: p.closedAt ?? p.createdAt,
-      by: p.author,
-      size: null,
-      risk: null,
-    }));
+    const marks = marksIn(marksOrNone(t), c.project, mergedMarks(bot.id));
+    return Promise.all(
+      merged.map(async (p) => ({
+        id: prKey(p.id),
+        ...withRepo(p.keyRepo),
+        title: p.title,
+        type: p.repo,
+        state: (await marks.has(p.repoId, mergedMark(bot.id, p.id)))
+          ? ('triaged' as const)
+          : ('new' as const),
+        changedAt: p.closedAt ?? p.createdAt,
+        by: p.author,
+        size: null,
+        risk: null,
+      })),
+    );
+  };
+
+  /** What a bot can be tried on, by where it starts; one that starts on a work item picks from work items. */
+  const picksByStart: Partial<Record<BotBlocks['starts'], typeof prPicks>> = {
+    'pull-request': prPicks,
+    'merged-pull-request': mergedPicks,
+    'failed-build': buildPicks,
   };
 
   /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
@@ -927,6 +955,74 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       : bot.kind === 'keeper'
         ? KEEPER_TAGS
         : BOT_TAGS;
+  };
+
+  /** Try-agains under way, by project, bot and target. */
+  const retrying = new Set<string>();
+  /** Why a failed run's target is not to be given back: a newer run has it, or had it. */
+  const newerOf = (
+    project: string,
+    botId: string,
+    target: { itemId: number; repo: string | null },
+  ): string | null =>
+    newerRun(d.store.runs(project), { botId, ...target }) ??
+    (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
+
+  /** Takes the bot's failed marks off the target and lets this computer look for it again. */
+  const giveBack = async (
+    project: string,
+    target: { itemId: number; repo: string | null },
+    botId: unknown,
+  ): Promise<void> => {
+    const { itemId, repo } = target;
+    const c = connectionOf(project);
+    const t = trackerOf(project);
+    /** This computer forgets that it left the target, in its files and in the scheduler, and looks now. */
+    const again = async (): Promise<void> => {
+      await d.store.clearItem(project, target);
+      d.bots()?.forget(
+        project,
+        typeof botId === 'string' ? botId : 'triage',
+        target,
+      );
+      d.changed();
+      void d
+        .bots()
+        ?.lookNow(project)
+        .catch(() => undefined);
+    };
+    // A build is tried once across computers; here it is only this computer that forgets it left it.
+    if (isBuildKey(itemId)) {
+      return again();
+    }
+    // A pull request has no tag to take off: the bot's failed marks come off its newest version.
+    if (isPrKey(itemId)) {
+      if (typeof botId === 'string') {
+        // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
+        const forgive =
+          (await startOf(project, botId))?.starts === 'merged-pull-request'
+            ? forgiveMerged
+            : forgivePr;
+        await forgive(
+          { tracker: t },
+          { place: c.project, itemId, repo, botId },
+        );
+      }
+      return again();
+    }
+    const tags = await tagsOfBot(project, botId);
+    const item = await t.items.forBot(c.project, itemId, repo);
+    if (item && hasTag(item.tags, tags.failed)) {
+      const r = await t.marks.updateItemTags(
+        item.id,
+        item.rev,
+        tagOps(tags).withoutFailed(item.tags),
+        item.repo,
+      );
+      if (r === 'moved')
+        throw new Error('The item changed just now; try again');
+    }
+    await again();
   };
 
   const handlers: BotHandlers = {
@@ -950,10 +1046,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           .filter(
             (i) =>
               hasTag(i.tags, BOT_TAGS.claim) &&
-              !(mine?.kind === 'run' && mine.itemId === i.id),
+              !(
+                mine?.kind === 'run' &&
+                mine.itemId === i.id &&
+                (mine.repo ?? null) === i.repo
+              ),
           )
           .map((i) => ({
             itemId: i.id,
+            ...withRepo(i.repo),
             title: i.title,
             by: i.changedBy,
             since: i.changedDate,
@@ -966,6 +1067,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           )
           .map((i) => ({
             itemId: i.id,
+            ...withRepo(i.repo),
             title: i.title,
             by: i.changedBy,
             at: i.changedDate,
@@ -983,10 +1085,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         return kept;
       const { bots } = await pagesOf(project);
       const week = await readTeamWeek(trackerOf(project), {
-        adoProject: c.project,
+        place: c.project,
+        trackerName: trackerName(c),
         bots,
         now: d.now(),
-        itemUrl: (id) => urlOf(c, id),
+        itemUrl: (id, repo) => urlOf(c, id, repo),
       });
       weeks.set(project, week);
       return week;
@@ -1277,23 +1380,40 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:items': async (project, query, botId) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const prBot = await startBotOf(project, botId, 'pull-request');
-      if (prBot) return prPicks(c, t, prBot, query);
-      const wikiBot = await startBotOf(project, botId, 'merged-pull-request');
-      if (wikiBot) return mergedPicks(c, t, wikiBot, query);
-      const fixBot = await startBotOf(project, botId, 'failed-build');
-      if (fixBot) return buildPicks(c, t, fixBot, query);
+      // A bot that starts on something other than a work item picks from its own list; the others from work items.
+      const start = await startOf(project, botId);
+      const picks = start && picksByStart[start.starts];
+      if (start && picks) return picks(c, t, start.bot, query);
       const tags = await tagsOfBot(project, botId);
       const pick = (i: BotItem) => pickOf(i, tags);
       const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
       const recent = await t.items.recent(c.project, RECENT);
-      const number = /^#?(\d{1,9})$/.exec(q);
+      // `12`, `#12`, and on GitHub `repo#12`: an issue's number counts in its repository.
+      const number = /^(?:([\w.-]+)#|#)?(\d{1,9})$/.exec(q);
       if (number) {
-        const id = Number(number[1]);
+        const id = Number(number[2]);
+        const repo = number[1] ?? null;
+        const same = recent.filter(
+          (i) =>
+            i.id === id &&
+            (repo === null || i.repo?.toLowerCase() === repo.toLowerCase()),
+        );
+        if (same.length > 0) return same.map(pick);
+        const read = (r: string | null) =>
+          t.items.forBot(c.project, id, r).catch(() => null);
+        // Not among the recent ones: Azure DevOps reads it by its number, GitHub in each repository of the project.
         const found =
-          recent.find((i) => i.id === id) ??
-          (await t.items.forBot(c.project, id).catch(() => null));
-        return found ? [pick(found)] : [];
+          c.provider === 'github'
+            ? await Promise.all(
+                (repo !== null
+                  ? [repo]
+                  : (await t.repos.list(c.project).catch(() => [])).map(
+                      (r) => r.name,
+                    )
+                ).map(read),
+              )
+            : [await read(null)];
+        return found.flatMap((i) => (i ? [pick(i)] : []));
       }
       const words = q.split(/\s+/).filter(Boolean);
       return recent
@@ -1306,7 +1426,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:ask': async (project, botId, askText, quoteText) => {
-      connectionOf(project);
+      const c = connectionOf(project);
       const s = settingsOf(project);
       const model = s.model;
       if (!model || s.testedModel !== model)
@@ -1400,6 +1520,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   quote,
                   earlier: draft.asks,
                   runs: runsFor(project, botId),
+                  trackerName: trackerName(c),
                   model,
                   signal: abort.signal,
                 },
@@ -1608,8 +1729,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : null;
       }),
 
-    'bot:try': async (project, botId, itemId, withDraft) => {
-      connectionOf(project);
+    'bot:try': async (project, botId, itemId, withDraft, repoOf) => {
+      const c = connectionOf(project);
+      const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
       const s = settingsOf(project);
       if (!s.model || s.testedModel !== s.model)
         throw new Error(BOT_REFUSALS.model);
@@ -1640,11 +1762,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       }
       const b = scheduler();
       const queued = b.running() !== null;
-      tries.set(project, { itemId, botId });
+      tries.set(project, { itemId, repo, botId });
       tried.delete(project);
       d.changed();
       void b
-        .tryItem(project, bot.id, itemId, draft, made ?? undefined)
+        .tryItem(project, bot.id, itemId, draft, made ?? undefined, repo)
         .then(
           (r) => ({
             runId: r.runId,
@@ -1664,7 +1786,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         )
         .then((end) => {
           tries.delete(project);
-          tried.set(project, { itemId, ...end });
+          tried.set(project, { itemId, ...withRepo(repo), ...end });
           d.changed();
         });
       return { queued };
@@ -1680,14 +1802,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const run = d.store.run(project, runId);
       if (!run) return null;
       const { bots } = await pagesOf(project);
+      const newer =
+        run.outcome === 'failed'
+          ? newerOf(project, run.botId, {
+              itemId: run.itemId,
+              repo: run.repo ?? null,
+            })
+          : null;
       return {
+        ...(newer ? { newer } : {}),
         run: detailOf(run, steps.get(run.id)?.read ?? []),
         bot: bots.find((b) => b.id === run.botId) ?? null,
         itemUrl: run.pr
           ? run.pr.url
           : run.wiki
             ? run.wiki.pr.url
-            : urlOf(c, run.itemId),
+            : urlOf(c, run.itemId, run.repo),
       };
     },
 
@@ -1699,13 +1829,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         outFiles: [],
       },
 
-    'bot:teamRun': async (project, itemId) => {
+    'bot:teamRun': async (project, itemId, repoOf) => {
       const c = connectionOf(project);
       const t = trackerOf(project);
-      const item = await t.items.forBot(c.project, itemId);
-      if (!item) throw new Error('The work item is gone');
+      const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
+      const item = await t.items.forBot(c.project, itemId, repo);
+      if (!item)
+        throw new Error(
+          c.provider === 'github'
+            ? 'The issue is gone'
+            : 'The work item is gone',
+        );
       const comments = await t.items.comments(
-        { place: c.project, id: itemId },
+        botItemKey(c.project, repo, itemId),
         {
           strict: true,
         },
@@ -1715,12 +1851,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .find((x) => isTriageComment(x.text));
       return {
         itemId,
+        ...withRepo(repo),
         title: item.title,
         comment: found?.text ?? null,
         by: found?.author ?? null,
         at: found?.createdDate ?? null,
         tags: item.tags,
-        itemUrl: urlOf(c, itemId),
+        itemUrl: urlOf(c, itemId, repo),
       };
     },
 
@@ -1761,55 +1898,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:retry': async (project, itemId, botId) => {
-      const c = connectionOf(project);
-      const t = trackerOf(project);
-      // A build is tried once across computers; here it is only this computer that forgets it left it.
-      if (isBuildKey(itemId)) {
-        await d.store.clearItem(project, itemId);
-        d.changed();
-        return;
+    'bot:retry': async (project, itemId, botId, repoOf) => {
+      // A build's number is one of the whole project's.
+      const repo =
+        typeof repoOf === 'string' && repoOf !== '' && !isBuildKey(itemId)
+          ? repoOf
+          : null;
+      const target = { itemId, repo };
+      const bot = typeof botId === 'string' ? botId : 'triage';
+      // An old row: what it failed on is another run's by now, and its mark is that run's.
+      const newer = newerOf(project, bot, target);
+      if (newer) throw new Error(newer);
+      const key = `${project}:${bot}:${jobKey(target)}`;
+      // A second click, before the first took the marks off.
+      if (retrying.has(key)) throw new Error(NEWER_GOING);
+      retrying.add(key);
+      try {
+        await giveBack(project, target, botId);
+      } finally {
+        retrying.delete(key);
       }
-      // A pull request has no tag to take off: the bot's failed marks come off its newest version.
-      if (isPrKey(itemId)) {
-        if (typeof botId === 'string') {
-          // A bot that starts on a merged pull request keeps a mark of its own there, which comes off.
-          if (await startBotOf(project, botId, 'merged-pull-request'))
-            await forgiveMerged(
-              { tracker: t },
-              { adoProject: c.project, itemId, botId },
-            );
-          else
-            await forgivePr(
-              { tracker: t },
-              { adoProject: c.project, itemId, botId },
-            );
-        }
-        await d.store.clearItem(project, itemId);
-        d.changed();
-        void d
-          .bots()
-          ?.lookNow(project)
-          .catch(() => undefined);
-        return;
-      }
-      const tags = await tagsOfBot(project, botId);
-      const item = await t.items.forBot(c.project, itemId);
-      if (item && hasTag(item.tags, tags.failed)) {
-        const r = await t.marks.updateItemTags(
-          item.id,
-          item.rev,
-          tagOps(tags).withoutFailed(item.tags),
-        );
-        if (r === 'moved')
-          throw new Error('The item changed just now; try again');
-      }
-      await d.store.clearItem(project, itemId);
-      d.changed();
-      void d
-        .bots()
-        ?.lookNow(project)
-        .catch(() => undefined);
     },
   };
 

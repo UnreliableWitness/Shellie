@@ -1,10 +1,10 @@
 import path from 'node:path';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
+import { botItemKey } from '../../shared/botTracker';
 import {
   blocksOf,
   botAgentOf,
-  botsAvailable,
   botsOf,
   botsPlace,
   claudeModelOf,
@@ -12,6 +12,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { trackerName } from '../../shared/trackers';
 import type { Connection, Repo } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
@@ -20,6 +21,7 @@ import type { Platform } from '../platform/Platform';
 import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
+import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
@@ -149,6 +151,10 @@ export type StartBotsDeps = {
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
+/** A remote's repository name, an Azure Repos or a github.com one; null for any other remote. */
+export const remoteRepoName = (url: string): string | null =>
+  parseAzureReposRemote(url)?.repo ?? parseGithubRemote(url)?.name ?? null;
+
 /**
  * The bots of this computer, built from the app's services. Nothing runs, and nothing is asked of Azure DevOps,
  * OpenCode or git, for a project whose bots the colleague has not switched on.
@@ -206,8 +212,7 @@ export async function startBots(d: StartBotsDeps): Promise<
   const triageDeps = (project: string): TriageDeps => {
     const conn = connection(project);
     const t = tracker(project);
-    if (!conn || !t)
-      throw new Error('The Azure DevOps connection is not there');
+    if (!conn || !t) throw new Error('The project’s connection is not there');
     // One run's own report of what it used. These deps are made anew for every job, so it is never another run's.
     let reportedUse: { tokens: number; eur: number | null } | null = null;
     return {
@@ -304,7 +309,8 @@ export async function startBots(d: StartBotsDeps): Promise<
       // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
       usage: (since, until) =>
         reportedUse ?? limit.between(project, since, until),
-      workItemUrl: (id) => t.items.link({ place: conn.project, id }),
+      workItemUrl: (id, repo) =>
+        t.items.link(botItemKey(conn.project, repo, id)),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,
@@ -352,8 +358,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     const base = triageDeps(project);
     const conn = connection(project);
     const t = tracker(project);
-    if (!conn || !t)
-      throw new Error('The Azure DevOps connection is not there');
+    if (!conn || !t) throw new Error('The project’s connection is not there');
     return {
       ...base,
       tracker: t,
@@ -385,13 +390,13 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
-  /** The colleague's clone of a repository of the project, by the name Azure DevOps has for it. */
+  /** The colleague's clone of a repository of the project, by the name the tracker (Azure DevOps, GitHub) has for it. */
   const cloneOf = (project: string) => async (repo: string) => {
     for (const r of d.repos().filter((x) => x.connectionId === project)) {
-      const ref = parseAzureReposRemote(
+      const name = remoteRepoName(
         (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
       );
-      if (ref && ref.repo.toLowerCase() === repo.toLowerCase()) return r.path;
+      if (name && name.toLowerCase() === repo.toLowerCase()) return r.path;
     }
     return null;
   };
@@ -401,8 +406,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     const base = triageDeps(project);
     const conn = connection(project);
     const t = tracker(project);
-    if (!conn || !t)
-      throw new Error('The Azure DevOps connection is not there');
+    if (!conn || !t) throw new Error('The project’s connection is not there');
     return {
       ...base,
       tracker: t,
@@ -433,8 +437,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     const base = triageDeps(project);
     const conn = connection(project);
     const t = tracker(project);
-    if (!conn || !t)
-      throw new Error('The Azure DevOps connection is not there');
+    if (!conn || !t) throw new Error('The project’s connection is not there');
     return {
       ...base,
       tracker: t,
@@ -455,16 +458,24 @@ export async function startBots(d: StartBotsDeps): Promise<
   /** What each pull request bot's looks found, by project and bot, for as long as the app runs. */
   const prSeen = new Map<string, PrSeen>();
 
+  /** Per GitHub project, the repositories whose wiki had no pages, for as long as the app runs. */
+  const noWikiPages = new Map<
+    string,
+    NonNullable<MergedDeps['wikiPerRepo']>['noPages']
+  >();
+
   /** A wiki bot's run: the pull request's folder as what landed, in a folder of its own, and the mark as its lock. */
   const mergedDeps = (project: string): MergedDeps => {
     const base = triageDeps(project);
     const conn = connection(project);
     const t = tracker(project);
-    if (!conn || !t)
-      throw new Error('The Azure DevOps connection is not there');
+    if (!conn || !t) throw new Error('The project’s connection is not there');
+    const noPages = noWikiPages.get(project) ?? new Map();
+    noWikiPages.set(project, noPages);
     return {
       ...base,
       tracker: t,
+      ...(conn.provider === 'github' ? { wikiPerRepo: { noPages } } : {}),
       clone: cloneOf(project),
       prepare: (o) =>
         preparePr(
@@ -487,10 +498,10 @@ export async function startBots(d: StartBotsDeps): Promise<
         acceptedSince: { ...since, ...s.acceptedSince },
       }));
     },
-    notePlace: async (project, place) => {
+    notePlace: async (project, onFor) => {
       await d.settings.updateBotsOf(project, (s) => ({
         ...s,
-        onFor: s.onFor ?? place,
+        onFor: s.onFor ?? onFor,
       }));
     },
     forgetSwitchOn: async (project) => {
@@ -505,12 +516,11 @@ export async function startBots(d: StartBotsDeps): Promise<
     store: d.store,
     project: (project) => {
       const conn = connection(project);
-      // A GitHub project has no bots yet: the scheduler sees it as off and never looks.
-      return conn && botsAvailable(conn)
+      return conn
         ? {
-            adoProject: conn.project,
+            place: conn.project,
             brainDir: d.brainOf(project)?.dir ?? null,
-            place: botsPlace(conn),
+            onFor: botsPlace(conn),
           }
         : null;
     },
@@ -587,15 +597,16 @@ export async function startBots(d: StartBotsDeps): Promise<
       if (!conn || !t)
         return {
           ok: false as const,
-          reason: 'The Azure DevOps connection is not there',
+          reason: 'The project’s connection is not there',
         };
       const act = {
         git: d.git,
         tracker: t,
         store: d.store,
         clone: cloneOf(project),
+        trackerName: trackerName(conn),
       };
-      const about = { project, adoProject: conn.project, runId };
+      const about = { project, place: conn.project, runId };
       return what === 'push'
         ? pushFix(act, about)
         : what === 'open'
@@ -607,9 +618,9 @@ export async function startBots(d: StartBotsDeps): Promise<
       if (!conn)
         return Promise.resolve({
           ok: false as const,
-          reason: 'The Azure DevOps connection is not there',
+          reason: 'The project’s connection is not there',
         });
-      const about = { project, adoProject: conn.project, runId };
+      const about = { project, place: conn.project, runId };
       const run = d.store.run(project, runId);
       if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
       const onPr = run.pr !== undefined;

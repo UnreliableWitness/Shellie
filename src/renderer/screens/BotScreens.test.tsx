@@ -7,6 +7,7 @@ import {
   botSeen,
   defaultBots,
   NEW_BOT,
+  readyBot,
 } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type {
@@ -17,6 +18,7 @@ import type {
 } from '../../shared/botView';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
+import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { useStore } from '../store';
 import {
   botCard,
@@ -210,21 +212,76 @@ describe('a GitHub project', () => {
     useStore.setState({ connections: [c] });
     return c;
   };
-  const NOT_YET = 'Bots for GitHub projects come in a later release.';
-
-  it('the Bots page says bots come later, and asks nothing', async () => {
+  it('the Wiki keeper’s page names the wiki of the pull request’s repository, and no Azure DevOps scopes', async () => {
     github();
-    const api = open(botsOff());
-    render(<BotsScreen />);
-    expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+    open(botsView({ bots: [wikiKeeperCard()], provider: 'github' }));
+    render(<BotScreen botId="wiki-keeper" />);
+    expect(
+      await screen.findByText(
+        'The pages of the wiki of the pull request’s repository',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/One change to one page of the wiki of the pull/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Read & write/)).toBeNull();
   });
 
-  it('the Bots band says so too', async () => {
-    const api = open(botsOff());
-    render(<BotsBand connection={github()} />);
-    expect(await screen.findByText(NOT_YET)).toBeVisible();
-    expect(api.calls.filter((c) => c.channel.startsWith('bot:'))).toEqual([]);
+  it('tries an issue of one repository: the repository goes with it', async () => {
+    github();
+    const picks0: BotPick = {
+      id: 0,
+      title: '',
+      type: 'Issue',
+      state: 'new',
+      changedAt: at(8, 0),
+      by: null,
+      size: null,
+      risk: null,
+    };
+    const api = open(botsView(), botTeam(), {
+      'bot:items': () => [
+        { ...picks0, id: 3, repo: 'web', title: 'Web three' },
+        { ...picks0, id: 3, repo: 'api', title: 'Api three' },
+      ],
+      'bot:try': () => ({ queued: false }),
+    });
+    render(<BotTryScreen botId="triage" />);
+    const list = await screen.findByRole('radiogroup', { name: 'Issues' });
+    expect(
+      screen.getByText(/Nothing reaches GitHub unless you post it/),
+    ).toBeVisible();
+    const radios = within(list).getAllByRole('radio');
+    expect(radios[0]).toBeChecked();
+    await userEvent.click(radios[1]);
+    expect(radios[0]).not.toBeChecked();
+    expect(
+      screen.getByRole('button', { name: 'Run Triage on api#3' }),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /^Run / }));
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 3, undefined, 'api'],
+    ]);
+  });
+
+  it('says GitHub and issue, and names the repository of each run', async () => {
+    github();
+    open(
+      botsView({
+        provider: 'github',
+        runs: [
+          botRow({ id: 'a', itemId: 3, repo: 'web', itemTitle: 'Web three' }),
+          botRow({ id: 'b', itemId: 3, repo: 'api', itemTitle: 'Api three' }),
+        ],
+      }),
+      new Error('offline'),
+    );
+    render(<BotsScreen />);
+    expect(await screen.findByText('web#3')).toBeVisible();
+    expect(screen.getByText('api#3')).toBeVisible();
+    expect(
+      screen.getByText(/Could not ask GitHub what your colleagues/),
+    ).toBeVisible();
   });
 });
 
@@ -348,7 +405,36 @@ describe('the Bots page', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Try again' }),
     );
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage']]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage', null]]);
+  });
+
+  it('does not offer Try again on a failed run that a newer one took care of', async () => {
+    const failed = { outcome: 'failed' as const, reason: 'No report' };
+    open(
+      botsView({
+        runs: [
+          botRow({ id: 'n', itemId: 413 }),
+          botRow({ id: 'w', itemId: 413, repo: 'web', ...failed }),
+          botRow({ id: 'o', itemId: 413, ...failed }),
+          botRow({ id: 'g', itemId: 414, ...failed }),
+        ],
+        // Working again on 414, before its run has a row.
+        running: {
+          runId: null,
+          botId: 'triage',
+          itemId: 414,
+          itemTitle: null,
+          startedAt: null,
+          kind: 'run',
+          step: null,
+        },
+      }),
+    );
+    render(<BotsScreen />);
+    // Only web#413 is left to try.
+    expect(
+      await screen.findAllByRole('button', { name: 'Try again' }),
+    ).toHaveLength(1);
   });
 
   it('a long title is cut on its own; the number beside it stays whole', async () => {
@@ -900,6 +986,20 @@ describe('a bot', () => {
     expect(
       await screen.findByText('Cannot look for work: needs Build: Read'),
     ).toBeVisible();
+  });
+
+  it('a bot that is not for some repositories says which, not that it cannot look', async () => {
+    const notFor = "Not for web: this repository's wiki has no pages yet.";
+    const view = botsView({ bots: [botCard({ notFor })] });
+    open(view);
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(await screen.findByText(notFor)).toBeVisible();
+    expect(screen.queryByText(/cannot look for work/i)).toBeNull();
+    unmount();
+    open(view);
+    render(<BotsScreen />);
+    expect(await screen.findByText(notFor)).toBeVisible();
+    expect(screen.queryByText(/cannot look for work/i)).toBeNull();
   });
 
   it('a changed bot waits for its tick while the others keep running', async () => {
@@ -1675,7 +1775,9 @@ describe('trying a bot', () => {
     ).toBeVisible();
     await userEvent.click(radios[2]);
     await click('Run Triage on #409');
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 409]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 409, undefined, null],
+    ]);
   });
 
   it('finds by number or words', async () => {
@@ -1797,7 +1899,9 @@ describe('trying a bot', () => {
     await userEvent.click(
       within(out).getByRole('button', { name: 'Run again' }),
     );
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419, true]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 419, true, null],
+    ]);
     await userEvent.click(
       within(out).getByRole('button', { name: 'Back to the draft' }),
     );
@@ -1880,7 +1984,9 @@ describe('trying a bot', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Run again' }),
     );
-    expect(callsOf(api.calls, 'bot:try')).toEqual([['triage', 419]]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['triage', 419, undefined, null],
+    ]);
     expect(screen.getByRole('button', { name: /^Run Triage on/ })).toHaveClass(
       'btn',
     );
@@ -2207,10 +2313,35 @@ describe('one run', () => {
       screen.queryByRole('region', { name: 'What it rests on' }),
     ).toBeNull();
     await click('Try again');
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[417, 'triage']]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([[417, 'triage', null]]);
     expect(
       await screen.findByRole('button', { name: 'Given to the bots again' }),
     ).toBeDisabled();
+  });
+
+  it('a failed run that a newer one took care of says so and has no Try again; a refusal shows', async () => {
+    const first = own(failed(), {
+      'bot:run': () => ({
+        run: failed(),
+        bot: botCard().bot,
+        itemUrl: null,
+        newer: NEWER_DONE,
+      }),
+    });
+    const { unmount } = render(<BotRunScreen runId="r1" />);
+    expect(await screen.findByText(NEWER_DONE)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(callsOf(first.calls, 'bot:retry')).toEqual([]);
+    unmount();
+    own(failed(), {
+      'bot:retry': () => {
+        throw new Error(NEWER_GOING);
+      },
+    });
+    render(<BotRunScreen runId="r1" />);
+    await screen.findByRole('button', { name: 'Try again' });
+    await click('Try again');
+    expect(await screen.findByText(NEWER_GOING)).toBeVisible();
   });
 
   it('a Brain keeper’s run says it checked, not triaged', async () => {
@@ -2935,6 +3066,21 @@ describe('a bot made of blocks', () => {
     ).toBe(
       'api · not read · a real run would skip it: not by a member of the team',
     );
+    // When the tracker said why nobody counts as team, that is said instead.
+    expect(
+      pickNote(
+        {
+          ...picks[1],
+          id: buildKey(33),
+          type: 'web',
+          notTeam: true,
+          notTeamWhy: 'GitHub did not list the repository’s collaborators.',
+        },
+        false,
+      ),
+    ).toBe(
+      'web · not read · a real run would skip it: GitHub did not list the repository’s collaborators.',
+    );
     expect(
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
@@ -3170,6 +3316,32 @@ describe('a bot that starts on a merged pull request', () => {
       screen.getByRole('button', { name: 'Save it in the wiki' }),
     );
     expect(callsOf(api.calls, 'bot:postTry')).toEqual([['w1']]);
+  });
+
+  it.each([
+    ['replace', /^The passage was on the page, once,/],
+    ['append', /^The passage goes at the end of the page/],
+    ['new', /^The wiki had no page there/],
+  ] as const)('what a %s rests on', async (kind, says) => {
+    const change = {
+      ...CHANGE,
+      kind,
+      find: kind === 'replace' ? CHANGE.find : null,
+    };
+    open(withWikiKeeper(), botTeam(), {
+      'bot:run': () => ({
+        run: wikiRun({
+          wiki: { ...wikiRun().wiki!, change },
+          wikiChange: change,
+        }),
+        bot: wikiKeeperCard().bot,
+        itemUrl: null,
+      }),
+    });
+    render(<BotRunScreen runId="w1" />);
+    expect(await screen.findByText(says)).toBeVisible();
+    if (kind !== 'replace')
+      expect(screen.queryByText(/The passage was on the page/)).toBeNull();
   });
 
   it('a run that saved reads as the change, with a way to the page', async () => {
@@ -3829,6 +4001,14 @@ describe('the team this week', () => {
                 url: 'https://ado.example/build/31',
               },
               {
+                at: '2026-12-04T12:00:00.000Z',
+                botId: 'wiki-keeper',
+                kind: 'merged-read',
+                what: 'pull request web#27: Retry uploads',
+                by: null,
+                url: null,
+              },
+              {
                 at: '2026-12-04T10:00:00.000Z',
                 botId: 'triage',
                 kind: 'item-checked',
@@ -3845,6 +4025,9 @@ describe('the team this week', () => {
     render(<BotTeamWeekScreen />);
     expect(
       await screen.findByText('Read pull request 12, version 2: Retry uploads'),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Read merged pull request web#27: Retry uploads'),
     ).toBeVisible();
     expect(screen.getByText('Anna’s computer')).toBeVisible();
     expect(

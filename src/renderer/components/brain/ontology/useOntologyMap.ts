@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { OntologyMap } from '../../../../shared/brainOntologyMap';
 import { api } from '../../../api';
-import { useBrainChanged } from '../../../hooks/useBrains';
+import { useBrainQuery } from '../../../hooks/useBrains';
 
 /**
  * What the Ontology tab draws, asked on mount and again when this brain changes. A failed ask keeps the map shown
- * before it and sets `failed`; `null` is still loading. While `enabled` is false nothing is asked.
+ * before it and sets `failed`; `null` is still loading. While `enabled` is false nothing is asked, and the last map
+ * stays: the hidden tab stays mounted and does not fall back to Loading.
  */
 export function useOntologyMap(
   brainId: string,
@@ -15,47 +16,21 @@ export function useOntologyMap(
   failed: boolean;
   reload: () => void;
 } {
-  const [got, setGot] = useState<{
-    brainId: string;
-    map: OntologyMap | null;
-    failed: boolean;
-  } | null>(null);
-  const asked = useRef(0);
-
-  const load = useCallback(() => {
-    const n = ++asked.current;
-    api()
-      .invoke('brain:ontology:map', brainId)
-      .then(
-        (map) => {
-          if (n === asked.current) setGot({ brainId, map, failed: false });
-        },
-        () => {
-          if (n !== asked.current) return;
-          setGot((g) => ({
-            brainId,
-            map: g?.brainId === brainId ? g.map : null,
-            failed: true,
-          }));
-        },
-      );
-  }, [brainId]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    load();
-    return () => {
-      asked.current++;
-    };
-  }, [load, enabled]);
-  useBrainChanged(brainId, () => {
-    if (enabled) load();
-  });
-
-  const mine = got?.brainId === brainId ? got : null;
+  const { value, error, reload } = useBrainQuery(
+    enabled
+      ? () =>
+          api()
+            .invoke('brain:ontology:map', brainId)
+            .then((map) => ({ brainId, map }))
+      : null,
+    brainId,
+  );
+  const [kept, setKept] = useState(value);
+  if (value && value !== kept) setKept(value);
+  const got = value ?? kept;
   return {
-    map: mine?.map ?? null,
-    failed: mine?.failed ?? false,
-    reload: load,
+    map: got?.brainId === brainId ? got.map : null,
+    failed: error,
+    reload,
   };
 }

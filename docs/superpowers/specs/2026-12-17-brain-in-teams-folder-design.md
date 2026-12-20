@@ -116,14 +116,15 @@ Shellie brain - Webshop/
 ### Sending
 
 As today: after a brain commit, once things have been quiet, and only after the secrets scan of the unsent commits. The
-wait is 20 seconds instead of 2, so a burst of commits makes one file **(call)**. A held brain sends nothing, as now.
+wait is 2 seconds, as now **(changed 2026-12-18; was 20 seconds)**. A held brain sends nothing, as now.
 
 Sending cannot be rejected. It works while OneDrive is offline too: the file waits in the folder for OneDrive.
 
 ### Receiving
 
-Shellie lists the folder when the app starts, before each job, when the Brain page opens, on Sync now, and every minute
-while the app is open **(call: listing a local folder is cheap)**. It does not rely on file-change events.
+Shellie lists the folder when the app starts, before each job, when the Brain page opens, on Sync now, and every two
+minutes while the app is open **(call: listing a local folder is cheap; changed 2026-12-18, was every minute)**. It does
+not rely on file-change events.
 
 Each change file not read before is read in place by git, checked and fetched into the brain's own repo, with git's
 object checks on. git gets 60 seconds per file, and after two files ran out of time the rest wait for the next look. A
@@ -203,8 +204,9 @@ Who acts on an open loss:
 - **The machine that made the lost commit** runs the job again as soon as it sees the loss. It remembers what it has
   started, so it starts each lost commit once. Today's limit on repeats is not in step 1: a job run again is a new
   commit, which can lose again, and one source ran again 6 times in the simulation.
-- **The keeper**, for any loss still open an hour after the keeper's Shellie first saw it, whatever the job: capture, long
-  read or settle. The hour counts from that moment, not from the date of a commit, which can be days old. **(call)**
+- **The keeper**, for any loss still open one working day (24 hours, weekends left out) after the keeper's Shellie first saw
+  it, whatever the job: capture, long read or settle. A job is run again at most twice. The day counts from that moment,
+  not from the date of a commit, which can be days old. **(changed 2026-12-18 by the owner; was an hour)**
 - A job that fails or keeps losing is shown as failed with Retry, as today, and its loss stays open.
 
 A lost **outside edit** is kept by the merge as a note in `sources/notes/`, as today, and so is a lost dream change.
@@ -225,6 +227,10 @@ repairable. Both use a change file that holds the whole line, with no prerequisi
   It never does this on its own, because a OneDrive that was just signed out looks the same.
 
 ### Two ways, each a guide
+
+**(changed 2026-12-18)** Until the test on two laptops has passed, Teams is offered only with the setting `teamsSharing`
+(Settings › Appearance, off by default). While it is off, sharing opens on the git guide and joining on the field for a
+link, without a word of Teams.
 
 Share opens with one choice and nothing else. The person sees only the chosen way's steps after it; no field or word of
 the other way appears.
@@ -259,7 +265,9 @@ order are ticked from the start, so a person who has everything set up sees one 
 - Step 1 finds OneDrive missing, not running, or signed in to a personal account only, and says which with what to do.
 - Step 3 lists the folders OneDrive syncs here. It says that everyone in the channel can read and change the brain,
   customers and guests included, and holds the readable-copy setting (on). A folder outside OneDrive is allowed with a
-  warning that nothing seems to sync it. A folder that already holds a brain for this project offers Join instead.
+  warning that nothing seems to sync it. When the team already has a brain for this project in any of the folders, nothing
+  is shared: the guide says so, and how to join that one (archive your own brain first) **(changed 2026-12-18; was an
+  offer to join)**. The readable-copy setting comes with step 3.
 - Step 4 is today's checks: a `/sync` first when needed, the secrets scan, the scrub, and one fresh commit without the old
   history. The first change file is that commit.
 - Step 5 gives a short text to paste in the channel with the colleague's steps. There is no `shellie://` link for this
@@ -307,6 +315,16 @@ What Shellie can know is that a file is in the folder, not that OneDrive has upl
 | OneDrive isn't running · changes will go when it does | The OneDrive app is not running |
 | Can't find the Teams folder · Choose it again | The folder is gone or moved. The id in `brain.json` must match. |
 | Waiting for a file from Anna | A change file unreadable, or missing what it builds on, for over an hour |
+
+**(changed 2026-12-18)** One thing is said at a time, the first that holds: archived · a newer Shellie is needed · the folder
+can't be found · held for a possible secret · OneDrive isn't running · files are gone · a file of your own is in the way ·
+a colleague's file is waited for · the first sync · not in sync yet · sending · no full copy could be written · lost jobs
+not run again · just sent · up to date. What is wrong stands under the header with the button that helps. An emptied
+folder is "files are gone" (Fill the folder again), not "can't find".
+
+`Choose it again` takes the brain's folder or the channel's folder it is in. It refuses a folder without this brain, with
+another one, with two copies of it or of its `brain.json`, or that takes no files, and asks first when nothing seems to
+sync it.
 
 None of these block work. History, the arrival chip, the keeper controls and Leave work as for other homes. Stop sharing
 says to delete the folder in Teams to end it for everyone.

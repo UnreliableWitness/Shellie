@@ -47,6 +47,10 @@ describe('SharedStatus', () => {
       { status: 'held' as const, heldReason: 'unchecked' as const },
       "Held: the changes couldn't be checked for secrets",
     ],
+    [
+      { status: 'held' as const, heldReason: 'scrub' as const },
+      'Nothing is sent until you remove the secret again',
+    ],
   ])('says it for %j', (over, expected) => {
     text(over);
     expect(screen.getByRole('status')).toHaveTextContent(expected);
@@ -103,6 +107,28 @@ describe('SharedStatus', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent(
       'Ran a capture again',
     );
+  });
+  describe('a brain shared through a Teams folder', () => {
+    const folder = (over: Partial<BrainSharing> = {}) => ({
+      home: 'folder' as const,
+      remoteUrl: '',
+      repositoryId: '',
+      ...over,
+    });
+    it('says in the header what is well', () => {
+      text(folder({ status: 'ok' }));
+      const line = screen.getByRole('status');
+      expect(line).toHaveTextContent(/^Shared through Teams · up to date$/);
+      expect(line).toHaveAttribute(
+        'title',
+        'Shared through Teams · up to date',
+      );
+    });
+    it('leaves trouble to the line under the header', () => {
+      text(folder({ status: 'noFolder' }), { newerShellie: true });
+      expect(screen.getByRole('status')).toBeEmptyDOMElement();
+      expect(screen.queryByText(/newer/)).not.toBeInTheDocument();
+    });
   });
   it('says a newer Shellie is around', () => {
     text({}, { newerShellie: true });

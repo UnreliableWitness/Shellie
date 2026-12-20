@@ -25,6 +25,39 @@ describe('unquote', () => {
 });
 
 describe('parseAddedLines', () => {
+  it('reports of a combined diff only the lines added against every parent', () => {
+    const diff = [
+      'diff --cc f.md',
+      'index 1111111,2222222..3333333',
+      '--- a/f.md',
+      '+++ b/f.md',
+      '@@@ -1,3 -1,3 +1,4 @@@',
+      '  context',
+      '++new',
+      '+ fromOne',
+      ' +fromTwo',
+      '- gone',
+      ' -gone too',
+      'diff --cc g.md',
+      'index 1111111,2222222,3333333..4444444',
+      '--- a/g.md',
+      '+++ b/g.md',
+      '@@@@ -1,2 -1,2 -1,2 +1,5 @@@@',
+      '+++three',
+      '++ two',
+      '+ +split',
+      ' +++ ',
+      '+++++',
+      '',
+    ].join('\n');
+    expect(parseAddedLines(diff)).toEqual(
+      new Map([
+        ['f.md', 'new\n'],
+        ['g.md', 'three\n++\n'],
+      ]),
+    );
+  });
+
   it('collects added lines per new path, never removed lines or headers', () => {
     const diff = [
       'diff --git a/src/app.ts b/src/app.ts',

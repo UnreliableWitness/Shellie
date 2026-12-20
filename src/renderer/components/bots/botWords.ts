@@ -134,6 +134,30 @@ export const weekCost = (w: BotsView['bots'][number]['week']): string | null =>
         .join(' · ')
     : null;
 
+/** What the bot screens call a project's tracker and its items. */
+export type TrackerWords = {
+  tracker: string;
+  item: string;
+  items: string;
+  /** "Work item", "Issue": the item as a label starts it. */
+  Item: string;
+};
+export const AZURE_WORDS: TrackerWords = {
+  tracker: 'Azure DevOps',
+  item: 'work item',
+  items: 'work items',
+  Item: 'Work item',
+};
+export const GITHUB_WORDS: TrackerWords = {
+  tracker: 'GitHub',
+  item: 'issue',
+  items: 'issues',
+  Item: 'Issue',
+};
+/** The words for a project: GitHub's for a GitHub project, Azure DevOps' otherwise. */
+export const trackerWords = (o: { provider?: string } | null | undefined) =>
+  o?.provider === 'github' ? GITHUB_WORDS : AZURE_WORDS;
+
 /** Why bots switched themselves off, as the sentence that follows "Switched off on this computer:". */
 function offLine(v: BotsView, reason: string): BotLine {
   if (/another model answered/i.test(reason))
@@ -146,7 +170,7 @@ function offLine(v: BotsView, reason: string): BotLine {
   if (/sign.?in|token|not allowed|unauthori|permission/i.test(reason))
     return {
       tone: 'warn',
-      text: `Your Azure DevOps sign-in may not comment in ${v.project}.`,
+      text: `Your ${trackerWords(v).tracker} sign-in may not comment in ${v.project}.`,
       sub: 'Bots are paused on this computer. Nothing was lost.',
       action: { kind: 'test-model', label: 'Try again' },
     };
@@ -169,8 +193,9 @@ export const shadowRunsWords = (n: number): string =>
     : `${plural(n, 'run')} in shadow on this computer`;
 
 /** What bots are, in the one sentence a page with nothing to count yet says. */
-export const BOTS_DO =
-  'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.';
+export const botsDo = (w: TrackerWords = AZURE_WORDS): string =>
+  `Bots read new ${w.items}, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.`;
+export const BOTS_DO = botsDo();
 
 /** How one bot stands on this computer, as its chip says it. */
 export const BOT_CHIP = {
@@ -198,7 +223,7 @@ export function navMark(
     return {
       kind: 'work',
       text: 'Working',
-      note: `working on ${item(v.running.itemId, v.running.itemTitle)}`,
+      note: `working on ${item(v.running.itemId, v.running.itemTitle, v.running.repo)}`,
     };
   if (waitingForYou(v).length > 0)
     return { kind: 'wait', text: '', note: 'something waits for you' };
@@ -258,17 +283,20 @@ export function nowLine(
 ): BotLine {
   if (v.running) {
     const r = v.running;
-    const bot = v.bots.find((b) => b.bot.id === r.botId)?.bot;
-    const name = bot?.name ?? 'Triage';
+    const bot = [...v.bots, ...(v.making ? [v.making] : [])].find(
+      (b) => r.botId !== null && (b.asId ?? b.bot.id) === r.botId,
+    )?.bot;
+    const name = bot?.name ?? 'A bot';
+    const on = item(r.itemId, r.itemTitle, r.repo);
     const since = r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined;
     return {
       tone: 'work',
       text:
         r.kind === 'try'
-          ? `Trying ${name} on ${item(r.itemId, r.itemTitle)}`
-          : bot?.kind === 'custom'
-            ? `${name} is reading ${item(r.itemId, r.itemTitle)}`
-            : `Triaging ${item(r.itemId)}`,
+          ? `Trying ${bot?.name ?? 'a bot'} on ${on}`
+          : bot?.kind === 'triage'
+            ? `Triaging ${on}`
+            : `${name} is reading ${on}`,
       sub: r.step ?? since,
       action: { kind: 'stop', label: 'Stop' },
     };
@@ -611,34 +639,38 @@ const listed = (names: string[]) =>
     : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
 /** What a bot may read and write, a sentence each, for the list a colleague ticks. */
-export function mayWords(bot: Pick<BotPage, 'kind' | 'blocks'>): {
+export function mayWords(
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+  w: TrackerWords = AZURE_WORDS,
+): {
   reads: string;
   writes: string;
 } {
   const b = blocksOf(bot);
+  const name = (r: keyof typeof READ_NAMES) =>
+    r === 'work-items' ? w.items : READ_NAMES[r];
   if (b.starts === 'failed-build')
     return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : READ_NAMES[r])))}.`,
+      reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : name(r))))}.`,
       writes:
         'May make a fix on this computer. Nothing is pushed until you say so.',
     };
   if (b.starts === 'merged-pull-request')
     return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the merged pull request' : r === 'repos' ? 'its repository' : READ_NAMES[r])))}.`,
-      writes:
-        'May change one page of the project’s wiki in Azure DevOps per merged pull request, or add one page.',
+      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the merged pull request' : r === 'repos' ? 'its repository' : name(r))))}.`,
+      writes: `May change one page of the project’s wiki in ${w.tracker} per merged pull request, or add one page.`,
     };
   if (b.starts === 'pull-request')
     return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : READ_NAMES[r])))}.`,
+      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : name(r))))}.`,
       writes:
         'May write one summary and up to ten comments on lines of a pull request; on a later version only what is new, three at most. It never votes.',
     };
-  const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} work item`;
+  const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} ${w.item}`;
   const comment = b.writes.includes('comment');
   const tags = `its tags (${b.tags.join(', ')})`;
   return {
-    reads: `May read ${listed(b.reads.map((r) => READ_NAMES[r]))}.`,
+    reads: `May read ${listed(b.reads.map(name))}.`,
     writes:
       bot.kind === 'keeper'
         ? `May keep one proposal or question in the brain, and set one tag ${on}.`

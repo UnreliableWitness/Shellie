@@ -161,7 +161,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
         new AdoClient(ORG, async () => pat),
         ORG,
       );
-      const wiki = await wikiOf({ tracker }, PROJECT);
+      const wiki = await wikiOf({ tracker }, PROJECT, null);
       if (!wiki) throw new Error('The test project has no wiki');
       const pagePath = `/Bot real run ${tag}`;
       const made = await tracker.wiki.saveWikiPage(
@@ -278,15 +278,15 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
           onLine: (_id, line) => lines.push(line),
           person: 'the owner',
         };
-        const look = () =>
-          lookMerged(deps, { adoProject: PROJECT, bot, skip: [] });
+        const look = () => lookMerged(deps, { place: PROJECT, bot, skip: [] });
         const found = await look();
         expect(found.found.map((f) => f.itemId)).toContain(prKey(prId));
         const result = await mergedItem(deps, {
           project: 'real',
-          adoProject: PROJECT,
+          place: PROJECT,
           bot,
           itemId: prKey(prId),
+          repo: null,
           model: MODEL,
           signal: new AbortController().signal,
         });

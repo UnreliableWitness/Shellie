@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitClient, GitError } from '../../../services/GitClient';
+import {
+  GitClient,
+  GitError,
+  GitTimeoutError,
+} from '../../../services/GitClient';
 import type { GitRun } from '../gitUtil';
 import {
   headsOf,
@@ -191,7 +195,7 @@ describe('change files', () => {
     expect(await headsOf(b)).toEqual([await head(a.dir)]);
 
     const again = await readChangeFiles(b, { now: later });
-    expect(again).toEqual({ read: [], waiting: [], foreign: [] });
+    expect(again).toEqual({ read: [], waiting: [], foreign: [], timedOut: [] });
   });
 
   it('a whole file needs nothing before it', async () => {
@@ -568,17 +572,64 @@ describe('change files', () => {
     },
   );
 
+  it('a skipped file is not opened and stays waiting, unless a head holds it', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    const f = await writeChangeFile(a, await head(a.dir));
+    const run = vi.spyOn(git, 'run');
+    const got = await readChangeFiles(b, { now, skip: () => true });
+    const opened = run.mock.calls.filter(([, args]) => args.includes('bundle'));
+    run.mockRestore();
+    expect(opened).toEqual([]);
+    expect(got.read).toEqual([]);
+    expect(got.waiting).toEqual([{ file: f, since: now.toISOString() }]);
+    expect(got.timedOut).toEqual([]);
+    expect((await readChangeFiles(b, { now })).read).toEqual([f]);
+    // the same commits in another install's file: inside a head, so read without opening it
+    const twin = path.join(shared, CHANGES_DIR, 'zed-111111');
+    await fs.mkdir(twin);
+    await fs.copyFile(
+      path.join(shared, CHANGES_DIR, f.rel),
+      path.join(twin, path.basename(f.rel)),
+    );
+    const more = await readChangeFiles(b, { now, skip: () => true });
+    expect(more.read).toHaveLength(1);
+    expect(more.waiting).toEqual([]);
+  });
+
+  it('names the files that ran out of time', async () => {
+    const a = await brain('a');
+    const b = await brain('b');
+    await commit(a.dir, 'wiki/1.md', '1');
+    const f = await writeChangeFile(a, await head(a.dir));
+    const slow: FolderBrain = {
+      ...b,
+      git: {
+        run: (cwd, args, o) =>
+          args.includes('verify')
+            ? Promise.reject(new GitTimeoutError('git bundle timed out'))
+            : git.run(cwd, args, o),
+      },
+    };
+    const got = await readChangeFiles(slow, { now });
+    expect(got.timedOut).toEqual([f]);
+    expect(got.waiting.map((w) => w.file)).toEqual([f]);
+  });
+
   it('a record that cannot be saved does not hide the first error', async () => {
     const a = await brain('a');
     const b = await brain('b');
     await commit(a.dir, 'wiki/1.md', '1');
     await writeChangeFile(a, await head(a.dir));
+    let fetched = false;
     const full: FolderBrain = {
       ...b,
       git: stubGit((args) =>
         args.includes('fetch')
-          ? new GitError(args, 'fatal: No space left on device', 128)
-          : args.includes('shellie-folder.json')
+          ? ((fetched = true),
+            new GitError(args, 'fatal: No space left on device', 128))
+          : fetched && args.includes('shellie-folder.json')
             ? new GitError(args, 'fatal: cannot save', 128)
             : null,
       ),

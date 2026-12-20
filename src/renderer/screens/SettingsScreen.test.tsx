@@ -449,6 +449,24 @@ describe('SettingsScreen', () => {
     await waitFor(() => expect(box).not.toBeChecked());
   });
 
+  it('sharing a brain through Teams is off, and can be tried', async () => {
+    const { calls } = installFakeApi({ 'settings:save': (next) => next });
+    render(<SettingsScreen />);
+    const box = await screen.findByRole('checkbox', {
+      name: 'Try sharing a brain through Teams',
+    });
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).not.toBeChecked();
+    expect(
+      screen.getByText('New, and not yet tried on many computers.'),
+    ).toBeInTheDocument();
+    await userEvent.click(box);
+    expect(
+      calls.find((c) => c.channel === 'settings:save')?.args[0],
+    ).toMatchObject({ teamsSharing: true });
+    await waitFor(() => expect(box).toBeChecked());
+  });
+
   it('changing "When Shellie quits with terminals running" saves terminalsOnQuit', async () => {
     const { calls } = installFakeApi({ 'settings:save': (next) => next });
     render(<SettingsScreen />);
@@ -487,6 +505,7 @@ describe('SettingsScreen', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       theme: 'light',
       claudeBudget: {
         monthlyEur: null,
@@ -551,6 +570,7 @@ describe('SettingsScreen', () => {
       showSplash: false,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -595,6 +615,7 @@ describe('SettingsScreen', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,
@@ -660,6 +681,7 @@ describe('SettingsScreen', () => {
       showSplash: false,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,

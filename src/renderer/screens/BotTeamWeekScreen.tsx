@@ -5,7 +5,7 @@ import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { computerOf } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
-import { useBotsState } from '../components/bots/useBots';
+import { useBotsState, useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { dateTime } from '../format';
 
@@ -14,6 +14,8 @@ export function didWords(d: BotTeamDid, v: BotsView): string {
   switch (d.kind) {
     case 'reviewed':
       return `Read ${d.what}`;
+    case 'merged-read':
+      return `Read merged ${d.what}`;
     case 'build-read':
       return `Read the failed build ${d.what}`;
     case 'fix-opened':
@@ -28,6 +30,7 @@ export function didWords(d: BotTeamDid, v: BotsView): string {
 /** The bots' week on every computer, from Azure DevOps: asked once when the page opens, never on a timer. */
 export function BotTeamWeekScreen() {
   const { view, failed, retry, project } = useBotsState();
+  const { tracker } = useTrackerWords();
   const [week, setWeek] = useState<
     | { state: 'loading' }
     | { state: 'failed'; why: string }
@@ -69,19 +72,19 @@ export function BotTeamWeekScreen() {
         before={back}
         after={
           <span className="muted small bots-sub">
-            what the bots did on every computer in the last seven days, as Azure
-            DevOps has it
+            what the bots did on every computer in the last seven days, as{' '}
+            {tracker} has it
           </span>
         }
       />
       <div className="page-body bots-body">
         {week.state === 'loading' ? (
           <p role="status" className="muted">
-            Asking Azure DevOps what the bots did&hellip;
+            Asking {tracker} what the bots did&hellip;
           </p>
         ) : week.state === 'failed' ? (
           <div className="card bot-failed" role="alert">
-            <strong>Could not ask Azure DevOps what the bots did.</strong>
+            <strong>Could not ask {tracker} what the bots did.</strong>
             <span className="muted">{week.why}</span>
             <div className="actions">
               <button
@@ -153,7 +156,7 @@ export function BotTeamWeekScreen() {
         {week.state === 'ok' && (
           <p className="muted small">
             Every computer shows the same list. A fix kept on a computer, or
-            pushed to a pull request&rsquo;s branch, is not in Azure DevOps and
+            pushed to a pull request&rsquo;s branch, is not in {tracker} and
             does not show.
             {week.value.unread.length > 0 &&
               ` Could not read: ${week.value.unread.join(', ')}.`}

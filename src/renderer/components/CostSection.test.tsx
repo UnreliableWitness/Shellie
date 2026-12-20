@@ -28,6 +28,7 @@ const settings = {
   showSplash: true,
   notifyOnDone: true,
   readingNudges: true,
+  teamsSharing: false,
   theme: 'system' as const,
   claudeBudget: {
     monthlyEur: null,
@@ -121,6 +122,7 @@ describe('CostSection', () => {
       showSplash: true,
       notifyOnDone: true,
       readingNudges: true,
+      teamsSharing: false,
       theme: 'system',
       claudeBudget: {
         monthlyEur: null,

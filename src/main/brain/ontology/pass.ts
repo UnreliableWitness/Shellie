@@ -15,7 +15,7 @@ import {
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
 } from '../brainCommits';
-import { PENDING } from '../bookPass';
+import { anyPending, ENDED, PENDING } from '../bookPass';
 import type { BrainJobRunner } from '../jobs';
 import {
   applyPages,
@@ -50,12 +50,6 @@ export function failedOnItsPages(job: Pick<BrainJob, 'failedIn' | 'error'>) {
     job.error ?? '',
   );
 }
-
-const ENDED: ReadonlySet<BrainJob['status']> = new Set([
-  'done',
-  'failed',
-  'stopped',
-]);
 
 /** Whether an ontology job (of a mode, or any) is queued, running or paused among `jobs`. */
 export const ontologyJobPending = (
@@ -160,11 +154,6 @@ export function createOntologyPass(d: {
   // Brain ids with a pass in flight: one at a time per brain.
   const checking = new Set<string>();
 
-  const anyPending = (id: string) =>
-    d
-      .runner()
-      .jobs(id)
-      .some((j) => PENDING.has(j.status));
   const ontologyPending = (id: string) =>
     ontologyJobPending(d.runner().jobs(id));
   const waits = (r: OntologyRecord) =>
@@ -342,14 +331,14 @@ export function createOntologyPass(d: {
       checking.add(id);
       try {
         const b = d.brains.get(id);
-        if (!runsHere(b) || anyPending(id)) return;
+        if (!runsHere(b) || anyPending(d.runner(), id)) return;
         const record = await readRecord(b.path);
         if (waits(record)) return;
         if (record.backfill) {
           await next(b);
           return;
         }
-        if (!(await propose(b, record)) || anyPending(id)) return;
+        if (!(await propose(b, record)) || anyPending(d.runner(), id)) return;
         d.runner().enqueue(id, 'ontology', null, {
           background: true,
           target: 'propose',

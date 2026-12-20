@@ -48,14 +48,16 @@ const markerShape = z.object({
   sharedAt: z.string(),
 });
 
-/** The install's own folder: the person's name and the start of the install id, e.g. `dries-3f2a9c`. */
-export function installDirName(person: string, installId: string): string {
-  const who = slugify(person) || 'shellie';
-  const id = installId
+/** How an install's own folder ends: the start of its id, e.g. `-3f2a9c`. */
+export const installTag = (installId: string): string =>
+  `-${installId
     .replace(/[^0-9a-f]/gi, '')
     .toLowerCase()
-    .slice(0, 6);
-  return `${who}-${id}`;
+    .slice(0, 6)}`;
+
+/** The install's own folder: the person's name and the start of the install id, e.g. `dries-3f2a9c`. */
+export function installDirName(person: string, installId: string): string {
+  return `${slugify(person) || 'shellie'}${installTag(installId)}`;
 }
 
 /** `000012-<12 hex>[-all].bundle`: the number keeps the order, the commit says what it reaches. */
@@ -108,19 +110,45 @@ export async function readMarker(
   return parsed.data;
 }
 
+/** Whether a marker is there, readable or not. Asks for its name only, so OneDrive downloads nothing. */
+export async function markerThere(folder: string): Promise<boolean> {
+  try {
+    await fs.stat(markerPath(folder));
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+/** The marker's name and those of the copies OneDrive makes of it (`brain-LAPTOP.json`), as far as they are there. */
+export async function markerNames(folder: string): Promise<string[]> {
+  try {
+    const names = await fs.readdir(path.join(folder, CHANGES_DIR));
+    return names.filter((n) => /^brain.*\.json$/i.test(n));
+  } catch (e) {
+    // a file named Shellie holds none either
+    if (
+      ['ENOENT', 'ENOTDIR'].includes(String((e as NodeJS.ErrnoException).code))
+    )
+      return [];
+    throw e;
+  }
+}
+
 /** Writes the marker once; refuses when one is there (even an unreadable one), so the first stays. */
 export async function writeMarker(
   folder: string,
   info: SharedFolderInfo,
 ): Promise<void> {
-  if ((await readTextIfExists(markerPath(folder))) !== null) {
+  if (await markerThere(folder)) {
     throw new Error('This folder already has a brain marker.');
   }
   await writeJsonAtomic(markerPath(folder), info);
 }
 
 /** Whether `p` leads to a folder; false for a link to nowhere. Any other trouble rejects, so it never reads as empty. */
-async function isFolder(p: string): Promise<boolean> {
+export async function isFolder(p: string): Promise<boolean> {
   try {
     return (await fs.stat(p)).isDirectory();
   } catch (e) {
@@ -129,8 +157,8 @@ async function isFolder(p: string): Promise<boolean> {
   }
 }
 
-/** Every change file in every install folder, by folder then number. Rejects when `Shellie/` is missing. */
-export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
+/** The names of the install folders, sorted. Rejects when `Shellie/` is missing. */
+export async function listInstallDirs(folder: string): Promise<string[]> {
   const root = path.join(folder, CHANGES_DIR);
   const dirs: string[] = [];
   for (const d of await fs.readdir(root, { withFileTypes: true })) {
@@ -140,9 +168,14 @@ export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
     if (d.isDirectory() || (await isFolder(path.join(root, d.name))))
       dirs.push(d.name);
   }
-  dirs.sort();
+  return dirs.sort();
+}
+
+/** Every change file in every install folder, by folder then number. Rejects when `Shellie/` is missing. */
+export async function listChangeFiles(folder: string): Promise<ChangeFile[]> {
+  const root = path.join(folder, CHANGES_DIR);
   const out: ChangeFile[] = [];
-  for (const installDir of dirs) {
+  for (const installDir of await listInstallDirs(folder)) {
     const entries = await fs.readdir(path.join(root, installDir), {
       withFileTypes: true,
     });

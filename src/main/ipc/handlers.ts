@@ -173,6 +173,7 @@ import {
 import { findGit } from '../services/gitBinary';
 import type { SetupFake } from '../setup/fake';
 import { refreshPath } from '../setup/refreshPath';
+import { probeGit, type ProbeDeps } from '../setup/probes';
 import { createSetupCheck } from '../setup/SetupCheck';
 import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
 import { inspectCopyEntries } from '../services/envFiles';
@@ -278,6 +279,7 @@ import type { createBrainTerminals } from '../brain/brainTerminal';
 import { BrainStore } from '../brain/BrainStore';
 import { anyAzureEnvironments } from '../brain/azure/config';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
+import type { MarkerReads } from '../brain/share/folder/markers';
 import type { RepoSignInDeps } from '../brain/share/repoSignIn';
 import {
   createBrainHandlers,
@@ -369,6 +371,10 @@ export type Services = {
     userData: string;
     installId?: string;
     sync?: BrainHandlerDeps['sync'];
+    /** A brain's scratch folder, the same one the syncer gets; absent: sharing through a Teams folder is not set up. */
+    workDir?: (brainId: string) => string;
+    /** The syncer's reader of Teams folders' markers; with `workDir`. */
+    markers?: MarkerReads;
     asks?: BrainHandlerDeps['asks'];
     askThreads?: BrainHandlerDeps['askThreads'];
     takePendingJoin?: BrainHandlerDeps['takePendingJoin'];
@@ -750,6 +756,18 @@ export function createHandlers(s: Services): Handlers {
       remoteUrl: (p) => s.git.remoteUrl(p, 'origin'),
     });
   let agentsCache: AgentsDetected | null = null;
+  /** One detection for `agents:detect` and the setup check, so a setup install shows up for every reader. */
+  const detectAgentsCached = async (force: boolean) => {
+    if (!force && agentsCache) return agentsCache;
+    const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
+    agentsCache = result;
+    tel.event('agents.detected', {
+      claude: result.agents.claude.found,
+      copilot: result.agents.copilot.found,
+      opencode: result.agents.opencode.found,
+    });
+    return result;
+  };
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
   const sessionExists = s.claudeSessionExists ?? claudeSessionExists;
@@ -967,13 +985,16 @@ export function createHandlers(s: Services): Handlers {
     return result;
   };
 
-  const setupCheck = createSetupCheck({
+  const probes: ProbeDeps = {
     platform: s.platform,
     run: s.runProbe ?? runProbe,
     findGit: () => findGit(),
     readFile: (p) => fs.readFile(p, 'utf8').catch(() => null),
     home: os.homedir(),
-    detect: () => detectAgents(s.platform, s.runProbe ?? runProbe),
+  };
+  const setupCheck = createSetupCheck({
+    ...probes,
+    detect: detectAgentsCached,
     connections: () =>
       s.connections.list().map((c) => ({
         id: c.id,
@@ -1300,6 +1321,16 @@ export function createHandlers(s: Services): Handlers {
     remember: (values) => s.rememberSensitive?.(values),
     event: (n, p) => tel.event(n, p),
     sync: brain.sync,
+    teams: brain.workDir &&
+      brain.markers && {
+        oneDrive: () => s.platform.oneDrive(),
+        oneDriveRunning: () => s.platform.oneDriveRunning(),
+        markers: brain.markers,
+        openTeams: () => s.platform.openTeams(),
+        openOneDrive: () => s.platform.openOneDrive(),
+        probeGit: () => probeGit(probes),
+        workDir: brain.workDir,
+      },
     asks: brain.asks,
     askThreads: brain.askThreads,
     takePendingJoin: brain.takePendingJoin,
@@ -2397,6 +2428,8 @@ export function createHandlers(s: Services): Handlers {
   const WORK_ITEM_DETAILS_TIMEOUT_MS = 8_000;
   /** The whole read behind the setup step's label (item and states); past it the step keeps its old wording. */
   const START_LABEL_TIMEOUT_MS = 3_000;
+  /** How long the update step trusts the label's read; an older one is read again. */
+  const START_READ_MAX_AGE_MS = 60_000;
   const workItemDetails = async (
     task: Task,
     repo: Repo,
@@ -2623,12 +2656,22 @@ export function createHandlers(s: Services): Handlers {
     };
   };
 
-  /** What the work item step will do, by the rule Start uses; undefined when the item or its states are not known. */
-  const startUpdateDetail = async (
+  type StartRead = {
+    detail: string;
+    current: Parameters<typeof planStartUpdate>[0];
+    states: Parameters<typeof planStartUpdate>[1];
+    at: number;
+  };
+
+  /**
+   * The work item and its states as Start reads them, with what the work item step will do by the rule Start uses;
+   * undefined when the item or its states are not known. The update step reuses the read (#565).
+   */
+  const startRead = async (
     task: Task,
     repo: Repo,
     startSettings: StartSettings,
-  ): Promise<string | undefined> => {
+  ): Promise<StartRead | undefined> => {
     const connectionId = taskConnectionId(task, [repo]);
     if (!task.workItem || !connectionId) return undefined;
     if (!startSettings.moveToInProgress && !startSettings.assignToMe)
@@ -2648,13 +2691,14 @@ export function createHandlers(s: Services): Handlers {
             connection.project,
             current.type,
           );
-          return planStartUpdate(
+          const { detail } = planStartUpdate(
             current,
             states,
             startSettings,
             user,
             connection.provider,
-          ).detail;
+          );
+          return { detail, current, states, at: Date.now() };
         })(),
         START_LABEL_TIMEOUT_MS,
         () => undefined,
@@ -2664,14 +2708,21 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  const buildPlan = async (task: Task): Promise<SetupPlan> => {
-    if (task.repoId === null) return noRepoPlan(task);
+  /** The setup plan, with the work item read behind its label for the update step to reuse. */
+  const buildPlan = async (
+    task: Task,
+  ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
+    if (task.repoId === null) return { plan: noRepoPlan(task) };
     const repo = s.repos.get(task.repoId);
     const config = await s.loadConfig(repo.path);
-    const details = await workItemDetails(task, repo);
-    const brainOfTask = await setupBrain(task, repo, details);
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
+    // Side by side, so Start waits for the slower read and not for both.
+    const [details, read] = await Promise.all([
+      workItemDetails(task, repo),
+      reopening ? undefined : startRead(task, repo, startSettings),
+    ]);
+    const brainOfTask = await setupBrain(task, repo, details);
     const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
     const hasApm =
       config.apm !== false &&
@@ -2685,12 +2736,10 @@ export function createHandlers(s: Services): Handlers {
         }
       }),
     );
-    const updateDetail = reopening
-      ? undefined
-      : await startUpdateDetail(task, repo, startSettings);
+    const updateDetail = read?.detail;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d);
-    return {
+    const plan: SetupPlan = {
       taskId: task.id,
       repoId: repo.id,
       repoPath: repo.path,
@@ -2736,6 +2785,7 @@ export function createHandlers(s: Services): Handlers {
         : {}),
       ...(brainOfTask ? { brain: brainOfTask } : {}),
     };
+    return read ? { plan, read } : { plan };
   };
 
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
@@ -2759,7 +2809,10 @@ export function createHandlers(s: Services): Handlers {
       );
     try {
       const task = taskById(taskId);
-      const plan = await buildPlan(task);
+      const built = await buildPlan(task);
+      const { plan } = built;
+      // A retry reads the item again: its state may have changed since.
+      let preread = fromStep === undefined ? built.read : undefined;
       steps = planSteps(plan);
       const current: SetupState = {
         steps: steps.map((def) => ({ def, status: 'todo' })),
@@ -2834,11 +2887,17 @@ export function createHandlers(s: Services): Handlers {
             const startSettings = startSettingsFor(task, repo);
             const client = s.trackers.tracker(connection.id);
             const key = itemKeyOf(task, connection);
-            const current = await client.items.forStart(key);
-            const states = await client.items.typeStates(
-              connection.project,
-              current.type,
-            );
+            // The label's read when it is fresh, used once; otherwise read again.
+            const fresh =
+              preread && Date.now() - preread.at < START_READ_MAX_AGE_MS
+                ? preread
+                : undefined;
+            preread = undefined;
+            const current =
+              fresh?.current ?? (await client.items.forStart(key));
+            const states =
+              fresh?.states ??
+              (await client.items.typeStates(connection.project, current.type));
             // Connections saved before the unique name was stored have none; look it up once.
             let user = connection.userUniqueName;
             if (!user && startSettings.assignToMe)
@@ -4272,17 +4331,7 @@ export function createHandlers(s: Services): Handlers {
           );
     },
     'repos:pickFolder': () => s.pickFolder(),
-    'agents:detect': async (force) => {
-      if (!force && agentsCache) return agentsCache;
-      const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
-      agentsCache = result;
-      tel.event('agents.detected', {
-        claude: result.agents.claude.found,
-        copilot: result.agents.copilot.found,
-        opencode: result.agents.opencode.found,
-      });
-      return result;
-    },
+    'agents:detect': (force) => detectAgentsCached(!!force),
     'setup:check': (force) => {
       // A forced check (Check again) also finds an installer added meanwhile.
       if (force) setupFixes.forgetInstallers();
@@ -4605,7 +4654,15 @@ export function createHandlers(s: Services): Handlers {
         const leftovers: { repoPath: string; path: string }[] = [];
         let via: string | null = null;
         for (const w of active) {
-          const repoPath = () => s.repos.get(w.repoId).path;
+          // Asked only when the folder must be made again: a kept worktree reopens without its repo.
+          const repoPath = () => {
+            const repo = s.repos.find(w.repoId);
+            if (!repo)
+              throw new Error(
+                'The repo of this task was removed from Shellie; add it again to reopen the task',
+              );
+            return repo.path;
+          };
           if (
             (await pathExists(w.worktreePath)) &&
             !(await pathExists(path.join(w.worktreePath, '.git')))
@@ -5152,8 +5209,11 @@ export function createHandlers(s: Services): Handlers {
       // Several screens ask at once (the manager, a task bar per task): one computation answers them all.
       const running = statusRuns.get(repoId);
       if (running) return running;
-      const run = (async () => {
-        const repo = s.repos.get(repoId);
+      const run = (async (): Promise<SecretsStatus> => {
+        // A removed repo's id can still be on a screen (tasks keep it): nothing to show, and no error notice.
+        const repo = s.repos.find(repoId);
+        if (!repo)
+          return { state: 'empty', reasons: [], given: [], secrets: 0 };
         return computeStatus({
           repoId,
           repoPath: repo.path,
@@ -5407,7 +5467,9 @@ export function createHandlers(s: Services): Handlers {
       return repo;
     },
     'repos:copyEntries': async (repoId) => {
-      const repo = s.repos.get(repoId);
+      // Read-only, like secrets:status: a removed repo answers empty.
+      const repo = s.repos.find(repoId);
+      if (!repo) return { entries: [], suggestions: [] };
       const copy = await copyOf(repo.path);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,

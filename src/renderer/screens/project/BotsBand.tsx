@@ -1,4 +1,4 @@
-import { BOTS_NOT_YET, botDoes } from '../../../shared/bots';
+import { botDoes } from '../../../shared/bots';
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
@@ -11,7 +11,7 @@ import { useStore } from '../../store';
 /** The project's bots among its brains and repositories: the front door to the bot pages. */
 export function BotsBand({ connection }: { connection: Connection }) {
   const go = useStore((s) => s.go);
-  const { view, failed, notYet } = useBotsState(connection.id);
+  const { view, failed } = useBotsState(connection.id);
   // Azure DevOps is only asked once bots exist here: a project without bots costs it no call.
   const { team } = useBotTeam(
     view && view.bots.length > 0 ? connection.id : null,
@@ -35,11 +35,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
     >
       {view === null ? (
         <p className="muted small">
-          {notYet
-            ? BOTS_NOT_YET
-            : failed
-              ? 'The project’s bots could not be read.'
-              : 'Loading…'}
+          {failed ? 'The project’s bots could not be read.' : 'Loading…'}
         </p>
       ) : (
         <>

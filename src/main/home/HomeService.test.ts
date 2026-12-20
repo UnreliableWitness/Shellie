@@ -1,10 +1,16 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Connection, SprintItem } from '../../shared/types';
 import { AdoError, type RawHomePr } from '../services/AdoClient';
 import { TokenUnavailableError } from '../services/ConnectionStore';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
+import { fakeGithub } from '../test-helpers/fakeGithub';
+import { adoHomeRow } from '../trackers/azure/pulls';
+import { GitHubClient } from '../trackers/github/GitHubClient';
+import { GitHubTracker } from '../trackers/GitHubTracker';
+import type { HomePrRow } from '../trackers/Tracker';
 import { TrackerError } from '../trackers/TrackerError';
 import { HomeService, type HomeDeps, type HomeTracker } from './HomeService';
 
@@ -60,15 +66,21 @@ const item = (
   completedWork: null,
 });
 
-const pr = (id: number, over: Partial<RawHomePr> = {}): RawHomePr => ({
-  pullRequestId: id,
-  title: `PR ${id}`,
-  creationDate: `2026-10-${10 + id}T00:00:00Z`,
-  repository: { name: 'web' },
-  createdBy: { id: 'anna', displayName: 'Anna' },
-  reviewers: [],
-  ...over,
-});
+/** An Azure DevOps pull request as its tracker gives it to Home. */
+const pr = (id: number, over: Partial<RawHomePr> = {}): HomePrRow =>
+  adoHomeRow(
+    {
+      pullRequestId: id,
+      title: `PR ${id}`,
+      creationDate: `2026-10-${10 + id}T00:00:00Z`,
+      repository: { name: 'web' },
+      createdBy: { id: 'anna', displayName: 'Anna' },
+      reviewers: [],
+      ...over,
+    },
+    'https://dev.azure.com/a',
+    'P',
+  )!;
 
 /** A client where every call works; tests override single methods. */
 function fakeClient(over: Partial<HomeClient> = {}): HomeClient {
@@ -147,18 +159,10 @@ describe('HomeService', () => {
       startDate: '2026-10-12',
       finishDate: '2026-10-25',
     };
-    /** GitHub's tracker: the Azure DevOps-only reads throw, as the real stubs do. */
+    /** GitHub's tracker: no teams and no pull requests unless a test says. */
     const githubClient = (over: Partial<HomeClient> = {}): HomeClient =>
       fakeClient({
-        myId: async () => {
-          throw new Error('not on GitHub');
-        },
-        myTeams: async () => {
-          throw new Error('not on GitHub');
-        },
-        active: async () => {
-          throw new Error('not on GitHub');
-        },
+        myTeams: async () => [],
         current: async () => sprint2,
         mine: async () => [
           item(7, 'it2'),
@@ -168,7 +172,7 @@ describe('HomeService', () => {
         ...over,
       });
 
-    it('shows beside an Azure DevOps one: its current sprint and my items, no team or pull request reads', async () => {
+    it('shows beside an Azure DevOps one: its current sprint of no team and my items', async () => {
       const asked: { current: unknown[]; mine: string[][] } = {
         current: [],
         mine: [],
@@ -233,10 +237,20 @@ describe('HomeService', () => {
       });
     });
 
-    it('with no sprints part shows with no sprints and reads nothing', async () => {
+    it('with no sprints part shows with no sprints and reads only its pull requests', async () => {
       const through: string[] = [];
       const { home, built } = service([gh], {}, undefined, {
-        tracker: () => ({ ...asTracker(githubClient()), sprints: null }),
+        tracker: () => ({
+          ...asTracker(
+            githubClient({
+              active: async (_p, c) =>
+                'creatorId' in c
+                  ? [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })]
+                  : [],
+            }),
+          ),
+          sprints: null,
+        }),
         withConnection: (id, run) => {
           through.push(id);
           return run();
@@ -249,8 +263,238 @@ describe('HomeService', () => {
         sprintsError: null,
         prsError: null,
       });
+      expect(g.myPrs.map((p) => p.id)).toEqual([5]);
       expect(through).toEqual([]);
       expect(built[0].failures).toEqual([]);
+    });
+
+    it('lists a review request, a team review request and my pull request from GitHub', async () => {
+      const searched: string[] = [];
+      const pull = (n: number, repo: string, over: object = {}) => ({
+        number: n,
+        title: `PR ${n}`,
+        url: `https://github.com/acme/${repo}/pull/${n}`,
+        createdAt: `2026-10-1${n}T00:00:00Z`,
+        isDraft: false,
+        mergeable: 'MERGEABLE',
+        repository: { name: repo },
+        author: { login: 'anna', name: 'Anna' },
+        reviewRequests: { nodes: [] },
+        latestReviews: { nodes: [] },
+        ...over,
+      });
+      const gh2 = fakeGithub(
+        {
+          'GET /user': { body: { login: 'me' } },
+          'GET /user/teams': {
+            body: [
+              { name: 'Web', slug: 'web', organization: { login: 'acme' } },
+              { name: 'Else', slug: 'x', organization: { login: 'other' } },
+            ],
+          },
+        },
+        (_q, v) => {
+          const q = String(v.q);
+          searched.push(q);
+          const nodes = q.includes('team-review-requested:acme/web')
+            ? [
+                pull(3, 'api', {
+                  reviewRequests: {
+                    nodes: [
+                      {
+                        requestedReviewer: {
+                          __typename: 'Team',
+                          combinedSlug: 'acme/web',
+                        },
+                      },
+                    ],
+                  },
+                }),
+                // I am asked by name too: it is in my reviews, not the team's.
+                pull(1, 'web', {
+                  reviewRequests: {
+                    nodes: [
+                      {
+                        requestedReviewer: { __typename: 'User', login: 'me' },
+                      },
+                    ],
+                  },
+                }),
+              ]
+            : q.includes('user-review-requested:me')
+              ? [
+                  // Asked of my team only: GitHub may still answer it here; it is the team's.
+                  pull(3, 'api', {
+                    reviewRequests: {
+                      nodes: [
+                        {
+                          requestedReviewer: {
+                            __typename: 'Team',
+                            combinedSlug: 'acme/web',
+                          },
+                        },
+                      ],
+                    },
+                  }),
+                  pull(1, 'web', {
+                    mergeable: 'CONFLICTING',
+                    reviewRequests: {
+                      nodes: [
+                        {
+                          requestedReviewer: {
+                            __typename: 'User',
+                            login: 'me',
+                          },
+                        },
+                      ],
+                    },
+                  }),
+                ]
+              : q.includes('author:me')
+                ? [
+                    pull(2, 'web', {
+                      isDraft: true,
+                      author: { login: 'me', name: null },
+                      latestReviews: {
+                        nodes: [
+                          { state: 'APPROVED', author: { login: 'tom' } },
+                          {
+                            state: 'CHANGES_REQUESTED',
+                            author: { login: 'eve' },
+                          },
+                        ],
+                      },
+                    }),
+                  ]
+                : [];
+          return { body: { data: { search: { nodes } } } };
+        },
+      );
+      const tracker = new GitHubTracker(
+        new GitHubClient(async () => 't', gh2.fetch),
+        {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: null,
+          repos: async () => ['web', 'api'],
+        },
+        NO_WIKI_CLONES,
+      );
+      const { home } = service([gh], {}, undefined, {
+        tracker: () => tracker,
+      });
+      const g = (await home.refresh()).connections[0];
+      expect(g).toMatchObject({
+        status: 'ok',
+        provider: 'github',
+        prsError: null,
+        sprints: [],
+      });
+      expect(g.reviews).toEqual([
+        {
+          id: 1,
+          repo: 'web',
+          title: 'PR 1',
+          author: 'Anna',
+          authorId: 'anna',
+          createdAt: '2026-10-11T00:00:00Z',
+          isDraft: false,
+          conflicts: true,
+          myVote: 0,
+          votes: { approved: 0, waiting: 0, rejected: 0 },
+          url: 'https://github.com/acme/web/pull/1',
+        },
+      ]);
+      expect(g.teamReviews).toEqual([
+        expect.objectContaining({
+          id: 3,
+          repo: 'api',
+          myVote: null,
+          url: 'https://github.com/acme/api/pull/3',
+        }),
+      ]);
+      expect(g.myPrs).toEqual([
+        expect.objectContaining({
+          id: 2,
+          author: 'me',
+          authorId: 'me',
+          isDraft: true,
+          votes: { approved: 1, waiting: 1, rejected: 0 },
+        }),
+      ]);
+      // Only the project's repositories, and only my teams of the owner.
+      expect(searched.sort()).toEqual([
+        'is:pr is:open author:me repo:acme/web repo:acme/api',
+        'is:pr is:open team-review-requested:acme/web repo:acme/web repo:acme/api',
+
+        'is:pr is:open user-review-requested:me repo:acme/web repo:acme/api',
+      ]);
+    });
+
+    it('a failing pull request read sets prsError and keeps the connection and the lists shown before', async () => {
+      let fail = false;
+      const through: string[] = [];
+      const { home, built } = service(
+        [gh],
+        {
+          g: githubClient({
+            active: async (_p, c) => {
+              if (fail) throw new TrackerError('http', 'Search failed');
+              return 'creatorId' in c
+                ? [pr(5, { createdBy: { id: 'me', displayName: 'Me' } })]
+                : [];
+            },
+          }),
+        },
+        undefined,
+        {
+          withConnection: (id, run) => {
+            through.push(id);
+            return run();
+          },
+        },
+      );
+      await home.refresh();
+      fail = true;
+      const g = (await home.refresh()).connections[0];
+      expect(g).toMatchObject({ status: 'ok', prsError: 'Search failed' });
+      expect(g.myPrs.map((p) => p.id)).toEqual([5]);
+      expect(g.sprints.map((s) => s.path)).toEqual(['it2']);
+      // A step that failed, as on Azure DevOps; the connection is not failed.
+      expect(built[1]).toMatchObject({
+        failed: 0,
+        failures: [{ kind: 'step' }],
+      });
+      // Only the board reads mark the connection: two per rebuild.
+      expect(through).toHaveLength(4);
+    });
+
+    it('teams that cannot be read keep the team reviews shown before; the other lists still come', async () => {
+      let teamsFail = false;
+      const { home } = service([gh], {
+        g: githubClient({
+          myTeams: async () => {
+            if (teamsFail) throw new TrackerError('http', 'No read:org');
+            return [{ id: 'acme/web', name: 'Web' }];
+          },
+          active: async (_p, c) =>
+            'creatorId' in c
+              ? []
+              : c.reviewerId === 'acme/web'
+                ? [pr(3)]
+                : teamsFail
+                  ? [pr(1, { reviewers: [{ id: 'me', vote: 0 }] })]
+                  : [],
+        }),
+      });
+      expect(
+        (await home.refresh()).connections[0].teamReviews.map((p) => p.id),
+      ).toEqual([3]);
+      teamsFail = true;
+      const g = (await home.refresh()).connections[0];
+      expect(g.prsError).toBeNull();
+      expect(g.teamReviews.map((p) => p.id)).toEqual([3]);
+      expect(g.reviews.map((p) => p.id)).toEqual([1]);
     });
 
     it('between sprints shows no sprint and does not ask for my items', async () => {
@@ -618,6 +862,20 @@ describe('HomeService', () => {
       failures: [],
       durationMs: expect.any(Number),
     });
+  });
+
+  it('reads a snapshot kept from before cards named their provider as Azure DevOps', async () => {
+    const first = service([conn('a')], { a: fakeClient() });
+    expect((await first.home.refresh()).connections[0].provider).toBe(
+      'azure-devops',
+    );
+    const kept = JSON.parse(readFileSync(first.file, 'utf8'));
+    delete kept.connections[0].provider;
+    writeFileSync(first.file, JSON.stringify(kept));
+    const again = service([conn('a')], { a: fakeClient() }, first.file);
+    expect((await again.home.get())?.connections[0].provider).toBe(
+      'azure-devops',
+    );
   });
 
   it('serves the snapshot from disk after a restart', async () => {

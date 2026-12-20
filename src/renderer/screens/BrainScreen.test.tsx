@@ -16,6 +16,7 @@ import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
 import { brainJob, brainView } from '../test-helpers/brainFixture';
 import { sample as ontologySample } from '../test-helpers/ontologySample';
+import { forgetShareWaiting } from '../components/brain/share/shareWait';
 import { BrainScreen } from './BrainScreen';
 
 vi.mock('../review/loadMonaco', () => ({
@@ -934,6 +935,54 @@ describe('BrainScreen sharing', () => {
       screen.queryByRole('button', { name: 'Share with colleagues' }),
     ).not.toBeInTheDocument();
   });
+  it.each([
+    ['not shared', null, ['Share with colleagues']],
+    ['shared through git', 'company', ['Join link']],
+    ['shared through Teams', 'folder', []],
+  ] as const)('%s: offers %s what it can', async (_, home, offered) => {
+    const b = sharedBrain();
+    setup(home ? { ...b, sharing: { ...b.sharing!, home } } : undefined);
+    render(<BrainScreen brainId="b1" />);
+    await screen.findByRole('button', { name: 'More' });
+    expect(
+      ['Share with colleagues', 'Join link'].filter((name) =>
+        screen.queryByRole('button', { name }),
+      ),
+    ).toEqual(offered);
+  });
+  it('a share goes on when the card closes, and the card comes back with its result', async () => {
+    forgetShareWaiting();
+    let done: (r: { status: 'shared'; joinLink: string }) => void = () =>
+      undefined;
+    const a = setup(brainView(), {
+      'brain:share': () =>
+        new Promise<{ status: 'shared'; joinLink: string }>((r) => (done = r)),
+    });
+    const first = render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Share with colleagues' }),
+    );
+    const on = await screen.findByRole('button', { name: 'Continue' });
+    await waitFor(() => expect(on).toBeEnabled());
+    await userEvent.click(on);
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    first.unmount();
+    // Another page and back: the card is there, at the same share.
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Share with colleagues' }),
+    ).toBeNull();
+    await act(async () => done({ status: 'shared', joinLink: 'shellie://x' }));
+    expect(await screen.findByLabelText('Join link')).toHaveValue(
+      'shellie://x',
+    );
+    expect(names(a).filter((c) => c === 'brain:share')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Share with colleagues' }),
+    ).toBeNull();
+  });
   it('pulls when a shared brain opens, and shows the join link in a box to copy', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.assign(navigator, { clipboard: { writeText } });
@@ -1050,6 +1099,146 @@ describe('BrainScreen sharing', () => {
       await screen.findByRole('button', { name: 'Scrub a value…' }),
     );
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
+  });
+});
+
+describe('BrainScreen of a brain in a Teams folder', () => {
+  const inTeams = (over: object = {}, folder: object = {}) => {
+    const b = sharedBrain();
+    return {
+      ...b,
+      sharing: {
+        ...b.sharing!,
+        home: 'folder' as const,
+        lastPushAt: null,
+        ...over,
+        folder: {
+          path: '/od/Shellie brain - Acme',
+          id: 'x',
+          installDir: 'me-1',
+          waiting: [],
+          dirtySince: null,
+          dirtyFile: null,
+          missing: 0,
+          wholeError: null,
+          failedSince: null,
+          left: 0,
+          synced: true,
+          ...folder,
+        },
+      },
+    };
+  };
+  const scrub = { status: 'held' as const, heldReason: 'scrub' as const };
+  const field = () => screen.findByLabelText('Value to redact');
+
+  it('Remove it opens the scrub form with the cursor in its field', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    expect(await field()).toHaveFocus();
+    expect(screen.getByRole('tab', { name: /^Add/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // again, from another view, with the form still open
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove it' }));
+    expect(await field()).toHaveFocus();
+  });
+  it('Remove it in Sources goes there too', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    const detail = within(
+      await screen.findByRole('region', { name: 'Source: Colleagues' }),
+    );
+    await userEvent.click(detail.getByRole('button', { name: 'Remove it' }));
+    expect(await field()).toHaveFocus();
+  });
+  it('the trouble stands once while Sources shows it', async () => {
+    setup(inTeams({ status: 'noFolder' }));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    await screen.findByRole('region', { name: 'Source: Colleagues' });
+    const again = () =>
+      screen.getAllByRole('button', { name: 'Choose it again' });
+    await waitFor(() => expect(again()).toHaveLength(1));
+    // another source's panel does not show it, nor does another view
+    await userEvent.click(
+      screen
+        .getByText('Azure DevOps wiki', { selector: '.brain-sources-name' })
+        .closest('button')!,
+    );
+    expect(again()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    expect(again()).toHaveLength(1);
+  });
+  it('Sources fills the folder again, after it asked', async () => {
+    const a = setup(inTeams({}, { missing: 2 }));
+    render(<BrainScreen brainId="b1" focus="sources" source="team" />);
+    const detail = within(
+      await screen.findByRole('region', { name: 'Source: Colleagues' }),
+    );
+    await userEvent.click(
+      detail.getByRole('button', { name: 'Fill the folder again' }),
+    );
+    expect(names(a)).not.toContain('brain:fillFolderAgain');
+    await userEvent.click(
+      detail.getByRole('button', { name: 'Fill it again' }),
+    );
+    expect(names(a)).toContain('brain:fillFolderAgain');
+  });
+  const doScrub = async (result: object) => {
+    setup(inTeams(scrub), {
+      'brain:scrub': () => ({ files: 0, skipped: 0, ...result }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    await userEvent.type(await field(), 'hunter2x!');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Redact everywhere' }),
+    );
+  };
+  const said = () => useStore.getState().notices.map((n) => n.message);
+  it('a scrub that ended the hold says so', async () => {
+    await doScrub({ released: true });
+    await waitFor(() =>
+      expect(said()).toContain('Done. Nothing that waits holds it any more.'),
+    );
+    expect(said().join()).not.toContain('No file held that value');
+  });
+  it('does not say Done when a file was not scanned', async () => {
+    const note =
+      '1 file over 20 MB was not scanned. Nothing is sent until you have checked it.';
+    await doScrub({ skipped: 1, released: true, note });
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(said().join()).not.toContain('Done');
+  });
+  it('the scrub form speaks of the Teams folder, not of a server', async () => {
+    setup(inTeams(scrub));
+    render(<BrainScreen brainId="b1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove it' }),
+    );
+    expect(
+      screen.getByText(
+        "This brain is shared. Files already sent stay in the Teams folder and in SharePoint's history; a real secret that got out must be changed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/The server keeps/)).not.toBeInTheDocument();
+  });
+  it('what stays in Teams after a scrub is said until the person closes it', async () => {
+    const note = 'Files already sent stay in the Teams folder.';
+    await doScrub({ files: 1, sentBefore: true, note });
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close note' }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Scrub a value…' }),
+    ).toHaveFocus();
   });
 });
 

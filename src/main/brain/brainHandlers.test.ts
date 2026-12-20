@@ -15,7 +15,8 @@ import type {
 import { findingKey } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
-import { GitClient } from '../services/GitClient';
+import { isFile } from '../fsRetry';
+import { GitClient, GitError } from '../services/GitClient';
 import {
   cleanupTempRepos,
   commitFile,
@@ -29,6 +30,7 @@ import {
   createBrainHandlers,
   OUTSIDE_EDIT_MESSAGE,
   refreshIndex,
+  TEAMS_FAILED_PUBLIC,
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
@@ -38,6 +40,7 @@ import { isBrainFolder, scaffoldBrain } from './scaffold';
 import { TEMPLATES_VERSION } from './templates';
 import {
   readMembers,
+  readOrigin,
   readShared,
   upsertMember,
   writeOrigin,
@@ -48,8 +51,17 @@ import { createBrainAzure, type BrainAzureDeps } from './azure/service';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
 import { onBrainGitIdle } from './gitMutex';
+import { syncFolder } from './share/folder/exchange';
+import { FolderSync } from './share/folder/FolderSync';
+import { readMarker } from './share/folder/layout';
+import { beginScrub } from './share/folder/scrubMarker';
+import { MarkerReads } from './share/folder/markers';
+import { withHungLooks } from './share/folder/testHelpers';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
-import { trackHandlerFailures } from '../telemetry/helpers';
+import {
+  PrivateMessageError,
+  trackHandlerFailures,
+} from '../telemetry/helpers';
 import type { Handlers } from '../../shared/ipc';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
@@ -225,6 +237,26 @@ describe('brain handlers', () => {
   afterEach(async () => {
     cleanupTempRepos();
     await fs.rm(userData, { recursive: true, force: true });
+  });
+
+  it('has no join link for a brain shared through a Teams folder', async () => {
+    const v = await h['brain:create'](NEW);
+    await brains.patch(v.id, {
+      sharing: {
+        home: 'folder',
+        remoteUrl: '',
+        repositoryId: '',
+        homeOrganizationUrl: 'https://dev.azure.com/o',
+        homeProject: 'p',
+        joinedAt: '2026-12-18T09:00:00.000Z',
+        lastPullAt: null,
+        lastPushAt: null,
+        status: 'ok',
+        heldFile: null,
+      },
+    });
+    expect(await h['brain:joinLink'](v.id)).toBeNull();
+    expect((await h['brain:get'](v.id)).sharing?.ahead).toBe(0);
   });
 
   it('create scaffolds a brain under userData and lists it', async () => {
@@ -2306,9 +2338,18 @@ describe('brain handlers', () => {
     await expect(
       h['brain:share']({ brainId: v.id, home: 'customer', repoName: 'r' }),
     ).resolves.toEqual({ status: 'syncing' });
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'customer',
+        repoName: 'r',
+        afterSync: true,
+      }),
+    ).resolves.toEqual({ status: 'changed' });
     expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
       ['brain.share', { home: 'company', outcome: 'failed' }],
       ['brain.share', { home: 'customer', outcome: 'syncing' }],
+      ['brain.share', { home: 'customer', outcome: 'changed' }],
     ]);
   });
 
@@ -2321,6 +2362,704 @@ describe('brain handlers', () => {
       ['brain.join', { via: 'card', outcome: 'failed' }],
       ['brain.join', { via: 'link', outcome: 'failed' }],
     ]);
+  });
+
+  describe('a Teams folder', () => {
+    let root: string;
+    let parent: string;
+    let asked: string[];
+    let work: BrainHandlerDeps;
+
+    beforeEach(async () => {
+      root = path.join(userData, 'OneDrive - Contoso');
+      parent = path.join(root, 'Webshop - General');
+      await fs.mkdir(parent, { recursive: true });
+      asked = [];
+      work = {
+        ...deps,
+        installId: 'a1a1a1aa-1',
+        connections: {
+          ...deps.connections,
+          list: () => [
+            {
+              id: 'c1',
+              organizationUrl: 'https://dev.azure.com/org/',
+              project: NEW.project,
+              user: null,
+            },
+          ],
+        },
+        teams: {
+          oneDrive: async () => ({
+            installed: true,
+            running: true,
+            accounts: [{ kind: 'work', name: 'Contoso', root }],
+            libraries: [],
+          }),
+          oneDriveRunning: async () => true,
+          markers: new MarkerReads(),
+          openTeams: async () => void asked.push('teams'),
+          openOneDrive: async () => void asked.push('onedrive'),
+          probeGit: async () => {
+            asked.push('git');
+            return { state: 'ok', detail: '2.47.1' };
+          },
+          workDir: (id) => path.join(userData, 'brain-work', id),
+        },
+      };
+      h = createBrainHandlers(work);
+    });
+
+    it('is looked for, shared to and joined from; telemetry names neither folder, brain nor project', async () => {
+      expect(await h['brain:teams:look']()).toMatchObject({
+        oneDrive: 'ok',
+        git: 'ok',
+        folders: [{ path: parent }],
+        brains: [],
+      });
+      const v = await h['brain:create'](NEW);
+      const r = await h['brain:shareFolder']({ brainId: v.id, parent });
+      if (r.status !== 'shared') throw new Error(r.status);
+      expect(broadcasts).toContainEqual([
+        'brain:shareProgress',
+        { brainId: v.id, step: 'uploading', percent: null },
+      ]);
+      expect(remembered).toContain(r.folder);
+      await brains.patch(v.id, { archived: true });
+      const b = await h['brain:joinFolder']({ folder: r.folder, via: 'card' });
+      expect(b.sharing?.folder?.path).toBe(r.folder);
+      expect(b.sharing?.folder?.synced).toBe(true);
+      expect(broadcasts).toContainEqual([
+        'brain:joinProgress',
+        { folder: r.folder, read: 1, of: 1 },
+      ]);
+      expect((await h['brain:teams:look']()).brains).toMatchObject([
+        { path: r.folder, alreadyHave: true },
+      ]);
+      expect((await h['brain:teams:inspect'](r.folder)).synced).toBe(true);
+      // a good git is asked about once
+      expect(asked).toEqual(['git']);
+      expect(events.filter((e) => /^brain\.(share|join)$/.test(e[0]))).toEqual([
+        ['brain.share', { home: 'folder', outcome: 'shared' }],
+        ['brain.join', { home: 'folder', via: 'card', outcome: 'joined' }],
+      ]);
+    });
+
+    it('a share to a folder nothing syncs says so', async () => {
+      const own = path.join(userData, 'Own');
+      await fs.mkdir(own);
+      const v = await h['brain:create'](NEW);
+      expect(
+        await h['brain:shareFolder']({ brainId: v.id, parent: own }),
+      ).toMatchObject({ status: 'shared', synced: false });
+      expect(brains.get(v.id)?.sharing?.folder?.synced).toBe(false);
+    });
+
+    it('a failure shows its reason to the person only', async () => {
+      const gone = path.join(parent, 'gone');
+      const e = await h['brain:joinFolder']({
+        folder: gone,
+        via: 'folder',
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({
+        message: 'This folder holds no shared brain.',
+        publicMessage: TEAMS_FAILED_PUBLIC,
+      });
+      const v = await h['brain:create'](NEW);
+      await expect(
+        h['brain:shareFolder']({ brainId: v.id, parent: gone }),
+      ).rejects.toBeInstanceOf(PrivateMessageError);
+      expect(events.filter((x) => /^brain\.(share|join)$/.test(x[0]))).toEqual([
+        ['brain.join', { home: 'folder', via: 'folder', outcome: 'failed' }],
+        ['brain.share', { home: 'folder', outcome: 'failed' }],
+      ]);
+    });
+
+    it('is filled again, its lost marker first', async () => {
+      const filled: [string, boolean][] = [];
+      let marker = '';
+      h = createBrainHandlers({
+        ...work,
+        sync: {
+          pull: async () => undefined,
+          push: async () => undefined,
+          squashUnsent: async () => false,
+          fillAgain: async (id) => {
+            filled.push([id, await isFile(marker)]);
+          },
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      const r = await h['brain:shareFolder']({ brainId: v.id, parent });
+      if (r.status !== 'shared') throw new Error(r.status);
+      marker = path.join(r.folder, 'Shellie', 'brain.json');
+      await h['brain:fillFolderAgain'](v.id);
+      await fs.rm(r.folder, { recursive: true });
+      await h['brain:fillFolderAgain'](v.id);
+      expect(filled).toEqual([
+        [v.id, true],
+        [v.id, true],
+      ]);
+    });
+
+    const SECRET = 'Zx9!hunter-secret';
+    const shared = async () => {
+      const v = await h['brain:create'](NEW);
+      const r = await h['brain:shareFolder']({ brainId: v.id, parent });
+      if (r.status !== 'shared') throw new Error(r.status);
+      return { id: v.id, dir: v.path, folder: r.folder };
+    };
+    const page = async (dir: string, rel: string, text: string) => {
+      await fs.writeFile(path.join(dir, rel), text);
+      await git.run(dir, ['add', '--', rel]);
+      await git.run(dir, ['commit', '-q', '-m', `add ${rel}`]);
+    };
+    /** The handlers with the real syncer; `follow`: a git write is followed by a sync, as in the app. */
+    const withSync = () => {
+      const sync = new FolderSync({
+        brains,
+        git,
+        runner: () => ({
+          ...deps.runner,
+          jobs: () => [],
+          fail: () => true,
+        }),
+        changed: () => undefined,
+        commitOutsideEdits: async () => undefined,
+        installId: 'a1a1a1aa-1',
+        personName: () => 'Anna',
+        oneDrive: work.teams!.oneDrive,
+        workDir: work.teams!.workDir,
+        markers: work.teams!.markers,
+      });
+      h = createBrainHandlers({ ...work, sync });
+      return sync;
+    };
+
+    it('says how many commits wait to be sent', async () => {
+      const { id, dir } = await shared();
+      const ahead = async () => (await h['brain:get'](id)).sharing?.ahead;
+      expect(await ahead()).toBe(0);
+      await page(dir, 'sources/a.md', 'a\n');
+      await page(dir, 'sources/b.md', 'b\n');
+      expect(await ahead()).toBe(2);
+      expect((await h['brain:list']())[0].sharing?.ahead).toBeUndefined();
+    });
+
+    it('Sync now is one sync by hand', async () => {
+      const { id } = await shared();
+      const calls: unknown[] = [];
+      h = createBrainHandlers({
+        ...work,
+        sync: {
+          pull: async (...a) => void calls.push(['pull', ...a]),
+          push: async (...a) => void calls.push(['push', ...a]),
+          squashUnsent: async () => false,
+        },
+      });
+      await h['brain:syncNow'](id);
+      expect(calls).toEqual([['pull', id, { byHand: true }]]);
+    });
+
+    it('a scrub of a held brain cleans what was not sent, then sends it', async () => {
+      const { id, dir } = await shared();
+      const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+      const sync = withSync();
+      await page(dir, 'sources/a.md', `a ${token}\n`);
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'held',
+        heldFile: 'sources/a.md',
+      });
+      expect(await h['brain:scrub'](id, token)).toEqual({
+        files: 1,
+        skipped: 0,
+      });
+      await vi.waitFor(
+        () =>
+          expect(brains.get(id)?.sharing).toMatchObject({
+            status: 'ok',
+            heldFile: null,
+          }),
+        { timeout: 10_000 },
+      );
+      expect((await h['brain:get'](id)).sharing?.ahead).toBe(0);
+      await sync.pull(id);
+      expect(await git.run(dir, ['log', '-p', 'HEAD'])).not.toContain(token);
+    });
+
+    it('a scrub says that files already sent keep the value', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      await page(dir, 'sources/a.md', `a ${SECRET}\n`);
+      await sync.pull(id);
+      const note =
+        "Files already sent stay in the Teams folder and in SharePoint's history. Change the secret itself.";
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 1,
+        skipped: 0,
+        sentBefore: true,
+        note,
+      });
+      await page(dir, 'sources/b.md', `b ghp_${'z9Y8x7W6v5'.repeat(4)}\n`);
+      await sync.pull(id);
+      expect(await h['brain:scrubFound'](id, ['sources/b.md'])).toEqual({
+        values: 1,
+        files: 1,
+      });
+      // the sync the scrub started, or it outlives the test
+      await sync.pull(id);
+    });
+
+    it('a scrub that stops halfway says that nothing is sent, and the brain is not shared anew before it is done', async () => {
+      const { id, dir } = await shared();
+      await page(dir, 'sources/a.md', `a ${SECRET}\n`);
+      const bad = new GitClient();
+      const real = bad.run.bind(bad);
+      vi.spyOn(bad, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('commit-tree')
+          ? Promise.reject(new Error(`no ${SECRET}`))
+          : real(cwd, args, o),
+      );
+      h = createBrainHandlers({ ...work, git: bad });
+      await expect(h['brain:scrub'](id, SECRET)).rejects.toThrow(
+        'The scrub stopped halfway. Nothing is sent until you remove the secret again.',
+      );
+      h = createBrainHandlers(work);
+      await h['brain:stopSharing'](id);
+      await fs.rm(path.join(parent, 'Shellie brain - Acme'), {
+        recursive: true,
+      });
+      await expect(
+        h['brain:shareFolder']({ brainId: id, parent }),
+      ).rejects.toThrow('Nothing is sent until you remove the secret again');
+      await h['brain:scrub'](id, SECRET);
+      expect(
+        (await h['brain:shareFolder']({ brainId: id, parent })).status,
+      ).not.toBe('secrets');
+    });
+
+    const note = (dir: string) => path.join(dir, '.git', 'shellie-scrub.json');
+
+    it('a hold with a note nobody can read is released by the person, and what waits is sent', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      await page(dir, 'sources/a.md', 'a\n');
+      await fs.writeFile(note(dir), '{ half');
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'held',
+        heldReason: 'scrub',
+      });
+      await h['brain:releaseHold'](id);
+      expect(await isFile(note(dir))).toBe(false);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'ok',
+        heldReason: null,
+      });
+      expect((await h['brain:get'](id)).sharing?.ahead).toBe(0);
+      // the second press of a double one finds nothing to release
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain has no unfinished removal of a secret',
+      );
+    });
+
+    it('the note counts, also before a sync saw it; the secrets check still holds the brain', async () => {
+      const { id, dir } = await shared();
+      withSync();
+      const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+      await page(dir, 'sources/a.md', `a ${token}\n`);
+      await fs.writeFile(note(dir), '{ half');
+      await h['brain:releaseHold'](id);
+      const held = {
+        status: 'held',
+        heldReason: 'secret',
+        heldFile: 'sources/a.md',
+      };
+      expect(brains.get(id)?.sharing).toMatchObject(held);
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain is held for another reason now',
+      );
+      expect(brains.get(id)?.sharing).toMatchObject(held);
+    });
+
+    it('a hold for another reason is not released with a note the person was not asked about', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+      await page(dir, 'sources/a.md', `a ${token}\n`);
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('secret');
+      // a scrub that broke off, before a sync saw it
+      await fs.writeFile(note(dir), '{ half');
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'This brain is held for another reason now',
+      );
+      expect(await isFile(note(dir))).toBe(true);
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('scrub');
+      await h['brain:releaseHold'](id);
+      expect(await isFile(note(dir))).toBe(false);
+    });
+
+    it('a released brain is not held any more when the sync after it fails', async () => {
+      const { id, dir } = await shared();
+      let away = false;
+      const markers = new MarkerReads((folder) =>
+        away
+          ? Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' }))
+          : readMarker(folder),
+      );
+      work = { ...work, teams: { ...work.teams!, markers } };
+      const sync = withSync();
+      await page(dir, 'sources/a.md', 'a\n');
+      await fs.writeFile(note(dir), '{ half');
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing?.heldReason).toBe('scrub');
+      away = true;
+      await h['brain:releaseHold'](id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'pending',
+        heldReason: null,
+        heldFile: null,
+      });
+      away = false;
+      await sync.pull(id, { byHand: true });
+      expect(brains.get(id)?.sharing?.status).toBe('ok');
+    });
+
+    it('a brain that stopped sharing is released without a sync, and can be shared anew', async () => {
+      const { id, dir, folder } = await shared();
+      await h['brain:stopSharing'](id);
+      await fs.rm(folder, { recursive: true });
+      await fs.writeFile(note(dir), '{ half');
+      const pull = vi.fn(async () => undefined);
+      h = createBrainHandlers({
+        ...work,
+        sync: { pull, push: pull, squashUnsent: async () => false },
+      });
+      await expect(
+        h['brain:shareFolder']({ brainId: id, parent }),
+      ).rejects.toThrow('Nothing is sent until you remove the secret again');
+      await h['brain:releaseHold'](id);
+      expect(pull).not.toHaveBeenCalled();
+      expect(
+        (await h['brain:shareFolder']({ brainId: id, parent })).status,
+      ).toBe('shared');
+    });
+
+    it('a release keeps what changed in the record meanwhile', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      const patch = (over: object, folder: object = {}) => {
+        const sharing = brains.get(id)!.sharing!;
+        return brains.patch(id, {
+          sharing: {
+            ...sharing,
+            ...over,
+            folder: { ...sharing.folder!, ...folder },
+          },
+        });
+      };
+      await patch({ status: 'held', heldReason: 'scrub' });
+      const slow = new GitClient();
+      const real = slow.run.bind(slow);
+      vi.spyOn(slow, 'run').mockImplementation(async (cwd, args, o) => {
+        if (args.includes('--git-dir')) await patch({}, { left: 3 });
+        return real(cwd, args, o);
+      });
+      h = createBrainHandlers({ ...work, git: slow });
+      await h['brain:releaseHold'](id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'pending',
+        heldReason: null,
+        folder: { left: 3 },
+      });
+    });
+
+    it('a scrub done again says that it ended the hold, once', async () => {
+      const { id, dir } = await shared();
+      await beginScrub(git, dir, [SECRET], true);
+      expect(await h['brain:scrub'](id, 'Other!value1')).toEqual({
+        files: 0,
+        skipped: 0,
+      });
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 0,
+        released: true,
+      });
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 0,
+      });
+    });
+
+    it('a scrub that could not scan a large file that waits says so, and the brain is held', async () => {
+      const { id, dir } = await shared();
+      const sync = withSync();
+      await page(dir, 'sources/a.txt', '0123456789abcde\n'.repeat(1_400_000));
+      expect(await h['brain:scrub'](id, SECRET)).toEqual({
+        files: 0,
+        skipped: 1,
+        note: '1 file over 20 MB was not scanned. Nothing is sent until you have checked it.',
+      });
+      await sync.pull(id);
+      expect(brains.get(id)?.sharing).toMatchObject({
+        status: 'held',
+        heldReason: 'scrub',
+      });
+    });
+
+    it('a brain with an unfinished scrub is not filled again, its marker neither', async () => {
+      const { id, dir, folder } = await shared();
+      const fillAgain = vi.fn(async () => undefined);
+      h = createBrainHandlers({
+        ...work,
+        sync: {
+          pull: async () => undefined,
+          push: async () => undefined,
+          squashUnsent: async () => false,
+          fillAgain,
+        },
+      });
+      await fs.rm(folder, { recursive: true });
+      await beginScrub(git, dir, [SECRET], true);
+      await expect(h['brain:fillFolderAgain'](id)).rejects.toThrow(
+        'Nothing is sent until you remove the secret again.',
+      );
+      expect(fillAgain).not.toHaveBeenCalled();
+      await expect(fs.readdir(folder)).rejects.toThrow('ENOENT');
+    });
+
+    it('its folder is chosen again and lost jobs are dismissed by the syncer; only the person hears why not', async () => {
+      const { id, folder } = await shared();
+      const calls: unknown[] = [];
+      const sync = {
+        pull: async () => undefined,
+        push: async () => undefined,
+        squashUnsent: async () => false,
+        relink: async (...a: unknown[]) => void calls.push(['relink', ...a]),
+        dismissLeft: async (...a: unknown[]) => void calls.push(['left', ...a]),
+      };
+      h = createBrainHandlers({ ...work, sync });
+      remembered.length = 0;
+      await h['brain:relinkFolder'](id, folder);
+      await h['brain:dismissLeft'](id);
+      expect(calls).toEqual([
+        ['relink', id, folder],
+        ['left', id],
+      ]);
+      expect(remembered).toContain(folder);
+      const refuse = async () => {
+        throw new Error(`no ${folder}`);
+      };
+      h = createBrainHandlers({
+        ...work,
+        sync: { ...sync, relink: refuse, dismissLeft: refuse },
+      });
+      for (const call of [
+        h['brain:relinkFolder'](id, folder),
+        h['brain:dismissLeft'](id),
+      ])
+        await expect(call).rejects.toMatchObject({
+          message: `no ${folder}`,
+          publicMessage: TEAMS_FAILED_PUBLIC,
+        });
+    });
+
+    it('a release waits for a sync that holds the brain, and is refused during a job', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      await acquireLock(dir);
+      const releasing = h['brain:releaseHold'](id);
+      await new Promise((r) => setTimeout(r, 400));
+      expect(await isFile(note(dir))).toBe(true);
+      await releaseLock(dir);
+      await releasing;
+      expect(await isFile(note(dir))).toBe(false);
+
+      await fs.writeFile(note(dir), '{ half');
+      h = createBrainHandlers({
+        ...work,
+        runner: { ...work.runner, running: () => true },
+      });
+      await expect(h['brain:releaseHold'](id)).rejects.toThrow(
+        'A brain job is running',
+      );
+      expect(await isFile(note(dir))).toBe(true);
+    });
+
+    it('a release that fails is said in plain words, and telemetry gets none of it', async () => {
+      const { id, dir } = await shared();
+      await fs.writeFile(note(dir), '{ half');
+      const bad = new GitClient();
+      const real = bad.run.bind(bad);
+      vi.spyOn(bad, 'run').mockImplementation((cwd, args, o) =>
+        args.includes('--git-dir')
+          ? Promise.reject(new GitError(args, `fatal: '${dir}'`, 128))
+          : real(cwd, args, o),
+      );
+      h = createBrainHandlers({ ...work, git: bad });
+      const e = await h['brain:releaseHold'](id).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({
+        message:
+          "The brain's own folder on this computer could not be read or changed. Check that it is still there and that there is room on the disk, then try again.",
+        publicMessage: TEAMS_FAILED_PUBLIC,
+      });
+      expect(await isFile(note(dir))).toBe(true);
+    });
+
+    it('a scrub waits for a sync that holds the brain', async () => {
+      const { id, dir } = await shared();
+      await acquireLock(dir);
+      let done = false;
+      const scrubbing = h['brain:scrub'](id, SECRET).then(() => (done = true));
+      await new Promise((r) => setTimeout(r, 400));
+      expect(done).toBe(false);
+      await releaseLock(dir);
+      await scrubbing;
+    });
+
+    it('a take-over asks the folder, not a server', async () => {
+      const { id, dir } = await shared();
+      const origin = await readOrigin(dir);
+      await writeOrigin(dir, {
+        ...origin!,
+        keeper: { installId: 'b2b2b2bb-2', name: 'Bert' },
+      });
+      await git.run(dir, ['commit', '-qam', 'Brain: keeper']);
+      const off = { ...work.teams!, oneDriveRunning: async () => false };
+      h = createBrainHandlers({ ...work, teams: off });
+      await expect(h['brain:takeOver'](id)).rejects.toThrow(
+        "OneDrive isn't running",
+      );
+      // the looks of a guide that hang do not keep it waiting
+      h = createBrainHandlers({
+        ...work,
+        teams: { ...work.teams!, markers: withHungLooks() },
+      });
+      await expect(h['brain:takeOver'](id)).rejects.toThrow(
+        "The keeper's Shellie sent changes in the last 14 days",
+      );
+      // its marker is read by the app's one reader, which gives up in time
+      const away = new MarkerReads(() =>
+        Promise.reject(Object.assign(new Error('EIO'), { code: 'EIO' })),
+      );
+      h = createBrainHandlers({
+        ...work,
+        teams: { ...work.teams!, markers: away },
+      });
+      await expect(h['brain:takeOver'](id)).rejects.toThrow(
+        'OneDrive has not brought the files',
+      );
+    });
+
+    it('opening the page makes no commit when another version wrote the same pages differently', async () => {
+      const { id, dir } = await shared();
+      const bert = {
+        ...work,
+        installId: 'b2b2b2bb-2',
+        userData: path.join(userData, 'bert'),
+        brains: new BrainStore(path.join(userData, 'bert.json')),
+        teams: {
+          ...work.teams!,
+          workDir: (x: string) => path.join(userData, 'bert-work', x),
+        },
+      };
+      await fs.mkdir(bert.userData);
+      await bert.brains.load();
+      const h2 = createBrainHandlers(bert);
+      const b = await h2['brain:joinFolder']({
+        folder: brains.get(id)!.sharing!.folder!.path,
+        via: 'folder',
+      });
+      const exchange = async (d: BrainHandlerDeps, x: string) => {
+        const { path: at, sharing } = d.brains.get(x)!;
+        const marker = await readMarker(sharing!.folder!.path);
+        await syncFolder(
+          {
+            git,
+            dir: at,
+            folder: sharing!.folder!.path,
+            work: d.teams!.workDir(x),
+            installDir: sharing!.folder!.installDir,
+            root: marker!.root,
+          },
+          {
+            me: { installId: d.installId!, keeper: false },
+            now: new Date(),
+            mayStillSend: async () => true,
+          },
+        );
+      };
+      await page(dir, 'wiki/a.md', '# A\n\nA page.\n');
+      await h['brain:get'](id);
+      await exchange(work, id);
+      await exchange(bert, b.id);
+      await exchange(work, id);
+      // Bert's Shellie is another version, and writes the index its own way
+      const theirs = (
+        await fs.readFile(path.join(b.path, 'index.md'), 'utf8')
+      ).replace(/- \[A\].*/, '* [A](wiki/a.md) by another version');
+      await page(b.path, 'index.md', theirs);
+      await exchange(bert, b.id);
+      await exchange(work, id);
+      const head = (d: string) => git.run(d, ['rev-parse', 'HEAD']);
+      const at = await head(dir);
+      expect(await head(b.path)).toBe(at);
+      await h['brain:get'](id);
+      await h2['brain:get'](b.id);
+      expect(await head(dir)).toBe(at);
+      expect(await head(b.path)).toBe(at);
+      expect(await git.run(dir, ['status', '--porcelain'])).toBe('');
+
+      // a page that index.md does not list yet is still put in, once
+      await page(dir, 'wiki/b.md', '# B\n\nAnother.\n');
+      await h['brain:get'](id);
+      const then = await head(dir);
+      expect(await git.run(dir, ['log', '-1', '--format=%s'])).toBe(
+        'Brain: index\n',
+      );
+      await exchange(work, id);
+      await exchange(bert, b.id);
+      await h2['brain:get'](b.id);
+      await h['brain:get'](id);
+      expect(await head(b.path)).toBe(then);
+      expect(await head(dir)).toBe(then);
+    });
+
+    it('is not synced once archived, stopped or deleted; deleting takes its scratch folder too', async () => {
+      const { id, dir, folder } = await shared();
+      const sync = withSync();
+      const files = async () =>
+        (await fs.readdir(folder, { recursive: true })).length;
+      const before = await files();
+      await page(dir, 'sources/a.md', 'a\n');
+      await h['brain:update'](id, { archived: true });
+      await sync.pull(id, { byHand: true });
+      expect(await files()).toBe(before);
+      await h['brain:update'](id, { archived: false });
+      await h['brain:stopSharing'](id);
+      await sync.pull(id, { byHand: true });
+      expect(await files()).toBe(before);
+      const scratch = work.teams!.workDir(id);
+      const other = work.teams!.workDir('other');
+      await fs.mkdir(path.join(scratch, 'line'), { recursive: true });
+      await fs.mkdir(other, { recursive: true });
+      await h['brain:delete'](id, false);
+      expect(await fs.readdir(path.dirname(scratch))).toEqual(['other']);
+      await sync.pull(id, { byHand: true });
+      expect(await files()).toBe(before);
+    });
+
+    it('opens the app that is asked for', async () => {
+      await h['brain:teams:open']('teams');
+      await h['brain:teams:open']('onedrive');
+      expect(asked).toEqual(['teams', 'onedrive']);
+    });
   });
 
   it('delete without deleteFolder keeps the folder', async () => {

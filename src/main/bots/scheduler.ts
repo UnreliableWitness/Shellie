@@ -11,6 +11,7 @@ import {
 } from '../../shared/bots';
 import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
+import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
 import type { BotStore } from './BotStore';
 import type { BotPages } from './pages';
@@ -93,18 +94,22 @@ export type BotStatus = {
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
   /** Bots whose own last look failed (a token without Build read), and why; the others still run. */
   lookFailed: { id: string; reason: string }[];
+  /** Bots whose last look left some repositories alone, with a sentence for each; they run on the others. */
+  notFor: { id: string; reason: string }[];
 };
-type Status = Omit<BotStatus, 'lookFailed'>;
+type Status = Omit<BotStatus, 'lookFailed' | 'notFor'>;
+/** What a bot's last look has to say: it failed (or left work alone), or it was not for some repositories. */
+type LookNote = { kind: 'lookFailed' | 'notFor'; reason: string };
 
 export type BotSchedulerDeps = {
   settings: () => BotsAll;
   store: BotStore;
   /** The project behind a connection id; null when the connection is gone. `brainDir` null: no brain. */
   project: (connectionId: string) => {
-    adoProject: string;
-    brainDir: string | null;
-    /** The organization and project the connection points at now (`botsPlace`). */
     place: string;
+    brainDir: string | null;
+    /** The organization and project the connection points at now (`botsPlace`), as `BotsSettings.onFor` keeps it. */
+    onFor: string;
   } | null;
   /** The brain's bot pages, read once per HEAD (`readBotPages`). */
   readPages: (brainDir: string) => Promise<BotPages>;
@@ -133,11 +138,11 @@ export type BotSchedulerDeps = {
   shadowKeeper?: (job: BotJob) => Promise<BotResult>;
   keeperLook: (o: {
     project: string;
-    adoProject: string;
+    place: string;
     since: string;
-    skip: number[];
+    skip: string[];
     staleBefore: string;
-  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+  }) => Promise<BotFound[]>;
   /** One run of a bot made of blocks, and a try of one. */
   custom: (job: BotJob) => Promise<BotResult>;
   tryCustom: (job: BotJob) => Promise<BotResult>;
@@ -147,21 +152,23 @@ export type BotSchedulerDeps = {
   tryPr: (job: BotJob) => Promise<BotResult>;
   prLook: (o: {
     project: string;
-    adoProject: string;
+    place: string;
     bot: BotPage;
-    skip: number[];
-  }) => Promise<{ itemId: number; takeOver: boolean }[]>;
+    skip: string[];
+  }) => Promise<BotFound[]>;
   /** The same three for a bot that starts on a merged pull request and changes the wiki. */
   merged: (job: BotJob) => Promise<BotResult>;
   tryMerged: (job: BotJob) => Promise<BotResult>;
   mergedLook: (o: {
     project: string;
-    adoProject: string;
+    place: string;
     bot: BotPage;
-    skip: number[];
+    skip: string[];
   }) => Promise<{
-    found: { itemId: number; takeOver: boolean }[];
+    found: BotFound[];
     note?: string;
+    /** A sentence per repository the bot cannot work in, beside the ones it can. */
+    notFor?: string;
   }>;
   /** The same three for a bot that starts on a failed build. */
   fix: (job: BotJob) => Promise<BotResult>;
@@ -169,17 +176,11 @@ export type BotSchedulerDeps = {
   /** The failed builds to run on; with `note` when it left some alone for a reason worth saying (fail closed). */
   fixLook: (o: {
     project: string;
-    adoProject: string;
+    place: string;
     bot: BotPage;
-    skip: number[];
-  }) => Promise<
-    | { itemId: number; takeOver: boolean }[]
-    | { found: { itemId: number; takeOver: boolean }[]; note?: string }
-  >;
-  releaseOwnClaims: (o: {
-    project: string;
-    adoProject: string;
-  }) => Promise<void>;
+    skip: string[];
+  }) => Promise<BotFound[] | { found: BotFound[]; note?: string }>;
+  releaseOwnClaims: (o: { project: string; place: string }) => Promise<void>;
   now: () => number;
   /** Calls `fn` every `ms`; returns how to stop. */
   every: (ms: number, fn: () => Promise<void>) => () => void;
@@ -188,12 +189,16 @@ export type BotSchedulerDeps = {
   /** Records, per bot, the `since` the colleague accepted (`BotsSettings.acceptedSince`). */
   noteSince: (project: string, since: Record<string, string>) => Promise<void>;
   /** Records the place bots were switched on for (`BotsSettings.onFor`), for a switch-on from before it was kept. */
-  notePlace: (project: string, place: string) => Promise<void>;
+  notePlace: (project: string, onFor: string) => Promise<void>;
   /** Takes the switch-on and every tick back: the connection points at another project than they were given for. */
   forgetSwitchOn: (project: string) => Promise<void>;
 };
 
-type Queued = { itemId: number; takeOver: boolean; botId: string };
+type Queued = BotFound & { botId: string };
+
+/** The key a queued or stopped target is kept under (`jobKey`). */
+const keyOf = (t: { itemId: number; repo?: string | null }): string =>
+  jobKey({ repo: t.repo ?? null, itemId: t.itemId });
 
 /** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
 const dayStart = (now: number): number => {
@@ -211,26 +216,34 @@ export function shadowDone(
   project: string,
   botId: string,
   now: number,
-): { targets: number[]; today: number } {
+): { targets: string[]; today: number } {
   const mine = store
     .runs(project)
     .filter((r) => r.shadow === true && r.botId === botId);
   const from = dayStart(now);
   return {
-    targets: [...new Set(mine.map((r) => r.itemId))],
+    targets: [...new Set(mine.map(keyOf))],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
 
-/** Whether the bot starts on a pull request: its work is then pull requests, kept under `prKey`. */
-const onPr = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'pull-request';
-/** Whether it starts on a merged pull request: its work is pull requests too, kept under `prKey`. */
-const onMerged = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'merged-pull-request';
-/** Whether it starts on a failed build: its work is builds, kept under `buildKey`. */
-const onBuild = (bot: Pick<BotPage, 'kind' | 'blocks'>): boolean =>
-  blocksOf(bot).starts === 'failed-build';
+/**
+ * How a bot that starts on something other than a work item looks for its work, runs, and is tried (a bot in shadow
+ * runs as its try). Its work is pull requests (`prKey`) or builds (`buildKey`). A bot whose start has none is a
+ * keeper, a bot made of blocks or Triage, and goes the work-item way.
+ */
+type StartWiring = {
+  look: (o: {
+    project: string;
+    place: string;
+    bot: BotPage;
+    skip: string[];
+  }) => Promise<
+    BotFound[] | { found: BotFound[]; note?: string; notFor?: string }
+  >;
+  run: (job: BotJob) => Promise<BotResult>;
+  tryRun: (job: BotJob) => Promise<BotResult>;
+};
 
 /** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
 export function interleave<T>(lists: T[][]): T[] {
@@ -241,32 +254,66 @@ export function interleave<T>(lists: T[][]): T[] {
 }
 
 export function startBotScheduler(d: BotSchedulerDeps) {
+  /** A new start kind is one more entry here, with its three in `BotSchedulerDeps`. */
+  const byStart: Partial<Record<BotBlocks['starts'], StartWiring>> = {
+    'pull-request': {
+      look: (o) => d.prLook(o),
+      run: (job) => d.pr(job),
+      tryRun: (job) => d.tryPr(job),
+    },
+    'merged-pull-request': {
+      look: (o) => d.mergedLook(o),
+      run: (job) => d.merged(job),
+      tryRun: (job) => d.tryMerged(job),
+    },
+    'failed-build': {
+      look: (o) => d.fixLook(o),
+      run: (job) => d.fix(job),
+      tryRun: (job) => d.tryFix(job),
+    },
+  };
+  const wiringOf = (
+    bot: Pick<BotPage, 'kind' | 'blocks'>,
+  ): StartWiring | undefined => byStart[blocksOf(bot).starts];
   const queues = new Map<string, Queued[]>();
   const statuses = new Map<string, Status>();
   const released = new Set<string>();
   const lookAsked = new Set<string>();
   /** When a project last had a run, in this session: projects take turns. */
   const lastRan = new Map<string, number>();
-  /** Items left alone for an hour, by `project:item`, and since when: the person stopped them, or the setup failed on them. */
+  /** Items left alone for an hour, by `project:key` (`jobKey`), and since when: the person stopped them, or the setup failed on them. */
   const stopped = new Map<string, number>();
+  /** What the person gave back and no look was made for yet, by `givenKey`: it waits for its run. */
+  const given = new Set<string>();
+  const givenKey = (
+    project: string,
+    botId: string,
+    t: { itemId: number; repo?: string | null },
+  ) => `${project}:${botId}:${keyOf(t)}`;
   /** Projects whose last look failed: the next look that works takes that failure back. */
   const lookFailed = new Set<string>();
   /** Per project, how many looks it had: which bot's items go first in the next one. */
   const lookTurns = new Map<string, number>();
-  /** Per project, the bots whose own last look failed, and why. */
-  const botLooks = new Map<string, Map<string, string>>();
-  const setLookFailures = (project: string, now: Map<string, string>) => {
-    const was = botLooks.get(project) ?? new Map<string, string>();
+  /** Per project, the bots whose own last look has something to say. */
+  const botLooks = new Map<string, Map<string, LookNote>>();
+  const setLookNotes = (project: string, now: Map<string, LookNote>) => {
+    const was = botLooks.get(project) ?? new Map<string, LookNote>();
     botLooks.set(project, now);
     if (
       was.size !== now.size ||
-      [...now].some(([id, why]) => was.get(id) !== why)
+      [...now].some(
+        ([id, n]) =>
+          was.get(id)?.kind !== n.kind || was.get(id)?.reason !== n.reason,
+      )
     )
       d.changed();
   };
   let current: {
     project: string;
+    /** The bot that has the turn; empty for an ask. */
+    botId: string;
     itemId: number;
+    repo: string | null;
     abort: AbortController;
     isTry: boolean;
     /** An ask about a bot holds the turn: no item is being worked on. */
@@ -288,13 +335,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       lastRan.get(project) ?? 0,
       Date.parse(d.store.runs(project)[0]?.startedAt ?? '') || 0,
     );
-  const stoppedItems = (project: string): number[] => {
+  const stoppedItems = (project: string): string[] => {
     const since = d.now() - ITEM_SKIP_MS;
-    const out: number[] = [];
+    const out: string[] = [];
     for (const [key, at] of stopped) {
       if (at <= since) stopped.delete(key);
       else if (key.startsWith(`${project}:`))
-        out.push(Number(key.slice(project.length + 1)));
+        out.push(key.slice(project.length + 1));
     }
     return out;
   };
@@ -304,69 +351,69 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const read = info?.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
-    return { info, ...read };
+    return { info, bots: read.bots };
   }
 
   /** What one bot finds to do: new work first, then claims other computers left. */
   async function lookFor(
     project: string,
     bot: BotPage,
-    adoProject: string,
+    place: string,
     tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
-    skip: number[],
+    skip: string[],
     staleBefore: string,
     /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
-    note: (why: string) => void = () => undefined,
+    note: (n: LookNote) => void = () => undefined,
   ): Promise<Queued[]> {
-    const mine = (found: { itemId: number; takeOver: boolean }[]) =>
+    const mine = (found: BotFound[]) =>
       found.map((q) => ({ ...q, botId: bot.id }));
     if (bot.kind === 'keeper')
       return mine(
         await d.keeperLook({
           project,
-          adoProject,
+          place,
           since: bot.since,
           skip,
           staleBefore,
         }),
       );
-    if (onBuild(bot)) {
-      const looked = await d.fixLook({ project, adoProject, bot, skip });
+    const wiring = wiringOf(bot);
+    if (wiring) {
+      const looked = await wiring.look({ project, place, bot, skip });
       if (Array.isArray(looked)) return mine(looked);
-      if (looked.note) note(looked.note);
+      if (looked.note) note({ kind: 'lookFailed', reason: looked.note });
+      else if (looked.notFor) note({ kind: 'notFor', reason: looked.notFor });
       return mine(looked.found);
     }
-    if (onMerged(bot)) {
-      const looked = await d.mergedLook({ project, adoProject, bot, skip });
-      if (looked.note) note(looked.note);
-      return mine(looked.found);
-    }
-    if (onPr(bot))
-      return mine(await d.prLook({ project, adoProject, bot, skip }));
     // Triage's tags, or the bot's own; new items, or closed ones for a bot that starts there.
     const tags = bot.kind === 'custom' ? customTags(bot.id) : BOT_TAGS;
     const closed = blocksOf(bot).starts === 'closed-work-item';
     const fresh = closed
-      ? await tracker.marks.keeperCandidates(adoProject, bot.since, skip, tags)
-      : await tracker.marks.botCandidates(adoProject, bot.since, skip, tags);
+      ? await tracker.marks.keeperCandidates(place, bot.since, skip, tags)
+      : await tracker.marks.botCandidates(place, bot.since, skip, tags);
     const stale = closed
       ? await tracker.marks.staleKeeperClaims(
-          adoProject,
+          place,
           bot.since,
           staleBefore,
           tags,
         )
-      : await tracker.marks.staleBotClaims(
-          adoProject,
-          bot.since,
-          staleBefore,
-          tags,
-        );
+      : await tracker.marks.staleBotClaims(place, bot.since, staleBefore, tags);
     return [
-      ...fresh.map((i) => ({ itemId: i.id, takeOver: false, botId: bot.id })),
+      ...fresh.map((i) => ({
+        itemId: i.id,
+        takeOver: false,
+        ...withRepo(i.repo),
+        botId: bot.id,
+      })),
       ...stale
-        .filter((i) => !skip.includes(i.id))
-        .map((i) => ({ itemId: i.id, takeOver: true, botId: bot.id })),
+        .filter((i) => !skip.includes(keyOf({ itemId: i.id, repo: i.repo })))
+        .map((i) => ({
+          itemId: i.id,
+          takeOver: true,
+          ...withRepo(i.repo),
+          botId: bot.id,
+        })),
     ];
   }
 
@@ -377,12 +424,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       setStatus(project, { wait: 'off', broken: [] });
       return false;
     }
-    const { bots, broken } = info.brainDir
+    const found = info.brainDir
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
+    const { bots, broken } = found;
     // Bots are on for the project the colleague switched them on for. A connection saved with another organization
     // or project keeps its id, and with it these settings: nothing runs there until bots are switched on for it.
-    if (read.enabled && read.onFor !== null && read.onFor !== info.place) {
+    if (read.enabled && read.onFor !== null && read.onFor !== info.onFor) {
       await d.forgetSwitchOn(project);
       queues.delete(project);
       released.delete(project);
@@ -391,7 +439,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return false;
     }
     if (read.enabled && read.onFor === null)
-      await d.notePlace(project, info.place);
+      await d.notePlace(project, info.onFor);
     // A bot accepted before Shellie kept the since it was accepted with: its since as it is now, recorded once and
     // without a tick. From then on a since moved earlier waits for one.
     let s = read;
@@ -423,9 +471,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return false;
     }
     const tracker = d.tracker(project);
-    if (!tracker) throw new Error('The Azure DevOps connection is not there');
+    if (!tracker) throw new Error('The project’s connection is not there');
     if (!released.has(project)) {
-      await d.releaseOwnClaims({ project, adoProject: info.adoProject });
+      await d.releaseOwnClaims({ project, place: info.place });
       released.add(project);
     }
     const now = d.now();
@@ -441,10 +489,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         ]),
       ];
       const staleBefore = new Date(now - STALE_CLAIM_MS).toISOString();
+      // What is given back while this look goes waits for the next one.
+      const lookedFor = [...given].filter((k) => k.startsWith(`${project}:`));
       // Each bot looks for its own kind of work. A look that fails is that bot's: it waits with its reason and the
       // others carry on. Only when every look fails (no network) is it the project's failure.
       const lists: Queued[][] = [];
-      const failedLooks = new Map<string, string>();
+      const lookNotes = new Map<string, LookNote>();
       let firstError: unknown = null;
       for (const bot of step.run) {
         // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
@@ -457,25 +507,28 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             await lookFor(
               project,
               bot,
-              info.adoProject,
+              info.place,
               tracker,
               shadow ? [...new Set([...skip, ...shadow.targets])] : skip,
               staleBefore,
-              (why) => failedLooks.set(bot.id, why),
+              (n) => lookNotes.set(bot.id, n),
             ),
           );
         } catch (e) {
-          failedLooks.set(bot.id, reason(e));
+          lookNotes.set(bot.id, { kind: 'lookFailed', reason: reason(e) });
           firstError ??= e;
         }
       }
       if (lists.length === 0 && firstError !== null) throw firstError;
-      setLookFailures(project, failedLooks);
+      setLookNotes(project, lookNotes);
       // Bots take turns in the line, one item each, and the bot that goes first moves on with every look: a bot
       // with many items, or one late in the brain's order, never keeps the others waiting.
       const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
       lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
       queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
+      // From here the line says what waits.
+      queues.set(project, queue);
+      for (const k of lookedFor) given.delete(k);
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
@@ -488,7 +541,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       if (!b) return true;
       if (!b.shadow) return false;
       const done = shadowDone(d.store, project, b.id, now);
-      return done.today >= SHADOW_PER_DAY || done.targets.includes(q.itemId);
+      return done.today >= SHADOW_PER_DAY || done.targets.includes(keyOf(q));
     };
     while (queue.length > 0 && blocked(queue[0])) queue.shift();
     const next = queue.shift();
@@ -499,42 +552,36 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return false;
     }
     const abort = new AbortController();
-    current = { project, itemId: next.itemId, abort, isTry: false };
+    current = {
+      project,
+      botId: bot.id,
+      itemId: next.itemId,
+      repo: next.repo ?? null,
+      abort,
+      isTry: false,
+    };
     lastRan.set(project, now);
     setStatus(project, { wait: 'running', broken });
     let result: BotResult;
     try {
       // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain.
       const shadowRun = bot.shadow === true;
+      const wiring = wiringOf(bot);
       const run = shadowRun
         ? bot.kind === 'keeper'
           ? d.shadowKeeper
-          : onPr(bot)
-            ? d.tryPr
-            : onMerged(bot)
-              ? d.tryMerged
-              : onBuild(bot)
-                ? d.tryFix
-                : bot.kind === 'custom'
-                  ? d.tryCustom
-                  : d.tryItem
+          : (wiring?.tryRun ??
+            (bot.kind === 'custom' ? d.tryCustom : d.tryItem))
         : bot.kind === 'keeper'
           ? d.keeper
-          : onPr(bot)
-            ? d.pr
-            : onMerged(bot)
-              ? d.merged
-              : onBuild(bot)
-                ? d.fix
-                : bot.kind === 'custom'
-                  ? d.custom
-                  : d.triage;
+          : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
       if (!run) throw new Error('This bot cannot run in shadow here');
       result = await run({
         project,
-        adoProject: info.adoProject,
+        place: info.place,
         bot,
         itemId: next.itemId,
+        repo: next.repo ?? null,
         model: s.model as string,
         signal: abort.signal,
         ...(shadowRun ? { shadow: true } : { takeOver: next.takeOver }),
@@ -561,7 +608,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       queues.set(project, []);
       // And the item is left for an hour: if it is this one item OpenCode ends badly on, the others still get
       // their turn, and a run that posts takes the failure back.
-      stopped.set(`${project}:${next.itemId}`, d.now());
+      stopped.set(`${project}:${keyOf(next)}`, d.now());
       const why = result.reason ?? 'It could not run';
       // Another model than the chosen one may cost money the colleague never agreed to: off at once.
       if (why === WRONG_MODEL) await d.store.switchOff(project, why);
@@ -614,33 +661,72 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     },
     status(project: string): BotStatus {
       if (!botsOf(d.settings(), project).enabled)
-        return { wait: 'off', broken: [], lookFailed: [] };
+        return { wait: 'off', broken: [], lookFailed: [], notFor: [] };
+      const said = (kind: LookNote['kind']) =>
+        [...(botLooks.get(project) ?? [])]
+          .filter(([, n]) => n.kind === kind)
+          .map(([id, n]) => ({ id, reason: n.reason }));
       return {
         ...(statuses.get(project) ?? { wait: 'nothing-new', broken: [] }),
-        lookFailed: [...(botLooks.get(project) ?? [])].map(([id, reason]) => ({
-          id,
-          reason,
-        })),
+        lookFailed: said('lookFailed'),
+        notFor: said('notFor'),
       };
     },
     running(): {
       project: string;
+      /** Known before the run has its record (`runId`). */
+      botId: string;
       itemId: number;
+      repo: string | null;
       runId: string | null;
     } | null {
       if (!current || current.isAsk) return null;
-      const { project, itemId } = current;
+      const { project, botId, itemId, repo } = current;
       const run = d.store
         .unfinished()
-        .find((u) => u.project === project && u.run.itemId === itemId);
-      return { project, itemId, runId: run?.run.id ?? null };
+        .find(
+          (u) =>
+            u.project === project &&
+            u.run.itemId === itemId &&
+            (u.run.repo ?? null) === repo,
+        );
+      return { project, botId, itemId, repo, runId: run?.run.id ?? null };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
       if (current && !current.isTry)
-        stopped.set(`${current.project}:${current.itemId}`, d.now());
+        stopped.set(`${current.project}:${keyOf(current)}`, d.now());
       abortRun();
       await chain;
+    },
+    /** The person gives a target back to the bots: it is not left alone for the rest of its hour. */
+    forget(
+      project: string,
+      botId: string,
+      target: { itemId: number; repo: string | null },
+    ): void {
+      stopped.delete(`${project}:${keyOf(target)}`);
+      given.add(givenKey(project, botId, target));
+    },
+    /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */
+    waits(
+      project: string,
+      botId: string,
+      target: { itemId: number; repo: string | null },
+    ): boolean {
+      const same = (t: {
+        botId: string;
+        itemId: number;
+        repo?: string | null;
+      }) => t.botId === botId && keyOf(t) === keyOf(target);
+      return (
+        given.has(givenKey(project, botId, target)) ||
+        (queues.get(project) ?? []).some(same) ||
+        (current !== null &&
+          !current.isTry &&
+          current.project === project &&
+          same(current))
+      );
     },
     /** Looks at the project now instead of when the five minutes are over. */
     lookNow(project: string): Promise<void> {
@@ -675,7 +761,15 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // Shellie is closing: the ask's turn comes, and it must start nothing.
       if (closed) abort.abort();
       busy = true;
-      current = { project, itemId: 0, abort, isTry: true, isAsk: true };
+      current = {
+        project,
+        botId: '',
+        itemId: 0,
+        repo: null,
+        abort,
+        isTry: true,
+        isAsk: true,
+      };
       const run = fn();
       chain = run
         .then(
@@ -700,6 +794,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       draft?: { name: string; job: string; blocks?: BotBlocks },
       /** A bot that is not in the brain yet (it is being made here): tried as it is drafted. */
       fresh?: BotPage,
+      /** The repository the item's number counts in (`BotTarget.repo`); null on Azure DevOps. */
+      repo: string | null = null,
     ): Promise<BotResult> {
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');
@@ -714,24 +810,25 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const model = botsOf(d.settings(), project).model;
         if (!model) throw new Error('Choose a model first');
         const abort = new AbortController();
-        current = { project, itemId, abort, isTry: true };
+        current = {
+          project,
+          botId: bot.id,
+          itemId,
+          repo,
+          abort,
+          isTry: true,
+        };
         d.changed();
         const tried = draft ? { ...bot, ...draft } : bot;
         return (
-          onPr(tried)
-            ? d.tryPr
-            : onMerged(tried)
-              ? d.tryMerged
-              : onBuild(tried)
-                ? d.tryFix
-                : tried.kind === 'custom'
-                  ? d.tryCustom
-                  : d.tryItem
+          wiringOf(tried)?.tryRun ??
+          (tried.kind === 'custom' ? d.tryCustom : d.tryItem)
         )({
           project,
-          adoProject: info.adoProject,
+          place: info.place,
           bot: tried,
           itemId,
+          repo,
           model,
           signal: abort.signal,
           ...(draft ? { draft: true } : {}),

@@ -18,7 +18,7 @@ import { dateTime } from '../../format';
 import { useStore } from '../../store';
 import { trackBrain } from './brainActions';
 import { findingSentence, pageName, tidyCount } from './findingWords';
-import { keeperElsewhere, SHARED_WARNING } from './sharing';
+import { keeperElsewhere, sharedWarning } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
 
@@ -54,6 +54,7 @@ export function BrainHealth({
   onOntology,
   ontology = null,
   onOntologyChanged,
+  scrubAsk,
 }: {
   brain: BrainView;
   /** The ontology's status (`brain:ontology:status`): the pages tagging was unsure about, and whether Take back can run. */
@@ -68,6 +69,8 @@ export function BrainHealth({
   onSettle?: (conflictId: string) => void;
   /** Opens History (a tidy's What changed). */
   onHistory?: () => void;
+  /** Opens the scrub form with the cursor in it; another number asks again. */
+  scrubAsk?: number;
 }) {
   const notify = useStore((s) => s.notify);
   const h = brain.health;
@@ -256,7 +259,11 @@ export function BrainHealth({
       {h.tidy.setAside.length > 0 && (
         <SetAside brainId={brain.id} findings={h.tidy.setAside} />
       )}
-      <ScrubForm brainId={brain.id} shared={brain.sharing !== null} />
+      <ScrubForm
+        brainId={brain.id}
+        warning={sharedWarning(brain.sharing)}
+        ask={scrubAsk}
+      />
     </section>
   );
 }
@@ -703,11 +710,33 @@ function SetAside({
  * Redacts a value (a password, a token that slipped into a document) everywhere in the brain's text files. The
  * value goes to main and nowhere else; what comes back is a count.
  */
-function ScrubForm({ brainId, shared }: { brainId: string; shared: boolean }) {
+function ScrubForm({
+  brainId,
+  warning,
+  ask = 0,
+}: {
+  brainId: string;
+  /** The brain is shared: what a scrub cannot undo. */
+  warning: string | null;
+  /** Asked for from elsewhere: opens it and puts the cursor in it, again with each number. */
+  ask?: number;
+}) {
   const notify = useStore((s) => s.notify);
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
+  /** What the scrub could not undo: it stays until the person closes it. */
+  const [note, setNote] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [asked, setAsked] = useState(0);
+  if (ask !== asked) {
+    setAsked(ask);
+    setOpen(true);
+  }
+  useEffect(() => {
+    if (ask) field.current?.focus();
+  }, [ask]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!value.trim() || busy) return;
@@ -717,13 +746,16 @@ function ScrubForm({ brainId, shared }: { brainId: string; shared: boolean }) {
       trackBrain('scrub');
       notify(
         'info',
-        (r.files === 0
-          ? 'No file held that value'
-          : `Redacted in ${plural(r.files, 'file')}; git history still holds the old text`) +
+        (r.released && r.skipped === 0
+          ? 'Done. Nothing that waits holds it any more.'
+          : r.files === 0
+            ? 'No file held that value'
+            : `Redacted in ${plural(r.files, 'file')}; git history still holds the old text`) +
           (r.skipped > 0
             ? ` (${plural(r.skipped, 'file')} over 20 MB not scanned)`
             : ''),
       );
+      setNote(r.note ?? null);
       setValue('');
       setOpen(false);
     } catch (err) {
@@ -735,6 +767,7 @@ function ScrubForm({ brainId, shared }: { brainId: string; shared: boolean }) {
   return (
     <div className="brain-scrub">
       <button
+        ref={toggle}
         type="button"
         className="btn btn-ghost btn-sm"
         aria-expanded={open}
@@ -742,10 +775,27 @@ function ScrubForm({ brainId, shared }: { brainId: string; shared: boolean }) {
       >
         Scrub a value…
       </button>
-      {open && shared && <p className="small muted">{SHARED_WARNING}</p>}
+      {note && (
+        <div className="brain-scrub-note small">
+          <span role="status">{note}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="Close note"
+            onClick={() => {
+              setNote(null);
+              toggle.current?.focus();
+            }}
+          >
+            Close
+          </button>
+        </div>
+      )}
+      {open && warning && <p className="small muted">{warning}</p>}
       {open && (
         <form className="brain-ask" onSubmit={(e) => void submit(e)}>
           <input
+            ref={field}
             className="field"
             type="password"
             aria-label="Value to redact"

@@ -191,7 +191,7 @@ export type Screen =
   /** One bot: its job and what it may touch. */
   | { kind: 'bot'; botId: string }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
-  | { kind: 'bot-run'; runId?: string; itemId?: number }
+  | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */
   | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
   /** "Let this computer run the project's bots": setting up and switching on. */
@@ -220,10 +220,18 @@ export type Screen =
       open?: { path: string; n: number };
     }
   /**
-   * A `shellie://join` link opened, or Join on the "Your team has a brain" card (`via: 'card'`): the join screen.
+   * The join screen: a `shellie://join` link or repo address (`link`), or a brain's Teams folder (`folder`), opened by
+   * the "Your team has a brain" card with `via: 'card'`. With neither, `way` is the way chosen; without it, the choice.
    * `from: 'get-started'`: opened inside first-run setup, which the screen then keeps going (Back, the next step).
    */
-  | { kind: 'brain-join'; link: string; via?: 'card'; from?: 'get-started' }
+  | {
+      kind: 'brain-join';
+      link?: string;
+      folder?: string;
+      way?: 'teams' | 'git';
+      via?: 'card';
+      from?: 'get-started';
+    }
   | { kind: 'task' }
   | {
       kind: 'new-task';
@@ -253,6 +261,8 @@ export type Screen =
       from: 'settings' | 'get-started';
       connectionId?: string;
       provider?: 'azure-devops' | 'github';
+      /** The guide that asked for a project: adding one and Back go to it. */
+      returnTo?: Screen;
     }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the

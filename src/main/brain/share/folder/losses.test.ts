@@ -4,7 +4,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../../services/GitClient';
 import { MERGE_MESSAGE, REDONE_MESSAGE } from '../../brainCommits';
-import { commitRedone, dueLosses, openLosses, type Loss } from './losses';
+import {
+  commitRedone,
+  dueLosses,
+  jobKey,
+  openLosses,
+  type Loss,
+} from './losses';
 import type { GitRun } from '../gitUtil';
 import type { FolderRecord } from './record';
 
@@ -347,6 +353,9 @@ describe('dueLosses', () => {
     waiting: {},
     started: [],
     seenLosses: {},
+    redone: {},
+    redoneAt: {},
+    timedOut: {},
   };
   const t = new Date('2026-12-17T10:00:00Z');
   const at = (minutes: number) => new Date(t.getTime() + minutes * 60_000);
@@ -377,14 +386,44 @@ describe('dueLosses', () => {
     expect(b.due).toEqual([]);
   });
 
-  it('runs another’s for the keeper an hour after first seen, whatever the commit’s age', () => {
+  it('runs another’s for the keeper when its wait from first seeing it is over, whatever the commit’s age', () => {
     const me = { installId: 'me', keeper: true };
-    const a = dueLosses([theirs], me, empty, t);
+    const hour = (seen: Date) => new Date(seen.getTime() + 60 * 60_000);
+    const a = dueLosses([theirs], me, empty, t, hour);
     expect(a.due).toEqual([]);
-    expect(dueLosses([theirs], me, a.record, at(59)).due).toEqual([]);
-    const c = dueLosses([theirs], me, a.record, at(60));
+    expect(dueLosses([theirs], me, a.record, at(59), hour).due).toEqual([]);
+    const c = dueLosses([theirs], me, a.record, at(60), hour);
     expect(c.due).toEqual([theirs]);
-    expect(dueLosses([theirs], me, c.record, at(90)).due).toEqual([]);
+    expect(dueLosses([theirs], me, c.record, at(90), hour).due).toEqual([]);
+  });
+
+  it('the keeper waits a working day when not told otherwise', () => {
+    const me = { installId: 'me', keeper: true };
+    // Thursday noon
+    const seen = new Date(2026, 11, 17, 12, 0);
+    const after = (ms: number) => new Date(seen.getTime() + ms);
+    const a = dueLosses([theirs], me, empty, seen);
+    const day = 24 * 3600_000;
+    expect(dueLosses([theirs], me, a.record, after(day - 1)).due).toEqual([]);
+    expect(dueLosses([theirs], me, a.record, after(day)).due).toEqual([theirs]);
+  });
+
+  it('keeps how often a job was redone until no loss of it was open for 7 days', () => {
+    const me = { installId: 'me', keeper: false };
+    const key = jobKey(mine.job);
+    expect(key).toBe('capture:sources/notes/a.md');
+    const day = 24 * 60;
+    let r: FolderRecord = { ...empty, redone: { [key]: 2 } };
+    r = dueLosses([mine], me, r, t).record;
+    r = dueLosses([], me, r, at(7 * day)).record;
+    expect(r.redone).toEqual({ [key]: 2 });
+    // open again: the seven days start over
+    r = dueLosses([mine], me, r, at(7 * day)).record;
+    r = dueLosses([], me, r, at(14 * day)).record;
+    expect(r.redone).toEqual({ [key]: 2 });
+    r = dueLosses([], me, r, at(14 * day + 1)).record;
+    expect(r.redone).toEqual({});
+    expect(r.redoneAt).toEqual({});
   });
 
   it('runs my own at once when I am the keeper', () => {
