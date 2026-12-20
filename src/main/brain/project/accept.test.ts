@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PROJECT_PAGE,
   readRepositoryPage,
+  repositoryPageName,
   type ProjectFacts,
   type RepositoryFacts,
 } from '../../../shared/projectPages';
@@ -14,6 +15,7 @@ import { brainActivity } from '../activity';
 import { PROJECT_PAGES_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { saveProjectPages } from './accept';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
 
 const git = new GitClient();
 const NOW = new Date('2026-12-20T12:00:00');
@@ -70,60 +72,86 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
   showsHowToUseRepository: [],
   ...over,
 });
-const save = (input: unknown) => saveProjectPages(dir, git, 'Acme', input, NOW);
+/** The page of an address in a brain with no other repository pages. */
+const pageOf = (address: string) =>
+  repositoryPageName(remoteIdentity(address)!, new Map());
+const API = pageOf('https://github.com/acme/api');
+const WEB = pageOf('https://github.com/acme/web');
+
+type Item = {
+  name: string;
+  facts: RepositoryFacts;
+  base?: RepositoryFacts | null;
+  path?: string;
+  summary?: string;
+};
+/** A save item as the view sends it: the path the view showed, the facts it showed as `base` (none: a proposal). */
+const item = (i: Item) => ({
+  summary: '',
+  base: null,
+  path: pageOf(i.facts.address),
+  ...i,
+});
+const save = (input: {
+  project?: { facts: ProjectFacts; base: ProjectFacts | null };
+  repositories: Item[] | unknown;
+}) =>
+  saveProjectPages(
+    dir,
+    git,
+    'Acme',
+    {
+      ...input,
+      repositories: Array.isArray(input.repositories)
+        ? (input.repositories as Item[]).map(item)
+        : input.repositories,
+    },
+    NOW,
+  );
+const staged = async () =>
+  (await git.run(dir, ['diff', '--cached', '--name-only'])).trim();
 
 describe('saveProjectPages', () => {
   it('writes the pages and index.md in one commit, and History says the project was described', async () => {
     const before = (await commits()).length;
     const r = await save({
-      project,
+      project: { facts: project, base: null },
       repositories: [
         {
           name: 'web',
           summary: 'The shop’s site.',
           facts: facts({
             address: 'git@github.com:acme/web.git',
-            callsRepository: ['wiki/shellie-repo-api.md'],
+            callsRepository: [API],
           }),
         },
         { name: 'api', summary: 'The API.', facts: facts() },
       ],
     });
     expect(r).toEqual({
-      saved: [
-        PROJECT_PAGE,
-        'wiki/shellie-repo-api.md',
-        'wiki/shellie-repo-web.md',
-      ],
+      saved: [PROJECT_PAGE, API, WEB],
       created: 3,
       changed: 0,
       roles: { work: 2, reference: 0, sample: 0 },
     });
     expect(await commits()).toHaveLength(before + 1);
     expect((await commits())[0]).toBe(PROJECT_PAGES_MESSAGE);
-    expect(await headFiles()).toEqual([
-      'index.md',
-      PROJECT_PAGE,
-      'wiki/shellie-repo-api.md',
-      'wiki/shellie-repo-web.md',
-    ]);
+    expect(await headFiles()).toEqual(
+      ['index.md', PROJECT_PAGE, API, WEB].sort(),
+    );
     expect(await status()).toBe('');
-    const web = readRepositoryPage(await read('wiki/shellie-repo-web.md'));
-    expect(web.ok && web.facts.callsRepository).toEqual([
-      'wiki/shellie-repo-api.md',
-    ]);
-    expect(await read('wiki/shellie-repo-api.md')).toContain('# api\n');
+    const web = readRepositoryPage(await read(WEB));
+    expect(web.ok && web.facts.callsRepository).toEqual([API]);
+    expect(await read(API)).toContain('# api\n');
     const history = await brainActivity(git, dir, { installId: null });
     expect(history.map(activityText)).toContain('described the project');
   });
 
   it('keeps what a colleague added to a page since the view was made, and writes only Shellie’s keys', async () => {
-    await save({
-      repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
-    });
-    const page = await read('wiki/shellie-repo-api.md');
+    await save({ repositories: [{ name: 'api', facts: facts() }] });
+    const page = await read(API);
     await write(
-      'wiki/shellie-repo-api.md',
+      API,
       page
         .replace(
           'type: shellieRepository\n',
@@ -136,32 +164,175 @@ describe('saveProjectPages', () => {
       repositories: [
         {
           name: 'api',
-          summary: 'The API.',
+          base: facts(),
           facts: facts({ role: 'reference', defaultBranch: 'develop' }),
         },
       ],
     });
-    expect(r).toMatchObject({
-      saved: ['wiki/shellie-repo-api.md'],
-      created: 0,
-      changed: 1,
-    });
-    const after = await read('wiki/shellie-repo-api.md');
+    expect(r).toMatchObject({ saved: [API], created: 0, changed: 1 });
+    const after = await read(API);
     expect(after).toContain('owner: Bram');
     expect(after).toContain('Ask Bram before changing the schema.');
     expect(after).toContain('role: reference');
     expect(after).toContain('defaultBranch: develop');
   });
 
-  it('names a repository by its address on every computer: the same page for another form of it', async () => {
-    await save({
-      repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
+  describe('a colleague’s change to a field since the view', () => {
+    /** The page as the person's view showed it; then a colleague's commit changes it. */
+    const colleagueChanges = async (change: Partial<RepositoryFacts>) => {
+      await save({ repositories: [{ name: 'api', facts: facts() }] });
+      const was = await read(API);
+      const r = readRepositoryPage(was);
+      if (!r.ok) throw new Error('unreadable');
+      await saveProjectPages(
+        dir,
+        git,
+        'Acme',
+        {
+          repositories: [
+            item({
+              name: 'api',
+              base: facts(),
+              facts: { ...facts(), ...change },
+            }),
+          ],
+        },
+        NOW,
+      );
+    };
+
+    it('stays when the person changed another field', async () => {
+      await colleagueChanges({ role: 'reference', callsRepository: [] });
+      await save({
+        repositories: [
+          {
+            name: 'api',
+            base: facts(),
+            facts: facts({ defaultBranch: 'develop' }),
+          },
+        ],
+      });
+      const r = readRepositoryPage(await read(API));
+      expect(r.ok && r.facts).toMatchObject({
+        role: 'reference',
+        defaultBranch: 'develop',
+      });
     });
+
+    it('refuses the save when the person changed the same field to another value, nothing written', async () => {
+      await colleagueChanges({ role: 'reference' });
+      const n = (await commits()).length;
+      const was = await read(API);
+      await expect(
+        save({
+          repositories: [
+            { name: 'api', base: facts(), facts: facts({ role: 'sample' }) },
+          ],
+        }),
+      ).rejects.toThrow(
+        "api's role changed while you were editing. Open it again.",
+      );
+      expect(await commits()).toHaveLength(n);
+      expect(await read(API)).toBe(was);
+    });
+
+    it('is no clash when both made the same change, and lists compare as sets', async () => {
+      await save({
+        repositories: [
+          {
+            name: 'web',
+            facts: facts({ address: 'https://github.com/acme/web' }),
+          },
+          {
+            name: 'db',
+            facts: facts({ address: 'https://github.com/acme/db' }),
+          },
+        ],
+      });
+      const DB = pageOf('https://github.com/acme/db');
+      await colleagueChanges({ role: 'sample', callsRepository: [WEB, DB] });
+      await save({
+        repositories: [
+          {
+            name: 'api',
+            base: facts(),
+            facts: facts({
+              role: 'sample',
+              callsRepository: [DB, WEB],
+              defaultBranch: 'develop',
+            }),
+          },
+        ],
+      });
+      const r = readRepositoryPage(await read(API));
+      expect(r.ok && r.facts).toMatchObject({
+        role: 'sample',
+        defaultBranch: 'develop',
+      });
+    });
+
+    it('refuses a proposal whose page a colleague saved meanwhile with other facts', async () => {
+      await colleagueChanges({});
+      await expect(
+        save({
+          repositories: [{ name: 'api', facts: facts({ role: 'reference' }) }],
+        }),
+      ).rejects.toThrow(
+        "api's role changed while you were editing. Open it again.",
+      );
+    });
+
+    it('refuses a page that was removed meanwhile', async () => {
+      await save({ repositories: [{ name: 'api', facts: facts() }] });
+      await fs.rm(path.join(dir, API));
+      await commitAll('Edited outside a capture');
+      await expect(
+        save({
+          repositories: [
+            { name: 'api', base: facts(), facts: facts({ role: 'sample' }) },
+          ],
+        }),
+      ).rejects.toThrow(
+        "api's page was removed while you were editing. Open it again.",
+      );
+    });
+
+    it('works for the project page too', async () => {
+      await save({ project: { facts: project, base: null }, repositories: [] });
+      await save({
+        project: { facts: { ...project, bots: ['triage'] }, base: project },
+        repositories: [],
+      });
+      await expect(
+        save({
+          project: {
+            facts: { ...project, bots: ['scope-guard'] },
+            base: project,
+          },
+          repositories: [],
+        }),
+      ).rejects.toThrow(
+        "The project's bots changed while you were editing. Open it again.",
+      );
+      await save({
+        project: {
+          facts: { ...project, signIns: ['GitHub acme', 'npm'] },
+          base: project,
+        },
+        repositories: [],
+      });
+      expect(await read(PROJECT_PAGE)).toMatch(/bots:\n {2}- triage/);
+      expect(await read(PROJECT_PAGE)).toContain('- npm');
+    });
+  });
+
+  it('names a repository by its address on every computer: the same page for another form of it', async () => {
+    await save({ repositories: [{ name: 'api', facts: facts() }] });
     const r = await save({
       repositories: [
         {
           name: 'API',
-          summary: 'The API.',
+          base: facts(),
           facts: facts({
             address: 'git@github.com:Acme/api.git',
             role: 'sample',
@@ -169,37 +340,81 @@ describe('saveProjectPages', () => {
         },
       ],
     });
-    expect(r.saved).toEqual(['wiki/shellie-repo-api.md']);
-    expect(await read('wiki/shellie-repo-api.md')).toContain('role: sample');
+    expect(r.saved).toEqual([API]);
+    expect(await read(API)).toContain('role: sample');
   });
 
   it('makes no commit when nothing changed', async () => {
-    const input = {
+    await save({
       repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
-    };
-    await save(input);
+    });
     const n = (await commits()).length;
-    expect((await save(input)).saved).toEqual([]);
+    const again = await save({
+      repositories: [
+        { name: 'api', summary: 'The API.', base: facts(), facts: facts() },
+      ],
+    });
+    expect(again.saved).toEqual([]);
     expect(await commits()).toHaveLength(n);
   });
 
+  describe('when the commit itself fails', () => {
+    const failingHook = async (script: string) => {
+      const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
+      await fs.mkdir(path.dirname(hook), { recursive: true });
+      await fs.writeFile(hook, `#!/bin/sh\n${script}\nexit 1\n`, {
+        mode: 0o755,
+      });
+    };
+
+    it('leaves nothing written or staged', async () => {
+      const indexWas = await read('index.md');
+      await failingHook('');
+      await expect(
+        save({
+          project: { facts: project, base: null },
+          repositories: [{ name: 'api', facts: facts() }],
+        }),
+      ).rejects.toThrow();
+      expect(await exists(PROJECT_PAGE)).toBe(false);
+      expect(await exists(API)).toBe(false);
+      expect(await read('index.md')).toBe(indexWas);
+      expect(await staged()).toBe('');
+      expect(await status()).toBe('');
+    });
+
+    it('says why the commit failed, and still unstages, when putting back throws too', async () => {
+      // The hook leaves the wiki folder unwritable: the new page cannot be removed again.
+      await failingHook('chmod a-w wiki');
+      try {
+        await expect(
+          save({ repositories: [{ name: 'api', facts: facts() }] }),
+        ).rejects.toThrow(/pre-commit|exit|hook|failed/i);
+        expect(await staged()).toBe('');
+      } finally {
+        await fs.chmod(path.join(dir, 'wiki'), 0o755);
+      }
+    });
+  });
+
   describe('refuses, with nothing written', () => {
-    const refused = async (input: unknown, message: string | RegExp) => {
+    const refused = async (
+      input: Parameters<typeof save>[0],
+      message: string | RegExp,
+    ) => {
       const n = (await commits()).length;
       await expect(save(input)).rejects.toThrow(message);
       expect(await commits()).toHaveLength(n);
       expect(await exists(PROJECT_PAGE)).toBe(false);
-      expect(await exists('wiki/shellie-repo-api.md')).toBe(false);
+      expect(await exists(API)).toBe(false);
       expect(await status()).toBe('');
     };
 
     it('a role not chosen', () =>
       refused(
         {
-          project,
-          repositories: [
-            { name: 'api', summary: '', facts: facts({ role: null }) },
-          ],
+          project: { facts: project, base: null },
+          repositories: [{ name: 'api', facts: facts({ role: null }) }],
         },
         'Choose a role for api: work, reference or sample.',
       ));
@@ -207,11 +422,11 @@ describe('saveProjectPages', () => {
     it('an address with credentials, without repeating them', async () => {
       const n = (await commits()).length;
       const e = await save({
-        project,
+        project: { facts: project, base: null },
         repositories: [
           {
             name: 'api',
-            summary: '',
+            path: API,
             facts: facts({
               address: 'https://bob:hunter2@github.com/acme/api.git',
             }),
@@ -230,11 +445,10 @@ describe('saveProjectPages', () => {
     it('a relation to a page that is neither there nor in the save', () =>
       refused(
         {
-          project,
+          project: { facts: project, base: null },
           repositories: [
             {
               name: 'api',
-              summary: '',
               facts: facts({
                 dependsOnRepository: ['wiki/shellie-repo-db.md'],
               }),
@@ -244,14 +458,23 @@ describe('saveProjectPages', () => {
         'api names wiki/shellie-repo-db.md in dependsOnRepository, but the brain has no such page and it is not in this save.',
       ));
 
+    it('a repository the view showed at another path: its relations would point elsewhere', () =>
+      refused(
+        {
+          repositories: [
+            { name: 'api', path: 'wiki/shellie-repo-api.md', facts: facts() },
+          ],
+        },
+        `api would now be saved as ${API}, not wiki/shellie-repo-api.md: the brain or its address changed while you were editing. Open it again.`,
+      ));
+
     it('the same repository twice', () =>
       refused(
         {
           repositories: [
-            { name: 'api', summary: '', facts: facts() },
+            { name: 'api', facts: facts() },
             {
               name: 'api2',
-              summary: '',
               facts: facts({ address: 'git@github.com:acme/api' }),
             },
           ],
@@ -262,16 +485,14 @@ describe('saveProjectPages', () => {
     it('facts that do not fit the form, naming the page', () =>
       refused(
         {
-          project,
+          project: { facts: project, base: null },
           repositories: [
-            {
-              name: 'api',
-              summary: '',
-              facts: facts({ defaultBranch: 'no branch' }),
-            },
+            { name: 'api', facts: facts({ defaultBranch: 'no branch' }) },
           ],
         },
-        /^wiki\/shellie-repo-api.md was not saved\. The repository page was not written because .*defaultBranch is not a branch name\./,
+        new RegExp(
+          `^${API.replaceAll('.', '\\.')} was not saved\\. The repository page was not written because .*defaultBranch is not a branch name\\.`,
+        ),
       ));
 
     it('input that is not a save', () =>
@@ -281,22 +502,20 @@ describe('saveProjectPages', () => {
       await save({
         repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
       });
-      await write(
-        'wiki/shellie-repo-api.md',
-        `${await read('wiki/shellie-repo-api.md')}\nhalf typed\n`,
-      );
+      await write(API, `${await read(API)}\nhalf typed\n`);
       await expect(
         save({
           repositories: [
             {
               name: 'api',
               summary: 'The API.',
+              base: facts(),
               facts: facts({ role: 'sample' }),
             },
           ],
         }),
       ).rejects.toThrow('has a change that is not committed');
-      expect(await read('wiki/shellie-repo-api.md')).toContain('half typed');
+      expect(await read(API)).toContain('half typed');
     });
   });
 });

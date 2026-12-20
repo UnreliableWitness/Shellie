@@ -42,8 +42,21 @@ export type ProjectView = {
   notProposed: { folder: string; reason: string }[];
 };
 
-/** What a person saves: the project's facts, and the repositories to write, each with the page's title and summary. */
+/**
+ * What a person saves. Each page carries `base`: the facts the view showed for it (`facts` of a `there` page, null for
+ * a proposed or broken one). Per field, a change only a colleague made since stays, a change only the person made is
+ * written, and a field both changed to different values refuses the save. A repository also carries the `path` the
+ * view showed: the save is refused when the page would now be written elsewhere.
+ */
 export type ProjectSave = {
-  project?: ProjectFacts;
-  repositories: { name: string; facts: RepositoryFacts; summary: string }[];
+  project?: { facts: ProjectFacts; base: ProjectFacts | null };
+  repositories: {
+    /** The page's title for a new page (the repository's name). */
+    name: string;
+    /** The page as the view showed it (`ProjectViewRepository.path`). */
+    path: string;
+    facts: RepositoryFacts;
+    base: RepositoryFacts | null;
+    summary: string;
+  }[];
 };

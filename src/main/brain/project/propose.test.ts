@@ -4,13 +4,22 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PROJECT_PAGE,
+  repositoryPageName,
   writeProjectPage,
   writeRepositoryPage,
   type RepositoryFacts,
 } from '../../../shared/projectPages';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
-import { projectView, type LocalRepo, type ProposeDeps } from './propose';
+import {
+  projectView,
+  REMOTE_READS_AT_ONCE,
+  type LocalRepo,
+  type ProposeDeps,
+} from './propose';
+
+/** The page a repository identity gets in a brain with no other repository pages. */
+const pageOf = (identity: string) => repositoryPageName(identity, new Map());
 
 const git = new GitClient();
 let dir: string;
@@ -90,7 +99,7 @@ describe('projectView', () => {
     expect(v.repositories).toEqual([
       {
         name: 'api',
-        path: 'wiki/shellie-repo-api.md',
+        path: pageOf('github.com/acme/api'),
         state: 'proposed',
         // The credentials of the remote never reach the proposal.
         facts: facts({
@@ -103,7 +112,7 @@ describe('projectView', () => {
       },
       {
         name: 'web',
-        path: 'wiki/shellie-repo-web.md',
+        path: pageOf('github.com/acme/web'),
         state: 'proposed',
         facts: facts({
           address: 'git@github.com:acme/web.git',
@@ -177,9 +186,9 @@ describe('projectView', () => {
     expect(v.repositories).toHaveLength(3);
   });
 
-  it('gives a repository whose name is taken the owner in its page name, the same however the pages were made', async () => {
+  it('names a repository by its whole identity: another owner’s repository of the same name keeps its own page', async () => {
     await write(
-      'wiki/shellie-repo-api.md',
+      pageOf('github.com/other/api'),
       writeRepositoryPage(
         'api',
         facts({ address: 'https://github.com/other/api' }),
@@ -187,10 +196,57 @@ describe('projectView', () => {
       ),
     );
     const v = await projectView(deps());
-    expect(
-      v.repositories.find((r) => r.state === 'proposed' && r.name === 'api')
-        ?.path,
-    ).toBe('wiki/shellie-repo-acme-api.md');
+    const proposed = v.repositories.find(
+      (r) => r.state === 'proposed' && r.name === 'api',
+    );
+    expect(proposed?.path).toBe(pageOf('github.com/acme/api'));
+    expect(proposed?.path).not.toBe(pageOf('github.com/other/api'));
+  });
+
+  it('reads at most eight remotes at once, and kills a read that took too long', async () => {
+    let running = 0;
+    let most = 0;
+    const aborted: string[] = [];
+    const repos = Array.from({ length: 20 }, (_, i) => repo({ name: `r${i}` }));
+    const v = await projectView(
+      deps({
+        repos: [...repos, repo({ name: 'hangs' })],
+        timeoutMs: 50,
+        remoteUrl: async (p, signal) => {
+          if (p === '/code/hangs') {
+            signal.addEventListener('abort', () => aborted.push(p));
+            return new Promise(() => undefined);
+          }
+          running++;
+          most = Math.max(most, running);
+          await new Promise((r) => setTimeout(r, 5));
+          running--;
+          return `https://github.com/acme/${p.slice('/code/'.length)}`;
+        },
+      }),
+    );
+    expect(most).toBeLessThanOrEqual(REMOTE_READS_AT_ONCE);
+    expect(REMOTE_READS_AT_ONCE).toBe(8);
+    expect(v.repositories).toHaveLength(20);
+    expect(aborted).toEqual(['/code/hangs']);
+    expect(v.notProposed).toEqual([
+      {
+        folder: '/code/hangs',
+        reason: 'Its remote could not be read in time.',
+      },
+    ]);
+  });
+
+  it('says a remote could not be read when the read fails', async () => {
+    const v = await projectView(
+      deps({
+        repos: [repo({ name: 'gone' })],
+        remoteUrl: () => Promise.reject(new Error('no such folder')),
+      }),
+    );
+    expect(v.notProposed).toEqual([
+      { folder: '/code/gone', reason: 'Its remote could not be read.' },
+    ]);
   });
 
   it('proposes the Azure DevOps tracker from the connection and the brain’s project', async () => {

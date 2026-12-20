@@ -3,9 +3,12 @@
  * agent), in one commit as the person.
  */
 import { z } from 'zod';
+import { errorMessage } from '../../../shared/errors';
 import {
   PageNotWritten,
   PROJECT_PAGE,
+  readProjectPage,
+  readRepositoryPage,
   RELATIONS,
   repositoryPageName,
   writeProjectPage,
@@ -29,40 +32,47 @@ type Git = Pick<GitClient, 'run'>;
 
 const text = z.string();
 const list = z.array(z.string());
+const ProjectFactsSchema = z.object({
+  name: text,
+  tracker: z.union([
+    z.object({
+      kind: z.literal('azure-devops'),
+      organization: text,
+      project: text,
+    }),
+    z.object({
+      kind: z.literal('github'),
+      owner: text,
+      board: z.number().nullable(),
+    }),
+  ]),
+  signIns: list,
+  bots: list,
+});
+const RepositoryFactsSchema = z.object({
+  address: text,
+  role: z.enum(['work', 'reference', 'sample']).nullable(),
+  defaultBranch: text,
+  needs: z.array(z.object({ tool: text, range: text })),
+  callsRepository: list,
+  dependsOnRepository: list,
+  usesRepositoryAsReference: list,
+  showsHowToUseRepository: list,
+});
 const SaveSchema = z.object({
   project: z
     .object({
-      name: text,
-      tracker: z.union([
-        z.object({
-          kind: z.literal('azure-devops'),
-          organization: text,
-          project: text,
-        }),
-        z.object({
-          kind: z.literal('github'),
-          owner: text,
-          board: z.number().nullable(),
-        }),
-      ]),
-      signIns: list,
-      bots: list,
+      facts: ProjectFactsSchema,
+      base: ProjectFactsSchema.nullable(),
     })
     .optional(),
   repositories: z.array(
     z.object({
       name: text,
+      path: text,
       summary: text,
-      facts: z.object({
-        address: text,
-        role: z.enum(['work', 'reference', 'sample']).nullable(),
-        defaultBranch: text,
-        needs: z.array(z.object({ tool: text, range: text })),
-        callsRepository: list,
-        dependsOnRepository: list,
-        usesRepositoryAsReference: list,
-        showsHowToUseRepository: list,
-      }),
+      facts: RepositoryFactsSchema,
+      base: RepositoryFactsSchema.nullable(),
     }),
   ),
 });
@@ -98,6 +108,47 @@ function built(rel: string, write: () => string): string {
       throw new Error(`${rel} was not saved. ${e.message}`);
     throw e;
   }
+}
+
+/** A value in a form that compares lists as sets and objects whatever their key order. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return JSON.stringify(v.map(canonical).sort());
+  if (v && typeof v === 'object')
+    return JSON.stringify(
+      Object.keys(v)
+        .sort()
+        .map((k) => [k, canonical((v as Record<string, unknown>)[k])]),
+    );
+  return JSON.stringify(v ?? null);
+}
+const sameValue = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+/**
+ * The facts to write: per field, the person's value where only they changed it since the view (`base`), the page's
+ * value now where only a colleague did. A field both changed to different values refuses the save. `now` null: there
+ * is no page to keep anything of (none, or one whose facts cannot be read).
+ */
+function mergeFacts<F extends object>(
+  label: string,
+  base: F | null,
+  now: F | null,
+  next: F,
+): F {
+  if (now === null) return next;
+  const out = { ...next };
+  for (const key of Object.keys(next) as (keyof F & string)[]) {
+    const b = base?.[key];
+    if (sameValue(now[key], b)) continue;
+    if (sameValue(next[key], b)) {
+      out[key] = now[key];
+      continue;
+    }
+    if (!sameValue(next[key], now[key]))
+      throw new Error(
+        `${label}'s ${key} changed while you were editing. Open it again.`,
+      );
+  }
+  return out;
 }
 
 const yyyymmdd = (d: Date) =>
@@ -165,6 +216,12 @@ export function saveProjectPages(
         taken.set(rel, i.identity);
         return { ...i, rel };
       });
+    // A relation names a page by its path: one that now goes elsewhere would point at another repository.
+    for (const i of named)
+      if (i.rel !== i.path)
+        throw new Error(
+          `${i.label} would now be saved as ${i.rel}, not ${i.path}: the brain or its address changed while you were editing. Open it again.`,
+        );
 
     const targets = new Set([
       ...pages.repositories.keys(),
@@ -199,8 +256,18 @@ export function saveProjectPages(
     // Every page built before any is written.
     const out: { rel: string; text: string; was: string | null }[] = [];
     if (save.project) {
-      const facts: ProjectFacts = save.project;
       const was = pages.project;
+      if (was === null && save.project.base !== null)
+        throw new Error(
+          "The project's page was removed while you were editing. Open it again.",
+        );
+      const read = was === null ? null : readProjectPage(was);
+      const facts: ProjectFacts = mergeFacts(
+        'The project',
+        save.project.base,
+        read?.ok ? read.facts : null,
+        save.project.facts,
+      );
       out.push({
         rel: PROJECT_PAGE,
         was,
@@ -219,7 +286,17 @@ export function saveProjectPages(
     for (const i of named) {
       const was = pages.repositories.get(i.rel) ?? null;
       const title = i.name.trim() || i.rel;
-      const facts: RepositoryFacts = i.facts;
+      if (was === null && i.base !== null)
+        throw new Error(
+          `${i.label}'s page was removed while you were editing. Open it again.`,
+        );
+      const read = was === null ? null : readRepositoryPage(was);
+      const facts: RepositoryFacts = mergeFacts(
+        i.label,
+        i.base,
+        read?.ok ? read.facts : null,
+        i.facts,
+      );
       out.push({
         rel: i.rel,
         was,
@@ -247,28 +324,41 @@ export function saveProjectPages(
 
     const indexFile = absPath(dir, 'index.md');
     const indexWas = await readOrNull(indexFile);
+    // An index.md with a change not committed is left alone: the save would commit that change as its own.
+    const indexClean = !(
+      await git.run(dir, ['status', '--porcelain', '--', 'index.md'])
+    ).trim();
+    /** Every step tried, whatever one of them throws: the save's own failure is what the person is told. */
     const putBack = async () => {
-      for (const p of changed)
-        await putBytes(
-          absPath(dir, p.rel),
-          p.was === null ? null : Buffer.from(p.was, 'utf8'),
+      const steps = [
+        ...changed.map(
+          (p) => () =>
+            putBytes(
+              absPath(dir, p.rel),
+              p.was === null ? null : Buffer.from(p.was, 'utf8'),
+            ),
+        ),
+        ...(indexClean ? [() => putBytes(indexFile, indexWas)] : []),
+        () =>
+          git.run(dir, [
+            '--literal-pathspecs',
+            'reset',
+            '-q',
+            '--',
+            ...(indexClean ? ['index.md'] : []),
+            ...changed.map((p) => p.rel),
+          ]),
+      ];
+      for (const step of steps)
+        await step().catch((e: unknown) =>
+          console.error('[brain] project save not put back', errorMessage(e)),
         );
-      await putBytes(indexFile, indexWas);
-      await git
-        .run(dir, [
-          '--literal-pathspecs',
-          'reset',
-          '-q',
-          '--',
-          'index.md',
-          ...changed.map((p) => p.rel),
-        ])
-        .catch(() => undefined);
     };
     try {
       for (const p of changed)
         await putBytes(absPath(dir, p.rel), Buffer.from(p.text, 'utf8'));
-      const index = (await rebuildIndex(dir, brainName)) ? ['index.md'] : [];
+      const index =
+        indexClean && (await rebuildIndex(dir, brainName)) ? ['index.md'] : [];
       // Committed at once and alone: a job's guard would set aside Shellie's pages left uncommitted.
       await commitPaths(
         git,

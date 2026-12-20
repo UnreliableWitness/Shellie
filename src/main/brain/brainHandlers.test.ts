@@ -1,3 +1,5 @@
+import { repositoryPageName } from '../../shared/projectPages';
+import { remoteIdentity } from '../../shared/remoteIdentity';
 import { ASK_LEFT_BY_QUIT } from '../../shared/brainAsk';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -380,14 +382,23 @@ describe('brain handlers', () => {
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
       };
+      const apiPage = repositoryPageName(
+        remoteIdentity(facts.address)!,
+        new Map(),
+      );
       const r = await h['brain:project:save'](v.id, {
-        project: view.project.facts!,
-        repositories: [{ name: 'api', summary: 'The API.', facts }],
+        project: { facts: view.project.facts!, base: null },
+        repositories: [
+          {
+            name: 'api',
+            path: apiPage,
+            summary: 'The API.',
+            facts,
+            base: null,
+          },
+        ],
       });
-      expect(r.saved).toEqual([
-        'wiki/shellie-project.md',
-        'wiki/shellie-repo-api.md',
-      ]);
+      expect(r.saved).toEqual(['wiki/shellie-project.md', apiPage]);
       expect(events).toContainEqual([
         'brain.project',
         {
@@ -403,6 +414,8 @@ describe('brain handlers', () => {
         repositories: [
           {
             name: 'web',
+            path: 'wiki/shellie-repo-web.md',
+            base: null,
             summary: '',
             facts: {
               ...facts,

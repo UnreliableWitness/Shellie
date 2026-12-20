@@ -18,7 +18,11 @@ import {
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { mergeServer } from './merge';
-import { PROJECT_PAGE as PROJECT_PAGE_PATH } from '../../../shared/projectPages';
+import {
+  PROJECT_PAGE as PROJECT_PAGE_PATH,
+  readRepositoryPage,
+  repositoryPageName,
+} from '../../../shared/projectPages';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -828,6 +832,97 @@ describe('mergeServer', () => {
       expect(await read(a, REPO)).toBe(
         page(['role: sample'], '# api\n\nFrom B.\n'),
       );
+      await expectCleanTree(a);
+    });
+
+    it('two different repositories at one path both keep a page, never blended', async () => {
+      const other = (address: string, role: string) =>
+        page([`role: ${role}`]).replace(
+          'address: https://github.com/acme/api',
+          `address: ${address}`,
+        );
+      await write(a, REPO, other('https://github.com/acme/api', 'work'));
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, other('https://github.com/other/api', 'sample'));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r.notes).toEqual([]);
+      expect(await read(a, REPO)).toBe(
+        other('https://github.com/other/api', 'sample'),
+      );
+      const ours = repositoryPageName(
+        'github.com/acme/api',
+        new Map([[REPO, 'github.com/other/api']]),
+      );
+      expect(ours).not.toBe(REPO);
+      expect(await read(a, ours)).toBe(
+        other('https://github.com/acme/api', 'work'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('lists merge as sets: an add on either side stays, a removal on either side stays removed', async () => {
+      const lists = (calls: string[], needs: string[]) =>
+        page([
+          'role: work',
+          'defaultBranch: main',
+          `callsRepository: [${calls.join(', ')}]`,
+          `needs: [${needs.join(', ')}]`,
+        ]);
+      const n = (tool: string, range: string) =>
+        `{ tool: ${tool}, range: "${range}" }`;
+      await write(
+        a,
+        REPO,
+        lists(
+          ['wiki/shellie-repo-x.md', 'wiki/shellie-repo-gone.md'],
+          [n('node', '>=20'), n('dotnet', '8'), n('java', '17')],
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      // A adds db and drops gone; changes node; drops java.
+      await write(
+        a,
+        REPO,
+        lists(
+          ['wiki/shellie-repo-x.md', 'wiki/shellie-repo-db.md'],
+          [n('node', '>=22'), n('dotnet', '9')],
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      // B adds web; changes dotnet too; adds python.
+      await write(
+        b,
+        REPO,
+        lists(
+          [
+            'wiki/shellie-repo-x.md',
+            'wiki/shellie-repo-gone.md',
+            'wiki/shellie-repo-web.md',
+          ],
+          [
+            n('node', '>=20'),
+            n('dotnet', '10'),
+            n('java', '17'),
+            n('python', '3'),
+          ],
+        ),
+      );
+      await commit(b, 'Brain: project pages');
+      await serverThenMerge();
+      const merged = readRepositoryPage(await read(a, REPO));
+      expect(merged.ok && merged.facts.callsRepository).toEqual([
+        'wiki/shellie-repo-x.md',
+        'wiki/shellie-repo-web.md',
+        'wiki/shellie-repo-db.md',
+      ]);
+      expect(merged.ok && merged.facts.needs).toEqual([
+        { tool: 'node', range: '>=22' },
+        { tool: 'dotnet', range: '10' },
+        { tool: 'python', range: '3' },
+      ]);
       await expectCleanTree(a);
     });
 

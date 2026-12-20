@@ -45,7 +45,11 @@ import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
-import type { GitClient } from '../services/GitClient';
+import {
+  GitAbortedError,
+  GitTimeoutError,
+  type GitClient,
+} from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
@@ -1518,7 +1522,24 @@ export function createBrainHandlers(
         },
         repos: d.repos().filter((r) => r.connectionId === b.connectionId),
         bots: bots.bots.map((x) => x.id),
-        remoteUrl: (folder) => d.git.remoteUrl(folder, 'origin'),
+        // Killed when the view gives up on it; a folder that is gone, or has no origin, has no remote.
+        remoteUrl: (folder, signal) =>
+          d.git
+            .run(folder, ['remote', 'get-url', 'origin'], {
+              timeoutMs: 15_000,
+              signal,
+            })
+            .then(
+              (out) => out.trim() || null,
+              (e: unknown) => {
+                if (
+                  e instanceof GitAbortedError ||
+                  e instanceof GitTimeoutError
+                )
+                  throw e;
+                return null;
+              },
+            ),
       });
     },
     'brain:project:save': async (id, save) => {

@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isMap, parseDocument, type Document } from 'yaml';
+import { isMap, isScalar, parseDocument, type Document } from 'yaml';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 import {
@@ -13,7 +13,13 @@ import {
   SHELLIE_MODULES,
 } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
-import { isShelliePagePath } from '../../../shared/projectPages';
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  repositoryPageName,
+} from '../../../shared/projectPages';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
+import { pageIdentities, readShelliePages } from '../project/propose';
 import {
   DREAM_PREFIX,
   isOntologyApply,
@@ -594,6 +600,58 @@ const sameValue = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 /**
+ * A list of a Shellie page merged three ways as a set: what either side added stays, what either side removed stays
+ * removed. `needs` goes by tool: a range only we changed is ours, one both changed is the server's. The server's
+ * order first, then what only we added.
+ */
+function mergeLists(
+  key: string,
+  base: unknown[],
+  ours: unknown[],
+  theirs: unknown[],
+): unknown[] {
+  const idOf = (x: unknown): string =>
+    key === 'needs' && isRecord(x) && typeof x.tool === 'string'
+      ? x.tool
+      : JSON.stringify(x);
+  const byId = (xs: unknown[]) => new Map(xs.map((x) => [idOf(x), x]));
+  const [b, o, t] = [byId(base), byId(ours), byId(theirs)];
+  const out: unknown[] = [];
+  for (const id of new Set([...t.keys(), ...o.keys()])) {
+    const inO = o.has(id);
+    const inT = t.has(id);
+    // In the base and gone on either side: removed.
+    if (b.has(id) && (!inO || !inT)) continue;
+    if (inO && inT)
+      out.push(sameValue(t.get(id), b.get(id)) ? o.get(id) : t.get(id));
+    else out.push(inT ? t.get(id) : o.get(id));
+  }
+  return out;
+}
+
+/**
+ * Two repositories' pages at one path (made on two computers before either synced): the server's stays at the path,
+ * ours is written under the name its identity gets beside the server's pages. When that name is taken already (a page
+ * of the same repository is there), our text is kept as a note instead.
+ */
+async function keepBothRepositories(
+  p: string,
+  c: Conflict,
+  ourId: string,
+  ours: string,
+): Promise<void> {
+  await c.take('theirs');
+  const taken = pageIdentities((await readShelliePages(c.dir)).repositories);
+  const own = repositoryPageName(ourId, taken);
+  if (own === p || taken.has(own)) {
+    c.notes.push(await writeLocalNote(c.git, c.dir, p, ours, c.now));
+    return;
+  }
+  await fs.writeFile(absPath(c.dir, own), ours);
+  await c.git.run(c.dir, ['add', '--', own]);
+}
+
+/**
  * Shellie's project page or a repository page both sides changed (or both made). Front matter key by key: our value
  * for a key only we changed (or only we have, when both made the page), the server's otherwise; `last_updated` the
  * later of the two. The body as the page rule settles it when both changed it, else the side that changed it. A side
@@ -604,8 +662,18 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
   const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
   const ours = o === null ? null : pageParts(o);
   const theirs = t === null ? null : pageParts(t);
-  if (!ours || !theirs || t === null) return resolvePage(p, c);
+  if (!ours || !theirs || o === null || t === null) return resolvePage(p, c);
   const base = b === null ? null : pageParts(b);
+
+  // Two repositories that met at one path are never blended: the server's page stays, ours goes to its own name.
+  if (p !== PROJECT_PAGE) {
+    const idOf = (v: unknown) =>
+      typeof v === 'string' ? remoteIdentity(v) : null;
+    const ourId = idOf(ours.data.address);
+    const theirId = idOf(theirs.data.address);
+    if (ourId && theirId && ourId !== theirId)
+      return keepBothRepositories(p, c, ourId, o);
+  }
 
   let body: string;
   if (ours.body === theirs.body) body = theirs.body;
@@ -635,6 +703,11 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
       if (later !== undefined) doc.set(key, later);
       continue;
     }
+    if (Array.isArray(ov) && Array.isArray(tv)) {
+      const bv = base?.data[key];
+      doc.set(key, mergeLists(key, Array.isArray(bv) ? bv : [], ov, tv));
+      continue;
+    }
     const onlyOurs = base
       ? sameValue(tv, base.data[key]) && !sameValue(ov, base.data[key])
       : tv === undefined;
@@ -646,10 +719,10 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
       doc.set(key, ov);
       const map = doc.contents;
       if (isMap(map)) {
-        const at = map.items.findIndex((x) =>
-          ['sources', 'last_updated'].includes(
-            String((x.key as { value?: unknown })?.value),
-          ),
+        const at = map.items.findIndex(
+          (x) =>
+            isScalar(x.key) &&
+            ['sources', 'last_updated'].includes(String(x.key.value)),
         );
         const pair = map.items.pop();
         if (pair) map.items.splice(at < 0 ? map.items.length : at, 0, pair);

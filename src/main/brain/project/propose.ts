@@ -51,8 +51,11 @@ export type ProposeDeps = {
   repos: LocalRepo[];
   /** The ids of the brain's bot pages. */
   bots: string[];
-  /** The `origin` remote of a folder, null when it has none (GitClient.remoteUrl). */
-  remoteUrl: (path: string) => Promise<string | null>;
+  /**
+   * The `origin` remote of a folder, null when it has none; a rejection when it cannot be read. `signal` aborts when
+   * the read took too long: the git it started is to be killed then.
+   */
+  remoteUrl: (path: string, signal: AbortSignal) => Promise<string | null>;
   /** How long one remote read may take (a dead network drive never answers); default 10 s. */
   timeoutMs?: number;
 };
@@ -98,13 +101,43 @@ export function pageIdentities(
   return out;
 }
 
-/** The read, or a rejection when it takes longer than `ms`: handled like a failed read. */
-function withTimeout<T>(read: Promise<T>, ms: number): Promise<T> {
+/** How many remotes are read at once: each is a git process, and Windows starts them one at a time. */
+export const REMOTE_READS_AT_ONCE = 8;
+
+const TIMED_OUT = Symbol('timed out');
+
+/** The read, or TIMED_OUT when it takes longer than `ms` (and `abort` is called, so the read can stop). */
+function withTimeout<T>(
+  read: Promise<T>,
+  ms: number,
+  abort: () => void,
+): Promise<T | typeof TIMED_OUT> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('remote read timed out')), ms);
+  const late = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => {
+      abort();
+      resolve(TIMED_OUT);
+    }, ms);
   });
   return Promise.race([read, late]).finally(() => clearTimeout(timer));
+}
+
+/** `f` over `items`, at most `n` at once, results in the order of `items`. */
+async function mapLimited<T, R>(
+  items: readonly T[],
+  n: number,
+  f: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
 }
 
 type RemoteRead =
@@ -113,12 +146,19 @@ type RemoteRead =
 
 /** A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. */
 async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
-  let url: string | null;
+  const stop = new AbortController();
+  let url: string | null | typeof TIMED_OUT;
   try {
-    url = await withTimeout(d.remoteUrl(folder), d.timeoutMs ?? 10_000);
+    url = await withTimeout(
+      d.remoteUrl(folder, stop.signal),
+      d.timeoutMs ?? 10_000,
+      () => stop.abort(),
+    );
   } catch {
-    return { ok: false, reason: 'Its remote could not be read in time.' };
+    return { ok: false, reason: 'Its remote could not be read.' };
   }
+  if (url === TIMED_OUT)
+    return { ok: false, reason: 'Its remote could not be read in time.' };
   if (url === null)
     return { ok: false, reason: 'It has no remote named origin.' };
   const clean = cleanAddress(url);
@@ -187,18 +227,16 @@ const pageName = (rel: string, text: string): string =>
 /**
  * What the Project view shows: the project page (or the proposal from the brain's connection), each repository page,
  * and a proposal for each repository of the connection on this computer whose remote has no page yet (`role` `work`
- * when the person added it, none when Shellie discovered it). Remotes are read in parallel, each given at most
- * `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason.
+ * when the person added it, none when Shellie discovered it). Remotes are read at most eight at once, each given
+ * at most `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason.
  */
 export async function projectView(d: ProposeDeps): Promise<ProjectView> {
   const [pages, remotes] = await Promise.all([
     readShelliePages(d.dir),
-    Promise.all(
-      d.repos.map(async (r) => ({
-        repo: r,
-        remote: await readRemote(d, r.path),
-      })),
-    ),
+    mapLimited(d.repos, REMOTE_READS_AT_ONCE, async (r) => ({
+      repo: r,
+      remote: await readRemote(d, r.path),
+    })),
   ]);
 
   // What this computer has of each identity: added when any clone of it was added by the person.
