@@ -1,3 +1,4 @@
+import type { FetchState } from '../shared/projectFetch';
 import type { AppSettings } from '../shared/usage';
 import type { OnboardingStep } from './components/ui/StepStrip';
 import type { Screen } from './store';
@@ -18,7 +19,15 @@ type Inputs = {
   repos: readonly unknown[];
   /** The brains that count: callers leave out archived ones. */
   brains: readonly unknown[];
+  /** A repository of a joined project waits or is being fetched: it counts as added. */
+  fetching?: boolean;
 };
+
+/** Whether any of a project's fetches is still under way (`project:fetchStates`). */
+export const anyFetching = (states: Record<string, FetchState>): boolean =>
+  Object.values(states).some(
+    (f) => f.state === 'waiting' || f.state === 'fetching',
+  );
 
 /** Which first-run steps are done: agents checked, a tracker connected (or none chosen), a repository added, a brain made or skipped. */
 export function onboardingSteps({
@@ -26,13 +35,14 @@ export function onboardingSteps({
   connections,
   repos,
   brains,
+  fetching = false,
 }: Inputs): OnboardingSteps {
   const { agentsCheckedAt, tracker } = settings.onboarding;
   const state = (done: boolean): StepState => (done ? 'done' : 'todo');
   const steps = {
     agents: state(agentsCheckedAt !== null),
     connect: state(connections.length > 0 || tracker === 'none'),
-    repository: state(repos.length > 0),
+    repository: state(repos.length > 0 || fetching),
     brain: state(
       brains.length > 0 ||
         settings.onboarding.brain === 'none' ||
@@ -88,6 +98,7 @@ export function stepsFrom(s: {
   connections: readonly unknown[];
   repos: readonly unknown[];
   brains: readonly unknown[];
+  fetching?: boolean;
 }): OnboardingSteps {
   return onboardingSteps({ ...s, settings: s.settings ?? NOT_LOADED });
 }

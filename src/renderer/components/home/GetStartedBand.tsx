@@ -1,4 +1,5 @@
 import { useActiveBrainsLoaded } from '../../hooks/useBrains';
+import { useFetching } from '../../hooks/useFetching';
 import { stepsFrom } from '../../onboardingState';
 import { dismissOnboarding, StepCards } from '../../screens/GetStartedScreen';
 import { useStore } from '../../store';
@@ -10,10 +11,14 @@ export function GetStartedBand() {
   const repos = useStore((s) => s.repos);
   const { brains, loaded } = useActiveBrainsLoaded();
   const notify = useStore((s) => s.notify);
+  const fetching = useFetching();
   // Before the brains are in, the brain step would read as todo and flash the band.
   if (!settings || !loaded || settings.onboarding.dismissedAt !== null)
     return null;
-  if (stepsFrom({ settings, connections, repos, brains }).current === null)
+  if (
+    stepsFrom({ settings, connections, repos, brains, fetching }).current ===
+    null
+  )
     return null;
   return (
     <section aria-label="Get started" className="home-band get-started-band">
