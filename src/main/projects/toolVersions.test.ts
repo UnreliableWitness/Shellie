@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Command, Platform } from '../platform/Platform';
-import { readToolVersion, TOOL_TIMEOUT_MS } from './toolVersions';
+import {
+  readToolVersion,
+  TOOL_GRACE_MS,
+  TOOL_TIMEOUT_MS,
+} from './toolVersions';
 import type { ToolVersionDeps } from './toolVersions';
 
-type Reply = { code: number; stdout: string; stderr?: string } | 'throw';
+type Reply =
+  | { code: number; stdout: string; stderr?: string }
+  | 'throw'
+  | 'hang';
 const out = (stdout: string, stderr = ''): Reply => ({
   code: 0,
   stdout,
@@ -33,6 +40,7 @@ function deps(
       calls.push({ key, timeoutMs });
       const r = replies[key];
       if (r === 'throw') throw new Error('spawn');
+      if (r === 'hang') return new Promise(() => {});
       return r ?? notFound;
     },
   };
@@ -49,6 +57,10 @@ function deps(
 const ok = (version: string) => ({ state: 'ok', version });
 
 describe('readToolVersion', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('reads Node, past a login shell that prints first', async () => {
     const { d, keys } = deps({
       'tool node --version': out('Welcome back!\nnvm: using v99\nv22.11.0\n'),
@@ -188,6 +200,41 @@ describe('readToolVersion', () => {
       ]);
     });
 
+    it("never runs a Mac's python3 stub without the command line tools", async () => {
+      const xcode = { command: 'xcode-select', args: ['-p'] };
+      const stub = deps(
+        { 'xcode-select -p': { code: 2, stdout: '' } },
+        { tools: xcode },
+      );
+      expect(await readToolVersion(stub.d, 'python')).toEqual({
+        state: 'missing',
+      });
+      // `python` is no stub on a Mac (and absent on current ones): it may run.
+      expect(stub.keys()).toEqual(['xcode-select -p', 'tool python --version']);
+
+      const tools = deps(
+        {
+          'xcode-select -p': out('/Library/Developer/CommandLineTools\n'),
+          'tool python3 --version': out('Python 3.9.6\n'),
+        },
+        { tools: xcode },
+      );
+      expect(await readToolVersion(tools.d, 'python')).toEqual(ok('3.9.6'));
+      expect(tools.keys()).toEqual([
+        'xcode-select -p',
+        'tool python3 --version',
+      ]);
+
+      const unsure = deps(
+        { 'xcode-select -p': { code: -1, stdout: '' } },
+        { tools: xcode },
+      );
+      expect(await readToolVersion(unsure.d, 'python')).toEqual({
+        state: 'unreadable',
+      });
+      expect(unsure.keys()).not.toContain('tool python3 --version');
+    });
+
     it('asks the py launcher first on Windows', async () => {
       const { d, keys } = deps(
         { 'tool py -3 --version': out('Python 3.11.9\r\n') },
@@ -262,6 +309,42 @@ describe('readToolVersion', () => {
       { key: 'tool node --version', timeoutMs: TOOL_TIMEOUT_MS },
     ]);
     expect(TOOL_TIMEOUT_MS).toBe(5000);
+  });
+
+  it('answers at the limit when the run never ends, and does not keep that', async () => {
+    vi.useFakeTimers();
+    const { d, keys } = deps({ 'tool az version --output json': 'hang' });
+    const read = readToolVersion(d, 'az');
+    await vi.advanceTimersByTimeAsync(15_000 + TOOL_GRACE_MS - 1);
+    let done = false;
+    void read.then(() => {
+      done = true;
+    });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await read).toEqual({ state: 'unreadable' });
+    const again = readToolVersion(d, 'az');
+    await vi.advanceTimersByTimeAsync(15_000 + TOOL_GRACE_MS);
+    await again;
+    expect(keys()).toHaveLength(2);
+  });
+
+  it('cuts a hung git the same way', async () => {
+    vi.useFakeTimers();
+    const { d } = deps({ '/opt/bin/git --version': 'hang' });
+    const read = readToolVersion(d, 'git');
+    await vi.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS + TOOL_GRACE_MS);
+    expect(await read).toEqual({ state: 'unreadable' });
+  });
+
+  it('does not keep an unreadable answer', async () => {
+    const { d, keys } = deps({
+      'tool docker --version': out('podman version 4.9.3\n'),
+    });
+    await readToolVersion(d, 'docker');
+    await readToolVersion(d, 'docker');
+    expect(keys()).toHaveLength(2);
   });
 
   it('runs nothing for a tool outside the table', async () => {

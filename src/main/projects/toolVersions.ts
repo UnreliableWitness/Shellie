@@ -42,9 +42,12 @@ function javaVersion(raw: string): string {
   return old ? [old[1], old[2] ?? '0', old[3] ?? '0'].join('.') : raw;
 }
 
+/** A command, and whether it can be Apple's stub in /usr/bin (git's and python3's), which opens an install window. */
+type Candidate = Command & { appleStub?: boolean };
+
 type Way = {
   /** Tried in order; the first that gives a version is the tool's. */
-  commands: (d: ToolVersionDeps) => Command[];
+  commands: (d: ToolVersionDeps) => Candidate[];
   read: Read;
   timeoutMs?: number;
 };
@@ -65,7 +68,8 @@ const WAYS: Record<string, Way> = {
     read: ({ stdout }) => last(BARE, stdout),
   },
   // Python 2 prints its version to stderr. On Windows `python` may be the Store's stub, which prints nothing on
-  // stdout and exits 9009: it never gives a version, so it never counts as installed.
+  // stdout and exits 9009: it never gives a version, so it never counts as installed. On a Mac `python3` may be
+  // Apple's stub, which is only run when the command line tools are there.
   python: {
     commands: (d) =>
       d.windows
@@ -74,7 +78,10 @@ const WAYS: Record<string, Way> = {
             d.platform.toolCommand('python', ['--version']),
           ]
         : [
-            d.platform.toolCommand('python3', ['--version']),
+            {
+              ...d.platform.toolCommand('python3', ['--version']),
+              appleStub: true,
+            },
             d.platform.toolCommand('python', ['--version']),
           ],
     read: ({ stdout, stderr }) =>
@@ -109,7 +116,45 @@ const WAYS: Record<string, Way> = {
   },
 };
 
-async function readOnce(d: ToolVersionDeps, id: string): Promise<ToolVersion> {
+/** Past a run's own limit: the runner kills only the process it started, and a grandchild can keep the output open. */
+export const TOOL_GRACE_MS = 1000;
+
+/**
+ * `run`, answering "out of time" (-1) at its limit plus a grace whatever the process does: on Windows PowerShell →
+ * az.cmd → python can hold the pipes after PowerShell is killed, and the read must not wait for it. The process
+ * tree is not killed here: the runner gives no process id (`runProbe` kills only its own child).
+ */
+function raced(run: ToolVersionDeps['run']): ToolVersionDeps['run'] {
+  return (cmd, timeoutMs, opts) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<{ code: number; stdout: string }>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ code: -1, stdout: '' }),
+        timeoutMs + TOOL_GRACE_MS,
+      );
+    });
+    return Promise.race([run(cmd, timeoutMs, opts), late]).finally(() =>
+      clearTimeout(timer),
+    );
+  };
+}
+
+/**
+ * Whether Apple's command line tools are there, so /usr/bin's git and python3 are real; true off a Mac. Null when
+ * it could not be told.
+ */
+async function appleToolsHere(d: ToolVersionDeps): Promise<boolean | null> {
+  const probe = d.platform.gitToolsProbe?.();
+  if (!probe) return true;
+  const r = await attempt(d, probe, TOOL_TIMEOUT_MS);
+  return r ? r.code === 0 : null;
+}
+
+async function readOnce(
+  given: ToolVersionDeps,
+  id: string,
+): Promise<ToolVersion> {
+  const d = { ...given, run: raced(given.run) };
   if (id === 'git') {
     const r = await probeGit(d);
     if (r.state === 'ok' && r.detail) return { state: 'ok', version: r.detail };
@@ -119,7 +164,14 @@ async function readOnce(d: ToolVersionDeps, id: string): Promise<ToolVersion> {
   }
   const way = WAYS[id];
   let unreadable = false;
-  for (const cmd of way.commands(d)) {
+  let appleTools: boolean | null | undefined;
+  for (const { appleStub, ...cmd } of way.commands(d)) {
+    if (appleStub) {
+      appleTools ??= await appleToolsHere(d);
+      // Without the tools it is the stub, or another one later on PATH that cannot be told apart: never run it.
+      if (appleTools === null) unreadable = true;
+      if (appleTools !== true) continue;
+    }
     const r = await attempt(d, cmd, way.timeoutMs ?? TOOL_TIMEOUT_MS);
     if (!r) {
       unreadable = true;
@@ -142,8 +194,8 @@ const kept = new WeakMap<
 /**
  * This computer's version of a tool from `KNOWN_TOOLS`, by its id (an alias or any other name runs nothing and
  * is unreadable). Missing when the tool is not there; unreadable when it ran out of time, could not be run, or
- * printed something Shellie does not know. Kept for ten minutes per tool, missing and unreadable too; `fresh`
- * reads again.
+ * printed something Shellie does not know. A version or a missing tool is kept for ten minutes per tool (reads that
+ * arrive while one runs share it); an unreadable one is not kept. `fresh` reads again.
  */
 export async function readToolVersion(
   d: ToolVersionDeps,
@@ -162,7 +214,13 @@ export async function readToolVersion(
   const now = d.now();
   const k = tools.get(toolId);
   if (k && !o.fresh && now - k.at < TOOL_KEEP_MS) return k.result;
-  const result = readOnce(d, toolId);
-  tools.set(toolId, { at: now, result });
-  return result;
+  const result = readOnce(d, toolId).catch((): ToolVersion => ({
+    state: 'unreadable',
+  }));
+  const entry = { at: now, result };
+  tools.set(toolId, entry);
+  const v = await result;
+  if (v.state === 'unreadable' && tools.get(toolId) === entry)
+    tools.delete(toolId);
+  return v;
 }
