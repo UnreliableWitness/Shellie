@@ -1,0 +1,298 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  PROJECT_PAGE,
+  writeProjectPage,
+  writeRepositoryPage,
+  type RepositoryFacts,
+} from '../../../shared/projectPages';
+import { GitClient } from '../../services/GitClient';
+import { scaffoldBrain } from '../scaffold';
+import { projectView, type LocalRepo, type ProposeDeps } from './propose';
+
+const git = new GitClient();
+let dir: string;
+
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-propose-'));
+  await scaffoldBrain(git, dir, 'Acme');
+});
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+const write = async (rel: string, text: string) => {
+  const abs = path.join(dir, ...rel.split('/'));
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await fs.writeFile(abs, text);
+};
+
+const repo = (over: Partial<LocalRepo> & { name: string }): LocalRepo => ({
+  path: `/code/${over.name}`,
+  baseBranch: 'main',
+  discovered: false,
+  ...over,
+});
+
+const REMOTES: Record<string, string | null> = {
+  '/code/api': 'https://someone:s3cret@github.com/acme/api.git',
+  '/code/web': 'git@github.com:acme/web.git',
+  '/code/local': null,
+};
+
+const deps = (over: Partial<ProposeDeps> = {}): ProposeDeps => ({
+  dir,
+  brain: { project: 'Shop', templatesVersion: 20 },
+  connection: {
+    organizationUrl: 'https://github.com/acme',
+    provider: 'github',
+    github: { owner: 'acme', board: { number: 3 } },
+  },
+  repos: [
+    repo({ name: 'api' }),
+    repo({ name: 'web', discovered: true, baseBranch: 'develop' }),
+    repo({ name: 'local' }),
+  ],
+  bots: ['triage'],
+  remoteUrl: async (p) => REMOTES[p] ?? null,
+  ...over,
+});
+
+const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
+  address: 'git@github.com:acme/api.git',
+  role: 'reference',
+  defaultBranch: 'main',
+  needs: [],
+  callsRepository: [],
+  dependsOnRepository: [],
+  usesRepositoryAsReference: [],
+  showsHowToUseRepository: [],
+  ...over,
+});
+
+describe('projectView', () => {
+  it('proposes the project and each repository with a readable remote on a scaffolded brain', async () => {
+    const v = await projectView(deps());
+    expect(v.ready).toBe(true);
+    expect(v.project).toEqual({
+      state: 'proposed',
+      path: PROJECT_PAGE,
+      problems: [],
+      facts: {
+        name: 'Shop',
+        tracker: { kind: 'github', owner: 'acme', board: 3 },
+        signIns: ['GitHub acme'],
+        bots: ['triage'],
+      },
+    });
+    expect(v.repositories).toEqual([
+      {
+        name: 'api',
+        path: 'wiki/shellie-repo-api.md',
+        state: 'proposed',
+        // The credentials of the remote never reach the proposal.
+        facts: facts({
+          address: 'https://github.com/acme/api.git',
+          role: 'work',
+        }),
+        summary: '',
+        here: 'added',
+        problems: [],
+      },
+      {
+        name: 'web',
+        path: 'wiki/shellie-repo-web.md',
+        state: 'proposed',
+        facts: facts({
+          address: 'git@github.com:acme/web.git',
+          role: null,
+          defaultBranch: 'develop',
+        }),
+        summary: '',
+        here: 'discovered',
+        problems: [],
+      },
+    ]);
+    expect(v.notProposed).toEqual([
+      { folder: '/code/local', reason: 'It has no remote named origin.' },
+    ]);
+  });
+
+  it('proposes nothing for a repository that has a page under another form of its address', async () => {
+    await write(
+      'wiki/shellie-repo-api.md',
+      writeRepositoryPage('api', facts(), {
+        summary: 'The API.',
+        body: '# api\n',
+        today: '2026-12-20',
+      }),
+    );
+    const v = await projectView(deps());
+    const api = v.repositories.filter((r) => r.facts?.address.includes('api'));
+    expect(api).toEqual([
+      {
+        name: 'api',
+        path: 'wiki/shellie-repo-api.md',
+        state: 'there',
+        facts: facts(),
+        summary: 'The API.',
+        here: 'added',
+        problems: [],
+      },
+    ]);
+  });
+
+  it('names a repository that is only in the brain as not here, and a page that does not fit as broken', async () => {
+    await write(
+      'wiki/shellie-repo-docs.md',
+      writeRepositoryPage(
+        'docs',
+        facts({ address: 'https://github.com/acme/docs' }),
+        { summary: 'Docs.', body: '', today: '2026-12-20' },
+      ),
+    );
+    await write(
+      'wiki/shellie-repo-web.md',
+      '---\ntype: shellieRepository\ntitle: web\naddress: git@github.com:acme/web.git\n---\n',
+    );
+    const v = await projectView(deps());
+    const by = Object.fromEntries(v.repositories.map((r) => [r.path, r]));
+    expect(by['wiki/shellie-repo-docs.md']).toMatchObject({
+      name: 'docs',
+      state: 'there',
+      here: 'not-here',
+    });
+    // Broken, but its address is read: web is not proposed a second time.
+    expect(by['wiki/shellie-repo-web.md']).toMatchObject({
+      name: 'web',
+      state: 'broken',
+      facts: null,
+      here: 'discovered',
+    });
+    expect(
+      by['wiki/shellie-repo-web.md'].problems.map((p) => p.field),
+    ).toContain('role');
+    expect(v.repositories).toHaveLength(3);
+  });
+
+  it('gives a repository whose name is taken the owner in its page name, the same however the pages were made', async () => {
+    await write(
+      'wiki/shellie-repo-api.md',
+      writeRepositoryPage(
+        'api',
+        facts({ address: 'https://github.com/other/api' }),
+        { summary: '', body: '', today: '2026-12-20' },
+      ),
+    );
+    const v = await projectView(deps());
+    expect(
+      v.repositories.find((r) => r.state === 'proposed' && r.name === 'api')
+        ?.path,
+    ).toBe('wiki/shellie-repo-acme-api.md');
+  });
+
+  it('proposes the Azure DevOps tracker from the connection and the brain’s project', async () => {
+    const v = await projectView(
+      deps({
+        connection: {
+          organizationUrl: 'https://dev.azure.com/contoso',
+          provider: 'azure-devops',
+        },
+        repos: [],
+        bots: [],
+      }),
+    );
+    expect(v.project.facts).toEqual({
+      name: 'Shop',
+      tracker: {
+        kind: 'azure-devops',
+        organization: 'contoso',
+        project: 'Shop',
+      },
+      signIns: ['Azure DevOps contoso'],
+      bots: [],
+    });
+  });
+
+  it('reads the project page when there is one, and says so when it does not fit', async () => {
+    const page = writeProjectPage(
+      {
+        name: 'Shop',
+        tracker: { kind: 'github', owner: 'acme', board: null },
+        signIns: [],
+        bots: [],
+      },
+      { summary: 'S', body: '', today: '2026-12-20' },
+    );
+    await write(PROJECT_PAGE, page);
+    expect((await projectView(deps())).project).toMatchObject({
+      state: 'there',
+      facts: { name: 'Shop', bots: [] },
+    });
+    await write(PROJECT_PAGE, page.replace('name: Shop\n', ''));
+    const broken = (await projectView(deps())).project;
+    expect(broken.state).toBe('broken');
+    expect(broken.facts).toBeNull();
+    expect(broken.problems.map((p) => p.field)).toEqual(['name']);
+  });
+
+  it('gives up on a remote that takes too long, and says why a remote is not proposed', async () => {
+    const v = await projectView(
+      deps({
+        repos: [
+          repo({ name: 'slow' }),
+          repo({ name: 'folder' }),
+          repo({ name: 'token' }),
+          repo({ name: 'api' }),
+        ],
+        remoteUrl: (p) =>
+          p === '/code/slow'
+            ? new Promise(() => undefined)
+            : Promise.resolve(
+                {
+                  '/code/folder': '/srv/git/folder.git',
+                  '/code/token':
+                    'https://github.com/acme/ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+                }[p] ?? REMOTES[p],
+              ),
+        timeoutMs: 20,
+      }),
+    );
+    expect(v.repositories.map((r) => r.name)).toEqual(['api']);
+    expect(v.notProposed).toEqual([
+      {
+        folder: '/code/folder',
+        reason: 'Its remote is a folder or an address Shellie cannot read.',
+      },
+      {
+        folder: '/code/slow',
+        reason: 'Its remote could not be read in time.',
+      },
+      {
+        folder: '/code/token',
+        reason:
+          "Its remote's address has a part that looks like a token; write the address without it.",
+      },
+    ]);
+  });
+
+  it('says the project cannot be proposed without its connection, and that the feature waits for an older brain', async () => {
+    const v = await projectView(
+      deps({
+        connection: null,
+        brain: { project: 'Shop', templatesVersion: 19 },
+      }),
+    );
+    expect(v.ready).toBe(false);
+    expect(v.project.state).toBe('proposed');
+    expect(v.project.facts).toBeNull();
+    expect(v.project.problems).toEqual([
+      {
+        field: 'tracker',
+        message: "The project's connection is not on this computer.",
+      },
+    ]);
+  });
+});

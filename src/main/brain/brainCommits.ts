@@ -35,6 +35,12 @@ export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
 export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
 
+/**
+ * A person saved the project and repository pages from the Project view (Shellie's own code, no agent). Not a job's
+ * work on a page: it does not count towards an ontology proposal. History: "described the project".
+ */
+export const PROJECT_PAGES_MESSAGE = 'Brain: project pages';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */

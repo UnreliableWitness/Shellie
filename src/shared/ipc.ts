@@ -37,6 +37,7 @@ import type {
   OntologyText,
 } from './brainOntologyMap';
 import type { SentenceProblem } from './ontologySentences';
+import type { ProjectSave, ProjectView } from './projectView';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -1106,6 +1107,20 @@ export type Channels = {
   'brain:ontology:takeBack': { args: [brainId: string]; result: void };
   /** Continues tagging the pages against the brain's own module after it was stopped. */
   'brain:ontology:continue': { args: [brainId: string]; result: void };
+  /**
+   * The Project view: the brain's project and repository pages, and Shellie's proposal for what they lack (worked out
+   * now from the connection and this computer's repositories; never stored).
+   */
+  'brain:project:get': { args: [brainId: string]; result: ProjectView };
+  /**
+   * Writes the project page and the given repositories' pages in one commit (`Brain: project pages`), keeping what
+   * others wrote in them; `saved`: the pages that changed. Throws with one sentence, nothing written, when a page
+   * cannot be saved.
+   */
+  'brain:project:save': {
+    args: [brainId: string, save: ProjectSave];
+    result: { saved: string[] };
+  };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */

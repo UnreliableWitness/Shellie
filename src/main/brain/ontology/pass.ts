@@ -14,6 +14,7 @@ import { isShelliePagePath } from '../../../shared/projectPages';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_PREFIX,
+  PROJECT_PAGES_MESSAGE,
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
 } from '../brainCommits';
@@ -111,10 +112,14 @@ export async function taggablePages(dir: string): Promise<string[]> {
     .map((p) => p.path);
 }
 
-/** Commits that start with `Brain:` but are no job's work on a page: the fold of changes and a tidy taken back. */
+/**
+ * Commits that start with `Brain:` but are no job's work on a page: the fold of changes, a tidy taken back, and a
+ * person's save of the project and repository pages.
+ */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
+  PROJECT_PAGES_MESSAGE,
 ]);
 
 /** Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. */
@@ -324,7 +329,10 @@ export function createOntologyPass(d: {
   ): Promise<boolean> => {
     // The cheap reads first: most ticks end here.
     if (!b.options.proposeOntology) return false;
-    const pages = (await wikiPages(b.path)).length;
+    // Shellie's own pages are not the brain's knowledge: saving them never brings a proposal nearer.
+    const pages = (await wikiPages(b.path)).filter(
+      (p) => !isShelliePagePath(p),
+    ).length;
     if (pages < FIRST_AT) return false;
     return shouldPropose({
       pages,

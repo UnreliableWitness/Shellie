@@ -7,6 +7,7 @@ import {
   BrainOptionsSchema,
   BrainSchema,
   ontologyReady,
+  projectReady,
   BrainWikiSchema,
   picturesReady,
   tidyReady,
@@ -130,6 +131,7 @@ import {
   joinOutcome,
   ontologyAcceptProps,
   pagesBucket,
+  projectSavedProps,
   sizeBucket,
 } from './brainTelemetry';
 import { readBook } from './book';
@@ -149,6 +151,9 @@ import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
 import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
+import { readBotPages } from '../bots/pages';
+import { saveProjectPages } from './project/accept';
+import { projectView } from './project/propose';
 import type { ProjectCheckFacts } from './projectCheck';
 import {
   canTakeBackOntology,
@@ -243,6 +248,8 @@ type BrainChannels =
   | 'brain:ontology:proposeAgain'
   | 'brain:ontology:takeBack'
   | 'brain:ontology:continue'
+  | 'brain:project:get'
+  | 'brain:project:save'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -361,7 +368,10 @@ export type BrainHandlerDeps = {
   task: (taskId: string) => Task;
   /** The transcript files of the task's Claude Code sessions that were saved; absent in most tests (none). */
   claudeSessionFiles?: (task: Task) => string[];
-  repos: () => Pick<Repo, 'id' | 'connectionId'>[];
+  repos: () => Pick<
+    Repo,
+    'id' | 'connectionId' | 'name' | 'path' | 'baseBranch' | 'discovered'
+  >[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
   broadcast: <
     K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
@@ -1488,6 +1498,38 @@ export function createBrainHandlers(
       await d.ontology?.queueBackfill(id);
       changed(id);
     },
+    'brain:project:get': async (id) => {
+      const b = brainOf(id);
+      const connection = (() => {
+        try {
+          return d.connections.get(b.connectionId);
+        } catch {
+          return null;
+        }
+      })();
+      const bots = await readBotPages(d.git, b.path);
+      return projectView({
+        dir: b.path,
+        brain: b,
+        connection: connection && {
+          organizationUrl: connection.organizationUrl,
+          provider: connection.provider ?? 'azure-devops',
+          github: connection.github,
+        },
+        repos: d.repos().filter((r) => r.connectionId === b.connectionId),
+        bots: bots.bots.map((x) => x.id),
+        remoteUrl: (folder) => d.git.remoteUrl(folder, 'origin'),
+      });
+    },
+    'brain:project:save': async (id, save) => {
+      const b = live(id);
+      if (!projectReady(b))
+        throw new Error('Update skills to describe the project in this brain.');
+      const r = await saveProjectPages(b.path, d.git, b.name, save, now());
+      d.event('brain.project', projectSavedProps(r));
+      if (r.saved.length) changed(id);
+      return { saved: r.saved };
+    },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
@@ -2183,13 +2225,17 @@ export const ONTOLOGY_FAILED_PUBLIC =
 export const TEAMS_FAILED_PUBLIC =
   'A Teams folder call failed; its reason can name a folder, project or person, so it is not sent.';
 
+/** What telemetry gets when a `brain:project:*` call fails: its reason can name a page, a repository or an address. */
+export const PROJECT_FAILED_PUBLIC =
+  'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
+
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
   /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
 
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
- * (the brain's slug) or a colleague, and those of a Teams folder. The person is shown the full sentence; telemetry gets
+ * (the brain's slug) or a colleague; those of `brain:project:*` (pages, repositories, addresses) and of a Teams folder. The person is shown the full sentence; telemetry gets
  * a fixed one.
  */
 function privateErrors<H extends object>(handlers: H): H {
@@ -2197,9 +2243,11 @@ function privateErrors<H extends object>(handlers: H): H {
   for (const [channel, fn] of Object.entries(out)) {
     const said = channel.startsWith('brain:ontology:')
       ? ONTOLOGY_FAILED_PUBLIC
-      : TEAMS_CHANNEL.test(channel)
-        ? TEAMS_FAILED_PUBLIC
-        : null;
+      : channel.startsWith('brain:project:')
+        ? PROJECT_FAILED_PUBLIC
+        : TEAMS_CHANNEL.test(channel)
+          ? TEAMS_FAILED_PUBLIC
+          : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

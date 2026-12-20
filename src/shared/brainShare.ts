@@ -543,6 +543,8 @@ const BRAIN_ACTIVITY_KINDS = [
   'ontologyAskedAgain',
   'ontologyTagged',
   'ontologyTakenBack',
+  /** A person saved the project and repository pages from the Project view. */
+  'projectDescribed',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -603,6 +605,8 @@ export function activityText(e: BrainActivityEntry): string {
         : 'tagged pages against the ontology';
     case 'ontologyTakenBack':
       return 'took the ontology back';
+    case 'projectDescribed':
+      return 'described the project';
     case 'azure':
       // No lines at all: what the read changed could not be told.
       return e.lines && e.lines.length === 0

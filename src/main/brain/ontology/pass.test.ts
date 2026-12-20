@@ -235,6 +235,20 @@ describe('the ontology pass', () => {
     expect(jobs).toHaveLength(1);
   });
 
+  it("starts no proposal for a save of Shellie's project and repository pages", async () => {
+    await pages(0, FIRST_AT - 1, 'Brain: capture sources/a.md');
+    await write('wiki/shellie-project.md', '---\ntype: shellieProject\n---\n');
+    await write(
+      'wiki/shellie-repo-api.md',
+      '---\ntype: shellieRepository\n---\n',
+    );
+    await commitAll('Brain: project pages');
+    expect(await pagesChangedByJobs(git, dir, null)).toBe(FIRST_AT - 1);
+    const p = make();
+    await p.ontologyPass('b1');
+    expect(jobs).toEqual([]);
+  });
+
   it('does not propose with the option off, a proposal waiting, or on a machine that is not the keeper', async () => {
     await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
     const p = make();

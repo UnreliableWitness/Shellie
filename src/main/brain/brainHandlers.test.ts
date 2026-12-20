@@ -31,6 +31,7 @@ import {
   OUTSIDE_EDIT_MESSAGE,
   refreshIndex,
   TEAMS_FAILED_PUBLIC,
+  PROJECT_FAILED_PUBLIC,
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
@@ -349,6 +350,69 @@ describe('brain handlers', () => {
         keptHere: true,
         keeper: null,
       });
+    });
+  });
+
+  describe('the project', () => {
+    it('the view proposes from the connection, a save writes the pages and sends counts only, a failure only its fixed words', async () => {
+      const v = await h['brain:create'](NEW);
+      const view = await h['brain:project:get'](v.id);
+      expect(view.ready).toBe(true);
+      expect(view.project).toMatchObject({
+        state: 'proposed',
+        facts: {
+          name: 'Acme',
+          tracker: {
+            kind: 'azure-devops',
+            organization: 'org',
+            project: 'Acme',
+          },
+          signIns: ['Azure DevOps org'],
+        },
+      });
+      const facts = {
+        address: 'https://dev.azure.com/org/Acme/_git/api',
+        role: 'work' as const,
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+      };
+      const r = await h['brain:project:save'](v.id, {
+        project: view.project.facts!,
+        repositories: [{ name: 'api', summary: 'The API.', facts }],
+      });
+      expect(r.saved).toEqual([
+        'wiki/shellie-project.md',
+        'wiki/shellie-repo-api.md',
+      ]);
+      expect(events).toContainEqual([
+        'brain.project',
+        {
+          action: 'saved',
+          work: 1,
+          reference: 0,
+          sample: 0,
+          created: 2,
+          changed: 0,
+        },
+      ]);
+      const e = await h['brain:project:save'](v.id, {
+        repositories: [
+          {
+            name: 'web',
+            summary: '',
+            facts: {
+              ...facts,
+              address: 'https://u:p@dev.azure.com/org/Acme/_git/web',
+            },
+          },
+        ],
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({ publicMessage: PROJECT_FAILED_PUBLIC });
     });
   });
 

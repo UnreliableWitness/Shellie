@@ -18,6 +18,7 @@ import {
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { mergeServer } from './merge';
+import { PROJECT_PAGE as PROJECT_PAGE_PATH } from '../../../shared/projectPages';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -762,6 +763,93 @@ describe('mergeServer', () => {
       'module: core\nversion: 2\n',
     );
     await expectCleanTree(a);
+  });
+
+  describe("Shellie's project and repository pages", () => {
+    const REPO = 'wiki/shellie-repo-api.md';
+    const page = (fields: string[], body = '# api\n') =>
+      `---\ntitle: api\nsummary: The API.\ntype: shellieRepository\naddress: https://github.com/acme/api\n${fields.join('\n')}\nsources: []\nlast_updated: 2026-12-20\n---\n\n${body}`;
+
+    it('two colleagues saving the same new page get one page: our keys only we have, theirs where both differ', async () => {
+      await write(
+        a,
+        REPO,
+        page(['role: work', 'defaultBranch: main', 'owner: Ann']),
+      );
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, page(['role: reference', 'defaultBranch: main']));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+      expect(await read(a, REPO)).toBe(
+        page(['role: reference', 'defaultBranch: main', 'owner: Ann']),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('keeps a key only we changed, the server’s other changes and its body', async () => {
+      await write(a, REPO, page(['role: work', 'defaultBranch: main']));
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      await write(a, REPO, page(['role: sample', 'defaultBranch: main']));
+      await commit(a, 'Brain: project pages');
+      await write(
+        b,
+        REPO,
+        page(
+          ['role: work', 'defaultBranch: develop', 'owner: Bram'],
+          '# api\n\nAsk Bram.\n',
+        ).replace('last_updated: 2026-12-20', 'last_updated: 2026-12-21'),
+      );
+      await commit(b, 'Edited outside a capture');
+      const r = await serverThenMerge();
+      expect(r.notes).toEqual([]);
+      expect(await read(a, REPO)).toBe(
+        page(
+          ['role: sample', 'defaultBranch: develop', 'owner: Bram'],
+          '# api\n\nAsk Bram.\n',
+        ).replace('last_updated: 2026-12-20', 'last_updated: 2026-12-21'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('both bodies changed: the page rule takes the server’s body, our key change stays, our hand edit is kept as a note', async () => {
+      await write(a, REPO, page(['role: work']));
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      await write(a, REPO, page(['role: sample'], '# api\n\nFrom A.\n'));
+      await commit(a, 'Edited outside a capture');
+      await write(b, REPO, page(['role: work'], '# api\n\nFrom B.\n'));
+      await commit(b, 'Edited outside a capture');
+      const r = await serverThenMerge();
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, REPO)).toBe(
+        page(['role: sample'], '# api\n\nFrom B.\n'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('a side whose front matter cannot be read: the page rule takes a whole side', async () => {
+      await write(
+        a,
+        PROJECT_PAGE_PATH,
+        '---\ntype: shellieProject\nname: [\n---\n',
+      );
+      await commit(a, 'Edited outside a capture');
+      await write(
+        b,
+        PROJECT_PAGE_PATH,
+        '---\ntype: shellieProject\nname: Shop\n---\n',
+      );
+      await commit(b, 'Brain: project pages');
+      await serverThenMerge();
+      expect(await read(a, PROJECT_PAGE_PATH)).toBe(
+        '---\ntype: shellieProject\nname: Shop\n---\n',
+      );
+      await expectCleanTree(a);
+    });
   });
 
   describe("Shellie's project module", () => {

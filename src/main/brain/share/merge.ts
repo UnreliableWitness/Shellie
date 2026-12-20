@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isMap, parseDocument, type Document } from 'yaml';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 import {
@@ -12,6 +13,7 @@ import {
   SHELLIE_MODULES,
 } from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
+import { isShelliePagePath } from '../../../shared/projectPages';
 import {
   DREAM_PREFIX,
   isOntologyApply,
@@ -287,6 +289,8 @@ const PATH_RULES: [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
   ],
+  // Shellie's project and repository pages: no settle job may change them, so the rule settles every clash itself.
+  [isShelliePagePath, resolveShelliePage],
   [(p) => p.startsWith('wiki/') || p.startsWith('reads/'), resolvePage],
   [isOwnModule, resolveOwnModule],
 ];
@@ -568,6 +572,93 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   }
   if (outsideEdit && ours !== null)
     c.notes.push(await writeLocalNote(git, dir, p, ours, c.now));
+}
+
+/** A page's front matter as a YAML document and its body, in LF; null when the front matter cannot be read. */
+function pageParts(
+  text: string,
+): { doc: Document; data: Record<string, unknown>; body: string } | null {
+  const lf = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+  const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(lf);
+  if (!m) return null;
+  const doc = parseDocument(m[1]);
+  if (doc.errors.length || !isMap(doc.contents)) return null;
+  return {
+    doc,
+    data: doc.toJS() as Record<string, unknown>,
+    body: lf.slice(m[0].length).replace(/^\n+/, ''),
+  };
+}
+
+const sameValue = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Shellie's project page or a repository page both sides changed (or both made). Front matter key by key: our value
+ * for a key only we changed (or only we have, when both made the page), the server's otherwise; `last_updated` the
+ * later of the two. The body as the page rule settles it when both changed it, else the side that changed it. A side
+ * that removed the page, or whose front matter cannot be read, goes to the page rule whole. Never leaves markers: a
+ * settle job cannot change these pages.
+ */
+async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
+  const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
+  const ours = o === null ? null : pageParts(o);
+  const theirs = t === null ? null : pageParts(t);
+  if (!ours || !theirs || t === null) return resolvePage(p, c);
+  const base = b === null ? null : pageParts(b);
+
+  let body: string;
+  if (ours.body === theirs.body) body = theirs.body;
+  else if (base && base.body === theirs.body) body = ours.body;
+  else if (base && base.body === ours.body) body = theirs.body;
+  else {
+    // Both changed it: the page rule picks a side (and keeps a lost hand edit of ours as a note).
+    await resolvePage(p, c);
+    const kept = pageParts(await fs.readFile(absPath(c.dir, p), 'utf8'));
+    body = kept?.body ?? theirs.body;
+  }
+
+  const doc = theirs.doc;
+  const keys = new Set([
+    ...Object.keys(theirs.data),
+    ...Object.keys(ours.data),
+  ]);
+  for (const key of keys) {
+    const ov = ours.data[key];
+    const tv = theirs.data[key];
+    if (sameValue(ov, tv)) continue;
+    if (key === 'last_updated') {
+      const later = [ov, tv]
+        .filter((v) => typeof v === 'string')
+        .sort()
+        .at(-1);
+      if (later !== undefined) doc.set(key, later);
+      continue;
+    }
+    const onlyOurs = base
+      ? sameValue(tv, base.data[key]) && !sameValue(ov, base.data[key])
+      : tv === undefined;
+    if (!onlyOurs) continue;
+    if (ov === undefined) doc.delete(key);
+    else if (tv !== undefined) doc.set(key, ov);
+    else {
+      // A key the server's page lacks goes before `sources` and `last_updated`, where a page keeps such keys.
+      doc.set(key, ov);
+      const map = doc.contents;
+      if (isMap(map)) {
+        const at = map.items.findIndex((x) =>
+          ['sources', 'last_updated'].includes(
+            String((x.key as { value?: unknown })?.value),
+          ),
+        );
+        const pair = map.items.pop();
+        if (pair) map.items.splice(at < 0 ? map.items.length : at, 0, pair);
+      }
+    }
+  }
+  const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
+  const out = `${t.startsWith('\uFEFF') ? '\uFEFF' : ''}---\n${front}\n---\n\n${body}`;
+  await c.put(t.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out);
 }
 
 /**

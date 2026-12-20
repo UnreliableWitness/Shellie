@@ -1,0 +1,285 @@
+/**
+ * The Project view: the brain's project and repository pages as they are, and Shellie's proposal for what they lack,
+ * worked out by code each time it is asked for (the computer's facts minus the brain's pages). Nothing is stored.
+ */
+import fs from 'node:fs/promises';
+import { projectReady, type Brain } from '../../../shared/brain';
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  readProjectPage,
+  readRepositoryPage,
+  repositoryPageName,
+  type FormProblem,
+  type ProjectFacts,
+  type RepositoryFacts,
+} from '../../../shared/projectPages';
+import type {
+  ProjectView,
+  ProjectViewRepository,
+  RepositoryHere,
+} from '../../../shared/projectView';
+import {
+  checkAddress,
+  cleanAddress,
+  remoteIdentity,
+} from '../../../shared/remoteIdentity';
+import type { Connection, Repo } from '../../../shared/types';
+import { organizationOf } from '../../services/azureRepos';
+import { splitFrontmatter } from '../pages';
+import { absPath } from '../paths';
+
+export type { ProjectView } from '../../../shared/projectView';
+
+/** A repository of the brain's connection on this computer. */
+export type LocalRepo = Pick<
+  Repo,
+  'name' | 'path' | 'baseBranch' | 'discovered'
+>;
+
+export type ProposeDeps = {
+  /** The brain's folder. */
+  dir: string;
+  brain: Pick<Brain, 'project' | 'templatesVersion'>;
+  /** The brain's connection; null when it is not on this computer. */
+  connection:
+    | (Pick<Connection, 'organizationUrl' | 'provider'> & {
+        github?: { owner: string; board: { number: number } | null };
+      })
+    | null;
+  /** The repositories of the brain's connection on this computer. */
+  repos: LocalRepo[];
+  /** The ids of the brain's bot pages. */
+  bots: string[];
+  /** The `origin` remote of a folder, null when it has none (GitClient.remoteUrl). */
+  remoteUrl: (path: string) => Promise<string | null>;
+  /** How long one remote read may take (a dead network drive never answers); default 10 s. */
+  timeoutMs?: number;
+};
+
+/** The pages Shellie owns as they are in the folder: the project page's text and each repository page's. */
+export type ShelliePages = {
+  project: string | null;
+  repositories: Map<string, string>;
+};
+
+/** Shellie's pages in the brain folder (`wiki/shellie-project.md`, `wiki/shellie-repo-*.md`), read as they are now. */
+export async function readShelliePages(dir: string): Promise<ShelliePages> {
+  const names = await fs.readdir(absPath(dir, 'wiki')).catch(() => []);
+  const repositories = new Map<string, string>();
+  let project: string | null = null;
+  for (const name of names.sort()) {
+    const rel = `wiki/${name}`;
+    if (!isShelliePagePath(rel)) continue;
+    const text = await fs.readFile(absPath(dir, rel), 'utf8').catch(() => null);
+    if (text === null) continue;
+    if (rel === PROJECT_PAGE) project = text;
+    else repositories.set(rel, text);
+  }
+  return { project, repositories };
+}
+
+/** A page's front matter field as text, or '' when it has none. */
+const fieldOf = (text: string, key: string): string => {
+  const v = splitFrontmatter(text).data?.[key];
+  return typeof v === 'string' ? v : '';
+};
+
+/**
+ * The identity of each repository page's address (see `remoteIdentity`), read from its front matter even when the
+ * page does not fit the form; '' for a page whose address cannot be read. What `repositoryPageName` takes as `taken`.
+ */
+export function pageIdentities(
+  pages: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [rel, text] of pages)
+    out.set(rel, remoteIdentity(fieldOf(text, 'address')) ?? '');
+  return out;
+}
+
+/** The read, or a rejection when it takes longer than `ms`: handled like a failed read. */
+function withTimeout<T>(read: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('remote read timed out')), ms);
+  });
+  return Promise.race([read, late]).finally(() => clearTimeout(timer));
+}
+
+type RemoteRead =
+  | { ok: true; address: string; identity: string }
+  | { ok: false; reason: string };
+
+/** A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. */
+async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
+  let url: string | null;
+  try {
+    url = await withTimeout(d.remoteUrl(folder), d.timeoutMs ?? 10_000);
+  } catch {
+    return { ok: false, reason: 'Its remote could not be read in time.' };
+  }
+  if (url === null)
+    return { ok: false, reason: 'It has no remote named origin.' };
+  const clean = cleanAddress(url);
+  const identity = clean === null ? null : remoteIdentity(clean);
+  if (clean === null || identity === null)
+    return {
+      ok: false,
+      reason: 'Its remote is a folder or an address Shellie cannot read.',
+    };
+  const check = checkAddress(clean);
+  if (!check.ok)
+    return { ok: false, reason: `Its remote's address ${check.problem}.` };
+  return { ok: true, address: check.clean, identity };
+}
+
+/** The tracker's sign-in, by name: what a computer needs to reach the project's work items. */
+const trackerSignIn = (t: ProjectFacts['tracker']): string =>
+  t.kind === 'github' ? `GitHub ${t.owner}` : `Azure DevOps ${t.organization}`;
+
+/** The project's facts from the brain's connection, or why there are none. */
+function proposedProject(
+  d: ProposeDeps,
+):
+  | { facts: ProjectFacts; problems: [] }
+  | { facts: null; problems: FormProblem[] } {
+  const c = d.connection;
+  const none = (message: string) => ({
+    facts: null,
+    problems: [{ field: 'tracker', message }],
+  });
+  if (!c) return none("The project's connection is not on this computer.");
+  let tracker: ProjectFacts['tracker'];
+  if (c.provider === 'github') {
+    const owner = c.github?.owner;
+    if (!owner) return none("The project's connection has no GitHub owner.");
+    tracker = { kind: 'github', owner, board: c.github?.board?.number ?? null };
+  } else {
+    const organization = organizationOf(c.organizationUrl);
+    if (!organization)
+      return none("The project's connection has no Azure DevOps organization.");
+    tracker = { kind: 'azure-devops', organization, project: d.brain.project };
+  }
+  return {
+    facts: {
+      name: d.brain.project,
+      tracker,
+      signIns: [trackerSignIn(tracker)],
+      bots: [...d.bots].sort(),
+    },
+    problems: [],
+  };
+}
+
+const emptyRelations = {
+  callsRepository: [],
+  dependsOnRepository: [],
+  usesRepositoryAsReference: [],
+  showsHowToUseRepository: [],
+} satisfies Partial<RepositoryFacts>;
+
+/** The name a page goes by when no clone of it is here: its title, else its file name without the prefix. */
+const pageName = (rel: string, text: string): string =>
+  fieldOf(text, 'title').trim() ||
+  rel.slice('wiki/shellie-repo-'.length, -'.md'.length);
+
+/**
+ * What the Project view shows: the project page (or the proposal from the brain's connection), each repository page,
+ * and a proposal for each repository of the connection on this computer whose remote has no page yet (`role` `work`
+ * when the person added it, none when Shellie discovered it). Remotes are read in parallel, each given at most
+ * `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason.
+ */
+export async function projectView(d: ProposeDeps): Promise<ProjectView> {
+  const [pages, remotes] = await Promise.all([
+    readShelliePages(d.dir),
+    Promise.all(
+      d.repos.map(async (r) => ({
+        repo: r,
+        remote: await readRemote(d, r.path),
+      })),
+    ),
+  ]);
+
+  // What this computer has of each identity: added when any clone of it was added by the person.
+  const here = new Map<string, { name: string; here: RepositoryHere }>();
+  const notProposed: ProjectView['notProposed'] = [];
+  for (const { repo, remote } of remotes) {
+    if (!remote.ok) {
+      notProposed.push({ folder: repo.path, reason: remote.reason });
+      continue;
+    }
+    const was = here.get(remote.identity);
+    if (!was || (was.here === 'discovered' && !repo.discovered))
+      here.set(remote.identity, {
+        name: repo.name,
+        here: repo.discovered ? 'discovered' : 'added',
+      });
+  }
+
+  const project = (() => {
+    if (pages.project === null)
+      return { state: 'proposed' as const, ...proposedProject(d) };
+    const read = readProjectPage(pages.project);
+    return read.ok
+      ? { state: 'there' as const, facts: read.facts, problems: [] }
+      : { state: 'broken' as const, facts: null, problems: read.problems };
+  })();
+
+  const taken = pageIdentities(pages.repositories);
+  const repositories: ProjectViewRepository[] = [];
+  for (const [rel, text] of pages.repositories) {
+    const read = readRepositoryPage(text);
+    const local = here.get(taken.get(rel) ?? '');
+    repositories.push({
+      name: local?.name ?? pageName(rel, text),
+      path: rel,
+      state: read.ok ? 'there' : 'broken',
+      facts: read.ok ? read.facts : null,
+      summary: fieldOf(text, 'summary'),
+      here: local?.here ?? 'not-here',
+      problems: read.ok ? [] : read.problems,
+    });
+  }
+
+  // One proposal per identity no page has, named in the order of identities so one computer always names them alike.
+  const paged = new Set(taken.values());
+  const proposed = new Map<string, { repo: LocalRepo; address: string }>();
+  for (const { repo, remote } of remotes) {
+    if (!remote.ok || paged.has(remote.identity)) continue;
+    const was = proposed.get(remote.identity);
+    if (!was || (was.repo.discovered && !repo.discovered))
+      proposed.set(remote.identity, { repo, address: remote.address });
+  }
+  for (const identity of [...proposed.keys()].sort()) {
+    const { repo, address } = proposed.get(identity)!;
+    const rel = repositoryPageName(identity, taken);
+    taken.set(rel, identity);
+    repositories.push({
+      name: repo.name,
+      path: rel,
+      state: 'proposed',
+      facts: {
+        address,
+        role: repo.discovered ? null : 'work',
+        defaultBranch: repo.baseBranch,
+        needs: [],
+        ...emptyRelations,
+      },
+      summary: '',
+      here: repo.discovered ? 'discovered' : 'added',
+      problems: [],
+    });
+  }
+
+  repositories.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  notProposed.sort((a, b) =>
+    a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0,
+  );
+  return {
+    ready: projectReady(d.brain),
+    project: { ...project, path: PROJECT_PAGE },
+    repositories,
+    notProposed,
+  };
+}
