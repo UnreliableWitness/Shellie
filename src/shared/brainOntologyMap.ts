@@ -4,7 +4,7 @@ export type OntologyKind = {
   kind: 'page' | 'record';
   /** The module that declares it, or `proposal` for a candidate that is not declared yet. */
   module: string;
-  /** True for every module but `core`. */
+  /** True for every module but Shellie's (`core`, `shellie-project`). */
   own: boolean;
   /** A kind of another module that this brain's own text adds to (`extend`). */
   extended: boolean;

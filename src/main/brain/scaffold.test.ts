@@ -9,6 +9,7 @@ import {
   scaffoldBrain,
   templateDiff,
 } from './scaffold';
+import { loadOntology } from './ontology/modules';
 import { TEMPLATES_VERSION, templateFiles } from './templates';
 
 describe('templates v4', () => {
@@ -291,5 +292,54 @@ describe('brain scaffold', () => {
     const tracked = await git.run(dir, ['ls-files', '--', ...retired]);
     expect(tracked.trim()).toBe('');
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
+  it("applyTemplates moves a brain's own module at Shellie's project module path to ontology/brain.yaml, in the same commit", async () => {
+    await scaffoldBrain(git, dir, 'Shellie Project');
+    const file = 'ontology/shellie-project.yaml';
+    const managed = await fs.readFile(path.join(dir, file), 'utf8');
+    // Before v20, a brain named "Shellie Project" accepted its own module here.
+    const own =
+      'module: shellie-project\nversion: 1\ntypes:\n  gadget: { kind: page, description: A gadget., file: gadget-* }\n';
+    await fs.writeFile(path.join(dir, file), own);
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-m', 'Brain: ontology accepted']);
+
+    await applyTemplates(git, dir, 'Shellie Project', [file]);
+
+    expect(await fs.readFile(path.join(dir, file), 'utf8')).toBe(managed);
+    expect(
+      await fs.readFile(path.join(dir, 'ontology/brain.yaml'), 'utf8'),
+    ).toBe(own.replace('module: shellie-project', 'module: brain'));
+    const changed = await git.run(dir, [
+      'show',
+      '--name-only',
+      '--format=',
+      'HEAD',
+    ]);
+    expect(changed.trim().split('\n').sort()).toEqual([
+      'ontology/brain.yaml',
+      file,
+    ]);
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.types.gadget.module).toBe('brain');
+  });
+
+  it("applyTemplates leaves an older Shellie project module as Shellie's and moves nothing", async () => {
+    await scaffoldBrain(git, dir, 'Acme');
+    const file = 'ontology/shellie-project.yaml';
+    const managed = await fs.readFile(path.join(dir, file), 'utf8');
+    await fs.writeFile(
+      path.join(dir, file),
+      managed.replace('version: 1', 'version: 0'),
+    );
+    await git.run(dir, ['commit', '-am', 'Brain: older skills']);
+    await applyTemplates(git, dir, 'Acme', [file]);
+    expect(await fs.readFile(path.join(dir, file), 'utf8')).toBe(managed);
+    await expect(
+      fs.access(path.join(dir, 'ontology/brain.yaml')),
+    ).rejects.toThrow();
   });
 });

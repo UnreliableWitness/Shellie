@@ -15,6 +15,7 @@ import {
   SHARED_FACTS_MESSAGE,
   SQUASH_MESSAGE,
 } from '../brainCommits';
+import { PROJECT_MODULE_MARK } from '../templates';
 import { mergeServer } from './merge';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -762,7 +763,8 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
-  it("resolves a clash on Shellie's project module like SCHEMA.md", async () => {
+  describe("Shellie's project module", () => {
+    const file = 'ontology/shellie-project.yaml';
     const shared = (v: number) =>
       JSON.stringify({
         format: 1,
@@ -777,17 +779,40 @@ describe('mergeServer', () => {
           templatesVersion: `2026-12-${v}T00:00:00.000Z`,
         },
       }) + '\n';
-    const file = 'ontology/shellie-project.yaml';
-    // The lower side is the server's: its text would win if the file were taken as a module of the brain's own.
-    await write(a, file, 'module: shellie-project\nversion: 2\n');
-    await write(a, 'brain/shared.json', shared(20));
-    await commit(a, 'Brain: update skills to v20');
-    await write(b, file, 'module: shellie-project\nversion: 1\n');
-    await write(b, 'brain/shared.json', shared(19));
-    await commit(b, 'Brain: update skills to v19');
-    await serverThenMerge();
-    expect(await read(a, file)).toBe('module: shellie-project\nversion: 2\n');
-    await expectCleanTree(a);
+    const managed = (v: number) =>
+      `${PROJECT_MODULE_MARK}\nmodule: shellie-project\nversion: ${v}\n`;
+    /** A brain named "Shellie Project" accepted its own module at this path before v20. */
+    const OWN =
+      'module: shellie-project\nversion: 1\ntypes:\n  gadget: { kind: page, description: A gadget., file: gadget-* }\n';
+    const MOVED = OWN.replace('module: shellie-project', 'module: brain');
+
+    it('resolves a clash like SCHEMA.md', async () => {
+      // The lower side is the server's: its text would win if the file were taken as a module of the brain's own.
+      await write(a, file, managed(2));
+      await write(a, 'brain/shared.json', shared(20));
+      await commit(a, 'Brain: update skills to v20');
+      await write(b, file, managed(1));
+      await write(b, 'brain/shared.json', shared(19));
+      await commit(b, 'Brain: update skills to v19');
+      await serverThenMerge();
+      expect(await read(a, file)).toBe(managed(2));
+      await expectCleanTree(a);
+    });
+
+    for (const ownSide of ['ours', 'theirs'] as const)
+      it(`keeps a brain's own module of that name (${ownSide}) as ontology/brain.yaml`, async () => {
+        const [own, shellie] = ownSide === 'ours' ? [a, b] : [b, a];
+        await write(own, file, OWN);
+        await write(own, 'brain/shared.json', shared(19));
+        await commit(own, 'Brain: ontology accepted');
+        await write(shellie, file, managed(2));
+        await write(shellie, 'brain/shared.json', shared(20));
+        await commit(shellie, 'Brain: update skills to v20');
+        await serverThenMerge();
+        expect(await read(a, file)).toBe(managed(2));
+        expect(await read(a, 'ontology/brain.yaml')).toBe(MOVED);
+        await expectCleanTree(a);
+      });
   });
 
   it('takes theirs on a clash on another module', async () => {

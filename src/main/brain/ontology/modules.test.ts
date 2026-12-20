@@ -13,6 +13,9 @@ import {
 } from './modules';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
+import { ontologyStatusOf } from './map';
+import { shouldPropose } from './pass';
+import { readProposal, readRecord } from './proposal';
 
 let dir: string;
 beforeEach(async () => {
@@ -463,6 +466,30 @@ describe("Shellie's modules", () => {
     expect(ontology.types.repository.module).toBe('shellie-project');
   });
 
+  it('a scaffolded brain has no proposal waiting, no back-fill, and is proposed to as a brain with only core', async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    const proposal = await readProposal(brain);
+    const record = await readRecord(brain);
+    expect(proposal.status).toBe('none');
+    expect(
+      await ontologyStatusOf(brain, { proposal, record, canTakeBack: false }),
+    ).toMatchObject({ proposalWaits: false, backfill: null });
+    // A brain that dismissed a proposal and changed nothing since is not proposed to again.
+    const asked = {
+      pages: 100,
+      changedSince: 0,
+      hasOwnModule: await hasOwnModule(brain),
+      proposalWaiting: false,
+      record: { ...record, dismissedAt: '2026-12-01T00:00:00Z' },
+      option: true,
+      ready: true,
+      keeper: true,
+    };
+    expect(asked.hasOwnModule).toBe(false);
+    expect(shouldPropose(asked)).toBe(false);
+  });
+
   it("are read before the brain's own, so a kind or relation of Shellie's wins and the brain's module gets the finding", async () => {
     const brain = path.join(dir, 'brain');
     await scaffoldBrain(new GitClient(), brain, 'Acme');
@@ -471,7 +498,7 @@ describe("Shellie's modules", () => {
       path.join(brain, 'ontology', 'acme.yaml'),
       mod(
         'acme',
-        `types:\n  repository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesIn: { from: any, to: text }\n`,
+        `types:\n  repository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesInRepository: { from: any, to: text }\n`,
       ),
     );
     expect(await hasOwnModule(brain)).toBe(true);
@@ -484,7 +511,7 @@ describe("Shellie's modules", () => {
     expect(ontology.types.repository.module).toBe('shellie-project');
     expect(ontology.types.repository.file).toBe('repo-*');
     expect(ontology.types.component.module).toBe('core');
-    expect(ontology.relations.livesIn.module).toBe('shellie-project');
+    expect(ontology.relations.livesInRepository.module).toBe('shellie-project');
     expect(problems).toEqual([
       {
         file: 'ontology/acme.yaml',
@@ -499,7 +526,7 @@ describe("Shellie's modules", () => {
       {
         file: 'ontology/acme.yaml',
         detail:
-          '"livesIn" is one of Shellie\'s own relations. Give yours another name.',
+          '"livesInRepository" is one of Shellie\'s own relations. Give yours another name.',
       },
     ]);
   });

@@ -11,6 +11,7 @@ import {
   WRITE_TEMPLATES,
 } from '../../shared/brain';
 import {
+  PROJECT_MODULE_MARK,
   TEMPLATES_VERSION,
   brainOpencodePermission,
   templateFiles,
@@ -572,6 +573,9 @@ describe("templates v20: Shellie's project module", () => {
     ).toBe(true);
     expect(project.module).toBe('shellie-project');
     expect(project.version).toBe(1);
+    expect(content('ontology/shellie-project.yaml').split('\n')[0]).toBe(
+      PROJECT_MODULE_MARK,
+    );
   });
 
   it('declares the project and repository pages, the roles and the relations', () => {
@@ -584,13 +588,18 @@ describe("templates v20: Shellie's project module", () => {
       file: 'repo-*',
       fields: { role: { values: ['work', 'reference', 'sample'] } },
     });
-    for (const r of ['calls', 'dependsOn', 'usesAsReference', 'showsHowToUse'])
+    for (const r of [
+      'callsRepository',
+      'dependsOnRepository',
+      'usesRepositoryAsReference',
+      'showsHowToUseRepository',
+    ])
       expect(project.relations[r]).toEqual({
         from: ['repository'],
         to: ['repository'],
         cardinality: 'many',
       });
-    expect(project.relations.livesIn).toEqual({
+    expect(project.relations.livesInRepository).toEqual({
       from: 'any',
       to: ['repository'],
       cardinality: 'many',

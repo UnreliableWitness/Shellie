@@ -6,7 +6,10 @@ import { CREATED_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath } from './paths';
 import {
+  asMovedOwnModule,
+  isOwnProjectModuleText,
   managedTemplateFiles,
+  PROJECT_MODULE_PATH,
   TEMPLATES_VERSION,
   templateFiles,
 } from './templates';
@@ -61,6 +64,32 @@ export async function isBrainFolder(dir: string): Promise<boolean> {
   );
 }
 
+/**
+ * Writes a brain's own module text that was found at Shellie's project module path to `ontology/brain.yaml` (or
+ * `brain-2.yaml` and on when that is taken), renamed to match, and returns the path written. Pages need no change:
+ * kinds are matched by name.
+ */
+export async function keepOwnProjectModule(
+  dir: string,
+  text: string,
+): Promise<string> {
+  let name = 'brain';
+  for (let n = 2; await isFile(absPath(dir, `ontology/${name}.yaml`)); n++)
+    name = `brain-${n}`;
+  const rel = `ontology/${name}.yaml`;
+  await fs.writeFile(absPath(dir, rel), asMovedOwnModule(text, name));
+  return rel;
+}
+
+/** A brain's own module at Shellie's project module path (a brain named "Shellie Project" before v20), moved off it. */
+async function moveOwnProjectModule(dir: string): Promise<string[]> {
+  const text = await fs
+    .readFile(absPath(dir, PROJECT_MODULE_PATH), 'utf8')
+    .catch(() => null);
+  if (text === null || !isOwnProjectModuleText(text)) return [];
+  return [await keepOwnProjectModule(dir, text)];
+}
+
 export async function templateDiff(
   dir: string,
   name: string,
@@ -90,6 +119,10 @@ export async function applyTemplates(
 ): Promise<void> {
   const wanted = new Set(paths);
   const files = managedTemplateFiles(name).filter((f) => wanted.has(f.path));
+  // Before Shellie's module is written over it: a brain's own module there is moved, in the same commit.
+  const moved = wanted.has(PROJECT_MODULE_PATH)
+    ? await moveOwnProjectModule(dir)
+    : [];
   await writeAll(dir, files);
   const retired: string[] = [];
   for (const p of RETIRED_TEMPLATE_PATHS) {
@@ -97,7 +130,7 @@ export async function applyTemplates(
     await fs.rm(absPath(dir, p));
     retired.push(p);
   }
-  const written = [...files.map((f) => f.path), ...retired];
+  const written = [...files.map((f) => f.path), ...moved, ...retired];
   await withBrainGit(dir, async () => {
     await git.run(dir, ['add', '-A', '--', ...written]);
     // Only the template files: nothing else staged in the brain lands in this commit.

@@ -25,6 +25,8 @@ import {
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
 import { hasOwnModule } from '../ontology/modules';
+import { keepOwnProjectModule } from '../scaffold';
+import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from '../templates';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
@@ -270,6 +272,7 @@ const PATH_RULES: [
   [(p) => p === 'index.md', (_, c) => c.take('theirs')],
   // A bot's page is one small text people rarely change at once; the server's wins, as for anything unknown.
   [(p) => p.startsWith('bots/'), (_, c) => c.take('theirs')],
+  [(p) => p === PROJECT_MODULE_PATH, resolveProjectModule],
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
@@ -444,6 +447,23 @@ async function offerAgain(git: GitRun, dir: string, pages: string[]) {
 /** `ontology/<name>.yaml` of the brain's own: Shellie's modules are template files and have their own rule. */
 function isOwnModule(p: string): boolean {
   return /^ontology\/[^/]+\.yaml$/.test(p) && !isShellieModuleFile(p);
+}
+
+/**
+ * Shellie's project module both sides changed. A side whose text is not Shellie's module is a brain's own module of
+ * that name from before v20 (a brain named "Shellie Project"): Shellie's side is taken and the own text is kept as
+ * `ontology/brain.yaml`, never lost. Two sides of Shellie's take the higher skills; two own sides are an own module.
+ */
+async function resolveProjectModule(p: string, c: Conflict): Promise<void> {
+  const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
+  const own = (t: string | null): t is string =>
+    t !== null && isOwnProjectModuleText(t);
+  if (own(ours) && own(theirs)) return resolveOwnModule(p, c);
+  const text = own(ours) ? ours : own(theirs) ? theirs : null;
+  if (text === null) return c.take(await c.skillsWinner());
+  await c.take(text === ours ? 'theirs' : 'ours');
+  const kept = await keepOwnProjectModule(c.dir, text);
+  await c.git.run(c.dir, ['add', '--', kept]);
 }
 
 /**
