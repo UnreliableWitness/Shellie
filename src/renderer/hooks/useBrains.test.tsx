@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { brainJobKey, NO_PROGRESS } from '../../shared/askProgress';
 import type { BrainView } from '../../shared/brain';
 import { useStore } from '../store';
@@ -10,6 +10,7 @@ import {
   useBrainQuery,
   useBrainState,
   useBrains,
+  watchBrainList,
 } from './useBrains';
 
 function Names({ name }: { name: string }) {
@@ -57,6 +58,38 @@ describe('useBrains', () => {
     );
     expect(screen.getByTestId('active')).toHaveTextContent('a,b');
     expect(listCalls(calls)).toBe(2);
+  });
+
+  it('watchBrainList shares the debounced list, and its last watcher stops listening', async () => {
+    let brains = [brain('a')];
+    const { calls, emit } = installFakeApi({ 'brain:list': () => brains });
+    const x = vi.fn();
+    const y = vi.fn();
+    const offX = watchBrainList(x);
+    const offY = watchBrainList(y);
+    await waitFor(() => expect(x).toHaveBeenCalledTimes(1));
+    expect(y).toHaveBeenCalledWith(brains, expect.any(Number));
+    brains = [brain('a'), brain('b')];
+    for (let i = 0; i < 5; i++)
+      emit('brain:changed', { brainId: 'a' } as never);
+    await waitFor(() => expect(x).toHaveBeenCalledTimes(2));
+    expect(x).toHaveBeenLastCalledWith(brains, expect.any(Number));
+    expect(y).toHaveBeenCalledTimes(2);
+    expect(listCalls(calls)).toBe(2);
+    offX();
+    offY();
+    emit('brain:changed', { brainId: 'a' } as never);
+    await new Promise((r) => setTimeout(r, 250));
+    expect(listCalls(calls)).toBe(2);
+  });
+
+  it('watchBrainList skips a failed answer', async () => {
+    installFakeApi({ 'brain:list': () => Promise.reject(new Error('no')) });
+    const fn = vi.fn();
+    const off = watchBrainList(fn);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fn).not.toHaveBeenCalled();
+    off();
   });
 
   it('counts a failed first answer as loaded', async () => {
