@@ -12,12 +12,16 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, commitFile, git } from '../test-helpers/gitRepo';
+import { moreThan, NO_WORK } from '../../shared/repoRemoval';
 import {
   deletesFolder,
   inUse,
   removalCheck,
   removeWorktreeFolder,
+  seenRefusal,
+  ShownWork,
   workAtRisk,
+  type RemovalDeps,
 } from './repoRemoval';
 
 const scratch: string[] = [];
@@ -70,67 +74,158 @@ const task = (over: Partial<Task>): Task =>
 
 const deps = (
   root: string,
-  over: { tasks?: Task[]; cwds?: string[] } = {},
-) => ({
+  over: Pick<RemovalDeps, 'busy'> & { tasks?: Task[]; cwds?: string[] } = {},
+): RemovalDeps => ({
   root,
   git: new GitClient(),
+  copySources: async () => [],
+  busy: over.busy,
   tasks: () => over.tasks ?? [],
   terminalCwds: () => over.cwds ?? [],
 });
+const g = { git: new GitClient(), copySources: async () => [] };
 
 describe('workAtRisk', () => {
   it('is empty for a clean clone whose branches are pushed', async () => {
     const { folder } = fetched();
-    expect(await workAtRisk(new GitClient(), folder)).toEqual({
-      uncommitted: 0,
-      unpushed: [],
-      stashes: 0,
-    });
+    expect(await workAtRisk(g, folder, { worktrees: true })).toEqual(NO_WORK);
   });
 
-  it('counts uncommitted files, branches with commits on no remote, and stashes', async () => {
+  it('names uncommitted files and the settings file, unpushed branches, detached commits, stashes and ignored settings', async () => {
     const { folder } = fetched();
     git(folder, 'switch', '-q', '-c', 'feature/x');
     commitFile(folder, 'x.txt', 'x\n');
     git(folder, 'switch', '-q', 'main');
     writeFileSync(path.join(folder, 'README.md'), '# changed\n');
     git(folder, 'stash', 'push', '-q', '-m', 'one');
+    // A commit on a detached HEAD that no branch holds.
+    git(folder, 'switch', '-q', '--detach');
+    commitFile(folder, 'loose.txt', 'loose\n');
+    commitFile(folder, '.gitignore', '.env\ndist/\nconfig/local.json\n');
+    writeFileSync(path.join(folder, '.env'), 'SECRET=1\n');
+    mkdirSync(path.join(folder, 'dist'));
+    writeFileSync(path.join(folder, 'dist', 'a.js'), 'x');
+    mkdirSync(path.join(folder, 'config'));
+    writeFileSync(path.join(folder, 'config', 'local.json'), '{}');
     writeFileSync(path.join(folder, 'README.md'), '# changed again\n');
-    writeFileSync(path.join(folder, 'new.txt'), 'new\n');
-    expect(await workAtRisk(new GitClient(), folder)).toEqual({
-      uncommitted: 2,
+    mkdirSync(path.join(folder, 'notes'));
+    writeFileSync(path.join(folder, 'notes', 'a.txt'), 'a');
+    writeFileSync(path.join(folder, 'notes', 'b.txt'), 'b');
+    writeFileSync(path.join(folder, '.shellie.yml'), 'copy: [.env]\n');
+    const w = await workAtRisk(
+      { ...g, copySources: async () => ['config/local.json'] },
+      folder,
+      { worktrees: false },
+    );
+    expect(w).toEqual({
+      // README, notes/a.txt, notes/b.txt (each untracked file), .shellie.yml
+      uncommitted: 4,
+      settingsFile: true,
       unpushed: ['feature/x'],
+      detached: 2,
       stashes: 1,
+      ignored: { count: 3, names: ['.env', 'config/local.json'] },
+      worktrees: [],
     });
+    // Never a file's contents.
+    expect(JSON.stringify(w)).not.toContain('SECRET');
+  });
+
+  it('reads the finished tasks’ worktrees beside the clone, never a half removed one', async () => {
+    const { folder } = fetched();
+    const beside = `${folder}.worktrees`;
+    git(
+      folder,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'task/old',
+      path.join(beside, 'old'),
+    );
+    writeFileSync(path.join(beside, 'old', 'wip.txt'), 'wip');
+    git(path.join(beside, 'old'), 'switch', '-q', '--detach');
+    commitFile(path.join(beside, 'old'), 'gone.txt', 'gone\n');
+    writeFileSync(path.join(beside, 'old', 'wip2.txt'), 'wip');
+    // A folder whose .git went first: git would read the clone instead.
+    mkdirSync(path.join(beside, 'half'));
+    writeFileSync(path.join(beside, 'half', 'left.txt'), 'x');
+    const w = await workAtRisk(g, folder, { worktrees: true });
+    expect(w.worktrees).toEqual([{ name: 'old', uncommitted: 2 }]);
+    expect(w.detached).toBe(1);
+    // A keep does not delete them: not read.
+    const own = await workAtRisk(g, folder, { worktrees: false });
+    expect(own.worktrees).toEqual([]);
+    expect(own.detached).toBe(0);
   });
 
   it('is empty for a folder that is gone', async () => {
     const { folder } = fetched();
     rmSync(folder, { recursive: true, force: true });
-    expect(await workAtRisk(new GitClient(), folder)).toEqual({
-      uncommitted: 0,
-      unpushed: [],
-      stashes: 0,
-    });
+    expect(await workAtRisk(g, folder, { worktrees: true })).toEqual(NO_WORK);
+  });
+});
+
+describe('what was shown', () => {
+  const more = { ...NO_WORK, uncommitted: 2 };
+  it('refuses a confirm the question did not show, and a folder that holds more than shown', () => {
+    const shown = new ShownWork();
+    const token = shown.remember('remove:r1', { ...NO_WORK, uncommitted: 1 });
+    expect(shown.get(token, 'remove:r2')).toBeUndefined();
+    expect(shown.get('nope', 'remove:r1')).toBeUndefined();
+    const was = shown.get(token, 'remove:r1');
+    expect(seenRefusal(undefined, NO_WORK, moreThan)).toMatch(/did not show/);
+    expect(seenRefusal(was, more, moreThan)).toMatch(/more work/);
+    expect(seenRefusal(was, NO_WORK, moreThan)).toBeNull();
+    expect(seenRefusal(was, null, moreThan)).toMatch(/cannot read/);
+    // Shown as unreadable and still unreadable: the person saw that.
+    expect(seenRefusal(null, null, moreThan)).toBeNull();
+    expect(seenRefusal(null, NO_WORK, moreThan)).toMatch(/more work/);
+  });
+
+  it('counts as more: a new branch, settings name, task folder or settings file, never less', () => {
+    const base = {
+      ...NO_WORK,
+      unpushed: ['a'],
+      ignored: { count: 1, names: ['.env'] },
+      worktrees: [{ name: 't', uncommitted: 1 }],
+    };
+    expect(moreThan(base, base)).toBe(false);
+    expect(moreThan({ ...base, unpushed: ['b'] }, base)).toBe(true);
+    expect(
+      moreThan({ ...base, ignored: { count: 1, names: ['.env.local'] } }, base),
+    ).toBe(true);
+    expect(
+      moreThan({ ...base, worktrees: [{ name: 't', uncommitted: 2 }] }, base),
+    ).toBe(true);
+    expect(moreThan({ ...base, settingsFile: true }, base)).toBe(true);
+    expect(moreThan(NO_WORK, base)).toBe(false);
   });
 });
 
 describe('removalCheck', () => {
-  it('deletes the folder of a managed repository inside the workspaces folder, with its work', async () => {
+  it('deletes the folder of a managed repository inside the workspaces folder, with its work and a token', async () => {
     const { root, folder, repo } = fetched();
     writeFileSync(path.join(folder, 'new.txt'), 'new\n');
-    expect(await removalCheck(deps(root), repo)).toEqual({
+    const shown = new ShownWork();
+    const c = await removalCheck(deps(root), repo, shown);
+    expect(c).toMatchObject({
       deletesFolder: true,
       refusal: null,
-      work: { uncommitted: 1, unpushed: [], stashes: 0 },
+      work: { ...NO_WORK, uncommitted: 1 },
     });
+    expect(shown.get(c.seen, 'remove:r1')).toEqual(c.work);
   });
 
   it('only forgets an own folder, and one outside the workspaces folder', async () => {
     const { root, repo } = fetched();
-    expect(await removalCheck(deps(root), { ...repo, managed: false })).toEqual(
-      { deletesFolder: false, refusal: null, work: null },
-    );
+    expect(
+      await removalCheck(
+        deps(root),
+        { ...repo, managed: false },
+        new ShownWork(),
+      ),
+    ).toMatchObject({ deletesFolder: false, refusal: null, work: null });
     const other = realpathSync.native(
       mkdtempSync(path.join(os.tmpdir(), 'shellie-removal-other-')),
     );
@@ -138,12 +233,37 @@ describe('removalCheck', () => {
     expect(deletesFolder(other, repo)).toBe(false);
   });
 
+  it('says when an earlier removal stopped half way, and refuses while a bot runs for the project', async () => {
+    const { root, repo } = fetched();
+    expect(
+      await removalCheck(
+        deps(root),
+        { ...repo, removing: { since: 'x', error: 'EBUSY' } },
+        new ShownWork(),
+      ),
+    ).toMatchObject({ deletesFolder: true, work: null, unfinished: true });
+    expect(
+      (
+        await removalCheck(
+          deps(root, { busy: () => 'A bot is running for this project.' }),
+          repo,
+          new ShownWork(),
+        )
+      ).refusal,
+    ).toBe('A bot is running for this project.');
+  });
+
   it('refuses with open tasks, as today, for any repository', async () => {
     const { root, repo } = fetched();
     const tasks = [task({}), task({ id: 't2' }), task({ status: 'done' })];
     expect(
-      (await removalCheck(deps(root, { tasks }), { ...repo, managed: false }))
-        .refusal,
+      (
+        await removalCheck(
+          deps(root, { tasks }),
+          { ...repo, managed: false },
+          new ShownWork(),
+        )
+      ).refusal,
     ).toBe('api has 2 open tasks. Finish them first.');
   });
 

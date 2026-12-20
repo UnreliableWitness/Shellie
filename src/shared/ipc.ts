@@ -220,9 +220,15 @@ export type Channels = {
    * the folder, refuse it.
    */
   'repos:remove': {
-    args: [id: string, options?: { deleteFolder?: boolean }];
+    args: [
+      id: string,
+      /** `seen`: the `RemovalCheck.seen` of the question the person confirmed. */
+      options?: { deleteFolder?: boolean; seen?: string },
+    ];
     result: void;
   };
+  /** The person read where their old folder is after "Let Shellie keep it": the Project view no longer names it. */
+  'repos:dismissKept': { args: [id: string]; result: void };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
   'repos:pickFolder': { args: []; result: string | null };
@@ -1216,7 +1222,8 @@ export type Channels = {
    * `project:keepCheck` refuses.
    */
   'project:keep': {
-    args: [connectionId: string, repoId: string];
+    /** `seen`: the `KeepCheck.seen` of the question the person confirmed. */
+    args: [connectionId: string, repoId: string, seen: string];
     result: void;
   };
   /** Where each repository asked for since the app started is, by identity. */

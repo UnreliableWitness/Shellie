@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ProjectView } from '../../../../shared/projectView';
 import type { Repo, TaskView } from '../../../../shared/types';
+import { NO_WORK } from '../../../../shared/repoRemoval';
 import { useStore } from '../../../store';
 import {
   installFakeApi,
@@ -164,8 +165,14 @@ describe('BrainProject: fetching', () => {
     const t = setup(projectView({ repositories: [web] }), {
       'project:keepCheck': () => ({
         refusal: null,
-        folder: '/code/web',
-        work: { uncommitted: 2, unpushed: ['feature/x'], stashes: 0 },
+        work: {
+          ...NO_WORK,
+          uncommitted: 3,
+          settingsFile: true,
+          unpushed: ['feature/x'],
+          ignored: { count: 2, names: ['.env'] },
+        },
+        seen: 'seen-7',
       }),
     });
     const w = await card('web');
@@ -176,7 +183,13 @@ describe('BrainProject: fetching', () => {
     const ask = await within(w).findByRole('alertdialog');
     expect(ask).toHaveTextContent('Let Shellie keep its own copy of web?');
     expect(ask).toHaveTextContent(
-      '2 files have changes that are not committed.',
+      'Shellie’s settings file for this repository is not committed. Shellie’s copy will not have it.',
+    );
+    expect(ask).toHaveTextContent(
+      '2 other files have changes that are not committed.',
+    );
+    expect(ask).toHaveTextContent(
+      '2 files or folders git ignores are only there, such as .env.',
     );
     expect(ask).toHaveTextContent(
       'Branch feature/x has commits that are not pushed.',
@@ -191,9 +204,11 @@ describe('BrainProject: fetching', () => {
     await user.click(
       within(ask).getByRole('button', { name: 'Let Shellie keep it' }),
     );
-    expect(callsOf(t.fake, 'project:keep')).toEqual([['c1', 'r-web']]);
+    expect(callsOf(t.fake, 'project:keep')).toEqual([
+      ['c1', 'r-web', 'seen-7'],
+    ]);
 
-    // A keep that failed is tried again as a keep.
+    // A keep that failed is asked again (the folder may hold other work by now), then kept again.
     await t.push({
       [WEB]: {
         state: 'failed',
@@ -204,24 +219,40 @@ describe('BrainProject: fetching', () => {
     await user.click(
       await within(w).findByRole('button', { name: 'Try again to fetch web' }),
     );
+    const again = await within(w).findByRole('alertdialog');
+    await waitFor(() =>
+      expect(
+        within(again).getByRole('button', { name: 'Let Shellie keep it' }),
+      ).toBeEnabled(),
+    );
+    await user.click(
+      within(again).getByRole('button', { name: 'Let Shellie keep it' }),
+    );
     expect(callsOf(t.fake, 'project:keep')).toHaveLength(2);
     expect(callsOf(t.fake, 'project:fetch')).toEqual([]);
-
-    await t.push({
-      [WEB]: {
-        state: 'done',
-        repoId: 'r-web',
-        note: 'Shellie now uses its own copy of web. Your folder /code/web is left as it was; delete it when you no longer need it.',
-      },
-    });
-    expect(
-      await within(w).findByText(/Your folder \/code\/web is left as it was/),
-    ).toBeTruthy();
     expect(t.actions()).toEqual([
       'project-keep',
       'project-keep-confirm',
       'project-fetch-again',
+      'project-keep-confirm',
     ]);
+  });
+
+  it('names the old folder after a keep until the person dismisses it, also after a restart', async () => {
+    const user = userEvent.setup();
+    useStore.setState({
+      repos: [ownRepo({ managed: true, keptFrom: '/code/web' })],
+      tasks: [],
+    });
+    const t = setup(projectView({ repositories: [web] }));
+    const w = await card('web');
+    expect(
+      within(w).getByText(
+        /Shellie now uses its own copy of web. Your folder \/code\/web is left as it was/,
+      ),
+    ).toBeTruthy();
+    await user.click(within(w).getByRole('button', { name: 'Dismiss' }));
+    expect(callsOf(t.fake, 'repos:dismissKept')).toEqual([['r-web']]);
   });
 
   it('says why Shellie cannot keep it when main refuses, and cancels the question without asking', async () => {
@@ -229,7 +260,7 @@ describe('BrainProject: fetching', () => {
     useStore.setState({ repos: [ownRepo()], tasks: [] });
     let refusal: string | null = 'web has no page in the project’s brain.';
     const t = setup(projectView({ repositories: [web] }), {
-      'project:keepCheck': () => ({ refusal, folder: '/code/web', work: null }),
+      'project:keepCheck': () => ({ refusal, work: null, seen: 's' }),
     });
     const w = await card('web');
     await user.click(

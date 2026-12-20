@@ -24,6 +24,7 @@ export function RepositoryFetch({
   state,
   notHere,
   keepRepoId,
+  kept,
 }: {
   /** The repository's own name. */
   name: string;
@@ -35,6 +36,8 @@ export function RepositoryFetch({
   notHere: boolean;
   /** The person's own repository Shellie may keep a copy of; absent when that is not offered. */
   keepRepoId?: string;
+  /** After a keep: the record and where the person's old folder is, named until they dismiss it. */
+  kept?: { repoId: string; folder: string };
 }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
@@ -54,13 +57,16 @@ export function RepositoryFetch({
     trackBrain(again ? 'project-fetch-again' : 'project-fetch');
     void call(() => api().invoke('project:fetch', connectionId, [identity]));
   };
-  const keepIt = (again: boolean) => {
-    trackBrain(again ? 'project-fetch-again' : 'project-keep-confirm');
+  const keepIt = (seen: string) => {
+    trackBrain('project-keep-confirm');
     setAsking(null);
-    void call(() => api().invoke('project:keep', connectionId, keepRepoId!));
+    void call(() =>
+      api().invoke('project:keep', connectionId, keepRepoId!, seen),
+    );
   };
-  const askKeep = () => {
-    trackBrain('project-keep');
+  /** Opens the question (again after a failed keep: the folder may hold other work by now). */
+  const askKeep = (again = false) => {
+    trackBrain(again ? 'project-fetch-again' : 'project-keep');
     setError(null);
     setAsking('reading');
     void api()
@@ -100,7 +106,7 @@ export function RepositoryFetch({
       className="btn btn-sm"
       disabled={busy}
       aria-label={`Try again to fetch ${name}`}
-      onClick={() => (notHere ? fetchIt(true) : keepIt(true))}
+      onClick={() => (notHere ? fetchIt(true) : askKeep(true))}
     >
       Try again
     </button>
@@ -124,7 +130,7 @@ export function RepositoryFetch({
           type="button"
           className="btn btn-ghost btn-sm"
           disabled={busy}
-          onClick={askKeep}
+          onClick={() => askKeep()}
         >
           Let Shellie keep it
         </button>
@@ -165,7 +171,7 @@ export function RepositoryFetch({
   };
   const shown = body();
   const note = state?.state === 'done' ? state.note : undefined;
-  if (!shown && !note && !error && asking === null) return null;
+  if (!shown && !note && !kept && !error && asking === null) return null;
   return (
     <div className="brain-project-fetch">
       {shown && <div className="actions actions-start">{shown}</div>}
@@ -179,12 +185,14 @@ export function RepositoryFetch({
               <>
                 Shellie fetches a copy into the project’s folder and uses it
                 from then on. Your folder stays as it is.
-                {workWords(asking.work).length > 0 && (
+                {asking.unreadable &&
+                  ' Shellie could not check what is only in your folder.'}
+                {workWords(asking.work, 'keep').length > 0 && (
                   <>
                     {' '}
                     Shellie’s copy will not have what is only in your folder:
                     <ul className="brain-project-list">
-                      {workWords(asking.work).map((w) => (
+                      {workWords(asking.work, 'keep').map((w) => (
                         <li key={w}>{w}</li>
                       ))}
                     </ul>
@@ -196,13 +204,28 @@ export function RepositoryFetch({
           confirmLabel="Let Shellie keep it"
           confirmDisabled={asking === 'reading'}
           busy={busy}
-          onConfirm={() => keepIt(false)}
+          onConfirm={() => asking !== 'reading' && keepIt(asking.seen)}
           onCancel={() => setAsking(null)}
         />
       )}
       {note && (
         <p className="brain-project-note muted small" role="status">
           {note}
+        </p>
+      )}
+      {kept && (
+        <p className="brain-project-note muted small" role="status">
+          Shellie now uses its own copy of {name}. Your folder {kept.folder} is
+          left as it was; delete it when you no longer need it.{' '}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() =>
+              void call(() => api().invoke('repos:dismissKept', kept.repoId))
+            }
+          >
+            Dismiss
+          </button>
         </p>
       )}
       {error && (

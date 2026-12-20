@@ -5,6 +5,7 @@ import type { Channels } from '../../../../shared/ipc';
 import type { ConfigSource } from '../../../../shared/repoConfig';
 import type { Repo, ShellieConfig } from '../../../../shared/types';
 import { useStore } from '../../../store';
+import { NO_WORK } from '../../../../shared/repoRemoval';
 import { installFakeApi, noOverrides } from '../../../test-helpers/fakeApi';
 import { useWorkItemTypes } from '../../../workItemTypes';
 import { RepoScope } from '../RepoScope';
@@ -389,7 +390,15 @@ describe('RepoScope categories', () => {
       'repos:removeCheck': () => ({
         deletesFolder: true,
         refusal: null,
-        work: { uncommitted: 1, unpushed: ['fix', 'feature/y'], stashes: 2 },
+        work: {
+          ...NO_WORK,
+          uncommitted: 1,
+          unpushed: ['fix', 'feature/y'],
+          stashes: 2,
+          detached: 1,
+          worktrees: [{ name: 'fix-login', uncommitted: 3 }],
+        },
+        seen: 'seen-3',
       }),
     });
     render(<RepoScope repo={{ ...webshop, managed: true }} active />);
@@ -410,12 +419,16 @@ describe('RepoScope categories', () => {
       'Branches fix, feature/y have commits that are not pushed.',
     );
     expect(bar).toHaveTextContent('2 stashes are kept in it.');
+    expect(bar).toHaveTextContent('1 commit is on no branch and not pushed.');
+    expect(bar).toHaveTextContent(
+      'The finished task folder fix-login has 3 files with changes that are not committed.',
+    );
     expect(calls.some((c) => c.channel === 'repos:remove')).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() =>
       expect(calls.find((c) => c.channel === 'repos:remove')?.args).toEqual([
         'r1',
-        { deleteFolder: true },
+        { deleteFolder: true, seen: 'seen-3' },
       ]),
     );
   });
@@ -427,6 +440,7 @@ describe('RepoScope categories', () => {
         deletesFolder: true,
         refusal: 'A terminal is open in the folder of webshop. Close it first.',
         work: null,
+        seen: 's',
       }),
     });
     render(<RepoScope repo={{ ...webshop, managed: true }} active />);

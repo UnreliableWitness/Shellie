@@ -10,6 +10,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import { writeRepositoryPage } from '../../shared/projectPages';
+import { NO_WORK } from '../../shared/repoRemoval';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { addOrigin, cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';
@@ -141,7 +142,13 @@ describe('project handlers', () => {
         'shellie-repo-api.md': page('https://github.com/acme/api.git', 'main'),
       });
     function keepDeps(
-      over: { repo?: Partial<Repo>; tasks?: Task[]; address?: string } = {},
+      over: {
+        repo?: Partial<Repo>;
+        tasks?: Task[];
+        address?: string;
+        dreams?: string;
+        busy?: string;
+      } = {},
     ) {
       const folder = makeRepo('api');
       addOrigin(folder);
@@ -161,20 +168,28 @@ describe('project handlers', () => {
         tasks: () => over.tasks ?? [],
         remoteUrl: async () =>
           over.address ?? 'https://github.com/acme/api.git',
+        dreams: () => over.dreams ?? null,
+        busy: () => over.busy ?? null,
+        copySources: async () => [],
       };
       return { deps, folder, root };
     }
 
-    it('says where the folder is and what Shellie’s copy will not have, then asks the queue with the page’s facts', async () => {
+    it('says what Shellie’s copy will not have, never a path, then asks the queue with the page’s facts', async () => {
       const k = keepDeps();
       writeFileSync(path.join(k.folder, 'new.txt'), 'x');
       const t = setup(pages(), k.deps);
-      expect(await t.handlers['project:keepCheck']('a', 'r1')).toEqual({
+      const check = await t.handlers['project:keepCheck']('a', 'r1');
+      expect(check).toMatchObject({
         refusal: null,
-        folder: k.folder,
-        work: { uncommitted: 1, unpushed: [], stashes: 0 },
+        work: { ...NO_WORK, uncommitted: 1 },
       });
-      await t.handlers['project:keep']('a', 'r1');
+      expect(JSON.stringify(check)).not.toContain(k.folder);
+      // Without the question's token: refused.
+      await expect(
+        t.handlers['project:keep']('a', 'r1', 'other'),
+      ).rejects.toThrow(/did not show/);
+      await t.handlers['project:keep']('a', 'r1', check.seen);
       expect(t.kept).toEqual([
         {
           connectionId: 'a',
@@ -201,6 +216,12 @@ describe('project handlers', () => {
         ],
         [{ repo: { connectionId: 'b' } }, /another project/],
         [{ address: 'https://github.com/acme/other.git' }, /no page/],
+        [
+          { dreams: 'api has a dream whose branch is in its folder.' },
+          /dream whose branch/,
+        ],
+        [{ busy: 'A bot is running for this project.' }, /bot is running/],
+        [{ repo: { removing: { since: 'x', error: '' } } }, /being removed/],
       ];
       for (const [over, refusal] of cases) {
         const k = keepDeps(over);
@@ -208,11 +229,22 @@ describe('project handlers', () => {
         expect(
           (await t.handlers['project:keepCheck']('a', 'r1')).refusal,
         ).toMatch(refusal);
-        await expect(t.handlers['project:keep']('a', 'r1')).rejects.toThrow(
-          refusal,
-        );
+        await expect(
+          t.handlers['project:keep']('a', 'r1', 'x'),
+        ).rejects.toThrow(refusal);
         expect(t.kept).toEqual([]);
       }
+    });
+
+    it('refuses a confirm when the folder holds more than the question showed', async () => {
+      const k = keepDeps();
+      const t = setup(pages(), k.deps);
+      const check = await t.handlers['project:keepCheck']('a', 'r1');
+      writeFileSync(path.join(k.folder, 'later.txt'), 'x');
+      await expect(
+        t.handlers['project:keep']('a', 'r1', check.seen),
+      ).rejects.toThrow(/more work/);
+      expect(t.kept).toEqual([]);
     });
 
     it('refuses a folder inside Shellie’s workspaces folder', async () => {
@@ -237,7 +269,7 @@ describe('project handlers', () => {
             ),
           }) as Repo,
       });
-      await expect(t.handlers['project:keep']('a', 'r1')).rejects.toThrow(
+      await expect(t.handlers['project:keep']('a', 'r1', 'x')).rejects.toThrow(
         /workspaces/,
       );
     });

@@ -1301,6 +1301,27 @@ describe('dream:folderExists', () => {
 });
 
 describe('a repo that goes away', () => {
+  it('holds its folder while a dream runs on it or has a result or an opened branch; stopFor stops and waits', async () => {
+    const repo = { id: 'r1', name: 'Portal' };
+    expect(api().holding(repo)).toBeNull();
+    scheduler.runningDream.mockReturnValue({ repoId: 'r1', project: P });
+    expect(api().holding(repo)).toBe(
+      'A dream is running on Portal. Let it end or stop it first.',
+    );
+    // It does not stop: stopFor says so.
+    expect(await api().stopFor('r1')).toBe(false);
+    expect(scheduler.stopDreamOf).toHaveBeenCalledWith(
+      'r1',
+      expect.any(Number),
+    );
+    scheduler.runningDream.mockReturnValue(null);
+    expect(await api().stopFor('r1')).toBe(true);
+    await dreamWithThree();
+    expect(api().holding(repo)).toBe(
+      'Portal has a dream whose branch is in its folder. Finish or discard the dream first.',
+    );
+  });
+
   it('removed from Shellie: stops its dream, discards its result, forgets its state and its settings', async () => {
     const r = await dreamWithThree();
     await setDreaming(ready({ enabled: true }));

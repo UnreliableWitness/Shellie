@@ -347,12 +347,15 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { throttleByKey } from './throttleByKey';
+import { moreThan } from '../../shared/repoRemoval';
 import {
   deletesFolder,
-  inUse,
-  openTasksRefusal,
   removalCheck,
+  removalRefusal,
+  removalWork,
   removeWorktreeFolder,
+  seenRefusal,
+  ShownWork,
   type RemovalDeps,
 } from '../projects/repoRemoval';
 
@@ -377,6 +380,11 @@ export type Services = {
    * of them deletes its folder. Absent in tests that do not care: every removal only forgets.
    */
   dataRoot?: string;
+  /**
+   * Why something else that runs git in a repository uses it now (main: a bot's run of its project), else null: a
+   * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
+   */
+  repoBusy?: (repo: Repo) => string | null;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -858,7 +866,10 @@ export function createHandlers(s: Services): Handlers {
     git: s.git,
     tasks: () => s.store.state.tasks,
     terminalCwds: () => s.terminals.cwds(),
+    busy: (repo) => s.repoBusy?.(repo) ?? null,
   });
+  /** What the removal questions showed, so a confirm is compared with the folder as it is then. */
+  const shownRemovals = new ShownWork();
 
   const discoverDeps = {
     git: s.git,
@@ -4399,7 +4410,7 @@ export function createHandlers(s: Services): Handlers {
       return repo;
     },
     'repos:removeCheck': async (id) =>
-      removalCheck(removalDeps(), s.repos.get(id)),
+      removalCheck(removalDeps(), s.repos.get(id), shownRemovals),
     'repos:remove': async (id, options) => {
       const repo = s.repos.find(id);
       const root = s.dataRoot;
@@ -4411,10 +4422,27 @@ export function createHandlers(s: Services): Handlers {
             `Removing ${repo.name} deletes Shellie’s copy of it. Confirm it first.`,
           );
         const d = removalDeps();
-        const refusal = openTasksRefusal(d, repo) ?? inUse(d, repo);
+        const refusal = removalRefusal(d, repo);
         if (refusal) throw new Error(refusal);
-        await removeWorktreeFolder(root, repo);
-        await s.repos.remove(id, { deleteFolder: true, root });
+        // What the folder holds now against what the person saw; a removal that stopped half way was confirmed then.
+        if (!repo.removing) {
+          const seen = seenRefusal(
+            shownRemovals.get(options.seen, `remove:${repo.id}`),
+            await removalWork(d, repo),
+            moreThan,
+          );
+          if (seen) throw new Error(seen);
+        }
+        // A running dream works in the clone's git: it ends before anything is deleted.
+        if (!(await dreams.stopFor(repo.id).catch(() => false)))
+          throw new Error(
+            `A dream running on ${repo.name} did not stop. Try again in a moment.`,
+          );
+        await s.repos.remove(id, {
+          deleteFolder: true,
+          root,
+          alsoDelete: () => removeWorktreeFolder(root, repo),
+        });
       } else await s.repos.remove(id);
       reposChanged();
       tel.event('repo.removed', { deletedCopy: deletes });
@@ -4428,6 +4456,10 @@ export function createHandlers(s: Services): Handlers {
               e,
             ),
           );
+    },
+    'repos:dismissKept': async (id) => {
+      await s.repos.dismissKept(id);
+      reposChanged();
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),
@@ -4476,6 +4508,10 @@ export function createHandlers(s: Services): Handlers {
     'tasks:create': async (input) => {
       if (input.repoId === null) return createWithoutRepo(input);
       const repo = s.repos.get(input.repoId);
+      if (repo.removing)
+        throw new Error(
+          `${repo.name} is being removed. Remove it again to finish.`,
+        );
       if (
         input.environment !== undefined &&
         !EnvironmentSchema.safeParse(input.environment).success

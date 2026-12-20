@@ -228,6 +228,16 @@ export type DreamApi = {
    */
   repoRemoved(repo: Repo): Promise<void>;
   /**
+   * Why the repo's dreams hold its folder now: a dream running on it, a result to review, or a result opened as a
+   * task whose branch lives in its folder. Null when none. "Let Shellie keep it" is refused while one holds it.
+   */
+  holding(repo: Pick<Repo, 'id' | 'name'>): string | null;
+  /**
+   * Stops a dream running on the repo and waits for it to end (a removal deletes its folder next). True when no dream
+   * runs on it any more.
+   */
+  stopFor(repoId: string): Promise<boolean>;
+  /**
    * The model test alone, for bots: one small call with the model in an empty folder, nothing saved. Null when the
    * model is listed by OpenCode and it alone answered; else why not.
    */
@@ -347,6 +357,8 @@ export function noDreams(): DreamApi {
       briefing: () => null,
     },
     repoRemoved: async () => undefined,
+    holding: () => null,
+    stopFor: async () => true,
     testModel: no,
     publish: no,
     projectsChanged: async () => undefined,
@@ -2288,10 +2300,26 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const failure = await testCall(model, project);
     return failure ? { message: failure.message } : null;
   };
+  const holding = (repo: Pick<Repo, 'id' | 'name'>): string | null => {
+    if (d.scheduler()?.runningDream()?.repoId === repo.id)
+      return `A dream is running on ${repo.name}. Let it end or stop it first.`;
+    const st = d.store.repo(repo.id);
+    if (st.result || st.opened)
+      return `${repo.name} has a dream whose branch is in its folder. Finish or discard the dream first.`;
+    return null;
+  };
+  const stopFor = async (repoId: string): Promise<boolean> => {
+    const s = d.scheduler();
+    if (!s) return true;
+    await s.stopDreamOf(repoId, REMOVED_STOP_MS).catch(() => undefined);
+    return s.runningDream()?.repoId !== repoId;
+  };
   return {
     handlers,
     taskLink,
     repoRemoved,
+    holding,
+    stopFor,
     testModel,
     publish,
     projectsChanged,

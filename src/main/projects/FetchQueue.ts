@@ -106,10 +106,6 @@ type Entry = Pending & {
 export const ALREADY_HERE = 'It is already on this computer.';
 const GONE = 'The project is no longer connected on this computer.';
 
-/** The note of a kept repository: the one sentence that names the person's old folder. */
-const keptWords = (copy: string, oldPath: string) =>
-  `Shellie now uses its own copy of ${path.basename(copy)}. Your folder ${oldPath} is left as it was; delete it when you no longer need it.`;
-
 /** A default branch git takes as a branch name: no option, no space or character a ref refuses. */
 const isBranchName = (b: string): boolean =>
   !b.startsWith('-') &&
@@ -205,6 +201,12 @@ export class FetchQueue {
    */
   keep(connectionId: string, it: FetchItem, repoId: string): Promise<void> {
     return this.locked(async () => {
+      const was = this.entries.get(keyOf(connectionId, it.identity));
+      // A fetch of it that waits or runs would end as a second record, not as a switch.
+      if (was?.state.state === 'waiting' || was?.state.state === 'fetching')
+        throw new Error(
+          'Shellie is already fetching this repository. Try again when it is done.',
+        );
       await this.add(connectionId, [{ ...it, keeps: repoId }]);
       this.save();
       this.pump();
@@ -382,8 +384,15 @@ export class FetchQueue {
         ...(it.keeps && { keeps: it.keeps }),
         state: { state: 'waiting' },
       };
-      // A keep fetches a copy of a repository that is here, on purpose.
-      const found = it.keeps ? undefined : here.get(it.identity);
+      // A keep fetches a copy of a repository that is here, on purpose; one whose record already uses the copy (the
+      // app quit after the switch, before the list was saved) is done.
+      const switched =
+        it.keeps && it.folder
+          ? this.d
+              .repos()
+              .find((r) => r.id === it.keeps && samePath(r.path, it.folder!))
+          : undefined;
+      const found = switched ?? (it.keeps ? undefined : here.get(it.identity));
       const checked = checkItem(it, project);
       if (found)
         // One linked to no or another project is used where it is, and not linked to this one.
@@ -569,12 +578,9 @@ export class FetchQueue {
       if (e.keeps) {
         if (!this.d.switchToManaged)
           throw new Error('Shellie cannot switch to its copy here.');
-        const { id, oldPath } = await this.d.switchToManaged(e.keeps, e.folder);
-        e.state = {
-          state: 'done',
-          repoId: id,
-          note: keptWords(e.folder, oldPath),
-        };
+        // Where the old folder is lives on the record (`keptFrom`) until the person dismisses it.
+        const { id } = await this.d.switchToManaged(e.keeps, e.folder);
+        e.state = { state: 'done', repoId: id };
         end('ok');
         return;
       }

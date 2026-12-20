@@ -584,6 +584,37 @@ describe('RepoRegistry managed repositories', () => {
     });
     expect(reg.list()).toHaveLength(1);
     expect(existsSync(path.join(own, 'README.md'))).toBe(true);
+    // The old folder is named until the person dismisses it; asked again, the switch answers the same.
+    expect(now.keptFrom).toBe(own);
+    expect(await reg.switchToManaged(old.id, folder)).toMatchObject({
+      oldPath: own,
+    });
+    expect((await reg.refresh(old.id)).keptFrom).toBe(own);
+    expect((await reg.dismissKept(old.id)).keptFrom).toBeUndefined();
+  });
+
+  it('a delete that stops half way leaves the record marked, and a second remove finishes it', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const repo = await reg.addManaged(folder, null);
+    await expect(
+      reg.remove(repo.id, {
+        deleteFolder: true,
+        root,
+        alsoDelete: async () => {
+          throw new Error('EBUSY: a file is in use');
+        },
+        now: () => new Date('2026-12-21T10:00:00Z'),
+      }),
+    ).rejects.toThrow(/EBUSY/);
+    expect(reg.get(repo.id).removing).toEqual({
+      since: '2026-12-21T10:00:00.000Z',
+      error: 'EBUSY: a file is in use',
+    });
+    expect(reg.unfinishedRemovals().map((r) => r.id)).toEqual([repo.id]);
+    await reg.remove(repo.id, { deleteFolder: true, root });
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
   });
 
   it('keep: refuses a managed record, an open task, and a folder already registered, changing nothing', async () => {

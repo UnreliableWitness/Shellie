@@ -4,7 +4,7 @@ import type { Handlers } from '../../shared/ipc';
 import type { FetchItem } from '../../shared/projectFetch';
 import { readRepositoryPage } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
-import type { KeepCheck } from '../../shared/repoRemoval';
+import { moreThan, type KeepCheck } from '../../shared/repoRemoval';
 import type { Repo, Task } from '../../shared/types';
 import {
   readRemote,
@@ -14,7 +14,12 @@ import {
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import { isInsideWorkspaces } from './projectFolder';
-import { openTasksRefusal, workAtRisk } from './repoRemoval';
+import {
+  openTasksRefusal,
+  seenRefusal,
+  ShownWork,
+  workAtRisk,
+} from './repoRemoval';
 
 type ProjectChannel = Extract<keyof Handlers, `project:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
@@ -29,6 +34,12 @@ export type ProjectHandlerDeps = {
     repo: (id: string) => Repo | undefined;
     tasks: () => readonly Pick<Task, 'repoId' | 'status'>[];
     remoteUrl: ProposeDeps['remoteUrl'];
+    /** Why the repository's dreams hold its folder (a dream running, a result to review), else null. */
+    dreams?: (repo: Repo) => string | null;
+    /** Why something else that runs git in it uses it now (a bot's run), else null. */
+    busy?: (repo: Repo) => string | null;
+    /** The `copy:` sources of a folder's `.shellie.yml` (tests pass their own). */
+    copySources?: (folder: string) => Promise<string[]>;
   };
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
@@ -60,6 +71,14 @@ export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
 }
 
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
+  /** What the keep questions showed, so a confirm is compared with the folder as it is then. */
+  const shown = new ShownWork();
+  /** What the person's folder holds that Shellie's copy will not have; null when it cannot be read. */
+  const keepWork = (repo: Repo) =>
+    workAtRisk(d.keep!, repo.path, { worktrees: false }).catch((e: unknown) => {
+      console.warn('[projects] what the folder holds could not be read', e);
+      return null;
+    });
   /**
    * The repository to keep and the page's facts to fetch it with, or why it cannot be kept now: Shellie's copy
    * already, a folder inside the workspaces folder, another project's, an open task, or no page names its remote.
@@ -82,8 +101,11 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       );
     if (repo.connectionId !== connectionId)
       return no(`${repo.name} belongs to another project on this computer.`);
+    if (repo.removing) return no(`${repo.name} is being removed.`);
     const open = openTasksRefusal(k, repo);
     if (open) return no(open);
+    const held = k.dreams?.(repo) ?? k.busy?.(repo) ?? null;
+    if (held) return no(held);
     const dir = d.brainDirOf(connectionId);
     if (!dir) return no('This project has no brain on this computer.');
     const remote = await readRemote(k, repo.path);
@@ -102,20 +124,31 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
         IdSchema.parse(connectionId),
         IdSchema.parse(repoId),
       );
-      if (!k.repo)
-        return { refusal: k.ok ? null : k.refusal, folder: '', work: null };
-      const work = await workAtRisk(d.keep!.git, k.repo.path).catch(
-        (e: unknown) => {
-          console.warn('[projects] what the folder holds could not be read', e);
-          return null;
-        },
-      );
-      return { refusal: k.ok ? null : k.refusal, folder: k.repo.path, work };
+      const key = `keep:${repoId}`;
+      if (!k.ok)
+        return {
+          refusal: k.refusal,
+          work: null,
+          seen: shown.remember(key, null),
+        };
+      const work = await keepWork(k.repo);
+      return {
+        refusal: null,
+        work,
+        ...(work === null && { unreadable: true }),
+        seen: shown.remember(key, work),
+      };
     },
-    'project:keep': async (connectionId, repoId) => {
+    'project:keep': async (connectionId, repoId, seen) => {
       const id = IdSchema.parse(connectionId);
       const k = await keepable(id, IdSchema.parse(repoId));
       if (!k.ok) throw new Error(k.refusal);
+      const refusal = seenRefusal(
+        shown.get(z.string().max(200).parse(seen), `keep:${k.repo.id}`),
+        await keepWork(k.repo),
+        moreThan,
+      );
+      if (refusal) throw new Error(refusal);
       await d.queue.keep(id, k.item, k.repo.id);
     },
     'project:fetch': async (connectionId, identities) => {

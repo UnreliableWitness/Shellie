@@ -162,14 +162,18 @@ export class RepoRegistry {
     const real = await fs.realpath(folder);
     const top = await this.git.toplevel(real);
     if (!top || !samePath(top, real))
-      throw new Error(`${folder} is not a git repository`);
+      throw new Error(`${path.basename(folder)} is not a git repository`);
     const old = this.get(id);
+    // Done already (the app quit after the switch, before the queue knew): the same answer again.
+    if (old.managed && samePath(old.path, top) && old.keptFrom)
+      return { repo: old, oldPath: old.keptFrom };
     const next = await this.describe({ ...old, path: top, managed: true });
     let oldPath = old.path;
     await this.store.update((s) => {
       const i = s.repos.findIndex((r) => r.id === id);
       if (i < 0) throw new Error(`Unknown repo ${id}`);
       const now = s.repos[i];
+      if (now.removing) throw new Error(`${now.name} is being removed`);
       if (now.managed)
         throw new Error(`${now.name} is already Shellie's own copy`);
       const open = s.tasks.filter(
@@ -191,9 +195,17 @@ export class RepoRegistry {
         workItemOnStart: now.workItemOnStart,
         overrides: now.overrides,
         ...(now.agentCommands && { agentCommands: now.agentCommands }),
+        keptFrom: now.path,
       };
     });
     return { repo: this.get(id), oldPath };
+  }
+
+  /** The person read where their old folder is (after "Let Shellie keep it"): it is no longer named. */
+  dismissKept(id: string): Promise<Repo> {
+    return this.patch(id, (r) => {
+      delete r.keptFrom;
+    });
   }
 
   /** Clearing the mark makes a discovered repo a normal one. */
@@ -288,7 +300,13 @@ export class RepoRegistry {
    */
   async remove(
     id: string,
-    opts?: { deleteFolder: true; root: string },
+    opts?: {
+      deleteFolder: true;
+      root: string;
+      /** Deleted first, once every check passed (the finished tasks' worktrees beside the clone). */
+      alsoDelete?: () => Promise<void>;
+      now?: () => Date;
+    },
   ): Promise<void> {
     const open = this.store.state.tasks.filter(
       (t) => t.repoId === id && t.status !== 'done',
@@ -316,17 +334,35 @@ export class RepoRegistry {
         throw new Error(
           `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
         );
-      if (real !== null) {
-        if (!isInsideWorkspaces(root, real))
-          throw new Error(
-            `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
-          );
-        await removeTree(real);
+      if (real !== null && !isInsideWorkspaces(root, real))
+        throw new Error(
+          `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
+        );
+      // Marked before anything goes: a delete that stops half way (a file in use) is finished later, never left as a
+      // half-deleted repository that looks whole.
+      const since = (opts.now ?? (() => new Date()))().toISOString();
+      await this.patch(id, (r) => {
+        r.removing = { since: r.removing?.since ?? since, error: '' };
+      });
+      try {
+        await opts.alsoDelete?.();
+        if (real !== null) await removeTree(real);
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        await this.patch(id, (r) => {
+          r.removing = { since: r.removing?.since ?? since, error };
+        }).catch(() => undefined);
+        throw e;
       }
     }
     await this.store.update((s) => {
       s.repos = s.repos.filter((r) => r.id !== id);
     });
+  }
+
+  /** The repositories whose removal stopped half way, to finish (at launch). */
+  unfinishedRemovals(): Repo[] {
+    return this.list().filter((r) => !!r.removing);
   }
 
   /** A stored base branch if origin or the local repo has it; a stale one (e.g. a default `main` in a master repo) is null. */
@@ -352,6 +388,8 @@ export class RepoRegistry {
           | 'baseBranch'
           | 'agentCommands'
           | 'overrides'
+          | 'removing'
+          | 'keptFrom'
         >
       >,
   ): Promise<Repo> {
@@ -372,6 +410,8 @@ export class RepoRegistry {
       workItemOnStart: base.workItemOnStart,
       overrides: base.overrides ?? {},
       ...(base.agentCommands && { agentCommands: base.agentCommands }),
+      ...(base.removing && { removing: base.removing }),
+      ...(base.keptFrom && { keptFrom: base.keptFrom }),
     };
   }
 

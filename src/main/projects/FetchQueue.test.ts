@@ -606,7 +606,7 @@ describe('FetchQueue', () => {
       return folder;
     }
 
-    it('fetches a copy although the repository is here, then switches the record to it and names the old folder', async () => {
+    it('fetches a copy although the repository is here, then switches the record to it', async () => {
       const switched: [string, string][] = [];
       const t = setup({
         switchToManaged: async (id, folder) => {
@@ -633,7 +633,6 @@ describe('FetchQueue', () => {
       expect(t.queue.states('a')['github.com/acme/api']).toEqual({
         state: 'done',
         repoId: 'old',
-        note: `Shellie now uses its own copy of api. Your folder ${path.join('/somewhere', 'api')} is left as it was; delete it when you no longer need it.`,
       });
       // A plain fetch of it afterwards is already here.
       await t.queue.fetch('a', [item('api')]);
@@ -678,6 +677,39 @@ describe('FetchQueue', () => {
       );
       expect(t.calls).toHaveLength(1);
       expect(folder).toBeTruthy();
+    });
+
+    it('refuses a keep while a fetch of the same repository waits or runs', async () => {
+      const t = setup();
+      await t.queue.start();
+      await t.queue.fetch('a', [item('api')]);
+      await until(() => expect(t.calls).toHaveLength(1));
+      own(t);
+      await expect(t.queue.keep('a', item('api'), 'old')).rejects.toThrow(
+        /already fetching/,
+      );
+    });
+
+    it('a pending keep whose record already uses the copy is done, not fetched again', async () => {
+      const root = tempDir();
+      const first = setup({}, root);
+      own(first);
+      await first.queue.start();
+      await first.queue.keep('a', item('api'), 'old');
+      await until(() => expect(first.calls).toHaveLength(1));
+      const copy = first.calls[0].folder;
+      await first.queue.stop();
+      // The switch landed, the list was not saved: the record now has the copy.
+      const second = setup({}, root);
+      mkdirSync(copy, { recursive: true });
+      second.repos.push({ id: 'old', path: copy, connectionId: 'a' });
+      await second.queue.start();
+      await settle();
+      expect(second.calls).toEqual([]);
+      expect(second.queue.states('a')['github.com/acme/api']).toEqual({
+        state: 'done',
+        repoId: 'old',
+      });
     });
 
     it('survives a restart as a keep', async () => {

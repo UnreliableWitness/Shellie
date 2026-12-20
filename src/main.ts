@@ -1920,12 +1920,19 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
+    /** A bot's run of a repository's project reads every repository of it with git: nothing is deleted or switched under it. */
+    const repoBusy = (repo: { connectionId: string | null }): string | null =>
+      repo.connectionId !== null &&
+      bots?.running()?.project === repo.connectionId
+        ? 'A bot is running for this project. Try again when it is done.'
+        : null;
     const handlers = createHandlers({
       githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
       dataRoot: userData,
+      repoBusy: (repo) => repoBusy(repo),
       projects: createProjectHandlers({
         queue: fetchQueue,
         keep: {
@@ -1934,6 +1941,8 @@ async function boot(): Promise<void> {
           repo: (id) => repos.find(id),
           tasks: () => store.state.tasks,
           remoteUrl: gitRemoteUrl(git),
+          dreams: (repo) => dreamApi.holding(repo),
+          busy: (repo) => repoBusy(repo),
         },
         brainDirOf: (connectionId) =>
           taskBrainOf(brains, connectionId, null, (id) =>
@@ -2240,6 +2249,12 @@ async function boot(): Promise<void> {
     });
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
     lap('handlersMs');
+    // A removal of Shellie's copy that stopped half way (a file was in use) was confirmed then: it is finished now.
+    for (const r of repos.unfinishedRemovals())
+      void handlers['repos:remove'](r.id, { deleteFolder: true }).catch(
+        (e: unknown) =>
+          console.warn('[repos] a removal was not finished at launch', e),
+      );
     copilot.start();
     stopUsage = () => {
       copilot.stop();

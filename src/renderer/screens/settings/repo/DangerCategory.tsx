@@ -48,7 +48,10 @@ export function DangerCategory({ repo, title }: { repo: Repo; title: string }) {
     await tryInvoke(
       () =>
         check.deletesFolder
-          ? api().invoke('repos:remove', repo.id, { deleteFolder: true })
+          ? api().invoke('repos:remove', repo.id, {
+              deleteFolder: true,
+              seen: check.seen,
+            })
           : api().invoke('repos:remove', repo.id),
       notify,
     );
@@ -59,7 +62,17 @@ export function DangerCategory({ repo, title }: { repo: Repo; title: string }) {
   // While main reads, the question goes by the record; main's answer decides.
   const deletes = check === 'reading' ? repo.managed : !!check?.deletesFolder;
   const work =
-    check !== null && check !== 'reading' ? workWords(check.work) : [];
+    check !== null && check !== 'reading'
+      ? workWords(check.work, 'remove')
+      : [];
+  const said =
+    check !== null && check !== 'reading'
+      ? check.unfinished
+        ? 'Part of it is already deleted: an earlier removal stopped half way.'
+        : check.unreadable
+          ? 'Shellie could not check what is in it.'
+          : null
+      : null;
 
   return (
     <SettingsCategory id="repo-danger" title={title}>
@@ -86,6 +99,7 @@ export function DangerCategory({ repo, title }: { repo: Repo; title: string }) {
               deletes ? (
                 <>
                   Your work that is not pushed is lost.
+                  {said && ` ${said}`}
                   {work.length > 0 && (
                     <ul>
                       {work.map((w) => (

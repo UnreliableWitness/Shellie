@@ -21,6 +21,7 @@ import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { isWindows, sleepCmd, writeLineCmd } from '../test-helpers/shell';
 import { noDreams } from '../dreams/dreamHandlers';
+import { NO_WORK } from '../../shared/repoRemoval';
 import { createHandlers } from './handlers';
 import {
   connDirs,
@@ -381,8 +382,11 @@ describe('handlers: repos', () => {
     const root = realpathSync.native(
       mkdtempSync(path.join(os.tmpdir(), 'shellie-ipc-data-')),
     );
+    let dreamStops = false;
+    const stopFor = vi.fn(async () => dreamStops);
     const { h, added, services, store } = await harness(undefined, {
       dataRoot: root,
+      dreams: { ...noDreams(), stopFor },
     });
     const repos = path.join(root, 'workspaces', 'webshop', 'repos');
     mkdirSync(repos, { recursive: true });
@@ -392,11 +396,20 @@ describe('handlers: repos', () => {
     mkdirSync(path.join(`${folder}.worktrees`, 'old'), { recursive: true });
     const copy = await services.repos.addManaged(folder, null);
 
-    expect(await h['repos:removeCheck'](copy.id)).toEqual({
+    const first = await h['repos:removeCheck'](copy.id);
+    expect(first).toMatchObject({
       deletesFolder: true,
       refusal: null,
-      work: { uncommitted: 1, unpushed: [], stashes: 0 },
+      work: { ...NO_WORK, uncommitted: 1 },
     });
+    // More work since the question: refused; without the question's token: refused.
+    writeFileSync(path.join(folder, 'later.txt'), 'x');
+    await expect(
+      h['repos:remove'](copy.id, { deleteFolder: true, seen: first.seen }),
+    ).rejects.toThrow(/more work/);
+    await expect(
+      h['repos:remove'](copy.id, { deleteFolder: true }),
+    ).rejects.toThrow(/did not show/);
     // Not confirmed: nothing happens.
     await expect(h['repos:remove'](copy.id)).rejects.toThrow(
       /Confirm it first/,
@@ -459,13 +472,21 @@ describe('handlers: repos', () => {
       s.tasks.find((t) => t.id === 'beside')!.status = 'done';
     });
 
-    await h['repos:remove'](copy.id, { deleteFolder: true });
+    // A dream running on it that does not stop: nothing is deleted.
+    const seen = (await h['repos:removeCheck'](copy.id)).seen;
+    await expect(
+      h['repos:remove'](copy.id, { deleteFolder: true, seen }),
+    ).rejects.toThrow(/dream running on api did not stop/);
+    expect(existsSync(folder)).toBe(true);
+    dreamStops = true;
+    await h['repos:remove'](copy.id, { deleteFolder: true, seen });
+    expect(stopFor).toHaveBeenCalledWith(copy.id);
     expect(existsSync(folder)).toBe(false);
     expect(existsSync(`${folder}.worktrees`)).toBe(false);
     expect(services.repos.find(copy.id)).toBeUndefined();
 
     // The person's own folder: only forgotten.
-    expect(await h['repos:removeCheck'](added.id)).toEqual({
+    expect(await h['repos:removeCheck'](added.id)).toMatchObject({
       deletesFolder: false,
       refusal: null,
       work: null,

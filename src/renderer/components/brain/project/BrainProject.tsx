@@ -558,6 +558,7 @@ export function BrainProject({
     const keepable =
       !!own &&
       !own.managed &&
+      !own.removing &&
       !tasks.some((t) => t.repoId === own.id && t.status !== 'done');
     return (
       <RepositoryFetch
@@ -567,6 +568,9 @@ export function BrainProject({
         state={fetches[identity]}
         notHere={r.here === 'not-here'}
         keepRepoId={keepable ? own.id : undefined}
+        kept={
+          own?.keptFrom ? { repoId: own.id, folder: own.keptFrom } : undefined
+        }
       />
     );
   };
