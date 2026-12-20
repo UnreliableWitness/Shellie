@@ -88,6 +88,10 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
         reported.push([connectionId, o?.fresh]);
         return null;
       },
+      kept: (connectionId) => {
+        reported.push([connectionId, 'kept' as never]);
+        return null;
+      },
     },
   });
   return { handlers, asked, cancelled, kept, reported };
@@ -106,6 +110,12 @@ describe('project handlers', () => {
     await expect(
       t.handlers['project:report']('a', { fresh: 'yes' } as never),
     ).rejects.toThrow();
+  });
+
+  it('reads only the kept report when asked for it, and builds nothing', async () => {
+    const t = setup(null);
+    await t.handlers['project:report']('a', { kept: true });
+    expect(t.reported).toEqual([['a', 'kept']]);
   });
 
   it('fetches by identity with the address and branch of the brain’s page', async () => {

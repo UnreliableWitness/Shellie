@@ -239,10 +239,12 @@ describe('buildProjectReport', () => {
       repository: 'api',
       text: 'api is here.',
       fix: null,
+      repoId: 'r1',
     });
     expect(line(r, `need:${API_ID}:node`)).toMatchObject({
       about: 'need',
       repository: 'api',
+      repoId: 'r1',
       text: 'api needs Node 22 or newer. This computer has 22.3.0.',
     });
     expect(line(r, 'agent').text).toBe(

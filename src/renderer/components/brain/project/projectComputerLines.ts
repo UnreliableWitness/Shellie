@@ -113,3 +113,30 @@ export function groupLines(lines: readonly ReportLine[]): Groups {
   }
   return g;
 }
+
+/**
+ * What the New task screen says when this computer lacks something for the repository a task starts in: the problem
+ * lines of that repository (its own line and its needs, by the registered folder) and of the project's sign-in, in the
+ * report's own sentences. Not other repositories, the agent, the bots, "Check this yourself", lines that could not be
+ * checked, or a repository being fetched. Null when there is nothing to say.
+ */
+export function newTaskComputerNote(
+  report: ProjectReport | null | undefined,
+  repoId: string,
+): { text: string; count: number } | null {
+  if (!report) return null;
+  const problems = report.lines.filter(
+    (l) =>
+      isProblemLine(l) &&
+      (l.about === 'sign-in' ||
+        ((l.about === 'repository' || l.about === 'need') &&
+          l.repoId === repoId)),
+  );
+  if (problems.length === 0) return null;
+  if (problems.length === 1) return { text: problems[0].text, count: 1 };
+  const name = problems.find((l) => l.repository)?.repository;
+  return {
+    text: `This computer lacks ${problems.length} things${name ? ` for ${name}` : ''}.`,
+    count: problems.length,
+  };
+}

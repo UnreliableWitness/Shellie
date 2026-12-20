@@ -38,13 +38,16 @@ export type ProjectHandlerDeps = {
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
   /** The project reports, kept per connection. */
-  reports: Pick<ProjectReports, 'report'>;
+  reports: Pick<ProjectReports, 'report' | 'kept'>;
 };
 
 const IdSchema = z.string().min(1).max(200);
 const IdentitySchema = z.string().min(1).max(500);
 const IdentitiesSchema = z.array(IdentitySchema).max(200);
-const ReportAskSchema = z.object({ fresh: z.boolean().optional() });
+const ReportAskSchema = z.object({
+  fresh: z.boolean().optional(),
+  kept: z.boolean().optional(),
+});
 
 /**
  * What the repository pages of a brain say to fetch, by identity: each page that fits its form, with its address and
@@ -171,10 +174,13 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
-    'project:report': async (connectionId, o) =>
-      d.reports.report(IdSchema.parse(connectionId), {
-        fresh: ReportAskSchema.parse(o ?? {}).fresh,
-      }),
+    'project:report': async (connectionId, o) => {
+      const id = IdSchema.parse(connectionId);
+      const ask = ReportAskSchema.parse(o ?? {});
+      // `kept`: what was built last, or null; never starts a build.
+      if (ask.kept) return d.reports.kept(id);
+      return d.reports.report(id, { fresh: ask.fresh });
+    },
   };
 }
 

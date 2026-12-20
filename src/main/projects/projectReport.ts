@@ -257,7 +257,7 @@ function repositoryLine(
     fetch: FetchState | undefined;
     taken: Set<string>;
   },
-): { line: ReportLine; here: boolean } {
+): { line: ReportLine; here: boolean; repoId?: string } {
   const base = {
     id: `repo:${p.identity}`,
     about: 'repository' as const,
@@ -285,7 +285,11 @@ function repositoryLine(
       here: false,
     };
   if (o.here.byIdentity.has(p.identity))
-    return { line: make('ok', `${p.name} is here.`), here: true };
+    return {
+      line: make('ok', `${p.name} is here.`),
+      here: true,
+      repoId: o.here.byIdentity.get(p.identity)!.id,
+    };
   // An own folder of the project by the same name, at another address: a fork, or the repository moved.
   const other = o.here.others.find(
     (x) =>
@@ -302,6 +306,7 @@ function repositoryLine(
           `${p.name} is in your own folder, at ${other.identity}. You confirmed it is right.`,
         ),
         here: true,
+        repoId: other.repo.id,
       };
     return {
       line: make(
@@ -314,6 +319,7 @@ function repositoryLine(
         },
       ),
       here: true,
+      repoId: other.repo.id,
     };
   }
   // The fetch queue holds it: its own state, so the window shows the fetch's progress and Cancel, never "could not
@@ -706,6 +712,8 @@ async function build(
     }),
   }));
   const present = repoLines.filter((r) => r.here).map((r) => r.p);
+  const withRepo = (l: ReportLine, repoId: string | undefined): ReportLine =>
+    repoId ? { ...l, repoId } : l;
   const [versions, { setup, signIn }, bots] = await Promise.all([
     readTools(d, present, !!o.fresh),
     setupRead,
@@ -714,8 +722,12 @@ async function build(
   const lines: ReportLine[] = [
     pagesFit,
     signInLine(connectionId, signIn, facts),
-    ...repoLines.map((r) => r.line),
-    ...present.flatMap((p) => needLines(p, versions, setup)),
+    ...repoLines.map((r) => withRepo(r.line, r.repoId)),
+    ...repoLines
+      .filter((r) => r.here)
+      .flatMap((r) =>
+        needLines(r.p, versions, setup).map((l) => withRepo(l, r.repoId)),
+      ),
     agentLine(setup),
   ];
   if (facts.bots.length) lines.push(botsLine(facts.bots, bots));

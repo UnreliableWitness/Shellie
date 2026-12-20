@@ -1245,10 +1245,11 @@ export type Channels = {
    * What this computer still lacks to work on the connection's project, one plain line each: the pages, the tracker's
    * sign-in, the repositories and their tools, an agent, the bots. The kept report while nothing it reads changed;
    * `fresh` (the person asks again) builds it anew and reads the tools' versions again. Null when the connection has
-   * no brain here or its brain has no project page. Never throws for a part that cannot be checked: that line says so.
+   * no brain here or its brain has no project page. `kept` only reads the report last built (null when there is none)
+   * and never starts a build: for screens that must not wait. Never throws for a part that cannot be checked: that line says so.
    */
   'project:report': {
-    args: [connectionId: string, o?: { fresh?: boolean }];
+    args: [connectionId: string, o?: { fresh?: boolean; kept?: boolean }];
     result: ProjectReport | null;
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
