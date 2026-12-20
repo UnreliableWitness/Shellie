@@ -91,7 +91,7 @@ merged pull request, also with no laptop on):
 
 ### The project in the brain
 
-A managed module `ontology/project.yaml` ships with Shellie beside `core.yaml`. It declares two page types and
+A managed module `ontology/shellie-project.yaml` ships with Shellie beside `core.yaml`. It declares two page types and
 their relations. Facts Shellie acts on are fields in the page's front matter; the text below is for people and
 agents.
 
@@ -99,21 +99,21 @@ agents.
 
 - `name`
 - `tracker`: `azure-devops` or `github`, with its address (organization and project; or owner and board).
-- `sign-ins`: which sign-ins a computer needs, by name (the tracker's; a package feed's). Never a token.
+- `signIns`: which sign-ins a computer needs, by name (the tracker's; a package feed's). Never a token.
 - `bots`: which of the brain's bots the project expects to run. (Bot pages already live in the brain.)
 
 **A repository page** (`repo-<name>.md`, one per repository):
 
 - `address`: the git remote.
 - `role`: `work` (tasks change it), `reference` (read only) or `sample` (read only, shows how to use something).
-- `default-branch`
+- `defaultBranch`
 - `needs`: tools and versions (`node >= 22`, `dotnet 9`), as checks Shellie can run.
-- The eight `.shellie.yml` settings, from step 4 on: `base`, `branch`, `copy`, `copy-agent-config`, `setup`,
-  `run`, `apm`, `review-collapse`.
-- Relations to other repositories: `calls`, `uses-as-reference`, `shows-how-to-use`, `depends-on`. The module
+- The eight `.shellie.yml` settings, from step 4 on: `base`, `branch`, `copy`, `copyAgentConfig`, `setup`,
+  `run`, `apm`, `reviewCollapse`.
+- Relations to other repositories: `calls`, `usesAsReference`, `showsHowToUse`, `dependsOn`. The module
   fixes this short list; a brain's own module can add more.
 
-**Knowledge pages** may carry a relation `lives-in` to repository pages. Agents and the prepared list of related
+**Knowledge pages** may carry a relation `livesIn` to repository pages. Agents and the prepared list of related
 pages (`related.ts`) use it to find where a change belongs.
 
 **Who writes the pages.** For an existing project Shellie proposes them from what the computer knows: the
@@ -194,6 +194,41 @@ project folder, never in the brain.
 - Settings › repository edits the page (shared) and, as today, a local overrule that wins on this computer.
 - A project without a brain has only each computer's own settings.
 
+### Settled after the builder check (Claude's calls unless marked)
+
+- **How the form is checked.** `ontology/shellie-project.yaml` is an ordinary managed module, for display, the
+  sentence view and the agents. The fixed form itself (tracker, sign-ins, needs, addresses) is checked by Shellie's
+  own schema, not by new field types in the ontology language. Names are camelCase so the sentence view can read
+  them.
+- **`needs` is a declaration, never a command**: a tool name and a version range, checked by Shellie's own code
+  for the tools it knows; an unknown tool is shown as "check this yourself".
+- **Names.** The module file is `shellie-project.yaml` and its kinds are `project` and `repository`. A brain's own
+  module that already uses one of those names, or a relation name of the module, gets a Health finding naming the
+  clash; Shellie's module wins and nothing of the brain's is renamed by itself.
+- **Components stay.** Core's `component` pages describe parts of the system; a repository page describes a git
+  repository. They sit beside each other, and `livesIn` links a component (or any page) to its repositories.
+- **Identity.** A local repository is matched to its page by its remote address, with https, ssh and Azure DevOps
+  `_git` forms treated as one. The page's name comes from the remote. The same repository may be in two projects
+  (a clone each). An own folder whose remote differs (a fork) is flagged in preflight and the person confirms.
+- **Who proposes.** Any member's computer proposes pages for what the brain lacks (a repository it has and the
+  brain has no page for). Proposals are per page. Two computers proposing the same repository merge like any
+  shared-brain clash on a page. Anyone may accept, as with ontology proposals today.
+- **The tracker field** is written from the connection and is not edited by hand in step 1. A brain record and a
+  project page that disagree give a Health finding.
+- **Joining a brain kept in an Azure DevOps repository** needs that sign-in before the page can be read. Step 2's
+  flow is then: sign in first (the join link names the organization), then read the page. The field is needed
+  either way.
+- **`livesIn` in step 1.** The relation exists and `related.ts` uses it when present. No tagging pass adds it to
+  existing pages; new captures and the Brain keeper do.
+- **Settings in step 1** shows the project and its repositories read-only, with "Open the page". Role, the line
+  on what a repository is for, and relations are edited on the page or in the accept screen.
+- **Roles in the first proposal.** A repository the person added is proposed as `work`; one Shellie discovered is
+  proposed without a role and the accept screen asks. No agent runs by itself in step 1. "Work out how these
+  repositories relate" is a button that starts an agent pass on request, with what it reads and costs.
+- **Archived brains** are ignored.
+- **Owner to decide:** who may change what runs on everyone's computer (see the question put to the owner on
+  2026-12-20; the answer is recorded here).
+
 ## Steps
 
 Each is its own plan and pull request, released on its own.
@@ -220,7 +255,7 @@ details.
 
 ## Left to the builder
 
-- Field names and the YAML shape of `project.yaml`; how `needs` checks are written and run.
+- Field names and the YAML shape of `shellie-project.yaml`; how `needs` checks are written and run.
 - The folder slugs and how name clashes are solved.
 - How `shellie use` reaches the running app from a task's terminal, and what it does when the app is closed.
 - Wording, following the app's plain style.
