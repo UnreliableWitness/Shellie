@@ -30,6 +30,8 @@ merged pull request, also with no laptop on):
 - **The brain defines the whole project**, tracker included: "the ontology should contain these properties".
 - **Nothing about Shellie goes into a repository**: "we don't want Shellie knowledge to leak into the repos".
   Requirements and setup live in the brain. `.shellie.yml` is moved into the brain once and then ignored.
+- **Commands from the brain need a person**: agents only propose changes to project and repository pages, each
+  computer asks once when commands change, and a factory runs only approved commands.
 - **Approach A**: brain first, then folders, in four steps, each released on its own and for every project.
 
 ## Goals
@@ -226,8 +228,14 @@ project folder, never in the brain.
   proposed without a role and the accept screen asks. No agent runs by itself in step 1. "Work out how these
   repositories relate" is a button that starts an agent pass on request, with what it reads and costs.
 - **Archived brains** are ignored.
-- **Owner to decide:** who may change what runs on everyone's computer (see the question put to the owner on
-  2026-12-20; the answer is recorded here).
+- **Who may change what runs on everyone's computer (owner, 2026-12-20: "Accept suggestion").**
+  - Agents never change a project or repository page directly: they propose, and a person accepts. The brain
+    template's deny rules cover these pages as they cover `ontology/core.yaml`.
+  - Each computer asks once when a repository's commands (`setup`, `run`) change, showing the old and the new;
+    until the person says yes, the old ones are used.
+  - A factory worker runs only commands a named person approved.
+  - Step 1 fixes the page form and the deny rules for this; the asking itself comes with the step that first
+    runs commands from the brain (step 4), and the factory rule with the factory.
 
 ## Steps
 
