@@ -600,13 +600,36 @@ describe('githubWiki', () => {
     let failed = false;
     before = (args) => {
       if (failed || !args.includes('cat-file')) return;
-      failed = true;
+      // The batch read fails, and so does the page's own read after it.
+      if (args.includes('blob')) failed = true;
       throw new GitError(args, 'fatal: git cat-file: bad file', 128);
     };
     expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
       'Welcome\n',
     );
     expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(2);
+  });
+
+  it('reads the pages one by one when the wiki is too big for one git answer', async () => {
+    push('Other.md', 'Other\n');
+    const wiki = make();
+    await wiki.wikiPages('web', 'web');
+    before = (args) => {
+      if (args.includes('--batch'))
+        throw new Error('stdout maxBuffer length exceeded');
+    };
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    expect((await wiki.wikiPage('web', 'web', '/Other'))?.content).toBe(
+      'Other\n',
+    );
+    expect((await wiki.wikiPage('web', 'web', '/Home'))?.content).toBe(
+      'Welcome\n',
+    );
+    expect(calls.filter((c) => c.args.includes('clone'))).toHaveLength(1);
+    expect(calls.filter((c) => c.args.includes('--batch'))).toHaveLength(1);
+    expect(calls.filter((c) => c.args.includes('blob'))).toHaveLength(2);
   });
 
   it('lists, reads and saves beside a page name Windows cannot hold, and that page', async () => {

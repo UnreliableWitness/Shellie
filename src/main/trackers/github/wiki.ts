@@ -62,6 +62,8 @@ type Fetched = {
   head: string;
   pages: Map<string, PageFile>;
   texts: Map<string, string>;
+  /** The wiki's text is too much for one git answer: `texts` holds only the pages read on their own. */
+  big?: boolean;
 };
 
 const EXT = /\.(?:md|markdown)$/i;
@@ -371,13 +373,18 @@ export function githubWiki(
   const textsOf = async (dir: string, f: Fetched) => {
     if (f.texts.size > 0) return f.texts;
     const blobs = [...new Set([...f.pages.values()].map((p) => p.blob))];
-    const out = Buffer.from(
-      await inClone(dir, ['cat-file', '--batch'], {
+    let batch: string;
+    try {
+      batch = await inClone(dir, ['cat-file', '--batch'], {
         input: `${blobs.join('\n')}\n`,
         encoding: 'latin1',
-      }),
-      'latin1',
-    );
+      });
+    } catch {
+      // More text than one git answer may hold: the pages are read one by one as they are asked for.
+      f.big = true;
+      return f.texts;
+    }
+    const out = Buffer.from(batch, 'latin1');
     const texts = new Map<string, string>();
     let at = 0;
     for (const blob of blobs) {
@@ -394,6 +401,19 @@ export function githubWiki(
     }
     f.texts = texts;
     return texts;
+  };
+
+  /** One page's text: from the fetch's texts, else (a wiki too big for one git answer) read on its own. */
+  const textOf = async (dir: string, f: Fetched, blob: string) => {
+    if (!f.big) {
+      const all = await textsOf(dir, f);
+      if (!f.big) return all.get(blob)!;
+    }
+    const own = f.texts.get(blob);
+    if (own !== undefined) return own;
+    const text = await inClone(dir, ['cat-file', 'blob', blob]);
+    f.texts.set(blob, text);
+    return text;
   };
 
   /** The wiki for a read: as the last fetch left it when that was just now, else fetched. */
@@ -468,7 +488,7 @@ export function githubWiki(
           if (!page) return null;
           return {
             path: page.path,
-            content: (await textsOf(dir, f)).get(page.blob)!,
+            content: await textOf(dir, f, page.blob),
             etag: page.blob,
             url: pageUrl(repo, page.file),
           };
