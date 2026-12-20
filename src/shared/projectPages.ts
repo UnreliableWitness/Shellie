@@ -4,10 +4,15 @@
  * own. Pure: no I/O.
  */
 
-import { Document, isMap, parse, parseDocument } from 'yaml';
+import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
 import { BOT_ID } from './bots';
-import { remoteIdentity } from './remoteIdentity';
+import {
+  cleanAddress,
+  looksLikeToken,
+  remoteIdentity,
+  tokenInPath,
+} from './remoteIdentity';
 
 /** A tool and the versions of it a repository needs: a declaration, never a command. */
 export type Need = { tool: string; range: string };
@@ -65,25 +70,19 @@ export const RELATIONS = [
   'showsHowToUse',
 ] as const;
 
-// --- What a secret looks like ---------------------------------------------------------------------------------
+// --- The address ---------------------------------------------------------------------------------------------
 
-const TOKEN_PREFIX = /^(gh[pousr]_|github_pat_|glpat-|xox[abprs]-|sk-)/i;
-
-/** A word that reads like a token rather than a name: a known prefix, or a long run with no spaces. */
-const looksLikeToken = (s: string): boolean =>
-  TOKEN_PREFIX.test(s) || /^[A-Za-z0-9_\-+/=.~%]{32,}$/.test(s);
-
-/** Whether an address carries a password, a token as user name, or a secret in its query. */
-function hasCredentials(address: string): boolean {
-  const user =
-    /^[a-z][a-z0-9+.-]*:\/\/([^/@]*)@/i.exec(address)?.[1] ??
-    /^([^@/\s:]+)@[^/:\s]+:/.exec(address)?.[1] ??
-    null;
-  if (user !== null && (user.includes(':') || looksLikeToken(user)))
-    return true;
-  return /[?&#](access_token|token|private_token|password|pwd|key|sig|secret)=/i.test(
-    address,
-  );
+/** What is wrong with an address, as the end of a sentence that starts with `address`; null when it is clean. */
+function addressProblem(address: string): string | null {
+  // Checked first, so the clean form named below never carries the token.
+  if (tokenInPath(address))
+    return 'has a part that looks like a token; write the address without it';
+  const clean = cleanAddress(address);
+  if (clean === null || remoteIdentity(clean) === null)
+    return 'is not a git remote address';
+  if (clean !== address)
+    return `must be written as ${clean}, without a user name, password, query or fragment`;
+  return null;
 }
 
 // --- The schemas ----------------------------------------------------------------------------------------------
@@ -152,19 +151,15 @@ const GithubTracker = z.object({
 
 const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const RANGE = /^[A-Za-z0-9.*^~<>=|\s-]+$/;
-const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[^\s~^:?*[\\]+(?<![./])$/;
+const BRANCH =
+  /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
 
 const RepositorySchema = z.looseObject({
   type: z.literal(REPOSITORY_TYPE, { error: `must be ${REPOSITORY_TYPE}` }),
-  address: text()
-    .refine((s) => !hasCredentials(s), {
-      message:
-        'contains a password or token; write the address without it, as you would clone it',
-      abort: true,
-    })
-    .refine((s) => remoteIdentity(s) !== null, {
-      message: 'is not a git remote address',
-    }),
+  address: text().superRefine((s, ctx) => {
+    const problem = addressProblem(s);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem });
+  }),
   role: z.enum(['work', 'reference', 'sample'], {
     error: missingOr('must be work, reference or sample'),
   }),
@@ -230,34 +225,100 @@ function problemsOf(error: z.ZodError): FormProblem[] {
 // --- Reading --------------------------------------------------------------------------------------------------
 
 const FRONT = /^---\n([\s\S]*?)\n---(?:\n|$)/;
+const BOM = '\uFEFF';
 
-/** The page in LF, its front matter text and its body (leading blank lines dropped). */
+/** The page in LF without a byte-order mark, its front matter text and its body (leading blank lines dropped). */
 function split(page: string): { front: string; body: string } | null {
-  const lf = page.replaceAll('\r\n', '\n');
+  const lf = page.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
   const m = FRONT.exec(lf);
   if (!m) return null;
   return { front: m[1], body: lf.slice(m[0].length).replace(/^\n+/, '') };
 }
 
+/** The key a line of front matter belongs to: its own, or the nearest one above it. */
+function keyAt(front: string, line: number): string | null {
+  const lines = front.split('\n');
+  for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
+    const m = /^\s*([A-Za-z_][\w-]*)\s*:/.exec(lines[i]);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** A YAML error as a plain sentence that names the key and the line of the page (the `---` line is line 1). */
+function yamlProblem(front: string, e: YAMLError): FormProblem {
+  const at = e.linePos?.[0]?.line ?? 1;
+  const line = at + 1;
+  const key = keyAt(front, at);
+  const field = key ?? 'front matter';
+  if (e.code === 'DUPLICATE_KEY' && key)
+    return {
+      field,
+      message: `${key} is written twice; keep one (line ${line}).`,
+    };
+  if (e.code === 'TAB_AS_INDENT')
+    return {
+      field,
+      message: `${key ?? 'The front matter'} is indented with a tab (line ${line}); use spaces.`,
+    };
+  const why = e.message
+    .split('\n')[0]
+    .replace(/ at line \d+, column \d+:?$/, '')
+    .replace(/\.$/, '');
+  return {
+    field,
+    message: `The front matter cannot be read ${key ? `at ${key} ` : ''}(line ${line}): ${why}.`,
+  };
+}
+
+/** The front matter as a mapping, or the problems that say why it is not one. */
 function readFront(
   page: string,
-): { data: Record<string, unknown>; body: string } | FormProblem[] {
-  const noFront: FormProblem[] = [
-    {
-      field: 'front matter',
-      message: 'The page has no readable front matter.',
-    },
-  ];
+):
+  | { data: Record<string, unknown>; body: string; front: string }
+  | FormProblem[] {
   const parts = split(page);
-  if (!parts) return noFront;
-  let data: unknown;
-  try {
-    data = parse(parts.front);
-  } catch {
-    return noFront;
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return noFront;
-  return { data: data as Record<string, unknown>, body: parts.body };
+  if (!parts)
+    return [
+      {
+        field: 'front matter',
+        message:
+          'The page has no front matter: it must start with a line of three dashes, its fields, and another such line.',
+      },
+    ];
+  const doc = parseDocument(parts.front);
+  if (doc.errors.length)
+    return doc.errors.slice(0, 1).map((e) => yamlProblem(parts.front, e));
+  if (!isMap(doc.contents))
+    return [
+      {
+        field: 'front matter',
+        message: doc.contents
+          ? 'The front matter is a list or a single value, not fields with names.'
+          : 'The front matter is empty.',
+      },
+    ];
+  return {
+    data: doc.toJS() as Record<string, unknown>,
+    body: parts.body,
+    front: parts.front,
+  };
+}
+
+/**
+ * A version written without quotes reads as a number (`1.10` as 1.1): take the text as written instead.
+ */
+function rangesAsWritten(front: string, data: Record<string, unknown>): void {
+  if (!Array.isArray(data.needs)) return;
+  const doc = parseDocument(front);
+  data.needs.forEach((need, i) => {
+    if (!need || typeof need !== 'object') return;
+    const n = need as Record<string, unknown>;
+    if (typeof n.range !== 'number') return;
+    const node = doc.getIn(['needs', i, 'range'], true);
+    if (isScalar(node) && node.range)
+      n.range = front.slice(node.range[0], node.range[1]);
+  });
 }
 
 export function readProjectPage(page: string): PageRead<ProjectFacts> {
@@ -294,6 +355,7 @@ export function readProjectPage(page: string): PageRead<ProjectFacts> {
 export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
   const front = readFront(page);
   if (Array.isArray(front)) return { ok: false, problems: front };
+  rangesAsWritten(front.front, front.data);
   const r = RepositorySchema.safeParse(front.data);
   if (!r.success) return { ok: false, problems: problemsOf(r.error) };
   const d = r.data;
@@ -352,110 +414,171 @@ function repositoryFields(f: RepositoryFacts): [string, unknown][] {
 const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
+/** A page this module would not write, or would not change: which fields and why, for the caller to show. */
+export class PageNotWritten extends Error {
+  constructor(
+    readonly kind: 'project' | 'repository',
+    readonly problems: FormProblem[],
+    why = 'its facts do not fit the form',
+  ) {
+    super(
+      `The ${kind} page was not written because ${why}: ${problems.map((p) => p.message).join(' ')}`,
+    );
+    this.name = 'PageNotWritten';
+  }
+}
+
+/** Keys a page did not have go before `sources` and `last_updated`, so the page keeps the usual order. */
+function insertBeforeTail(doc: Document, key: string, value: unknown): void {
+  const map = doc.contents;
+  if (!isMap(map)) return;
+  const tail = map.items.findIndex((p) =>
+    ['sources', 'last_updated'].includes(
+      String((p.key as { value?: unknown })?.value),
+    ),
+  );
+  doc.set(key, value);
+  if (tail < 0) return;
+  const pair = map.items.pop();
+  if (pair) map.items.splice(tail, 0, pair);
+}
+
 function writePage<F>(
+  kind: 'project' | 'repository',
   title: string,
-  fields: [string, unknown][],
+  toFields: (facts: F) => [string, unknown][],
+  facts: F,
   o: WriteOptions,
   read: (page: string) => PageRead<F>,
-  facts: F,
 ): string {
+  const fields = toFields(facts);
   const body = o.body.replace(/^\n+/, '');
-  const old = o.existing === undefined ? null : split(o.existing);
-  const crlf = o.existing?.includes('\r\n') ?? false;
-  const eol = (s: string) => (crlf ? s.replaceAll('\n', '\r\n') : s);
-
-  if (old && o.existing !== undefined) {
-    // A save without changes keeps the very same bytes, last_updated included.
-    const before = read(o.existing);
-    if (
-      before.ok &&
-      same(before.facts, facts) &&
-      before.body === body &&
-      (parse(old.front) as { summary?: unknown }).summary === o.summary
-    )
-      return o.existing;
-    const doc = parseDocument(old.front);
-    if (!doc.errors.length && isMap(doc.contents)) {
-      const now = doc.toJS() as Record<string, unknown>;
-      if (typeof now.title !== 'string' || !now.title.trim())
-        doc.set('title', title);
-      if (now.summary !== o.summary) doc.set('summary', o.summary);
-      for (const [key, value] of fields) {
-        if (same(now[key], value)) continue;
-        // The tracker leaf by leaf, so a person's own keys in it stay.
-        if (key === 'tracker' && isMap(doc.get('tracker'))) {
-          const t = value as Record<string, unknown>;
-          const was = (now.tracker ?? {}) as Record<string, unknown>;
-          for (const k of ['organization', 'project', 'owner', 'board'])
-            if (!(k in t) && k in was) doc.deleteIn(['tracker', k]);
-          for (const [k, v] of Object.entries(t))
-            if (!same(was[k], v)) doc.setIn(['tracker', k], v);
-          continue;
-        }
-        doc.set(key, value);
-      }
-      if (!Array.isArray(now.sources)) doc.set('sources', []);
-      doc.set('last_updated', o.today);
-      const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
-      return eol(`---\n${front}\n---\n\n${body}`);
-    }
+  if (o.existing === undefined) {
+    const fresh = new Document(
+      Object.fromEntries([
+        ['title', title],
+        ['summary', o.summary],
+        ...fields,
+        ['sources', []],
+        ['last_updated', o.today],
+      ]),
+    );
+    return `---\n${fresh.toString({ lineWidth: 0 }).replace(/\n+$/, '')}\n---\n\n${body}`;
   }
 
-  const fresh = new Document(
-    Object.fromEntries([
-      ['title', title],
-      ['summary', o.summary],
-      ...fields,
-      ['sources', []],
-      ['last_updated', o.today],
-    ]),
-  );
-  const front = fresh.toString({ lineWidth: 0 }).replace(/\n+$/, '');
-  return eol(`---\n${front}\n---\n\n${body}`);
+  // A page whose front matter cannot be read is a person's text this module would lose: never written over.
+  const now = readFront(o.existing);
+  if (Array.isArray(now))
+    throw new PageNotWritten(
+      kind,
+      now,
+      'its front matter cannot be read; fix it by hand first',
+    );
+
+  // A save without changes keeps the very same bytes, last_updated included.
+  const before = read(o.existing);
+  if (
+    before.ok &&
+    same(toFields(before.facts), fields) &&
+    before.body === body &&
+    now.data.summary === o.summary
+  )
+    return o.existing;
+
+  const doc = parseDocument(now.front);
+  const has = (k: string) => Object.hasOwn(now.data, k);
+  /** A key the page has keeps its place; one it lacked goes before `sources` and `last_updated`. */
+  const put = (k: string, v: unknown) => {
+    if (has(k)) doc.set(k, v);
+    else insertBeforeTail(doc, k, v);
+  };
+  if (typeof now.data.title !== 'string' || !now.data.title.trim())
+    put('title', title);
+  if (now.data.summary !== o.summary) put('summary', o.summary);
+  for (const [key, value] of fields) {
+    if (same(now.data[key], value)) continue;
+    if (!has(key)) {
+      put(key, value);
+      continue;
+    }
+    // The tracker leaf by leaf, so a person's own keys in it stay.
+    if (key === 'tracker' && isMap(doc.get('tracker'))) {
+      const t = value as Record<string, unknown>;
+      const was = now.data.tracker as Record<string, unknown>;
+      for (const k of ['organization', 'project', 'owner', 'board'])
+        if (!(k in t) && k in was) doc.deleteIn(['tracker', k]);
+      for (const [k, v] of Object.entries(t))
+        if (!same(was[k], v)) doc.setIn(['tracker', k], v);
+      continue;
+    }
+    doc.set(key, value);
+  }
+  if (!Array.isArray(now.data.sources)) doc.set('sources', []);
+  doc.set('last_updated', o.today);
+  const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
+  const out = `${o.existing.startsWith(BOM) ? BOM : ''}---\n${front}\n---\n\n${body}`;
+  return o.existing.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out;
 }
 
-/** Facts that do not fit the form are a mistake in the caller: they are never written. */
-function refuse(kind: string, problems: FormProblem[]): never {
-  throw new Error(
-    `The ${kind} page was not written: ${problems.map((p) => p.message).join(' ')}`,
-  );
-}
-
-export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
-  const page = writePage(
-    facts.name,
-    projectFields(facts),
-    o,
-    readProjectPage,
-    facts,
-  );
-  const check = readProjectPage(page);
-  if (!check.ok) refuse('project', check.problems);
+/** Facts that fit the form, or the problems that keep them from being written. */
+function checked<F>(
+  kind: 'project' | 'repository',
+  page: string,
+  read: (page: string) => PageRead<F>,
+): string {
+  const check = read(page);
+  if (!check.ok) throw new PageNotWritten(kind, check.problems);
   return page;
 }
 
+/**
+ * The project page, new or (with `existing`) rewritten. Throws `PageNotWritten` for facts that do not fit the form
+ * and for an existing page whose front matter cannot be read.
+ */
+export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
+  return checked(
+    'project',
+    writePage('project', facts.name, projectFields, facts, o, readProjectPage),
+    readProjectPage,
+  );
+}
+
+/**
+ * A repository page, new or (with `existing`) rewritten. The address is written in its clean form (no user name,
+ * password, query or fragment). Throws `PageNotWritten` as `writeProjectPage` does, and for a null role.
+ */
 export function writeRepositoryPage(
   name: string,
   facts: RepositoryFacts,
   o: WriteOptions,
 ): string {
   if (facts.role === null)
-    refuse('repository', [
+    throw new PageNotWritten('repository', [
       { field: 'role', message: 'role must be work, reference or sample.' },
     ]);
-  // Checked before anything is built, so a secret never reaches the text.
-  if (hasCredentials(facts.address))
-    refuse('repository', [
-      { field: 'address', message: 'address contains a password or token.' },
+  // Cleaned before anything is built, so a secret never reaches the text.
+  const address = tokenInPath(facts.address)
+    ? null
+    : cleanAddress(facts.address);
+  if (address === null)
+    throw new PageNotWritten('repository', [
+      {
+        field: 'address',
+        message: tokenInPath(facts.address)
+          ? 'address has a part that looks like a token.'
+          : 'address is not a git remote address.',
+      },
     ]);
-  const page = writePage(
-    name,
-    repositoryFields(facts),
-    o,
+  return checked(
+    'repository',
+    writePage(
+      'repository',
+      name,
+      repositoryFields,
+      { ...facts, address },
+      o,
+      readRepositoryPage,
+    ),
     readRepositoryPage,
-    facts,
   );
-  const check = readRepositoryPage(page);
-  if (!check.ok) refuse('repository', check.problems);
-  return page;
 }

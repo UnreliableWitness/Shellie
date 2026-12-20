@@ -1,53 +1,171 @@
-/** One name for a git repository however its remote is written, and the brain page name it gets. Pure. */
+/** One name for a git repository however its remote is written, its address without secrets, and its page name. Pure. */
 
 import { parseAzureReposRemote } from './azureReposRemote';
 import { parseGithubRemote } from './githubRemote';
 
 const SCHEMES = new Set(['http', 'https', 'ssh', 'git', 'git+ssh']);
+const SSH_SCHEMES = new Set(['ssh', 'git+ssh']);
 
-/** `host` and the path parts of a remote on any host; null for a local path or an unreadable URL. */
-function hostAndPath(url: string): { host: string; path: string } | null {
-  // A Windows drive (`C:\`, `C:/`) would read as an scp host of one letter.
-  if (/^[a-z]:[\\/]/i.test(url) || url.startsWith('\\\\')) return null;
-  const withScheme =
-    /^([a-z][a-z0-9+.-]*):\/\/(?:[^@/]*@)?([^/:]+)(?::\d*)?(\/.*)?$/i.exec(url);
-  if (withScheme) {
-    if (!SCHEMES.has(withScheme[1].toLowerCase())) return null;
-    return { host: withScheme[2], path: withScheme[3] ?? '' };
+const TOKEN_PREFIX =
+  /^(gh[pousr]_|github_pat_|glpat-|gldt-|glcbt-|glrt-|ATBB|xox[abprs]-|sk-)/;
+
+/**
+ * A word that reads like a token rather than a name: a known prefix, or a long run with no spaces that mixes letters
+ * and digits (a name like `npm-feed-contoso-internal-packages` is not one).
+ */
+export const looksLikeToken = (s: string): boolean =>
+  TOKEN_PREFIX.test(s) ||
+  (/^[A-Za-z0-9_\-+/=.~%]{32,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s));
+
+type Remote = {
+  /** Lower-cased; null for the scp form (`host:path`). */
+  scheme: string | null;
+  /** As written, decoded; null when there is none. */
+  user: string | null;
+  host: string;
+  port: string | null;
+  /** As written, without query and fragment; starts with `/` in the scheme form. */
+  path: string;
+};
+
+const decode = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
   }
-  if (url.includes('://')) return null;
-  // The scp form: `[user@]host:path`, with no slash before the colon. A host without a dot is more likely a
-  // word with a colon than a server, so it is not read as one.
-  const scp = /^(?:[^@/\s]+@)?([^/:\s]+):(.+)$/.exec(url);
-  if (!scp || !(scp[1].includes('.') || scp[1].toLowerCase() === 'localhost'))
-    return null;
-  return { host: scp[1], path: scp[2] };
+};
+
+/** The parts of a remote on any host; null for a local path or an unreadable URL. */
+function parseRemote(url: string): Remote | null {
+  const s = url.trim();
+  if (!s || /\s/.test(s)) return null;
+  // A Windows drive (`C:\`, `C:/`) would read as an scp host of one letter.
+  if (/^[a-z]:[\\/]/i.test(s) || s.startsWith('\\\\')) return null;
+  const noQuery = (p: string) => p.replace(/[?#].*$/, '');
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(s);
+  if (scheme) {
+    const name = scheme[1].toLowerCase();
+    if (!SCHEMES.has(name)) return null;
+    const rest = scheme[2];
+    const slash = rest.search(/[/?#]/);
+    const authority = slash < 0 ? rest : rest.slice(0, slash);
+    // The user part is everything before the last `@` of the authority, so `a@b:c@host` keeps nothing of `a@b:c`.
+    const at = authority.lastIndexOf('@');
+    const hostPort = authority.slice(at + 1);
+    const hp = /^([^:@[\]]+)(?::(\d*))?$/.exec(hostPort);
+    if (!hp) return null;
+    return {
+      scheme: name,
+      user: at < 0 ? null : decode(authority.slice(0, at)),
+      host: hp[1].toLowerCase(),
+      port: hp[2] || null,
+      path: noQuery(slash < 0 ? '' : rest.slice(slash)),
+    };
+  }
+  if (s.includes('://')) return null;
+  // The scp form: `[user@]host:path`; the host is what follows the last `@` before the colon.
+  const scp = /^(?:(.*)@)?([^@/:]+):(.+)$/.exec(s);
+  if (!scp) return null;
+  const host = scp[2].toLowerCase();
+  // A host without a dot is more likely a word with a colon than a server.
+  if (!host.includes('.') && host !== 'localhost') return null;
+  const path = noQuery(scp[3]);
+  if (!path || path.startsWith('/')) return null;
+  return {
+    scheme: null,
+    user: scp[1] === undefined ? null : decode(scp[1]),
+    host,
+    port: null,
+    path,
+  };
+}
+
+const pathParts = (r: Remote): string[] => r.path.split('/').filter(Boolean);
+
+/**
+ * The address rebuilt from its parts: scheme, host, port and path only. The user name is kept only when it is `git`
+ * on an ssh form (where it is the account, not a person); a password, any other user name, a query and a fragment
+ * are left out. Null when the address cannot be read as a remote.
+ */
+export function cleanAddress(url: string): string | null {
+  const r = parseRemote(url);
+  if (!r || !pathParts(r).length) return null;
+  const sshLike = r.scheme === null || SSH_SCHEMES.has(r.scheme);
+  const user = sshLike && r.user === 'git' ? 'git@' : '';
+  if (r.scheme === null) return `${user}${r.host}:${r.path}`;
+  return `${r.scheme}://${user}${r.host}${r.port ? `:${r.port}` : ''}${r.path}`;
+}
+
+/** Whether a path segment of the address reads like a token (a second line behind `cleanAddress`). */
+export const tokenInPath = (url: string): boolean => {
+  const r = parseRemote(url);
+  return !!r && pathParts(r).some((p) => looksLikeToken(decode(p)));
+};
+
+const AZURE_SSH_HOSTS = new Set([
+  'ssh.dev.azure.com',
+  'vs-ssh.visualstudio.com',
+]);
+const GITHUB_HOSTS = new Set([
+  'github.com',
+  'www.github.com',
+  'ssh.github.com',
+]);
+
+/** An Azure DevOps remote, any form, as `org/project/repo` through `parseAzureReposRemote`; undefined: not Azure. */
+function azureIdentity(r: Remote): string | null | undefined {
+  const parts = pathParts(r);
+  let org: string;
+  let rest: string[];
+  if (AZURE_SSH_HOSTS.has(r.host)) {
+    if (parts[0] !== 'v3' || parts.length !== 4) return null;
+    return viaParser(parts[1], parts[2], parts[3]);
+  }
+  if (r.host === 'dev.azure.com') [org, ...rest] = parts;
+  else if (r.host.endsWith('.visualstudio.com')) {
+    org = r.host.slice(0, -'.visualstudio.com'.length);
+    rest =
+      parts[0]?.toLowerCase() === 'defaultcollection' ? parts.slice(1) : parts;
+  } else return undefined;
+  // `<project>/_git/<repo>`, or `_git/<repo>` when the project and the repository share a name.
+  if (rest.length === 3 && rest[1] === '_git')
+    return viaParser(org, rest[0], rest[2]);
+  if (rest.length === 2 && rest[0] === '_git')
+    return viaParser(org, rest[1], rest[1]);
+  return null;
+}
+
+function viaParser(org: string, project: string, repo: string): string | null {
+  const ref = parseAzureReposRemote(
+    `https://dev.azure.com/${org}/${project}/_git/${repo}`,
+  );
+  return ref
+    ? `dev.azure.com/${ref.org}/${ref.project}/${ref.repo}`.toLowerCase()
+    : null;
 }
 
 /**
- * One identity for the https, ssh and scp forms of the same repository: lower-cased host and path, no `.git`. Azure
- * DevOps (`_git`, `visualstudio.com` and ssh forms) folds to `dev.azure.com/<org>/<project>/<repo>`, GitHub to
- * `github.com/<owner>/<name>`, any other host to its host and path. Null for a local path or an unreadable URL.
+ * One identity for the https, ssh and scp forms of the same repository: lower-cased host and path, no `.git`, no
+ * user, port, query or fragment. Azure DevOps (`_git`, the short `_git/<repo>` form, `visualstudio.com` and ssh
+ * forms) folds to `dev.azure.com/<org>/<project>/<repo>`, GitHub to `github.com/<owner>/<name>`, any other host to
+ * its host and path. Null for a local path or an unreadable URL.
  */
 export function remoteIdentity(url: string): string | null {
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  const azure = parseAzureReposRemote(trimmed);
-  if (azure)
-    return `dev.azure.com/${azure.org}/${azure.project}/${azure.repo}`.toLowerCase();
-  const github = parseGithubRemote(trimmed);
-  if (github) return `github.com/${github.owner}/${github.name}`.toLowerCase();
-  const found = hostAndPath(trimmed);
-  if (!found) return null;
-  const host = found.host.toLowerCase();
-  const parts = found.path
-    .replace(/[?#].*$/, '')
-    .split('/')
-    .filter(Boolean);
+  const r = parseRemote(url);
+  if (!r) return null;
+  const azure = azureIdentity(r);
+  if (azure !== undefined) return azure;
+  const parts = pathParts(r);
+  if (GITHUB_HOSTS.has(r.host)) {
+    const gh = parseGithubRemote(`https://github.com/${parts.join('/')}`);
+    return gh ? `github.com/${gh.owner}/${gh.name}`.toLowerCase() : null;
+  }
   if (parts.length)
     parts[parts.length - 1] = parts[parts.length - 1].replace(/\.git$/i, '');
   const path = parts.filter(Boolean).join('/').toLowerCase();
-  return path ? `${host}/${path}` : null;
+  if (!path || parts.includes('_git')) return null;
+  return `${r.host}/${path}`;
 }
 
 const slug = (text: string): string =>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  PageNotWritten,
   type PageRead,
   type ProjectFacts,
   type RepositoryFacts,
@@ -157,9 +158,60 @@ describe('the project page', () => {
 
   it('says a page without front matter has none', () => {
     expect(problemsOf(readProjectPage('# Just text\n'))).toEqual([
-      { field: 'front matter', message: expect.stringMatching(/front matter/) },
+      {
+        field: 'front matter',
+        message: expect.stringMatching(/no front matter/),
+      },
     ]);
     expect(problemsOf(readProjectPage('---\n: : [\n---\n'))).toHaveLength(1);
+  });
+
+  it('names the key and the line of front matter broken by hand', () => {
+    const page = (front: string) => `---\n${front}\n---\n\nBody\n`;
+    expect(
+      problemsOf(
+        readProjectPage(page('title: P\nname: P\nname: Q\ntype: project')),
+      ),
+    ).toEqual([
+      { field: 'name', message: 'name is written twice; keep one (line 4).' },
+    ]);
+    expect(
+      problemsOf(
+        readProjectPage(page('title: P\nsignIns:\n\t- npm\ntype: project')),
+      ),
+    ).toEqual([
+      {
+        field: 'signIns',
+        message: 'signIns is indented with a tab (line 4); use spaces.',
+      },
+    ]);
+    expect(problemsOf(readProjectPage(page('- title\n- name')))).toEqual([
+      {
+        field: 'front matter',
+        message:
+          'The front matter is a list or a single value, not fields with names.',
+      },
+    ]);
+    const other = problemsOf(
+      readProjectPage(page('title: P\nsummary: [open\ntype: project')),
+    );
+    expect(other).toHaveLength(1);
+    expect(['summary', 'type']).toContain(other[0].field);
+    expect(other[0].message).toMatch(
+      /^The front matter cannot be read at (summary|type) \(line \d\): .+\.$/,
+    );
+  });
+
+  it('reads a page that starts with a byte-order mark', () => {
+    const text = writeProjectPage(project, {
+      summary: 's',
+      body: 'b\n',
+      today: TODAY,
+    });
+    expect(readProjectPage(`\uFEFF${text}`)).toMatchObject({
+      ok: true,
+      facts: project,
+    });
   });
 
   it('refuses a token in signIns, and never writes one', () => {
@@ -288,35 +340,180 @@ describe('a repository page', () => {
     }
   });
 
-  it('refuses credentials in the address and never writes them', () => {
-    const secrets = [
-      'https://me:hunter2@github.com/acme/api.git',
-      'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/api.git',
-      'https://x-access-token:abc@github.com/acme/api.git',
-      'https://contoso:abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@dev.azure.com/contoso/Web/_git/api',
-      'https://oauth2:glpat-abcdefghijklmnopqrst@gitlab.com/acme/api.git',
-      'https://example.com/acme/api.git?access_token=abc',
+  it('refuses credentials in the address on read, and writes only the clean address', () => {
+    const forms: [string, string][] = [
+      [
+        'https://me:hunter2@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://x-access-token:abc@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://contoso:abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop@dev.azure.com/contoso/Web/_git/api',
+        'https://dev.azure.com/contoso/Web/_git/api',
+      ],
+      [
+        'https://oauth2:glpat-abcdefghijklmnopqrst@gitlab.com/acme/api.git',
+        'https://gitlab.com/acme/api.git',
+      ],
+      [
+        'https://gldt-abcdefghijklmnopqrst@gitlab.com/acme/api.git',
+        'https://gitlab.com/acme/api.git',
+      ],
+      [
+        'https://user%3Apass@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://short@gitlab.example.com/acme/api.git',
+        'https://gitlab.example.com/acme/api.git',
+      ],
+      [
+        'https://example.com/acme/api.git?access_token=abc',
+        'https://example.com/acme/api.git',
+      ],
+      [
+        'https://example.com/acme/api.git?api_key=abc',
+        'https://example.com/acme/api.git',
+      ],
+      [
+        'https://example.com/acme/api.git?foo=ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+        'https://example.com/acme/api.git',
+      ],
+      [
+        'https://example.com/acme/api.git#secret',
+        'https://example.com/acme/api.git',
+      ],
+      [
+        'me:hunter2@gitlab.example.com:acme/api.git',
+        'gitlab.example.com:acme/api.git',
+      ],
+      ['me:hunter2@github.com:acme/api.git', 'github.com:acme/api.git'],
+      [
+        'ssh://me:hunter2@example.com:2222/acme/api.git',
+        'ssh://example.com:2222/acme/api.git',
+      ],
     ];
-    for (const address of secrets) {
+    for (const [address, clean] of forms) {
       const page = write().replace(
         `address: ${repo.address}`,
         `address: "${address}"`,
       );
       expect(page).toContain(address);
+      const problems = problemsOf(readRepositoryPage(page));
       expect(
-        problemsOf(readRepositoryPage(page)).map((p) => p.field),
+        problems.map((p) => p.field),
         address,
       ).toEqual(['address']);
-      expect(() => write({ ...repo, address }), address).toThrow(/address/);
+      expect(problems[0].message).toContain(clean);
+      const written = write({ ...repo, address });
+      expect(written, address).not.toContain('hunter2');
+      expect(written).not.toMatch(
+        /ghp_|glpat-|gldt-|token|key=|pass|short@|#secret|oauth2/,
+      );
+      expect(readRepositoryPage(written)).toMatchObject({
+        ok: true,
+        facts: { address: clean },
+      });
     }
   });
 
-  it('accepts a plain user name in the address, as Azure DevOps gives it', () => {
-    const address = 'https://contoso@dev.azure.com/contoso/Web/_git/api';
-    expect(readRepositoryPage(write({ ...repo, address }))).toMatchObject({
+  it('refuses a token in the path, and never names it', () => {
+    for (const address of [
+      'https://gitlab.com/acme/ghp_abcdefghijklmnopqrstuvwxyz0123456789/api.git',
+      'https://example.com/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8/api.git',
+    ]) {
+      const page = write().replace(
+        `address: ${repo.address}`,
+        `address: "${address}"`,
+      );
+      const problems = problemsOf(readRepositoryPage(page));
+      expect(problems.map((p) => p.field)).toEqual(['address']);
+      expect(problems[0].message).not.toContain('abcdef');
+      expect(problems[0].message).not.toContain('a1b2c3');
+      expect(() => write({ ...repo, address })).toThrow(PageNotWritten);
+      try {
+        write({ ...repo, address });
+      } catch (e) {
+        expect(String(e)).not.toMatch(/abcdef|a1b2c3/);
+      }
+    }
+  });
+
+  it('keeps git@ on ssh forms and drops any other user name', () => {
+    const cases: [string, string][] = [
+      ['git@github.com:acme/api.git', 'git@github.com:acme/api.git'],
+      [
+        'ssh://git@ssh.dev.azure.com/v3/contoso/Web/api',
+        'ssh://git@ssh.dev.azure.com/v3/contoso/Web/api',
+      ],
+      [
+        'https://contoso@dev.azure.com/contoso/Web/_git/api',
+        'https://dev.azure.com/contoso/Web/_git/api',
+      ],
+      [
+        'https://git@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+    ];
+    for (const [address, clean] of cases)
+      expect(readRepositoryPage(write({ ...repo, address }))).toMatchObject({
+        ok: true,
+        facts: { address: clean },
+      });
+    // A page that stores the user name is told the clean form.
+    const page = write().replace(
+      `address: ${repo.address}`,
+      'address: https://contoso@dev.azure.com/contoso/Web/_git/api',
+    );
+    expect(problemsOf(readRepositoryPage(page))).toEqual([
+      {
+        field: 'address',
+        message:
+          'address must be written as https://dev.azure.com/contoso/Web/_git/api, without a user name, password, query or fragment.',
+      },
+    ]);
+  });
+
+  it('refuses an address it cannot read, on write', () => {
+    expect(() => write({ ...repo, address: '/Users/me/api.git' })).toThrow(
+      PageNotWritten,
+    );
+    expect(() =>
+      write({ ...repo, address: 'https://u:p/ss@host.com/a' }),
+    ).toThrow(/address/);
+  });
+
+  it('reads an unquoted version as written', () => {
+    const page = write().replace('range: "9"', 'range: 1.10');
+    expect(readRepositoryPage(page)).toMatchObject({
       ok: true,
-      facts: { address },
+      facts: {
+        needs: [
+          { tool: 'node', range: '>=22' },
+          { tool: 'dotnet', range: '1.10' },
+        ],
+      },
     });
+  });
+
+  it('refuses branch names git refuses', () => {
+    for (const b of ['"main@{1}"', 'main.lock', '"ma\\u0007in"']) {
+      const page = write().replace(
+        'defaultBranch: main',
+        `defaultBranch: ${b}`,
+      );
+      expect(
+        problemsOf(readRepositoryPage(page)).map((p) => p.field),
+        b,
+      ).toEqual(['defaultBranch']);
+    }
   });
 
   it('never writes a page without a role', () => {
@@ -396,7 +593,7 @@ Old body.
       'role',
       'defaultBranch',
       'owner_team',
-      'sources',
+      'needs',
     ]);
     expect(out.endsWith('# api\n\nNew body.\n')).toBe(true);
     expect(readRepositoryPage(out)).toMatchObject({
@@ -444,12 +641,73 @@ Old body.
     });
   });
 
-  it('writes a fresh page over one whose front matter is not readable', () => {
-    const out = writeProjectPage(project, {
+  it('refuses to write over front matter that cannot be read, and says why', () => {
+    const existing = `---\ntitle: The API\ntype: repository\nrole: work\nrole: sample\nowner_team: pay # note\nsources: [a.md]\n---\n\nOld\n`;
+    let thrown: unknown;
+    try {
+      writeRepositoryPage('api', repo, { ...opts, today: TODAY, existing });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(PageNotWritten);
+    expect((thrown as PageNotWritten).problems).toEqual([
+      { field: 'role', message: 'role is written twice; keep one (line 5).' },
+    ]);
+    expect(String(thrown)).toMatch(
+      /front matter cannot be read; fix it by hand first/,
+    );
+    expect(() =>
+      writeProjectPage(project, {
+        ...opts,
+        today: TODAY,
+        existing: 'Just text\n',
+      }),
+    ).toThrow(PageNotWritten);
+  });
+
+  it('counts the same facts in another key order as no change', () => {
+    const p = writeProjectPage(project, { ...opts, today: TODAY });
+    const reordered = {
+      bots: project.bots,
+      signIns: project.signIns,
+      tracker: {
+        project: 'Web Shop',
+        organization: 'contoso',
+        kind: 'azure-devops' as const,
+      },
+      name: project.name,
+    };
+    expect(
+      writeProjectPage(reordered, {
+        ...opts,
+        today: '2027-01-05',
+        existing: p,
+      }),
+    ).toBe(p);
+  });
+
+  it('puts a key the page lacked before sources and last_updated, and keeps a byte-order mark', () => {
+    const existing = `\uFEFF---\ntitle: api\nsummary: The api.\ntype: repository\naddress: ${repo.address}\nrole: work\ndefaultBranch: main\nsources: []\nlast_updated: 2026-12-01\n---\n\nOld\n`;
+    const out = writeRepositoryPage('api', repo, {
       ...opts,
       today: TODAY,
-      existing: '---\n: : [\n---\n\nOld\n',
+      existing,
     });
-    expect(readProjectPage(out)).toMatchObject({ ok: true, facts: project });
+    expect(out.startsWith('\uFEFF---\n')).toBe(true);
+    expect(Object.keys(frontOf(out.slice(1)))).toEqual([
+      'title',
+      'summary',
+      'type',
+      'address',
+      'role',
+      'defaultBranch',
+      'needs',
+      'calls',
+      'dependsOn',
+      'usesAsReference',
+      'showsHowToUse',
+      'sources',
+      'last_updated',
+    ]);
   });
 });

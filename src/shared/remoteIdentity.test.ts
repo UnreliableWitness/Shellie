@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { remoteIdentity, repositoryPageName } from './remoteIdentity';
+import {
+  cleanAddress,
+  looksLikeToken,
+  remoteIdentity,
+  repositoryPageName,
+} from './remoteIdentity';
 
 describe('remoteIdentity', () => {
   it('is one identity for every Azure DevOps form of a repository', () => {
@@ -14,9 +19,38 @@ describe('remoteIdentity', () => {
       'ssh://git@ssh.dev.azure.com/v3/contoso/Web%20Shop/DXP',
       'contoso@vs-ssh.visualstudio.com:v3/contoso/Web%20Shop/DXP',
       'https://dev.azure.com/Contoso/web%20shop/_git/dxp',
+      'https://dev.azure.com/contoso/Web%20Shop/_git/DXP?path=/src&version=GBmain',
+      'https://dev.azure.com/contoso/Web%20Shop/_git/DXP#readme',
+      'http://dev.azure.com/contoso/Web%20Shop/_git/DXP',
+      'ssh://ssh.dev.azure.com/v3/contoso/Web%20Shop/DXP',
+      'ssh.dev.azure.com:v3/contoso/Web%20Shop/DXP',
+      'https://me:pass@dev.azure.com/contoso/Web%20Shop/_git/DXP',
     ];
     const ids = new Set(forms.map(remoteIdentity));
     expect([...ids]).toEqual(['dev.azure.com/contoso/web shop/dxp']);
+  });
+
+  it('folds the short Azure DevOps form, where the project shares the repository name', () => {
+    const ids = new Set(
+      [
+        'https://dev.azure.com/org/_git/repo',
+        'https://dev.azure.com/org/repo/_git/repo',
+        'https://org.visualstudio.com/_git/repo',
+        'https://org.visualstudio.com/DefaultCollection/_git/repo',
+        'git@ssh.dev.azure.com:v3/org/repo/repo',
+      ].map(remoteIdentity),
+    );
+    expect([...ids]).toEqual(['dev.azure.com/org/repo/repo']);
+  });
+
+  it('never gives an identity with _git in it', () => {
+    for (const url of [
+      'https://dev.azure.com/org/a/b/_git/repo',
+      'https://dev.azure.com/org/_git',
+      'https://example.com/org/_git/repo',
+      'ssh://ssh.dev.azure.com/v2/org/p/r',
+    ])
+      expect(remoteIdentity(url), url).toBeNull();
   });
 
   it('is one identity for every GitHub form of a repository', () => {
@@ -27,6 +61,9 @@ describe('remoteIdentity', () => {
       'ssh://git@github.com/Acme/web.git',
       'git@github.com:Acme/web.git',
       'git@github.com:acme/WEB',
+      'https://www.github.com/acme/web',
+      'ssh://git@ssh.github.com:443/acme/web.git',
+      'https://github.com/acme/web.git?tab=readme',
     ];
     expect([...new Set(forms.map(remoteIdentity))]).toEqual([
       'github.com/acme/web',
@@ -77,6 +114,66 @@ describe('remoteIdentity', () => {
       'ftp://example.com/a/b.git',
     ])
       expect(remoteIdentity(url), url).toBeNull();
+  });
+});
+
+describe('cleanAddress', () => {
+  it('keeps scheme, host, port and path, and git@ on ssh forms only', () => {
+    const cases: [string, string | null][] = [
+      [
+        'https://me:hunter2@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://user%3Apass@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://a@b:c@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      ['HTTPS://GitHub.com/Acme/api.git', 'https://github.com/Acme/api.git'],
+      [
+        'https://example.com:8443/a/b.git?x=1#y',
+        'https://example.com:8443/a/b.git',
+      ],
+      ['me:hunter2@github.com:acme/api.git', 'github.com:acme/api.git'],
+      ['git@github.com:acme/api.git', 'git@github.com:acme/api.git'],
+      [
+        'ssh://git@example.com:2222/a/b.git',
+        'ssh://git@example.com:2222/a/b.git',
+      ],
+      ['ssh://deploy@example.com/a/b.git', 'ssh://example.com/a/b.git'],
+      ['https://git@github.com/a/b.git', 'https://github.com/a/b.git'],
+      ['/Users/me/api.git', null],
+      ['https://example.com', null],
+      ['https://u:p/ss@host.com/a', null],
+      ['not a url', null],
+    ];
+    for (const [url, clean] of cases)
+      expect(cleanAddress(url), url).toBe(clean);
+  });
+});
+
+describe('looksLikeToken', () => {
+  it('knows token prefixes and long mixed runs, not long names', () => {
+    for (const t of [
+      'ghp_x',
+      'github_pat_x',
+      'glpat-x',
+      'gldt-x',
+      'glcbt-x',
+      'glrt-x',
+      'ATBBx',
+      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
+    ])
+      expect(looksLikeToken(t), t).toBe(true);
+    for (const n of [
+      'npm-feed-contoso-internal-packages-and-more',
+      'Azure DevOps contoso',
+      'api',
+    ])
+      expect(looksLikeToken(n), n).toBe(false);
   });
 });
 
