@@ -12,6 +12,7 @@ import {
   readProjectPage,
   readRepositoryPage,
   RELATIONS,
+  REPOSITORY_PAGE_PREFIX,
   REPOSITORY_TYPE,
   repositoryDisplayName,
   type ProjectFacts,
@@ -122,10 +123,10 @@ function pageNameOf(
 ): string {
   const title = data?.title;
   if (typeof title === 'string' && title.trim()) return title.trim();
-  const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
-  return file.startsWith('shellie-repo-')
-    ? file.slice('shellie-repo-'.length)
-    : file;
+  const p = slashes(path);
+  if (p.startsWith(REPOSITORY_PAGE_PREFIX))
+    return p.slice(REPOSITORY_PAGE_PREFIX.length).replace(/\.md$/i, '');
+  return p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 }
 
 /** A brain-relative path with forward slashes, as Shellie's page names are written. */
@@ -180,13 +181,13 @@ export function projectCheck(
         add(
           p.path,
           projectAtItsName
-            ? `This is a second project page. A brain has one, and this brain's is ${PROJECT_PAGE}.`
-            : `This page says it is the project page, but Shellie reads the project page only at ${PROJECT_PAGE}.`,
+            ? 'This is a second project page. A brain has one project page; keep one of them.'
+            : "This page says it is the project page, but it does not have the project page's name, so Shellie does not read it.",
         );
       else
         add(
           p.path,
-          'This page says it is a repository page, but Shellie reads repository pages only at wiki/shellie-repo-<name>.md.',
+          "This page says it is a repository page, but it does not have a repository page's name, so Shellie does not read it.",
         );
       continue;
     }
@@ -244,7 +245,7 @@ export function projectCheck(
     if (first)
       add(
         path,
-        `This page is for the repository ${repositoryDisplayName(identity)}, and so is ${first}. Keep one of them.`,
+        `This page is for the repository ${repositoryDisplayName(identity)}, and so is the page "${pageNameOf(first, byPath.get(first)?.data)}". Keep one of them.`,
       );
     else seen.set(identity, path);
   }

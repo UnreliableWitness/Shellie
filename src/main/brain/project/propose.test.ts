@@ -187,6 +187,23 @@ describe('projectView', () => {
     expect(v.repositories).toHaveLength(3);
   });
 
+  it('shows a page broken by hand at a clone’s name as that clone’s page, and does not propose the clone again', async () => {
+    const API_PAGE = pageOf('github.com/acme/api');
+    await write(
+      API_PAGE,
+      '---\ntype: shellieRepository\ntitle: api\naddress: not an address\n---\n',
+    );
+    const v = await projectView(deps());
+    const api = v.repositories.filter((r) => r.name === 'api');
+    expect(api).toEqual([
+      expect.objectContaining({
+        path: API_PAGE,
+        state: 'broken',
+        here: 'added',
+      }),
+    ]);
+  });
+
   it('names a repository by its whole identity: another owner’s repository of the same name keeps its own page', async () => {
     await write(
       pageOf('github.com/other/api'),

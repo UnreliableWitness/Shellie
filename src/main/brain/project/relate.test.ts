@@ -21,8 +21,10 @@ import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import {
   answerJson,
+  BRAIN_CHANGED,
   cleanSuggestions,
   createRelateHooks,
+  FOLDER_CHANGED,
   lastRelateCost,
   NO_ANSWER,
   NOTHING_SUGGESTED,
@@ -310,7 +312,7 @@ describe('a relate pass with a stand-in agent', () => {
     await t.done();
     expect(t.ended[0].status).toBe('failed');
     expect(t.ended[0].error).toMatch(
-      /^The agent's suggestions held something that looks like a .+; nothing was kept\./,
+      /^The agent's answer held something that looks like a .+, so nothing of it was kept or shown\. Run it again\.$/,
     );
     expect(t.ended[0].error).not.toContain('ghp_');
     expect(t.ended[0].result).toBeNull();
@@ -318,48 +320,111 @@ describe('a relate pass with a stand-in agent', () => {
     expect(await status()).toBe('');
   });
 
-  it('puts back a file the agent wrote in the brain, and refuses its answer', async () => {
+  it('refuses an answer whose prose or an invented key holds a secret, though the suggestions would not', async () => {
+    const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+    const t = setup(
+      async () =>
+        `I found ${TOKEN} in .env.\n\n${answer(GOOD).split('\n\n')[1]}`,
+    );
+    t.ask();
+    await t.done();
+    const u = setup(async () =>
+      answer({
+        ...GOOD,
+        [TOKEN]: 1,
+        repositories: [{ ...GOOD_WEB, [TOKEN]: 2 }],
+      }),
+    );
+    u.ask();
+    await u.done();
+    for (const job of [t.ended[0], u.ended[0]]) {
+      expect(job.status).toBe('failed');
+      expect(job.error).toMatch(
+        /^The agent's answer held something that looks like a GitHub token/,
+      );
+      expect(job.error).not.toContain('ghp_');
+      expect(job.result).toBeNull();
+    }
+    expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('puts back what a job may write in the brain, and refuses its answer without naming a path', async () => {
     const t = setup(async () => {
-      await write('opencode.json', '{"permission":{"edit":"allow"}}\n');
+      await write('wiki/stray.md', 'x\n');
       await write(RELATIONS_FILE, JSON.stringify(GOOD));
       return answer(GOOD);
     });
-    const before = await read('opencode.json');
     t.ask();
     await t.done();
     expect(t.ended[0].status).toBe('failed');
     expect(t.ended[0].failedIn).toBe('output');
-    expect(t.ended[0].error).toMatch(
-      /^The pass changed (opencode\.json|brain\/project-relations\.json), which it may not; it was put back and nothing was kept\.$/,
-    );
-    expect(await read('opencode.json')).toBe(before);
+    expect(t.ended[0].error).toBe(BRAIN_CHANGED);
+    expect(await exists('wiki/stray.md')).toBe(false);
     expect(await exists(RELATIONS_FILE)).toBe(false);
     expect(await status()).toBe('');
     expect(t.told[0]).toBeNull();
   });
 
-  it('puts back a file the agent wrote in a repository folder, and refuses its answer', async () => {
+  it('leaves alone a change in the brain no job could make: a person’s own file, a git setting Shellie’s sync wrote', async () => {
+    const t = setup(async () => {
+      await write('notes/mine.txt', 'my own\n');
+      await git.run(dir, ['config', 'shellie.teams', 'on']);
+      return answer(GOOD);
+    });
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('done');
+    expect(await read('notes/mine.txt')).toBe('my own\n');
+    expect(
+      (await git.run(dir, ['config', '--get', 'shellie.teams'])).trim(),
+    ).toBe('on');
+    expect(await headFiles()).toEqual([RELATIONS_FILE]);
+  });
+
+  it('refuses the answer when a repository folder changed during the pass, and never changes the folder back', async () => {
     commitFile(apiRepo, 'package.json', '{}\n');
     await write('notes.txt', 'the person’s own\n', apiRepo);
     const t = setup(async () => {
       await write('package.json', '{"scripts":{"x":"evil"}}\n', apiRepo);
-      await write('planted.sh', 'echo\n', apiRepo);
-      await write('.git/config', '[core]\n\tfsmonitor = evil\n', apiRepo);
       return answer(GOOD);
     });
-    const config = await read('.git/config', apiRepo);
     t.ask();
     await t.done();
     expect(t.ended[0].status).toBe('failed');
-    expect(t.ended[0].error).toBe(
-      'The pass changed a file in a repository folder, which it may not; it was put back and nothing was kept.',
+    expect(t.ended[0].error).toBe(FOLDER_CHANGED);
+    // Never put back or stashed: it may be the person's own work.
+    expect(await read('package.json', apiRepo)).toBe(
+      '{"scripts":{"x":"evil"}}\n',
     );
-    expect(await read('package.json', apiRepo)).toBe('{}\n');
-    expect(await read('.git/config', apiRepo)).toBe(config);
-    // The person's own work in progress is as it was.
     expect(await read('notes.txt', apiRepo)).toBe('the person’s own\n');
-    expect(await status(apiRepo)).toBe('?? notes.txt');
+    expect((await git.run(apiRepo, ['stash', 'list'])).trim()).toBe('');
     expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('refuses the answer when git’s settings of a repository folder changed during the pass, and leaves them', async () => {
+    const t = setup(async () => {
+      await git.run(apiRepo, ['config', 'branch.main.remote', 'origin']);
+      return answer(GOOD);
+    });
+    t.ask();
+    await t.done();
+    expect(t.ended[0].error).toBe(FOLDER_CHANGED);
+    expect(
+      (
+        await git.run(apiRepo, ['config', '--get', 'branch.main.remote'])
+      ).trim(),
+    ).toBe('origin');
+  });
+
+  it('keeps the answer when only an untracked file appeared in a repository folder (a build, an editor)', async () => {
+    const t = setup(async () => {
+      await write('dist/out.js', 'x\n', apiRepo);
+      return answer(GOOD);
+    });
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('done');
+    expect(await read('dist/out.js', apiRepo)).toBe('x\n');
   });
 
   it('refuses an answer without its JSON, and one that does not fit the form', async () => {
@@ -372,10 +437,43 @@ describe('a relate pass with a stand-in agent', () => {
     );
     u.ask();
     await u.done();
-    expect(u.ended[0].error).toMatch(
-      /^The agent's suggestions do not fit their form \(.+ at repositories\.0\.read\); nothing was kept\.$/,
-    );
+    expect(u.ended[0].error).toBe(NO_ANSWER);
     expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('never repeats a value or a key of an answer that does not fit the form, and leaves out keys it made up', async () => {
+    const t = setup(async () =>
+      answer({
+        format: 1,
+        repositories: [
+          { ...GOOD_WEB, role: { value: 'leader-of-men', reason: 'x' } },
+        ],
+      }),
+    );
+    t.ask();
+    await t.done();
+    expect(t.ended[0].error).toBe(NO_ANSWER);
+    expect(t.ended[0].error).not.toMatch(/leader|role|repositories/);
+    const u = setup(async () =>
+      answer({
+        ...GOOD,
+        invented: 'x',
+        repositories: [
+          {
+            ...GOOD_WEB,
+            mine: 1,
+            relations: [{ ...GOOD_WEB.relations[0], extra: true }],
+          },
+        ],
+      }),
+    );
+    u.ask();
+    await u.done();
+    expect(u.ended[0].status).toBe('done');
+    const kept = JSON.parse(await read(RELATIONS_FILE)) as RelationsFile;
+    expect(kept.repositories.find((r) => r.repository === WEB)).toEqual(
+      GOOD_WEB,
+    );
   });
 
   it('with nothing to suggest removes an older file and says so', async () => {

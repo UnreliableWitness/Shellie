@@ -684,23 +684,38 @@ export function repositoryPageName(
   identity: string,
   taken: ReadonlyMap<string, string>,
 ): string {
-  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
-  const free = (name: string) => {
-    const owner = taken.get(pathOf(name));
+  const free = (rel: string) => {
+    const owner = taken.get(rel);
     return owner === undefined || owner === identity;
   };
+  for (const rel of pageNamesOf(identity)) if (free(rel)) return rel;
+  throw new Error('unreachable');
+}
+
+/** The page paths an identity can be given, in the order `repositoryPageName` tries them: plain, hashed, salted. */
+function* pageNamesOf(identity: string): Generator<string> {
+  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
   const full =
     slug(identity.split('/').filter(Boolean).slice(1).join('-')) ||
     'repository';
-  const name = full.length > NAME_MAX ? hashed(full, identity) : full;
-  if (free(name)) return pathOf(name);
-  const withHash = hashed(full, identity);
-  if (free(withHash)) return pathOf(withHash);
+  if (full.length <= NAME_MAX) yield pathOf(full);
+  yield pathOf(hashed(full, identity));
   // Two identities whose hashes meet: salted until the name is this one's.
-  for (let salt = 1; ; salt++) {
-    const salted = hashed(full, `${identity}#${salt}`);
-    if (free(salted)) return pathOf(salted);
+  for (let salt = 1; ; salt++)
+    yield pathOf(hashed(full, `${identity}#${salt}`));
+}
+
+/**
+ * Whether `rel` is a name `repositoryPageName` can give this identity (plain, hashed, or one of the first salted ones),
+ * whatever other pages the brain has: a proposal named beside other proposals stays savable on its own.
+ */
+export function isPageNameOf(identity: string, rel: string): boolean {
+  let n = 0;
+  for (const name of pageNamesOf(identity)) {
+    if (name === rel) return true;
+    if (++n > 10) return false;
   }
+  return false;
 }
 
 /** The name of a repository for screens: the last part of its identity (`api` for `github.com/acme/api`). */

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import {
+  FIELD_WORDS,
   RELATIONS,
   type RepositoryFacts,
   type RepositoryRole,
@@ -14,13 +15,6 @@ import { HelpTip } from '../../ui';
 export type RepositoryDraft = { facts: RepositoryFacts; summary: string };
 
 type Relation = (typeof RELATIONS)[number];
-
-const RELATION_WORDS: Record<Relation, string> = {
-  callsRepository: 'Calls',
-  dependsOnRepository: 'Depends on',
-  usesRepositoryAsReference: 'Uses as reference',
-  showsHowToUseRepository: 'Shows how to use',
-};
 
 const ROLES: { role: RepositoryRole; words: string; meaning: string }[] = [
   { role: 'work', words: 'Work', meaning: 'Tasks change it.' },
@@ -257,7 +251,7 @@ export function ProjectRepository({
                     </th>
                     {RELATIONS.map((k) => (
                       <th key={k} scope="col">
-                        {RELATION_WORDS[k]}
+                        {FIELD_WORDS[k]}
                       </th>
                     ))}
                   </tr>
@@ -270,7 +264,7 @@ export function ProjectRepository({
                         <td key={k}>
                           <input
                             type="checkbox"
-                            aria-label={`${RELATION_WORDS[k]} ${o.name}`}
+                            aria-label={`${FIELD_WORDS[k]} ${o.name}`}
                             checked={facts[k].includes(o.path)}
                             onChange={() => toggle(k, o.path)}
                           />

@@ -5,8 +5,10 @@
 import fs from 'node:fs/promises';
 import { projectReady, type Brain } from '../../../shared/brain';
 import {
+  isPageNameOf,
   isShelliePagePath,
   PROJECT_PAGE,
+  REPOSITORY_PAGE_PREFIX,
   readProjectPage,
   readRepositoryPage,
   repositoryPageName,
@@ -102,19 +104,48 @@ export function pageIdentities(
   return out;
 }
 
+/** Why a repository's page path cannot be the one the view showed. */
+export const TWO_PAGES =
+  'Another page is for this repository. Keep one of them first.';
+
 /**
- * The page path of a repository: the page the brain already has for its identity (wherever a split, an old name or a
- * hand edit left it), else the name `repositoryPageName` gives it beside the pages in `taken`.
+ * The pages that are a repository's: each page whose address has its identity, and a page whose address cannot be
+ * read at a name its identity gets (a page broken by hand still claims its repository). Sorted.
+ */
+export function pagesOf(
+  identity: string,
+  taken: ReadonlyMap<string, string>,
+): string[] {
+  return [...taken]
+    .filter(
+      ([rel, id]) =>
+        id === identity || (id === '' && isPageNameOf(identity, rel)),
+    )
+    .map(([rel]) => rel)
+    .sort();
+}
+
+/**
+ * The page path of a repository, the one rule for the view and the save: the page the brain already has for it
+ * (wherever a split, an old name or a hand edit left it); else `wanted` (the path the view showed) when no page is
+ * there and it is a name this identity can get (named beside other proposals, it stays savable alone); else the name
+ * `repositoryPageName` gives it beside the pages in `taken`. `two` when two pages are the repository's: which to keep is
+ * a person's choice.
  */
 export function repositoryPagePath(
   identity: string,
   taken: ReadonlyMap<string, string>,
-): string {
-  const own = [...taken]
-    .filter(([, id]) => id === identity)
-    .map(([rel]) => rel)
-    .sort();
-  return own[0] ?? repositoryPageName(identity, taken);
+  wanted?: string,
+): { rel: string; two: boolean } {
+  const own = pagesOf(identity, taken);
+  if (own.length) return { rel: own[0], two: own.length > 1 };
+  if (
+    wanted !== undefined &&
+    !taken.has(wanted) &&
+    isPageNameOf(identity, wanted)
+  )
+    return { rel: wanted, two: false };
+  return { rel: repositoryPageName(identity, taken), two: false };
 }
 
 /**
@@ -261,7 +292,7 @@ const emptyRelations = {
 /** The name a page goes by when no clone of it is here: its title, else its file name without the prefix. */
 const pageName = (rel: string, text: string): string =>
   fieldOf(text, 'title').trim() ||
-  rel.slice('wiki/shellie-repo-'.length, -'.md'.length);
+  rel.slice(REPOSITORY_PAGE_PREFIX.length, -'.md'.length);
 
 /**
  * What the Project view shows: the project page (or the proposal from the brain's connection), each repository page,
@@ -318,10 +349,15 @@ export async function projectViewWithFolders(
   })();
 
   const taken = pageIdentities(pages.repositories);
+  // A page whose address cannot be read, at a name a clone here gets: that clone's page, broken, never proposed again.
+  const claimed = new Map<string, string>();
+  for (const identity of here.keys())
+    for (const rel of pagesOf(identity, taken))
+      if (taken.get(rel) === '') claimed.set(rel, identity);
   const repositories: ProjectViewRepository[] = [];
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
-    const local = here.get(taken.get(rel) ?? '');
+    const local = here.get(taken.get(rel) || claimed.get(rel) || '');
     repositories.push({
       name: local?.name ?? pageName(rel, text),
       path: rel,
@@ -334,7 +370,7 @@ export async function projectViewWithFolders(
   }
 
   // One proposal per identity no page has, named in the order of identities so one computer always names them alike.
-  const paged = new Set(taken.values());
+  const paged = new Set([...taken.values(), ...claimed.values()]);
   const proposed = new Map<string, { repo: LocalRepo; address: string }>();
   for (const { repo, remote } of remotes) {
     if (!remote.ok || paged.has(remote.identity)) continue;

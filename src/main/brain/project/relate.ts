@@ -2,9 +2,11 @@
  * "Work out how these repositories relate": an agent pass a person asks for on the Project view. The agent only reads
  * (the brain, and the repositories' folders on this computer) and answers with its suggestions as JSON; Shellie's own
  * code checks them and writes `brain/project-relations.json`, committed at once with its own subject. A person then
- * uses or dismisses each card's suggestions. A run that changed any file, in the brain or in a folder it was given, is
- * put back and its answer refused.
+ * uses or dismisses each card's suggestions. The agent has reading tools only. A run that changed what a job may write
+ * in the brain is put back and its answer refused; in a repository folder (the person's own) a change during the pass is
+ * only detected and refuses the answer, never put back: it may be the person's own work.
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { BrainJob } from '../../../shared/brain';
 import type { BrainRunView } from '../../../shared/brainRuns';
@@ -37,7 +39,7 @@ import {
   touchedPaths,
   type Snapshot,
 } from '../ontology/hooks';
-import { absPath } from '../paths';
+import { absPath, JOB_OUTPUT } from '../paths';
 import { findSecrets } from '../secrets';
 import {
   RELATE_TOOLS,
@@ -53,12 +55,22 @@ type Git = Pick<GitClient, 'run'>;
 
 /** What the job's result says when the agent found nothing to suggest. */
 export const NOTHING_SUGGESTED = 'The agent found nothing to suggest.';
-/** Why an answer is refused when the JSON cannot be found or read. */
-export const NO_ANSWER =
-  "The agent's answer did not end with its suggestions as JSON; nothing was kept.";
+/**
+ * Why an answer is refused when it cannot be found, read or does not fit the form. Always this fixed sentence: a
+ * refusal never repeats what the agent wrote, nor names a key or a path.
+ */
+export const NO_ANSWER = "The agent's answer could not be read. Run it again.";
+/** Why an answer is refused when the run changed what a job may write in the brain. */
+export const BRAIN_CHANGED =
+  'The pass changed a page of the brain, which it may not. It was put back and nothing was kept.';
+/** Why an answer is refused when a repository folder changed during the pass (by the run or by the person). */
+export const FOLDER_CHANGED =
+  'A repository folder changed during the pass, so its answer was not kept. Run it again.';
 const STASH = 'Shellie: what a refused relate run wrote';
-/** Git's own settings of a folder: a run must not change them (a hook or fsmonitor there runs code later). */
+/** Git's own settings of a folder (a hook or fsmonitor there runs code later): only compared, never written. */
 const GIT_CONFIG = '.git/config';
+/** What a relate run could write in the brain at all, as for other jobs: their output paths and the suggestions. */
+const BRAIN_SCOPE = [...JOB_OUTPUT, RELATIONS_FILE];
 
 /**
  * The pass's input from the Project view: every repository with facts (in the brain or proposed), by identity, with its
@@ -189,24 +201,26 @@ const list = (v: unknown, max: number): unknown[] =>
 const choice = (v: unknown, max: number): unknown => {
   const o = obj(v);
   return o
-    ? { ...o, value: plain(o.value, max), reason: plain(o.reason, MAX_REASON) }
+    ? { value: plain(o.value, max), reason: plain(o.reason, MAX_REASON) }
     : v;
 };
 
 /**
- * The agent's answer made safe to judge: every text one plain line, capped in length; lists capped in count; a need
- * that is not a tool name and a version range (or reads like a command) left out. The schema then judges the shape.
+ * The agent's answer made safe to judge: only the form's known keys (a key the agent made up is left out, never
+ * judged or named); every text one plain line, capped in length; lists capped in count; a need that is not a tool
+ * name and a version range (or reads like a command) left out. The schema then judges the shape.
  */
 export function plainAnswer(raw: unknown): unknown {
   const top = obj(raw);
   if (!top) return raw;
   return {
-    ...top,
+    format: top.format,
     repositories: list(top.repositories, 100).map((r) => {
       const e = obj(r);
       if (!e) return r;
       return {
-        ...e,
+        repository: e.repository,
+        read: e.read,
         role: choice(e.role ?? null, 20),
         summary: choice(e.summary ?? null, MAX_SUMMARY),
         needs: list(e.needs, 20)
@@ -214,7 +228,6 @@ export function plainAnswer(raw: unknown): unknown {
             const o = obj(n);
             return o
               ? {
-                  ...o,
                   tool: plain(o.tool, 40),
                   range: plain(o.range, 40),
                   reason: plain(o.reason, MAX_REASON),
@@ -234,7 +247,13 @@ export function plainAnswer(raw: unknown): unknown {
           }),
         relations: list(e.relations, 40).map((x) => {
           const o = obj(x);
-          return o ? { ...o, reason: plain(o.reason, MAX_REASON) } : x;
+          return o
+            ? {
+                relation: o.relation,
+                repository: o.repository,
+                reason: plain(o.reason, MAX_REASON),
+              }
+            : x;
         }),
       };
     }),
@@ -250,6 +269,10 @@ const textsOf = (f: RelationsFile): string[] =>
     ...r.relations.map((x) => x.reason),
   ]);
 
+/** Why an answer that holds a secret is refused: the kind only (Shellie's own words), never the value. */
+const secretSentence = (kind: string) =>
+  `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown. Run it again.`;
+
 /** The kind of secret the suggestions hold (`findSecrets`), never the value; null when they hold none. */
 export function secretIn(f: RelationsFile): string | null {
   for (const t of textsOf(f)) {
@@ -259,14 +282,11 @@ export function secretIn(f: RelationsFile): string | null {
   return null;
 }
 
-/** A folder's state: each path git sees changed (untracked one by one) with its bytes, and git's settings file. */
-type FolderState = {
-  dir: string;
-  dirty: Map<string, Buffer | null>;
-  config: Buffer | null;
-};
-
-async function folderState(git: Git, dir: string): Promise<FolderState | null> {
+/**
+ * A repository folder's fingerprint: git's status of its tracked files, the bytes of each that differs from its last
+ * commit, and git's settings file. Only compared, never written: the folder is the person's.
+ */
+async function fingerprint(git: Git, dir: string): Promise<string | null> {
   let out: string;
   try {
     out = await git.run(dir, [
@@ -274,66 +294,31 @@ async function folderState(git: Git, dir: string): Promise<FolderState | null> {
       '--porcelain',
       '-z',
       '--no-renames',
-      '--untracked-files=all',
+      '--untracked-files=no',
     ]);
   } catch {
     // Not a repository git can read: nothing to compare with.
     return null;
   }
-  const dirty = new Map<string, Buffer | null>();
+  const h = createHash('sha256').update(out);
   for (const p of out
     .split('\0')
     .filter((e) => e.length > 3)
-    .map((e) => e.slice(3)))
-    dirty.set(p, await readOrNull(path.join(dir, p)));
-  return {
-    dir,
-    dirty,
-    config: await readOrNull(path.join(dir, GIT_CONFIG)),
-  };
+    .map((e) => e.slice(3))) {
+    const bytes = await readOrNull(path.join(dir, p));
+    h.update(`\0${p}\0`).update(bytes ?? '\0gone');
+  }
+  const config = await readOrNull(path.join(dir, GIT_CONFIG));
+  h.update('\0config\0').update(config ?? '\0none');
+  return h.digest('hex');
 }
 
-const same = (a: Buffer | null | undefined, b: Buffer | null | undefined) =>
-  (a ?? null) === null || (b ?? null) === null
-    ? (a ?? null) === (b ?? null)
-    : (a as Buffer).equals(b as Buffer);
+/** A repository folder before the pass. */
+type FolderState = { dir: string; print: string };
 
-/**
- * What changed in a folder since `was`: the paths whose state differs (git's settings file included); each put back,
- * what is there now set aside in the folder's own git (a stash) so nothing is lost. Gives the paths.
- */
-async function putFolderBack(git: Git, was: FolderState): Promise<string[]> {
-  const now = await folderState(git, was.dir);
-  if (!now) return [];
-  const changed = [
-    ...new Set([...was.dirty.keys(), ...now.dirty.keys()]),
-  ].filter((p) => !same(was.dirty.get(p), now.dirty.get(p)));
-  const configChanged = !same(was.config, now.config);
-  if (changed.length)
-    await git.run(was.dir, [
-      '-c',
-      'core.autocrlf=false',
-      '--literal-pathspecs',
-      'stash',
-      'push',
-      '--include-untracked',
-      '-q',
-      '-m',
-      STASH,
-      '--',
-      ...changed,
-    ]);
-  for (const p of changed)
-    if (was.dirty.has(p))
-      await putBytes(path.join(was.dir, p), was.dirty.get(p) ?? null);
-  if (configChanged) await putBytes(path.join(was.dir, GIT_CONFIG), was.config);
-  return [...changed, ...(configChanged ? [GIT_CONFIG] : [])];
-}
-
-/** The tree before a relate run: the brain's (every path) and each folder it was given. */
+/** The tree before a relate run: the brain's (what a job may write) and each folder it was given. */
 type Before = {
   brain: Snapshot;
-  brainConfig: Buffer | null;
   folders: FolderState[];
   input: RelateInput;
   rights: JobRights;
@@ -360,29 +345,30 @@ export function createRelateHooks(d: {
   // job id -> what its kept file holds, for telemetry when it ends.
   const kept = new Map<string, TelemetryProps>();
 
-  /** Puts back whatever the run changed, in the brain and in the folders; gives the first path, or null. */
-  const putBack = async (b: Before): Promise<string | null> => {
+  /**
+   * Puts back what the run changed of what a job may write in the brain (as the other jobs' guards do: a person's
+   * change elsewhere, or a git setting Shellie's sync wrote meanwhile, is left alone). True when it changed anything.
+   */
+  const putBack = async (b: Before): Promise<boolean> => {
     const touched = await touchedPaths(d.git, b.brain);
     if (touched.paths.length)
       await restore(d.git, b.brain, touched, new Set(), STASH);
-    const config = await readOrNull(absPath(b.brain.dir, GIT_CONFIG));
-    const configChanged = !same(b.brainConfig, config);
-    if (configChanged)
-      await putBytes(absPath(b.brain.dir, GIT_CONFIG), b.brainConfig);
-    let inFolder = false;
+    return touched.paths.length > 0;
+  };
+
+  /** Whether any repository folder changed during the pass: detected only, never put back. */
+  const folderChanged = async (b: Before): Promise<boolean> => {
     for (const f of b.folders)
-      if ((await putFolderBack(d.git, f)).length) inFolder = true;
-    if (touched.paths.length) return touched.paths[0];
-    if (configChanged) return GIT_CONFIG;
-    return inFolder ? 'a file in a repository folder' : null;
+      if ((await fingerprint(d.git, f.dir)) !== f.print) return true;
+    return false;
   };
 
   const keep = async (job: BrainJob, b: Before, message: string) => {
-    const off = await putBack(b);
-    if (off)
-      throw new Error(
-        `The pass changed ${off}, which it may not; it was put back and nothing was kept.`,
-      );
+    if (await putBack(b)) throw new Error(BRAIN_CHANGED);
+    if (await folderChanged(b)) throw new Error(FOLDER_CHANGED);
+    // The whole answer is checked first: nothing of an answer that holds a secret is read further, kept or shown.
+    const inAnswer = findSecrets(job.result ?? '')[0];
+    if (inAnswer) throw new Error(secretSentence(inAnswer.kind));
     const raw = answerJson(job.result);
     if (raw === null) throw new Error(NO_ANSWER);
     const parsed = RelationsFileSchema.safeParse({
@@ -390,19 +376,11 @@ export function createRelateHooks(d: {
       // The pass is named by Shellie's clock, never the agent's.
       at: now().toISOString(),
     });
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const where = issue.path.length ? ` at ${issue.path.join('.')}` : '';
-      throw new Error(
-        `The agent's suggestions do not fit their form (${issue.message}${where}); nothing was kept.`,
-      );
-    }
+    // Never the schema's message or a key path: they may repeat what the agent wrote.
+    if (!parsed.success) throw new Error(NO_ANSWER);
     const clean = cleanSuggestions(parsed.data, b.input, parsed.data.at);
     const secret = secretIn(clean);
-    if (secret)
-      throw new Error(
-        `The agent's suggestions held something that looks like a ${secret}; nothing was kept. Its answer is not shown or stored.`,
-      );
+    if (secret) throw new Error(secretSentence(secret));
     const file = absPath(b.brain.dir, RELATIONS_FILE);
     const useful = clean.repositories.filter(suggestsSomething);
     if (useful.length)
@@ -432,17 +410,16 @@ export function createRelateHooks(d: {
       const dir = d.brainDir(job.brainId);
       const own = await opencodeRulePatterns(configs(dir));
       const brain = await withBrainGit(dir, () =>
-        snapshot(d.git, dir, [], ['.']),
+        snapshot(d.git, dir, [], BRAIN_SCOPE),
       );
       const folders: FolderState[] = [];
       for (const r of input)
         if (r.folder) {
-          const f = await folderState(d.git, r.folder);
-          if (f) folders.push(f);
+          const print = await fingerprint(d.git, r.folder);
+          if (print !== null) folders.push({ dir: r.folder, print });
         }
       before.set(job.id, {
         brain,
-        brainConfig: await readOrNull(absPath(dir, GIT_CONFIG)),
         folders,
         input,
         rights: {

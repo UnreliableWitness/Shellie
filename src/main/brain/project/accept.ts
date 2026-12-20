@@ -35,6 +35,7 @@ import {
   pageIdentities,
   readShelliePages,
   repositoryPagePath,
+  TWO_PAGES,
 } from './propose';
 import { takeOutUsed } from './suggestions';
 
@@ -266,7 +267,8 @@ export function saveProjectPages(
         a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0,
       )
       .map((i) => {
-        const rel = repositoryPagePath(i.identity, taken);
+        const { rel, two } = repositoryPagePath(i.identity, taken, i.path);
+        if (two) throw new Error(TWO_PAGES);
         taken.set(rel, i.identity);
         return { ...i, rel };
       });

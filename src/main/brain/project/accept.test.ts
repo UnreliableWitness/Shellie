@@ -491,6 +491,95 @@ describe('saveProjectPages', () => {
     expect(await read(LEGACY)).toContain('role: sample');
   });
 
+  describe('two repositories with one path on two hosts', () => {
+    const GITHUB = 'https://github.com/acme/api.git';
+    const GITLAB = 'https://gitlab.com/acme/api.git';
+    // As the view names them together: GitHub's identity first takes the plain name, GitLab's gets the hashed one.
+    const viewTaken = new Map([[API, remoteIdentity(GITHUB)!]]);
+    const GITLAB_PATH = repositoryPageName(remoteIdentity(GITLAB)!, viewTaken);
+
+    it('saves the second card alone at the path the view showed, with the other one left out', async () => {
+      expect(GITLAB_PATH).not.toBe(API);
+      const r = await save({
+        repositories: [
+          { name: 'api', path: GITLAB_PATH, facts: facts({ address: GITLAB }) },
+        ],
+      });
+      expect(r.saved).toEqual([GITLAB_PATH]);
+      expect(await exists(API)).toBe(false);
+      // The other card saves later at its own name.
+      const s2 = await save({
+        repositories: [{ name: 'api', facts: facts({ address: GITHUB }) }],
+      });
+      expect(s2.saved).toEqual([API]);
+    });
+
+    it('saves either card at the plain name when it is free, as a view with one of them names it', async () => {
+      const r = await save({
+        repositories: [
+          { name: 'api', path: API, facts: facts({ address: GITLAB }) },
+        ],
+      });
+      expect(r.saved).toEqual([API]);
+    });
+
+    it('still refuses a path that now belongs to the other repository', async () => {
+      await save({
+        repositories: [{ name: 'api', facts: facts({ address: GITHUB }) }],
+      });
+      await expect(
+        save({
+          repositories: [
+            { name: 'api', path: API, facts: facts({ address: GITLAB }) },
+          ],
+        }),
+      ).rejects.toThrow(/Open it again\.$/);
+    });
+  });
+
+  it('says another page is for the repository when two pages hold it, and never to open it again', async () => {
+    const OTHER = 'wiki/shellie-repo-api-copy.md';
+    for (const rel of [API, OTHER])
+      await write(
+        rel,
+        writeRepositoryPage('api', facts(), {
+          summary: 'The API.',
+          body: '# api\n',
+          today: '2026-12-20',
+        }),
+      );
+    await commitAll('Edited outside a capture');
+    for (const rel of [API, OTHER])
+      await expect(
+        save({
+          repositories: [
+            {
+              name: 'api',
+              path: rel,
+              base: facts(),
+              facts: facts({ role: 'sample' }),
+            },
+          ],
+        }),
+      ).rejects.toThrow(
+        /^Another page is for this repository\. Keep one of them first\.$/,
+      );
+  });
+
+  it('saves a page broken by hand at its own path when its address could not be read', async () => {
+    await write(
+      API,
+      '---\ntype: shellieRepository\ntitle: api\naddress: not an address\n---\n\n# api\n\nMy notes.\n',
+    );
+    await commitAll('Edited outside a capture');
+    const r = await save({
+      repositories: [{ name: 'api', path: API, facts: facts() }],
+    });
+    expect(r.saved).toEqual([API]);
+    expect(readRepositoryPage(await read(API)).ok).toBe(true);
+    expect(await read(API)).toContain('My notes.');
+  });
+
   it('says so when index.md has a change that is not committed, and saves', async () => {
     await write('index.md', `${await read('index.md')}\nmy note\n`);
     const r = await save({ repositories: [{ name: 'api', facts: facts() }] });

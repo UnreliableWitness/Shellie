@@ -138,7 +138,7 @@ describe('projectCheck', () => {
         page: 'wiki/our-project.md',
         record: null,
         detail:
-          "This is a second project page. A brain has one, and this brain's is wiki/shellie-project.md.",
+          'This is a second project page. A brain has one project page; keep one of them.',
       },
     ]);
   });
@@ -153,13 +153,13 @@ describe('projectCheck', () => {
         page: 'wiki/our-project.md',
         record: null,
         detail:
-          'This page says it is the project page, but Shellie reads the project page only at wiki/shellie-project.md.',
+          "This page says it is the project page, but it does not have the project page's name, so Shellie does not read it.",
       },
       {
         page: 'wiki/repo-web.md',
         record: null,
         detail:
-          'This page says it is a repository page, but Shellie reads repository pages only at wiki/shellie-repo-<name>.md.',
+          "This page says it is a repository page, but it does not have a repository page's name, so Shellie does not read it.",
       },
     ]);
   });
@@ -334,12 +334,13 @@ describe('projectCheck', () => {
         front(repo('git@github.com:Acme/web.git')),
       ),
     ];
+    // The other page by its title, never by its file.
     expect(projectCheck(pages, none)).toEqual([
       {
         page: 'wiki/shellie-repo-web.md',
         record: null,
         detail:
-          'This page is for the repository web, and so is wiki/shellie-repo-acme-web.md. Keep one of them.',
+          'This page is for the repository web, and so is the page "T". Keep one of them.',
       },
     ]);
   });
@@ -424,7 +425,7 @@ describe('withProjectCheck', () => {
     );
     expect(merged.issues.map((i) => i.detail)).toEqual([
       ...generic('wiki/repo-web.md').map((i) => i.detail),
-      'This page says it is a repository page, but Shellie reads repository pages only at wiki/shellie-repo-<name>.md.',
+      "This page says it is a repository page, but it does not have a repository page's name, so Shellie does not read it.",
     ]);
   });
 

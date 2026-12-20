@@ -50,8 +50,9 @@ The screens:
 The relations pass, on request:
 
 - "Work out how these repositories relate" on the Project view starts an agent job of its own kind, `relate`. It is never queued by itself and counts against the daily cap. It is refused on a shared brain another computer keeps, with a sentence naming that computer.
-- The agent reads the repositories on this computer (Claude Code: `--add-dir` per folder with edits denied there; OpenCode: its own inline permission). It may write only `brain/project-relations.json`: per repository a proposed role (when missing), a one-line summary, needs and relations, each with a reason.
-- The check after the run puts back anything else it touched, fails the run with a sentence, and removes a file that does not fit its schema. A good file is cleaned to the repositories given.
+- The agent only reads: the brain and the repositories on this computer (Claude Code: `--tools Read,Glob,Grep` with `--strict-mcp-config` and `--add-dir` per folder; OpenCode: its own inline permission, nothing edited, no command, `external_directory` limited to the given folders). It answers with its suggestions as JSON: per repository a proposed role (when missing), a one-line summary, needs and relations, each with a reason. Shellie's own code writes `brain/project-relations.json` from that answer, with its own clock, and commits it alone with its own subject.
+- The check after the run: in the brain, what a job may write (its output paths, the suggestions file, a module file that was clean) is put back and the answer refused, as the other jobs' guards do. A person's own change elsewhere in the brain, or a git setting Shellie's sync or Teams code wrote meanwhile, is left alone. In a repository folder (the person's) nothing is ever stashed or put back: a fingerprint of the tracked files' status and of `.git/config`, before and after, only detects a change, and the answer is refused ("Run it again"). A change the person made there during the pass costs one rerun, not their work. Untracked files are not compared (a build or an editor makes them; the agent has no tool that writes).
+- The answer is checked for secrets whole, before it is read. Only the form's known keys are kept before the schema. Every refusal is a fixed sentence that never repeats what the agent wrote or names a key or a path. A good file is cleaned to the repositories given.
 - The suggestions are laid on the cards as unsaved choices, with their reasons. Saving a card removes what it used from the file in the same commit. Dismiss and Dismiss all remove them. Two passes on two computers merge by the newer one.
 - The box says what the pass reads and what the last one cost.
 
@@ -96,6 +97,22 @@ Each with what it costs if wrong.
 - **A run that leaves only `read: false` lines removes the file** and says "The agent found nothing to suggest."
 - **`log.md` is tolerated in the check after a relations run**, as the ontology proposal does.
 - **Below version 20 the project check and the Project view's save are off.** `brain:project:get` still answers, with `ready: false`.
+- **A proposed card keeps the path the view showed when that path is free and is a name its repository can get (plain or hashed).** Two repositories with one path on two hosts are named together in the view; each card must still be savable alone. Cost: which of the two gets the plain name depends on which was saved first, not only on the identity.
+- **Two pages for one repository refuse its save with "Another page is for this repository. Keep one of them first."** Which page to keep is a person's choice. A page whose address cannot be read, at a name a clone here gets, is that clone's broken page: the clone is not proposed again under a hashed name.
+
+## Task 8's review (the relations pass)
+
+- The relate agent only reads. Shellie writes the suggestions file from the answer; the agent cannot write it.
+- The answer is checked for secrets (`findSecrets`) and refused whole on a hit; the refusal names the kind of secret, never the value.
+- Other jobs cannot plant the file: any change to it by another job is stashed before that job's commit, and the view trusts only the committed file from Shellie's own subjects.
+- Never run with a real agent: only with a stand-in in tests.
+
+## Final review fixes
+
+- A refused answer never repeats what the agent wrote or names a key: fixed sentences, unknown keys dropped before the schema, the secret check on the raw answer too.
+- The repository folders are only compared before and after, never stashed or restored, and their `.git/config` is never rewritten. In the brain only what a job may write is put back.
+- A card proposed beside another repository with the same path on another host is savable alone. Two pages for one repository say so plainly. A broken page claims its clone.
+- No file path, key or type name in Health's project sentences or in the pass's refusals. The relation words have one source (`FIELD_WORDS`).
 
 ## Known gaps
 
@@ -105,7 +122,9 @@ Each with what it costs if wrong.
 - OpenCode's glob against Windows paths (`wiki\shellie-repo-x.md` against `wiki/shellie-repo-*.md`) was not tried for real. The same goes for how OpenCode merges inline permission with the brain's `opencode.json` on an older Shellie. The after-run check would still catch a change by type, after the tokens are spent.
 - An old-style 52-character Azure DevOps token inside a path is not recognised.
 - An unsaved edit on the Project view is lost when the person leaves the brain screen. The Ontology view does the same.
-- The relations pass was never run with a real Claude Code or OpenCode. Not tried for real: `--disallowedTools` with absolute path rules together with `--add-dir`, and OpenCode's inline `edit` and `external_directory`. The folders themselves have no check after the run, since the person may work in them meanwhile.
+- The relations pass was never run with a real Claude Code or OpenCode. Not tried for real: `--tools Read,Glob,Grep` and the read rules together with `--add-dir`, and OpenCode's inline `edit` and `external_directory`. A repository folder is only compared before and after (tracked files' status and `.git/config`), never put back: the agent has no tool that writes, and a change the person makes there during the pass refuses the answer and costs a rerun. An untracked file the run wrote there would not be seen. The brain's `.git/config` is not compared after a relate run, as for every other job.
+- After two repositories that met at one path are split on sync (ours goes to its own name), our other pages' relations that named that path now name the server's repository. Rare: the same path on two hosts, proposed on two computers before a sync.
+- The suggestions file is trusted by its commit subject (`fromShellie`): a hand commit with Shellie's subject is trusted too. It still passes the schema and the secret check, and a person accepts each card.
 - Opening a brain reads the remote of every repository of the connection, eight at a time. On Windows each is a synchronous process start. A cache is not built. "Open the Project view" from Settings reads three times.
 - A dev build that shares the default data folder can lock the installed app out of a brain it updated.
 - A folder path with `@` in it is treated as not on this computer by the relations pass.
