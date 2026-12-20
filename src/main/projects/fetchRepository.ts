@@ -6,7 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isGitAuthFailure } from '../../shared/gitAuth';
+import { isGitAuthFailure, remoteHost } from '../../shared/gitAuth';
+import { checkAddress } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
 import { secretValues } from '../brain/secrets';
@@ -24,6 +25,8 @@ export type FetchDeps = {
   auth: GitAuth;
   /** No progress from git for this long: the fetch gives up. Five minutes. */
   stallMs?: number;
+  /** Whether a folder is a registered repository's: the leftover clean-up never removes one. */
+  isRegistered?: (folder: string) => boolean;
 };
 
 export type FetchProgress = {
@@ -102,7 +105,12 @@ const fail = (reason: FetchFailure, message: string): FetchResult => ({
 /** Why the clone failed, in words for the person. */
 function failureOf(
   e: unknown,
-  o: { defaultBranch: string; stalled: boolean; cancelled: boolean },
+  o: {
+    address: string;
+    defaultBranch: string;
+    stalled: boolean;
+    cancelled: boolean;
+  },
 ): FetchResult {
   if (o.cancelled) return fail('cancelled', 'The fetch was cancelled.');
   if (o.stalled)
@@ -123,6 +131,21 @@ function failureOf(
       'not-found',
       `The repository has no branch named ${o.defaultBranch}.`,
     );
+  const host = remoteHost(o.address) ?? 'its server';
+  if (
+    /permission denied \((publickey|keyboard-interactive|password)/i.test(
+      stderr,
+    )
+  )
+    return fail(
+      'unauthorized',
+      `This computer's ssh key was refused for ${host}.`,
+    );
+  if (/host key verification failed|no .* host key is known/i.test(stderr))
+    return fail(
+      'unauthorized',
+      `This computer does not know the ssh host key of ${host} yet. Connect to ${host} once in a terminal, then try again.`,
+    );
   if (
     isGitAuthFailure(stderr) ||
     /could not read (username|password)/i.test(stderr)
@@ -132,7 +155,7 @@ function failureOf(
       'The sign-in was refused. Check that it can read this repository.',
     );
   if (
-    /repository not found|not found|does not exist|does not appear to be a git repository|returned error: 404/i.test(
+    /repository not found|repository '[^']*' (not found|does not exist)|does not appear to be a git repository|returned error: 404/i.test(
       stderr,
     )
   )
@@ -141,7 +164,7 @@ function failureOf(
       'The repository was not found, or your sign-in cannot see it.',
     );
   if (
-    /could not resolve host|failed to connect|connection (timed out|refused|reset)|network is unreachable|unable to access|could not read from remote|operation timed out|early eof|ssl/i.test(
+    /could not resolve host|failed to connect|connection (timed out|refused|reset)|network is unreachable|unable to access|could not read from remote|operation timed out|early eof|ssl certificate|ssl connect|schannel|gnutls/i.test(
       stderr,
     )
   )
@@ -158,14 +181,49 @@ function failureOf(
   );
 }
 
-/** Removes the temporary folders an earlier fetch of `folder` left (the app quit during it). */
-async function removeLeftovers(folder: string): Promise<void> {
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A new temporary folder's name for `folder`: `<folder>.fetching-<8 hex>`. */
+const tempFor = (folder: string): string =>
+  `${folder}${FETCHING}${randomBytes(4).toString('hex')}`;
+
+/**
+ * Removes the temporary folders an earlier fetch of `folder` left (the app quit during it): only names exactly as
+ * `tempFor` makes them for this folder, and never a registered repository's folder.
+ */
+async function removeLeftovers(
+  folder: string,
+  isRegistered: (folder: string) => boolean,
+): Promise<void> {
   const parent = path.dirname(folder);
-  const prefix = `${path.basename(folder)}${FETCHING}`.toLowerCase();
+  const own = new RegExp(
+    `^${escapeRe(path.basename(folder))}${escapeRe(FETCHING)}[0-9a-f]{8}$`,
+    'i',
+  );
   const names = await fs.readdir(parent).catch(() => [] as string[]);
-  for (const name of names)
-    if (name.toLowerCase().startsWith(prefix))
-      await removeTree(path.join(parent, name));
+  for (const name of names) {
+    const leftover = path.join(parent, name);
+    if (own.test(name) && !isRegistered(leftover)) await removeTree(leftover);
+  }
+}
+
+/** Whether `folder` has the shape `repositoryFolder` gives: `…/workspaces/<project>/repos/<name>`. */
+const inProjectFolder = (folder: string): boolean => {
+  const repos = path.dirname(path.resolve(folder));
+  return (
+    path.basename(repos) === 'repos' &&
+    path.basename(path.dirname(path.dirname(repos))) === 'workspaces'
+  );
+};
+
+/** Whether git may fetch `address`: https or ssh (also the `user@host:path` form), never a local path or another transport. */
+export function fetchableAddress(address: string): boolean {
+  const a = address.trim();
+  if (a !== address || a.startsWith('-') || !checkAddress(a).ok) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(a)?.[1].toLowerCase();
+  return scheme === undefined
+    ? !a.includes('::')
+    : scheme === 'https' || scheme === 'ssh' || scheme === 'git+ssh';
 }
 
 /**
@@ -182,9 +240,21 @@ export async function fetchRepository(
     defaultBranch: string;
     signal: AbortSignal;
     onProgress: (p: FetchProgress) => void;
+    /** Tests only: a local path or a `file://` address as the remote. */
+    allowLocal?: boolean;
   },
 ): Promise<FetchResult> {
   if (o.signal.aborted) return fail('cancelled', 'The fetch was cancelled.');
+  if (!o.allowLocal && !fetchableAddress(o.address))
+    return fail(
+      'failed',
+      'Shellie fetches a repository only from an https or ssh address.',
+    );
+  if (!inProjectFolder(o.folder))
+    return fail(
+      'failed',
+      "The repository's folder is not in a project folder of Shellie's.",
+    );
   const parent = path.dirname(o.folder);
   let temp: string | null = null;
   const stop = new AbortController();
@@ -201,22 +271,24 @@ export async function fetchRepository(
   o.signal.addEventListener('abort', onCancel, { once: true });
   try {
     await fs.mkdir(parent, { recursive: true });
-    await removeLeftovers(o.folder);
+    await removeLeftovers(o.folder, d.isRegistered ?? (() => false));
     if (await pathExists(o.folder))
       return fail(
         'failed',
         'A folder for this repository is already there. Remove it, or use it as the repository.',
       );
-    temp = `${o.folder}${FETCHING}${randomBytes(4).toString('hex')}`;
+    temp = tempFor(o.folder);
     let last: FetchProgress = { step: 'connecting', percent: null };
     o.onProgress(last);
+    // The stall timer and a cancel cover the sign-in too.
+    armStall();
     const { env } = await d.auth({
       cwd: parent,
       remote: 'origin',
       url: o.address,
     });
+    if (stop.signal.aborted) throw new GitAbortedError('stopped');
     let pending = '';
-    armStall();
     await d.git.run(
       parent,
       [
@@ -256,6 +328,7 @@ export async function fetchRepository(
     return { ok: true };
   } catch (e) {
     return failureOf(e, {
+      address: o.address,
       defaultBranch: o.defaultBranch,
       stalled,
       cancelled: o.signal.aborted,

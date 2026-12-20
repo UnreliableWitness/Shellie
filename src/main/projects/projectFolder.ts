@@ -51,6 +51,19 @@ function unique(base: string, taken: Set<string>, max: number): string {
   }
 }
 
+/**
+ * A repository folder's slug. `.fetching` and `.worktrees` become `-fetching` and `-worktrees` after slugging (slugging
+ * can make them from `x.fetching 1` or a full-width dot), so no repository folder, nor one with `-2` or a hash added,
+ * ever has the name of another repository's temporary folder (`<name>.fetching-<hex>`) or worktree root
+ * (`<name>.worktrees`).
+ */
+function repositorySlug(name: string, fallback: string): string {
+  return slug(name, REPOSITORY_MAX, fallback).replace(
+    /\.(fetching|worktrees)/g,
+    '-$1',
+  );
+}
+
 /** A short, Windows-safe slug for a project's folder, not one of `taken` (the project folders already there). */
 export function projectSlug(name: string, taken: Set<string>): string {
   return unique(slug(name, PROJECT_MAX, 'project'), taken, PROJECT_MAX);
@@ -71,14 +84,10 @@ export function repositoryFolder(
   if (!SLUG.test(project) || project.includes('..'))
     throw new Error(`Not a project folder name: ${project}`);
   const parts = identity.split('/').filter(Boolean);
-  // `x.worktrees` and `x.fetching-…` are names Shellie uses beside a repository's folder.
-  const own = (parts.at(-1) ?? '').replace(/\.(worktrees|fetching-)/gi, '-$1');
-  const name = slug(own, REPOSITORY_MAX, 'repository');
+  const name = repositorySlug(parts.at(-1) ?? '', 'repository');
   const used = new Set([...taken].map((t) => t.toLowerCase()));
   const owner = parts.length > 2 ? parts.at(-2) : undefined;
-  const withOwner = owner
-    ? slug(`${owner}-${name}`, REPOSITORY_MAX, name)
-    : name;
+  const withOwner = owner ? repositorySlug(`${owner}-${name}`, name) : name;
   const hash = createHash('sha256').update(identity).digest('hex').slice(0, 6);
   const chosen = !used.has(name)
     ? name

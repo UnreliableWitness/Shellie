@@ -461,4 +461,53 @@ describe('RepoRegistry managed repositories', () => {
     expect(reg.find(repo.id)).toBeDefined();
     expect(existsSync(outside)).toBe(true);
   });
+
+  it('addManaged refuses a folder that is not itself a repository (the checkout around it)', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const inner = path.join(folder, 'sub');
+    mkdirSync(inner);
+    await expect(reg.addManaged(inner, null)).rejects.toThrow(
+      /not a git repository/,
+    );
+    expect(reg.list()).toEqual([]);
+  });
+
+  it('deletes through a data folder reached by a link, refuses a parent swapped for a link, and forgets a folder already gone', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const link = path.join(tempDir('shellie-reg-link-'), 'data');
+    symlinkSync(root, link, 'junction');
+    const linked = await reg.addManaged(folder, null);
+    await reg.remove(linked.id, { deleteFolder: true, root: link });
+    expect(existsSync(folder)).toBe(false);
+
+    // workspaces/p swapped for a link to a folder elsewhere: the stored path still reads as inside.
+    const elsewhere = makeRepo('precious');
+    const swapped = path.join(root, 'workspaces', 'other');
+    mkdirSync(path.join(swapped, 'repos'), { recursive: true });
+    git(path.join(swapped, 'repos'), 'init', '-q', '-b', 'main', 'api');
+    const moved = await reg.addManaged(
+      path.join(swapped, 'repos', 'api'),
+      null,
+    );
+    rmSync(swapped, { recursive: true, force: true });
+    mkdirSync(path.join(path.dirname(elsewhere), 'repos'));
+    symlinkSync(
+      elsewhere,
+      path.join(path.dirname(elsewhere), 'repos', 'api'),
+      'junction',
+    );
+    symlinkSync(path.dirname(elsewhere), swapped, 'junction');
+    await expect(
+      reg.remove(moved.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/outside/);
+    expect(existsSync(path.join(elsewhere, 'README.md'))).toBe(true);
+
+    const gone = fetched();
+    const record = await reg.addManaged(gone.folder, null);
+    rmSync(gone.folder, { recursive: true, force: true });
+    await reg.remove(record.id, { deleteFolder: true, root: gone.root });
+    expect(reg.find(record.id)).toBeUndefined();
+  });
 });

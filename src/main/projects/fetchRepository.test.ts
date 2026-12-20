@@ -75,6 +75,7 @@ describe('fetchRepository', () => {
     const progress: FetchProgress[] = [];
     const r = await fetchRepository(deps(), {
       address: bare,
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: new AbortController().signal,
@@ -105,6 +106,7 @@ describe('fetchRepository', () => {
     const progress: FetchProgress[] = [];
     const r = await fetchRepository(deps(), {
       address: pathToFileURL(bare).href,
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: new AbortController().signal,
@@ -132,21 +134,28 @@ describe('fetchRepository', () => {
     const address = pathToFileURL(bare).href;
     const { repos, folder } = target();
     const stop = new AbortController();
+    let tempAtAbort: string[] = [];
     const r = await fetchRepository(deps(), {
       address,
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: stop.signal,
       onProgress: (p) => {
-        if (p.step === 'receiving') stop.abort();
+        if (p.step !== 'receiving' || stop.signal.aborted) return;
+        tempAtAbort = leftovers(repos);
+        stop.abort();
       },
     });
     expect(r).toMatchObject({ ok: false, reason: 'cancelled' });
+    // Git was stopped while it wrote the temporary folder.
+    expect(tempAtAbort).toHaveLength(1);
     expect(existsSync(folder)).toBe(false);
     expect(leftovers(repos)).toEqual([]);
 
     const again = await fetchRepository(deps(), {
       address,
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: new AbortController().signal,
@@ -162,6 +171,7 @@ describe('fetchRepository', () => {
     stop.abort();
     const r = await fetchRepository(deps(), {
       address: remote(),
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: stop.signal,
@@ -175,6 +185,7 @@ describe('fetchRepository', () => {
     const { repos, folder } = target();
     const r = await fetchRepository(deps(), {
       address: path.join(tempDir(), 'missing.git'),
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: new AbortController().signal,
@@ -189,6 +200,7 @@ describe('fetchRepository', () => {
     const { folder } = target();
     const r = await fetchRepository(deps(), {
       address: remote(),
+      allowLocal: true,
       folder,
       defaultBranch: 'trunk',
       signal: new AbortController().signal,
@@ -208,16 +220,31 @@ describe('fetchRepository', () => {
     // Another repository's temporary folder is not this fetch's to remove.
     const other = path.join(repos, 'web.fetching-12345678');
     mkdirSync(other);
-    const r = await fetchRepository(deps(), {
-      address: bare,
-      folder,
-      defaultBranch: 'main',
-      signal: new AbortController().signal,
-      onProgress: () => undefined,
-    });
+    // Only the exact temporary name of this folder: not another shape, and never a registered repository.
+    const odd = [
+      path.join(repos, 'api.fetching-notahex1'),
+      path.join(repos, 'api.fetching-0a1b2c3d-x'),
+      path.join(repos, 'api.fetching-0a1b2c3'),
+    ];
+    for (const f of odd) mkdirSync(f);
+    const registered = path.join(repos, 'api.fetching-deadbeef');
+    mkdirSync(registered);
+    const r = await fetchRepository(
+      deps({ isRegistered: (f) => f === registered }),
+      {
+        address: bare,
+        allowLocal: true,
+        folder,
+        defaultBranch: 'main',
+        signal: new AbortController().signal,
+        onProgress: () => undefined,
+      },
+    );
     expect(r).toEqual({ ok: true });
     expect(existsSync(old)).toBe(false);
     expect(existsSync(other)).toBe(true);
+    for (const f of odd) expect(existsSync(f), f).toBe(true);
+    expect(existsSync(registered)).toBe(true);
     expect(existsSync(path.join(folder, 'app.txt'))).toBe(true);
   });
 
@@ -227,6 +254,7 @@ describe('fetchRepository', () => {
     writeFileSync(path.join(folder, 'mine.txt'), 'mine');
     const r = await fetchRepository(deps(), {
       address: remote(),
+      allowLocal: true,
       folder,
       defaultBranch: 'main',
       signal: new AbortController().signal,
@@ -333,6 +361,15 @@ describe('fetchRepository', () => {
         'no-room',
       ],
       [
+        'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+        'unauthorized',
+      ],
+      [
+        'Host key verification failed.\nfatal: Could not read from remote repository.',
+        'unauthorized',
+      ],
+      ['/bin/sh: ssh: command not found', 'failed'],
+      [
         `warning: odd\nfatal: something odd at https://user:s3cretpassw0rd@git.example.com/a.git with ${token}`,
         'failed',
       ],
@@ -351,7 +388,94 @@ describe('fetchRepository', () => {
       expect(message).not.toContain('s3cretpassw0rd');
       expect(message).not.toMatch(/—/);
       expect(message.length).toBeGreaterThan(0);
-      if (reason === 'failed') expect(message).toContain('something odd');
+      if (stderr.includes('something odd'))
+        expect(message).toContain('something odd');
     }
+  });
+
+  it('names the host for an ssh key refused and for a host key it does not know', async () => {
+    const failing = (stderr: string) =>
+      ({
+        run: async () => {
+          throw new GitError(['clone'], stderr, 128);
+        },
+      }) as unknown as GitClient;
+    const run = (stderr: string) =>
+      fetchRepository(deps({ git: failing(stderr) }), {
+        address: 'git@ssh.dev.azure.com:v3/contoso/shop/api',
+        folder: target().folder,
+        defaultBranch: 'main',
+        signal: new AbortController().signal,
+        onProgress: () => undefined,
+      });
+    expect(
+      await run('git@ssh.dev.azure.com: Permission denied (publickey).'),
+    ).toEqual({
+      ok: false,
+      reason: 'unauthorized',
+      message: "This computer's ssh key was refused for ssh.dev.azure.com.",
+    });
+    const hostKey = await run('Host key verification failed.');
+    expect(hostKey).toMatchObject({ ok: false, reason: 'unauthorized' });
+    expect(hostKey.ok ? '' : hostKey.message).toMatch(
+      /Connect to ssh\.dev\.azure\.com once in a terminal/,
+    );
+  });
+
+  it('fetches only from an https or ssh address, and only into a project folder', async () => {
+    const calls: string[][] = [];
+    const fake = {
+      run: async (_cwd: string, args: string[]) => {
+        calls.push(args);
+        mkdirSync(args.at(-1) as string, { recursive: true });
+        return '';
+      },
+    } as unknown as GitClient;
+    const refused = [
+      '/tmp/some/repo.git',
+      'C:\\repos\\api',
+      'file:///tmp/repo.git',
+      'git://example.com/a/b.git',
+      'http://example.com/a/b.git',
+      'ext::sh -c touch% /tmp/pwned',
+      'ext::example.com',
+      '--upload-pack=touch /tmp/x',
+      ' https://github.com/a/b.git',
+      'https://user:pw@github.com/a/b.git',
+    ];
+    for (const address of refused) {
+      const r = await fetchRepository(deps({ git: fake }), {
+        address,
+        folder: target().folder,
+        defaultBranch: 'main',
+        signal: new AbortController().signal,
+        onProgress: () => undefined,
+      });
+      expect(r, address).toMatchObject({ ok: false, reason: 'failed' });
+    }
+    expect(calls).toEqual([]);
+    for (const address of [
+      'https://github.com/contoso/api.git',
+      'ssh://git@github.com/contoso/api.git',
+      'git@github.com:contoso/api.git',
+      'git@ssh.dev.azure.com:v3/contoso/shop/api',
+    ]) {
+      const r = await fetchRepository(deps({ git: fake }), {
+        address,
+        folder: target().folder,
+        defaultBranch: 'main',
+        signal: new AbortController().signal,
+        onProgress: () => undefined,
+      });
+      expect(r, address).toEqual({ ok: true });
+    }
+    const outside = await fetchRepository(deps({ git: fake }), {
+      address: 'https://github.com/contoso/api.git',
+      folder: path.join(tempDir(), 'api'),
+      defaultBranch: 'main',
+      signal: new AbortController().signal,
+      onProgress: () => undefined,
+    });
+    expect(outside).toMatchObject({ ok: false, reason: 'failed' });
   });
 });

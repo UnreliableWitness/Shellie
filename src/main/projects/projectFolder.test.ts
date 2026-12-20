@@ -123,6 +123,48 @@ describe('repositoryFolder', () => {
     ).toBe('x-fetching-1');
   });
 
+  it('never gives a name another repository uses for its temporary folder or its worktrees, however it is written', () => {
+    const names = [
+      'x.fetching-1',
+      'x.fetching 1',
+      'x.fetching:abc',
+      'x.fetching\u20101',
+      'x\uff0efetching-1',
+      'x.fetching',
+      'x.worktrees',
+      'x\uff0eworktrees',
+      'x.worktrees 1',
+      'X.Fetching-0a1b2c3d',
+    ];
+    for (const n of names) {
+      const own = path.basename(
+        repositoryFolder(root, 'p', `git.example.com/a/${n}`, new Set()),
+      );
+      expect(own, n).not.toMatch(/\.(fetching|worktrees)/i);
+      // With the owner, a number or the hash added on a clash, too.
+      const clashing = new Set([own]);
+      const withOwner = path.basename(
+        repositoryFolder(
+          root,
+          'p',
+          `git.example.com/a.fetching/${n}`,
+          clashing,
+        ),
+      );
+      expect(withOwner, n).not.toMatch(/\.(fetching|worktrees)/i);
+      clashing.add(withOwner);
+      const hashed = path.basename(
+        repositoryFolder(
+          root,
+          'p',
+          `git.example.com/a.fetching/${n}`,
+          clashing,
+        ),
+      );
+      expect(hashed, n).not.toMatch(/\.(fetching|worktrees)/i);
+    }
+  });
+
   it('refuses a project that is not a slug', () => {
     expect(() =>
       repositoryFolder(root, '../elsewhere', 'github.com/a/b', new Set()),

@@ -129,8 +129,11 @@ export class RepoRegistry {
    * `.shellie.yml`, when it has one, is read as for any repo. Refuses a folder already registered.
    */
   async addManaged(folder: string, connectionId: string | null): Promise<Repo> {
-    const top = await this.git.toplevel(await fs.realpath(folder));
-    if (!top) throw new Error(`${folder} is not a git repository`);
+    const real = await fs.realpath(folder);
+    const top = await this.git.toplevel(real);
+    // Not the checkout around it: a data folder inside a git checkout (a dev run) must never register that checkout.
+    if (!top || !samePath(top, real))
+      throw new Error(`${folder} is not a git repository`);
     const repo = await this.describe({
       id: randomUUID(),
       path: top,
@@ -252,11 +255,26 @@ export class RepoRegistry {
         throw new Error(
           `${repo.name} was not fetched by Shellie; its folder is only forgotten`,
         );
-      if (!isInsideWorkspaces(opts.root, repo.path))
+      // Compared as the disk has them now: a data folder reached through a link, or a parent swapped for one.
+      const real = await fs.realpath(repo.path).catch((e: unknown) => {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw e;
+      });
+      const root = await fs.realpath(opts.root).catch(() => opts.root);
+      if (
+        !isInsideWorkspaces(opts.root, repo.path) &&
+        !isInsideWorkspaces(root, repo.path)
+      )
         throw new Error(
           `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
         );
-      await removeTree(repo.path);
+      if (real !== null) {
+        if (!isInsideWorkspaces(root, real))
+          throw new Error(
+            `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
+          );
+        await removeTree(real);
+      }
     }
     await this.store.update((s) => {
       s.repos = s.repos.filter((r) => r.id !== id);
