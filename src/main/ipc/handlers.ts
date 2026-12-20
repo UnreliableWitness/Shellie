@@ -1121,14 +1121,22 @@ export function createHandlers(s: Services): Handlers {
     });
   };
 
-  /** `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. */
+  /** Everything a save refuses, writing nothing: the store's own refusals, then the token's account. */
+  const checkBeforeSave = async (input: ConnectionInput) => {
+    await s.connections.assertCanSave(input);
+    return checkConnection(input);
+  };
+
+  /**
+   * `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. Also the save of a
+   * connection made from a project page (`connectionForProject`, with `checkBeforeSave` for its dry run).
+   */
   const saveConnection = async (
     input: ConnectionInput,
     way?: 'sign-in' | 'token',
   ): Promise<Connection> => {
     // Verify with a throwaway client before anything is written, so a bad token never lands on disk.
-    await s.connections.assertCanSave(input);
-    const { user, uniqueName } = await checkConnection(input);
+    const { user, uniqueName } = await checkBeforeSave(input);
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
