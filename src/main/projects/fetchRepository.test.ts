@@ -113,12 +113,48 @@ describe('fetchRepository', () => {
       onProgress: (p) => progress.push(p),
     });
     expect(r).toEqual({ ok: true });
-    const receiving = progress
-      .filter((p) => p.step === 'receiving')
-      .map((p) => p.percent ?? -1);
-    expect(receiving.length).toBeGreaterThan(0);
-    expect(receiving.at(-1)).toBe(100);
-    expect(receiving).toEqual([...receiving].sort((a, b) => a - b));
+    // A fetch that worked always ends with the last step at 100, whatever git printed last.
+    expect(progress.at(-1)).toEqual({ step: 'checking-out', percent: 100 });
+    // Each step's percentages only go up, and the steps come in order.
+    const order = ['connecting', 'receiving', 'checking-out'];
+    for (let i = 1; i < progress.length; i++) {
+      const [a, b] = [progress[i - 1], progress[i]];
+      expect(order.indexOf(b.step)).toBeGreaterThanOrEqual(
+        order.indexOf(a.step),
+      );
+      if (a.step === b.step)
+        expect(b.percent ?? 0).toBeGreaterThan(a.percent ?? 0);
+    }
+  });
+
+  it('a fetch that worked ends at 100 even when git printed no progress', async () => {
+    const fake = {
+      run: async (
+        _cwd: string,
+        args: string[],
+        opts: { onStderr?: (t: string) => void } = {},
+      ) => {
+        opts.onStderr?.(
+          'Receiving objects:  40% (4/10)\rReceiving objects:  30% (3/10)\r',
+        );
+        mkdirSync(args.at(-1) as string, { recursive: true });
+        return '';
+      },
+    } as unknown as GitClient;
+    const progress: FetchProgress[] = [];
+    const r = await fetchRepository(deps({ git: fake }), {
+      address: 'https://github.com/contoso/api.git',
+      folder: target().folder,
+      defaultBranch: 'main',
+      signal: new AbortController().signal,
+      onProgress: (p) => progress.push(p),
+    });
+    expect(r).toEqual({ ok: true });
+    expect(progress).toEqual([
+      { step: 'connecting', percent: null },
+      { step: 'receiving', percent: 32 },
+      { step: 'checking-out', percent: 100 },
+    ]);
   });
 
   it('cancelled during the fetch leaves no folder and can be tried again', async () => {

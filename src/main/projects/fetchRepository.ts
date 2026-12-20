@@ -332,7 +332,12 @@ export async function fetchRepository(
             pending = lines.pop() ?? '';
             for (const line of lines) {
               const p = progressOf(line);
-              if (!p || (p.step === last.step && p.percent === last.percent))
+              // Never the same again, and never back within a step.
+              if (
+                !p ||
+                (p.step === last.step &&
+                  (p.percent ?? 0) <= (last.percent ?? 0))
+              )
                 continue;
               last = p;
               o.onProgress(p);
@@ -357,6 +362,9 @@ export async function fetchRepository(
     if (o.signal.aborted) throw new GitAbortedError('cancelled');
     await renameWithRetry(temp, o.folder);
     temp = null;
+    // Git may not print its last line (a small checkout, a loaded machine): a fetch that worked ends at 100.
+    if (last.step !== 'checking-out' || last.percent !== 100)
+      o.onProgress({ step: 'checking-out', percent: 100 });
     return note ? { ok: true, note } : { ok: true };
   } catch (e) {
     return failureOf(e, {
