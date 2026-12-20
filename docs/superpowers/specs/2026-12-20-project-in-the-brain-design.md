@@ -313,7 +313,7 @@ From the reviews and reports of step 1. Nothing here blocks step 2.
 
 From the reviews and reports of step 2a (change note `docs/changes/2026-12-21-project-join.md`).
 
-- Step 2b: the per-project computer check, tool versions and ranges, the check before a task, and editing sign-ins and bots in the Project view. A fetch that used the remote's default branch because the page's was missing should be flagged there.
+- Step 2b: the per-project computer check, tool versions and ranges, the check before a task, and editing sign-ins and bots in the Project view. A fetch that used the remote's default branch because the page's was missing should be flagged there. **Step 2b did all of it except the default-branch flag.**
 - Step 3 (task folders): a task's worktree sits beside a fetched repository (`repos/<repo>.worktrees/`). Decide where task folders go, and keep agents out of the clones.
 - After a keep, the old folder can come back as a second record when an agent works in it. Step 3 should settle which folder a task uses.
 - A finished task's pending worktree clean-up still points at the old folder after a keep.
@@ -325,3 +325,17 @@ From the reviews and reports of step 2a (change note `docs/changes/2026-12-21-pr
 - Nothing was tried on Windows beyond CI: long paths, removing a folder in use, ssh agents.
 - The join screen and the fetch cards were not looked at at 960 × 600, light and dark.
 - `join.ts` is about 960 lines. Its project part can move to `share/joinProject.ts`.
+
+## What step 2b left for step 3
+
+From the reviews and reports of step 2b (change note `docs/changes/2026-12-21-project-computer-check.md`).
+
+- Step 3 (task folders): the New task line reads the report's lines for the repository a task starts in. When tasks get their own folders, check that `repoIds` still names the right folder, and that a fork's folder is settled (see the next point).
+- Pointing an existing repository record at another folder is not possible. "Add the folder that has <name>'s address" makes a second record, and the fork's own record stays as a proposal. Step 3 should settle which folder a task uses and may add the re-point.
+- A fork is matched to its page by name. A fork renamed on the fork's side reads "not on this computer".
+- Child processes of a tool read that was cut off keep running, because the runner gives no process id. Add a tree kill with the pid if the Azure CLI's Python shows up as a leftover.
+- A tested bot model that OpenCode no longer offers still reads as set up.
+- Sign-ins on the project page are typed names. Step 3 or 4 should decide whether they get kinds.
+- A fetch that used the remote's default branch because the page's was missing is not flagged yet.
+- The computer check was not tried on Windows beyond CI, and the screens were not looked at in the app at 960 × 600, light and dark, until the walk named in the change note.
+- Minors for the final review are listed in the change note, under Known gaps.
