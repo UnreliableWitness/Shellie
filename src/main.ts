@@ -61,6 +61,7 @@ import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import {
+  botHere,
   createProjectReports,
   reportsHear,
   type ProjectReports,
@@ -98,7 +99,8 @@ import {
   startBots,
   type Bots,
 } from './main/bots/startBots';
-import { createBotHandlers } from './main/bots/botHandlers';
+import { createBotHandlers, stateOf } from './main/bots/botHandlers';
+import { readBotPages } from './main/bots/pages';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
@@ -1938,6 +1940,9 @@ async function boot(): Promise<void> {
     /** What the reports read from the handlers once they are made: the setup check's last report, the left-out list. */
     const reportSources = {
       setup: async (): Promise<SetupReport | null> => null,
+      recheck: async (_connectionId: string): Promise<SetupReport> => {
+        throw new Error('The setup check is not ready yet.');
+      },
       leftOut: async (_brainId: string): Promise<readonly string[]> => [],
     };
     const brainOfConnection = (connectionId: string) =>
@@ -1951,7 +1956,18 @@ async function boot(): Promise<void> {
       leftOut: (brainId) => reportSources.leftOut(brainId),
       fetchStates: (connectionId) => fetchQueue?.states(connectionId) ?? {},
       setup: () => reportSources.setup(),
-      bots: (connectionId) => botsOf(settings.get().bots, connectionId),
+      // Each bot as its card shows it, read from the bot pages once per brain commit.
+      bots: async (connectionId) => {
+        const brain = brainOfConnection(connectionId);
+        if (!brain) return {};
+        const s = botsOf(settings.get().bots, connectionId);
+        const { bots: pages } = await readBotPages(git, brain.path);
+        const tested = s.model !== null && s.testedModel === s.model;
+        return Object.fromEntries(
+          pages.map((b) => [b.id, botHere(stateOf(s, b), tested)]),
+        );
+      },
+      recheckSignIn: (connectionId) => reportSources.recheck(connectionId),
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
@@ -2014,6 +2030,13 @@ async function boot(): Promise<void> {
         env: process.env,
         platform,
       }),
+      setupReady: (check) => {
+        reportSources.setup = async () => check.cached();
+        reportSources.recheck = (connectionId) =>
+          check.recheck(`ado:${connectionId}`);
+      },
+      // Leaving a repository out (or proposing it again) changes what the brain's project reports say.
+      projectLeftOut: (brainId) => projectReports?.brainChanged(brainId),
       pulseReady: (f, snapshot) => {
         pulseLastRefreshAt = f;
         pulseSnapshot = snapshot;
@@ -2299,7 +2322,6 @@ async function boot(): Promise<void> {
         broadcast(event, payload);
       },
     });
-    reportSources.setup = () => handlers['setup:cached']();
     reportSources.leftOut = (brainId) =>
       handlers['brain:project:leftOut'](brainId);
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);

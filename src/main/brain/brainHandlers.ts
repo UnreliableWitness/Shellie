@@ -355,6 +355,8 @@ export type BrainHandlerDeps = {
   remoteUrl?: RemoteUrl;
   /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
   brainDeleted?: (connectionId: string | null) => void;
+  /** A repository was left out of the brain's project on this computer, or proposed again (the project reports). */
+  leftOutChanged?: (brainId: string) => void;
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
   /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
   signIn?: RepoSignInDeps;
@@ -2184,12 +2186,16 @@ export function createBrainHandlers(
         z.string().min(1).parse(id),
         IdentitiesSchema.optional().parse(fromWindow),
       ),
-    'brain:project:setLeftOut': (id, identity, out) =>
-      leftOut.set(
-        z.string().min(1).parse(id),
+    'brain:project:setLeftOut': async (id, identity, out) => {
+      const brainId = z.string().min(1).parse(id);
+      const list = await leftOut.set(
+        brainId,
         z.string().min(1).max(500).parse(identity),
         z.boolean().parse(out),
-      ),
+      );
+      d.leftOutChanged?.(brainId);
+      return list;
+    },
     'brain:discover': (connectionId, refresh) =>
       discoverCustomerBrains(joinDeps, connectionId, {
         cache: discovered,

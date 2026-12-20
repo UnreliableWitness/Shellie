@@ -8,7 +8,7 @@
  */
 import { mapLimit, withTimeout } from '../async';
 import { AGENT_LABELS, isAgentKind, type AgentId } from '../../shared/agents';
-import type { BotsSettings } from '../../shared/bots';
+import type { BotCardState } from '../../shared/botView';
 import type { Events } from '../../shared/ipc';
 import type { FetchState } from '../../shared/projectFetch';
 import {
@@ -68,8 +68,13 @@ export type ProjectReportDeps = {
   fetchStates: (connectionId: string) => Record<string, FetchState>;
   /** The setup check's last report, or null when it has not run; never a new check. */
   setup: () => Promise<SetupReport | null>;
-  /** This computer's bot settings for the connection's project. */
-  bots: (connectionId: string) => BotsSettings;
+  /** How each of the brain's bots stands on this computer (`botHere`), by id; a bot with no page is absent. */
+  bots: (connectionId: string) => Promise<Record<string, BotHere>>;
+  /**
+   * "Check again": the setup check probes the connection's sign-in line again (`recheck('ado:<id>')`) and gives its
+   * report. Absent: the cached line is used.
+   */
+  recheckSignIn?: (connectionId: string) => Promise<SetupReport>;
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
   tools: ToolVersionDeps;
   now: () => number;
@@ -394,10 +399,13 @@ function needLines(
     };
     if (!can) {
       const tool = knownTool(n.tool)?.name ?? n.tool.trim();
+      // Any version ("*" or nothing) says only the tool.
+      const range = n.range.trim();
+      const any = range === '' || range === '*';
       return {
         ...base,
         state: 'self-check' as const,
-        text: `Check this yourself: ${tool} ${n.range.trim()}.`,
+        text: `Check this yourself: ${tool}${any ? '' : ` ${range}`}.`,
         fix: null,
       };
     }
@@ -500,13 +508,32 @@ function agentLine(setup: SetupReport | null): ReportLine {
   };
 }
 
-/** Whether a bot runs on this computer: bots are switched on for the project, it is accepted and not switched off. */
-const setUpHere = (s: BotsSettings, id: string) =>
-  s.enabled && Object.hasOwn(s.accepted, id) && !s.off.includes(id);
+/** How a bot the project expects stands on this computer. */
+export type BotHere =
+  /** It runs here: switched on, ticked, and the bots' model was tested. */
+  | 'on'
+  /** It would run here once the person looks: its tick is out of date, or the model was not tested. */
+  | 'waits'
+  /** Bots are off here, or this one is switched off or has no page. */
+  | 'not-on';
 
-function botsLine(expected: string[], s: BotsSettings | null): ReportLine {
+/**
+ * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether the bots' model was tested:
+ * without one, no bot of the project runs (the scheduler's `model-missing`).
+ */
+export function botHere(card: BotCardState, modelTested: boolean): BotHere {
+  if (card === 'needs-tick') return 'waits';
+  if (card !== 'on') return 'not-on';
+  return modelTested ? 'on' : 'waits';
+}
+
+/** The bots line: how many of the bots the page expects run here, and how many wait for the person. */
+export function botsLine(
+  expected: string[],
+  states: Record<string, BotHere> | null,
+): ReportLine {
   const base = { id: 'bots', about: 'bots' as const };
-  if (!s)
+  if (!states)
     return {
       ...base,
       state: 'unknown',
@@ -514,55 +541,95 @@ function botsLine(expected: string[], s: BotsSettings | null): ReportLine {
       fix: null,
     };
   const n = expected.length;
-  const here = expected.filter((id) => setUpHere(s, id)).length;
-  const bots = n === 1 ? 'The bot' : n === 2 ? 'Both bots' : `All ${n} bots`;
+  const of = (h: BotHere) =>
+    expected.filter((id) => (states[id] ?? 'not-on') === h).length;
+  const on = of('on');
+  const waits = of('waits');
+  const be = (k: number) => (k === 1 ? 'is' : 'are');
   const text =
-    here === n
-      ? `${bots} the project expects ${n === 1 ? 'is' : 'are'} set up here.`
+    on === n
+      ? `${n === 1 ? 'The bot' : n === 2 ? 'Both bots' : `All ${n} bots`} the project expects ${be(n)} set up here.`
       : n === 1
-        ? 'The bot the project expects is not set up here.'
-        : here === 0
+        ? waits
+          ? 'The bot the project expects waits for you to look at it.'
+          : 'The bot the project expects is not set up here.'
+        : on === 0 && waits === 0
           ? `None of the ${n} bots the project expects are set up here.`
-          : `${here} of the ${n} bots the project expects ${here === 1 ? 'is' : 'are'} set up here.`;
+          : `Of the ${n} bots the project expects, ${on === 0 ? 'none' : on} ${be(on === 0 ? 1 : on)} set up here${
+              waits
+                ? ` and ${waits} ${waits === 1 ? 'waits' : 'wait'} for you to look at ${waits === 1 ? 'it' : 'them'}`
+                : ''
+            }.`;
   // Bots run on the computers the team chose: one not set up here is said, never a problem to fix.
   return {
     ...base,
     state: 'ok',
     text,
-    fix: here === n ? null : { kind: 'bots' },
+    fix: on === n ? null : { kind: 'bots' },
   };
 }
 
+/** This computer's bots of the project: each bot's state here, by id; ids with no page are absent. */
+const botStates = async (
+  d: ProjectReportDeps,
+  connectionId: string,
+): Promise<Record<string, BotHere> | null> =>
+  timed(() => d.bots(connectionId), d.limits?.partMs ?? PART_MS);
+
 // --- The report -----------------------------------------------------------------------------------------------
+
+/** A report as built, with the bot ids its project page expects (the bots line is refreshed alone from them). */
+type Built = { report: ProjectReport | null; bots: string[] };
 
 /**
  * The connection's project report, built now; null when the connection has no brain here or its brain has no project
- * page. Never throws.
+ * page. Never throws. `fresh`: the person asks again, so the tracker's sign-in is checked again and the tools are
+ * read again. `asked`: a build a person asked for, which sends the telemetry event (a rebuild from an event does not).
  */
 export async function buildProjectReport(
   d: ProjectReportDeps,
   connectionId: string,
-  o: { fresh?: boolean } = {},
+  o: { fresh?: boolean; asked?: boolean } = {},
 ): Promise<ProjectReport | null> {
+  return (await build(d, connectionId, o)).report;
+}
+
+async function build(
+  d: ProjectReportDeps,
+  connectionId: string,
+  o: { fresh?: boolean; asked?: boolean },
+): Promise<Built> {
   const brain = tried(() => d.brainOf(connectionId));
-  if (!brain) return null;
-  const setupRead = d
-    .setup()
-    .then((s) => s ?? null)
-    .catch(() => null);
+  if (!brain) return { report: null, bots: [] };
+  const partMs = d.limits?.partMs ?? PART_MS;
+  const cached = () =>
+    d
+      .setup()
+      .then((s) => s ?? null)
+      .catch(() => null);
+  // "Check again": the sign-in is checked anew first (its own time limit); one that cannot be is "could not be checked".
+  const recheck = o.fresh ? d.recheckSignIn : undefined;
+  const setupRead: Promise<{
+    setup: SetupReport | null;
+    signIn: SetupReport | null;
+  }> = recheck
+    ? timed(() => recheck(connectionId), partMs).then(async (r) =>
+        r ? { setup: r, signIn: r } : { setup: await cached(), signIn: null },
+      )
+    : cached().then((s) => ({ setup: s, signIn: s }));
   const pages = await timed(
     () => (d.pages ?? readShelliePages)(brain.path),
     d.limits?.pagesMs ?? PAGES_MS,
   );
-  const finish = (lines: ReportLine[]): ProjectReport => {
+  const finish = (lines: ReportLine[], bots: string[] = []): Built => {
     const report: ProjectReport = {
       connectionId,
       at: new Date(d.now()).toISOString(),
       lines,
       summary: reportSummary(lines),
     };
-    sendEvent(d, lines);
-    return report;
+    if (o.asked) sendEvent(d, lines);
+    return { report, bots };
   };
   if (!pages)
     return finish([
@@ -573,9 +640,9 @@ export async function buildProjectReport(
         text: 'The project’s pages could not be checked.',
         fix: null,
       },
-      signInLine(connectionId, await setupRead, null),
+      signInLine(connectionId, (await setupRead).signIn, null),
     ]);
-  if (pages.project === null) return null;
+  if (pages.project === null) return { report: null, bots: [] };
 
   const project = readProjectPage(pages.project);
   const facts = project.ok ? project.facts : null;
@@ -601,9 +668,11 @@ export async function buildProjectReport(
   const pagesFit = pagesLine(project.ok, broken, repos.length);
   // A page that does not fit: nothing that depends on the pages is said.
   if (pagesFit.state !== 'ok' || !facts)
-    return finish([pagesFit, signInLine(connectionId, await setupRead, facts)]);
+    return finish([
+      pagesFit,
+      signInLine(connectionId, (await setupRead).signIn, facts),
+    ]);
 
-  const partMs = d.limits?.partMs ?? PART_MS;
   const all = tried(() => d.repos()) ?? [];
   // The connection's own folders first: one of them stands for an identity two folders share.
   const ordered = [...all].sort(
@@ -628,25 +697,20 @@ export async function buildProjectReport(
     }),
   }));
   const present = repoLines.filter((r) => r.here).map((r) => r.p);
-  const [versions, setup] = await Promise.all([
+  const [versions, { setup, signIn }, bots] = await Promise.all([
     readTools(d, present, !!o.fresh),
     setupRead,
+    facts.bots.length ? botStates(d, connectionId) : null,
   ]);
   const lines: ReportLine[] = [
     pagesFit,
-    signInLine(connectionId, setup, facts),
+    signInLine(connectionId, signIn, facts),
     ...repoLines.map((r) => r.line),
     ...present.flatMap((p) => needLines(p, versions, setup)),
     agentLine(setup),
   ];
-  if (facts.bots.length)
-    lines.push(
-      botsLine(
-        facts.bots,
-        tried(() => d.bots(connectionId)),
-      ),
-    );
-  return finish(lines);
+  if (facts.bots.length) lines.push(botsLine(facts.bots, bots));
+  return finish(lines, facts.bots);
 }
 
 function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
@@ -667,15 +731,29 @@ function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
 
 // --- The keep -------------------------------------------------------------------------------------------------
 
+/** A build asked for while another runs: it runs once, after it. */
+type Next = {
+  fresh: boolean;
+  asked: boolean;
+  done: Promise<ProjectReport | null>;
+  resolve: (r: ProjectReport | null | Promise<ProjectReport | null>) => void;
+};
+
 type Kept = {
   /** Built at least once (the report may be null: no brain or no project page). */
   built: boolean;
   report: ProjectReport | null;
+  /** The bot ids the project page expected at the last build. */
+  bots: string[];
   /** Something changed since it was built. */
   stale: boolean;
   building: Promise<ProjectReport | null> | null;
-  /** A change arrived while building: built once more after. */
-  again: boolean;
+  next: Next | null;
+  /** Counts builds and bots refreshes: a result older than the kept one is dropped. */
+  seq: number;
+  applied: number;
+  /** The bots changed while a build ran: their line is refreshed after it. */
+  botsAgain: boolean;
 };
 
 export type ProjectReports = ReturnType<typeof createProjectReports>;
@@ -683,40 +761,59 @@ export type ProjectReports = ReturnType<typeof createProjectReports>;
 /**
  * The reports, kept per connection. A report is built when first asked for, and built again in the background when
  * something it reads changes (`changed`, `brainChanged`, `fetchesChanged`) once it was asked for; each build ends
- * with `d.changed`. Asks while one builds share it; `fresh` (the person asks again) builds anew and reads the tools'
- * versions again.
+ * with `d.changed`. One build runs at a time per connection: asks while one runs share it, and what is asked during it
+ * (a change, a fresh ask) runs once after it. `fresh` (the person asks again) checks the sign-in and reads the tools
+ * again. `botsChanged` refreshes only the bots line, and tells only when it changed.
  */
 export function createProjectReports(d: ProjectReportDeps) {
   const kept = new Map<string, Kept>();
   /** The fetch states last seen per connection, without their progress: only a change of state rebuilds. */
   const fetchesSeen = new Map<string, string>();
 
-  const build = (
+  const apply = (connectionId: string, k: Kept, seq: number, b: Built) => {
+    if (seq < k.applied) return;
+    k.applied = seq;
+    k.report = b.report;
+    k.bots = b.bots;
+    k.built = true;
+    tried(() => d.changed(connectionId));
+  };
+
+  const start = (
     connectionId: string,
     k: Kept,
-    fresh: boolean,
+    o: { fresh: boolean; asked: boolean },
   ): Promise<ProjectReport | null> => {
     k.stale = false;
-    const run = buildProjectReport(d, connectionId, { fresh })
-      .catch((e: unknown) => {
-        console.warn('[projects] the project report was not built', e);
-        return k.report;
-      })
-      .then((report) => {
-        k.report = report;
-        k.built = true;
-        tried(() => d.changed(connectionId));
-        return report;
-      })
+    const seq = ++k.seq;
+    const run = build(d, connectionId, o)
+      .then((b) => apply(connectionId, k, seq, b))
+      .catch((e: unknown) =>
+        console.warn('[projects] the project report was not built', e),
+      )
+      .then(() => k.report)
       .finally(() => {
-        if (k.building === run) k.building = null;
-        if (k.again) {
-          k.again = false;
-          void build(connectionId, k, false);
-        }
+        k.building = null;
+        const next = k.next;
+        k.next = null;
+        if (next) next.resolve(start(connectionId, k, next));
+        else if (k.botsAgain) refreshBots(connectionId, k);
       });
     k.building = run;
     return run;
+  };
+
+  /** Runs once after the build under way; a fresh or asked one makes the queued build so. */
+  const queue = (k: Kept, fresh: boolean, asked: boolean) => {
+    if (!k.next) {
+      let resolve: Next['resolve'] = () => {};
+      const done = new Promise<ProjectReport | null>((r) => (resolve = r));
+      k.next = { fresh, asked, done, resolve };
+    } else {
+      k.next.fresh ||= fresh;
+      k.next.asked ||= asked;
+    }
+    return k.next.done;
   };
 
   const entry = (connectionId: string): Kept => {
@@ -725,9 +822,13 @@ export function createProjectReports(d: ProjectReportDeps) {
       k = {
         built: false,
         report: null,
+        bots: [],
         stale: false,
         building: null,
-        again: false,
+        next: null,
+        seq: 0,
+        applied: 0,
+        botsAgain: false,
       };
       kept.set(connectionId, k);
     }
@@ -739,9 +840,29 @@ export function createProjectReports(d: ProjectReportDeps) {
     // Never asked for: built when it is.
     if (!k) return;
     k.stale = true;
-    if (k.building) k.again = true;
-    else void build(connectionId, k, false);
+    if (k.building) void queue(k, false, false);
+    else void start(connectionId, k, { fresh: false, asked: false });
   };
+
+  /** The bots line alone, from the bots' states now: the report is told only when the line changed. */
+  function refreshBots(connectionId: string, k: Kept): void {
+    k.botsAgain = false;
+    const report = k.report;
+    if (!report || !k.bots.length) return;
+    const seq = ++k.seq;
+    const expected = k.bots;
+    void botStates(d, connectionId).then((states) => {
+      // A build began or ended meanwhile: it has the bots as they are.
+      if (k.building || seq < k.applied || k.report !== report) return;
+      const line = botsLine(expected, states);
+      const was = report.lines.find((l) => l.id === 'bots');
+      if (was && JSON.stringify(was) === JSON.stringify(line)) return;
+      const lines = report.lines.map((l) => (l.id === 'bots' ? line : l));
+      k.applied = seq;
+      k.report = { ...report, lines, summary: reportSummary(lines) };
+      tried(() => d.changed(connectionId));
+    });
+  }
 
   return {
     /** The connection's report: the kept one while nothing changed, else built now. */
@@ -750,23 +871,30 @@ export function createProjectReports(d: ProjectReportDeps) {
       o: { fresh?: boolean } = {},
     ): Promise<ProjectReport | null> {
       const k = entry(connectionId);
-      if (o.fresh)
-        return k.building
-          ? k.building.then(() => build(connectionId, k, true))
-          : build(connectionId, k, true);
-      if (k.building) return k.building;
-      if (k.built && !k.stale) return Promise.resolve(k.report);
-      return build(connectionId, k, false);
+      const fresh = !!o.fresh;
+      if (k.building)
+        return fresh || k.stale ? queue(k, fresh, fresh) : k.building;
+      if (k.built && !k.stale && !fresh) return Promise.resolve(k.report);
+      // The first build of a view and "Check again" are a person's asks; a stale one rebuilt on an ask is not.
+      return start(connectionId, k, { fresh, asked: fresh || !k.built });
     },
     /** The last report built, or null; never starts a build. */
     kept: (connectionId: string): ProjectReport | null =>
       kept.get(connectionId)?.report ?? null,
     changed,
-    /** Something every report reads changed: a sign-in, the setup check, the registered repositories, the bots. */
+    /** Something every report reads changed: a sign-in, the setup check, the registered repositories. */
     changedAll(): void {
       for (const id of kept.keys()) changed(id);
     },
-    /** A brain's files changed: the reports of the connections whose brain it is. */
+    /** The bots changed (or a bot pass ran): only the bots lines, never the tools. */
+    botsChanged(): void {
+      for (const [id, k] of kept) {
+        if (!k.built || !k.bots.length) continue;
+        if (k.building) k.botsAgain = true;
+        else refreshBots(id, k);
+      }
+    },
+    /** A brain's files or its left-out list changed: the reports of the connections whose brain it is. */
     brainChanged(brainId: string): void {
       for (const id of kept.keys())
         if (tried(() => d.brainOf(id))?.id === brainId) changed(id);
@@ -789,12 +917,12 @@ export function createProjectReports(d: ProjectReportDeps) {
 
 /**
  * What a broadcast event means for the kept reports: a brain's files, a fetch's state, or something every report reads
- * (the setup check's lines, the connections, the registered repositories and their remotes, the bots).
+ * (the setup check's lines, the connections, the registered repositories and their remotes), or the bots alone.
  */
 export function reportsHear<K extends keyof Events>(
   reports: Pick<
     ProjectReports,
-    'brainChanged' | 'fetchesChanged' | 'changedAll'
+    'brainChanged' | 'fetchesChanged' | 'changedAll' | 'botsChanged'
   >,
   event: K,
   payload: Events[K],
@@ -807,8 +935,9 @@ export function reportsHear<K extends keyof Events>(
   } else if (
     event === 'setup:changed' ||
     event === 'connections:changed' ||
-    event === 'repos:changed' ||
-    event === 'bot:changed'
+    event === 'repos:changed'
   )
     reports.changedAll();
+  // Sent at the end of every bot pass and when a run starts or ends: the bots line alone.
+  else if (event === 'bot:changed') reports.botsChanged();
 }

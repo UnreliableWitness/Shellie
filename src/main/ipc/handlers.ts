@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
   noProjectHandlers,
@@ -554,6 +555,13 @@ export type Services = {
     lastRefreshAt: () => number | null,
     snapshot: () => Promise<PulseSnapshot>,
   ) => void;
+  /** Told once with the setup check's last report and its one-line probe (the project reports read them). */
+  setupReady?: (check: {
+    cached: () => SetupReport | null;
+    recheck: (id: SetupCheckId) => Promise<SetupReport>;
+  }) => void;
+  /** A repository was left out of a brain's project on this computer, or proposed again. */
+  projectLeftOut?: (brainId: string) => void;
   /** Told when the pulse snapshot changed (a pull request completed, say). */
   pulseChanged?: () => void;
   budget?: BudgetService;
@@ -1062,6 +1070,10 @@ export function createHandlers(s: Services): Handlers {
     onChanged: (r) => s.broadcast('setup:changed', r),
     event: (name, props) => tel.event(name, props),
   });
+  s.setupReady?.({
+    cached: () => setupCheck.cached(),
+    recheck: (id) => setupCheck.recheck(id),
+  });
   const setupFixes =
     s.setupFixes ??
     createSetupFixes({
@@ -1378,6 +1390,7 @@ export function createHandlers(s: Services): Handlers {
     brainDeleted: (connectionId) => {
       if (connectionId) s.projectGone?.(connectionId, 'brain');
     },
+    leftOutChanged: (brainId) => s.projectLeftOut?.(brainId),
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,

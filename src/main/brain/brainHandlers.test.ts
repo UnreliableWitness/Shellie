@@ -242,6 +242,19 @@ describe('brain handlers', () => {
     await fs.rm(userData, { recursive: true, force: true });
   });
 
+  it('tells when a repository is left out of a brain’s project, or proposed again', async () => {
+    const told: string[] = [];
+    h = createBrainHandlers({ ...deps, leftOutChanged: (id) => told.push(id) });
+    expect(
+      await h['brain:project:setLeftOut']('b1', 'github.com/acme/api', true),
+    ).toEqual(['github.com/acme/api']);
+    expect(told).toEqual(['b1']);
+    expect(
+      await h['brain:project:setLeftOut']('b1', 'github.com/acme/api', false),
+    ).toEqual([]);
+    expect(told).toEqual(['b1', 'b1']);
+  });
+
   it('has no join link for a brain shared through a Teams folder', async () => {
     const v = await h['brain:create'](NEW);
     await brains.patch(v.id, {

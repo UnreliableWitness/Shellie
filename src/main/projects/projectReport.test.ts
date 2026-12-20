@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultBots, type BotsSettings } from '../../shared/bots';
 import type { FetchState } from '../../shared/projectFetch';
 import {
   writeProjectPage,
@@ -17,9 +16,11 @@ import type { ShelliePages } from '../brain/project/pages';
 import type { Platform } from '../platform/Platform';
 import type { ProbeRunner } from '../services/agentDetector';
 import {
+  botHere,
   buildProjectReport,
   createProjectReports,
   reportsHear,
+  type BotHere,
   type ProjectReportDeps,
 } from './projectReport';
 
@@ -123,7 +124,8 @@ type Setup = {
   leftOut?: string[] | (() => Promise<string[]>);
   fetches?: Record<string, FetchState>;
   setup?: SetupReport | null;
-  bots?: BotsSettings;
+  bots?: Record<string, BotHere>;
+  recheck?: () => Promise<SetupReport>;
   outputs?: Outputs;
   brain?: { id: string; path: string } | null;
 };
@@ -163,7 +165,8 @@ function deps(s: Setup = {}) {
       typeof s.leftOut === 'function' ? s.leftOut() : (s.leftOut ?? []),
     fetchStates: () => s.fetches ?? {},
     setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
-    bots: () => s.bots ?? defaultBots(),
+    bots: vi.fn(async () => s.bots ?? {}),
+    ...(s.recheck && { recheckSignIn: s.recheck }),
     tools: {
       run,
       platform: fakePlatform,
@@ -215,7 +218,7 @@ describe('buildProjectReport', () => {
         'node --version': { code: 0, stdout: 'v22.3.0\n', stderr: '' },
       },
     });
-    const r = await buildProjectReport(d, CONN);
+    const r = await buildProjectReport(d, CONN, { asked: true });
     expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
       ['pages', 'ok'],
       ['sign-in', 'ok'],
@@ -658,13 +661,22 @@ describe('buildProjectReport', () => {
     });
 
     it('a tool outside the table is never run', async () => {
-      const base = await twoRepos([{ tool: 'bash', range: '5' }], []);
+      const base = await twoRepos(
+        [
+          { tool: 'bash', range: '5' },
+          { tool: 'maven', range: '*' },
+        ],
+        [],
+      );
       const { d, ran } = deps(base);
       const r = await buildProjectReport(d, CONN);
       expect(line(r, `need:${API_ID}:bash`)).toMatchObject({
         state: 'self-check',
         text: 'Check this yourself: bash 5.',
       });
+      expect(line(r, `need:${API_ID}:maven`).text).toBe(
+        'Check this yourself: maven.',
+      );
       expect(ran).toEqual([]);
     });
 
@@ -775,54 +787,67 @@ describe('buildProjectReport', () => {
   });
 
   describe('bots', () => {
-    it('how many of the bots the page expects are set up here', async () => {
-      const pages = pagesOf(projectFacts({ bots: ['triage', 'keeper'] }), {});
-      const none = await buildProjectReport(deps({ pages }).d, CONN);
-      expect(line(none, 'bots')).toMatchObject({
+    const pages = pagesOf(projectFacts({ bots: ['triage', 'keeper'] }), {});
+    const botsText = async (bots: Record<string, BotHere>) =>
+      line(await buildProjectReport(deps({ pages, bots }).d, CONN), 'bots');
+
+    it('a bot is on here only when its card is on and the model was tested', () => {
+      expect(botHere('on', true)).toBe('on');
+      expect(botHere('on', false)).toBe('waits');
+      expect(botHere('needs-tick', true)).toBe('waits');
+      expect(botHere('off-here', true)).toBe('not-on');
+      expect(botHere('not-on', true)).toBe('not-on');
+    });
+
+    it('says how many are set up, and how many wait for the person, never starting with a digit', async () => {
+      expect(await botsText({ triage: 'on', keeper: 'on' })).toMatchObject({
+        state: 'ok',
+        text: 'Both bots the project expects are set up here.',
+        fix: null,
+      });
+      expect(await botsText({})).toMatchObject({
         state: 'ok',
         text: 'None of the 2 bots the project expects are set up here.',
         fix: { kind: 'bots' },
       });
-      const one = await buildProjectReport(
-        deps({
-          pages,
-          bots: {
-            ...defaultBots(),
-            enabled: true,
-            accepted: { triage: 'g', keeper: 'g' },
-            off: ['keeper'],
-          },
-        }).d,
-        CONN,
-      );
-      expect(line(one, 'bots').text).toBe(
-        '1 of the 2 bots the project expects is set up here.',
-      );
-      const all = await buildProjectReport(
-        deps({
-          pages,
-          bots: {
-            ...defaultBots(),
-            enabled: true,
-            accepted: { triage: 'g', keeper: 'g' },
-          },
-        }).d,
-        CONN,
-      );
-      expect(line(all, 'bots')).toMatchObject({
-        text: 'Both bots the project expects are set up here.',
-        fix: null,
+      expect(await botsText({ triage: 'on', keeper: 'not-on' })).toMatchObject({
+        state: 'ok',
+        text: 'Of the 2 bots the project expects, 1 is set up here.',
+        fix: { kind: 'bots' },
       });
-      const off = await buildProjectReport(
-        deps({
-          pages,
-          bots: { ...defaultBots(), accepted: { triage: 'g', keeper: 'g' } },
-        }).d,
-        CONN,
+      expect(await botsText({ triage: 'on', keeper: 'waits' })).toMatchObject({
+        state: 'ok',
+        text: 'Of the 2 bots the project expects, 1 is set up here and 1 waits for you to look at it.',
+        fix: { kind: 'bots' },
+      });
+      expect((await botsText({ triage: 'waits', keeper: 'waits' })).text).toBe(
+        'Of the 2 bots the project expects, none is set up here and 2 wait for you to look at them.',
       );
-      expect(line(off, 'bots').text).toBe(
-        'None of the 2 bots the project expects are set up here.',
+      const one = pagesOf(projectFacts({ bots: ['triage'] }), {});
+      const only = async (bots: Record<string, BotHere>) =>
+        line(
+          await buildProjectReport(deps({ pages: one, bots }).d, CONN),
+          'bots',
+        ).text;
+      expect(await only({ triage: 'on' })).toBe(
+        'The bot the project expects is set up here.',
       );
+      expect(await only({ triage: 'waits' })).toBe(
+        'The bot the project expects waits for you to look at it.',
+      );
+      expect(await only({})).toBe(
+        'The bot the project expects is not set up here.',
+      );
+      const three = pagesOf(projectFacts({ bots: ['a', 'b', 'c'] }), {});
+      expect(
+        line(
+          await buildProjectReport(
+            deps({ pages: three, bots: { a: 'on', b: 'on', c: 'on' } }).d,
+            CONN,
+          ),
+          'bots',
+        ).text,
+      ).toBe('All 3 bots the project expects are set up here.');
     });
 
     it('no line when the page expects no bots', async () => {
@@ -837,6 +862,7 @@ describe('buildProjectReport', () => {
     d.bots = () => {
       throw new Error('boom');
     };
+    d.recheckSignIn = undefined;
     d.fetchStates = () => {
       throw new Error('boom');
     };
@@ -954,6 +980,134 @@ describe('createProjectReports', () => {
     await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(4));
   });
 
+  it('bot ticks with nothing changed: no event, no tool read, no telemetry, no page read', async () => {
+    const api = await folder('api');
+    const { d, changed, events, run } = deps({
+      pages: pagesOf(projectFacts({ bots: ['triage'] }), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+        ]),
+      }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: API },
+      bots: { triage: 'on' },
+    });
+    const pages = vi.spyOn(d, 'pages');
+    const reports = createProjectReports(d);
+    const first = await reports.report(CONN);
+    expect([changed.length, events.length, run.mock.calls.length]).toEqual([
+      1, 1, 1,
+    ]);
+    for (let i = 0; i < 5; i++) reports.botsChanged();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changed).toHaveLength(1);
+    expect(events).toHaveLength(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(pages).toHaveBeenCalledTimes(1);
+    expect(reports.kept(CONN)).toBe(first);
+  });
+
+  it('a bot tick that changed the bots refreshes only the bots line and tells once', async () => {
+    const states: Record<string, BotHere> = { triage: 'waits' };
+    const { d, changed, events } = deps({
+      pages: pagesOf(projectFacts({ bots: ['triage'] }), {}),
+    });
+    d.bots = async () => ({ ...states });
+    const pages = vi.spyOn(d, 'pages');
+    const reports = createProjectReports(d);
+    const first = await reports.report(CONN);
+    expect(line(first, 'bots').fix).toEqual({ kind: 'bots' });
+    states.triage = 'on';
+    reports.botsChanged();
+    await vi.waitFor(() => expect(changed).toHaveLength(2));
+    const now = reports.kept(CONN);
+    expect(line(now, 'bots')).toMatchObject({
+      text: 'The bot the project expects is set up here.',
+      fix: null,
+    });
+    expect(now?.lines.filter((l) => l.id !== 'bots')).toEqual(
+      first?.lines.filter((l) => l.id !== 'bots'),
+    );
+    expect(pages).toHaveBeenCalledTimes(1);
+    expect(events).toHaveLength(1);
+    // The same again: nothing to tell.
+    reports.botsChanged();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(changed).toHaveLength(2);
+  });
+
+  it('telemetry only for the builds a person asked for: the first and Check again', async () => {
+    const { d, events, changed } = deps();
+    const reports = createProjectReports(d);
+    await reports.report(CONN);
+    reports.changedAll();
+    await vi.waitFor(() => expect(changed).toHaveLength(2));
+    // A stale report asked for again by the view is not a person's ask either.
+    reports.changed(CONN);
+    await vi.waitFor(() => expect(changed).toHaveLength(3));
+    expect(events).toHaveLength(1);
+    await reports.report(CONN, { fresh: true });
+    expect(events).toHaveLength(2);
+  });
+
+  it('fresh asks during a build run once after it, never side by side, and the newest result is kept', async () => {
+    let release: () => void = () => {};
+    let running = 0;
+    let most = 0;
+    const { d } = deps();
+    const pages = d.pages!;
+    let calls = 0;
+    d.pages = async (dir) => {
+      calls++;
+      running++;
+      most = Math.max(most, running);
+      if (calls === 1) await new Promise<void>((r) => (release = r));
+      else await new Promise((r) => setTimeout(r, 5));
+      running--;
+      return pages(dir);
+    };
+    let at = 0;
+    d.now = () => ++at;
+    const reports = createProjectReports(d);
+    const first = reports.report(CONN);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    reports.changed(CONN);
+    const asks = [
+      reports.report(CONN, { fresh: true }),
+      reports.report(CONN, { fresh: true }),
+      reports.report(CONN, { fresh: true }),
+    ];
+    release();
+    await first;
+    const after = await Promise.all(asks);
+    expect(calls).toBe(2);
+    expect(most).toBe(1);
+    expect(new Set(after).size).toBe(1);
+    expect(reports.kept(CONN)).toBe(after[0]);
+    expect(after[0]?.at).not.toBe((await first)?.at);
+  });
+
+  it('Check again asks for the sign-in anew; a sign-in that cannot be checked again is unknown', async () => {
+    const recheck = vi.fn(async () =>
+      setupWith(check('claude', 'ok'), check(`ado:${CONN}`, 'ok')),
+    );
+    const { d } = deps({
+      setup: setupWith(check('claude', 'ok'), check(`ado:${CONN}`, 'refused')),
+      recheck,
+    });
+    const reports = createProjectReports(d);
+    expect(line(await reports.report(CONN), 'sign-in').state).toBe('refused');
+    expect(recheck).not.toHaveBeenCalled();
+    const fixed = await reports.report(CONN, { fresh: true });
+    expect(recheck).toHaveBeenCalledWith(CONN);
+    expect(line(fixed, 'sign-in').state).toBe('ok');
+    recheck.mockImplementation(() => new Promise(() => {}));
+    const late = await reports.report(CONN, { fresh: true });
+    expect(line(late, 'sign-in').state).toBe('unknown');
+    // The rest of the setup report still comes from the cached one.
+    expect(line(late, 'agent').state).toBe('ok');
+  });
+
   it('a null report (no brain) is kept too', async () => {
     const { d } = deps({ brain: null });
     const reports = createProjectReports(d);
@@ -968,6 +1122,7 @@ describe('reportsHear', () => {
       brainChanged: vi.fn(),
       fetchesChanged: vi.fn(),
       changedAll: vi.fn(),
+      botsChanged: vi.fn(),
     };
     reportsHear(r, 'brain:changed', { brainId: 'b1' });
     reportsHear(r, 'project:fetchChanged', { connectionId: CONN, states: {} });
@@ -979,6 +1134,7 @@ describe('reportsHear', () => {
     reportsHear(r, 'tasks:changed', []);
     expect(r.brainChanged).toHaveBeenCalledWith('b1');
     expect(r.fetchesChanged).toHaveBeenCalledWith(CONN, {});
-    expect(r.changedAll).toHaveBeenCalledTimes(4);
+    expect(r.changedAll).toHaveBeenCalledTimes(3);
+    expect(r.botsChanged).toHaveBeenCalledTimes(1);
   });
 });
