@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -430,7 +431,9 @@ describe('FetchQueue', () => {
         ).remoteUrl;
       for (const name of ['api', 'web', 'docs']) {
         const folder = path.join(root, 'own', name);
-        mkdirSync(folder, { recursive: true });
+        // A clone as the cache sees it: a git settings file to stat.
+        mkdirSync(path.join(folder, '.git'), { recursive: true });
+        writeFileSync(path.join(folder, '.git', 'config'), '[core]\n');
         t.repos.push({ id: name, path: folder, connectionId: 'a' });
         t.remotes.set(folder, `https://github.com/acme/${name}`);
       }

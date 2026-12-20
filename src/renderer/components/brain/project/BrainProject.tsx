@@ -240,8 +240,8 @@ export function BrainProject({
   /** The brain's jobs: a pass that works out how the repositories relate shows as under way. */
   jobs?: BrainJob[];
   /**
-   * The view is kept mounted but not shown (another view of the brain is open): a change of the brain is read once
-   * when it shows again, not on every change.
+   * The view is kept mounted but not shown (another view of the brain is open): the suggestions are read once when it
+   * shows again, and the cards keep what they showed; the view itself is still read, for the header's offer.
    */
   hidden?: boolean;
 }) {
@@ -251,11 +251,20 @@ export function BrainProject({
     () => takeOfferRead(brainId) ?? api().invoke('brain:project:get', brainId),
     [brainId],
   );
+  // The view is read on every change of the brain even while hidden: the header's "Describe the project" follows it
+  // (`onView`). The cards keep the view they last showed until the Project view is shown again.
   const {
-    value: view,
+    value: latest,
     error: failed,
     reload,
-  } = useBrainQuery<ProjectView>(ready ? load : null, brainId, hidden);
+  } = useBrainQuery<ProjectView>(ready ? load : null, brainId);
+  const shown = useRef<ProjectView | null>(null);
+  if (!hidden || shown.current === null) shown.current = latest;
+  const view = shown.current;
+  useEffect(() => {
+    if (latest) onView?.(latest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `onView` is the screen's: a new one reports nothing new
+  }, [latest]);
   // The person's edits, by page path; a card without one shows the view's facts.
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   // The edits as last rendered, for the effect that lays them over a new view.
@@ -332,7 +341,6 @@ export function BrainProject({
   const laidIn = useRef(new Set<string>());
   useEffect(() => {
     if (!view) return;
-    onView?.(view);
     setAt(new Date());
     lastRead.current = Date.now();
     const w = waiting.current;

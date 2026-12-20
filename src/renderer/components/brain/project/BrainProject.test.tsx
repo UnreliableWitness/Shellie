@@ -13,6 +13,7 @@ import {
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
 import { BrainProject } from './BrainProject';
+import { ProjectOfferChip, useProjectOffer } from './ProjectOffer';
 
 function setup(
   view: ProjectView = projectView(),
@@ -904,7 +905,7 @@ describe('BrainProject after the app walk', () => {
     });
   });
 
-  it('reads nothing while hidden, and the view once when it shows again after the brain changed', async () => {
+  it('while hidden reads the view for the header but not the suggestions, and the suggestions once when shown again', async () => {
     const fake = installFakeApi({
       'brain:project:get': () => projectView({ repositories: [viewRepo()] }),
     });
@@ -924,17 +925,77 @@ describe('BrainProject after the app walk', () => {
     };
     expect(before.view).toBe(1);
     rerender(<BrainProject {...props} hidden />);
-    // A brain changes often while another of its views is open (an agent writing pages): five changes, no read.
+    // Five changes while another view of the brain is open: the view is read each time (the header's offer follows
+    // it; its remotes come from main's cache), the suggestions not at all. Before the clean-up: five of each.
     for (let i = 0; i < 5; i++) {
       act(() => fake.emit('brain:changed', { brainId: 'b1' }));
       await new Promise((r) => setTimeout(r, 250));
     }
-    expect(reads('brain:project:get')).toBe(before.view);
+    expect(reads('brain:project:get')).toBe(before.view + 5);
     expect(reads('brain:project:suggestions')).toBe(before.suggestions);
     rerender(<BrainProject {...props} />);
     await waitFor(() =>
-      expect(reads('brain:project:get')).toBe(before.view + 1),
+      expect(reads('brain:project:suggestions')).toBe(before.suggestions + 1),
     );
-    expect(reads('brain:project:suggestions')).toBe(before.suggestions + 1);
+    expect(reads('brain:project:get')).toBe(before.view + 5);
+  });
+
+  it('a page arriving by sync while hidden makes the header’s offer appear, and go again', async () => {
+    let view = projectView({ repositories: [viewRepo()] });
+    const fake = installFakeApi({ 'brain:project:get': () => view });
+    /** The brain screen's header and its hidden Project view, as BrainScreen wires them. */
+    function Screen({ hidden, opened }: { hidden: boolean; opened: boolean }) {
+      const { offer, follow } = useProjectOffer('b1', true);
+      return (
+        <>
+          {offer && <ProjectOfferChip onOpen={vi.fn()} />}
+          {opened && (
+            <BrainProject
+              brainId="b1"
+              templatesVersion={20}
+              onOpenPage={vi.fn()}
+              onUpdateSkills={vi.fn()}
+              onView={follow}
+              hidden={hidden}
+            />
+          )}
+        </>
+      );
+    }
+    // As on the brain screen: the header reads first, the Project view mounts once opened, then another view opens.
+    const { rerender } = render(<Screen hidden={false} opened={false} />);
+    await waitFor(() =>
+      expect(fake.calls.some((c) => c.channel === 'brain:project:get')).toBe(
+        true,
+      ),
+    );
+    rerender(<Screen hidden={false} opened />);
+    await card('api');
+    rerender(<Screen hidden opened />);
+    expect(
+      screen.queryByRole('button', { name: 'Describe the project' }),
+    ).toBeNull();
+    // A colleague's sync takes the project page away: Shellie can propose it again.
+    view = projectView({
+      project: {
+        state: 'proposed',
+        path: 'wiki/shellie-project.md',
+        facts: projectView().project.facts,
+        problems: [],
+      },
+      repositories: [viewRepo()],
+    });
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    expect(
+      await screen.findByRole('button', { name: 'Describe the project' }),
+    ).toBeTruthy();
+    // The next sync brings the page back: the offer goes.
+    view = projectView({ repositories: [viewRepo()] });
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Describe the project' }),
+      ).toBeNull(),
+    );
   });
 });

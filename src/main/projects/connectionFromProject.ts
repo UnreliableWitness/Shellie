@@ -55,7 +55,6 @@ const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 const BOARDS_UNSEEN =
   "This sign-in cannot see the owner's boards. It needs the project and read:org permissions, and for a company organization it must be authorised for single sign-on.";
 
-/** `a`, `a and b`, `a, b and c`. */
 /**
  * The connections on this computer that are the page's tracker (`isTrackerOf`, the Health check's comparison):
  * null for none, `there` for one, `several` for more. `only` narrows the list further.

@@ -2,6 +2,7 @@
  * A folder's git remote as a repository page may hold it: read through git, given up on when it takes too long, a few
  * at a time. Used by the Project view, the fetch queue, the join and "Let Shellie keep it".
  */
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { mapLimit, withTimeout } from '../async';
 import { pathExists } from '../fsRetry';
@@ -113,20 +114,59 @@ export function remotesOf<R extends { path: string }>(
   }));
 }
 
-/** How long a folder's remote read stays good: a person rarely changes `origin`, and a launch reads every folder. */
+/** The longest a folder's remote read is kept, even when its git settings file did not change. */
 export const REMOTE_KEPT_MS = 30_000;
 
 /**
- * The remotes of the registered repositories' folders, read once and kept a short while: the Project view, the fetch
- * queue, the join and "Let Shellie keep it" all read them, often at the same moment. A read under way is shared
- * (one git for readers at the same moment); a read that fails is not kept. `clear` forgets everything: the
- * registered folders changed (`repos:changed`).
+ * Where a folder's git settings file is, found without starting git: `<folder>/.git/config`, or for a linked worktree
+ * (its `.git` is a file) the `config` of the main clone its `gitdir:` and `commondir` name. Null when it cannot be told.
+ */
+export async function gitConfigFileOf(folder: string): Promise<string | null> {
+  const dotGit = path.join(folder, '.git');
+  const st = await fs.stat(dotGit).catch(() => null);
+  if (!st) return null;
+  if (st.isDirectory()) return path.join(dotGit, 'config');
+  const text = await fs.readFile(dotGit, 'utf8').catch(() => null);
+  const line = text && /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
+  if (!line) return null;
+  const gitDir = path.resolve(folder, line);
+  const common = await fs
+    .readFile(path.join(gitDir, 'commondir'), 'utf8')
+    .then((c) => path.resolve(gitDir, c.trim()))
+    .catch(() => gitDir);
+  return path.join(common, 'config');
+}
+
+/** The settings file as it is now (which file, when it was written, its size); null when it cannot be read. */
+async function stampOf(config: string | null): Promise<string | null> {
+  if (config === null) return null;
+  const st = await fs.stat(config).catch(() => null);
+  // git rewrites its settings through a lock file and a rename: a new file, so `ino` changes too.
+  return st ? `${st.ino}:${st.mtimeMs}:${st.size}` : null;
+}
+
+type Kept = {
+  url: Promise<string | null>;
+  /** The settings file's stamp when the read started; null: never served from the cache. */
+  stamp: string | null;
+  at: number;
+  /** While the read runs: its git's abort, and how many readers still wait for it. */
+  stop: AbortController | null;
+  waiting: number;
+};
+
+/**
+ * The remotes of the registered repositories' folders, read once and kept: the Project view, the fetch queue, the join
+ * and "Let Shellie keep it" all read them, often at the same moment. A kept read is served only while the folder's git
+ * settings file is the one it was read from (where `origin` lives: a `git remote set-url` rewrites it) and for at most
+ * `REMOTE_KEPT_MS`; a folder whose settings file cannot be found or read (gone, moved) is read again each time. A read
+ * under way is shared: each reader keeps its own time limit, and the git is stopped only when every reader waiting for
+ * it has given up. A read that fails is not kept. `clear` forgets everything: the registered folders changed
+ * (`repos:changed`).
  */
 export class RemoteCache {
-  private readonly kept = new Map<
-    string,
-    { at: number; url: Promise<string | null> }
-  >();
+  private readonly kept = new Map<string, Kept>();
+  private readonly configs = new Map<string, Promise<string | null>>();
 
   constructor(
     private readonly read: RemoteUrl,
@@ -134,22 +174,95 @@ export class RemoteCache {
   ) {}
 
   /** A `RemoteUrl` through the cache. */
-  readonly remoteUrl: RemoteUrl = (folder, signal) => {
+  readonly remoteUrl: RemoteUrl = async (folder, signal) => {
     const key = pathKey(path.resolve(folder));
+    let config = this.configs.get(key);
+    if (!config) {
+      config = gitConfigFileOf(folder);
+      this.configs.set(key, config);
+    }
+    const file = await config;
+    // Not found: maybe the folder moved or is not cloned yet; looked for again next time.
+    if (file === null) this.configs.delete(key);
+    const stamp = await stampOf(file);
     const now = (this.o.now ?? Date.now)();
-    const was = this.kept.get(key);
-    if (was && now - was.at < (this.o.keptMs ?? REMOTE_KEPT_MS)) return was.url;
-    const url = this.read(folder, signal);
-    const entry = { at: now, url };
-    this.kept.set(key, entry);
-    // A failed read (a folder that is gone, a read given up on) is read again next time.
-    url.catch(() => {
-      if (this.kept.get(key) === entry) this.kept.delete(key);
-    });
-    return url;
+    let entry = this.kept.get(key);
+    const fresh =
+      entry !== undefined &&
+      stamp !== null &&
+      entry.stamp === stamp &&
+      now - entry.at < (this.o.keptMs ?? REMOTE_KEPT_MS);
+    if (!fresh || !entry) {
+      const stop = new AbortController();
+      const made: Kept = {
+        url: this.read(folder, stop.signal),
+        stamp,
+        at: now,
+        stop,
+        waiting: 0,
+      };
+      entry = made;
+      this.kept.set(key, made);
+      made.url.then(
+        () => {
+          made.stop = null;
+          if (made.stamp === null && this.kept.get(key) === made)
+            this.kept.delete(key);
+        },
+        () => {
+          made.stop = null;
+          // A failed read (a folder that is gone, a read given up on) is read again next time.
+          if (this.kept.get(key) === made) this.kept.delete(key);
+        },
+      );
+    }
+    return this.wait(key, entry, signal);
   };
+
+  /** One reader's wait for a read: it ends when the reader gives up; the read stops when no reader waits any more. */
+  private wait(
+    key: string,
+    entry: Kept,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (!entry.stop) return entry.url;
+    entry.waiting++;
+    return new Promise<string | null>((resolve, reject) => {
+      let over = false;
+      const end = () => {
+        over = true;
+        entry.waiting--;
+        signal.removeEventListener('abort', giveUp);
+      };
+      const giveUp = (): void => {
+        if (over) return;
+        end();
+        reject(new Error('The remote read was given up on.'));
+        // The last reader waiting for it gave up: its git is stopped, and the next reader starts a new read.
+        if (entry.waiting === 0 && entry.stop) {
+          if (this.kept.get(key) === entry) this.kept.delete(key);
+          entry.stop.abort();
+        }
+      };
+      if (signal.aborted) return giveUp();
+      signal.addEventListener('abort', giveUp, { once: true });
+      entry.url.then(
+        (v) => {
+          if (over) return;
+          end();
+          resolve(v);
+        },
+        (e: unknown) => {
+          if (over) return;
+          end();
+          reject(e);
+        },
+      );
+    });
+  }
 
   clear(): void {
     this.kept.clear();
+    this.configs.clear();
   }
 }
