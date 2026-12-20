@@ -312,14 +312,14 @@ export function ShareGit({
         <div className="share-result">
           <p className="small">Shared. Colleagues join with this link:</p>
           <CopyField label="Join link" value={shared.joinLink} />
-          {where === 'repo' && (
-            <p className="small muted">
-              They need access to the repo. When the brain describes its
-              project, the join sets the project up in Shellie too. If the link
-              does not open Shellie, they paste it under Get started, &quot;Join
-              your team&apos;s project&quot;.
-            </p>
-          )}
+          <p className="small muted">
+            {where === 'repo'
+              ? 'They need access to the repo.'
+              : 'They need access to the project in Azure DevOps.'}{' '}
+            When the brain describes its project, the join sets the project up
+            in Shellie too. If the link does not open Shellie, they paste it
+            under Get started, &quot;Join your team&apos;s project&quot;.
+          </p>
         </div>
       )}
       <ShareFooter

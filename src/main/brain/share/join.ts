@@ -223,6 +223,10 @@ export class NoConnectionError extends Error {
   }
 }
 
+/** A token Azure DevOps refused at the join's first sign-in: what the join needs of one, not only the tracker's part. */
+export const JOIN_TOKEN_REFUSED =
+  'Azure DevOps refused this token. The join needs a token with Code (Read), to fetch the brain, and Work Items (Read), for the project.';
+
 const denied = (origin: Origin, path: string, status?: number) =>
   new AdoError(
     'unauthorized',
@@ -365,8 +369,19 @@ async function inspect(
   const token = tokenFor(d, link, pat);
   if (!token) return { needsToken: true, link };
   const ado = (d.ado ?? realAdo)(link.organizationUrl, token);
-  // A 401/403 here is Azure DevOps's own words: the keeper is not known yet.
-  const text = await ado.itemText(link.project, link.repositoryId, ORIGIN_PATH);
+  // A refused token here: the keeper is not known yet, so the sentence names what the join needs of a token.
+  const text = await ado
+    .itemText(link.project, link.repositoryId, ORIGIN_PATH)
+    .catch((e: unknown) => {
+      if (e instanceof AdoError && e.kind === 'unauthorized')
+        throw new AdoError(
+          'unauthorized',
+          e.path,
+          JOIN_TOKEN_REFUSED,
+          e.status,
+        );
+      throw e;
+    });
   if (text === null) throw new Error('This repo holds no shared brain');
   const origin = parseOrigin(text);
   if (!origin) throw new Error("This brain's origin.json could not be read");

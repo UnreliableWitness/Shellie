@@ -27,6 +27,7 @@ export function RepositoryFetch({
   kept,
   leftOut = false,
   onLeaveOut,
+  keepHeld,
 }: {
   /** The repository's own name. */
   name: string;
@@ -44,6 +45,8 @@ export function RepositoryFetch({
   leftOut?: boolean;
   /** Leaves it out on this computer (`true`), or takes it off the list (`false`); absent: not offered. */
   onLeaveOut?: (out: boolean) => void;
+  /** Why "Let Shellie keep it" is not offered now (an open task), said in one quiet line; absent: nothing to say. */
+  keepHeld?: string;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
@@ -125,6 +128,17 @@ export function RepositoryFetch({
       Try again
     </button>
   );
+  const leaveOutButton = onLeaveOut && (
+    <button
+      type="button"
+      className="btn btn-ghost btn-sm"
+      disabled={busy}
+      aria-label={`Leave ${name} out on this computer`}
+      onClick={() => onLeaveOut(true)}
+    >
+      Leave out on this computer
+    </button>
+  );
   const first = () => {
     if (notHere && leftOut && onLeaveOut)
       return (
@@ -156,17 +170,7 @@ export function RepositoryFetch({
           >
             Fetch
           </button>
-          {onLeaveOut && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={busy}
-              aria-label={`Leave ${name} out on this computer`}
-              onClick={() => onLeaveOut(true)}
-            >
-              Leave out on this computer
-            </button>
-          )}
+          {leaveOutButton}
         </>
       );
     if (keepRepoId && asking === null)
@@ -180,6 +184,8 @@ export function RepositoryFetch({
           Let Shellie keep it
         </button>
       );
+    if (keepHeld && !notHere)
+      return <span className="muted small">{keepHeld}</span>;
     return null;
   };
   const body = () => {
@@ -206,6 +212,7 @@ export function RepositoryFetch({
           <>
             <span className="brain-error small">{state.message}</span>
             {tryAgain}
+            {notHere && leaveOutButton}
           </>
         );
       case 'done':

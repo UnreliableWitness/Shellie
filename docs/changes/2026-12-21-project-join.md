@@ -101,6 +101,11 @@ The tester walked the app on 7377d416. Each fix came with a test:
   - A refused token at the join names Code (Read) and Work Items (Read).
   - A reopened join screen of the brain joined there shows no unfinished "has a brain already" step.
   - Get started's repository card says Shellie is fetching while it fetches, instead of proposing a `.shellie.yml`.
+- From the re-walk on c9051791:
+  - The line after sharing names "Join your team's project" for every kind of share.
+  - A token refused at the join's first sign-in names Code (Read) and Work Items (Read). The connect screen keeps its own sentence.
+  - A failed fetch offers "Leave out on this computer" beside Try again.
+  - A repository with an open task says "Finish its open task first, then Shellie can keep it." instead of hiding the keep.
 - From the re-review: `fetchableAddress` also refuses a user part that starts with `-`. Try again on a failed keep whose card can no longer be kept shows a plain sentence and asks main nothing.
 - An empty `<name>.worktrees` beside Shellie's copy is removed when the last task worktree in it goes (Finish and Discard, through `removeWorkspace`).
 
@@ -133,6 +138,8 @@ Each with what it costs if wrong.
 - Sharing to Azure DevOps makes one more request (the project's id) before it creates the repository.
 - The empty worktrees folder is removed only on the paths that go through `removeWorkspace` (Finish and Discard). A background retry of a held folder, cancelling a setup and a dream's worktrees leave it.
 - The Get started text for a fetched repository shows only while a fetch waits or runs.
+- An empty `<name>.worktrees` folder stays beside a folder of the person's own after a discard (older behaviour; only Shellie's copy is tidied).
+- The join screen's title reads "Join a brain" until the project page is read, then "Join your team's project".
 
 - Closing the window or quitting leaves a waiting clone of the brain until the next start, which removes it.
 - A quit between saving the connection and recording the brain leaves the connection, with its token, saved.

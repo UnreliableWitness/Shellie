@@ -322,6 +322,33 @@ describe('BrainProject: fetching', () => {
     ).toBeVisible();
   });
 
+  it('a failed fetch offers Leave out on this computer beside Try again', async () => {
+    const user = userEvent.setup();
+    const t = setup(projectView({ repositories: [notHere] }), {
+      'brain:project:leftOut': () => [],
+      'brain:project:setLeftOut': (_b, id) => [id],
+    });
+    await t.push({
+      [API]: { state: 'failed', reason: 'denied', message: 'Refused.' },
+    });
+    const api = await card('api');
+    expect(
+      await within(api).findByRole('button', {
+        name: 'Try again to fetch api',
+      }),
+    ).toBeVisible();
+    await user.click(
+      within(api).getByRole('button', {
+        name: 'Leave api out on this computer',
+      }),
+    );
+    await waitFor(() =>
+      expect(callsOf(t.fake, 'brain:project:setLeftOut')).toEqual([
+        ['b1', API, true],
+      ]),
+    );
+  });
+
   it('a failed keep whose card can no longer be kept says so plainly on Try again, asking nothing', async () => {
     const user = userEvent.setup();
     useStore.setState({
@@ -357,6 +384,12 @@ describe('BrainProject: fetching', () => {
     setup(projectView({ repositories: [web] }));
     w = await card('web');
     expect(within(w).queryByRole('button', { name: /keep/ })).toBeNull();
+    // Said in one quiet line, not hidden.
+    expect(
+      within(w).getByText(
+        'Finish its open task first, then Shellie can keep it.',
+      ),
+    ).toBeVisible();
 
     document.body.innerHTML = '';
     setup(projectView({ repositories: [notHere] }), {}, null);

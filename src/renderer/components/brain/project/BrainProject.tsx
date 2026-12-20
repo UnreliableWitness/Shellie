@@ -566,11 +566,10 @@ export function BrainProject({
     const identity = identityIn(r);
     if (!connectionId || r.state !== 'there' || !identity) return undefined;
     const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
-    const keepable =
-      !!own &&
-      !own.managed &&
-      !own.removing &&
-      !tasks.some((t) => t.repoId === own.id && t.status !== 'done');
+    const openTask = tasks.some(
+      (t) => t.repoId === own?.id && t.status !== 'done',
+    );
+    const keepable = !!own && !own.managed && !own.removing && !openTask;
     return (
       <RepositoryFetch
         name={name}
@@ -584,6 +583,11 @@ export function BrainProject({
         }
         leftOut={leftOutHere}
         onLeaveOut={(out) => leave(r, out)}
+        keepHeld={
+          own && !own.managed && !own.removing && openTask
+            ? 'Finish its open task first, then Shellie can keep it.'
+            : undefined
+        }
       />
     );
   };

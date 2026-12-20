@@ -268,10 +268,13 @@ describe('previewJoin', () => {
     expect(calls).toEqual([]);
   });
 
-  it("gives Azure DevOps's words when the token cannot read the brain", async () => {
+  it('names what the join needs of a token when it cannot read the brain, not only Work Items', async () => {
     originDenied = true;
-    await expect(previewJoin(deps(), companyLink)).rejects.toThrow(
-      CODE_READ_DENIED,
+    const e = await previewJoin(deps(), companyLink).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AdoError);
+    expect((e as AdoError).kind).toBe('unauthorized');
+    expect((e as AdoError).message).toBe(
+      'Azure DevOps refused this token. The join needs a token with Code (Read), to fetch the brain, and Work Items (Read), for the project.',
     );
   });
 
