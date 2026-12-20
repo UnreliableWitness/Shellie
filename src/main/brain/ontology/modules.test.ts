@@ -6,10 +6,13 @@ import { OWNED_KEYS } from '../../../shared/brainOntology';
 import {
   buildOntology,
   filePattern,
+  hasOwnModule,
   loadOntology,
   readModule,
   typeOfPage,
 } from './modules';
+import { GitClient } from '../../services/GitClient';
+import { scaffoldBrain } from '../scaffold';
 
 let dir: string;
 beforeEach(async () => {
@@ -442,6 +445,62 @@ describe('a module that adds to a kind of another module', () => {
     expect(Object.keys(ontology.types.decision.fields ?? {})).toEqual([
       'status',
       'owner',
+    ]);
+  });
+});
+
+describe("Shellie's modules", () => {
+  it('a scaffolded brain has no module of its own and loads without a problem', async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    expect(await hasOwnModule(brain)).toBe(false);
+    const { ontology, problems } = await loadOntology(brain);
+    expect(problems).toEqual([]);
+    expect(ontology.modules.map((m) => m.name)).toEqual([
+      'core',
+      'shellie-project',
+    ]);
+    expect(ontology.types.repository.module).toBe('shellie-project');
+  });
+
+  it("are read before the brain's own, so a kind or relation of Shellie's wins and the brain's module gets the finding", async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    // `acme` sorts before `core` and `shellie-project`: the order is Shellie's first, not by name.
+    await fs.writeFile(
+      path.join(brain, 'ontology', 'acme.yaml'),
+      mod(
+        'acme',
+        `types:\n  repository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesIn: { from: any, to: text }\n`,
+      ),
+    );
+    expect(await hasOwnModule(brain)).toBe(true);
+    const { ontology, problems } = await loadOntology(brain);
+    expect(ontology.modules.map((m) => m.name)).toEqual([
+      'core',
+      'shellie-project',
+      'acme',
+    ]);
+    expect(ontology.types.repository.module).toBe('shellie-project');
+    expect(ontology.types.repository.file).toBe('repo-*');
+    expect(ontology.types.component.module).toBe('core');
+    expect(ontology.relations.livesIn.module).toBe('shellie-project');
+    expect(problems).toEqual([
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"repository" is one of Shellie\'s own kinds. Give yours another name.',
+      },
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"component" is one of Shellie\'s own kinds. Give yours another name.',
+      },
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"livesIn" is one of Shellie\'s own relations. Give yours another name.',
+      },
     ]);
   });
 });

@@ -4,6 +4,7 @@ import { ModuleSchema } from '../../shared/brainOntology';
 import {
   BOOK_TEMPLATES,
   ONTOLOGY_TEMPLATES,
+  PROJECT_TEMPLATES,
   OPENCODE_TEMPLATES,
   SETTLE_TEMPLATES,
   TIDY_TEMPLATES,
@@ -34,7 +35,8 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(19);
+    expect(TEMPLATES_VERSION).toBe(20);
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(WRITE_TEMPLATES);
@@ -555,6 +557,54 @@ describe('templates v19: a module may add to a kind of another module', () => {
     expect(ontology).toContain('`extend:`');
     expect(ontology).toContain(
       'what it lists there counts for that type as if the type declared it',
+    );
+  });
+});
+
+describe("templates v20: Shellie's project module", () => {
+  const project = ModuleSchema.parse(
+    parse(content('ontology/shellie-project.yaml')),
+  );
+
+  it('is a managed file that parses as a module named shellie-project, version 1', () => {
+    expect(
+      files.find((f) => f.path === 'ontology/shellie-project.yaml')?.managed,
+    ).toBe(true);
+    expect(project.module).toBe('shellie-project');
+    expect(project.version).toBe(1);
+  });
+
+  it('declares the project and repository pages, the roles and the relations', () => {
+    expect(project.types.project).toMatchObject({
+      kind: 'page',
+      file: 'project',
+    });
+    expect(project.types.repository).toMatchObject({
+      kind: 'page',
+      file: 'repo-*',
+      fields: { role: { values: ['work', 'reference', 'sample'] } },
+    });
+    for (const r of ['calls', 'dependsOn', 'usesAsReference', 'showsHowToUse'])
+      expect(project.relations[r]).toEqual({
+        from: ['repository'],
+        to: ['repository'],
+        cardinality: 'many',
+      });
+    expect(project.relations.livesIn).toEqual({
+      from: 'any',
+      to: ['repository'],
+      cardinality: 'many',
+    });
+  });
+
+  it("the schema names both of Shellie's module files and says a job never edits project or repository pages", () => {
+    const schema = content('SCHEMA.md');
+    expect(schema).not.toContain("`ontology/core.yaml` is Shellie's and");
+    expect(schema).toContain(
+      "`ontology/core.yaml` and `ontology/shellie-project.yaml` are Shellie's and nobody edits them",
+    );
+    expect(schema).toContain(
+      'A job never edits a project page (`wiki/project.md`) or a repository page (`wiki/repo-*.md`)',
     );
   });
 });

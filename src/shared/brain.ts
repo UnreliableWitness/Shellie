@@ -259,6 +259,11 @@ export const ONTOLOGY_TEMPLATES = 18;
 /** Whether the brain's skills follow the ontology (templates v18 or later). */
 export const ontologyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= ONTOLOGY_TEMPLATES;
+/** The skills version that ships `ontology/shellie-project.yaml`: older brains have no project or repository kinds. */
+export const PROJECT_TEMPLATES = 20;
+/** Whether the brain has Shellie's project module (templates v20 or later): the project and its repositories need it. */
+export const projectReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= PROJECT_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

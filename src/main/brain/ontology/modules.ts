@@ -6,6 +6,8 @@ import {
   ModuleSchema,
   OWNED_KEYS,
   RELATION_WORDS,
+  SHELLIE_MODULES,
+  isShellieModule,
   type Ontology,
   type OntologyModule,
 } from '../../../shared/brainOntology';
@@ -95,15 +97,38 @@ export async function loadOntology(
   return buildOntology(modules, problems);
 }
 
+/** Where a module file is read: Shellie's modules first, in `SHELLIE_MODULES` order, then the brain's own as given. */
+const readRank = (file: string): number => {
+  const i = (SHELLIE_MODULES as readonly string[]).indexOf(
+    file.slice('ontology/'.length, -'.yaml'.length),
+  );
+  return i === -1 ? SHELLIE_MODULES.length : i;
+};
+
+/** A name the brain's module defines again: Shellie's own names say so, any other is defined in the earlier module. */
+const definedTwice = (
+  what: 'kind' | 'relation',
+  name: string,
+  earlier: string,
+  module: string,
+): string =>
+  isShellieModule(earlier) && !isShellieModule(module)
+    ? `"${name}" is one of Shellie's own ${what}s. Give yours another name.`
+    : `The ${what === 'kind' ? 'type' : 'relation'} "${name}" is already defined in ${earlier}.`;
+
 /**
- * Modules, already read, as one ontology: a name is defined once, and every name a module uses must exist. `problems`
- * are those found while reading; the ones found here are added after them. A draft of a module is judged with this,
- * without being written.
+ * Modules, already read, as one ontology: a name is defined once, and every name a module uses must exist. Shellie's
+ * modules are read first, so a name the brain's own module defines again is a problem of the brain's module and
+ * Shellie's definition is used. `problems` are those found while reading; the ones found here are added after them.
+ * A draft of a module is judged with this, without being written.
  */
 export function buildOntology(
-  modules: { file: string; module: OntologyModule }[],
+  given: { file: string; module: OntologyModule }[],
   problems: OntologyProblem[] = [],
 ): { ontology: Ontology; problems: OntologyProblem[] } {
+  const modules = [...given].sort(
+    (a, b) => readRank(a.file) - readRank(b.file),
+  );
   const ontology: Ontology = {
     modules: [],
     types: {},
@@ -125,7 +150,7 @@ export function buildOntology(
     for (const [tName, t] of Object.entries(m.types)) {
       if (Object.hasOwn(ontology.types, tName)) {
         problem(
-          `The type "${tName}" is already defined in ${ontology.types[tName].module}.`,
+          definedTwice('kind', tName, ontology.types[tName].module, m.module),
         );
         continue;
       }
@@ -146,7 +171,12 @@ export function buildOntology(
     for (const [rName, r] of Object.entries(m.relations)) {
       if (Object.hasOwn(ontology.relations, rName)) {
         problem(
-          `The relation "${rName}" is already defined in ${ontology.relations[rName].module}.`,
+          definedTwice(
+            'relation',
+            rName,
+            ontology.relations[rName].module,
+            m.module,
+          ),
         );
         continue;
       }
@@ -263,8 +293,8 @@ export function buildOntology(
   return { ontology, problems };
 }
 
-/** Whether the brain has a module of its own: one other than Shellie's `core`. */
+/** Whether the brain has a module of its own: one other than Shellie's. */
 export const hasOwnModule = async (brainDir: string): Promise<boolean> =>
   (await loadOntology(brainDir)).ontology.modules.some(
-    (m) => m.name !== 'core',
+    (m) => !isShellieModule(m.name),
   );

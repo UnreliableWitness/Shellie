@@ -46,6 +46,7 @@ describe('brainHealth', () => {
 
   it('reports a fresh brain as clean', async () => {
     const h = await brainHealth(dir, git, today, false);
+    expect(h.ontology).toEqual([]);
     expect(h).toMatchObject({
       uncaptured: 0,
       mirrorPages: 0,

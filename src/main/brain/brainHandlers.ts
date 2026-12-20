@@ -147,6 +147,7 @@ import {
 import { withBrainGit } from './gitMutex';
 import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
+import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import {
   canTakeBackOntology,
@@ -1370,7 +1371,7 @@ export function createBrainHandlers(
         typeof version === 'number' ? version : undefined,
       );
       const { ontology } = await loadOntology(b.path);
-      const own = (x: { module: string }) => x.module !== 'core';
+      const own = (x: { module: string }) => !isShellieModule(x.module);
       d.event('brain.ontology', {
         action: 'edited',
         kinds: Object.values(ontology.types).filter(own).length,

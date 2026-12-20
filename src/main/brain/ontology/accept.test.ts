@@ -110,6 +110,7 @@ describe('ownModuleName', () => {
     expect(ownModuleName('Acme Corp')).toBe('acme-corp');
     expect(ownModuleName('!!!')).toBe('brain');
     expect(ownModuleName('Core')).toBe('brain');
+    expect(ownModuleName('Shellie Project')).toBe('brain');
   });
 });
 

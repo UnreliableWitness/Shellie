@@ -7,7 +7,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
-import { OntologyRecordSchema } from '../../../shared/brainOntology';
+import {
+  OntologyRecordSchema,
+  SHELLIE_MODULES,
+} from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
 import {
   DREAM_PREFIX,
@@ -47,10 +50,14 @@ type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
 
 const RAW = ['-c', 'core.quotepath=off'];
 
+/** `ontology/core.yaml` and Shellie's other modules: they ship with the templates. */
+const isShellieModuleFile = (p: string) =>
+  SHELLIE_MODULES.some((m) => p === `ontology/${m}.yaml`);
+
 /** The template files the skills live in: the side with the higher `templatesVersion` wins them. */
 const isSkillsPath = (p: string) =>
   p === 'SCHEMA.md' ||
-  p === 'ontology/core.yaml' ||
+  isShellieModuleFile(p) ||
   p === 'opencode.json' ||
   p === '.gitignore' ||
   p.startsWith('.claude/') ||
@@ -434,9 +441,9 @@ async function offerAgain(git: GitRun, dir: string, pages: string[]) {
   await git.run(dir, ['add', '--', RECORD_FILE]);
 }
 
-/** `ontology/<name>.yaml` of the brain's own: the built-in module is Shellie's and has its own rule. */
+/** `ontology/<name>.yaml` of the brain's own: Shellie's modules are template files and have their own rule. */
 function isOwnModule(p: string): boolean {
-  return /^ontology\/[^/]+\.yaml$/.test(p) && p !== 'ontology/core.yaml';
+  return /^ontology\/[^/]+\.yaml$/.test(p) && !isShellieModuleFile(p);
 }
 
 /**

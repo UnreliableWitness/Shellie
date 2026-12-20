@@ -4,8 +4,10 @@
  * so brains that took v12-v15 get the map-free skills back. v17: the Azure files in sources/azure/.
  * v18: the ontology: `ontology/core.yaml`, the schema's Ontology section, and skills that follow the modules.
  * v19: a module may add to a type of another module (`extend:`); the Ontology section says how to read it.
+ * v20: the project in the brain: `ontology/shellie-project.yaml` (the project and its repositories), which jobs never
+ * edit, as they never edit the project and repository pages.
  */
-export const TEMPLATES_VERSION = 19;
+export const TEMPLATES_VERSION = 20;
 
 /** `path` is relative to the brain folder, with forward slashes. */
 type TemplateFile = {
@@ -35,7 +37,7 @@ This file is the contract for everything that writes in this brain. Read it firs
 - \`brain/tidy.json\`: Shellie's record of the small problems a \`/tidy\` could not fix. Only Shellie writes it: never touch it.
 - \`brain/ontology.json\`: Shellie's record of the ontologies it proposed and of the pages \`/ontology apply\` was unsure about. Only Shellie writes it: never touch it.
 - \`brain/ontology-proposal.json\`: the module Shellie suggests for this brain, written by \`/ontology propose\` and nothing else, described in that skill. A proposal is not a module: nothing reads it as one until a person accepts it.
-- \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` is Shellie's and nobody edits it. A job never edits a file here; a module of this brain is changed only when a person asks for it (for example in the brain terminal).
+- \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A job never edits a file here; a module of this brain is changed only when a person asks for it (for example in the brain terminal).
 - \`reads/\`: long reads and, under \`reads/letters/\`, letters: prose written from the wiki for a person to read from start to end, described below. Only \`/write\` reads or edits them. They are never evidence: no other skill reads them, cites them or answers from them.
 - \`brain/reads.json\`: Shellie's record of which pages each long read was written from. Only Shellie writes it: never touch it.
 
@@ -67,7 +69,7 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 
 ## Ontology
 
-\`ontology/*.yaml\` are the modules of this brain: each one declares page types, record types and the relations between them. Every \`.yaml\` file directly in \`ontology/\` is in use. \`ontology/core.yaml\` ships with Shellie; a brain may have modules of its own.
+\`ontology/*.yaml\` are the modules of this brain: each one declares page types, record types and the relations between them. Every \`.yaml\` file directly in \`ontology/\` is in use. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` ship with Shellie; a brain may have modules of its own.
 
 - Read every \`ontology/*.yaml\` before you write a page.
 - A module may add to a type another module declares, under \`extend:\` (type name, then \`fields\`, \`required\`, \`incoming\`): what it lists there counts for that type as if the type declared it. It only adds; nothing the type has is taken away.
@@ -78,7 +80,8 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 - Keys Shellie owns (\`title\`, \`summary\`, \`sources\`, \`last_updated\`, \`confidence\`, \`verified\`) are never declared by a module; follow their own rules above. A record type's \`list\` is never named like one of these keys, nor \`type\`.
 - When you delete or rename a page, fix the links to it and the front matter relations that point at it: a relation to a deleted page is removed, one to a renamed page takes the new path.
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
-- A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` is Shellie's and nobody edits it. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
+- A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
+- A job never edits a project page (\`wiki/project.md\`) or a repository page (\`wiki/repo-*.md\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesIn\`.
 
 A page with records and relations:
 
@@ -585,6 +588,32 @@ relations:
   ownedBy: { from: record, to: text, cardinality: one }
 `;
 
+/** Shellie's module for the project in the brain: the project page, its repository pages and how they relate. */
+const PROJECT_MODULE = `module: shellie-project
+version: 1
+
+types:
+  project:
+    kind: page
+    icon: target
+    description: "The project this brain is for: its tracker and the sign-ins a computer needs. One per brain."
+    file: project
+  repository:
+    kind: page
+    icon: cube
+    description: "One git repository of the project: its address, what it is for and what it needs."
+    file: repo-*
+    fields:
+      role: { values: [work, reference, sample] }
+
+relations:
+  calls: { from: [repository], to: [repository], cardinality: many }
+  dependsOn: { from: [repository], to: [repository], cardinality: many }
+  usesAsReference: { from: [repository], to: [repository], cardinality: many }
+  showsHowToUse: { from: [repository], to: [repository], cardinality: many }
+  livesIn: { from: any, to: [repository], cardinality: many }
+`;
+
 const SETTINGS = `${JSON.stringify(
   {
     permissions: {
@@ -714,6 +743,11 @@ export function templateFiles(brainName: string): TemplateFile[] {
     },
     { path: '.claude/settings.json', content: SETTINGS, managed: true },
     { path: 'ontology/core.yaml', content: CORE_MODULE, managed: true },
+    {
+      path: 'ontology/shellie-project.yaml',
+      content: PROJECT_MODULE,
+      managed: true,
+    },
     ...SKILLS.map(({ kind, content }) => ({
       path: `.claude/skills/${kind}/SKILL.md`,
       content,
