@@ -61,8 +61,8 @@ import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import { connectionTracker } from './main/projects/projectTracker';
+import { botsHere } from './main/projects/botsHere';
 import {
-  botHere,
   createProjectReports,
   reportsHear,
   type ProjectReports,
@@ -100,7 +100,7 @@ import {
   startBots,
   type Bots,
 } from './main/bots/startBots';
-import { createBotHandlers, stateOf } from './main/bots/botHandlers';
+import { createBotHandlers } from './main/bots/botHandlers';
 import { readBotPages } from './main/bots/pages';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
@@ -1989,14 +1989,10 @@ async function boot(): Promise<void> {
       fetchStates: (connectionId) => fetchQueue?.states(connectionId) ?? {},
       setup: () => reportSources.setup(),
       // Each bot as its card shows it, read from the bot pages once per brain commit.
-      bots: async (brain) => {
-        const s = botsOf(settings.get().bots, brain.connectionId);
-        const { bots: pages } = await readBotPages(git, brain.path);
-        const tested = s.model !== null && s.testedModel === s.model;
-        return Object.fromEntries(
-          pages.map((b) => [b.id, botHere(stateOf(s, b), tested)]),
-        );
-      },
+      bots: (brain) =>
+        botsHere(settings.get().bots, brain.connectionId, () =>
+          readBotPages(git, brain.path),
+        ),
       recheckSignIn: (connectionId) => reportSources.recheck(connectionId),
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {

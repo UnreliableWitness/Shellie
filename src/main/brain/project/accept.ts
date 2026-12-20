@@ -151,15 +151,31 @@ const sameValue = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /**
  * A list of names both sides changed, as a set: the page's list now, without what the person removed since `base`,
- * with what they added (in their order). So two people adding different names both keep theirs.
+ * with what they added (in their order). So two people adding different names both keep theirs. Names are the same
+ * by `key` (sign-ins: case ignored, as the card refuses a duplicate); the spelling that came first stays.
  */
-function mergeSet(base: string[], now: string[], next: string[]): string[] {
-  const had = new Set(base);
-  const keeps = new Set(next);
-  const out = now.filter((x) => !had.has(x) || keeps.has(x));
-  for (const x of next) if (!had.has(x) && !out.includes(x)) out.push(x);
+function mergeSet(
+  base: string[],
+  now: string[],
+  next: string[],
+  key: (x: string) => string = (x) => x,
+): string[] {
+  const had = new Set(base.map(key));
+  const keeps = new Set(next.map(key));
+  const out = now.filter((x) => !had.has(key(x)) || keeps.has(key(x)));
+  const seen = new Set(out.map(key));
+  for (const x of next)
+    if (!had.has(key(x)) && !seen.has(key(x))) {
+      out.push(x);
+      seen.add(key(x));
+    }
   return out;
 }
+
+/** Sign-ins are the same name whatever their case; bots are ids. */
+const SET_KEYS: Readonly<Record<string, (x: string) => string>> = {
+  signIns: (x) => x.toLowerCase(),
+};
 
 /**
  * The facts to write: per field, the person's value where only they changed it since the view (`base`), the page's
@@ -188,6 +204,7 @@ function mergeFacts<F extends object>(
         (b ?? []) as string[],
         now[key] as string[],
         next[key] as string[],
+        SET_KEYS[key],
       ) as F[typeof key];
       continue;
     }

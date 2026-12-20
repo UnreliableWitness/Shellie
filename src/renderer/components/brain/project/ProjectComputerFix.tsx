@@ -94,7 +94,7 @@ function ForkQuestion({
           })
         }
       >
-        Add the folder that has {name}’s address
+        Add the folder that has {name}&apos;s address
       </button>
       {error && (
         <span className="brain-error" role="alert">

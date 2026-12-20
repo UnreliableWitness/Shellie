@@ -549,6 +549,15 @@ function agentLine(setup: SetupReport | null): ReportLine {
       text: `${label(ok)} is installed and signed in.`,
       fix: null,
     };
+  // One the person can fix is named before one Shellie could not check.
+  const signedOut = agents.find((c) => c.state === 'signed-out');
+  if (signedOut)
+    return {
+      ...base,
+      state: 'signed-out',
+      text: `${label(signedOut)} is installed but not signed in.`,
+      fix: fix(signedOut),
+    };
   const unsure = agents.find((c) => c.state === 'unknown');
   if (unsure)
     return {
@@ -559,14 +568,6 @@ function agentLine(setup: SetupReport | null): ReportLine {
           ? `${label(unsure)} is installed. Whether it is signed in could not be checked.`
           : `Whether ${label(unsure)} is installed could not be checked.`,
       fix: unsure.detail !== null ? fix(unsure) : null,
-    };
-  const signedOut = agents.find((c) => c.state === 'signed-out');
-  if (signedOut)
-    return {
-      ...base,
-      state: 'signed-out',
-      text: `${label(signedOut)} is installed but not signed in.`,
-      fix: fix(signedOut),
     };
   const installed = agents.find((c) => c.state !== 'missing');
   if (installed)
@@ -625,6 +626,8 @@ export function botsLine(
   const on = of('on');
   const waits = of('waits');
   const be = (k: number) => (k === 1 ? 'is' : 'are');
+  const wait = (k: number) =>
+    `${k} ${k === 1 ? 'waits' : 'wait'} for you to look at ${k === 1 ? 'it' : 'them'}`;
   const text =
     on === n
       ? `${n === 1 ? 'The bot' : n === 2 ? 'Both bots' : `All ${n} bots`} the project expects ${be(n)} set up here.`
@@ -634,11 +637,11 @@ export function botsLine(
           : 'The bot the project expects is not set up here.'
         : on === 0 && waits === 0
           ? `None of the ${n} bots the project expects are set up here.`
-          : `Of the ${n} bots the project expects, ${on === 0 ? 'none' : on} ${be(on === 0 ? 1 : on)} set up here${
-              waits
-                ? ` and ${waits} ${waits === 1 ? 'waits' : 'wait'} for you to look at ${waits === 1 ? 'it' : 'them'}`
-                : ''
-            }.`;
+          : on === 0 && waits === n
+            ? `The ${n} bots the project expects wait for you to look at them.`
+            : on === 0
+              ? `None of the ${n} bots the project expects is set up here; ${wait(waits)}.`
+              : `Of the ${n} bots the project expects, ${on} ${be(on)} set up here${waits ? ` and ${wait(waits)}` : ''}.`;
   // Bots run on the computers the team chose: one not set up here is said, never a problem to fix.
   return {
     ...base,

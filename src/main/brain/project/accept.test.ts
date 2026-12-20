@@ -495,6 +495,55 @@ describe('saveProjectPages', () => {
       ]);
     });
 
+    it('a sign-in both added once, case ignored as the card does, in the spelling that came first', async () => {
+      await save({ project: { facts: project, base: null }, repositories: [] });
+      await save({
+        project: {
+          facts: { ...project, signIns: [...project.signIns, 'npm Registry'] },
+          base: project,
+        },
+        repositories: [],
+      });
+      await save({
+        project: {
+          facts: {
+            ...project,
+            signIns: [...project.signIns, 'NPM registry', 'Vault'],
+            bots: [...project.bots, 'triage'],
+          },
+          base: project,
+        },
+        repositories: [],
+      });
+      const r = readProjectPage(await read(PROJECT_PAGE));
+      expect(r.ok && r.facts.signIns).toEqual([
+        ...project.signIns,
+        'npm Registry',
+        'Vault',
+      ]);
+    });
+
+    it('a proposal saved after a colleague’s page arrived keeps both people’s sign-ins and bots', async () => {
+      // A colleague's page arrives while the person looks at a proposal (no page when they looked).
+      await save({
+        project: {
+          facts: { ...project, signIns: ['npm'], bots: ['keeper'] },
+          base: null,
+        },
+        repositories: [],
+      });
+      await save({
+        project: {
+          facts: { ...project, signIns: ['Vault'], bots: ['triage'] },
+          base: null,
+        },
+        repositories: [],
+      });
+      const r = readProjectPage(await read(PROJECT_PAGE));
+      expect(r.ok && r.facts.signIns).toEqual(['npm', 'Vault']);
+      expect(r.ok && r.facts.bots).toEqual(['keeper', 'triage']);
+    });
+
     it('refuses a sign-in that looks like a token, with nothing written', async () => {
       await save({ project: { facts: project, base: null }, repositories: [] });
       const was = await read(PROJECT_PAGE);

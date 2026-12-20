@@ -977,6 +977,24 @@ describe('buildProjectReport', () => {
         text: 'OpenCode is installed. Whether it is signed in could not be checked.',
       });
     });
+
+    it('names a signed-out agent it can fix before one it could not check', async () => {
+      const r = await buildProjectReport(
+        deps({
+          setup: setupWith(
+            check('claude', 'unknown', 'installed'),
+            check('opencode', 'signed-out', '0.3.0'),
+            check('copilot', 'missing'),
+          ),
+        }).d,
+        CONN,
+      );
+      expect(line(r, 'agent')).toMatchObject({
+        state: 'signed-out',
+        text: 'OpenCode is installed but not signed in.',
+        fix: { kind: 'setup-fix', checkId: 'opencode' },
+      });
+    });
   });
 
   describe('bots', () => {
@@ -1014,7 +1032,19 @@ describe('buildProjectReport', () => {
         fix: { kind: 'bots' },
       });
       expect((await botsText({ triage: 'waits', keeper: 'waits' })).text).toBe(
-        'Of the 2 bots the project expects, none is set up here and 2 wait for you to look at them.',
+        'The 2 bots the project expects wait for you to look at them.',
+      );
+      const three = pagesOf(projectFacts({ bots: ['a', 'b', 'c'] }), {});
+      const of3 = async (bots: Record<string, BotHere>) =>
+        line(
+          await buildProjectReport(deps({ pages: three, bots }).d, CONN),
+          'bots',
+        ).text;
+      expect(await of3({ a: 'waits', b: 'not-on' })).toBe(
+        'None of the 3 bots the project expects is set up here; 1 waits for you to look at it.',
+      );
+      expect(await of3({ a: 'waits', b: 'waits' })).toBe(
+        'None of the 3 bots the project expects is set up here; 2 wait for you to look at them.',
       );
       const one = pagesOf(projectFacts({ bots: ['triage'] }), {});
       const only = async (bots: Record<string, BotHere>) =>
@@ -1031,11 +1061,11 @@ describe('buildProjectReport', () => {
       expect(await only({})).toBe(
         'The bot the project expects is not set up here.',
       );
-      const three = pagesOf(projectFacts({ bots: ['a', 'b', 'c'] }), {});
+      const threeOn = pagesOf(projectFacts({ bots: ['a', 'b', 'c'] }), {});
       expect(
         line(
           await buildProjectReport(
-            deps({ pages: three, bots: { a: 'on', b: 'on', c: 'on' } }).d,
+            deps({ pages: threeOn, bots: { a: 'on', b: 'on', c: 'on' } }).d,
             CONN,
           ),
           'bots',

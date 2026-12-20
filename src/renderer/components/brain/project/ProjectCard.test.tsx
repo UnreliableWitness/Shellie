@@ -84,6 +84,19 @@ describe('the project card: sign-ins and bots', () => {
     });
   });
 
+  it('ticking a bot and unticking it leaves the list as it was and the card not edited', async () => {
+    // Not in name order on the page: the card keeps the page's order.
+    setup(view({ bots: ['triage', 'scope-guard'] }));
+    const card = await projectCard();
+    await userEvent.click(card.getByRole('checkbox', { name: 'CI fixer' }));
+    expect(card.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+    await userEvent.click(card.getByRole('checkbox', { name: 'CI fixer' }));
+    expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
+    await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
+    expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+
   it('says in one quiet line that the list switches nothing on or off', async () => {
     setup();
     const card = await projectCard();

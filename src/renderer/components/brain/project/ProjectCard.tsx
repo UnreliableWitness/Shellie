@@ -76,11 +76,17 @@ export function ProjectCard({
     if (!draft) return;
     const on = draft.bots.includes(botId);
     trackBrain('project-bot', { change: on ? 'remove' : 'add' });
+    // A bot ticked again goes back where the page had it; a new one goes last. Ticking and unticking undoes itself.
+    const page = project.facts?.bots ?? [];
+    const at = (b: string) => {
+      const i = page.indexOf(b);
+      return i < 0 ? page.length : i;
+    };
     onEdit({
       ...draft,
       bots: on
         ? draft.bots.filter((b) => b !== botId)
-        : [...draft.bots, botId].sort(),
+        : [...draft.bots, botId].sort((a, b) => at(a) - at(b)),
     });
   };
   const gone = draft

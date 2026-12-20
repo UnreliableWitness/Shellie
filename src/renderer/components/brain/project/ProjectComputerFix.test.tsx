@@ -351,7 +351,7 @@ describe('This computer: fixes', () => {
     const s = await t.section();
     await user.click(
       await within(s).findByRole('button', {
-        name: 'Add the folder that has api’s address',
+        name: "Add the folder that has api's address",
       }),
     );
     await waitFor(() =>

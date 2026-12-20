@@ -143,11 +143,11 @@ describe('rangeWords', () => {
     expect(rangeWords('<22')).toBe('below 22');
     expect(rangeWords('<=22.1.0')).toBe('22.1.0 or older');
     expect(rangeWords('<=9')).toBe('below 10');
-    expect(rangeWords('9.x')).toBe('any 9');
-    expect(rangeWords('9.*')).toBe('any 9');
-    expect(rangeWords('^9')).toBe('any 9');
-    expect(rangeWords('~3.11')).toBe('any 3.11');
-    expect(rangeWords('=9')).toBe('any 9');
+    expect(rangeWords('9.x')).toBe('9');
+    expect(rangeWords('9.*')).toBe('9');
+    expect(rangeWords('^9')).toBe('9');
+    expect(rangeWords('~3.11')).toBe('3.11');
+    expect(rangeWords('=9')).toBe('9');
     expect(rangeWords('=9.0.1')).toBe('exactly 9.0.1');
     expect(rangeWords('>=17 <22')).toBe('at least 17 and below 22');
     expect(rangeWords('^20.1')).toBe('at least 20.1 and below 21');

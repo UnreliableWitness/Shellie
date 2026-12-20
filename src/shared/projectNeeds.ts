@@ -216,7 +216,10 @@ export function satisfies(version: string, range: Range): boolean {
   return true;
 }
 
-/** The range in plain words for the screens ("22 or newer", "any 9", "at least 17 and below 22"); the text as written when it cannot be read. */
+/**
+ * The range in plain words for the screens ("22 or newer", "9" for any 9, "at least 17 and below 22"): "api needs
+ * .NET 9."; the text as written when it cannot be read.
+ */
 export function rangeWords(range: string): string {
   const r = parseRange(range);
   if (!r) return range.trim();
@@ -235,6 +238,6 @@ export function rangeWords(range: string): string {
     !max.inclusive &&
     same(max.parts, bump(min.parts, min.parts.length - 1))
   )
-    return `any ${v(min)}`;
+    return v(min);
   return `${min.inclusive ? 'at least' : 'above'} ${v(min)} and ${max.inclusive ? 'at most' : 'below'} ${v(max)}`;
 }
