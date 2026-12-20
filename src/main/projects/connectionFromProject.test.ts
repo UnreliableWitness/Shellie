@@ -7,6 +7,7 @@ import type { ConnectionInput } from '../../shared/types';
 import { ConnectionStore } from '../services/ConnectionStore';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
+import { AdoError } from '../services/AdoClient';
 import { TrackerError } from '../trackers/TrackerError';
 import {
   connectionForProject,
@@ -191,6 +192,72 @@ describe('connectionForProject on Azure DevOps', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('a token without access to the project says so, not that the name is wrong', async () => {
+    refuse = new AdoError(
+      'not-found',
+      '/_apis/projects/Shop',
+      'Azure DevOps has no project named "Shop" in that organization. Check the name.',
+      404,
+    );
+    expect(
+      await connectionForProject(deps(), azure('contoso', 'Shop'), {
+        pat: 'pat-1234',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message: 'This sign-in has no access to the project Shop in contoso.',
+    });
+  });
+
+  it('an organization that is not a plain name is refused, nothing asked', async () => {
+    await seed({ project: 'Intranet' });
+    expect(
+      await connectionForProject(deps(), azure('contoso/Shop', 'Shop'), {
+        pat: 'pat-1234',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        'The project page\'s organization, "contoso/Shop", is not an Azure DevOps organization name. Write the name alone, as in https://dev.azure.com/name.',
+    });
+    expect(checked).toEqual([]);
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it('an organization given as its address is its name, and a second join finds what the first made', async () => {
+    const first = await connectionForProject(
+      deps(),
+      azure('https://dev.azure.com/contoso', 'Shop'),
+      { pat: 'pat-1234' },
+    );
+    if (first.state !== 'made') throw new Error(`not made: ${first.state}`);
+    expect(
+      await connectionForProject(
+        deps(),
+        azure('https://dev.azure.com/contoso', 'Shop'),
+        { pat: 'pat-1234' },
+      ),
+    ).toEqual({ state: 'there', connectionId: first.connectionId });
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it('two connections of one project (two addresses of the organization): nothing made, both named', async () => {
+    const a = await seed({ project: 'Shop' });
+    const b = await seed({
+      organizationUrl: 'https://contoso.visualstudio.com',
+      project: 'Shop',
+    });
+    expect(
+      await connectionForProject(deps(), azure('contoso', 'Shop'), null),
+    ).toEqual({
+      state: 'several',
+      connections: [
+        { id: a.id, name: 'Shop in contoso' },
+        { id: b.id, name: 'Shop in contoso' },
+      ],
+    });
+  });
+
   it('dry: says what would be made and makes nothing', async () => {
     await seed({ project: 'Intranet' });
     expect(
@@ -331,14 +398,153 @@ describe('connectionForProject on GitHub', () => {
   });
 
   it('a refused token is refused, nothing made, the token not in the message', async () => {
-    const gh = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    // GitHub's answer carries the token, so the message would too without the scrub.
+    const gh = fakeGithub({
+      'GET /user': {
+        status: 403,
+        body: { message: 'Token ghp_secret is blocked.' },
+      },
+    });
     const r = await connectionForProject(deps(gh.fetch), github('acme', 3), {
       pat: 'ghp_secret',
     });
-    expect(r.state).toBe('refused');
-    if (r.state !== 'refused') return;
-    expect(r.message).not.toContain('ghp_secret');
+    expect(r).toEqual({
+      state: 'refused',
+      message: 'Token [token] is blocked.',
+    });
     expect(store.list()).toEqual([]);
+  });
+
+  it('a revoked token is refused', async () => {
+    const gh = fakeGithub({ 'GET /user': { status: 401, body: {} } });
+    expect(
+      await connectionForProject(deps(gh.fetch), github('acme', 3), {
+        pat: 'ghp_secret',
+      }),
+    ).toMatchObject({ state: 'refused' });
+    expect(store.list()).toEqual([]);
+  });
+
+  it('a page without a board uses the connection of its owner, whatever its board', async () => {
+    const there = await seedGithub(3);
+    expect(
+      await connectionForProject(
+        deps(fakeGithub({}).fetch),
+        github('acme', null),
+        null,
+      ),
+    ).toEqual({ state: 'there', connectionId: there.id });
+  });
+
+  it('several connections fit the page: nothing made, their names to choose from', async () => {
+    const three = await seedGithub(3);
+    const five = await seedGithub(5);
+    const r = await connectionForProject(
+      deps(fakeGithub({}).fetch),
+      github('acme', null),
+      { pat: 'ghp_new' },
+    );
+    expect(r).toEqual({
+      state: 'several',
+      connections: [
+        { id: three.id, name: 'Old in acme' },
+        { id: five.id, name: 'Old in acme' },
+      ],
+    });
+    expect(store.list()).toHaveLength(2);
+  });
+
+  it('boards single sign-on hides: refused, nothing made, the link given', async () => {
+    const gh = fakeGithub(OWNERS, () => ({
+      status: 200,
+      body: {
+        errors: [
+          {
+            type: 'FORBIDDEN',
+            message:
+              'Resource protected by organization SAML enforcement. Visit https://github.com/orgs/Acme/sso?authorization_request=x',
+          },
+        ],
+      },
+    }));
+    for (const dry of [false, true]) {
+      const r = await connectionForProject(
+        deps(gh.fetch),
+        github('acme', 3),
+        { pat: 'ghp_new' },
+        { dry },
+      );
+      expect(r).toEqual({
+        state: 'refused',
+        message:
+          "This sign-in cannot see the owner's boards. It needs the project and read:org permissions, and for a company organization it must be authorised for single sign-on. Authorise it here: https://github.com/orgs/Acme/sso?authorization_request=x",
+      });
+    }
+    expect(store.list()).toEqual([]);
+  });
+
+  it('boards GitHub refuses with 403: refused, nothing made', async () => {
+    const gh = fakeGithub(OWNERS, () => ({
+      status: 403,
+      body: { message: 'Forbidden' },
+    }));
+    expect(
+      await connectionForProject(deps(gh.fetch), github('acme', 3), {
+        pat: 'ghp_new',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        "This sign-in cannot see the owner's boards. It needs the project and read:org permissions, and for a company organization it must be authorised for single sign-on.",
+    });
+    expect(store.list()).toEqual([]);
+  });
+
+  it('a token without the project permission is refused before the boards are asked', async () => {
+    const gh = fakeGithub(OWNERS, boardsAnswer([]));
+    gh.token.scopes = 'repo, read:org';
+    expect(
+      await connectionForProject(deps(gh.fetch), github('acme', 3), {
+        pat: 'ghp_new',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        'This sign-in cannot see the boards of Acme. It lacks the project permission.',
+    });
+    expect(gh.calls.some((c) => c.path === '/graphql')).toBe(false);
+    expect(store.list()).toEqual([]);
+  });
+
+  it('a missing read:org is named when the owner cannot be reached', async () => {
+    const gh = fakeGithub({
+      'GET /user': { body: { login: 'anna-x' } },
+      'GET /user/orgs': { status: 403, body: {} },
+    });
+    gh.token.scopes = 'repo, project';
+    expect(
+      await connectionForProject(deps(gh.fetch), github('acme', 3), {
+        pat: 'ghp_new',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        'This sign-in cannot reach acme on GitHub. It lacks the read:org permission, which GitHub needs to show the organizations it belongs to.',
+    });
+  });
+
+  it('an owner that is not a plain name is refused before anything is asked', async () => {
+    const gh = fakeGithub(OWNERS);
+    expect(
+      await connectionForProject(deps(gh.fetch), github('acme/x', 3), {
+        pat: 'ghp_new',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        'The project page\'s owner, "acme/x", is not a GitHub owner name.',
+    });
+    expect(gh.calls).toEqual([]);
   });
 
   it('a token that cannot reach the owner is refused', async () => {

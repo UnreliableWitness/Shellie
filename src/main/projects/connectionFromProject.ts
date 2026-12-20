@@ -1,7 +1,8 @@
 /**
  * The tracker connection a brain's project page names: the one on this computer when there is one, else made from
- * the page and a sign-in through the connect screens' own check and save, so no duplicate can be made. A token never
- * appears in a result, a message or a thrown error.
+ * the page and a sign-in through the connect screens' own check and save. Before anything is made Shellie looks
+ * again under the values it would save, so no duplicate is made by this check and not only by the save's. A token
+ * never appears in a result, a message or a thrown error.
  */
 
 import type { ProjectFacts } from '../../shared/projectPages';
@@ -12,6 +13,7 @@ import type {
 } from '../../shared/types';
 import { isTrackerOf } from '../brain/projectCheck';
 import { connectProbe } from '../github/connectProbe';
+import { AdoError } from '../services/AdoClient';
 import { organizationOf, orgKeyOf } from '../services/azureRepos';
 import type { ConnectionStore } from '../services/ConnectionStore';
 
@@ -34,6 +36,8 @@ export type SignInForProject =
 
 export type ConnectionForProject =
   | { state: 'there'; connectionId: string }
+  /** Several connections on this computer are the page's tracker: nothing is made, the person picks one. */
+  | { state: 'several'; connections: { id: string; name: string }[] }
   /** `note`: what the connection lacks that the page names, e.g. the board is gone. */
   | { state: 'made'; connectionId: string; note: string | null }
   /** Only with `dry`: what a run without it would make. */
@@ -47,9 +51,41 @@ type Tracker = ProjectFacts['tracker'];
 /** A token and where it may go: a stored one only ever to its own connection's address. */
 type Token = { pat: string; organizationUrl: string | null; given: boolean };
 
-/** The connection on this computer that is the page's tracker; the first when two are (one organization, two addresses). */
-const findThere = (d: ConnectionForProjectDeps, tracker: Tracker) =>
-  d.connections.list().find((c) => isTrackerOf(tracker, c)) ?? null;
+/** An Azure DevOps organization or a GitHub owner as a plain name: letters, digits and hyphens. */
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+
+/** The page's GitHub boards a sign-in could not list: what it lacks, in words. */
+const BOARDS_UNSEEN =
+  "This sign-in cannot see the owner's boards. It needs the project and read:org permissions, and for a company organization it must be authorised for single sign-on.";
+
+/** `a`, `a and b`, `a, b and c`. */
+const listWords = (xs: string[]) =>
+  xs.length < 2
+    ? xs.join('')
+    : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+
+/**
+ * The connections on this computer that are the page's tracker (`isTrackerOf`, the Health check's comparison):
+ * null for none, `there` for one, `several` for more. `only` narrows the list further.
+ */
+function lookUp(
+  d: ConnectionForProjectDeps,
+  tracker: Tracker,
+  only: (c: Connection) => boolean = () => true,
+): ConnectionForProject | null {
+  const found = d.connections
+    .list()
+    .filter((c) => isTrackerOf(tracker, c) && only(c));
+  if (found.length === 0) return null;
+  if (found.length === 1) return { state: 'there', connectionId: found[0].id };
+  return {
+    state: 'several',
+    connections: found.map((c) => ({
+      id: c.id,
+      name: `${c.project} in ${c.name}`,
+    })),
+  };
+}
 
 /**
  * The token to make a connection with: the one given, else one stored for the same organization or owner (the
@@ -83,44 +119,54 @@ async function tokenFor(
   return null;
 }
 
-/** An error's message with the token taken out, should a message ever carry it. */
-function refusal(e: unknown, token: string): ConnectionForProject {
-  const message = e instanceof Error ? e.message : String(e);
+/** A refusal in words, with the token taken out should a message ever carry it. */
+function refusal(message: string, token: string): ConnectionForProject {
   return {
     state: 'refused',
     message: token ? message.split(token).join('[token]') : message,
   };
 }
 
-/** Checks, or checks and saves, a connection built from the page. */
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Looks again under the values it would save, then checks, or checks and saves, a connection built from the page.
+ * `explain` gives an error a sentence about the page, or null to keep the error's own.
+ */
 async function finish(
   d: ConnectionForProjectDeps,
-  input: ConnectionInput,
-  token: Token,
-  note: string | null,
+  made: {
+    input: ConnectionInput;
+    again: ConnectionForProject | null;
+    token: Token;
+    note: string | null;
+    explain?: (e: unknown) => string | null;
+  },
   dry: boolean,
 ): Promise<ConnectionForProject> {
+  if (made.again) return made.again;
   try {
     if (dry) {
-      await d.check(input);
-      return { state: 'would-be-made', note };
+      await d.check(made.input);
+      return { state: 'would-be-made', note: made.note };
     }
-    const saved = await d.save(input, token.given ? 'token' : undefined);
-    return { state: 'made', connectionId: saved.id, note };
+    const saved = await d.save(
+      made.input,
+      made.token.given ? 'token' : undefined,
+    );
+    return { state: 'made', connectionId: saved.id, note: made.note };
   } catch (e) {
-    return refusal(e, token.pat);
+    return refusal(made.explain?.(e) ?? messageOf(e), made.token.pat);
   }
 }
 
 async function azureDevOps(
   d: ConnectionForProjectDeps,
   tracker: Extract<Tracker, { kind: 'azure-devops' }>,
+  organization: string,
   signIn: SignInForProject,
   dry: boolean,
 ): Promise<ConnectionForProject> {
-  // The page holds the bare name; an address there counts as its name, as in the check.
-  const organization =
-    organizationOf(tracker.organization) ?? tracker.organization;
   const address = `https://dev.azure.com/${organization}`;
   const key = orgKeyOf({ organizationUrl: address, provider: 'azure-devops' });
   const token = key ? await tokenFor(d, key, signIn) : null;
@@ -130,13 +176,29 @@ async function azureDevOps(
       for: 'azure-devops',
       where: `${organization} on Azure DevOps`,
     };
-  const input: ConnectionInput = {
-    organizationUrl: token.organizationUrl ?? address,
-    project: tracker.project,
-    pat: token.pat,
-    provider: 'azure-devops',
-  };
-  return finish(d, input, token, null, dry);
+  const project = tracker.project.trim();
+  return finish(
+    d,
+    {
+      input: {
+        organizationUrl: token.organizationUrl ?? address,
+        project,
+        pat: token.pat,
+        provider: 'azure-devops',
+      },
+      again: lookUp(d, { kind: 'azure-devops', organization, project }),
+      token,
+      note: null,
+      // A token that works but cannot open the project: the name is the page's, so the access is what is missing.
+      explain: (e) =>
+        e instanceof AdoError &&
+        e.status === 404 &&
+        e.path.includes('/_apis/projects/')
+          ? `This sign-in has no access to the project ${project} in ${organization}.`
+          : null,
+    },
+    dry,
+  );
 }
 
 async function gitHub(
@@ -162,41 +224,78 @@ async function gitHub(
   let note: string | null = null;
   try {
     const probe = connectProbe(token.pat, d.githubFetch ?? fetch);
-    const { owners } = await probe.owners();
+    const { owners, missingScopes } = await probe.owners();
     const found = owners.find(
       (o) => o.login.toLowerCase() === tracker.owner.toLowerCase(),
     );
     if (!found)
-      return {
-        state: 'refused',
-        message: `This sign-in cannot reach ${tracker.owner} on GitHub. Sign in as an account that can.`,
-      };
+      return refusal(
+        missingScopes.includes('read:org')
+          ? `This sign-in cannot reach ${tracker.owner} on GitHub. It lacks the read:org permission, which GitHub needs to show the organizations it belongs to.`
+          : `This sign-in cannot reach ${tracker.owner} on GitHub. Sign in as an account that can.`,
+        token.pat,
+      );
     owner = found.login;
     ownerKind = found.kind;
     if (tracker.board !== null) {
+      // A board the sign-in cannot see is never taken for a board that is gone.
+      const lacking = missingScopes.filter(
+        (s) =>
+          s === 'project' || (s === 'read:org' && ownerKind === 'organization'),
+      );
+      if (lacking.length > 0)
+        return refusal(
+          `This sign-in cannot see the boards of ${owner}. It lacks the ${listWords(lacking)} permission${lacking.length > 1 ? 's' : ''}.`,
+          token.pat,
+        );
       const read = await probe.boards(owner);
+      if (read.note !== null) {
+        const sso = /https:\/\/\S+/.exec(read.note)?.[0];
+        return refusal(
+          sso ? `${BOARDS_UNSEEN} Authorise it here: ${sso}` : BOARDS_UNSEEN,
+          token.pat,
+        );
+      }
       board = read.boards.find((b) => b.number === tracker.board) ?? null;
       if (!board)
-        note =
-          read.note ??
-          `GitHub has no open board ${tracker.board} for ${owner}, so the project is connected without a board.`;
+        note = `GitHub has no open board ${tracker.board} for ${owner}, so the project is connected without a board.`;
     }
   } catch (e) {
-    return refusal(e, token.pat);
+    return refusal(messageOf(e), token.pat);
   }
-  // The board is gone and the owner is connected without one: that connection is the page's now.
-  if (!board) {
-    const there = findThere(d, { kind: 'github', owner, board: null });
-    if (there) return { state: 'there', connectionId: there.id };
-  }
-  const input: ConnectionInput = {
-    provider: 'github',
-    organizationUrl: `https://github.com/${owner}`,
-    project: board?.title ?? owner,
-    pat: token.pat,
-    github: { owner, ownerKind, board },
-  };
-  return finish(d, input, token, note, dry);
+  const number = board?.number ?? null;
+  return finish(
+    d,
+    {
+      input: {
+        provider: 'github',
+        organizationUrl: `https://github.com/${owner}`,
+        project: board?.title ?? owner,
+        pat: token.pat,
+        github: { owner, ownerKind, board },
+      },
+      // Without a board the comparison takes any board of the owner; the record saved has none, so look for that.
+      again: lookUp(
+        d,
+        { kind: 'github', owner, board: number },
+        (c) => number !== null || (c.github?.board ?? null) === null,
+      ),
+      token,
+      note,
+    },
+    dry,
+  );
+}
+
+/** Why a page's tracker cannot name a connection, in words; null when it can. */
+function pageProblem(tracker: Tracker, organization: string): string | null {
+  if (tracker.kind === 'azure-devops')
+    return PLAIN_NAME.test(organization)
+      ? null
+      : `The project page's organization, "${tracker.organization}", is not an Azure DevOps organization name. Write the name alone, as in https://dev.azure.com/name.`;
+  return PLAIN_NAME.test(tracker.owner)
+    ? null
+    : `The project page's owner, "${tracker.owner}", is not a GitHub owner name.`;
 }
 
 /**
@@ -210,10 +309,18 @@ export async function connectionForProject(
   signIn: SignInForProject,
   opts: { dry?: boolean } = {},
 ): Promise<ConnectionForProject> {
-  const there = findThere(d, facts.tracker);
-  if (there) return { state: 'there', connectionId: there.id };
+  const t = facts.tracker;
+  // The page holds the bare name; an address there counts as its name, as in the check.
+  const organization =
+    t.kind === 'azure-devops'
+      ? (organizationOf(t.organization) ?? t.organization)
+      : '';
+  const problem = pageProblem(t, organization);
+  if (problem) return { state: 'refused', message: problem };
+  const there = lookUp(d, t);
+  if (there) return there;
   const dry = opts.dry ?? false;
-  return facts.tracker.kind === 'azure-devops'
-    ? azureDevOps(d, facts.tracker, signIn, dry)
-    : gitHub(d, facts.tracker, signIn, dry);
+  return t.kind === 'azure-devops'
+    ? azureDevOps(d, t, organization, signIn, dry)
+    : gitHub(d, t, signIn, dry);
 }
