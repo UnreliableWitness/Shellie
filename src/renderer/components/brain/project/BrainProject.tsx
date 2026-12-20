@@ -29,7 +29,20 @@ import {
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
-import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
+import { RepositoryFetch } from './RepositoryFetch';
+import {
+  fetchingCount,
+  NO_FETCHES,
+  useProjectFetches,
+} from './useProjectFetches';
+import { useStore } from '../../../store';
+import {
+  identityOf,
+  isLeftOut,
+  loadLeftOut,
+  readLeftOut,
+  setLeftOut,
+} from './leftOut';
 import { repositoryNames, titleName } from './repositoryNames';
 import {
   RelatePass,
@@ -238,8 +251,11 @@ export function BrainProject({
   onUpdateSkills,
   onView,
   jobs = [],
+  connectionId = null,
 }: {
   brainId: string;
+  /** The brain's connection: its project's repositories are fetched through it. Null: Fetch is not offered. */
+  connectionId?: string | null;
   templatesVersion: number;
   onOpenPage: (path: string) => void;
   onUpdateSkills: () => void;
@@ -279,6 +295,13 @@ export function BrainProject({
   // Proposed repositories left out on this computer (by identity), and whether they are shown anyway.
   const [leftOut, setLeftOutIds] = useState(() => readLeftOut(brainId));
   const [showLeftOut, setShowLeftOut] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadLeftOut(brainId).then((ids) => live && setLeftOutIds(ids));
+    return () => {
+      live = false;
+    };
+  }, [brainId]);
   // When the view shown was read: a failed read again says from when.
   const [at, setAt] = useState(() => new Date());
   // The agent's suggestions waiting for the cards, and what the last pass cost.
@@ -291,6 +314,21 @@ export function BrainProject({
     brainId,
   );
   const [asking, setAsking] = useState(false);
+  const fetches = useProjectFetches(ready ? connectionId : null) ?? NO_FETCHES;
+  const repos = useStore((s) => s.repos);
+  const tasks = useStore((s) => s.tasks);
+  // A fetch that ends done adds or switches a repository: the view is read again so its card says it is here.
+  const doneSeen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const done = new Set(
+      Object.entries(fetches)
+        .filter(([, s]) => s.state === 'done')
+        .map(([id]) => id),
+    );
+    const before = doneSeen.current;
+    doneSeen.current = done;
+    if (before && [...done].some((id) => !before.has(id))) reload();
+  }, [fetches, reload]);
   const [relateError, setRelateError] = useState<string | null>(null);
   // When the view shown was read, for the window-focus read (a ref: no render of its own).
   const lastRead = useRef(Date.now());
@@ -441,14 +479,23 @@ export function BrainProject({
     trackBrain('project-open-page');
     onOpenPage(path);
   };
-  /** Leave out (or propose again) a proposed repository on this computer; the header's offer follows. */
+  /**
+   * Leave out (or propose or fetch again) a repository on this computer: a proposed one, or a page in the brain not
+   * fetched here; the header's offer follows.
+   */
   const leave = (r: ProjectViewRepository, out: boolean) => {
     const id = identityOf(r);
     if (!id) return;
     trackBrain(out ? 'project-leave-out' : 'project-propose-again');
-    setLeftOut(brainId, id, out);
-    setLeftOutIds(readLeftOut(brainId));
-    onView?.(view);
+    void setLeftOut(brainId, id, out).then(
+      (ids) => {
+        setLeftOutIds(ids);
+        onView?.(view);
+      },
+      // Kept as it was: the button stays as it is, so the person can try again.
+      (e: unknown) =>
+        console.error('[brain] leave out failed', errorMessage(e)),
+    );
   };
 
   const file = relate?.suggestions ?? null;
@@ -463,7 +510,7 @@ export function BrainProject({
     setRelateError(null);
     try {
       await api().invoke('brain:project:relate', brainId, [
-        ...readLeftOut(brainId),
+        ...(await loadLeftOut(brainId)),
       ]);
     } catch (e) {
       setRelateError(plainRemoteMessage(errorMessage(e)));
@@ -507,6 +554,44 @@ export function BrainProject({
     reloadRelate();
   };
 
+  /**
+   * A card's fetch, for a page that fits its form: Fetch when it is not here; "Let Shellie keep it" for the person's
+   * own repository with no open task (main checks again, and refuses a folder that is Shellie's already).
+   */
+  const fetchFor = (
+    r: ProjectViewRepository,
+    name: string,
+    leftOutHere: boolean,
+  ) => {
+    const identity = identityIn(r);
+    if (!connectionId || r.state !== 'there' || !identity) return undefined;
+    const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
+    const openTask = tasks.some(
+      (t) => t.repoId === own?.id && t.status !== 'done',
+    );
+    const keepable = !!own && !own.managed && !own.removing && !openTask;
+    return (
+      <RepositoryFetch
+        name={name}
+        identity={identity}
+        connectionId={connectionId}
+        state={fetches[identity]}
+        notHere={r.here === 'not-here'}
+        keepRepoId={keepable ? own.id : undefined}
+        kept={
+          own?.keptFrom ? { repoId: own.id, folder: own.keptFrom } : undefined
+        }
+        leftOut={leftOutHere}
+        onLeaveOut={(out) => leave(r, out)}
+        keepHeld={
+          own && !own.managed && !own.removing && openTask
+            ? 'Finish its open task first, then Shellie can keep it.'
+            : undefined
+        }
+      />
+    );
+  };
+
   const project = view.project;
   const names = repositoryNames(view.repositories);
   const repositories = view.repositories.map((r) => ({
@@ -515,7 +600,10 @@ export function BrainProject({
   }));
   // A relation can name only a repository whose page Shellie reads.
   const inBrain = repositories.filter((r) => r.state === 'there');
-  const outHere = repositories.filter((r) => isLeftOut(r, leftOut));
+  // Proposed repositories left out fold away; a page in the brain left out here stays, with Fetch after all.
+  const outHere = repositories.filter(
+    (r) => r.state === 'proposed' && isLeftOut(r, leftOut),
+  );
   const original = new Map(view.repositories.map((r) => [r.path, r]));
 
   return (
@@ -623,6 +711,14 @@ export function BrainProject({
         )}
       </section>
 
+      {fetchingCount(fetches) > 0 && (
+        <p className="brain-project-note muted small" role="status">
+          {fetchingCount(fetches) === 1
+            ? 'Fetching 1 repository'
+            : `Fetching ${fetchingCount(fetches)} repositories`}
+        </p>
+      )}
+
       {repositories.some((r) => r.facts) && (
         <RelatePass
           status={relate}
@@ -648,7 +744,7 @@ export function BrainProject({
       )}
       {repositories.map((r) => {
         const out = isLeftOut(r, leftOut);
-        if (out && !showLeftOut) return null;
+        if (out && r.state === 'proposed' && !showLeftOut) return null;
         const edit = edits[r.path];
         const draft = edit?.draft ?? draftOf(r);
         const others = inBrain
@@ -720,6 +816,7 @@ export function BrainProject({
                 />
               )
             }
+            fetch={fetchFor(raw, r.name, out)}
             leftOut={r.state === 'proposed' ? out : undefined}
             onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}

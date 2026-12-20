@@ -1549,6 +1549,23 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
 }
+.step-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.step-way {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.step-way > h3 {
+  margin: 0;
+}
+.step-way .step-card {
+  flex-wrap: wrap;
+}
 .step-card.is-current {
   border-color: var(--accent);
 }

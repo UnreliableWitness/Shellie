@@ -17,7 +17,7 @@ import { writeLabel } from '../longReads';
 import { pagesChangedBy } from '../recent';
 import { activityRows, type ActivityRow } from './activityRows';
 import { modelLabel } from './ModelPicker';
-import { readLeftOut } from '../project/leftOut';
+import { loadLeftOut } from '../project/leftOut';
 
 type Filter = 'all' | 'needs' | 'running' | 'done';
 
@@ -267,9 +267,9 @@ function ActivityLine({
     // A relate pass is asked for again with the repositories as they are now.
     if (kind === 'relate') {
       void tryInvoke(
-        () =>
+        async () =>
           api().invoke('brain:project:relate', brain.id, [
-            ...readLeftOut(brain.id),
+            ...(await loadLeftOut(brain.id)),
           ]),
         notify,
       );

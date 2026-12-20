@@ -2,26 +2,41 @@
  * Join (the shared-brains spec, "Join"): a colleague opens a `shellie://join?…` link, or the card of a brain in their
  * customer project, and Shellie clones the shared brain and records it on their own connection.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
   BrainSchema,
+  projectReady,
   type Brain,
   type BrainSharing,
 } from '../../../shared/brain';
 import {
   joinLink,
+  PROJECT_CHANGED,
   parseJoinLink,
   parseRepoJoin,
   repoHomeOf,
   type DiscoveredBrain,
   type JoinPreview,
+  type JoinProject,
+  type JoinProjectChoice,
+  type JoinProjectRepository,
   type Origin,
   type RepoAddress,
 } from '../../../shared/brainShare';
+import { errorMessage } from '../../../shared/errors';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
+import type { FetchItem } from '../../../shared/projectFetch';
+import {
+  addressName,
+  readProjectPage,
+  readRepositoryPage,
+  REPOSITORY_PAGE_PREFIX,
+  type FormProblem,
+} from '../../../shared/projectPages';
+import type { SignInForProject } from '../../../shared/projectConnection';
 import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient, AdoError } from '../../services/AdoClient';
@@ -31,7 +46,22 @@ import {
 } from '../../services/azureRepos';
 import { GitError, type GitClient } from '../../services/GitClient';
 import { azureHeaderScope, extraHeaderEnv } from '../../services/gitAuth';
+import { pathExists, renameWithRetry } from '../../fsRetry';
+import {
+  connectionForProject,
+  type ConnectionForProjectDeps,
+} from '../../projects/connectionFromProject';
+import { fetchableAddress } from '../../projects/fetchRepository';
 import { JOIN_MESSAGE } from '../brainCommits';
+import type { LeftOutStore } from '../project/leftOutStore';
+import {
+  mapLimited,
+  pageIdentities,
+  readRemote,
+  readShelliePages,
+  REMOTE_READS_AT_ONCE,
+  type ProposeDeps,
+} from '../project/propose';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
@@ -47,6 +77,7 @@ import {
 } from './repoSignIn';
 import { setCommitIdentity } from './keeper';
 import { joinGithubInfo, type GithubAccess } from './githubSignIn';
+import type { WaitingClones } from './joinWaiting';
 import type { JoinGithub } from '../../../shared/githubApp';
 
 const ORIGIN_PATH = '/brain/origin.json';
@@ -78,7 +109,29 @@ export type JoinDeps = {
   github?: GithubAccess;
   /** Reads a pasted repo address; tests pass one that takes a local folder as the server. */
   parseRepo?: (url: string) => RepoAddress | null;
+  /** Reading the brain's project page at the join; absent: the join goes as before (the project connected first). */
+  project?: JoinProjectDeps;
   now?: () => Date;
+};
+
+/** What the join needs to set up the project its brain's project page describes. */
+export type JoinProjectDeps = {
+  /** The waiting place of the brain's clone between the preview and the join. */
+  waiting: Pick<WaitingClones, 'get' | 'take'>;
+  /** What `connectionForProject` needs: the connect screens' check and save. */
+  connection: ConnectionForProjectDeps;
+  /**
+   * A later step of the join failed: removes the connection the join made unless something uses it by now (a
+   * repository, task, brain, bot setting or fetch); true when it was removed.
+   */
+  forget: (connectionId: string) => Promise<boolean>;
+  /** The registered repositories: one whose remote is a page's repository is here already. */
+  repos: () => { path: string }[];
+  /** A folder's `origin` remote (`gitRemoteUrl`). */
+  remoteUrl: ProposeDeps['remoteUrl'];
+  /** Hands the repositories to the fetch queue (`FetchQueue.fetch`). */
+  fetch: (connectionId: string, items: FetchItem[]) => Promise<void>;
+  leftOut: Pick<LeftOutStore, 'add'>;
 };
 
 /** What `discoverCustomerBrains` found per connection this app session (a failed look is not kept). */
@@ -169,6 +222,10 @@ export class NoConnectionError extends Error {
     this.name = 'NoConnectionError';
   }
 }
+
+/** A token Azure DevOps refused at the join's first sign-in: what the join needs of one, not only the tracker's part. */
+export const JOIN_TOKEN_REFUSED =
+  'Azure DevOps refused this token. The join needs a token with Code (Read), to fetch the brain, and Work Items (Read), for the project.';
 
 const denied = (origin: Origin, path: string, status?: number) =>
   new AdoError(
@@ -312,8 +369,19 @@ async function inspect(
   const token = tokenFor(d, link, pat);
   if (!token) return { needsToken: true, link };
   const ado = (d.ado ?? realAdo)(link.organizationUrl, token);
-  // A 401/403 here is Azure DevOps's own words: the keeper is not known yet.
-  const text = await ado.itemText(link.project, link.repositoryId, ORIGIN_PATH);
+  // A refused token here: the keeper is not known yet, so the sentence names what the join needs of a token.
+  const text = await ado
+    .itemText(link.project, link.repositoryId, ORIGIN_PATH)
+    .catch((e: unknown) => {
+      if (e instanceof AdoError && e.kind === 'unauthorized')
+        throw new AdoError(
+          'unauthorized',
+          e.path,
+          JOIN_TOKEN_REFUSED,
+          e.status,
+        );
+      throw e;
+    });
   if (text === null) throw new Error('This repo holds no shared brain');
   const origin = parseOrigin(text);
   if (!origin) throw new Error("This brain's origin.json could not be read");
@@ -344,11 +412,20 @@ async function inspect(
  * for that project (null: they add the project first), and whether they already have a brain for it. `needsToken`:
  * no connection or brain home reaches the link's organization (`organizationUrl` is then the link's), so the
  * person types a PAT and asks again with it. A refusal names the keeper once origin.json was read.
+ *
+ * With `d.project`, once the brain opens, it is cloned to the waiting place and its project page read (`projectPage`):
+ * the tracker connection with the sign-in given so far (`signInForTracker`, else the link's token when it is for the
+ * page's Azure DevOps organization), made by nothing here, and the repositories.
  */
 export async function previewJoin(
   d: JoinDeps,
   link: string,
-  o: { pat?: string } = {},
+  o: {
+    pat?: string;
+    signInForTracker?: SignInForProject;
+    /** The clone this join screen's last preview made (`JoinPreview.joinKey`): used again when it is of this link. */
+    joinKey?: string;
+  } = {},
 ): Promise<JoinPreview> {
   const i = await inspect(d, link, o.pat);
   if (i.needsToken)
@@ -362,7 +439,7 @@ export async function previewJoin(
       ...(i.own ? { own: true, tried: i.tried ?? [] } : {}),
       ...(i.github ? { github: i.github } : {}),
     };
-  return {
+  const preview: JoinPreview = {
     name: i.origin.name,
     organizationUrl: i.origin.organizationUrl,
     project: i.origin.project,
@@ -372,6 +449,348 @@ export async function previewJoin(
     ...(i.own ? { own: true } : {}),
     ...(i.github ? { github: i.github } : {}),
   };
+  if (!d.project || i.alreadyHave) return preview;
+  const w = await waitingClone(d, d.project, link, i, o.joinKey);
+  const projectPage = await previewProject(
+    d,
+    d.project,
+    w.dir,
+    i,
+    o.signInForTracker,
+  );
+  const c = projectPage?.connection;
+  const there =
+    c?.state === 'there'
+      ? d.connections.list().find((x) => x.id === c.connectionId)
+      : undefined;
+  if (!there) return { ...preview, joinKey: w.key, projectPage };
+  // The brain goes on the page's connection, under that connection's project (see `joinBrain`).
+  return {
+    ...preview,
+    joinKey: w.key,
+    projectPage,
+    connectionId: there.id,
+    alreadyHave: haveBrain(d, there.id, there.project),
+  };
+}
+
+type Opened = Extract<Inspected, { needsToken: false }>;
+
+/** What a waiting clone is of: the link as given and the brain's address. */
+const cloneOf = (link: string, remoteUrl: string) =>
+  `${link.trim()}\n${remoteUrl}`;
+
+/** The brain's clone at the waiting place: the one `key` names when it is of this link, else a new one. */
+function waitingClone(
+  d: JoinDeps,
+  p: JoinProjectDeps,
+  link: string,
+  i: Opened,
+  key: string | undefined,
+): Promise<{ key: string; dir: string }> {
+  return p.waiting.get(key, cloneOf(link, i.repo.remoteUrl), (dir) =>
+    clone(
+      d.git,
+      path.dirname(dir),
+      dir,
+      i.repo.remoteUrl,
+      i.token,
+      i.origin,
+      i.own?.env,
+    ),
+  );
+}
+
+/** The brain's copy went away between the preview and the join (or while it was read). */
+const COPY_GONE =
+  "Shellie's copy of the brain for this join is gone. Look again.";
+/** What the join would act on is not what the preview showed. */
+export { PROJECT_CHANGED };
+
+/**
+ * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
+ * of the waiting place, else a new one.
+ */
+async function joinClone(
+  d: JoinDeps,
+  p: JoinProjectDeps,
+  link: string,
+  i: Opened,
+  key: string | undefined,
+): Promise<string> {
+  const of = cloneOf(link, i.repo.remoteUrl);
+  const taken = await p.waiting.take(key, of);
+  if (taken) {
+    // The brain may have changed since the preview: the join acts on it as it is now, and `seen` tells.
+    await refreshClone(d.git, taken, i);
+    return taken;
+  }
+  const made = await waitingClone(d, p, link, i, undefined);
+  const dir = await p.waiting.take(made.key, of);
+  if (!dir) throw new Error(COPY_GONE);
+  return dir;
+}
+
+/** How long the join waits for the waiting clone's fetch before it goes on with what was shown. */
+const REFRESH_TIMEOUT_MS = 30_000;
+
+/**
+ * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
+ * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
+ */
+async function refreshClone(
+  git: GitClient,
+  dir: string,
+  i: Opened,
+): Promise<void> {
+  try {
+    const scope = i.own ? null : azureHeaderScope(i.repo.remoteUrl);
+    const env = scope
+      ? extraHeaderEnv(scope, await i.token())
+      : { ...NO_PROMPT, ...i.own?.env };
+    await git.run(dir, ['fetch', '--quiet', 'origin'], {
+      env,
+      timeoutMs: REFRESH_TIMEOUT_MS,
+    });
+    await git.run(dir, ['reset', '--quiet', '--hard', '@{upstream}']);
+  } catch (e) {
+    console.warn(
+      `[brain] the waiting clone was not brought up to date; the join uses what was shown (${errorMessage(e)})`,
+    );
+  }
+}
+
+/** The part of `seen` that is the pages the join acts on (not the brain's commit, which moves with every member). */
+const pagesOf = (seen: string | undefined) =>
+  seen === undefined ? undefined : seen.slice(seen.indexOf(':') + 1);
+
+const NOT_FETCHABLE =
+  'Shellie fetches a repository only from an https or ssh address.';
+const SAME_ADDRESS = 'Another repository page has the same address.';
+
+/** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
+type ProjectPages = Omit<JoinProject, 'connection'>;
+
+/** The project's name as its page says it: the Azure DevOps project, or the project's own name for GitHub. */
+const pageProjectName = (f: NonNullable<JoinProject['facts']>) =>
+  f.tracker.kind === 'azure-devops' ? f.tracker.project : f.name;
+
+/**
+ * The project pages in the brain's clone `dir`. A folder that is gone or is no brain is an error, never an older
+ * brain. `seen` binds what the join acts on to what was shown: the clone's commit, the tracker and the repositories.
+ */
+async function projectPagesIn(
+  git: GitClient,
+  dir: string,
+  origin: Origin,
+): Promise<ProjectPages | null> {
+  if (!(await pathExists(dir))) throw new Error(COPY_GONE);
+  if (!(await isBrainFolder(dir))) throw new Error('This repo is not a brain');
+  const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+  const shared = await readShared(dir);
+  if (!projectReady({ templatesVersion: shared?.templatesVersion ?? 0 }))
+    return null;
+  const pages = await readShelliePages(dir);
+  if (pages.project === null) return null;
+  const ids = pageIdentities(pages.repositories);
+  const seen = new Set<string>();
+  const repositories = [...pages.repositories].map(
+    ([rel, text]): JoinProjectRepository => {
+      const r = readRepositoryPage(text);
+      const identity = ids.get(rel) ?? '';
+      const problems: FormProblem[] = r.ok ? [] : [...r.problems];
+      if (r.ok && !fetchableAddress(r.facts.address))
+        problems.push({ field: 'address', message: NOT_FETCHABLE });
+      if (identity && seen.has(identity))
+        problems.push({ field: 'address', message: SAME_ADDRESS });
+      if (identity) seen.add(identity);
+      return {
+        identity,
+        name:
+          (r.ok && addressName(r.facts.address)) ||
+          rel.slice(REPOSITORY_PAGE_PREFIX.length, -'.md'.length),
+        role: r.ok ? r.facts.role : null,
+        address: r.ok ? r.facts.address : '',
+        defaultBranch: r.ok ? r.facts.defaultBranch : '',
+        here: false,
+        problems,
+      };
+    },
+  );
+  const read = readProjectPage(pages.project);
+  const facts = read.ok ? read.facts : null;
+  const named = facts ? pageProjectName(facts) : null;
+  const hash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        tracker: facts?.tracker ?? null,
+        name: facts?.name ?? null,
+        repositories: repositories.map((r) => [
+          r.identity,
+          r.address,
+          r.defaultBranch,
+          r.role,
+          r.problems.length,
+        ]),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 32);
+  return {
+    facts,
+    problems: read.ok ? [] : read.problems,
+    repositories,
+    bots: facts?.bots.length ?? 0,
+    differs:
+      named !== null && !sameName(named, origin.project)
+        ? `This brain was made for ${origin.project}. Its project page says ${named}.`
+        : null,
+    seen: `${head}:${hash}`,
+  };
+}
+
+/** The identities of the registered repositories whose folders are on this computer. */
+async function hereIdentities(p: JoinProjectDeps): Promise<Set<string>> {
+  const read = await mapLimited(p.repos(), REMOTE_READS_AT_ONCE, async (r) =>
+    (await pathExists(r.path))
+      ? readRemote({ remoteUrl: p.remoteUrl }, r.path)
+      : null,
+  );
+  return new Set(read.flatMap((x) => (x?.ok ? [x.identity] : [])));
+}
+
+/**
+ * The sign-in for the page's tracker: the one the person gave, else the link's own token when the page's tracker is
+ * the link's Azure DevOps organization (one sign-in for both); else none (a stored one of that organization or owner
+ * is still found by `connectionForProject`).
+ */
+async function trackerSignIn(
+  i: Opened,
+  facts: NonNullable<JoinProject['facts']>,
+  given: SignInForProject | undefined,
+): Promise<SignInForProject> {
+  if (given) return given;
+  const t = facts.tracker;
+  if (i.own || t.kind !== 'azure-devops') return null;
+  const page = (organizationOf(t.organization) ?? t.organization).toLowerCase();
+  if (organizationOf(i.link.organizationUrl) !== page) return null;
+  const pat = await i.token().catch(() => '');
+  return pat.trim() ? { pat } : null;
+}
+
+async function previewProject(
+  d: JoinDeps,
+  p: JoinProjectDeps,
+  dir: string,
+  i: Opened,
+  given: SignInForProject | undefined,
+): Promise<JoinProject | null> {
+  const read = await projectPagesIn(d.git, dir, i.origin);
+  if (!read) return null;
+  const facts = read.facts;
+  const [connection, here] = await Promise.all([
+    facts
+      ? trackerSignIn(i, facts, given).then((signIn) =>
+          connectionForProject(p.connection, facts, signIn, { dry: true }),
+        )
+      : null,
+    hereIdentities(p),
+  ]);
+  return {
+    ...read,
+    connection,
+    repositories: read.repositories.map((r) => ({
+      ...r,
+      here: r.identity !== '' && here.has(r.identity),
+    })),
+  };
+}
+
+/** The page's problems in one sentence each, for a join that stops on them. */
+const pageProblems = (problems: FormProblem[]) =>
+  `The project page does not fit its form. ${problems.map((x) => x.message).join(' ')}`;
+
+/**
+ * The connection the join records the brain on: the one picked among several (`chosen`, checked against the page),
+ * else the page's tracker found or made with the sign-in. Throws with a sentence when there is none; nothing is made
+ * then.
+ */
+async function projectConnection(
+  p: JoinProjectDeps,
+  facts: NonNullable<JoinProject['facts']>,
+  signIn: SignInForProject,
+  chosen: string | undefined,
+): Promise<{ id: string; made: boolean }> {
+  if (chosen) {
+    const r = await connectionForProject(p.connection, facts, null, {
+      dry: true,
+    });
+    const ours =
+      (r.state === 'there' && r.connectionId === chosen) ||
+      (r.state === 'several' && r.connections.some((c) => c.id === chosen));
+    if (!ours)
+      throw new Error("That connection is not the project page's tracker.");
+    return { id: chosen, made: false };
+  }
+  const r = await connectionForProject(p.connection, facts, signIn);
+  switch (r.state) {
+    case 'there':
+      return { id: r.connectionId, made: false };
+    case 'made':
+      return { id: r.connectionId, made: true };
+    case 'several':
+      throw new Error(
+        'Several projects on this computer are this project. Choose the one to join it on.',
+      );
+    case 'needs-sign-in':
+      throw new Error(`Sign in for ${r.where} to connect the project.`);
+    case 'refused':
+      throw new Error(r.message);
+    default:
+      throw new Error('The project was not connected.');
+  }
+}
+
+/**
+ * After the brain is in: the ticked repositories the pages can fetch go to the fetch queue, the unticked ones are
+ * left out on this computer. Neither undoes the join when it fails: the Project view fetches or leaves out again.
+ */
+async function setUpProject(
+  p: JoinProjectDeps,
+  brainId: string,
+  connectionId: string,
+  read: ProjectPages,
+  choice: JoinProjectChoice | undefined,
+): Promise<void> {
+  const wanted = new Set(choice?.fetch ?? []);
+  const items: FetchItem[] = read.repositories
+    .filter((r) => r.identity && !r.problems.length && wanted.has(r.identity))
+    .map((r) => ({
+      identity: r.identity,
+      address: r.address,
+      defaultBranch: r.defaultBranch,
+    }));
+  const named = new Set(read.repositories.map((r) => r.identity));
+  const out = (choice?.leaveOut ?? []).filter(
+    (id) => id && named.has(id) && !wanted.has(id),
+  );
+  if (items.length)
+    await p
+      .fetch(connectionId, items)
+      .catch((e: unknown) =>
+        console.warn(
+          "[brain] the joined project's repositories were not handed to the fetch",
+          errorMessage(e),
+        ),
+      );
+  await p.leftOut
+    .add(brainId, out)
+    .catch((e: unknown) =>
+      console.warn(
+        '[brain] the repositories left out at the join were not kept',
+        errorMessage(e),
+      ),
+    );
 }
 
 /** Joins at most once at a time per connection and project. */
@@ -398,11 +817,17 @@ export async function joinOnce<T>(
  * `Brain: joined` (BrainSync pushes it once the record exists), then records the brain on the person's connection
  * with the shared facts and default options. A typed `pat` becomes the brain home when there is none. Any failure
  * removes the clone and records nothing.
+ *
+ * With `d.project` and a brain whose project page Shellie reads (skills version 20 or newer): the page's tracker
+ * connection is found or made first (`o.project`: the sign-in, or the connection picked), and nothing else happens
+ * when it cannot be; the brain is then recorded on it, the clone waiting since the preview moved in instead of a new
+ * one; then the ticked repositories go to the fetch queue and the unticked ones are left out. A connection the join
+ * made is removed again when the brain cannot be recorded.
  */
 export async function joinBrain(
   d: JoinDeps,
   link: string,
-  o: { pat?: string } = {},
+  o: { pat?: string; project?: JoinProjectChoice } = {},
 ): Promise<Brain> {
   // The preview asked GitHub's API about the account a moment ago; joining only needs git to open the repo.
   const i = await inspect({ ...d, github: undefined }, link, o.pat);
@@ -410,26 +835,90 @@ export async function joinBrain(
     throw new Error(
       `Enter a personal access token for ${i.link.organizationUrl}`,
     );
-  const { origin, repo, connection } = i;
-  if (!connection) throw new NoConnectionError(origin.project);
-  if (i.alreadyHave)
+  const { origin } = i;
+  const p = d.project;
+  let read: ProjectPages | null = null;
+  let staged: string | null = null;
+  let made: string | null = null;
+  let brain: Brain;
+  try {
+    let connection: JoinConnection | null = i.connection;
+    // The slow work first: the brain's copy is there before any connection is made.
+    staged = p ? await joinClone(d, p, link, i, o.project?.joinKey) : null;
+    read = p && staged ? await projectPagesIn(d.git, staged, origin) : null;
+    if (p && read) {
+      if (!o.project || pagesOf(o.project.seen) !== pagesOf(read.seen))
+        throw new Error(PROJECT_CHANGED);
+      if (!read.facts) throw new Error(pageProblems(read.problems));
+      const c = await projectConnection(
+        p,
+        read.facts,
+        await trackerSignIn(i, read.facts, o.project.signInForTracker),
+        o.project.connectionId,
+      );
+      if (c.made) made = c.id;
+      connection = d.connections.list().find((x) => x.id === c.id) ?? null;
+    }
+    if (!connection) throw new NoConnectionError(origin.project);
+    // A brain with a project page goes under its connection's project: the one a task of that connection looks for.
+    brain = await joinAs(d, i, connection, {
+      pat: o.pat,
+      project: read ? connection.project : origin.project,
+      staged,
+    });
+  } catch (e) {
+    // Nothing half made stays: the brain's copy, and the connection this join made unless something uses it now.
+    if (staged)
+      await fs
+        .rm(staged, { recursive: true, force: true, maxRetries: 5 })
+        .catch(() => undefined);
+    if (made && p && !(await p.forget(made).catch(() => false)))
+      throw new Error(
+        `${errorMessage(e)} The project is connected on this computer now; the brain was not joined.`,
+        { cause: e },
+      );
+    throw e;
+  }
+  if (p && read)
+    await setUpProject(p, brain.id, brain.connectionId, read, o.project);
+  return brain;
+}
+
+/** Records the brain on `connection`: the clone, the member line and its commit, the record (see `joinBrain`). */
+async function joinAs(
+  d: JoinDeps,
+  i: Opened,
+  connection: JoinConnection,
+  o: {
+    pat: string | undefined;
+    /** The project the brain is recorded under. */
+    project: string;
+    /** The brain's clone the join owns already: moved in, not made again. */
+    staged: string | null;
+  },
+): Promise<Brain> {
+  const { origin, repo } = i;
+  const { pat, project, staged } = o;
+  if (haveBrain(d, connection.id, project))
     throw new Error('You already have a brain for this project');
-  return joinOnce(connection.id, origin.project, async () => {
+  return joinOnce(connection.id, project, async () => {
     const now = (d.now ?? (() => new Date()))();
     const id = randomUUID();
     const parent = path.join(d.userData, 'brains');
     const dir = path.join(parent, id);
     try {
       await fs.mkdir(parent, { recursive: true });
-      await clone(
-        d.git,
-        parent,
-        dir,
-        repo.remoteUrl,
-        i.token,
-        origin,
-        i.own?.env,
-      );
+      if (staged) await renameWithRetry(staged, dir);
+      else
+        await clone(
+          d.git,
+          parent,
+          dir,
+          repo.remoteUrl,
+          i.token,
+          origin,
+          i.own?.env,
+        );
       if (!(await isBrainFolder(dir)))
         throw new Error('This repo is not a brain');
       const shared = await readShared(dir);
@@ -445,7 +934,7 @@ export async function joinBrain(
         id,
         name: origin.name,
         connectionId: connection.id,
-        project: origin.project,
+        project,
         path: dir,
         wiki: shared?.wiki ?? null,
         templatesVersion: shared?.templatesVersion ?? 0,
@@ -475,15 +964,15 @@ export async function joinBrain(
         });
         await d.git.run(dir, ['add', '--', 'brain/members.json']);
         await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
-        if (haveBrain(d, connection.id, origin.project))
+        if (haveBrain(d, connection.id, project))
           throw new Error('You already have a brain for this project');
-        const typedToken = o.pat?.trim();
+        const typedToken = pat?.trim();
         if (i.own?.signIn?.kind === 'token' && typedToken)
           await d.signIn?.tokens.set(id, typedToken);
         // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
         await d.brains.add(brain);
         // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
-        const typed = o.pat?.trim();
+        const typed = pat?.trim();
         if (typed && home === 'company' && !d.home.get())
           try {
             await d.home.save({

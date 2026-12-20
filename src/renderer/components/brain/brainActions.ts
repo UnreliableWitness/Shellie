@@ -79,6 +79,15 @@ export type BrainAction =
   | 'project-leave-out'
   | 'project-propose-again'
   /**
+   * The Project view's fetches: Fetch on a repository that is not here, Cancel, Try again, "Let Shellie keep it" (the
+   * question opened) and its confirm. Never which repository.
+   */
+  | 'project-fetch'
+  | 'project-fetch-cancel'
+  | 'project-fetch-again'
+  | 'project-keep'
+  | 'project-keep-confirm'
+  /**
    * The Project view's agent pass: asked for (Work out how these repositories relate), one repository's suggestions
    * dismissed, all of them dismissed, a suggested line used in place of the one there.
    */

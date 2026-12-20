@@ -5,6 +5,7 @@ import type { Channels } from '../../../../shared/ipc';
 import type { ConfigSource } from '../../../../shared/repoConfig';
 import type { Repo, ShellieConfig } from '../../../../shared/types';
 import { useStore } from '../../../store';
+import { NO_WORK } from '../../../../shared/repoRemoval';
 import { installFakeApi, noOverrides } from '../../../test-helpers/fakeApi';
 import { useWorkItemTypes } from '../../../workItemTypes';
 import { RepoScope } from '../RepoScope';
@@ -17,6 +18,7 @@ const webshop: Repo = {
   connectionId: null,
   configFound: true,
   discovered: false,
+  managed: false,
   overrides: {},
   workItemOnStart: {
     moveToInProgress: true,
@@ -379,6 +381,77 @@ describe('RepoScope categories', () => {
         'r1',
       ]),
     );
+  });
+
+  it('Remove of Shellie’s copy names the work that is lost and deletes it only on confirm', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => configResult(),
+      'repos:remove': () => undefined,
+      'repos:removeCheck': () => ({
+        deletesFolder: true,
+        refusal: null,
+        work: {
+          ...NO_WORK,
+          uncommitted: 1,
+          unpushed: ['fix', 'feature/y'],
+          stashes: 2,
+          detached: 1,
+          worktrees: [{ name: 'fix-login', uncommitted: 3 }],
+        },
+        seen: 'seen-3',
+      }),
+    });
+    render(<RepoScope repo={{ ...webshop, managed: true }} active />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove repository' }),
+    );
+    const bar = await screen.findByRole('alertdialog');
+    expect(bar).toHaveTextContent(
+      'Remove webshop and delete Shellie’s copy of it?',
+    );
+    expect(bar).toHaveTextContent('Your work that is not pushed is lost.');
+    await waitFor(() =>
+      expect(bar).toHaveTextContent(
+        '1 file has changes that are not committed.',
+      ),
+    );
+    expect(bar).toHaveTextContent(
+      'Branches fix, feature/y have commits that are not pushed.',
+    );
+    expect(bar).toHaveTextContent('2 stashes are kept in it.');
+    expect(bar).toHaveTextContent('1 commit is on no branch and not pushed.');
+    expect(bar).toHaveTextContent(
+      'The finished task folder fix-login has 3 files with changes that are not committed.',
+    );
+    expect(calls.some((c) => c.channel === 'repos:remove')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'repos:remove')?.args).toEqual([
+        'r1',
+        { deleteFolder: true, seen: 'seen-3' },
+      ]),
+    );
+  });
+
+  it('Remove says in place why it is refused, and asks nothing', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => configResult(),
+      'repos:removeCheck': () => ({
+        deletesFolder: true,
+        refusal: 'A terminal is open in the folder of webshop. Close it first.',
+        work: null,
+        seen: 's',
+      }),
+    });
+    render(<RepoScope repo={{ ...webshop, managed: true }} active />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove repository' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A terminal is open in the folder of webshop. Close it first.',
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(calls.some((c) => c.channel === 'repos:remove')).toBe(false);
   });
 
   it('reloads when repos:changed is broadcast', async () => {

@@ -521,14 +521,25 @@ describe('BrainProject', () => {
       screen.queryByRole('region', { name: 'Repository scratch' }),
     ).toBeNull();
     expect(screen.getByText('1 repository left out.')).toBeTruthy();
-    expect(localStorage.getItem('shellie.brain.project.leftOut.b1')).toBe(
-      '["github.com/acme/scratch"]',
+    await waitFor(() =>
+      expect(
+        fake.calls
+          .filter((c) => c.channel === 'brain:project:setLeftOut')
+          .map((c) => c.args),
+      ).toEqual([['b1', 'github.com/acme/scratch', true]]),
     );
     await userEvent.click(screen.getByRole('button', { name: 'Show' }));
     const again = within(await card('scratch'));
     await userEvent.click(again.getByRole('button', { name: 'Propose again' }));
     expect(screen.queryByText(/left out\./)).toBeNull();
-    expect(localStorage.getItem('shellie.brain.project.leftOut.b1')).toBe('[]');
+    expect(
+      fake.calls
+        .filter((c) => c.channel === 'brain:project:setLeftOut')
+        .map((c) => c.args),
+    ).toEqual([
+      ['b1', 'github.com/acme/scratch', true],
+      ['b1', 'github.com/acme/scratch', false],
+    ]);
     expect(JSON.stringify(fake.tracked)).toContain('project-leave-out');
     expect(JSON.stringify(fake.tracked)).not.toMatch(/scratch/);
   });

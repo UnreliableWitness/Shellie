@@ -31,6 +31,7 @@ const repos: Repo[] = [
     connectionId: null,
     configFound: true,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,
@@ -46,6 +47,7 @@ const repos: Repo[] = [
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,

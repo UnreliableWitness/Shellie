@@ -11,6 +11,7 @@ import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
 import { joinScreenOf, useTeamBrains } from '../hooks/useTeamBrains';
+import { useFetching } from '../hooks/useFetching';
 import { stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
@@ -138,7 +139,8 @@ export function StepCards({ band }: { band?: boolean }) {
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
   const brains = useActiveBrains();
-  const steps = stepsFrom({ settings, connections, repos, brains });
+  const fetching = useFetching();
+  const steps = stepsFrom({ settings, connections, repos, brains, fetching });
   const actions = useStepActions(brains);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const setup = useSetup({ run: false });
@@ -186,6 +188,9 @@ export function StepCards({ band }: { band?: boolean }) {
           : 'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
     repository: repos.length ? (
       `Added ${list(repos.map((r) => r.name))}.`
+    ) : fetching ? (
+      // Shellie fetches them as the project's brain says: nothing to propose, nothing written into them.
+      'Shellie is fetching your project’s repositories into its own folder.'
     ) : (
       <>
         Pick a folder. Shellie reads its remote and stack and proposes a{' '}
@@ -224,68 +229,110 @@ export function StepCards({ band }: { band?: boolean }) {
   const keys = (['agents', 'connect', 'repository', 'brain'] as const).filter(
     (k) => !band || steps[k] === 'todo',
   );
-  return (
-    <div className={band ? 'step-cards in-band' : 'step-cards'}>
-      {keys.map((k) => {
-        const current = steps.current === k;
-        const done = steps[k] === 'done';
-        return (
-          <section
-            key={k}
-            aria-label={TITLES[k]}
-            className={current ? 'step-card is-current' : 'step-card'}
+  const card = (k: OnboardingStep) => {
+    const current = steps.current === k;
+    const done = steps[k] === 'done';
+    return (
+      <section
+        key={k}
+        aria-label={TITLES[k]}
+        className={current ? 'step-card is-current' : 'step-card'}
+      >
+        {done ? (
+          <span className="step-mark is-done" aria-label="Done">
+            ✓
+          </span>
+        ) : (
+          <span
+            className={current ? 'step-mark is-current' : 'step-mark'}
+            aria-hidden="true"
           >
-            {done ? (
-              <span className="step-mark is-done" aria-label="Done">
-                ✓
-              </span>
-            ) : (
-              <span
-                className={current ? 'step-mark is-current' : 'step-mark'}
-                aria-hidden="true"
-              >
-                {(
-                  ['agents', 'connect', 'repository', 'brain'] as const
-                ).indexOf(k) + 1}
-              </span>
-            )}
+            {(['agents', 'connect', 'repository', 'brain'] as const).indexOf(
+              k,
+            ) + 1}
+          </span>
+        )}
+        <div className="step-card-body">
+          <h3>{TITLES[k]}</h3>
+          {(!band || (k === 'brain' && team)) && (
+            <p className="small muted">{text[k]}</p>
+          )}
+        </div>
+        <div className="step-card-actions">
+          <button
+            type="button"
+            className={current ? 'btn btn-primary' : 'btn'}
+            onClick={() => void run(k)}
+          >
+            {label(k)}
+          </button>
+          {k === 'brain' && brainDoes === 'create' && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() =>
+                team
+                  ? go({
+                      kind: 'brain-new',
+                      from: 'get-started',
+                      connectionId: team.connectionId,
+                    })
+                  : actions.brainJoin()
+              }
+            >
+              {team ? 'Create a new one instead' : 'Join an existing brain…'}
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  // Two ways in, while neither was started: a colleague's project (a link) or a new one (today's steps).
+  const twoWays =
+    !band &&
+    steps.connect === 'todo' &&
+    steps.repository === 'todo' &&
+    steps.brain === 'todo';
+  if (twoWays) {
+    const [first, ...rest] = keys;
+    return (
+      <div className="step-cards">
+        {card(first)}
+        <div className="step-ways">
+          <section aria-label="Join your team's project" className="step-card">
             <div className="step-card-body">
-              <h3>{TITLES[k]}</h3>
-              {(!band || (k === 'brain' && team)) && (
-                <p className="small muted">{text[k]}</p>
-              )}
+              <h3>Join your team&apos;s project</h3>
+              <p className="small muted">
+                A colleague sends you a link. Shellie sets up the project and
+                fetches its repositories.
+              </p>
             </div>
             <div className="step-card-actions">
               <button
                 type="button"
-                className={current ? 'btn btn-primary' : 'btn'}
-                onClick={() => void run(k)}
+                className="btn"
+                onClick={() => go({ kind: 'brain-join', from: 'get-started' })}
               >
-                {label(k)}
+                Join
               </button>
-              {k === 'brain' && brainDoes === 'create' && (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() =>
-                    team
-                      ? go({
-                          kind: 'brain-new',
-                          from: 'get-started',
-                          connectionId: team.connectionId,
-                        })
-                      : actions.brainJoin()
-                  }
-                >
-                  {team
-                    ? 'Create a new one instead'
-                    : 'Join an existing brain…'}
-                </button>
-              )}
             </div>
           </section>
-        );
-      })}
+          <div
+            className="step-way"
+            role="group"
+            aria-label="Start a new project"
+          >
+            <h3>Start a new project</h3>
+            {rest.map(card)}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={band ? 'step-cards in-band' : 'step-cards'}>
+      {keys.map(card)}
     </div>
   );
 }

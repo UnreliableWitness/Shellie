@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ProjectView } from '../../../../shared/projectView';
 import { api } from '../../../api';
-import { isLeftOut, readLeftOut } from './leftOut';
+import { isLeftOut, loadLeftOut, readLeftOut } from './leftOut';
 
 /**
  * The project page is missing, or this computer has repositories the brain lacks, and Shellie could propose them. A
@@ -47,8 +47,9 @@ export function useProjectOffer(brainId: string, enabled: boolean) {
     let live = true;
     const read = api().invoke('brain:project:get', brainId);
     started.set(brainId, { read, at: Date.now() });
-    read.then(
-      (v) => live && setOffer(offers(v, brainId)),
+    // The repositories left out here come from main: read with the view, so none is offered for a moment.
+    Promise.all([read, loadLeftOut(brainId)]).then(
+      ([v]) => live && setOffer(offers(v, brainId)),
       () => live && setOffer(false),
     );
     return () => {

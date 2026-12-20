@@ -296,15 +296,32 @@ The kinds are known by `type:` only, never by file name. Relations in a page are
 
 From the reviews and reports of step 1. Nothing here blocks step 2.
 
-- Nothing acts on the pages. Step 2 is the first that reads the tracker, sign-ins, bots and `needs`. It must handle a page that does not fit its form by showing which page and why, as Health does.
-- The relations pass has never run with a real agent. Before step 2 builds on its output, run it once on a brain of a real project with Claude Code and with OpenCode, on macOS and on Windows. Check that the edit denial on the repositories holds, and OpenCode's glob with Windows paths.
-- The after-run check covers jobs only. The brain terminal has none. Step 2 starts clones and runs commands, so decide whether an agent in the brain terminal may touch these pages.
-- An older Shellie on a version 20 brain counts the new kinds as the brain's own and may start a back-fill. Step 2 should say what version a computer needs before it joins.
-- Opening a brain reads every remote, and Settings reads again. Step 2 reads the same remotes for clones and preflight, so keep these reads in one cache keyed by folder, before Windows runs it on every open.
-- An Azure DevOps token in the old 52-character form is not recognised in an address. Preflight must not echo an address that it did not clean.
-- "Leave out" lives on one computer. Decide whether join should ask a new colleague about the repositories the others left out.
-- The project card is read only, so sign-ins and bots are edited on the page. Join needs them to be right: decide where they are edited.
-- An unsaved edit is lost when the person leaves the brain screen. Preflight fixes that send a person to the Project view make this more likely.
-- The view at 960 × 600 was never looked at.
-- The `.shellie.yml` settings (`base`, `branch`, `copy`, `copyAgentConfig`, `setup`, `run`, `apm`, `reviewCollapse`) are not in the repository facts yet. The page writer keeps keys it does not know, so step 4 can add them.
-- Roles in the first proposal need the accept screen to ask for a repository Shellie found. Step 2's clones are such repositories.
+- Nothing acts on the pages. Step 2 is the first that reads the tracker, sign-ins, bots and `needs`. It must handle a page that does not fit its form by showing which page and why, as Health does. **Step 2a did: the join reads the tracker and repositories from the page, shows a page that does not fit with its problems, and fetches. Sign-ins, bots and `needs` are not acted on yet (2b).**
+- The relations pass has never run with a real agent. Before step 2 builds on its output, run it once on a brain of a real project with Claude Code and with OpenCode, on macOS and on Windows. Check that the edit denial on the repositories holds, and OpenCode's glob with Windows paths. **Not done in 2a.**
+- The after-run check covers jobs only. The brain terminal has none. Step 2 starts clones and runs commands, so decide whether an agent in the brain terminal may touch these pages. **Not done in 2a.**
+- An older Shellie on a version 20 brain counts the new kinds as the brain's own and may start a back-fill. Step 2 should say what version a computer needs before it joins. **Step 2a did part: a brain with skills older than version 20 joins as before and the screen says why. The version a computer needs is not stated yet.**
+- Opening a brain reads every remote, and Settings reads again. Step 2 reads the same remotes for clones and preflight, so keep these reads in one cache keyed by folder, before Windows runs it on every open. **Not done in 2a. The fetch queue reads the remotes again at every ask.**
+- An Azure DevOps token in the old 52-character form is not recognised in an address. Preflight must not echo an address that it did not clean. **Step 2a did: a fetch refuses an address with a token, a password or a user name, and never puts the sign-in in the address.**
+- "Leave out" lives on one computer. Decide whether join should ask a new colleague about the repositories the others left out. **Step 2a did: the join shows every repository ticked and lets the person untick; the list moved to main and is shared with the Project view. What other colleagues left out is not shown.**
+- The project card is read only, so sign-ins and bots are edited on the page. Join needs them to be right: decide where they are edited. **Not done in 2a (2b).**
+- An unsaved edit is lost when the person leaves the brain screen. Preflight fixes that send a person to the Project view make this more likely. **Not done in 2a.**
+- The view at 960 × 600 was never looked at. **Not done in 2a: the join screen and fetch cards were not looked at either.**
+- The `.shellie.yml` settings (`base`, `branch`, `copy`, `copyAgentConfig`, `setup`, `run`, `apm`, `reviewCollapse`) are not in the repository facts yet. The page writer keeps keys it does not know, so step 4 can add them. **Not done in 2a (step 4). The removal question reads the `copy:` sources of `.shellie.yml` to name ignored files.**
+- Roles in the first proposal need the accept screen to ask for a repository Shellie found. Step 2's clones are such repositories. **Not done in 2a. A repository found by Shellie keeps no role, as before.**
+
+## What step 2a left for 2b and step 3
+
+From the reviews and reports of step 2a (change note `docs/changes/2026-12-21-project-join.md`).
+
+- Step 2b: the per-project computer check, tool versions and ranges, the check before a task, and editing sign-ins and bots in the Project view. A fetch that used the remote's default branch because the page's was missing should be flagged there.
+- Step 3 (task folders): a task's worktree sits beside a fetched repository (`repos/<repo>.worktrees/`). Decide where task folders go, and keep agents out of the clones.
+- After a keep, the old folder can come back as a second record when an agent works in it. Step 3 should settle which folder a task uses.
+- A finished task's pending worktree clean-up still points at the old folder after a keep.
+- Reading remotes: each fetch request reads every remote of the project first. The cache keyed by folder that step 1 asked for is still not built.
+- Shellie's no-prompt ssh setting overrides the person's own ssh command during a fetch. Decide whether a fetch may use the person's agent on Windows.
+- A closed window or a quit leaves a waiting clone until the next start. A quit between saving the connection and recording the brain leaves the connection.
+- A connection made through the GitHub sign-in is labelled as made with a token.
+- The Teams-folder join still needs the project connected first.
+- Nothing was tried on Windows beyond CI: long paths, removing a folder in use, ssh agents.
+- The join screen and the fetch cards were not looked at at 960 × 600, light and dark.
+- `join.ts` is about 960 lines. Its project part can move to `share/joinProject.ts`.

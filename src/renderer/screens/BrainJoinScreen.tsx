@@ -51,6 +51,8 @@ export function BrainJoinScreen({
     else go({ kind: from ? 'get-started' : 'home' });
   };
   const toTeams = offered ? to('teams') : null;
+  /** The brain has a project page: the join sets up the team's project, and the title says so. */
+  const [project, setProject] = useState(false);
 
   const body = () => {
     if (offered && (way === 'teams' || folder))
@@ -76,6 +78,7 @@ export function BrainJoinScreen({
           entered={pressed}
           onBack={from ? leave : () => go({ kind: 'home' })}
           onTeams={toTeams}
+          onProjectPage={setProject}
         />
       );
     return (
@@ -104,7 +107,13 @@ export function BrainJoinScreen({
   };
   return (
     <div className="page">
-      <PageHeader title="Join a brain" />
+      <PageHeader
+        title={
+          project && !folder && way !== 'teams'
+            ? "Join your team's project"
+            : 'Join a brain'
+        }
+      />
       <div className="page-body brain-join">{body()}</div>
     </div>
   );

@@ -89,7 +89,7 @@ describe('joining through git', () => {
       },
     });
     await screen.findByText(/Install git, then come back here/);
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(await screen.findAllByRole('alert')).toHaveLength(1);
     has = true;
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
     expect(
@@ -293,6 +293,8 @@ describe('joining through git', () => {
       await screen.findByText('You have joined this brain.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/You already have a brain/)).toBeNull();
+    // No step says, as if unfinished, that the project has a brain already: it is this one.
+    expect(screen.queryByText(/has a brain already/)).toBeNull();
     await userEvent.click(
       screen.getByRole('button', { name: 'Open the brain' }),
     );

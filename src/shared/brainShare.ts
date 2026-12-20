@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import type { JoinGithub } from './githubApp';
+import type {
+  ConnectionForProject,
+  SignInForProject,
+} from './projectConnection';
+import type {
+  FormProblem,
+  ProjectFacts,
+  RepositoryFacts,
+} from './projectPages';
 import { BrainWikiSchema } from './brain';
 import { plural, slugify } from './text';
 import { hhmm, momentWords } from './time';
@@ -421,6 +430,70 @@ export type JoinPreview = {
   tried?: string[];
   /** Such a repo on github.com, in a Shellie that has its own GitHub sign-in: who is signed in, and what stops them. */
   github?: JoinGithub;
+  /**
+   * The brain's project page, read from the clone waiting for the join: null when the brain's skills are older than
+   * version 20 or it has no project page (the join goes as before: the project must be connected first). Absent when
+   * this Shellie does not read it (tests, or a preview that asks for a sign-in or finds a brain already joined).
+   * (`project` is the customer project's name.)
+   */
+  projectPage?: JoinProject | null;
+  /**
+   * The brain's clone this preview left waiting for the join: sent back with the next preview, the join
+   * (`JoinProjectChoice.joinKey`) and `brain:abandonJoin`. Absent when no clone waits (with `projectPage`).
+   * `connectionId` above is origin.json's match until `projectPage.connection` says `there`: use `projectPage`.
+   */
+  joinKey?: string;
+};
+
+/** One repository page of the project, as the join shows it. */
+export type JoinProjectRepository = {
+  /** `remoteIdentity` of its address; '' when the page's address cannot be read. */
+  identity: string;
+  /** The repository's own name, from its address (capitals kept), else the page's file name. */
+  name: string;
+  /** Null when the page does not fit its form. */
+  role: RepositoryFacts['role'];
+  address: string;
+  defaultBranch: string;
+  /** Already on this computer (a registered repository with that remote): used where it is, never fetched. */
+  here: boolean;
+  /** Why it cannot be fetched: the page does not fit its form, or its address is not https or ssh. */
+  problems: FormProblem[];
+};
+
+export type JoinProject = {
+  /** Null when the project page does not fit its form. */
+  facts: ProjectFacts | null;
+  /** The page's problems: the join stops on them. */
+  problems: FormProblem[];
+  /** The tracker connection, with the sign-in given so far (nothing is made by the preview); null with problems. */
+  connection: ConnectionForProject | null;
+  repositories: JoinProjectRepository[];
+  /** How many bots the page names: shown, never switched on by the join. */
+  bots: number;
+  /**
+   * One sentence when origin.json names another project than the page ("This brain was made for X. Its project page
+   * says Y."): the join goes by the page. Null when they agree.
+   */
+  differs: string | null;
+  /** What was shown, sent back with the join (`JoinProjectChoice.seen`): the join refuses when it changed. */
+  seen: string;
+};
+
+/** What the person chose on the join screen for a brain with a project page (`brain:join`). */
+export type JoinProjectChoice = {
+  /** The sign-in for the page's tracker, when its connection must be made. */
+  signInForTracker?: SignInForProject;
+  /** The connection picked when several are the page's tracker (`several`). */
+  connectionId?: string;
+  /** The identities of the repositories to fetch. */
+  fetch: string[];
+  /** The identities left out on this computer. */
+  leaveOut: string[];
+  /** `JoinPreview.joinKey`: the clone the preview made, moved in rather than made again. */
+  joinKey?: string;
+  /** `JoinProject.seen` of the preview the person confirmed; required for a brain with a project page. */
+  seen?: string;
 };
 
 /** A shared brain found in a connection's project (the Join card). */
@@ -614,3 +687,7 @@ export function activityText(e: BrainActivityEntry): string {
         : 'read Azure';
   }
 }
+
+/** A join refused because what it would act on is not what the preview showed: the join screen offers Look again. */
+export const PROJECT_CHANGED =
+  'The project changed since you looked. Look again.';

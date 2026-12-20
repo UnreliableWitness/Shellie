@@ -13,7 +13,10 @@ import {
 import type { GitClient } from './GitClient';
 import { OVERRIDE_KEYS, type OverrideKey } from '../../shared/repoConfig';
 import { samePath } from '../paths';
+import { removeTree } from '../fsRetry';
+import { isInsideWorkspaces } from '../projects/projectFolder';
 import { loadShellieConfig } from './ShellieConfig';
+import { usesRepo } from '../../shared/workspaces';
 import type { TaskStore } from './TaskStore';
 
 type AddRepoOptions = {
@@ -122,6 +125,94 @@ export class RepoRegistry {
     return known() ?? repo;
   }
 
+  /**
+   * Registers a repository Shellie fetched into the project folder (`managed`). Writes nothing into it: its own
+   * `.shellie.yml`, when it has one, is read as for any repo. Refuses a folder already registered.
+   */
+  async addManaged(folder: string, connectionId: string | null): Promise<Repo> {
+    const real = await fs.realpath(folder);
+    const top = await this.git.toplevel(real);
+    // Not the checkout around it: a data folder inside a git checkout (a dev run) must never register that checkout.
+    // Named by its folder's name only: this message can reach a card, and the data folder's path is never shown.
+    if (!top || !samePath(top, real))
+      throw new Error(
+        `The fetched folder of ${path.basename(folder)} is not a git repository.`,
+      );
+    const repo = await this.describe({
+      id: randomUUID(),
+      path: top,
+      connectionId,
+      managed: true,
+    });
+    await this.store.update((s) => {
+      if (s.repos.some((r) => samePath(r.path, top)))
+        throw new Error(`${path.basename(top)} is already registered`);
+      s.repos.push(repo);
+    });
+    return repo;
+  }
+
+  /**
+   * "Let Shellie keep it": the person's own repository `id` from now on uses Shellie's copy in `folder` (fetched into
+   * the project folder). The record keeps its id, so everything tied to it (overrides, start settings, agent commands,
+   * the link to the connection, secrets, dreams, finished tasks) carries over; its path becomes the copy and it is
+   * `managed`. One store update: it completes or changes nothing. Refused for a managed record, a record with an open
+   * task, or a copy another record already has. The old folder is never touched. Returns where the old folder is.
+   */
+  async switchToManaged(
+    id: string,
+    folder: string,
+  ): Promise<{ repo: Repo; oldPath: string }> {
+    const real = await fs.realpath(folder);
+    const top = await this.git.toplevel(real);
+    if (!top || !samePath(top, real))
+      throw new Error(`${path.basename(folder)} is not a git repository`);
+    const old = this.get(id);
+    // Done already (the app quit after the switch, before the queue knew): the same answer again.
+    if (old.managed && samePath(old.path, top) && old.keptFrom)
+      return { repo: old, oldPath: old.keptFrom };
+    const next = await this.describe({ ...old, path: top, managed: true });
+    let oldPath = old.path;
+    await this.store.update((s) => {
+      const i = s.repos.findIndex((r) => r.id === id);
+      if (i < 0) throw new Error(`Unknown repo ${id}`);
+      const now = s.repos[i];
+      if (now.removing) throw new Error(`${now.name} is being removed`);
+      if (now.managed)
+        throw new Error(`${now.name} is already Shellie's own copy`);
+      // Also a task that has the repository as a second workspace: its worktree belongs to the old folder's git.
+      const open = s.tasks.filter(
+        (t) => t.status !== 'done' && usesRepo(t, id),
+      ).length;
+      if (open > 0)
+        throw new Error(
+          `${now.name} has ${open} open task${open === 1 ? '' : 's'}. Finish ${open === 1 ? 'it' : 'them'} first.`,
+        );
+      if (s.repos.some((r) => samePath(r.path, top)))
+        throw new Error(`${path.basename(top)} is already registered`);
+      oldPath = now.path;
+      // The settings as they are now (one may have changed while the copy was fetched), on the copy's facts.
+      const { agentCommands: _drop, ...facts } = next;
+      s.repos[i] = {
+        ...facts,
+        connectionId: now.connectionId,
+        discovered: now.discovered,
+        workItemOnStart: now.workItemOnStart,
+        overrides: now.overrides,
+        ...(now.agentCommands && { agentCommands: now.agentCommands }),
+        keptFrom: now.path,
+      };
+    });
+    return { repo: this.get(id), oldPath };
+  }
+
+  /** The person read where their old folder is (after "Let Shellie keep it"): it is no longer named. */
+  dismissKept(id: string): Promise<Repo> {
+    return this.patch(id, (r) => {
+      delete r.keptFrom;
+    });
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {
@@ -207,17 +298,77 @@ export class RepoRegistry {
     return repo;
   }
 
-  async remove(id: string): Promise<void> {
+  /**
+   * Forgets a repo. `deleteFolder` also deletes its folder, only for a repo Shellie fetched (`managed`) whose folder
+   * is inside `<root>/workspaces`; anything else is refused before anything changes. The folder goes first, so a
+   * folder that cannot be deleted (a process holds a file) keeps the record and can be tried again.
+   */
+  async remove(
+    id: string,
+    opts?: {
+      deleteFolder: true;
+      root: string;
+      /** Deleted first, once every check passed (the finished tasks' worktrees beside the clone). */
+      alsoDelete?: () => Promise<void>;
+      now?: () => Date;
+    },
+  ): Promise<void> {
+    // A task with the repository as its home or as a second workspace.
     const open = this.store.state.tasks.filter(
-      (t) => t.repoId === id && t.status !== 'done',
+      (t) => t.status !== 'done' && usesRepo(t, id),
     );
     if (open.length > 0)
       throw new Error(
         `Repo still has ${open.length} open task(s); finish them first`,
       );
+    if (opts?.deleteFolder) {
+      const repo = this.get(id);
+      if (!repo.managed)
+        throw new Error(
+          `${repo.name} was not fetched by Shellie; its folder is only forgotten`,
+        );
+      // Compared as the disk has them now: a data folder reached through a link, or a parent swapped for one.
+      const real = await fs.realpath(repo.path).catch((e: unknown) => {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw e;
+      });
+      const root = await fs.realpath(opts.root).catch(() => opts.root);
+      if (
+        !isInsideWorkspaces(opts.root, repo.path) &&
+        !isInsideWorkspaces(root, repo.path)
+      )
+        throw new Error(
+          `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
+        );
+      if (real !== null && !isInsideWorkspaces(root, real))
+        throw new Error(
+          `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
+        );
+      // Marked before anything goes: a delete that stops half way (a file in use) is finished later, never left as a
+      // half-deleted repository that looks whole.
+      const since = (opts.now ?? (() => new Date()))().toISOString();
+      await this.patch(id, (r) => {
+        r.removing = { since: r.removing?.since ?? since, error: '' };
+      });
+      try {
+        await opts.alsoDelete?.();
+        if (real !== null) await removeTree(real);
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e);
+        await this.patch(id, (r) => {
+          r.removing = { since: r.removing?.since ?? since, error };
+        }).catch(() => undefined);
+        throw e;
+      }
+    }
     await this.store.update((s) => {
       s.repos = s.repos.filter((r) => r.id !== id);
     });
+  }
+
+  /** The repositories whose removal stopped half way, to finish (at launch). */
+  unfinishedRemovals(): Repo[] {
+    return this.list().filter((r) => !!r.removing);
   }
 
   /** A stored base branch if origin or the local repo has it; a stale one (e.g. a default `main` in a master repo) is null. */
@@ -237,18 +388,23 @@ export class RepoRegistry {
       Partial<
         Pick<
           Repo,
+          | 'name'
           | 'workItemOnStart'
           | 'discovered'
+          | 'managed'
           | 'baseBranch'
           | 'agentCommands'
           | 'overrides'
+          | 'removing'
+          | 'keptFrom'
         >
       >,
   ): Promise<Repo> {
     const config = await this.loadConfig(base.path);
     return {
       id: base.id,
-      name: path.basename(base.path),
+      // Shellie's copy keeps the name it was given (a kept repository its old folder's name), whatever its folder is.
+      name: base.managed && base.name ? base.name : path.basename(base.path),
       path: base.path,
       // Without a config file the base branch Shellie was given (the inspected one) stays, as long as it exists.
       baseBranch: config.found
@@ -258,9 +414,12 @@ export class RepoRegistry {
       connectionId: base.connectionId,
       configFound: config.found,
       discovered: base.discovered ?? false,
+      managed: base.managed ?? false,
       workItemOnStart: base.workItemOnStart,
       overrides: base.overrides ?? {},
       ...(base.agentCommands && { agentCommands: base.agentCommands }),
+      ...(base.removing && { removing: base.removing }),
+      ...(base.keptFrom && { keptFrom: base.keptFrom }),
     };
   }
 

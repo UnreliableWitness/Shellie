@@ -44,6 +44,7 @@ const repo: Repo = {
   connectionId: 'c1',
   configFound: true,
   discovered: false,
+  managed: false,
   overrides: {},
   workItemOnStart: {
     moveToInProgress: true,

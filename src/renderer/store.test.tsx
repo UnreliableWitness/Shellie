@@ -290,6 +290,7 @@ describe('activeConnection', () => {
     connectionId,
     configFound: true,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,

@@ -2575,6 +2575,41 @@ describe('brain handlers', () => {
     ]);
   });
 
+  it("refuses a join for a GitHub tracker on the connect screens' sign-in when there is none", async () => {
+    const project = {
+      fetch: [],
+      leaveOut: [],
+      signInForTracker: { signIn: true as const },
+    };
+    await expect(
+      h['brain:join']('not a link', undefined, 'link', project),
+    ).rejects.toThrow('Sign in with GitHub first.');
+    let forgot = 0;
+    const signedIn = createBrainHandlers({
+      ...deps,
+      githubConnect: { token: () => 'gho_secret', forget: () => forgot++ },
+    });
+    // With a sign-in the join goes on (and fails on the link here); made or not, the join lets go of its token.
+    await expect(
+      signedIn['brain:join']('not a link', undefined, 'link', project),
+    ).rejects.toThrow('This is not a Shellie join link');
+    expect(forgot).toBe(1);
+  });
+
+  it('says whether a join of a link runs in main, and that it sets up a project page', async () => {
+    expect(await h['brain:joinRunning']('not a link')).toBeNull();
+    const join = h['brain:join']('not a link ', undefined, 'link', {
+      fetch: [],
+      leaveOut: [],
+      seen: 's',
+    });
+    expect(await h['brain:joinRunning']('not a link')).toEqual({
+      project: true,
+    });
+    await expect(join).rejects.toThrow('This is not a Shellie join link');
+    expect(await h['brain:joinRunning']('not a link')).toBeNull();
+  });
+
   it('sends brain.join with how it was opened and the outcome only', async () => {
     await expect(
       h['brain:join']('not a link', undefined, 'card'),

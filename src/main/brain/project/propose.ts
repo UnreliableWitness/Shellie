@@ -38,7 +38,7 @@ export type { ProjectView } from '../../../shared/projectView';
 /** A repository of the brain's connection on this computer. */
 export type LocalRepo = Pick<
   Repo,
-  'name' | 'path' | 'baseBranch' | 'discovered'
+  'id' | 'name' | 'path' | 'baseBranch' | 'discovered'
 >;
 
 export type ProposeDeps = {
@@ -239,7 +239,7 @@ function withTimeout<T>(
 }
 
 /** `f` over `items`, at most `n` at once, results in the order of `items`. */
-async function mapLimited<T, R>(
+export async function mapLimited<T, R>(
   items: readonly T[],
   n: number,
   f: (item: T) => Promise<R>,
@@ -256,12 +256,18 @@ async function mapLimited<T, R>(
   return out;
 }
 
-type RemoteRead =
+export type RemoteRead =
   | { ok: true; address: string; identity: string }
   | { ok: false; reason: string };
 
-/** A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. */
-async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
+/**
+ * A folder's remote as a page may hold it: credentials dropped, refused with a reason when it cannot be one. Gives
+ * up after `timeoutMs` (default 10 s); the fetch queue reads remotes through it too.
+ */
+export async function readRemote(
+  d: Pick<ProposeDeps, 'remoteUrl' | 'timeoutMs'>,
+  folder: string,
+): Promise<RemoteRead> {
   const stop = new AbortController();
   let url: string | null | typeof TIMED_OUT;
   try {
@@ -382,7 +388,7 @@ export async function projectViewWithFolders(
   // What this computer has of each identity: added when any clone of it was added by the person.
   const here = new Map<
     string,
-    { name: string; here: RepositoryHere; folder: string }
+    { name: string; here: RepositoryHere; folder: string; repoId: string }
   >();
   const notProposed: ProjectView['notProposed'] = [];
   for (const { repo, remote } of remotes) {
@@ -396,6 +402,7 @@ export async function projectViewWithFolders(
         name: repo.name,
         here: repo.discovered ? 'discovered' : 'added',
         folder: repo.path,
+        repoId: repo.id,
       });
   }
 
@@ -428,6 +435,7 @@ export async function projectViewWithFolders(
       facts: read.ok ? read.facts : null,
       summary: fieldOf(text, 'summary'),
       here: local?.here ?? 'not-here',
+      ...(local && { repoId: local.repoId }),
       problems: [
         ...(twice ? [{ field: 'address', message: TWO_PAGES }] : []),
         ...(read.ok ? [] : read.problems),
@@ -461,6 +469,7 @@ export async function projectViewWithFolders(
       },
       summary: '',
       here: repo.discovered ? 'discovered' : 'added',
+      repoId: repo.id,
       problems: [],
     });
   }

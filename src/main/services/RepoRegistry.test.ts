@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -106,6 +107,7 @@ describe('RepoRegistry', () => {
     const reg = new RepoRegistry(store, new GitClient());
     expect(reg.get('r1').workItemOnStart).toBeUndefined();
     expect(reg.get('r1').agentCommands).toBeUndefined();
+    expect(reg.get('r1').managed).toBe(false);
   });
 
   it('setAgentCommands stores trimmed commands, drops empty ones and keeps them on refresh', async () => {
@@ -389,5 +391,311 @@ describe('RepoRegistry.add options', () => {
       reg.setOverride(added.id, 'setup', 'x' as unknown as string[]),
     ).rejects.toThrow();
     expect(reg.get(added.id).overrides).toEqual({});
+  });
+});
+
+/** An open task, for refusals. */
+const openTask = {
+  id: 't1',
+  repoId: 'set-by-test',
+  name: 'x',
+  workItem: null,
+  slug: 'x',
+  branch: 'b',
+  worktreePath: '/w',
+  baseRef: 'main',
+  baseSha: null,
+  openPeriods: [],
+  time: null,
+  status: 'ready',
+  setup: {
+    copy: false,
+    commands: [],
+    startClaude: false,
+    openShell: false,
+    openCopilot: false,
+    summary: null,
+  },
+  terminals: [],
+  createdAt: 'now',
+  finishedAt: null,
+  usageSyncedAt: null,
+  usageSyncError: null,
+  usageCommentId: null,
+  summary: null,
+  pullRequest: null,
+  closedTerminals: [],
+  reopen: null,
+  extraWorkspaces: [],
+  detachedPaths: [],
+  homeDropped: false,
+  connectionId: null,
+  mainCheckoutEdits: [],
+  environment: 'development',
+  environmentUntil: null,
+  pendingCleanup: [],
+};
+
+describe('RepoRegistry managed repositories', () => {
+  /** A data folder with a repository fetched into its workspaces folder. */
+  function fetched(): { root: string; folder: string } {
+    const root = tempDir('shellie-reg-data-');
+    const repos = path.join(root, 'workspaces', 'webshop', 'repos');
+    mkdirSync(repos, { recursive: true });
+    git(repos, 'init', '-q', '-b', 'main', 'api');
+    return { root, folder: path.join(repos, 'api') };
+  }
+
+  it('addManaged registers a fetched folder as managed and writes nothing into it', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const repo = await reg.addManaged(folder, 'c1');
+    expect(repo).toMatchObject({
+      managed: true,
+      discovered: false,
+      connectionId: 'c1',
+      name: 'api',
+      configFound: false,
+    });
+    expect(git(folder, 'status', '--porcelain').trim()).toBe('');
+    await expect(reg.addManaged(folder, 'c1')).rejects.toThrow(
+      /already registered/,
+    );
+    // Refresh keeps the mark.
+    expect((await reg.refresh(repo.id)).managed).toBe(true);
+  });
+
+  it('remove with deleteFolder deletes a managed folder inside the workspaces folder', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const repo = await reg.addManaged(folder, null);
+    await reg.remove(repo.id, { deleteFolder: true, root });
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it('remove refuses to delete an own folder, and keeps both the record and the folder', async () => {
+    const reg = await registry();
+    const { root } = fetched();
+    const own = makeRepo('mine');
+    const repo = await reg.add(own);
+    await expect(
+      reg.remove(repo.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/not fetched by Shellie/);
+    expect(reg.find(repo.id)).toBeDefined();
+    expect(existsSync(own)).toBe(true);
+    // Without deleteFolder it is only forgotten, as before.
+    await reg.remove(repo.id);
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(own)).toBe(true);
+  });
+
+  it('remove refuses to delete a managed folder outside the workspaces folder', async () => {
+    const reg = await registry();
+    const outside = makeRepo('outside');
+    const repo = await reg.addManaged(outside, null);
+    await expect(
+      reg.remove(repo.id, {
+        deleteFolder: true,
+        root: tempDir('shellie-reg-data-'),
+      }),
+    ).rejects.toThrow(/outside/);
+    expect(reg.find(repo.id)).toBeDefined();
+    expect(existsSync(outside)).toBe(true);
+  });
+
+  it('addManaged refuses a folder that is not itself a repository (the checkout around it)', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const inner = path.join(folder, 'sub');
+    mkdirSync(inner);
+    await expect(reg.addManaged(inner, null)).rejects.toThrow(
+      /not a git repository/,
+    );
+    expect(reg.list()).toEqual([]);
+  });
+
+  it('deletes through a data folder reached by a link, refuses a parent swapped for a link, and forgets a folder already gone', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const link = path.join(tempDir('shellie-reg-link-'), 'data');
+    symlinkSync(root, link, 'junction');
+    const linked = await reg.addManaged(folder, null);
+    await reg.remove(linked.id, { deleteFolder: true, root: link });
+    expect(existsSync(folder)).toBe(false);
+
+    // workspaces/p swapped for a link to a folder elsewhere: the stored path still reads as inside.
+    const elsewhere = makeRepo('precious');
+    const swapped = path.join(root, 'workspaces', 'other');
+    mkdirSync(path.join(swapped, 'repos'), { recursive: true });
+    git(path.join(swapped, 'repos'), 'init', '-q', '-b', 'main', 'api');
+    const moved = await reg.addManaged(
+      path.join(swapped, 'repos', 'api'),
+      null,
+    );
+    rmSync(swapped, { recursive: true, force: true });
+    mkdirSync(path.join(path.dirname(elsewhere), 'repos'));
+    symlinkSync(
+      elsewhere,
+      path.join(path.dirname(elsewhere), 'repos', 'api'),
+      'junction',
+    );
+    symlinkSync(path.dirname(elsewhere), swapped, 'junction');
+    await expect(
+      reg.remove(moved.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/outside/);
+    expect(existsSync(path.join(elsewhere, 'README.md'))).toBe(true);
+
+    const gone = fetched();
+    const record = await reg.addManaged(gone.folder, null);
+    rmSync(gone.folder, { recursive: true, force: true });
+    await reg.remove(record.id, { deleteFolder: true, root: gone.root });
+    expect(reg.find(record.id)).toBeUndefined();
+  });
+
+  it('keep: points the old record at Shellie’s copy with its settings, in one step, and leaves the old folder alone', async () => {
+    const reg = await registry();
+    const own = makeRepo('mine');
+    const old = await reg.add(own, { connectionId: 'c1' });
+    await reg.setOverride(old.id, 'base', 'develop');
+    await reg.setAgentCommands(old.id, { claude: 'claude --x' });
+    await reg.setWorkItemOnStart(old.id, {
+      moveToInProgress: false,
+      assignToMe: false,
+      stateOverrides: {},
+    });
+    const { folder } = fetched();
+    const out = await reg.switchToManaged(old.id, folder);
+    expect(out.oldPath).toBe(own);
+    const now = reg.get(old.id);
+    expect(now).toMatchObject({
+      id: old.id,
+      path: realpathSync.native(folder),
+      // The repository keeps the name the person knew, not the copy's folder name.
+      name: 'mine',
+      managed: true,
+      connectionId: 'c1',
+      overrides: { base: 'develop' },
+      agentCommands: { claude: 'claude --x' },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    expect(reg.list()).toHaveLength(1);
+    expect(existsSync(path.join(own, 'README.md'))).toBe(true);
+    // The old folder is named until the person dismisses it; asked again, the switch answers the same.
+    expect(now.keptFrom).toBe(own);
+    expect(await reg.switchToManaged(old.id, folder)).toMatchObject({
+      oldPath: own,
+    });
+    expect(await reg.refresh(old.id)).toMatchObject({
+      keptFrom: own,
+      name: 'mine',
+    });
+    expect((await reg.dismissKept(old.id)).keptFrom).toBeUndefined();
+  });
+
+  it('a delete that stops half way leaves the record marked, and a second remove finishes it', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const repo = await reg.addManaged(folder, null);
+    await expect(
+      reg.remove(repo.id, {
+        deleteFolder: true,
+        root,
+        alsoDelete: async () => {
+          throw new Error('EBUSY: a file is in use');
+        },
+        now: () => new Date('2026-12-21T10:00:00Z'),
+      }),
+    ).rejects.toThrow(/EBUSY/);
+    expect(reg.get(repo.id).removing).toEqual({
+      since: '2026-12-21T10:00:00.000Z',
+      error: 'EBUSY: a file is in use',
+    });
+    expect(reg.unfinishedRemovals().map((r) => r.id)).toEqual([repo.id]);
+    await reg.remove(repo.id, { deleteFolder: true, root });
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it('keep: refuses a managed record, an open task, and a folder already registered, changing nothing', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const managed = await reg.addManaged(folder, null);
+    const second = fetched();
+    await expect(
+      reg.switchToManaged(managed.id, second.folder),
+    ).rejects.toThrow(/already Shellie/);
+
+    const own = makeRepo('mine');
+    const old = await reg.add(own);
+    await expect(reg.switchToManaged(old.id, folder)).rejects.toThrow(
+      /already registered/,
+    );
+    await (reg as unknown as { store: TaskStore }).store.update((s) => {
+      s.tasks.push({
+        ...openTask,
+        repoId: old.id,
+      } as (typeof s.tasks)[number]);
+    });
+    await expect(reg.switchToManaged(old.id, second.folder)).rejects.toThrow(
+      /open task/,
+    );
+    expect(reg.get(old.id)).toMatchObject({ path: own, managed: false });
+  });
+
+  it('keep and remove refuse while an open task has the repository as a second workspace', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const own = makeRepo('mine');
+    const old = await reg.add(own);
+    const managed = await reg.addManaged(folder, null);
+    await (reg as unknown as { store: TaskStore }).store.update((s) => {
+      s.tasks.push({
+        ...openTask,
+        repoId: 'another',
+        extraWorkspaces: [
+          {
+            id: 'w2',
+            repoId: old.id,
+            branch: 'task/x',
+            worktreePath: '/w2',
+            baseRef: 'main',
+            baseSha: null,
+            source: 'manual',
+            summary: null,
+            pullRequest: null,
+            reopen: null,
+            dropped: false,
+          },
+          {
+            id: 'w3',
+            repoId: managed.id,
+            branch: 'task/x',
+            worktreePath: '/w3',
+            baseRef: 'main',
+            baseSha: null,
+            source: 'manual',
+            summary: null,
+            pullRequest: null,
+            reopen: null,
+            dropped: false,
+          },
+        ],
+      } as unknown as (typeof s.tasks)[number]);
+    });
+    const second = fetched();
+    await expect(reg.switchToManaged(old.id, second.folder)).rejects.toThrow(
+      /1 open task/,
+    );
+    expect(reg.get(old.id)).toMatchObject({ path: own, managed: false });
+    await expect(
+      reg.remove(managed.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/open task/);
+    expect(existsSync(folder)).toBe(true);
+    expect(reg.find(managed.id)).toBeDefined();
   });
 });

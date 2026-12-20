@@ -24,6 +24,8 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
+import type { FetchState } from './projectFetch';
+import type { KeepCheck, RemovalCheck } from './repoRemoval';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -47,9 +49,11 @@ import type {
   FolderInspect,
   FolderShareResult,
   JoinPreview,
+  JoinProjectChoice,
   ShareStep,
   TeamsLook,
 } from './brainShare';
+import type { SignInForProject } from './projectConnection';
 import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
 import type {
@@ -166,6 +170,12 @@ export type RestartOptions = { withoutProjectConfig?: boolean };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
 /**
+ * How the join screen signs in for a brain's tracker: as `SignInForProject`, or with the connect screens' GitHub
+ * sign-in (`github:connect:*`), whose token main uses and never sends.
+ */
+export type TrackerSignIn = SignInForProject | { signIn: true };
+
+/**
  * The token a GitHub connect call uses: the device flow's (held in main), one the person typed, or a saved
  * connection's.
  */
@@ -203,7 +213,24 @@ export type Channels = {
     ];
     result: Repo;
   };
-  'repos:remove': { args: [id: string]; result: void };
+  /**
+   * Forgets a repository. One Shellie fetched (`managed`, inside the workspaces folder) also has its folder deleted,
+   * with the worktrees of finished tasks beside it, only with `deleteFolder` (the person confirmed what
+   * `repos:removeCheck` showed); without it such a removal is refused. Open tasks, or a terminal or unfinished task in
+   * the folder, refuse it.
+   */
+  'repos:remove': {
+    args: [
+      id: string,
+      /** `seen`: the `RemovalCheck.seen` of the question the person confirmed. */
+      options?: { deleteFolder?: boolean; seen?: string },
+    ];
+    result: void;
+  };
+  /** The person read where their old folder is after "Let Shellie keep it": the Project view no longer names it. */
+  'repos:dismissKept': { args: [id: string]; result: void };
+  /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
+  'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
@@ -1133,6 +1160,19 @@ export type Channels = {
     args: [brainId: string, leftOut?: string[]];
     result: void;
   };
+  /**
+   * The repositories (by identity) left out of the brain's project on this computer. `fromWindow`: the list the
+   * window kept before (localStorage), taken in only when this computer has none for the brain yet.
+   */
+  'brain:project:leftOut': {
+    args: [brainId: string, fromWindow?: string[]];
+    result: string[];
+  };
+  /** Leaves a repository out on this computer (`out`), or proposes it again; the list as it is now. */
+  'brain:project:setLeftOut': {
+    args: [brainId: string, identity: string, out: boolean];
+    result: string[];
+  };
   /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
   'brain:project:suggestions': {
     args: [brainId: string];
@@ -1145,6 +1185,51 @@ export type Channels = {
   'brain:project:dismissSuggestions': {
     args: [brainId: string, at: string, repositories: string[] | null];
     result: void;
+  };
+  /**
+   * Fetches the connection's repositories, by identity, into its project's folder
+   * (`<data>/workspaces/<project>/repos/<repo>`), at most three at once over all projects, each registered as a
+   * managed repository of the connection when it is in. The address and default branch come from the repository
+   * pages of the connection's brain, never from the window: an identity no page names is refused (throws, nothing
+   * asked). One already on this computer (by its remote, under any project or none) is `done` at once; one that
+   * waits or is being fetched is not asked again. How each goes arrives as `project:fetchChanged` events.
+   */
+  'project:fetch': {
+    args: [connectionId: string, identities: string[]];
+    result: void;
+  };
+  /**
+   * Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. A fetch already being
+   * registered (git is done) is not stopped: it ends `done`.
+   */
+  'project:fetchCancel': {
+    args: [connectionId: string, identity: string];
+    result: void;
+  };
+  /**
+   * What "Let Shellie keep it" would do with the person's own repository `repoId` of the connection's project: why it
+   * cannot now (Shellie's copy already, an open task, no page in the brain names it), where the folder is, and what is
+   * in it that Shellie's copy will not have. Reads only.
+   */
+  'project:keepCheck': {
+    args: [connectionId: string, repoId: string];
+    result: KeepCheck;
+  };
+  /**
+   * "Let Shellie keep it": fetches a copy of the person's own repository `repoId` into the project's folder (the page's
+   * address and default branch), as `project:fetch` does, and when it is in, points the repository's record at the
+   * copy, keeping every setting; the old folder is left alone, and the fetch's `note` says where it is. Refused as
+   * `project:keepCheck` refuses.
+   */
+  'project:keep': {
+    /** `seen`: the `KeepCheck.seen` of the question the person confirmed. */
+    args: [connectionId: string, repoId: string, seen: string];
+    result: void;
+  };
+  /** Where each repository asked for since the app started is, by identity. */
+  'project:fetchStates': {
+    args: [connectionId: string];
+    result: Record<string, FetchState>;
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
@@ -1274,17 +1359,41 @@ export type Channels = {
   };
   /** A member becomes the keeper; refused while the keeper's Shellie sent changes in the last 14 days. */
   'brain:takeOver': { args: [brainId: string]; result: void };
-  /** What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's organization (never stored here). */
+  /**
+   * What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's
+   * organization (never stored here). Once the brain opens it is cloned to a waiting place and its project page read
+   * (`projectPage`), with the tracker connection as `signInForTracker` (or the link's token) would find or make it;
+   * nothing is made. `joinKey`: the clone this screen's last preview left waiting, used again when it is of this link.
+   */
   'brain:previewJoin': {
-    args: [link: string, pat?: string];
+    args: [
+      link: string,
+      pat?: string,
+      signInForTracker?: TrackerSignIn,
+      joinKey?: string,
+    ];
     result: JoinPreview;
   };
-  /** Clones the shared brain of a join link and records it on the person's connection; a typed `pat` becomes the brain home when there is none. */
-  /** `via`: how the person came to join (telemetry only), a link or the "Your team has a brain" card. */
+  /**
+   * Clones the shared brain of a join link (or moves in the clone the preview made) and records it on the person's
+   * connection; a typed `pat` becomes the brain home when there is none. `via`: how the person came to join
+   * (telemetry only), a link or the "Your team has a brain" card. `project`, for a brain with a project page: the
+   * tracker's sign-in or the connection picked, the repositories to fetch and those left out. The page's connection
+   * is found or made first; a failure at any step leaves nothing made.
+   */
   'brain:join': {
-    args: [link: string, pat?: string, via?: 'link' | 'card'];
+    args: [
+      link: string,
+      pat?: string,
+      via?: 'link' | 'card',
+      project?: Omit<JoinProjectChoice, 'signInForTracker'> & {
+        signInForTracker?: TrackerSignIn;
+      },
+    ];
     result: BrainView;
   };
+  /** The join screen closed: the brain's clone its preview left waiting (`JoinPreview.joinKey`) is removed, no other. */
+  'brain:abandonJoin': { args: [joinKey: string]; result: void };
   /**
    * Shellie's own sign-in to GitHub (the device flow): asks GitHub a code, opens its page in the browser and
    * follows it; how it goes arrives as `brain:githubSignIn` events. The token never leaves main.
@@ -1305,6 +1414,14 @@ export type Channels = {
   };
   /** The join link opened before the renderer was listening (a cold start), cleared once returned; null when none. */
   'brain:pendingJoin': { args: []; result: string | null };
+  /**
+   * Whether main is joining the brain of this link now (a join screen opened again while it runs); `project`: the join
+   * sets up a project page's project. Null when no join of it runs.
+   */
+  'brain:joinRunning': {
+    args: [link: string];
+    result: { project: boolean } | null;
+  };
   /** The shared brains in a connection's project (the Join card), kept for the app session; `refresh` looks again. */
   'brain:discover': {
     args: [connectionId: string, refresh?: boolean];
@@ -1724,6 +1841,8 @@ export type Events = {
   'budget:open': Record<string, never>;
   /** The main window entered or left full screen (also sent on every load). */
   'window:fullScreen': boolean;
+  /** A repository fetch of this connection's project waits, moved on or ended; the renderer asks `project:fetchStates`. */
+  'project:fetchChanged': { connectionId: string };
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
   /** A brain's Azure read in progress: the environment and how far; null when it ended. */

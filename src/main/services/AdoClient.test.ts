@@ -1706,37 +1706,60 @@ describe('Home calls', () => {
 
 describe('AdoClient repo calls', () => {
   const org = '/unreliablewitness';
-  it('creates a repository in a project by its id', async () => {
-    server.route('POST', `${org}/p1/_apis/git/repositories`, {
+  const P1 = '6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c';
+  it('creates a repository in a project named by its name, with the id Azure DevOps wants', async () => {
+    server.route('GET', `${org}/_apis/projects/Webshop`, {
+      body: { id: P1, name: 'Webshop' },
+    });
+    server.route('POST', `${org}/${P1}/_apis/git/repositories`, {
       body: { id: 'r1', name: 'brain', remoteUrl: 'https://x/_git/brain' },
     });
-    expect(await client.createRepository('p1', 'brain')).toEqual({
+    expect(await client.createRepository('Webshop', 'brain')).toEqual({
       id: 'r1',
       remoteUrl: 'https://x/_git/brain',
     });
     const req = server.requests.at(-1)!;
-    expect(req.path).toBe(`${org}/p1/_apis/git/repositories?api-version=7.1`);
+    expect(req.path).toBe(
+      `${org}/${P1}/_apis/git/repositories?api-version=7.1`,
+    );
     expect(JSON.parse(req.body)).toEqual({
       name: 'brain',
-      project: { id: 'p1' },
+      project: { id: P1 },
+    });
+  });
+  it('creates a repository in a project by its id', async () => {
+    server.route('POST', `${org}/${P1}/_apis/git/repositories`, {
+      body: { id: 'r1', name: 'brain', remoteUrl: 'https://x/_git/brain' },
+    });
+    expect(await client.createRepository(P1, 'brain')).toEqual({
+      id: 'r1',
+      remoteUrl: 'https://x/_git/brain',
+    });
+    const req = server.requests.at(-1)!;
+    expect(req.path).toBe(
+      `${org}/${P1}/_apis/git/repositories?api-version=7.1`,
+    );
+    expect(JSON.parse(req.body)).toEqual({
+      name: 'brain',
+      project: { id: P1 },
     });
   });
   it('maps a 409 on create to a conflict', async () => {
-    server.route('POST', `${org}/p1/_apis/git/repositories`, {
+    server.route('POST', `${org}/${P1}/_apis/git/repositories`, {
       status: 409,
       body: { message: 'exists' },
     });
-    const err = await client.createRepository('p1', 'brain').catch((e) => e);
+    const err = await client.createRepository(P1, 'brain').catch((e) => e);
     expect(err).toBeInstanceOf(AdoError);
     expect(err.kind).toBe('conflict');
-    expect(err.message).toBe('A repo with that name already exists in p1');
+    expect(err.message).toBe(`A repo with that name already exists in ${P1}`);
   });
   it('gives the code-write message on a 403 on create', async () => {
-    server.route('POST', `${org}/p1/_apis/git/repositories`, {
+    server.route('POST', `${org}/${P1}/_apis/git/repositories`, {
       status: 403,
       body: {},
     });
-    const err = await client.createRepository('p1', 'brain').catch((e) => e);
+    const err = await client.createRepository(P1, 'brain').catch((e) => e);
     expect(err.kind).toBe('unauthorized');
     expect(err.message).toBe(CODE_WRITE_DENIED);
   });

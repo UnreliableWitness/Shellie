@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSettings } from '../shared/usage';
-import { firstScreen, nextStep, onboardingSteps } from './onboardingState';
+import {
+  anyFetching,
+  firstScreen,
+  nextStep,
+  onboardingSteps,
+} from './onboardingState';
 
 const onboarding = (
   o: Partial<ReturnType<typeof defaultSettings>['onboarding']> = {},
@@ -180,5 +185,49 @@ describe('after the repository step', () => {
       brains: [],
     });
     expect(nextStep(done, 'repository')).toEqual({ kind: 'home' });
+  });
+});
+
+describe('after a join', () => {
+  const joined = {
+    settings: onboarding({ agentsCheckedAt: 'x' }),
+    connections: [connection],
+    repos: [],
+    brains: [{ id: 'b1' }],
+  };
+
+  it('a repository being fetched counts as added; connect and brain are done by the join', () => {
+    const steps = onboardingSteps({ ...joined, fetching: true });
+    expect(steps.connect).toBe('done');
+    expect(steps.repository).toBe('done');
+    expect(steps.brain).toBe('done');
+    expect(steps.current).toBeNull();
+  });
+
+  it('without a fetch or a repository the repository step is still to do', () => {
+    expect(onboardingSteps(joined).repository).toBe('todo');
+    expect(onboardingSteps(joined).current).toBe('repository');
+  });
+
+  it('anyFetching: waiting and fetching count, ended fetches do not', () => {
+    expect(anyFetching({ a: { state: 'waiting' } })).toBe(true);
+    expect(
+      anyFetching({ a: { state: 'fetching', step: 'receiving', percent: 3 } }),
+    ).toBe(true);
+    expect(
+      anyFetching({
+        a: { state: 'done', repoId: 'r' },
+        b: { state: 'failed', reason: 'x', message: 'y' },
+        c: { state: 'cancelled' },
+      }),
+    ).toBe(false);
+    expect(anyFetching({})).toBe(false);
+  });
+
+  it('someone who dismissed Get started, or has repositories, is not sent back', () => {
+    expect(
+      firstScreen({ settings: onboarding({ dismissedAt: 'x' }), repos: [] }),
+    ).toBe('home');
+    expect(firstScreen({ settings: onboarding(), repos: [repo] })).toBe('home');
   });
 });

@@ -3880,3 +3880,52 @@ button.brain-reads-row:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Joining a brain with a project page: the repositories to fetch, and how each fetch goes. */
+.join-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.join-repos > li.join-repo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+.join-repos .share-folder .join-repo-role {
+  display: inline;
+}
+.join-repo-role {
+  margin-left: 4px;
+}
+.join-repo-said {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-basis: 100%;
+  min-width: 0;
+}
+.join-repo-elsewhere {
+  color: var(--warn);
+}
+.join-repo-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.join-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

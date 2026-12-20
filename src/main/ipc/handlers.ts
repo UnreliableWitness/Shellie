@@ -1,4 +1,9 @@
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
+import {
+  noProjectHandlers,
+  type ProjectHandlers,
+} from '../projects/projectHandlers';
+import { connectionInUse } from '../projects/connectionInUse';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -127,7 +132,7 @@ import {
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
-import { folderPaths, toRel, worktreeRoot } from '../paths';
+import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import {
   CostServerError,
@@ -342,6 +347,17 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { throttleByKey } from './throttleByKey';
+import { moreThan } from '../../shared/repoRemoval';
+import {
+  deletesFolder,
+  removalCheck,
+  removalRefusal,
+  removalWork,
+  removeWorktreeFolder,
+  seenRefusal,
+  ShownWork,
+  type RemovalDeps,
+} from '../projects/repoRemoval';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -352,6 +368,23 @@ export type Services = {
   dreams?: DreamApi;
   /** The `bot:*` channels; absent in tests that do not care: every call fails. */
   bots?: BotHandlers;
+  /** The `project:*` channels (the fetch queue); absent in tests that do not care: every call fails. */
+  projects?: ProjectHandlers;
+  /**
+   * A connection was removed (`connection`), or one of its brains deleted (`brain`): main drops its project's
+   * repository fetches (`FetchQueue.forget`) when it has no brain left.
+   */
+  projectGone?: (connectionId: string, why: 'connection' | 'brain') => void;
+  /**
+   * The data folder (main: userData), where `<root>/workspaces` holds the repositories Shellie fetched: removing one
+   * of them deletes its folder. Absent in tests that do not care: every removal only forgets.
+   */
+  dataRoot?: string;
+  /**
+   * Why something else that runs git in a repository uses it now (main: a bot's run of its project), else null: a
+   * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
+   */
+  repoBusy?: (repo: Repo) => string | null;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -382,6 +415,8 @@ export type Services = {
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
+    /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
+    projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -825,6 +860,16 @@ export function createHandlers(s: Services): Handlers {
       now() + s.settings.get().secrets.productionMinutes * 60_000,
     ).toISOString();
   const reposChanged = () => s.broadcast('repos:changed', s.repos.list());
+  /** What a repository's removal reads: its tasks, the open terminals' folders, git. */
+  const removalDeps = (): RemovalDeps => ({
+    root: s.dataRoot ?? '',
+    git: s.git,
+    tasks: () => s.store.state.tasks,
+    terminalCwds: () => s.terminals.cwds(),
+    busy: (repo) => s.repoBusy?.(repo) ?? null,
+  });
+  /** What the removal questions showed, so a confirm is compared with the folder as it is then. */
+  const shownRemovals = new ShownWork();
 
   const discoverDeps = {
     git: s.git,
@@ -1121,14 +1166,44 @@ export function createHandlers(s: Services): Handlers {
     });
   };
 
-  /** `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. */
+  /** Everything a save refuses, writing nothing: the store's own refusals, then the token's account. */
+  const checkBeforeSave = async (input: ConnectionInput) => {
+    await s.connections.assertCanSave(input);
+    return checkConnection(input);
+  };
+
+  /**
+   * Removes a connection a join made a moment ago, when the join failed after, unless something uses it by now: a
+   * repository, a task, a brain, its bots' settings or a fetch. True when it was removed.
+   */
+  const forgetMadeConnection = async (id: string): Promise<boolean> => {
+    const fetchStates = s.projects?.['project:fetchStates'];
+    const used = await connectionInUse(id, {
+      repos: s.repos.list(),
+      tasks: s.store.state.tasks,
+      brains: brain.store.list(),
+      botProjects: s.settings.get().bots.projects,
+      fetchStates: fetchStates && ((c) => fetchStates(c)),
+    });
+    if (used) return false;
+    await s.connections.remove(id);
+    s.trackers.invalidate(id);
+    dropTypes(id);
+    connectionsChanged();
+    s.projectGone?.(id, 'connection');
+    return true;
+  };
+
+  /**
+   * `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. Also the save of a
+   * connection made from a project page (`connectionForProject`, with `checkBeforeSave` for its dry run).
+   */
   const saveConnection = async (
     input: ConnectionInput,
     way?: 'sign-in' | 'token',
   ): Promise<Connection> => {
     // Verify with a throwaway client before anything is written, so a bad token never lands on disk.
-    await s.connections.assertCanSave(input);
-    const { user, uniqueName } = await checkConnection(input);
+    const { user, uniqueName } = await checkBeforeSave(input);
     const saved = await s.connections.save(input);
     s.trackers.invalidate(saved.id);
     dropTypes(saved.id);
@@ -1299,9 +1374,13 @@ export function createHandlers(s: Services): Handlers {
 
   const brainHandlers = createBrainHandlers({
     brains: brain.store,
+    brainDeleted: (connectionId) => {
+      if (connectionId) s.projectGone?.(connectionId, 'brain');
+    },
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,
+    githubConnect: s.githubConnect,
     rasterize: createRasterizer({ platform: s.platform, run: runWithInput }),
     git: s.git,
     runner: brain.runner,
@@ -1338,6 +1417,21 @@ export function createHandlers(s: Services): Handlers {
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,
+    // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
+    // and save, and one it made is removed again when the join fails after.
+    projectJoin:
+      'projectFetch' in brain && brain.projectFetch
+        ? {
+            connection: {
+              connections: s.connections,
+              check: checkBeforeSave,
+              save: saveConnection,
+              githubFetch: s.githubFetch,
+            },
+            forget: forgetMadeConnection,
+            fetch: brain.projectFetch,
+          }
+        : undefined,
     runLedger: s.ledgerRecords
       ? async () => {
           await s.ledgerReady?.();
@@ -1413,7 +1507,11 @@ export function createHandlers(s: Services): Handlers {
         worktreePath: w.worktreePath,
         branch: deleteBranch ? w.branch : null,
       },
-      { now: Date.now },
+      {
+        now: Date.now,
+        managed: (p) =>
+          s.repos.list().some((r) => r.managed && samePath(r.path, p)),
+      },
     );
     if (left) tel.event('cleanup.deferred', { code: left.code });
     return left;
@@ -4214,6 +4312,7 @@ export function createHandlers(s: Services): Handlers {
     ...brainHandlers,
     ...dreams.handlers,
     ...(s.bots ?? noBotHandlers()),
+    ...(s.projects ?? noProjectHandlers()),
     'dream:prTarget': async (repoId) => {
       const { availability } = await prTargetOf(repoId);
       return {
@@ -4314,11 +4413,43 @@ export function createHandlers(s: Services): Handlers {
       });
       return repo;
     },
-    'repos:remove': async (id) => {
+    'repos:removeCheck': async (id) =>
+      removalCheck(removalDeps(), s.repos.get(id), shownRemovals),
+    'repos:remove': async (id, options) => {
       const repo = s.repos.find(id);
-      await s.repos.remove(id);
+      const root = s.dataRoot;
+      const deletes = !!repo && !!root && deletesFolder(root, repo);
+      if (repo && root && deletes) {
+        // Shellie's copy goes only when the person confirmed what it loses, and nothing works in it now.
+        if (options?.deleteFolder !== true)
+          throw new Error(
+            `Removing ${repo.name} deletes Shellie’s copy of it. Confirm it first.`,
+          );
+        const d = removalDeps();
+        const refusal = removalRefusal(d, repo);
+        if (refusal) throw new Error(refusal);
+        // What the folder holds now against what the person saw; a removal that stopped half way was confirmed then.
+        if (!repo.removing) {
+          const seen = seenRefusal(
+            shownRemovals.get(options.seen, `remove:${repo.id}`),
+            await removalWork(d, repo),
+            moreThan,
+          );
+          if (seen) throw new Error(seen);
+        }
+        // A running dream works in the clone's git: it ends before anything is deleted.
+        if (!(await dreams.stopFor(repo.id).catch(() => false)))
+          throw new Error(
+            `A dream running on ${repo.name} did not stop. Try again in a moment.`,
+          );
+        await s.repos.remove(id, {
+          deleteFolder: true,
+          root,
+          alsoDelete: () => removeWorktreeFolder(root, repo),
+        });
+      } else await s.repos.remove(id);
       reposChanged();
-      tel.event('repo.removed');
+      tel.event('repo.removed', { deletedCopy: deletes });
       // Its dreams go with it: a running dream, an open result, its dream settings and state. Never fails the removal.
       if (repo)
         await dreams
@@ -4329,6 +4460,10 @@ export function createHandlers(s: Services): Handlers {
               e,
             ),
           );
+    },
+    'repos:dismissKept': async (id) => {
+      await s.repos.dismissKept(id);
+      reposChanged();
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),
@@ -4377,6 +4512,10 @@ export function createHandlers(s: Services): Handlers {
     'tasks:create': async (input) => {
       if (input.repoId === null) return createWithoutRepo(input);
       const repo = s.repos.get(input.repoId);
+      if (repo.removing)
+        throw new Error(
+          `${repo.name} is being removed. Remove it again to finish.`,
+        );
       if (
         input.environment !== undefined &&
         !EnvironmentSchema.safeParse(input.environment).success
@@ -5361,6 +5500,7 @@ export function createHandlers(s: Services): Handlers {
         if (r.connectionId === id) await s.repos.setConnection(r.id, null);
       const archived = await brain.store.archiveByConnection(id);
       await s.connections.remove(id);
+      s.projectGone?.(id, 'connection');
       s.trackers.invalidate(id);
       dropTypes(id);
       connectionsChanged();

@@ -126,6 +126,47 @@ describe('removeWorkspace', () => {
     expect(f.calls).toEqual(['remove /wt', 'prune', 'branch -D feature/x']);
   });
 
+  it('removes the empty worktrees folder beside Shellie’s copy, never one that holds more or beside another', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'shellie-beside-'));
+    const repoPath = path.join(root, 'api');
+    const beside = `${repoPath}.worktrees`;
+    mkdirSync(path.join(beside, 'one'), { recursive: true });
+    mkdirSync(path.join(beside, 'two'), { recursive: true });
+    const gitThatRemoves = {
+      worktreeRemove: async (_c: string, p: string) =>
+        rmSync(p, { recursive: true, force: true }),
+      worktreePrune: async () => undefined,
+      deleteBranch: async () => undefined,
+      branchExists: async () => false,
+      worktreeList: async () => [],
+    };
+    const t = (name: string) => ({
+      workspaceId: 'home',
+      repoPath,
+      worktreePath: path.join(beside, name),
+      branch: null,
+    });
+    // Another task's worktree is still there: the folder stays.
+    await removeWorkspace(gitThatRemoves, t('one'), {
+      now: () => T0,
+      managed: () => true,
+    });
+    expect(existsSync(beside)).toBe(true);
+    // Not Shellie's copy: the empty folder is left as it is.
+    await removeWorkspace(gitThatRemoves, t('two'), {
+      now: () => T0,
+      managed: () => false,
+    });
+    expect(existsSync(beside)).toBe(true);
+    mkdirSync(path.join(beside, 'three'));
+    await removeWorkspace(gitThatRemoves, t('three'), {
+      now: () => T0,
+      managed: (p) => p === repoPath,
+    });
+    expect(existsSync(beside)).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it('keeps the branch when asked to', async () => {
     const f = fakeGit();
     f.folders.add('/wt');

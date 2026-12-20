@@ -44,6 +44,8 @@ export class AdoError extends TrackerError {
 }
 
 const API = 'api-version=7.1';
+/** An Azure DevOps id (a project's, a repository's). */
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The most teams of a project whose members are read. */
 export const TEAMS_READ = 20;
 const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
@@ -1291,16 +1293,35 @@ export class AdoClient {
     return data.id;
   }
 
-  /** Creates a Git repository; `project` is the project id from `projects()`. */
+  /** A project's id: Azure DevOps refuses a repository whose body names the project by anything else. */
+  async projectId(project: string): Promise<string> {
+    if (GUID.test(project)) return project;
+    const data = await this.request<{ id?: unknown }>(
+      `/_apis/projects/${encodeURIComponent(project)}?${API}`,
+    );
+    if (typeof data.id !== 'string' || !GUID.test(data.id))
+      throw new AdoError(
+        'not-found',
+        `/_apis/projects/${project}`,
+        `Azure DevOps did not give the id of ${project}`,
+      );
+    return data.id;
+  }
+
+  /**
+   * Creates a Git repository in `project`, its name or its id. Azure DevOps wants the id in the body (a name there
+   * fails with 400 "project ID in the URI does not match"), so a name is looked up first.
+   */
   async createRepository(
     project: string,
     name: string,
   ): Promise<{ id: string; remoteUrl: string }> {
+    const id = await this.projectId(project);
     try {
       const data = await this.send<{ id: string; remoteUrl: string }>(
         'POST',
-        `/${encodeURIComponent(project)}/_apis/git/repositories?${API}`,
-        { name, project: { id: project } },
+        `/${encodeURIComponent(id)}/_apis/git/repositories?${API}`,
+        { name, project: { id } },
         { write: true, code: true },
       );
       return { id: data.id, remoteUrl: data.remoteUrl };

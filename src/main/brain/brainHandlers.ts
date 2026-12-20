@@ -39,6 +39,7 @@ import {
 import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
 import type { GithubSignIn } from './share/githubSignIn';
+import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
@@ -58,7 +59,10 @@ import {
   previewJoin,
   type DiscoverCache,
   type JoinDeps,
+  type JoinProjectDeps,
 } from './share/join';
+import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
+import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
 import {
   leaveBrain,
   shareBrain,
@@ -283,6 +287,10 @@ type BrainChannels =
   | 'brain:takeOver'
   | 'brain:previewJoin'
   | 'brain:join'
+  | 'brain:abandonJoin'
+  | 'brain:joinRunning'
+  | 'brain:project:leftOut'
+  | 'brain:project:setLeftOut'
   | 'brain:discover'
   | 'brain:pendingJoin'
   | 'brain:githubSignIn:start'
@@ -341,6 +349,8 @@ export type BrainRunner = Pick<
 
 export type BrainHandlerDeps = {
   brains: BrainStore;
+  /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
+  brainDeleted?: (connectionId: string | null) => void;
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
   /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
   signIn?: RepoSignInDeps;
@@ -433,6 +443,17 @@ export type BrainHandlerDeps = {
   >;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
+  /**
+   * Setting up the project a joined brain's project page describes: its connection made from the page (the connect
+   * screens' check and save), removed again by `forget`, and the repositories handed to the fetch queue. Absent: the
+   * join goes as before (the project connected first).
+   */
+  projectJoin?: Pick<JoinProjectDeps, 'connection' | 'forget' | 'fetch'>;
+  /**
+   * The connect screens' GitHub sign-in (`github:connect:*`): the join screen signs in for a GitHub tracker with it,
+   * and its token, which never leaves main, makes the page's connection. Absent in tests.
+   */
+  githubConnect?: { token(): string | null; forget(): void };
 };
 
 const ROOT_FILES = new Set(['index.md', 'log.md', 'SCHEMA.md']);
@@ -463,6 +484,27 @@ const BUSY = 'A brain job is running; try again later';
 const ONTOLOGY_BUSY =
   'Shellie is working on the ontology; try again when that is done.';
 const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
+/** Repository identities from the window (`remoteIdentity`). */
+const IdentitiesSchema = z.array(z.string().min(1).max(500)).max(500);
+const SignInForTrackerSchema = z
+  .union([
+    z.object({ pat: z.string().max(1000) }).strict(),
+    z.object({ connectionId: z.string().min(1).max(200) }).strict(),
+    z.object({ signIn: z.literal(true) }).strict(),
+    z.null(),
+  ])
+  .optional();
+/** What the person chose on the join screen for a brain with a project page. */
+const JoinChoiceSchema = z
+  .object({
+    signInForTracker: SignInForTrackerSchema,
+    connectionId: z.string().min(1).max(200).optional(),
+    fetch: IdentitiesSchema,
+    leaveOut: IdentitiesSchema,
+    joinKey: z.string().max(100).optional(),
+    seen: z.string().max(200).optional(),
+  })
+  .strict();
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
 
@@ -790,9 +832,15 @@ export function createBrainHandlers(
     const scratch = d.teams?.workDir(id);
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
+    d.brainDeleted?.(b.connectionId);
     forgetBrainActivity(b.path);
     // Archiving keeps the log; only a brain gone from this computer loses it.
     await d.runLog?.remove(id);
+    await leftOut
+      .remove(id)
+      .catch((e: unknown) =>
+        console.warn('[brain] left-out list not removed', errorMessage(e)),
+      );
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
     if (scratch)
       await removeTree(scratch).catch((e: unknown) =>
@@ -801,6 +849,17 @@ export function createBrainHandlers(
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
   };
+  // The repositories a person left out of a brain's project on this computer: the Project view's and the join's.
+  const leftOut = new LeftOutStore(path.join(d.userData, LEFT_OUT_FILE));
+  // A brain being joined waits here between the preview and the join; what an earlier run left goes after a day.
+  const waiting = new WaitingClones(path.join(d.userData, WAITING_FOLDER));
+  if (d.projectJoin)
+    // Nothing of an earlier run can ask for its clones: every one goes.
+    void waiting
+      .sweep()
+      .catch((e: unknown) =>
+        console.warn('[brain] waiting clones not swept', errorMessage(e)),
+      );
   const joinDeps: JoinDeps = {
     brains: d.brains,
     git: d.git,
@@ -812,10 +871,39 @@ export function createBrainHandlers(
     signIn: d.signIn,
     github: d.github,
     now: d.now,
+    ...(d.projectJoin && {
+      project: {
+        ...d.projectJoin,
+        waiting,
+        repos: d.repos,
+        remoteUrl: gitRemoteUrl(d.git),
+        leftOut,
+      },
+    }),
   };
   const azure = (): BrainAzure => {
     if (!d.azure) throw new Error('Azure is not set up in this build');
     return d.azure;
+  };
+  /**
+   * The joins main is working on, by link: a join screen opened again while one runs shows it as running and makes no
+   * preview (no second clone of the brain). `project`: it was a join with a project page.
+   */
+  const runningJoins = new Map<string, { project: boolean }>();
+  /**
+   * The tracker's sign-in for the join: the connect screens' GitHub sign-in becomes its token here, in main. Without
+   * one the preview asks again (none), and the join is refused.
+   */
+  const trackerSignIn = (
+    given: z.infer<typeof SignInForTrackerSchema>,
+    joining: boolean,
+  ): SignInForProject | undefined => {
+    if (!given || !('signIn' in given)) return given;
+    const pat = d.githubConnect?.token() ?? null;
+    // Saved as made with a sign-in, so the connect telemetry counts it as one.
+    if (pat) return { pat, way: 'sign-in' };
+    if (joining) throw new Error('Sign in with GitHub first.');
+    return null;
   };
   /** Shellie's GitHub sign-in, or the words for a build that has none. */
   const github = (): GithubSignIn => {
@@ -2013,8 +2101,15 @@ export function createBrainHandlers(
             )
           : takeOver(d.git, dir, me, now());
       }),
-    'brain:previewJoin': async (link, pat) => {
-      const p = await previewJoin(joinDeps, link, { pat });
+    'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
+      const p = await previewJoin(joinDeps, link, {
+        pat,
+        joinKey: z.string().max(100).optional().parse(joinKey),
+        signInForTracker: trackerSignIn(
+          SignInForTrackerSchema.parse(signInForTracker),
+          false,
+        ),
+      });
       const problem = p.github?.problem?.kind;
       if (problem) d.event('brain.joinProblem', { problem });
       return p;
@@ -2025,14 +2120,30 @@ export function createBrainHandlers(
     'brain:githubSignIn:signOut': async () => d.github?.signOut(),
     'brain:githubSignIn:acceptInvitation': (id) =>
       github().acceptInvitation(id),
-    'brain:join': async (link, pat, via) => {
+    'brain:join': async (link, pat, via, project) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;
+      const choice = JoinChoiceSchema.optional().parse(project);
+      const githubSignIn =
+        !!choice?.signInForTracker && 'signIn' in choice.signInForTracker;
+      const runKey = String(link).trim();
+      const mine = !runningJoins.has(runKey);
+      if (mine) runningJoins.set(runKey, { project: !!choice?.seen });
       try {
-        b = await joinBrain(joinDeps, link, { pat });
+        b = await joinBrain(joinDeps, link, {
+          pat,
+          project: choice && {
+            ...choice,
+            signInForTracker: trackerSignIn(choice.signInForTracker, true),
+          },
+        });
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
+      } finally {
+        if (mine) runningJoins.delete(runKey);
+        // Made or not, the join is over: the sign-in lets go of its token, as the connect screens' save does.
+        if (githubSignIn) d.githubConnect?.forget();
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
       d.remember([b.name, b.path]);
@@ -2040,6 +2151,21 @@ export function createBrainHandlers(
       return view(b);
     },
     'brain:pendingJoin': async () => d.takePendingJoin?.() ?? null,
+    'brain:joinRunning': async (link) =>
+      runningJoins.get(z.string().max(4000).parse(link).trim()) ?? null,
+    'brain:abandonJoin': (joinKey) =>
+      waiting.abandon(z.string().max(100).parse(joinKey)),
+    'brain:project:leftOut': (id, fromWindow) =>
+      leftOut.get(
+        z.string().min(1).parse(id),
+        IdentitiesSchema.optional().parse(fromWindow),
+      ),
+    'brain:project:setLeftOut': (id, identity, out) =>
+      leftOut.set(
+        z.string().min(1).parse(id),
+        z.string().min(1).max(500).parse(identity),
+        z.boolean().parse(out),
+      ),
     'brain:discover': (connectionId, refresh) =>
       discoverCustomerBrains(joinDeps, connectionId, {
         cache: discovered,
@@ -2324,6 +2450,11 @@ export const TEAMS_FAILED_PUBLIC =
 export const PROJECT_FAILED_PUBLIC =
   'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
 
+/** What telemetry gets when a join fails: its reason can name an organization, owner, project or keeper. */
+export const JOIN_FAILED_PUBLIC =
+  'A join call failed; its reason can name an organization, owner, project or person, so it is not sent.';
+const JOIN_CHANNEL = /^brain:(previewJoin|join)$/;
+
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
   /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
@@ -2342,7 +2473,9 @@ function privateErrors<H extends object>(handlers: H): H {
         ? PROJECT_FAILED_PUBLIC
         : TEAMS_CHANNEL.test(channel)
           ? TEAMS_FAILED_PUBLIC
-          : null;
+          : JOIN_CHANNEL.test(channel)
+            ? JOIN_FAILED_PUBLIC
+            : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

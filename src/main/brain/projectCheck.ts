@@ -107,6 +107,23 @@ function differs(page: Tracker, brain: Tracker): boolean {
   );
 }
 
+/**
+ * Whether a connection is the tracker a project page names, by the same comparison as the check: the organization
+ * as a name (an address on the page counts as its name) and the project, or the owner and the board number (a page
+ * without a board fits any board of its owner). Stricter than the check in one point: a connection whose organization
+ * cannot be read is no one's.
+ */
+export function isTrackerOf(
+  page: Tracker,
+  c: NonNullable<ProjectCheckFacts['connection']>,
+): boolean {
+  const conn = connectionTracker(c);
+  if (!conn) return false;
+  const t = conn.tracker;
+  if (t.kind === 'azure-devops' && t.organization === '') return false;
+  return !differs(page, t);
+}
+
 /** A relation's values that name a repository page; any other value is a form problem the reader names. */
 const repositoryPaths = (v: unknown): string[] =>
   Array.isArray(v)

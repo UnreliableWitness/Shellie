@@ -59,6 +59,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { gitRemoteUrl } from './main/brain/project/propose';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -136,6 +137,9 @@ import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
 import { GitDirWatcher } from './main/review/GitDirWatcher';
 import { registerIpc } from './main/ipc/register';
+import { FetchQueue } from './main/projects/FetchQueue';
+import { fetchRepository } from './main/projects/fetchRepository';
+import { createProjectHandlers } from './main/projects/projectHandlers';
 import { migrateDataFolder } from './main/migrate/dataFolder';
 import {
   migrateTokens,
@@ -284,7 +288,7 @@ import { HtmlViews, serveView, VIEW_SCHEME } from './main/htmlView';
 import { applyProjectScopeMigration } from './main/migrate/projectScope';
 import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
-import { folderPaths, userDataOverride } from './main/paths';
+import { folderPaths, samePath, userDataOverride } from './main/paths';
 
 /** Process start to here (ms): Electron has started and the main bundle is loaded and evaluated. For `app.started`. */
 const entryMs = process.uptime() * 1000;
@@ -534,6 +538,10 @@ let dreamsQuit: Promise<void> | null = null;
 let bots: Bots | null = null;
 /** Set on quit while a bot runs: its stop and the release of its claim, waited for at most 3 s; the next launch releases what is left. */
 let botsQuit: Promise<void> | null = null;
+/** The fetch queue of projects' repositories, once made; null before. */
+let fetchQueue: FetchQueue | null = null;
+/** Set on quit while repositories are fetched: their stop (temporary folders removed), waited for at most 3 s. */
+let fetchesQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
 let pulseLastRefreshAt: () => number | null = () => null;
 /** The pull requests of the tasks as the pulse last saw them (set where the handlers are made). */
@@ -964,26 +972,28 @@ async function boot(): Promise<void> {
       ...(githubSignIn ? { github: githubStore } : {}),
     };
     // Fetch and push to Azure Repos sign in with the connection's token, not a credential helper that may not start.
+    const authConnections = () => {
+      const home = brainHome.get();
+      return [
+        ...connections.list(),
+        ...(home
+          ? [
+              {
+                id: BRAIN_HOME_CONNECTION_ID,
+                organizationUrl: home.organizationUrl,
+                project: home.project,
+              },
+            ]
+          : []),
+      ];
+    };
+    const authToken = (id: string) =>
+      id === BRAIN_HOME_CONNECTION_ID
+        ? brainHome.token()
+        : connections.token(id);
     const adoAuth = createGitAuth({
-      connections: () => {
-        const home = brainHome.get();
-        return [
-          ...connections.list(),
-          ...(home
-            ? [
-                {
-                  id: BRAIN_HOME_CONNECTION_ID,
-                  organizationUrl: home.organizationUrl,
-                  project: home.project,
-                },
-              ]
-            : []),
-        ];
-      },
-      token: (id) =>
-        id === BRAIN_HOME_CONNECTION_ID
-          ? brainHome.token()
-          : connections.token(id),
+      connections: authConnections,
+      token: authToken,
       connectionIdFor: (cwd) =>
         connectionIdForBrain(brains.list(), cwd) ??
         connectionIdForPath(store.state, cwd),
@@ -1867,13 +1877,86 @@ async function boot(): Promise<void> {
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
     });
+    // Repositories fetched into a project's folder sign in with that project's connection first.
+    fetchQueue = new FetchQueue({
+      root: userData,
+      file: path.join(userData, 'project-fetches.json'),
+      fetch: (connectionId, o) =>
+        fetchRepository(
+          {
+            git,
+            auth: createGitAuth({
+              connections: authConnections,
+              token: authToken,
+              connectionIdFor: () => connectionId,
+            }),
+            isRegistered: (folder) =>
+              repos.list().some((r) => samePath(r.path, folder)),
+          },
+          o,
+        ),
+      addManaged: async (folder, connectionId) => {
+        const repo = await repos.addManaged(folder, connectionId);
+        broadcast('repos:changed', repos.list());
+        return repo;
+      },
+      switchToManaged: async (repoId, folder) => {
+        const { repo, oldPath } = await repos.switchToManaged(repoId, folder);
+        broadcast('repos:changed', repos.list());
+        return { id: repo.id, oldPath };
+      },
+      repos: () => repos.list(),
+      remoteUrl: gitRemoteUrl(git),
+      projectName: (id) =>
+        connections.list().find((c) => c.id === id)?.project ?? null,
+      changed: (connectionId) =>
+        broadcast('project:fetchChanged', { connectionId }),
+      event: (name, props) => telemetry.event(name, props),
+    });
+    void fetchQueue
+      .start()
+      .catch((e: unknown) =>
+        console.error('[projects] the fetch queue did not start', e),
+      );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
+    /** A bot's run of a repository's project reads every repository of it with git: nothing is deleted or switched under it. */
+    const repoBusy = (repo: { connectionId: string | null }): string | null =>
+      repo.connectionId !== null &&
+      bots?.running()?.project === repo.connectionId
+        ? 'A bot is running for this project. Try again when it is done.'
+        : null;
     const handlers = createHandlers({
       githubReposOf,
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
+      dataRoot: userData,
+      repoBusy: (repo) => repoBusy(repo),
+      projects: createProjectHandlers({
+        queue: fetchQueue,
+        keep: {
+          root: userData,
+          git,
+          repo: (id) => repos.find(id),
+          tasks: () => store.state.tasks,
+          remoteUrl: gitRemoteUrl(git),
+          dreams: (repo) => dreamApi.holding(repo),
+          busy: (repo) => repoBusy(repo),
+        },
+        brainDirOf: (connectionId) =>
+          taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          )?.path ?? null,
+      }),
+      projectGone: (connectionId, why) => {
+        const brainLeft =
+          why === 'brain' &&
+          taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          ) !== null;
+        if (!brainLeft) fetchQueue?.forget(connectionId);
+      },
       opencodeModelsRead: (m) => dreamModels.seen(m),
       setupFake: setupFake({
         packaged: app.isPackaged,
@@ -1910,6 +1993,13 @@ async function boot(): Promise<void> {
           pendingJoin = null;
           return link;
         },
+        // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
+        projectFetch: (connectionId, items) =>
+          fetchQueue
+            ? fetchQueue.fetch(connectionId, items)
+            : Promise.reject(
+                new Error('Fetching repositories is not available'),
+              ),
       },
       terminalFailures,
       budget,
@@ -2159,6 +2249,12 @@ async function boot(): Promise<void> {
     });
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
     lap('handlersMs');
+    // A removal of Shellie's copy that stopped half way (a file was in use) was confirmed then: it is finished now.
+    for (const r of repos.unfinishedRemovals())
+      void handlers['repos:remove'](r.id, { deleteFolder: true }).catch(
+        (e: unknown) =>
+          console.warn('[repos] a removal was not finished at launch', e),
+      );
     copilot.start();
     stopUsage = () => {
       copilot.stop();
@@ -2395,6 +2491,8 @@ async function boot(): Promise<void> {
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
         brainOf: dreamBrainOf,
+        // A keep of the repository switches its folder: no dream starts in it meanwhile.
+        repoHeld: (repoId) => fetchQueue?.keeping(repoId) ?? false,
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,
         idleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -2768,6 +2866,11 @@ app.on('before-quit', (e) => {
   // A running bot is stopped and gives its item back; one that is not running just stops looking.
   botsQuit ??= bots?.running() ? bots.quit() : null;
   bots?.stop();
+  // Running fetches stop and stay on the list: the next launch starts them over. Every path that cancels the quit
+  // returns above; one added below this line would leave the queue stopped for the session.
+  const fetching = fetchQueue?.fetching() ?? false;
+  const fetchesStopped = fetchQueue?.stop() ?? null;
+  fetchesQuit ??= fetching ? fetchesStopped : null;
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
@@ -2793,6 +2896,7 @@ app.on('will-quit', (e) => {
       timeWrites.size === 0 &&
       !dreamsQuit &&
       !botsQuit &&
+      !fetchesQuit &&
       !terminalsQuit)
   )
     return;
@@ -2809,8 +2913,9 @@ app.on('will-quit', (e) => {
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
       ...(botsQuit ? [botsQuit] : []),
+      ...(fetchesQuit ? [fetchesQuit] : []),
       ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit || botsQuit || terminalsQuit ? 3000 : 2000),
+    sleep(dreamsQuit || botsQuit || fetchesQuit || terminalsQuit ? 3000 : 2000),
   ]).finally(() => app.exit(0));
 });

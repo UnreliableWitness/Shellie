@@ -1,0 +1,299 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { FetchItem } from '../../shared/projectFetch';
+import { writeRepositoryPage } from '../../shared/projectPages';
+import { NO_WORK } from '../../shared/repoRemoval';
+import type { Repo, Task } from '../../shared/types';
+import { GitClient } from '../services/GitClient';
+import { addOrigin, cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';
+import {
+  createProjectHandlers,
+  type ProjectHandlerDeps,
+} from './projectHandlers';
+
+const scratch: string[] = [];
+afterAll(() => {
+  for (const dir of scratch.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+  cleanupTempRepos();
+});
+
+const page = (address: string, defaultBranch: string) =>
+  writeRepositoryPage(
+    'api',
+    {
+      address,
+      role: 'work',
+      defaultBranch,
+      needs: [],
+      callsRepository: [],
+      dependsOnRepository: [],
+      usesRepositoryAsReference: [],
+      showsHowToUseRepository: [],
+    },
+    { summary: 'The repository.', body: '', today: '2026-12-20' },
+  );
+
+/** A brain folder with repository pages. */
+function brain(pages: Record<string, string>): string {
+  const dir = realpathSync.native(
+    mkdtempSync(path.join(os.tmpdir(), 'shellie-projecthandlers-')),
+  );
+  scratch.push(dir);
+  mkdirSync(path.join(dir, 'wiki'));
+  for (const [name, text] of Object.entries(pages))
+    writeFileSync(path.join(dir, 'wiki', name), text);
+  return dir;
+}
+
+function setup(dir: string | null, keep?: ProjectHandlerDeps['keep']) {
+  const asked: { connectionId: string; items: FetchItem[] }[] = [];
+  const cancelled: string[][] = [];
+  const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
+  const handlers = createProjectHandlers({
+    keep,
+    queue: {
+      fetch: async (connectionId, items) => {
+        asked.push({ connectionId, items });
+      },
+      keep: async (connectionId, item, repoId) => {
+        kept.push({ connectionId, item, repoId });
+      },
+      cancel: (c, i) => {
+        cancelled.push([c, i]);
+      },
+      states: () => ({}),
+    },
+    brainDirOf: () => dir,
+  });
+  return { handlers, asked, cancelled, kept };
+}
+
+describe('project handlers', () => {
+  it('fetches by identity with the address and branch of the brain’s page', async () => {
+    const t = setup(
+      brain({
+        'shellie-repo-api.md': page('https://github.com/acme/api.git', 'main'),
+      }),
+    );
+    await t.handlers['project:fetch']('a', ['github.com/acme/api']);
+    expect(t.asked).toEqual([
+      {
+        connectionId: 'a',
+        items: [
+          {
+            identity: 'github.com/acme/api',
+            address: 'https://github.com/acme/api.git',
+            defaultBranch: 'main',
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('refuses an identity no page names, and a project without a brain, asking nothing', async () => {
+    const t = setup(
+      brain({
+        'shellie-repo-api.md': page('https://github.com/acme/api.git', 'main'),
+      }),
+    );
+    await expect(
+      t.handlers['project:fetch']('a', [
+        'github.com/acme/api',
+        'github.com/evil/thing',
+      ]),
+    ).rejects.toThrow('has no page');
+    const none = setup(null);
+    await expect(
+      none.handlers['project:fetch']('a', ['github.com/acme/api']),
+    ).rejects.toThrow('no brain');
+    expect([...t.asked, ...none.asked]).toEqual([]);
+  });
+
+  it('refuses input that is not what the channels take', async () => {
+    const t = setup(brain({}));
+    await expect(
+      t.handlers['project:fetch'](
+        'a',
+        Array.from({ length: 201 }, (_, i) => `github.com/acme/r${i}`),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      t.handlers['project:fetch']('', ['github.com/acme/api']),
+    ).rejects.toThrow();
+    await expect(
+      t.handlers['project:fetchCancel']('a', 'x'.repeat(501)),
+    ).rejects.toThrow();
+    expect(t.asked).toEqual([]);
+    expect(t.cancelled).toEqual([]);
+  });
+
+  describe('Let Shellie keep it', () => {
+    const pages = () =>
+      brain({
+        'shellie-repo-api.md': page('https://github.com/acme/api.git', 'main'),
+      });
+    function keepDeps(
+      over: {
+        repo?: Partial<Repo>;
+        tasks?: Task[];
+        address?: string;
+        dreams?: string;
+        busy?: string;
+      } = {},
+    ) {
+      const folder = makeRepo('api');
+      addOrigin(folder);
+      const root = path.dirname(path.dirname(folder));
+      const repo = {
+        id: 'r1',
+        name: 'api',
+        path: folder,
+        connectionId: 'a',
+        managed: false,
+        ...over.repo,
+      } as Repo;
+      const deps: ProjectHandlerDeps['keep'] = {
+        root,
+        git: new GitClient(),
+        repo: (id) => (id === repo.id ? repo : undefined),
+        tasks: () => over.tasks ?? [],
+        remoteUrl: async () =>
+          over.address ?? 'https://github.com/acme/api.git',
+        dreams: () => over.dreams ?? null,
+        busy: () => over.busy ?? null,
+        copySources: async () => [],
+      };
+      return { deps, folder, root };
+    }
+
+    it('says what Shellie’s copy will not have, never a path, then asks the queue with the page’s facts', async () => {
+      const k = keepDeps();
+      writeFileSync(path.join(k.folder, 'new.txt'), 'x');
+      const t = setup(pages(), k.deps);
+      const check = await t.handlers['project:keepCheck']('a', 'r1');
+      expect(check).toMatchObject({
+        refusal: null,
+        work: { ...NO_WORK, uncommitted: 1 },
+      });
+      expect(JSON.stringify(check)).not.toContain(k.folder);
+      // Without the question's token: refused.
+      await expect(
+        t.handlers['project:keep']('a', 'r1', 'other'),
+      ).rejects.toThrow(/did not show/);
+      await t.handlers['project:keep']('a', 'r1', check.seen);
+      expect(t.kept).toEqual([
+        {
+          connectionId: 'a',
+          repoId: 'r1',
+          item: {
+            identity: 'github.com/acme/api',
+            address: 'https://github.com/acme/api.git',
+            defaultBranch: 'main',
+          },
+        },
+      ]);
+    });
+
+    it('refuses Shellie’s copy, an open task, another project, a folder no page names, and asks nothing', async () => {
+      const cases: [Parameters<typeof keepDeps>[0], RegExp][] = [
+        [{ repo: { managed: true } }, /already Shellie/],
+        [
+          {
+            tasks: [
+              { id: 't', repoId: 'r1', status: 'ready' } as unknown as Task,
+            ],
+          },
+          /1 open task/,
+        ],
+        // A task of another repository with this one as its second workspace.
+        [
+          {
+            tasks: [
+              {
+                id: 't',
+                repoId: 'other',
+                status: 'ready',
+                homeDropped: false,
+                extraWorkspaces: [
+                  {
+                    id: 'w2',
+                    repoId: 'r1',
+                    worktreePath: '/w2',
+                    dropped: false,
+                  },
+                ],
+              } as unknown as Task,
+            ],
+          },
+          /1 open task/,
+        ],
+        [{ repo: { connectionId: 'b' } }, /another project/],
+        [{ address: 'https://github.com/acme/other.git' }, /no page/],
+        [
+          { dreams: 'api has a dream whose branch is in its folder.' },
+          /dream whose branch/,
+        ],
+        [{ busy: 'A bot is running for this project.' }, /bot is running/],
+        [{ repo: { removing: { since: 'x', error: '' } } }, /being removed/],
+      ];
+      for (const [over, refusal] of cases) {
+        const k = keepDeps(over);
+        const t = setup(pages(), k.deps);
+        expect(
+          (await t.handlers['project:keepCheck']('a', 'r1')).refusal,
+        ).toMatch(refusal);
+        await expect(
+          t.handlers['project:keep']('a', 'r1', 'x'),
+        ).rejects.toThrow(refusal);
+        expect(t.kept).toEqual([]);
+      }
+    });
+
+    it('refuses a confirm when the folder holds more than the question showed', async () => {
+      const k = keepDeps();
+      const t = setup(pages(), k.deps);
+      const check = await t.handlers['project:keepCheck']('a', 'r1');
+      writeFileSync(path.join(k.folder, 'later.txt'), 'x');
+      await expect(
+        t.handlers['project:keep']('a', 'r1', check.seen),
+      ).rejects.toThrow(/more work/);
+      expect(t.kept).toEqual([]);
+    });
+
+    it('refuses a folder inside Shellie’s workspaces folder', async () => {
+      const k = keepDeps();
+      const t = setup(pages(), {
+        ...k.deps!,
+        root: path.join(k.folder, '..', '..'),
+        repo: () =>
+          ({
+            id: 'r1',
+            name: 'api',
+            connectionId: 'a',
+            managed: false,
+            path: path.join(
+              k.folder,
+              '..',
+              '..',
+              'workspaces',
+              'p',
+              'repos',
+              'api',
+            ),
+          }) as Repo,
+      });
+      await expect(t.handlers['project:keep']('a', 'r1', 'x')).rejects.toThrow(
+        /workspaces/,
+      );
+    });
+  });
+});

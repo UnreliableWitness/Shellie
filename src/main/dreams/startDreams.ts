@@ -306,6 +306,7 @@ export async function startDreams(
     | 'dreamsDir'
     | 'event'
     | 'brainDirs'
+    | 'repoHeld'
   > &
     Pick<DreamRunnerDeps, 'git' | 'platform' | 'run'> & {
       store: DreamStore;

@@ -225,9 +225,13 @@ describe('Get started texts', () => {
     ).toBeTruthy();
     // No connection yet: the brain has no project to build on, so its button connects one.
     expect(
-      within(card(BRAIN)).getByText(`${BRAIN_TODO} Connect a project first.`),
+      within(card('A brain for your project')).getByText(
+        `${BRAIN_TODO} Connect a project first.`,
+      ),
     ).toBeTruthy();
-    expect(within(card(BRAIN)).queryByLabelText('Done')).toBeNull();
+    expect(
+      within(card('A brain for your project')).queryByLabelText('Done'),
+    ).toBeNull();
     const gets = screen.getByRole('heading', {
       name: 'What you get',
     }).parentElement!;
@@ -243,7 +247,9 @@ describe('Get started texts', () => {
     ]);
     expect(document.body.textContent).not.toContain('writes cost');
     await userEvent.click(
-      within(card(BRAIN)).getByRole('button', { name: 'Connect a project' }),
+      within(card('A brain for your project')).getByRole('button', {
+        name: 'Connect a project',
+      }),
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',
@@ -263,7 +269,9 @@ describe('Get started texts', () => {
       installFakeApi({ 'agents:detect': () => found(claude, opencode) });
       render(<Shell />);
       expect(
-        await within(card(BRAIN)).findByText(`${BRAIN_TODO} ${runs}`),
+        await within(card('A brain for your project')).findByText(
+          `${BRAIN_TODO} ${runs}`,
+        ),
       ).toBeTruthy();
     },
   );
@@ -273,14 +281,22 @@ describe('Get started texts', () => {
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
-      within(card(BRAIN)).getByText('Needs a connected project.'),
+      within(card('A brain for your project')).getByText(
+        'Needs a connected project.',
+      ),
     ).toBeTruthy();
-    expect(within(card(BRAIN)).getByLabelText('Done')).toBeTruthy();
     expect(
-      within(card(BRAIN)).queryByRole('button', { name: 'Open' }),
+      within(card('A brain for your project')).getByLabelText('Done'),
+    ).toBeTruthy();
+    expect(
+      within(card('A brain for your project')).queryByRole('button', {
+        name: 'Open',
+      }),
     ).toBeNull();
     await userEvent.click(
-      within(card(BRAIN)).getByRole('button', { name: 'Connect a project' }),
+      within(card('A brain for your project')).getByRole('button', {
+        name: 'Connect a project',
+      }),
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',
@@ -292,7 +308,9 @@ describe('Get started texts', () => {
     open(settings({ brain: 'none' }), [conn]);
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
-    expect(within(card(BRAIN)).getByText('Skipped.')).toBeTruthy();
+    expect(
+      within(card('A brain for your project')).getByText('Skipped.'),
+    ).toBeTruthy();
   });
 
   it('made brains are named with their agent and Open goes to Settings › Project › Brains', async () => {
@@ -311,12 +329,14 @@ describe('Get started texts', () => {
     });
     render(<Shell />);
     expect(
-      await within(card(BRAIN)).findByText(
+      await within(card('A brain for your project')).findByText(
         'Acme on Claude Code and Infra on OpenCode.',
       ),
     ).toBeTruthy();
     await userEvent.click(
-      within(card(BRAIN)).getByRole('button', { name: 'Open' }),
+      within(card('A brain for your project')).getByRole('button', {
+        name: 'Open',
+      }),
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'settings',
@@ -331,7 +351,9 @@ describe('Get started texts', () => {
     installFakeApi();
     render(<Shell />);
     await userEvent.click(
-      within(card(BRAIN)).getByRole('button', { name: 'Create brain…' }),
+      within(card('A brain for your project')).getByRole('button', {
+        name: 'Create brain…',
+      }),
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'brain-new',
@@ -350,7 +372,7 @@ describe('Get started texts', () => {
     open(settings(), [conn]);
     installFakeApi({ 'brain:discover': () => [] });
     render(<Shell />);
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
     await userEvent.click(
       c.getByRole('button', { name: 'Join an existing brain…' }),
@@ -366,7 +388,7 @@ describe('Get started texts', () => {
     open(settings(), [conn]);
     installFakeApi({ 'brain:discover': () => [team] });
     render(<Shell />);
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     expect(
       await c.findByText(/^Your team has a brain for Shellie\./),
     ).toBeTruthy();
@@ -404,7 +426,7 @@ describe('Get started texts', () => {
       }),
     });
     render(<Shell />);
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     await userEvent.click(await c.findByRole('button', { name: 'Join' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'brain-join',
@@ -420,7 +442,7 @@ describe('Get started texts', () => {
       'brain:discover': (id: string) => (id === 'c2' ? [team] : []),
     });
     render(<Shell />);
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     expect(
       await c.findByText(/^Your team has a brain for Infra\./),
     ).toBeTruthy();
@@ -440,7 +462,7 @@ describe('Get started texts', () => {
       'brain:discover': () => Promise.reject(new Error('offline')),
     });
     render(<Shell />);
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
     expect(
       c.getByRole('button', { name: 'Join an existing brain…' }),
@@ -455,7 +477,7 @@ describe('Get started texts', () => {
     installFakeApi({ 'brain:discover': () => [team] });
     render(<Shell />);
     await act(async () => {});
-    const c = within(card(BRAIN));
+    const c = within(card('A brain for your project'));
     expect(c.getByText('Skipped.')).toBeTruthy();
     expect(c.getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Open',
@@ -468,7 +490,7 @@ describe('Get started texts', () => {
     render(<Shell />);
     await act(async () => {});
     expect(
-      within(card(BRAIN))
+      within(card('A brain for your project'))
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['Connect a project']);
@@ -496,6 +518,96 @@ describe('Home band with a team brain', () => {
     expect(
       c.getByRole('button', { name: 'Create a new one instead' }),
     ).toBeTruthy();
+  });
+});
+
+describe('Two ways in', () => {
+  it("agents first, then Join your team's project beside Start a new project", async () => {
+    installFakeApi({ 'agents:detect': () => detected });
+    render(<Shell />);
+    const join = card("Join your team's project");
+    expect(
+      within(join).getByText(
+        'A colleague sends you a link. Shellie sets up the project and fetches its repositories.',
+      ),
+    ).toBeTruthy();
+    const fresh = screen.getByRole('group', { name: 'Start a new project' });
+    for (const title of [
+      'Connect your project',
+      'Add a repository',
+      'A brain for your project',
+    ])
+      expect(within(fresh).getByRole('region', { name: title })).toBeTruthy();
+    expect(
+      within(fresh).queryByRole('region', { name: 'This computer' }),
+    ).toBeNull();
+    // Agents card comes first.
+    const regions = screen
+      .getAllByRole('region')
+      .map((r) => r.getAttribute('aria-label'));
+    expect(regions[0]).toBe('This computer');
+    await userEvent.click(within(join).getByRole('button', { name: 'Join' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      from: 'get-started',
+    });
+  });
+
+  it('someone who already connected sees the steps as before, no join card', async () => {
+    open(settings(), [conn]);
+    installFakeApi({ 'agents:detect': () => detected });
+    render(<Shell />);
+    expect(card('Connect your project')).toBeTruthy();
+    expect(
+      screen.queryByRole('region', { name: "Join your team's project" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('group', { name: 'Start a new project' }),
+    ).toBeNull();
+  });
+
+  it('after a join, a repository being fetched ticks the repository step', async () => {
+    open(settings(), [conn]);
+    installFakeApi({
+      'agents:detect': () => detected,
+      'brain:list': () => [listedBrain({ name: 'Acme' })],
+      'project:fetchStates': () => ({
+        'dev.azure.com/o/p/r': { state: 'waiting' },
+      }),
+    });
+    render(<Shell />);
+    await waitFor(() =>
+      expect(
+        within(card('Add a repository')).getByLabelText('Done'),
+      ).toBeTruthy(),
+    );
+    expect(
+      within(card('Connect your project')).getByLabelText('Done'),
+    ).toBeTruthy();
+    expect(
+      within(card('A brain for your project')).getByLabelText('Done'),
+    ).toBeTruthy();
+    // Shellie fetches it: no .shellie.yml is proposed.
+    expect(
+      within(card('Add a repository')).getByText(
+        'Shellie is fetching your project’s repositories into its own folder.',
+      ),
+    ).toBeTruthy();
+    expect(within(card('Add a repository')).queryByText(/proposes/)).toBeNull();
+  });
+
+  it('a repository that is not being fetched leaves the step to do', async () => {
+    open(settings(), [conn]);
+    installFakeApi({
+      'agents:detect': () => detected,
+      'brain:list': () => [listedBrain({ name: 'Acme' })],
+      'project:fetchStates': () => ({ x: { state: 'cancelled' } }),
+    });
+    render(<Shell />);
+    await within(card('A brain for your project')).findByLabelText('Done');
+    expect(
+      within(card('Add a repository')).queryByLabelText('Done'),
+    ).toBeNull();
   });
 });
 

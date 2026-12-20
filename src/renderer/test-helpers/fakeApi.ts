@@ -239,6 +239,20 @@ const defaults: FakeHandlers = {
   'brain:dismissLeft': () => undefined,
   'brain:releaseHold': () => undefined,
   'brain:joinLink': () => 'shellie://join?org=o&project=p&repo=r',
+  'brain:abandonJoin': () => undefined,
+  'brain:joinRunning': () => null,
+  'project:fetchStates': () => ({}),
+  'project:fetch': () => undefined,
+  'project:fetchCancel': () => undefined,
+  'project:keepCheck': () => ({ refusal: null, work: null, seen: 'seen-1' }),
+  'project:keep': () => undefined,
+  'repos:removeCheck': () => ({
+    deletesFolder: false,
+    refusal: null,
+    work: null,
+    seen: 'seen-1',
+  }),
+  'repos:dismissKept': () => undefined,
   'brain:activity': () => [],
   'brain:stopSharing': () => undefined,
   'brain:leave': () => undefined,
@@ -444,6 +458,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: settings,
   }),
@@ -455,6 +470,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
   }),
   'repos:setAgentCommands': (repoId, commands) => ({
@@ -465,6 +481,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,
@@ -495,7 +512,23 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
   const calls: { channel: keyof Channels; args: unknown[] }[] = [];
   const tracked: RendererTelemetry[] = [];
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const handlers = { ...defaults, ...overrides };
+  // The repositories left out per brain, kept as main keeps them: the window's old list taken in on the first read.
+  const leftOut = new Map<string, string[]>();
+  const leftOutHandlers: FakeHandlers = {
+    'brain:project:leftOut': (brainId, fromWindow) => {
+      if (!leftOut.has(brainId) && fromWindow?.length)
+        leftOut.set(brainId, [...fromWindow].sort());
+      return leftOut.get(brainId) ?? [];
+    },
+    'brain:project:setLeftOut': (brainId, identity, out) => {
+      const ids = new Set(leftOut.get(brainId) ?? []);
+      if (out) ids.add(identity);
+      else ids.delete(identity);
+      leftOut.set(brainId, [...ids].sort());
+      return leftOut.get(brainId) ?? [];
+    },
+  };
+  const handlers = { ...defaults, ...leftOutHandlers, ...overrides };
   const fake: ShellieApi = {
     invoke: async (channel, ...args) => {
       calls.push({ channel, args });

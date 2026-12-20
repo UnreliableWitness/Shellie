@@ -151,6 +151,7 @@ beforeEach(() => {
         connectionId: 'c1',
         configFound: true,
         discovered: false,
+        managed: false,
         overrides: {},
         workItemOnStart: {
           moveToInProgress: true,
@@ -345,6 +346,7 @@ describe('UsagePanel', () => {
           connectionId: null,
           configFound: true,
           discovered: false,
+          managed: false,
           overrides: {},
           workItemOnStart: {
             moveToInProgress: true,

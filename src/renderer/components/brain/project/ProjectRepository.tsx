@@ -64,6 +64,7 @@ export function ProjectRepository({
   leftOut,
   onLeaveOut,
   suggestions,
+  fetch,
 }: {
   repo: ProjectViewRepository;
   /** What is shown: the person's edit, else the view's facts; null for a broken page. */
@@ -88,6 +89,8 @@ export function ProjectRepository({
   onLeaveOut?: (out: boolean) => void;
   /** What the agent suggested for this repository, with the reasons (`RepositorySuggestions`); shown above the buttons. */
   suggestions?: ReactNode;
+  /** Its fetch: Fetch, its progress, Let Shellie keep it (`RepositoryFetch`); shown under the card's head. */
+  fetch?: ReactNode;
 }) {
   const id = useId();
   // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
@@ -149,6 +152,7 @@ export function ProjectRepository({
           </button>
         )}
       </div>
+      {fetch}
 
       {repo.state !== 'broken' &&
         facts &&

@@ -226,6 +226,22 @@ export function useJoinedBrain(place: JoinPlace | null): BrainView | undefined {
   return place ? brains.find((b) => isBrainOf(b, place)) : undefined;
 }
 
+/**
+ * A join main says it is working on (`brain:joinRunning`) that this window has no run for (it was reloaded): shown as
+ * under way and followed until its brain is there.
+ */
+export function followRunningJoin(place: JoinPlace, name: string) {
+  const key = joinKey(place);
+  if (runs.get(key)?.error === null) return;
+  ended.delete(key);
+  set(key, { place, name, read: 0, of: 0, error: null, seen: false });
+  follow(key, place);
+}
+
+/** Whether the last join of the place ended in a failure (it is shown until a guide saw it). */
+export const runFailed = (place: JoinPlace): boolean =>
+  runs.get(joinKey(place))?.error != null;
+
 /** Tests only. */
 export const forgetJoins = () => {
   for (const key of followers.keys()) unfollow(key);
