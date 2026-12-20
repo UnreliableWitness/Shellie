@@ -43,8 +43,11 @@ export type ReportLine = {
   repository?: string;
   /** The repository's identity (as the fetch queue knows it), for lines about one. */
   identity?: string;
-  /** The registered folder of this computer the line is about (a repository that is here), so a task can find it. */
-  repoId?: string;
+  /**
+   * The registered folders of this computer the line is about (a repository that is here: every folder with its
+   * remote, the connection's own first), so a task started in any of them can find it.
+   */
+  repoIds?: string[];
   state: ReportState;
   /** One plain sentence. */
   text: string;

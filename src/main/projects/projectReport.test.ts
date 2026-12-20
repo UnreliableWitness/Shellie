@@ -239,12 +239,12 @@ describe('buildProjectReport', () => {
       repository: 'api',
       text: 'api is here.',
       fix: null,
-      repoId: 'r1',
+      repoIds: ['r1'],
     });
     expect(line(r, `need:${API_ID}:node`)).toMatchObject({
       about: 'need',
       repository: 'api',
-      repoId: 'r1',
+      repoIds: ['r1'],
       text: 'api needs Node 22 or newer. This computer has 22.3.0.',
     });
     expect(line(r, 'agent').text).toBe(
@@ -910,6 +910,52 @@ describe('buildProjectReport', () => {
 });
 
 describe('createProjectReports', () => {
+  it('warm starts one plain background build, never awaited, without an event or a sign-in re-probe', async () => {
+    let release: () => void = () => {};
+    const recheck = vi.fn(async () => goodSetup());
+    const { d, events, changed } = deps({ recheck });
+    const pages = d.pages!;
+    const pagesCalls = vi.fn();
+    d.pages = async (dir) => {
+      pagesCalls();
+      await new Promise<void>((r) => (release = r));
+      return pages(dir);
+    };
+    const reports = createProjectReports(d);
+    // Returns at once while the build is held.
+    expect(reports.warm(CONN)).toBeUndefined();
+    expect(reports.kept(CONN)).toBeNull();
+    // A second read during the build starts no second build.
+    reports.warm(CONN);
+    await vi.waitFor(() => expect(pagesCalls).toHaveBeenCalledTimes(1));
+    release();
+    await vi.waitFor(() => expect(changed).toEqual([CONN]));
+    expect(reports.kept(CONN)).not.toBeNull();
+    // Built already: nothing more.
+    reports.warm(CONN);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pagesCalls).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([]);
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
+  it('warm builds nothing with a report for a connection without a brain or a project page', async () => {
+    const none = deps({ brain: null });
+    const reports = createProjectReports(none.d);
+    reports.warm(CONN);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(reports.kept(CONN)).toBeNull();
+    expect(none.run).not.toHaveBeenCalled();
+    expect(none.events).toEqual([]);
+    const noPage = deps({ pages: pagesOf(null, {}) });
+    const r2 = createProjectReports(noPage.d);
+    r2.warm(CONN);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(r2.kept(CONN)).toBeNull();
+    expect(noPage.run).not.toHaveBeenCalled();
+    expect(noPage.events).toEqual([]);
+  });
+
   it('keeps the report per connection until something changes', async () => {
     const { d, changed } = deps();
     const pages = vi.spyOn(d, 'pages');
@@ -921,6 +967,27 @@ describe('createProjectReports', () => {
     expect(reports.kept(CONN)).toBe(a);
     expect(pages).toHaveBeenCalledTimes(1);
     expect(changed).toEqual([CONN]);
+  });
+
+  it('carries every registered folder with the remote, the connection’s own first', async () => {
+    const own = await folder('api');
+    const copy = await folder('api-copy');
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+        ]),
+      }),
+      repos: [
+        repo({ id: 'managed', path: copy, connectionId: null, managed: true }),
+        repo({ id: 'own', path: own }),
+      ],
+      remotes: { api: API, 'api-copy': API },
+      outputs: { 'node --version': { code: 0, stdout: 'v18.0.0', stderr: '' } },
+    });
+    const r = await buildProjectReport(d, CONN, { asked: true });
+    expect(line(r, `repo:${API_ID}`).repoIds).toEqual(['own', 'managed']);
+    expect(line(r, `need:${API_ID}:node`).repoIds).toEqual(['own', 'managed']);
   });
 
   it('asks that arrive together share one build; fresh builds again and reads tools again', async () => {

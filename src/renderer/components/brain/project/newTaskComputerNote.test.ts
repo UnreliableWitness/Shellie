@@ -15,7 +15,10 @@ import {
 } from '../../../test-helpers/projectReportFixture';
 import { newTaskComputerNote } from './projectComputerLines';
 
-const mine = (l: ReportLine): ReportLine => ({ ...l, repoId: 'r-api' });
+const mine = (l: ReportLine): ReportLine => ({
+  ...l,
+  repoIds: ['r-api', 'r-api-copy'],
+});
 const apiHere = mine(
   line({
     id: 'repo:x',
@@ -32,6 +35,12 @@ describe('newTaskComputerNote', () => {
     expect(
       newTaskComputerNote(reportOf([pages, signIn, apiHere, agent]), 'r-api'),
     ).toBeNull();
+  });
+
+  it('matches a task started in any folder with the repository’s remote', () => {
+    const r = reportOf([signIn, apiHere, mine(apiNode)]);
+    expect(newTaskComputerNote(r, 'r-api-copy')?.count).toBe(1);
+    expect(newTaskComputerNote(r, 'elsewhere')).toBeNull();
   });
 
   it('gives the report’s own sentence for one problem', () => {
@@ -61,7 +70,7 @@ describe('newTaskComputerNote', () => {
       pages,
       signIn,
       apiHere,
-      { ...webMissing, repoId: 'r-web' },
+      { ...webMissing, repoIds: ['r-web'] },
       webFetching,
       mine(apiMaven),
       line({

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
+import type { ProjectReport } from '../../shared/projectReport';
 import { writeRepositoryPage } from '../../shared/projectPages';
 import { NO_WORK } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
@@ -68,6 +69,7 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
   const reported: [string, boolean | undefined][] = [];
+  let keptNow: ProjectReport | null = null;
   const handlers = createProjectHandlers({
     keep,
     queue: {
@@ -90,11 +92,21 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
       },
       kept: (connectionId) => {
         reported.push([connectionId, 'kept' as never]);
-        return null;
+        return keptNow;
+      },
+      warm: (connectionId) => {
+        reported.push([connectionId, 'warm' as never]);
       },
     },
   });
-  return { handlers, asked, cancelled, kept, reported };
+  return {
+    handlers,
+    asked,
+    cancelled,
+    kept,
+    reported,
+    keep: (r: ProjectReport | null) => (keptNow = r),
+  };
 }
 
 describe('project handlers', () => {
@@ -114,6 +126,15 @@ describe('project handlers', () => {
 
   it('reads only the kept report when asked for it, and builds nothing', async () => {
     const t = setup(null);
+    await t.handlers['project:report']('a', { kept: true });
+    // None kept: it answers null at once and one background build is started (never awaited).
+    expect(t.reported).toEqual([
+      ['a', 'kept'],
+      ['a', 'warm'],
+    ]);
+    // One kept: nothing is started.
+    t.reported.length = 0;
+    t.keep({ connectionId: 'a', at: '', lines: [], summary: 'ok' });
     await t.handlers['project:report']('a', { kept: true });
     expect(t.reported).toEqual([['a', 'kept']]);
   });

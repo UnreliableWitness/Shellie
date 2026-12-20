@@ -1044,7 +1044,7 @@ describe('NewTaskScreen: from a dream', () => {
           id: 'need:x:node',
           about: 'need' as const,
           repository: 'webshop',
-          repoId: 'r1',
+          repoIds: ['r0', 'r1'],
           state: 'missing' as const,
           text: 'webshop needs Node 20 or newer. Node is not on this computer.',
           fix: null,
@@ -1093,7 +1093,7 @@ describe('NewTaskScreen: from a dream', () => {
       });
     });
 
-    it('says nothing when there is no kept report, and never disables Create for it', async () => {
+    it('says nothing when there is no kept report, and says nothing', async () => {
       open();
       installFakeApi({
         'repos:config': () => config,

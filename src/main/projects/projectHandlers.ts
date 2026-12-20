@@ -38,7 +38,7 @@ export type ProjectHandlerDeps = {
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
   /** The project reports, kept per connection. */
-  reports: Pick<ProjectReports, 'report' | 'kept'>;
+  reports: Pick<ProjectReports, 'report' | 'kept' | 'warm'>;
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -178,7 +178,18 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       const id = IdSchema.parse(connectionId);
       const ask = ReportAskSchema.parse(o ?? {});
       // `kept`: what was built last, or null; never starts a build.
-      if (ask.kept) return d.reports.kept(id);
+      if (ask.kept) {
+        const kept = d.reports.kept(id);
+        // None yet: one plain build starts in the background, never awaited; the line follows `project:reportChanged`.
+        if (!kept) {
+          try {
+            d.reports.warm(id);
+          } catch {
+            // The read answers anyway.
+          }
+        }
+        return kept;
+      }
       return d.reports.report(id, { fresh: ask.fresh });
     },
   };

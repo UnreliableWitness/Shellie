@@ -209,6 +209,8 @@ function signInLine(
 type Here = {
   /** By identity: a registered folder with that remote (the connection's own first). */
   byIdentity: Map<string, Repo>;
+  /** By identity: the ids of every registered folder with that remote, the connection's own first. */
+  foldersOf: Map<string, string[]>;
   /** The connection's own folders (not Shellie's copies) with another remote than any page's. */
   others: { repo: Repo; identity: string }[];
   /** A folder of the connection whose remote could not be read: a page not found may be that folder. */
@@ -221,9 +223,16 @@ function hereOf(
   paged: ReadonlySet<string>,
 ): Here {
   const byIdentity = new Map<string, Repo>();
+  const foldersOf = new Map<string, string[]>();
   const others: Here['others'] = [];
   let unsure = false;
-  for (const { repo, remote } of read) {
+  // The connection's own folders first (a stable sort keeps the order otherwise).
+  const ordered = [...read].sort(
+    (a, b) =>
+      Number(b.repo.connectionId === connectionId) -
+      Number(a.repo.connectionId === connectionId),
+  );
+  for (const { repo, remote } of ordered) {
     if (!remote) continue;
     if (!remote.ok) {
       if (
@@ -234,6 +243,10 @@ function hereOf(
       continue;
     }
     if (!byIdentity.has(remote.identity)) byIdentity.set(remote.identity, repo);
+    foldersOf.set(remote.identity, [
+      ...(foldersOf.get(remote.identity) ?? []),
+      repo.id,
+    ]);
     if (
       !paged.has(remote.identity) &&
       repo.connectionId === connectionId &&
@@ -241,7 +254,7 @@ function hereOf(
     )
       others.push({ repo, identity: remote.identity });
   }
-  return { byIdentity, others, unsure };
+  return { byIdentity, foldersOf, others, unsure };
 }
 
 /** The same name, as a person would see it: a fork or a moved repository keeps its name. */
@@ -257,7 +270,7 @@ function repositoryLine(
     fetch: FetchState | undefined;
     taken: Set<string>;
   },
-): { line: ReportLine; here: boolean; repoId?: string } {
+): { line: ReportLine; here: boolean; repoIds?: string[] } {
   const base = {
     id: `repo:${p.identity}`,
     about: 'repository' as const,
@@ -288,7 +301,7 @@ function repositoryLine(
     return {
       line: make('ok', `${p.name} is here.`),
       here: true,
-      repoId: o.here.byIdentity.get(p.identity)!.id,
+      repoIds: o.here.foldersOf.get(p.identity),
     };
   // An own folder of the project by the same name, at another address: a fork, or the repository moved.
   const other = o.here.others.find(
@@ -306,7 +319,7 @@ function repositoryLine(
           `${p.name} is in your own folder, at ${other.identity}. You confirmed it is right.`,
         ),
         here: true,
-        repoId: other.repo.id,
+        repoIds: [other.repo.id],
       };
     return {
       line: make(
@@ -319,7 +332,7 @@ function repositoryLine(
         },
       ),
       here: true,
-      repoId: other.repo.id,
+      repoIds: [other.repo.id],
     };
   }
   // The fetch queue holds it: its own state, so the window shows the fetch's progress and Cancel, never "could not
@@ -712,8 +725,8 @@ async function build(
     }),
   }));
   const present = repoLines.filter((r) => r.here).map((r) => r.p);
-  const withRepo = (l: ReportLine, repoId: string | undefined): ReportLine =>
-    repoId ? { ...l, repoId } : l;
+  const withRepo = (l: ReportLine, repoIds: string[] | undefined): ReportLine =>
+    repoIds?.length ? { ...l, repoIds } : l;
   const [versions, { setup, signIn }, bots] = await Promise.all([
     readTools(d, present, !!o.fresh),
     setupRead,
@@ -722,11 +735,11 @@ async function build(
   const lines: ReportLine[] = [
     pagesFit,
     signInLine(connectionId, signIn, facts),
-    ...repoLines.map((r) => withRepo(r.line, r.repoId)),
+    ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
     ...repoLines
       .filter((r) => r.here)
       .flatMap((r) =>
-        needLines(r.p, versions, setup).map((l) => withRepo(l, r.repoId)),
+        needLines(r.p, versions, setup).map((l) => withRepo(l, r.repoIds)),
       ),
     agentLine(setup),
   ];
@@ -899,6 +912,15 @@ export function createProjectReports(d: ProjectReportDeps) {
       if (k.built && !k.stale && !fresh) return Promise.resolve(k.report);
       // The first build of a view and "Check again" are a person's asks; a stale one rebuilt on an ask is not.
       return start(connectionId, k, { fresh, asked: fresh || !k.built });
+    },
+    /**
+     * Starts one plain build in the background when none was built or is under way (nothing waits for it; the report
+     * tells `d.changed` when done). Not a person's ask: no event, no sign-in re-probe, the tool keep is used.
+     */
+    warm(connectionId: string): void {
+      const k = entry(connectionId);
+      if (k.built || k.building) return;
+      void start(connectionId, k, { fresh: false, asked: false });
     },
     /** The last report built, or null; never starts a build. */
     kept: (connectionId: string): ProjectReport | null =>

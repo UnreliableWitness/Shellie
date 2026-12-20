@@ -130,7 +130,7 @@ export function newTaskComputerNote(
       isProblemLine(l) &&
       (l.about === 'sign-in' ||
         ((l.about === 'repository' || l.about === 'need') &&
-          l.repoId === repoId)),
+          l.repoIds?.includes(repoId))),
   );
   if (problems.length === 0) return null;
   if (problems.length === 1) return { text: problems[0].text, count: 1 };
