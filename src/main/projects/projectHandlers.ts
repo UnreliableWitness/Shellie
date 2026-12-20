@@ -4,22 +4,15 @@ import type { Handlers } from '../../shared/ipc';
 import type { FetchItem } from '../../shared/projectFetch';
 import { readRepositoryPage } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
-import { moreThan, type KeepCheck } from '../../shared/repoRemoval';
+import type { KeepCheck } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
-import {
-  readRemote,
-  readShelliePages,
-  type ProposeDeps,
-} from '../brain/project/propose';
+import { readShelliePages } from '../brain/project/pages';
+import { readRemote, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import { isInsideWorkspaces } from './projectFolder';
-import {
-  openTasksRefusal,
-  seenRefusal,
-  ShownWork,
-  workAtRisk,
-} from './repoRemoval';
+import { openTasksRefusal } from './repoRemoval';
+import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
 
 type ProjectChannel = Extract<keyof Handlers, `project:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
@@ -33,7 +26,7 @@ export type ProjectHandlerDeps = {
     git: Pick<GitClient, 'run'>;
     repo: (id: string) => Repo | undefined;
     tasks: () => readonly Task[];
-    remoteUrl: ProposeDeps['remoteUrl'];
+    remoteUrl: RemoteUrl;
     /** Why the repository's dreams hold its folder (a dream running, a result to review), else null. */
     dreams?: (repo: Repo) => string | null;
     /** Why something else that runs git in it uses it now (a bot's run), else null. */
@@ -146,7 +139,6 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       const refusal = seenRefusal(
         shown.get(z.string().max(200).parse(seen), `keep:${k.repo.id}`),
         await keepWork(k.repo),
-        moreThan,
       );
       if (refusal) throw new Error(refusal);
       await d.queue.keep(id, k.item, k.repo.id);

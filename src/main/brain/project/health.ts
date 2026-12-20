@@ -5,8 +5,7 @@
  */
 
 import {
-  FIELD_WORDS,
-  isShelliePagePath,
+  fieldWords,
   PROJECT_PAGE,
   PROJECT_TYPE,
   readProjectPage,
@@ -14,22 +13,30 @@ import {
   RELATIONS,
   REPOSITORY_PAGE_PREFIX,
   REPOSITORY_TYPE,
+  repositoryPageStem,
   repositoryDisplayName,
   type ProjectFacts,
   type RepositoryFacts,
-} from '../../shared/projectPages';
-import { remoteIdentity } from '../../shared/remoteIdentity';
-import type { Connection } from '../../shared/types';
-import { organizationOf } from '../services/azureRepos';
-import type { OntologyCheck, OntologyIssue } from './ontology/validate';
-import type { WikiPage } from './pages';
+} from '../../../shared/projectPages';
+import {
+  isShelliePage,
+  isShelliePagePath,
+  isShelliePageType,
+  SHELLIE_KIND_WORDS,
+} from '../../../shared/shelliePages';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
+import {
+  connectionTracker,
+  differs,
+  trackerSentence,
+  type TrackerConnection,
+} from '../../projects/projectTracker';
+import type { OntologyCheck, OntologyIssue } from '../ontology/validate';
+import type { WikiPage } from '../pages';
 
 export type ProjectCheckFacts = {
   /** The brain's connection; null when it has none (a removed connection). */
-  connection: Pick<
-    Connection,
-    'provider' | 'organizationUrl' | 'project' | 'github'
-  > | null;
+  connection: TrackerConnection | null;
 };
 
 /** A page the check reads: its parsed front matter and its text as on disk. */
@@ -37,92 +44,10 @@ export type ProjectCheckPage = Pick<WikiPage, 'path' | 'type' | 'data'> & {
   text: string;
 };
 
-const isShellieType = (type: string | null): boolean =>
-  type === PROJECT_TYPE || type === REPOSITORY_TYPE;
-
 /** Whether the check looks at a page: one at Shellie's names, or one saying it is Shellie's kind. Cheap: no I/O. */
 export const isProjectCheckCandidate = (
   p: Pick<WikiPage, 'path' | 'type'>,
-): boolean => isShelliePagePath(p.path) || isShellieType(p.type);
-
-type Tracker = ProjectFacts['tracker'];
-
-/** Names compared as the trackers do: case does not count, accents do. */
-const sameName = (a: string, b: string) =>
-  a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
-
-/** A tracker in words: `contoso/Shop on Azure DevOps`, `board 3 of acme on GitHub`. */
-function trackerWords(t: Tracker): string {
-  if (t.kind === 'azure-devops')
-    return `${organizationOf(t.organization) ?? t.organization}/${t.project} on Azure DevOps`;
-  return t.board === null
-    ? `${t.owner} on GitHub`
-    : `board ${t.board} of ${t.owner} on GitHub`;
-}
-
-/** The connection as the page would say it; null for a GitHub connection without its owner (nothing to compare). */
-function connectionTracker(
-  c: NonNullable<ProjectCheckFacts['connection']>,
-): { tracker: Tracker; words: string } | null {
-  if (c.provider === 'github') {
-    if (!c.github) return null;
-    const tracker: Tracker = {
-      kind: 'github',
-      owner: c.github.owner,
-      board: c.github.board?.number ?? null,
-    };
-    return { tracker, words: trackerWords(tracker) };
-  }
-  const org = organizationOf(c.organizationUrl);
-  const tracker: Tracker = {
-    kind: 'azure-devops',
-    organization: org ?? '',
-    project: c.project,
-  };
-  return {
-    tracker,
-    words: org
-      ? trackerWords(tracker)
-      : `${c.project} at ${c.organizationUrl} on Azure DevOps`,
-  };
-}
-
-/** Whether the page's tracker says something else than the connection. A page without a board says less, not else. */
-function differs(page: Tracker, brain: Tracker): boolean {
-  if (page.kind !== brain.kind) return true;
-  if (page.kind === 'github' && brain.kind === 'github')
-    return (
-      !sameName(page.owner, brain.owner) ||
-      (page.board !== null && page.board !== brain.board)
-    );
-  if (page.kind === 'github' || brain.kind === 'github') return true;
-  // A page may give its organization as its address (https://dev.azure.com/contoso): the name in it counts.
-  const pageOrganization =
-    organizationOf(page.organization) ?? page.organization;
-  return (
-    // An organization the connection's address does not name cannot be compared.
-    (brain.organization !== '' &&
-      !sameName(pageOrganization, brain.organization)) ||
-    !sameName(page.project, brain.project)
-  );
-}
-
-/**
- * Whether a connection is the tracker a project page names, by the same comparison as the check: the organization
- * as a name (an address on the page counts as its name) and the project, or the owner and the board number (a page
- * without a board fits any board of its owner). Stricter than the check in one point: a connection whose organization
- * cannot be read is no one's.
- */
-export function isTrackerOf(
-  page: Tracker,
-  c: NonNullable<ProjectCheckFacts['connection']>,
-): boolean {
-  const conn = connectionTracker(c);
-  if (!conn) return false;
-  const t = conn.tracker;
-  if (t.kind === 'azure-devops' && t.organization === '') return false;
-  return !differs(page, t);
-}
+): boolean => isShelliePage(p);
 
 /** A relation's values that name a repository page; any other value is a form problem the reader names. */
 const repositoryPaths = (v: unknown): string[] =>
@@ -141,8 +66,7 @@ function pageNameOf(
   const title = data?.title;
   if (typeof title === 'string' && title.trim()) return title.trim();
   const p = slashes(path);
-  if (p.startsWith(REPOSITORY_PAGE_PREFIX))
-    return p.slice(REPOSITORY_PAGE_PREFIX.length).replace(/\.md$/i, '');
+  if (p.startsWith(REPOSITORY_PAGE_PREFIX)) return repositoryPageStem(p);
   return p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 }
 
@@ -165,9 +89,6 @@ const formChecked = (p: ProjectCheckPage): boolean => {
   const kind = kindAt(p.path);
   return kind !== null && (p.data === null || p.type === kind);
 };
-
-const label = (type: string) =>
-  type === PROJECT_TYPE ? 'the project page' : 'a repository page';
 
 /**
  * What does not fit in the brain's project and repository pages, as ontology issues on the page they are about.
@@ -213,9 +134,9 @@ export function projectCheck(
     if (!formChecked(p)) {
       add(
         p.path,
-        isShellieType(p.type)
-          ? `This page has the name of ${label(expected)} but says it is ${label(p.type as string)}.`
-          : `This page has the name of ${label(expected)} but does not say it is one, so Shellie does not read it.`,
+        isShelliePageType(p.type)
+          ? `This page has the name of ${SHELLIE_KIND_WORDS[expected]} but says it is ${SHELLIE_KIND_WORDS[p.type]}.`
+          : `This page has the name of ${SHELLIE_KIND_WORDS[expected]} but does not say it is one, so Shellie does not read it.`,
       );
       continue;
     }
@@ -231,7 +152,7 @@ export function projectCheck(
       for (const relation of RELATIONS)
         for (const target of repositoryPaths(p.data?.[relation])) {
           const to = byPath.get(target);
-          const words = `"${FIELD_WORDS[relation]}"`;
+          const words = fieldWords(relation);
           if (!to)
             add(
               p.path,
@@ -251,7 +172,7 @@ export function projectCheck(
     if (brain && differs(project.tracker, brain.tracker))
       add(
         PROJECT_PAGE,
-        `This page says the project is ${trackerWords(project.tracker)}, but this brain belongs to ${brain.words}.`,
+        `This page says the project is ${trackerSentence(project.tracker)}, but this brain belongs to ${brain.words}.`,
       );
   }
 

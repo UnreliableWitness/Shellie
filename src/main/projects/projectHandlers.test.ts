@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import { writeRepositoryPage } from '../../shared/projectPages';
-import { NO_WORK } from '../../shared/repoRemoval';
+import { NO_WORK } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { addOrigin, cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';

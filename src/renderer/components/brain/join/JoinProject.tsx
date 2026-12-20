@@ -4,11 +4,13 @@ import type {
   JoinProjectRepository,
 } from '../../../../shared/brainShare';
 import type { TrackerSignIn } from '../../../../shared/ipc';
-import type {
-  ProjectFacts,
-  RepositoryRole,
+import {
+  ROLE_WORDS,
+  trackerWords,
+  type ProjectFacts,
+  type RepositoryRole,
 } from '../../../../shared/projectPages';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
+import { isUnderWay } from '../../../../shared/projectFetch';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
@@ -28,12 +30,6 @@ import type { Check } from '../guide/guideSteps';
 type Tracker = ProjectFacts['tracker'];
 type Connection = NonNullable<JoinProject['connection']>;
 
-/** The tracker as a person reads it: "Azure DevOps: contoso / Webshop", "GitHub: acme, board 3". */
-export const trackerWords = (t: Tracker): string =>
-  t.kind === 'azure-devops'
-    ? `Azure DevOps: ${t.organization} / ${t.project}`
-    : `GitHub: ${t.owner}${t.board === null ? '' : `, board ${t.board}`}`;
-
 const KIND_WORDS: Record<Tracker['kind'], string> = {
   'azure-devops': 'Azure DevOps',
   github: 'GitHub',
@@ -41,11 +37,6 @@ const KIND_WORDS: Record<Tracker['kind'], string> = {
 const TRACKER_HOST: Record<Tracker['kind'], string> = {
   'azure-devops': 'dev.azure.com',
   github: 'github.com',
-};
-const ROLE_WORDS: Record<RepositoryRole, string> = {
-  work: 'Work',
-  reference: 'Reference',
-  sample: 'Sample',
 };
 /** The host a repository is fetched from: the first part of its identity (`dev.azure.com/…`, `github.com/…`). */
 const hostOf = (r: JoinProjectRepository) => r.identity.split('/')[0];
@@ -399,7 +390,7 @@ function useJoinedProject(brainId: string, load: boolean) {
               key: r.path,
               name: r.name,
               role: r.facts?.role ?? null,
-              identity: r.facts && remoteIdentity(r.facts.address),
+              identity: r.identity,
               here: r.here !== 'not-here',
               problems: r.problems.map((p) => p.message),
             })),
@@ -461,9 +452,7 @@ export function ProjectAfterJoin({
   const setConnectionId = useStore((s) => s.setConnectionId);
   const go = useStore((s) => s.go);
   if (!project || (onlyWhenFetched && !asked)) return null;
-  const going = Object.values(states ?? {}).some(
-    (s) => s.state === 'waiting' || s.state === 'fetching',
-  );
+  const going = Object.values(states ?? {}).some(isUnderWay);
   return (
     <>
       <ul className="join-repos" aria-label="Repositories">

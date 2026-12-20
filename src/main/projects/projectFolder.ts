@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { identityParts } from '../../shared/remoteIdentity';
 import { isInside, samePath } from '../paths';
 
 /** The folder under the data folder that holds every project's fetched repositories. */
@@ -83,10 +84,9 @@ export function repositoryFolder(
 ): string {
   if (!SLUG.test(project) || project.includes('..'))
     throw new Error(`Not a project folder name: ${project}`);
-  const parts = identity.split('/').filter(Boolean);
-  const name = repositorySlug(parts.at(-1) ?? '', 'repository');
+  const { owner, name: last } = identityParts(identity);
+  const name = repositorySlug(last ?? '', 'repository');
   const used = new Set([...taken].map((t) => t.toLowerCase()));
-  const owner = parts.length > 2 ? parts.at(-2) : undefined;
   const withOwner = owner ? repositorySlug(`${owner}-${name}`, name) : name;
   const hash = createHash('sha256').update(identity).digest('hex').slice(0, 6);
   const chosen = !used.has(name)

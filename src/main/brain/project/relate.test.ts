@@ -611,10 +611,19 @@ describe('the pass’s input and rights', () => {
   it('lists every repository with facts once, by identity, with its folder here', () => {
     const view = {
       repositories: [
-        { facts: { address: 'https://github.com/acme/api.git', role: 'work' } },
-        { facts: { address: 'git@github.com:acme/api.git', role: 'work' } },
-        { facts: { address: 'https://github.com/acme/web', role: null } },
-        { facts: null },
+        {
+          facts: { address: 'https://github.com/acme/api.git', role: 'work' },
+          identity: API,
+        },
+        {
+          facts: { address: 'git@github.com:acme/api.git', role: 'work' },
+          identity: API,
+        },
+        {
+          facts: { address: 'https://github.com/acme/web', role: null },
+          identity: WEB,
+        },
+        { facts: null, identity: null },
       ],
     } as unknown as ProjectView;
     expect(
@@ -638,10 +647,12 @@ describe('the pass’s input and rights', () => {
         {
           state: 'there',
           facts: { address: 'https://github.com/acme/api', role: 'work' },
+          identity: API,
         },
         {
           state: 'proposed',
           facts: { address: 'https://github.com/acme/web', role: null },
+          identity: WEB,
         },
       ],
     } as unknown as ProjectView;

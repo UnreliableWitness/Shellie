@@ -19,7 +19,7 @@ import {
   repositoryPageName,
 } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
-import { pageIdentities, readShelliePages } from '../project/propose';
+import { pageIdentities, readShelliePages } from '../project/pages';
 import { mergeSuggestions } from '../project/suggestions';
 import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {

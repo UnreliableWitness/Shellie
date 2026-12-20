@@ -11,6 +11,7 @@ import type {
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
+import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { defaultSettings } from '../../../../shared/usage';
 import { BrainJoinScreen } from '../../../screens/BrainJoinScreen';
 import { useStore } from '../../../store';
@@ -121,6 +122,7 @@ const viewRepo = (
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
       },
+  identity: r.problems.length ? null : remoteIdentity(r.address),
   summary: '',
   here,
   problems: r.problems,

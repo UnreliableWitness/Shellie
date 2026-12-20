@@ -59,7 +59,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
-import { gitRemoteUrl } from './main/brain/project/propose';
+import { gitRemoteUrl } from './main/projects/remotes';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';

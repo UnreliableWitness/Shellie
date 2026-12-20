@@ -157,10 +157,11 @@ import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import { readBotPages } from '../bots/pages';
 import { saveProjectPages } from './project/accept';
-import { gitRemoteUrl, projectViewWithFolders } from './project/propose';
+import { gitRemoteUrl } from '../projects/remotes';
+import { projectViewWithFolders } from './project/propose';
 import { lastRelateCost, relateRepositories } from './project/relate';
 import { dismissSuggestions, readSuggestions } from './project/suggestions';
-import type { ProjectCheckFacts } from './projectCheck';
+import type { ProjectCheckFacts } from './project/health';
 import {
   canTakeBackOntology,
   takeBackOntology,

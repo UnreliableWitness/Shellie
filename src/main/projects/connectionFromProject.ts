@@ -15,7 +15,7 @@ import type {
   ConnectionInput,
   GithubBoard,
 } from '../../shared/types';
-import { isTrackerOf } from '../brain/projectCheck';
+import { isTrackerOf } from './projectTracker';
 import { connectProbe } from '../github/connectProbe';
 import { AdoError } from '../services/AdoClient';
 import { organizationOf, orgKeyOf } from '../services/azureRepos';

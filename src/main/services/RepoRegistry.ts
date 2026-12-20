@@ -15,8 +15,8 @@ import { OVERRIDE_KEYS, type OverrideKey } from '../../shared/repoConfig';
 import { samePath } from '../paths';
 import { removeTree } from '../fsRetry';
 import { isInsideWorkspaces } from '../projects/projectFolder';
+import { openTasksRefusal } from '../projects/repoRemoval';
 import { loadShellieConfig } from './ShellieConfig';
-import { usesRepo } from '../../shared/workspaces';
 import type { TaskStore } from './TaskStore';
 
 type AddRepoOptions = {
@@ -181,13 +181,8 @@ export class RepoRegistry {
       if (now.managed)
         throw new Error(`${now.name} is already Shellie's own copy`);
       // Also a task that has the repository as a second workspace: its worktree belongs to the old folder's git.
-      const open = s.tasks.filter(
-        (t) => t.status !== 'done' && usesRepo(t, id),
-      ).length;
-      if (open > 0)
-        throw new Error(
-          `${now.name} has ${open} open task${open === 1 ? '' : 's'}. Finish ${open === 1 ? 'it' : 'them'} first.`,
-        );
+      const open = openTasksRefusal({ tasks: () => s.tasks }, now);
+      if (open) throw new Error(open);
       if (s.repos.some((r) => samePath(r.path, top)))
         throw new Error(`${path.basename(top)} is already registered`);
       oldPath = now.path;
@@ -314,13 +309,11 @@ export class RepoRegistry {
     },
   ): Promise<void> {
     // A task with the repository as its home or as a second workspace.
-    const open = this.store.state.tasks.filter(
-      (t) => t.status !== 'done' && usesRepo(t, id),
+    const open = openTasksRefusal(
+      { tasks: () => this.store.state.tasks },
+      { id, name: this.find(id)?.name ?? 'This repository' },
     );
-    if (open.length > 0)
-      throw new Error(
-        `Repo still has ${open.length} open task(s); finish them first`,
-      );
+    if (open) throw new Error(open);
     if (opts?.deleteFolder) {
       const repo = this.get(id);
       if (!repo.managed)

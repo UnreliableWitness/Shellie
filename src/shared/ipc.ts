@@ -25,7 +25,7 @@ import type {
 } from './brain';
 import type { BrainUse } from './brainUse';
 import type { FetchState } from './projectFetch';
-import type { KeepCheck, RemovalCheck } from './repoRemoval';
+import type { KeepCheck, RemovalCheck } from './workAtRisk';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,

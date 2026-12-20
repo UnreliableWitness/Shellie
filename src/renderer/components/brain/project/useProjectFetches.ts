@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { FetchState } from '../../../../shared/projectFetch';
+import { isUnderWay, type FetchState } from '../../../../shared/projectFetch';
 import { api } from '../../../api';
 
 /** No fetch known (yet). */
@@ -40,6 +40,4 @@ export function useProjectFetches(
 
 /** How many fetches wait or run. */
 export const fetchingCount = (states: Record<string, FetchState>): number =>
-  Object.values(states).filter(
-    (s) => s.state === 'waiting' || s.state === 'fetching',
-  ).length;
+  Object.values(states).filter(isUnderWay).length;

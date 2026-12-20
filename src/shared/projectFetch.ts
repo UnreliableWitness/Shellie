@@ -14,6 +14,10 @@ export type FetchState =
   | { state: 'failed'; reason: string; message: string }
   | { state: 'cancelled' };
 
+/** Whether a fetch is under way: waiting its turn or fetching. */
+export const isUnderWay = (s: FetchState): boolean =>
+  s.state === 'waiting' || s.state === 'fetching';
+
 /** One repository to fetch: its git identity (`remoteIdentity`), its page's clean address and its default branch. */
 export type FetchItem = {
   identity: string;

@@ -29,7 +29,6 @@ import {
   type RepositorySuggestion,
 } from '../../../shared/projectRelations';
 import type { ProjectView } from '../../../shared/projectView';
-import { remoteIdentity } from '../../../shared/remoteIdentity';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
 import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
@@ -77,7 +76,7 @@ export function relateRepositories(
   const out: RelateInput = [];
   const seen = new Set<string>();
   for (const r of view.repositories) {
-    const identity = r.facts && remoteIdentity(r.facts.address);
+    const { identity } = r;
     if (!identity || seen.has(identity) || unsafeText(identity)) continue;
     // A proposal left out is not read; a page in the brain is, whatever this computer chose before it was saved.
     if (r.state === 'proposed' && leftOut.has(identity)) continue;

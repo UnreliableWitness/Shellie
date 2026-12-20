@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 import {
   FIELD_WORDS,
   RELATIONS,
+  ROLE_WORDS,
   type RepositoryFacts,
   type RepositoryRole,
 } from '../../../../shared/projectPages';
@@ -17,15 +18,15 @@ export type RepositoryDraft = { facts: RepositoryFacts; summary: string };
 type Relation = (typeof RELATIONS)[number];
 
 const ROLES: { role: RepositoryRole; words: string; meaning: string }[] = [
-  { role: 'work', words: 'Work', meaning: 'Tasks change it.' },
+  { role: 'work', words: ROLE_WORDS.work, meaning: 'Tasks change it.' },
   {
     role: 'reference',
-    words: 'Reference',
+    words: ROLE_WORDS.reference,
     meaning: 'Read only: agents read it to understand the work.',
   },
   {
     role: 'sample',
-    words: 'Sample',
+    words: ROLE_WORDS.sample,
     meaning: 'Read only: it shows how to use something.',
   },
 ];

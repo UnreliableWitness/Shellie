@@ -1,13 +1,16 @@
 import { useCallback } from 'react';
 import { projectReady } from '../../../../shared/brain';
-import type { RepositoryRole } from '../../../../shared/projectPages';
+import {
+  ROLE_WORDS,
+  trackerWords,
+  type RepositoryRole,
+} from '../../../../shared/projectPages';
 import type {
   ProjectPageState,
   ProjectView,
 } from '../../../../shared/projectView';
 import type { Connection } from '../../../../shared/types';
 import { api } from '../../../api';
-import { trackerWords } from '../../../components/brain/project/BrainProject';
 import { repositoryNames } from '../../../components/brain/project/repositoryNames';
 import {
   SettingRow,
@@ -16,12 +19,6 @@ import {
 import { useActiveBrains, useBrainQuery } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { Failed } from '../../../components/ui/LoadState';
-
-const ROLE: Record<RepositoryRole, string> = {
-  work: 'Work',
-  reference: 'Reference',
-  sample: 'Sample',
-};
 
 /** One page of the brain, in any state: in the brain (opens), not yet (only the Project view adds it) or not fitting. */
 function PageRow({
@@ -45,7 +42,7 @@ function PageRow({
       {role && (
         <>
           {' '}
-          <span>{ROLE[role]}</span>
+          <span>{ROLE_WORDS[role]}</span>
         </>
       )}
       {state === 'proposed' && (

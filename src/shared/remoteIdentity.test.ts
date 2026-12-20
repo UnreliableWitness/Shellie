@@ -192,7 +192,11 @@ describe('checkAddress', () => {
         'https://dev.azure.com/c/p/_git/3f2a9c1e-7b4d-4e8a-9f61-2c5d8e7a0b14',
       ],
     ])
-      expect(checkAddress(raw), raw).toEqual({ ok: true, clean });
+      expect(checkAddress(raw), raw).toEqual({
+        ok: true,
+        clean,
+        identity: remoteIdentity(clean),
+      });
   });
 
   it('refuses what a page never keeps, naming the clean form and not the secret', () => {

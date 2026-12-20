@@ -3,14 +3,10 @@ import {
   repositoryDisplayName,
 } from '../../../../shared/projectPages';
 import type { ProjectViewRepository } from '../../../../shared/projectView';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
-
-const identityOf = (r: ProjectViewRepository): string | null =>
-  r.facts && remoteIdentity(r.facts.address);
 
 /** A repository's own name, from its address when the view has one (its capitals kept); else the name the view gives. */
 export const ownName = (r: ProjectViewRepository): string => {
-  const identity = identityOf(r);
+  const { identity } = r;
   if (!identity) return r.name;
   const own = repositoryDisplayName(identity);
   const written = addressName(r.facts!.address);
@@ -32,7 +28,7 @@ export function repositoryNames(
 ): Map<string, string> {
   const parts = new Map(
     repos.map((r) => {
-      const identity = identityOf(r);
+      const { identity } = r;
       return [
         r.path,
         identity ? identity.split('/').filter(Boolean) : [ownName(r)],

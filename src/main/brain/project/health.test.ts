@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { OntologyCheck } from './ontology/validate';
-import { parsePage } from './pages';
+import type { OntologyCheck } from '../ontology/validate';
+import { parsePage } from '../pages';
 import {
   isProjectCheckCandidate,
   projectCheck,
   withProjectCheck,
   type ProjectCheckFacts,
-} from './projectCheck';
+} from './health';
 
 const front = (lines: string) =>
   `---\ntitle: T\nsummary: S.\n${lines}sources: []\nlast_updated: 2026-12-20\n---\n\n# T\n`;

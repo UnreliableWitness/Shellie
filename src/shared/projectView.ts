@@ -22,6 +22,8 @@ export type ProjectViewRepository = {
   path: string;
   state: ProjectPageState;
   facts: RepositoryFacts | null;
+  /** The identity of `facts.address` (see `remoteIdentity`); null when the view has no facts (a broken page). */
+  identity: string | null;
   summary: string;
   here: RepositoryHere;
   /** The repository on this computer the card stands for (an added one before a discovered one); absent when not here. */

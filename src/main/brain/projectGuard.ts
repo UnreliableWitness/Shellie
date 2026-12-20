@@ -5,8 +5,12 @@
  * created, renamed or deleted such a page, or the module, is refused and what it wrote is put back.
  */
 import fs from 'node:fs/promises';
-import { isShelliePageType, type ShelliePageType } from '../../shared/brain';
-import { isShelliePagePath } from '../../shared/projectPages';
+import {
+  isShelliePagePath,
+  isShelliePageType,
+  SHELLIE_KIND_WORDS,
+  type ShelliePageType,
+} from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
@@ -32,11 +36,6 @@ export const isShellieTarget = (
   ...texts: (string | null)[]
 ): boolean =>
   isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
-
-const KIND_WORDS: Record<ShelliePageType, string> = {
-  shellieProject: 'the project page',
-  shellieRepository: 'a repository page',
-};
 
 /** A path's text in the last commit; null when the commit does not have it (or there is no commit). */
 async function headText(
@@ -106,7 +105,7 @@ export async function shellieEditOf(
     if (!p.toLowerCase().endsWith('.md')) continue;
     const kind = shellieKindOf(before) ?? shellieKindOf(now);
     if (kind)
-      return `The job changed ${KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
+      return `The job changed ${SHELLIE_KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
   }
   return null;
 }

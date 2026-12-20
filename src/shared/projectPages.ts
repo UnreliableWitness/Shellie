@@ -8,7 +8,13 @@
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
 import { BOT_ID } from './bots';
-import { checkAddress, looksLikeToken } from './remoteIdentity';
+import { checkAddress, identityParts, looksLikeToken } from './remoteIdentity';
+import {
+  PROJECT_TYPE,
+  REPOSITORY_PAGE_PATH,
+  REPOSITORY_PAGE_PREFIX,
+  REPOSITORY_TYPE,
+} from './shelliePages';
 
 /** A tool and the versions of it a repository needs: a declaration, never a command. */
 export type Need = { tool: string; range: string };
@@ -57,22 +63,13 @@ export type WriteOptions = {
   existing?: string;
 };
 
-/**
- * Where Shellie's pages live: file names no brain uses, so path rules can protect them without touching a brain's own
- * pages. Which kind a page is still comes from its `type:`.
- */
-export const PROJECT_PAGE = 'wiki/shellie-project.md';
-export const REPOSITORY_PAGE_PREFIX = 'wiki/shellie-repo-';
-
-/** Whether a brain-relative path (`/` or `\\`) is Shellie's project page or one of its repository pages. */
-export function isShelliePagePath(path: string): boolean {
-  const p = path.replaceAll('\\', '/');
-  return p === PROJECT_PAGE || REPO_PAGE.test(p);
-}
-
-/** The `type:` of the pages: named so a brain's own kinds (a `project`, a `repository`) never clash. */
-export const PROJECT_TYPE = 'shellieProject';
-export const REPOSITORY_TYPE = 'shellieRepository';
+export {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  PROJECT_TYPE,
+  REPOSITORY_PAGE_PREFIX,
+  REPOSITORY_TYPE,
+} from './shelliePages';
 export const RELATIONS = [
   'callsRepository',
   'dependsOnRepository',
@@ -107,11 +104,13 @@ const list = <T extends z.ZodType>(item: T) =>
     .nullish()
     .transform((v) => v ?? []);
 
-const REPO_PAGE = /^wiki\/shellie-repo-[a-z0-9][a-z0-9-]*\.md$/;
 const relation = list(
   z
     .string({ error: 'must be text' })
-    .regex(REPO_PAGE, 'must point to a repository page of this brain'),
+    .regex(
+      REPOSITORY_PAGE_PATH,
+      'must point to a repository page of this brain',
+    ),
 );
 
 const ProjectSchema = z.looseObject({
@@ -160,6 +159,8 @@ const TOOL = NEED_TOOL;
 const RANGE = NEED_RANGE;
 const BRANCH =
   /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
+/** Whether a default branch is one the form takes: a name git reads as a branch, no option, nothing a ref refuses. */
+export const isBranchName = (b: string): boolean => BRANCH.test(b);
 
 const RepositorySchema = z.looseObject({
   address: text().superRefine((s, ctx) => {
@@ -226,6 +227,31 @@ export const FIELD_WORDS: Readonly<Record<string, string>> = {
   usesRepositoryAsReference: 'Uses as reference',
   showsHowToUseRepository: 'Shows how to use',
 };
+
+/** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
+export const fieldWords = (key: string): string => {
+  const words = FIELD_WORDS[key] ?? key;
+  return (RELATIONS as readonly string[]).includes(key) ? `"${words}"` : words;
+};
+
+/** A repository's role as a person reads it. */
+export const ROLE_WORDS: Readonly<Record<RepositoryRole, string>> = {
+  work: 'Work',
+  reference: 'Reference',
+  sample: 'Sample',
+};
+
+/**
+ * The tracker as a person reads it on screen: "Azure DevOps: contoso / Webshop", "GitHub: acme, board 3"; a GitHub
+ * board by its title when the connection knows it, else by its number.
+ */
+export const trackerWords = (
+  t: ProjectFacts['tracker'],
+  boardTitle?: string | null,
+): string =>
+  t.kind === 'azure-devops'
+    ? `Azure DevOps: ${t.organization} / ${t.project}`
+    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
 
 /** A key as a person reads it; a key this module does not know, as written. */
 const wordsFor = (key: string): string => FIELD_WORDS[key] ?? key;
@@ -695,9 +721,7 @@ export function repositoryPageName(
 /** The page paths an identity can be given, in the order `repositoryPageName` tries them: plain, hashed, salted. */
 function* pageNamesOf(identity: string): Generator<string> {
   const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
-  const full =
-    slug(identity.split('/').filter(Boolean).slice(1).join('-')) ||
-    'repository';
+  const full = slug(identityParts(identity).path.join('-')) || 'repository';
   if (full.length <= NAME_MAX) yield pathOf(full);
   yield pathOf(hashed(full, identity));
   // Two identities whose hashes meet: salted until the name is this one's.
@@ -718,6 +742,10 @@ export function isPageNameOf(identity: string, rel: string): boolean {
   return false;
 }
 
+/** A repository page's file name without Shellie's prefix and `.md` (`acme-api` for `wiki/shellie-repo-acme-api.md`). */
+export const repositoryPageStem = (rel: string): string =>
+  rel.slice(REPOSITORY_PAGE_PREFIX.length).replace(/\.md$/i, '');
+
 /** The last part of an address as written, its capitals kept (`MyApi` for `https://github.com/acme/MyApi.git`); null with none. */
 export function addressName(address: string): string | null {
   const last = address
@@ -731,5 +759,5 @@ export function addressName(address: string): string | null {
 
 /** The name of a repository for screens: the last part of its identity (`api` for `github.com/acme/api`). */
 export function repositoryDisplayName(identity: string): string {
-  return identity.split('/').filter(Boolean).at(-1) ?? identity;
+  return identityParts(identity).name ?? identity;
 }

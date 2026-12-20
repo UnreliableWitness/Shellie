@@ -33,7 +33,7 @@ import {
   addressName,
   readProjectPage,
   readRepositoryPage,
-  REPOSITORY_PAGE_PREFIX,
+  repositoryPageStem,
   type FormProblem,
 } from '../../../shared/projectPages';
 import type { SignInForProject } from '../../../shared/projectConnection';
@@ -51,17 +51,14 @@ import {
   connectionForProject,
   type ConnectionForProjectDeps,
 } from '../../projects/connectionFromProject';
-import { fetchableAddress } from '../../projects/fetchRepository';
+import {
+  fetchableAddress,
+  NOT_FETCHABLE,
+} from '../../projects/fetchRepository';
 import { JOIN_MESSAGE } from '../brainCommits';
 import type { LeftOutStore } from '../project/leftOutStore';
-import {
-  mapLimited,
-  pageIdentities,
-  readRemote,
-  readShelliePages,
-  REMOTE_READS_AT_ONCE,
-  type ProposeDeps,
-} from '../project/propose';
+import { pageIdentities, readShelliePages } from '../project/pages';
+import { remotesOf, type RemoteUrl } from '../../projects/remotes';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
@@ -128,7 +125,7 @@ export type JoinProjectDeps = {
   /** The registered repositories: one whose remote is a page's repository is here already. */
   repos: () => { path: string }[];
   /** A folder's `origin` remote (`gitRemoteUrl`). */
-  remoteUrl: ProposeDeps['remoteUrl'];
+  remoteUrl: RemoteUrl;
   /** Hands the repositories to the fetch queue (`FetchQueue.fetch`). */
   fetch: (connectionId: string, items: FetchItem[]) => Promise<void>;
   leftOut: Pick<LeftOutStore, 'add'>;
@@ -564,8 +561,6 @@ async function refreshClone(
 const pagesOf = (seen: string | undefined) =>
   seen === undefined ? undefined : seen.slice(seen.indexOf(':') + 1);
 
-const NOT_FETCHABLE =
-  'Shellie fetches a repository only from an https or ssh address.';
 const SAME_ADDRESS = 'Another repository page has the same address.';
 
 /** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
@@ -606,9 +601,7 @@ async function projectPagesIn(
       if (identity) seen.add(identity);
       return {
         identity,
-        name:
-          (r.ok && addressName(r.facts.address)) ||
-          rel.slice(REPOSITORY_PAGE_PREFIX.length, -'.md'.length),
+        name: (r.ok && addressName(r.facts.address)) || repositoryPageStem(rel),
         role: r.ok ? r.facts.role : null,
         address: r.ok ? r.facts.address : '',
         defaultBranch: r.ok ? r.facts.defaultBranch : '',
@@ -651,12 +644,8 @@ async function projectPagesIn(
 
 /** The identities of the registered repositories whose folders are on this computer. */
 async function hereIdentities(p: JoinProjectDeps): Promise<Set<string>> {
-  const read = await mapLimited(p.repos(), REMOTE_READS_AT_ONCE, async (r) =>
-    (await pathExists(r.path))
-      ? readRemote({ remoteUrl: p.remoteUrl }, r.path)
-      : null,
-  );
-  return new Set(read.flatMap((x) => (x?.ok ? [x.identity] : [])));
+  const read = await remotesOf(p.repos(), { remoteUrl: p.remoteUrl });
+  return new Set(read.flatMap(({ remote: x }) => (x?.ok ? [x.identity] : [])));
 }
 
 /**

@@ -347,17 +347,15 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { throttleByKey } from './throttleByKey';
-import { moreThan } from '../../shared/repoRemoval';
 import {
   deletesFolder,
   removalCheck,
   removalRefusal,
   removalWork,
   removeWorktreeFolder,
-  seenRefusal,
-  ShownWork,
   type RemovalDeps,
 } from '../projects/repoRemoval';
+import { seenRefusal, ShownWork } from '../projects/workAtRisk';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -4433,7 +4431,6 @@ export function createHandlers(s: Services): Handlers {
           const seen = seenRefusal(
             shownRemovals.get(options.seen, `remove:${repo.id}`),
             await removalWork(d, repo),
-            moreThan,
           );
           if (seen) throw new Error(seen);
         }

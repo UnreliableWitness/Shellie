@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import {
-  FIELD_WORDS,
+  fieldWords,
   PageNotWritten,
   PROJECT_PAGE,
   readProjectPage,
@@ -19,7 +19,7 @@ import {
   type RepositoryRole,
 } from '../../../shared/projectPages';
 import type { ProjectSave } from '../../../shared/projectView';
-import { checkAddress, remoteIdentity } from '../../../shared/remoteIdentity';
+import { checkAddress } from '../../../shared/remoteIdentity';
 import type { GitClient } from '../../services/GitClient';
 import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
@@ -36,7 +36,7 @@ import {
   readShelliePages,
   repositoryPagePath,
   TWO_PAGES,
-} from './propose';
+} from './pages';
 import { takeOutUsed } from './suggestions';
 
 type Git = Pick<GitClient, 'run'>;
@@ -119,12 +119,6 @@ const summaryOf = (page: string): string | null => {
 
 /** What a refusal about a colleague's change tells the person to do: the button the card offers. */
 const LOAD_AGAIN = ' Choose Load again to see it with your changes.';
-
-/** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
-const fieldWords = (key: string): string => {
-  const words = FIELD_WORDS[key] ?? key;
-  return (RELATIONS as readonly string[]).includes(key) ? `"${words}"` : words;
-};
 
 /** What the page's index says when it was not brought up to date. */
 export const INDEX_NOT_UPDATED =
@@ -243,9 +237,7 @@ export function saveProjectPages(
       const check = checkAddress(r.facts.address);
       if (!check.ok)
         throw new Error(`The address of ${given} ${check.problem}.`);
-      const identity = remoteIdentity(check.clean);
-      if (identity === null)
-        throw new Error(`The address of ${given} is not a git remote address.`);
+      const { identity } = check;
       // The name the card shows (its capitals kept); the address's last part when the view gave none.
       const label = r.label?.trim() || repositoryDisplayName(identity);
       if (r.facts.role === null)

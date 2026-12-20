@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isGitAuthFailure, remoteHost } from '../../shared/gitAuth';
-import { checkAddress } from '../../shared/remoteIdentity';
+import { checkAddress, remoteParts } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
 import { secretValues } from '../brain/secrets';
@@ -234,12 +234,9 @@ const inProjectFolder = (folder: string): boolean => {
   );
 };
 
-/** The host part of an address as git reads it (after `scheme://` and a user, or before the `:` of `user@host:path`). */
-const hostPart = (a: string): string | null =>
-  (
-    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]*)/i.exec(a) ??
-    /^(?:[^@/]+@)?([^:/]+):/.exec(a)
-  )?.[1] ?? null;
+/** Why an address is refused (`fetchableAddress`). */
+export const NOT_FETCHABLE =
+  'Shellie fetches a repository only from an https or ssh address.';
 
 /**
  * Whether git may fetch `address`: https or ssh (also the `user@host:path` form), never a local path or another
@@ -248,17 +245,13 @@ const hostPart = (a: string): string | null =>
 export function fetchableAddress(address: string): boolean {
   const a = address.trim();
   if (a !== address || a.startsWith('-') || !checkAddress(a).ok) return false;
-  const host = hostPart(a);
-  if (!host || host.startsWith('-')) return false;
-  // A user part that starts with `-` too: ssh would read `-oX@host` as an option as well.
-  const user = (
-    /^[a-z][a-z0-9+.-]*:\/\/([^@/]*)@/i.exec(a) ?? /^([^@/:]+)@[^:/]+:/.exec(a)
-  )?.[1];
-  if (user?.startsWith('-')) return false;
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(a)?.[1].toLowerCase();
-  return scheme === undefined
+  const r = remoteParts(a);
+  if (!r || r.host.startsWith('-')) return false;
+  // A user part with a part that starts with `-` too: ssh would read `-oX@host` as an option as well.
+  if (r.user?.split('@').some((u) => u.startsWith('-'))) return false;
+  return r.scheme === null
     ? !a.includes('::')
-    : scheme === 'https' || scheme === 'ssh' || scheme === 'git+ssh';
+    : r.scheme === 'https' || r.scheme === 'ssh' || r.scheme === 'git+ssh';
 }
 
 /**
@@ -281,10 +274,7 @@ export async function fetchRepository(
 ): Promise<FetchResult> {
   if (o.signal.aborted) return fail('cancelled', 'The fetch was cancelled.');
   if (!o.allowLocal && !fetchableAddress(o.address))
-    return fail(
-      'failed',
-      'Shellie fetches a repository only from an https or ssh address.',
-    );
+    return fail('failed', NOT_FETCHABLE);
   if (!inProjectFolder(o.folder))
     return fail(
       'failed',

@@ -11,13 +11,8 @@ import {
 } from '../../../shared/projectPages';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
-import {
-  gitRemoteUrl,
-  projectView,
-  REMOTE_READS_AT_ONCE,
-  type LocalRepo,
-  type ProposeDeps,
-} from './propose';
+import { gitRemoteUrl, REMOTE_READS_AT_ONCE } from '../../projects/remotes';
+import { projectView, type LocalRepo, type ProposeDeps } from './propose';
 
 /** The page a repository identity gets in a brain with no other repository pages. */
 const pageOf = (identity: string) => repositoryPageName(identity, new Map());
@@ -109,6 +104,7 @@ describe('projectView', () => {
           address: 'https://github.com/acme/api.git',
           role: 'work',
         }),
+        identity: 'github.com/acme/api',
         summary: '',
         here: 'added',
         repoId: 'id-api',
@@ -123,6 +119,7 @@ describe('projectView', () => {
           role: null,
           defaultBranch: 'develop',
         }),
+        identity: 'github.com/acme/web',
         summary: '',
         here: 'discovered',
         repoId: 'id-web',
@@ -151,6 +148,7 @@ describe('projectView', () => {
         path: 'wiki/shellie-repo-api.md',
         state: 'there',
         facts: facts(),
+        identity: 'github.com/acme/api',
         summary: 'The API.',
         here: 'added',
         repoId: 'id-api',

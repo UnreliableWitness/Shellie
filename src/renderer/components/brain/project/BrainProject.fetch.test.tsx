@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ProjectView } from '../../../../shared/projectView';
 import type { Repo, TaskView } from '../../../../shared/types';
-import { NO_WORK } from '../../../../shared/repoRemoval';
+import { NO_WORK } from '../../../../shared/workAtRisk';
 import { useStore } from '../../../store';
 import {
   installFakeApi,

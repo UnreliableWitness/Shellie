@@ -3,7 +3,7 @@ import { projectReady, type BrainJob } from '../../../../shared/brain';
 import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
-  type ProjectFacts,
+  trackerWords,
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import {
@@ -17,7 +17,6 @@ import type {
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
-import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
@@ -36,13 +35,7 @@ import {
   useProjectFetches,
 } from './useProjectFetches';
 import { useStore } from '../../../store';
-import {
-  identityOf,
-  isLeftOut,
-  loadLeftOut,
-  readLeftOut,
-  setLeftOut,
-} from './leftOut';
+import { isLeftOut, loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
 import { repositoryNames, titleName } from './repositoryNames';
 import {
   RelatePass,
@@ -59,15 +52,6 @@ export const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
-
-/** The tracker in words; a GitHub board by its title when the connection knows it, else by its number. */
-export const trackerWords = (
-  t: ProjectFacts['tracker'],
-  boardTitle?: string | null,
-): string =>
-  t.kind === 'azure-devops'
-    ? `Azure DevOps: ${t.organization} / ${t.project}`
-    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
 
 /** The last part of a folder path, either slash. */
 const folderName = (folder: string) =>
@@ -202,15 +186,11 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
 const same = (a: RepositoryDraft | null, b: RepositoryDraft | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** A repository's identity in the view (its address's), or null for a page whose facts cannot be read. */
-const identityIn = (r: ProjectViewRepository): string | null =>
-  r.facts && remoteIdentity(r.facts.address);
-
 /** The repositories a relation can name, by identity: those with a page in the brain. */
 const targetsOf = (view: ProjectView): Targets =>
   new Map(
     view.repositories.flatMap((r) => {
-      const id = r.state === 'proposed' ? null : identityIn(r);
+      const id = r.state === 'proposed' ? null : r.identity;
       return id ? [[id, r.path] as const] : [];
     }),
   );
@@ -392,7 +372,7 @@ export function BrainProject({
       s: RepositorySuggestion;
     }[] = [];
     for (const r of view.repositories) {
-      const id = identityIn(r);
+      const id = r.identity;
       const s = id && file.repositories.find((x) => x.repository === id);
       if (!id || !s || !suggestsSomething(s)) continue;
       const key = `${file.at} ${id}`;
@@ -484,7 +464,7 @@ export function BrainProject({
    * fetched here; the header's offer follows.
    */
   const leave = (r: ProjectViewRepository, out: boolean) => {
-    const id = identityOf(r);
+    const id = r.identity;
     if (!id) return;
     trackBrain(out ? 'project-leave-out' : 'project-propose-again');
     void setLeftOut(brainId, id, out).then(
@@ -500,7 +480,7 @@ export function BrainProject({
 
   const file = relate?.suggestions ?? null;
   const suggestionOf = (r: ProjectViewRepository) => {
-    const id = identityIn(r);
+    const id = r.identity;
     return (id && file?.repositories.find((x) => x.repository === id)) || null;
   };
   const targets = targetsOf(view);
@@ -533,7 +513,7 @@ export function BrainProject({
         'brain:project:dismissSuggestions',
         brainId,
         file.at,
-        rs === 'all' ? null : rs.flatMap((r) => identityIn(r) ?? []),
+        rs === 'all' ? null : rs.flatMap((r) => r.identity ?? []),
       );
     } catch (e) {
       setRelateError(plainRemoteMessage(errorMessage(e)));
@@ -563,7 +543,7 @@ export function BrainProject({
     name: string,
     leftOutHere: boolean,
   ) => {
-    const identity = identityIn(r);
+    const identity = r.identity;
     if (!connectionId || r.state !== 'there' || !identity) return undefined;
     const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
     const openTask = tasks.some(
@@ -777,7 +757,7 @@ export function BrainProject({
             onUndo={() => setEdits((e) => without(e, r.path))}
             onSave={() => {
               const from = edit ?? startOf(raw);
-              const id = identityIn(raw);
+              const id = raw.identity;
               if (draft && from)
                 void save(r.path, {
                   repositories: [saved(raw, draft, from, r.name)],
@@ -794,7 +774,7 @@ export function BrainProject({
                   suggestion={suggestion}
                   name={r.name}
                   nameOf={(id) => {
-                    const o = repositories.find((x) => identityIn(x) === id);
+                    const o = repositories.find((x) => x.identity === id);
                     return o ? o.name : null;
                   }}
                   targets={targets}

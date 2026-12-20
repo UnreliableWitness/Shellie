@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
 import type { FetchState, FetchStep } from '../../../../shared/projectFetch';
-import { workWords, type KeepCheck } from '../../../../shared/repoRemoval';
+import { workWords, type KeepCheck } from '../../../../shared/workAtRisk';
 import { api } from '../../../api';
 import { ConfirmBar } from '../../ui/ConfirmBar';
 import { trackBrain } from '../brainActions';
