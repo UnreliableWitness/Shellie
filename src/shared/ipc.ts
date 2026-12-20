@@ -1407,6 +1407,14 @@ export type Channels = {
       resumeSession?: string | null,
       prompt?: string,
       agent?: BrainAgent,
+  /**
+   * Whether main is joining the brain of this link now (a join screen opened again while it runs); `project`: the join
+   * sets up a project page's project. Null when no join of it runs.
+   */
+  'brain:joinRunning': {
+    args: [link: string];
+    result: { project: boolean } | null;
+  };
     ];
     result: TerminalDef;
   };

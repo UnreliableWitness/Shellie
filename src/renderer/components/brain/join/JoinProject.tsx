@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import type {
   JoinProject,
   JoinProjectRepository,
@@ -9,11 +9,13 @@ import type {
   ProjectFacts,
   RepositoryRole,
 } from '../../../../shared/projectPages';
+import { remoteIdentity } from '../../../../shared/remoteIdentity';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { AdoTokenField, adoTokensPage } from '../../connect/AdoTokenField';
 import { GithubSignInStep } from '../../connect/GithubSignInStep';
+import { loadLeftOut } from '../project/leftOut';
 import type { Check } from '../guide/guideSteps';
 
 /**
@@ -269,7 +271,10 @@ function setUpWords(page: JoinProject, c: ProjectChoice): string {
   return `Set up ${parts.length ? `${parts.join(', ')} and ${last}` : last}.`;
 }
 
-function RepoName({ r }: { r: JoinProjectRepository }) {
+/** A repository's name and role, as a row shows them. */
+type Named = { name: string; role: RepositoryRole | null };
+
+function RepoName({ r }: { r: Named }) {
   return (
     <>
       <strong>{r.name}</strong>{' '}
@@ -369,8 +374,10 @@ export function SetUpRows({
 }
 
 /** How each repository's fetch goes, for a connection: asked again on every `project:fetchChanged` of it. */
-function useFetchStates(connectionId: string): Record<string, FetchState> {
-  const [states, setStates] = useState<Record<string, FetchState>>({});
+function useFetchStates(
+  connectionId: string,
+): Record<string, FetchState> | null {
+  const [states, setStates] = useState<Record<string, FetchState> | null>(null);
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -378,7 +385,8 @@ function useFetchStates(connectionId: string): Record<string, FetchState> {
         .invoke('project:fetchStates', connectionId)
         .then(
           (s) => live && setStates(s),
-          () => undefined,
+          // Not known: the rows say what the brain's pages and this computer say.
+          () => live && setStates((now) => now ?? {}),
         );
     load();
     const off = api().on('project:fetchChanged', (e) => {
@@ -392,12 +400,61 @@ function useFetchStates(connectionId: string): Record<string, FetchState> {
   return states;
 }
 
+/** A repository of the joined brain's project, as main has it now. */
+type AfterRow = Named & {
+  key: string;
+  identity: string | null;
+  here: boolean;
+  problems: string[];
+};
+
+/** The joined brain's repository pages and what this computer left out (`brain:project:get`, the left-out store). */
+function useJoinedProject(brainId: string, load: boolean) {
+  const [got, setGot] = useState<{
+    rows: AfterRow[];
+    bots: number;
+    leftOut: Set<string>;
+  } | null>(null);
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    void Promise.all([
+      api().invoke('brain:project:get', brainId),
+      loadLeftOut(brainId),
+    ]).then(
+      ([view, leftOut]) =>
+        live &&
+        setGot({
+          rows: view.repositories
+            .filter((r) => r.state !== 'proposed')
+            .map((r) => ({
+              key: r.path,
+              name: r.name,
+              role: r.facts?.role ?? null,
+              identity: r.facts && remoteIdentity(r.facts.address),
+              here: r.here !== 'not-here',
+              problems: r.problems.map((p) => p.message),
+            })),
+          bots: view.project.facts?.bots.length ?? 0,
+          leftOut,
+        }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [brainId, load]);
+  return got;
+}
+
 function FetchRow({
   r,
+  identity,
   s,
   connectionId,
 }: {
-  r: JoinProjectRepository;
+  r: Named;
+  identity: string;
   s: FetchState;
   connectionId: string;
 }) {
@@ -414,7 +471,7 @@ function FetchRow({
       className="btn btn-sm"
       aria-label={`Cancel fetching ${r.name}`}
       onClick={() =>
-        ask(() => api().invoke('project:fetchCancel', connectionId, r.identity))
+        ask(() => api().invoke('project:fetchCancel', connectionId, identity))
       }
     >
       Cancel
@@ -426,7 +483,7 @@ function FetchRow({
       className="btn btn-sm"
       aria-label={`Try again to fetch ${r.name}`}
       onClick={() =>
-        ask(() => api().invoke('project:fetch', connectionId, [r.identity]))
+        ask(() => api().invoke('project:fetch', connectionId, [identity]))
       }
     >
       Try again
@@ -487,60 +544,88 @@ function FetchRow({
   );
 }
 
+/** What a repository that is not being fetched says after the join. */
+function standingAfter(r: AfterRow, leftOut: Set<string>): ReactNode {
+  if (r.here) return <span className="join-repo-said muted">Here already</span>;
+  if (r.problems.length > 0)
+    return (
+      <span className="join-repo-said">
+        {r.problems.map((m) => (
+          <span key={m} className="conn-status-bad">
+            {m}
+          </span>
+        ))}
+      </span>
+    );
+  return (
+    <span className="join-repo-said muted">
+      {r.identity && leftOut.has(r.identity)
+        ? 'Left out on this computer'
+        : 'Not on this computer'}
+    </span>
+  );
+}
+
 /**
- * After Set up: each repository as it stands, the fetches with their state, Cancel and Try again (they go on when
- * the person leaves), and the bots with the way to them.
+ * The joined brain's project as main has it now, also on a screen opened again: each repository page, its fetch
+ * (`project:fetchStates`) with Cancel and Try again (fetches go on when the person leaves), what is here already, what
+ * this computer left out, and the bots with the way to them. `onlyWhenFetched`: shown only when a fetch of the project
+ * was asked since the app started (a brain joined earlier, looked at again).
  */
 export function ProjectAfterJoin({
-  page,
+  brainId,
   connectionId,
-  fetched,
+  onlyWhenFetched = false,
 }: {
-  page: JoinProject;
+  brainId: string;
   connectionId: string;
-  /** The identities Set up asked to fetch. */
-  fetched: readonly string[];
+  onlyWhenFetched?: boolean;
 }) {
   const states = useFetchStates(connectionId);
+  const asked = states !== null && Object.keys(states).length > 0;
+  const project = useJoinedProject(
+    brainId,
+    states !== null && (asked || !onlyWhenFetched),
+  );
   const setConnectionId = useStore((s) => s.setConnectionId);
   const go = useStore((s) => s.go);
+  if (!project || (onlyWhenFetched && !asked)) return null;
+  const going = Object.values(states ?? {}).some(
+    (s) => s.state === 'waiting' || s.state === 'fetching',
+  );
   return (
     <>
       <ul className="join-repos" aria-label="Repositories">
-        {page.repositories.map((r, i) => {
-          const key = r.identity || `page-${i}`;
-          if (fetched.includes(r.identity))
-            return (
-              <FetchRow
-                key={key}
-                r={r}
-                s={states[r.identity] ?? { state: 'waiting' }}
-                connectionId={connectionId}
-              />
-            );
-          return (
-            <li key={key} className="join-repo">
+        {project.rows.map((r) => {
+          const s = r.identity ? states?.[r.identity] : undefined;
+          return s && r.identity ? (
+            <FetchRow
+              key={r.key}
+              r={r}
+              identity={r.identity}
+              s={s}
+              connectionId={connectionId}
+            />
+          ) : (
+            <li key={r.key} className="join-repo">
               <span>
                 <RepoName r={r} />
               </span>
-              {standing(r) ?? (
-                <span className="join-repo-said muted">
-                  Left out on this computer
-                </span>
-              )}
+              {standingAfter(r, project.leftOut)}
             </li>
           );
         })}
       </ul>
-      {fetched.length > 0 && (
+      {going && (
         <p className="small muted">
           Fetching goes on when you leave this page.
         </p>
       )}
-      {page.bots > 0 && (
+      {project.bots > 0 && (
         <div className="share-row">
           <span>
-            {plural(page.bots, 'bot is', 'bots are')} set up for this project.
+            {plural(project.bots, 'bot is', 'bots are')} set up for this
+            project.
           </span>
           <button
             type="button"

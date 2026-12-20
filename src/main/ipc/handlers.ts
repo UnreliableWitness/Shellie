@@ -3,6 +3,7 @@ import {
   noProjectHandlers,
   type ProjectHandlers,
 } from '../projects/projectHandlers';
+import { connectionInUse } from '../projects/connectionInUse';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -1145,16 +1146,14 @@ export function createHandlers(s: Services): Handlers {
    * repository, a task, a brain, its bots' settings or a fetch. True when it was removed.
    */
   const forgetMadeConnection = async (id: string): Promise<boolean> => {
-    const repos = s.repos.list();
-    const fetches = await s.projects?.['project:fetchStates'](id).catch(
-      () => ({}),
-    );
-    const used =
-      repos.some((r) => r.connectionId === id) ||
-      s.store.state.tasks.some((t) => taskConnectionId(t, repos) === id) ||
-      brain.store.list().some((b) => b.connectionId === id) ||
-      id in s.settings.get().bots.projects ||
-      Object.keys(fetches ?? {}).length > 0;
+    const fetchStates = s.projects?.['project:fetchStates'];
+    const used = await connectionInUse(id, {
+      repos: s.repos.list(),
+      tasks: s.store.state.tasks,
+      brains: brain.store.list(),
+      botProjects: s.settings.get().bots.projects,
+      fetchStates: fetchStates && ((c) => fetchStates(c)),
+    });
     if (used) return false;
     await s.connections.remove(id);
     s.trackers.invalidate(id);

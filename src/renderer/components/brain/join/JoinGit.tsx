@@ -26,7 +26,9 @@ import {
 } from './JoinProject';
 import {
   dropSeenJoins,
+  followRunningJoin,
   joinKey,
+  runFailed,
   startJoin,
   useJoinedBrain,
   useJoinRun,
@@ -76,20 +78,21 @@ export function JoinGit({
   useState(dropSeenJoins);
   /** The project page's choices: the tracker's sign-in, the connection picked, the repositories left out. */
   const [choice, setChoice] = useState<ProjectChoice>({ leftOut: new Set() });
-  /** The joined brain and what Set up fetched: the screen stays on it. */
-  const [setUp, setSetUp] = useState<{
-    brain: Brain;
-    fetched: string[];
-  } | null>(null);
-  const asking = useRef<{ fetched: string[] }>({ fetched: [] });
+  /** The brain this screen saw joined with a project page: the screen stays on it. */
+  const [setUp, setSetUp] = useState<Brain | null>(null);
   /** What main is asked with again: the brain's typed token and the tracker's sign-in. */
   const sent = useRef<{ pat?: string; signIn?: TrackerSignIn }>({});
-  /** The brain's clone a preview left waiting for this join (`JoinPreview.joinKey`). */
+  /** The brain's clone the preview on screen left waiting for this join (`JoinPreview.joinKey`). */
   const waitingKey = useRef<string | undefined>(undefined);
-  const previewed = (p: JoinPreview) => {
-    if (p.joinKey) waitingKey.current = p.joinKey;
-    setPreview(p);
-  };
+  /** The clone the running join was given: never abandoned by this screen. */
+  const joinTook = useRef<string | undefined>(undefined);
+  const mounted = useRef(true);
+  /** Counts the asks of main: only the answer to the last one is shown. */
+  const asks = useRef(0);
+  const abandon = (key: string) =>
+    void api()
+      .invoke('brain:abandonJoin', key)
+      .catch(() => undefined);
   /** Asks main what the link leads to, with what was given so far and the clone that waits (only what there is). */
   const look = (typed: string | undefined) => {
     const { signIn } = sent.current;
@@ -100,50 +103,107 @@ export function JoinGit({
       ? api().invoke('brain:previewJoin', link)
       : api().invoke('brain:previewJoin', link, typed);
   };
+  /**
+   * `look`, shown only when it is still the last ask of a screen still open; null when it is not. A clone an answer
+   * left that is not the one on screen is abandoned at once: nothing waits for a preview nobody sees.
+   */
+  const lookNow = async (typed: string | undefined) => {
+    const n = ++asks.current;
+    const fresh = () => mounted.current && n === asks.current;
+    let p: JoinPreview;
+    try {
+      p = await look(typed);
+    } catch (e) {
+      if (fresh()) throw e;
+      return null;
+    }
+    if (!fresh()) {
+      if (p.joinKey && (!mounted.current || p.joinKey !== waitingKey.current))
+        abandon(p.joinKey);
+      return null;
+    }
+    const before = waitingKey.current;
+    if (p.joinKey) waitingKey.current = p.joinKey;
+    if (before && p.joinKey && before !== p.joinKey) abandon(before);
+    setPreview(p);
+    return p;
+  };
   const page = preview && !preview.needsToken ? preview.projectPage : undefined;
+  /** The join that ends now set up a project page's project: the screen stays on it rather than leading away. */
   const withPage = useRef(false);
-  withPage.current = !!page;
+  if (page) withPage.current = true;
   const place = useMemo((): JoinPlace => ({ way: 'git', link }), [link]);
   const joinedHere = useCallback(
     (brain: Brain) => {
       if (!withPage.current) after(brain);
-      else setSetUp({ brain, fetched: asking.current.fetched });
+      else setSetUp(brain);
     },
     [after],
   );
   const run = useJoinRun(place, joinedHere);
   const joining = run?.error === null;
   const joined = useJoinedBrain(joining ? null : place);
+  /**
+   * Null while main is asked whether it joins this link now; true while a join this screen did not start runs (it was
+   * left and opened again): no preview is made until it ends, so no second clone of the brain.
+   */
+  const [waitForRun, setWaitForRun] = useState<boolean | null>(() =>
+    joining ? true : null,
+  );
   const joiningNow = useRef(false);
   joiningNow.current = joining;
-  // Leaving before the join (Back, another page, another link) removes the brain's clone that waited for it.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    let live = true;
+    void api()
+      .invoke('brain:joinRunning', link)
+      .then(
+        (r) => r,
+        () => null,
+      )
+      .then((r) => {
+        if (!live) return;
+        if (r?.project) withPage.current = true;
+        if (r && !joiningNow.current) followRunningJoin(place, '');
+        setWaitForRun(r !== null || joiningNow.current);
+      });
+    // Leaving (Back, another page, another link) removes the brain's clone that waited, unless the running join took
+    // it; a GitHub sign-in given here for the tracker is let go when no join of it runs.
+    return () => {
+      live = false;
+      mounted.current = false;
       const key = waitingKey.current;
-      if (key && !joiningNow.current)
+      if (key && !(joiningNow.current && key === joinTook.current))
+        abandon(key);
+      if (
+        sent.current.signIn &&
+        'signIn' in sent.current.signIn &&
+        !joiningNow.current
+      )
         void api()
-          .invoke('brain:abandonJoin', key)
+          .invoke('github:connect:cancel')
           .catch(() => undefined);
-    },
-    [link],
-  );
+    };
+  }, [link, place]);
+  // A join that ran without this screen's preview and failed: now the screen looks.
+  useEffect(() => {
+    if (waitForRun && run?.error != null) setWaitForRun(false);
+  }, [waitForRun, run]);
 
   useEffect(() => {
+    if (waitForRun !== false) return;
     let live = true;
     // A look again keeps what is on screen until the answer is there.
     if (asked === 0) setPreview(null);
     setError(null);
     setChecking(asked > 0);
-    look(sent.current.pat)
-      .then(
-        (p) => live && previewed(p),
-        (e: unknown) => live && setError(errorMessage(e)),
-      )
+    lookNow(sent.current.pat)
+      .catch((e: unknown) => live && setError(errorMessage(e)))
       .finally(() => live && setChecking(false));
     return () => {
       live = false;
     };
-  }, [link, asked]);
+  }, [link, asked, waitForRun]);
   const askAgain = () => setAsked((n) => n + 1);
 
   /** With a token typed: asks main again with it, which reads the brain's name and project from the repo. */
@@ -152,11 +212,11 @@ export function JoinGit({
     setError(null);
     try {
       sent.current = { ...sent.current, pat: pat.trim() };
-      previewed(await look(pat.trim()));
+      await lookNow(pat.trim());
     } catch (e) {
-      setError(errorMessage(e));
+      if (mounted.current) setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 
@@ -167,19 +227,39 @@ export function JoinGit({
     askAgain();
   };
 
+  /**
+   * After a failed join of a page's project: main removed the clone, and the page may have changed ("The project
+   * changed since you looked"), so the screen looks again and shows the project as it is now. A GitHub sign-in is let
+   * go by a failed join: it is asked for again.
+   */
+  const lookAgain = () => {
+    if (!mounted.current) return;
+    const key = waitingKey.current;
+    waitingKey.current = undefined;
+    if (key) abandon(key);
+    if (sent.current.signIn && 'signIn' in sent.current.signIn) {
+      sent.current = { ...sent.current, signIn: undefined };
+      setChoice((c) => ({ ...c, signIn: undefined }));
+    }
+    askAgain();
+  };
+
   const join = () => {
     if (!known) return;
     setError(null);
     const token = pat.trim() || undefined;
-    const chosen = page && {
-      seen: page.seen,
-      ...(known.joinKey && { joinKey: known.joinKey }),
-      ...(choice.signIn && { signInForTracker: choice.signIn }),
-      ...(page.connection?.state === 'several' &&
-        choice.picked && { connectionId: choice.picked }),
-      ...choiceOf(page, choice),
-    };
-    asking.current = { fetched: chosen ? chosen.fetch : [] };
+    const chosen = page
+      ? {
+          seen: page.seen,
+          ...(known.joinKey && { joinKey: known.joinKey }),
+          ...(choice.signIn && { signInForTracker: choice.signIn }),
+          ...(page.connection?.state === 'several' &&
+            choice.picked && { connectionId: choice.picked }),
+          ...choiceOf(page, choice),
+        }
+      : // The clone the preview made is moved in, not made again.
+        known.joinKey && { fetch: [], leaveOut: [], joinKey: known.joinKey };
+    joinTook.current = known.joinKey;
     void startJoin(
       place,
       known.name,
@@ -190,14 +270,16 @@ export function JoinGit({
         chosen
           ? api().invoke('brain:join', link, token, via, chosen)
           : api().invoke('brain:join', link, token, via),
-    );
+    ).then(() => {
+      if (page && runFailed(place)) lookAgain();
+    });
   };
 
   const known = preview && !preview.needsToken ? preview : null;
   /** Shellie's own GitHub sign-in is offered for this repo, and nothing opens it yet. */
   const github = preview?.needsToken ? preview.github : undefined;
   const failed = joining || joined ? null : (run?.error ?? null);
-  const looking = !preview && !error;
+  const looking = !preview && !error && !joining;
   const checked = ordered([
     // A repo address is opened with git: one that was read proves it works. Another link is asked of Azure DevOps.
     gitStep(setup, joining, known?.own === true),
@@ -416,7 +498,7 @@ export function JoinGit({
             )}
             <div className="share-row">
               <button type="button" className="btn btn-primary" onClick={join}>
-                {failed !== null ? 'Try again' : page ? 'Set up' : 'Join'}
+                {page ? 'Set up' : failed !== null ? 'Try again' : 'Join'}
               </button>
             </div>
           </>
@@ -448,27 +530,35 @@ export function JoinGit({
           </div>
         )}
       </Guide>
-      {setUp && page ? (
+      {setUp ? (
         <>
-          <JoinedBrain brainId={setUp.brain.id}>
+          <JoinedBrain brainId={setUp.id}>
             {from && (
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => after(setUp.brain)}
+                onClick={() => after(setUp)}
               >
                 Continue
               </button>
             )}
           </JoinedBrain>
           <ProjectAfterJoin
-            page={page}
-            connectionId={setUp.brain.connectionId}
-            fetched={setUp.fetched}
+            brainId={setUp.id}
+            connectionId={setUp.connectionId}
           />
         </>
       ) : (
-        joined && <JoinedBrain brainId={joined.id} />
+        joined && (
+          <>
+            <JoinedBrain brainId={joined.id} />
+            <ProjectAfterJoin
+              brainId={joined.id}
+              connectionId={joined.connectionId}
+              onlyWhenFetched
+            />
+          </>
+        )
       )}
       <div className="share-row">
         <button type="button" className="btn btn-ghost" onClick={onBack}>

@@ -7,6 +7,10 @@ import type {
   JoinProjectRepository,
 } from '../../../../shared/brainShare';
 import type { FetchState } from '../../../../shared/projectFetch';
+import type {
+  ProjectView,
+  ProjectViewRepository,
+} from '../../../../shared/projectView';
 import { defaultSettings } from '../../../../shared/usage';
 import { BrainJoinScreen } from '../../../screens/BrainJoinScreen';
 import { useStore } from '../../../store';
@@ -40,6 +44,7 @@ const WEB = repo({
   identity: 'dev.azure.com/contoso/webshop/web',
   name: 'web',
   role: null,
+  address: 'https://dev.azure.com/contoso/Webshop/_git/web',
   here: true,
 });
 const OLD = repo({
@@ -94,6 +99,59 @@ const preview = (projectPage?: JoinProject | null): JoinPreview => ({
   needsToken: false,
   alreadyHave: false,
   ...(projectPage !== undefined && { projectPage, joinKey: 'k1' }),
+});
+
+/** The joined brain's project as main's Project view has it. */
+const viewRepo = (
+  r: JoinProjectRepository,
+  here: ProjectViewRepository['here'] = 'not-here',
+): ProjectViewRepository => ({
+  name: r.name,
+  path: `wiki/shellie-repo-${r.name}.md`,
+  state: r.problems.length ? 'broken' : 'there',
+  facts: r.problems.length
+    ? null
+    : {
+        address: r.address,
+        role: r.role,
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+      },
+  summary: '',
+  here,
+  problems: r.problems,
+});
+const LEFT = repo({
+  identity: 'dev.azure.com/contoso/webshop/legacy',
+  name: 'legacy',
+  address: 'https://dev.azure.com/contoso/Webshop/_git/legacy',
+});
+const joinedView = (): ProjectView => ({
+  ready: true,
+  project: {
+    state: 'there',
+    facts: page().facts,
+    path: 'wiki/shellie-project.md',
+    problems: [],
+  },
+  repositories: [
+    viewRepo(API),
+    viewRepo(DOCS),
+    viewRepo(WEB, 'added'),
+    viewRepo(OLD),
+    viewRepo(LEFT),
+  ],
+  notProposed: [],
+});
+/** What main has once the join is in: the brain's pages, its left-out list and the fetches. */
+const afterJoin = (states: () => Record<string, FetchState>): FakeHandlers => ({
+  'brain:project:get': () => joinedView(),
+  'brain:project:leftOut': () => [LEFT.identity],
+  'project:fetchStates': () => states(),
 });
 
 const open = (over: FakeHandlers = {}) => {
@@ -197,8 +255,11 @@ describe('joining a brain with a project page', () => {
   });
 
   it('after Set up it stays, shows each fetch with Cancel, a failure with Try again, a note, and the bots', async () => {
-    let states: Record<string, FetchState> = {};
-    const { a } = open({ 'project:fetchStates': () => states });
+    let states: Record<string, FetchState> = {
+      [API.identity]: { state: 'waiting' },
+      [DOCS.identity]: { state: 'waiting' },
+    };
+    const { a } = open(afterJoin(() => states));
     await userEvent.click(await setUp());
     expect(
       await screen.findByText('You have joined this brain.'),
@@ -209,7 +270,17 @@ describe('joining a brain with a project page', () => {
     });
     const rows = () =>
       within(screen.getByRole('list', { name: 'Repositories' }));
-    expect(rows().getAllByText('Waiting')).toHaveLength(2);
+    expect(await rows().findAllByText('Waiting')).toHaveLength(2);
+    expect(rows().getByText('Here already')).toBeVisible();
+    expect(rows().getByText('Left out on this computer')).toBeVisible();
+    expect(
+      rows().getByText(
+        'Shellie fetches a repository only from an https or ssh address.',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Fetching goes on when you leave this page.'),
+    ).toBeVisible();
     states = {
       [API.identity]: { state: 'fetching', step: 'receiving', percent: 42 },
       [DOCS.identity]: { state: 'waiting' },
@@ -453,6 +524,203 @@ describe('joining a brain with a project page', () => {
   });
 });
 
+describe('leaving, coming back and looking again', () => {
+  const LINK = 'https://github.com/Acme/brain';
+  const theirs = () =>
+    brainView({
+      id: 'joined',
+      connectionId: 'made-1',
+      sharing: {
+        home: 'customer',
+        homeOrganizationUrl: '',
+        homeProject: '',
+        joinedAt: '',
+        lastPullAt: null,
+        lastPushAt: null,
+        status: 'ok',
+        heldFile: null,
+        repositoryId: '',
+        remoteUrl: 'https://github.com/acme/brain.git',
+      },
+    });
+
+  it('a screen opened again while the join runs shows it running, makes no preview, and shows the fetches from main', async () => {
+    let finish!: (b: ReturnType<typeof brainView>) => void;
+    let running = false;
+    const states = {
+      [API.identity]: { state: 'waiting' },
+      [DOCS.identity]: {
+        state: 'fetching',
+        step: 'receiving',
+        percent: 10,
+      },
+    } satisfies Record<string, FetchState>;
+    const handlers: FakeHandlers = {
+      ...afterJoin(() => states),
+      'brain:previewJoin': () => preview(page()),
+      'brain:joinRunning': () => (running ? { project: true } : null),
+      'brain:join': () => {
+        running = true;
+        return new Promise((r) => (finish = r));
+      },
+    };
+    const a = installFakeApi(handlers);
+    const first = render(<BrainJoinScreen link={LINK} />);
+    await userEvent.click(await setUp());
+    first.unmount();
+    // The join took the preview's clone: leaving does not remove it.
+    expect(calls(a, 'brain:abandonJoin')).toHaveLength(0);
+    render(<BrainJoinScreen link={LINK} />);
+    expect(await screen.findByText(/Downloading the brain/)).toBeVisible();
+    await act(async () => undefined);
+    expect(calls(a, 'brain:previewJoin')).toHaveLength(1);
+    running = false;
+    await act(async () => finish(theirs()));
+    expect(
+      await screen.findByText('You have joined this brain.'),
+    ).toBeVisible();
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      link: 'l',
+    });
+    const rows = within(
+      await screen.findByRole('list', { name: 'Repositories' }),
+    );
+    expect(rows.getByText('Waiting')).toBeVisible();
+    expect(rows.getByText('Downloading 10%')).toBeVisible();
+    expect(rows.getByText('Here already')).toBeVisible();
+    expect(rows.getByText('Left out on this computer')).toBeVisible();
+  });
+
+  it('after the app was reloaded, a join main runs is followed and no preview is made', async () => {
+    let mine: ReturnType<typeof brainView>[] = [];
+    const a = installFakeApi({
+      ...afterJoin(() => ({ [API.identity]: { state: 'waiting' } })),
+      'brain:joinRunning': () => ({ project: true }),
+      'brain:list': () => mine,
+    });
+    render(<BrainJoinScreen link={LINK} />);
+    expect(await screen.findByText(/Downloading the brain/)).toBeVisible();
+    expect(calls(a, 'brain:previewJoin')).toHaveLength(0);
+    mine = [theirs()];
+    await act(async () => a.emit('brain:changed', { brainId: 'joined' }));
+    const rows = within(
+      await screen.findByRole('list', { name: 'Repositories' }),
+    );
+    expect(rows.getByText('Waiting')).toBeVisible();
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain-join',
+      link: 'l',
+    });
+  });
+
+  it('a preview that answers after the screen closed has its clone removed', async () => {
+    let answer!: (p: JoinPreview) => void;
+    const { a, unmount } = open({
+      'brain:previewJoin': () => new Promise((r) => (answer = r)),
+    });
+    await waitFor(() => expect(calls(a, 'brain:previewJoin')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    unmount();
+    await act(async () => answer({ ...preview(page()), joinKey: 'k9' }));
+    expect(calls(a, 'brain:abandonJoin').map((c) => c.args)).toEqual([['k9']]);
+  });
+
+  it('a newer preview with another clone removes the one before', async () => {
+    const { a } = open({
+      'brain:previewJoin': (_l, _pat, signIn) =>
+        signIn
+          ? { ...preview(page()), joinKey: 'k2' }
+          : preview(
+              page({
+                connection: {
+                  state: 'needs-sign-in',
+                  for: 'azure-devops',
+                  where: 'contoso on Azure DevOps',
+                },
+              }),
+            ),
+    });
+    await userEvent.type(
+      await screen.findByLabelText('Personal access token'),
+      'tracker-pat',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await setUp();
+    expect(calls(a, 'brain:abandonJoin').map((c) => c.args)).toEqual([['k1']]);
+  });
+
+  it('"The project changed since you looked" looks again and sets up the project as it is now', async () => {
+    let refused = false;
+    const NEW = repo({
+      identity: 'dev.azure.com/contoso/webshop/admin',
+      name: 'admin',
+      address: 'https://dev.azure.com/contoso/Webshop/_git/admin',
+    });
+    const { a } = open({
+      'brain:previewJoin': () =>
+        refused
+          ? {
+              ...preview(page({ repositories: [API, NEW], seen: 'seen-2' })),
+              joinKey: 'k2',
+            }
+          : preview(page()),
+      'brain:join': () => {
+        if (!refused) {
+          refused = true;
+          throw new Error('The project changed since you looked. Look again.');
+        }
+        return brainView({ id: 'joined', connectionId: 'made-1' });
+      },
+    });
+    await userEvent.click(await setUp());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The project changed since you looked. Look again.',
+    );
+    const rows = within(
+      await screen.findByRole('list', { name: 'Repositories' }),
+    );
+    expect(await rows.findByRole('checkbox', { name: /admin/ })).toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    await waitFor(() => expect(calls(a, 'brain:join')).toHaveLength(2));
+    expect(calls(a, 'brain:join')[1].args[3]).toMatchObject({
+      seen: 'seen-2',
+      joinKey: 'k2',
+      fetch: [API.identity, NEW.identity],
+    });
+  });
+
+  it('lets go of the GitHub sign-in when the person leaves without joining', async () => {
+    const { a, unmount } = open({
+      'brain:previewJoin': (_l, _pat, signIn) =>
+        preview(
+          githubPage(
+            signIn
+              ? { state: 'would-be-made', note: null }
+              : { state: 'needs-sign-in', for: 'github', where: 'acme' },
+          ),
+        ),
+      'github:connect:start': () => ({
+        userCode: 'ABCD-1234',
+        verificationUri: 'https://github.com/login/device',
+      }),
+      'github:connect:cancel': () => undefined,
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    await act(async () =>
+      a.emit('github:connect:state', { state: 'signed-in' } as never),
+    );
+    await setUp();
+    const before = calls(a, 'github:connect:cancel').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    unmount();
+    expect(calls(a, 'github:connect:cancel').length).toBeGreaterThan(before);
+  });
+});
+
 describe('joining a brain without a project page', () => {
   it("is today's screen, with one line on why the project is not set up for them", async () => {
     open({ 'brain:previewJoin': () => preview(null) });
@@ -471,12 +739,17 @@ describe('joining a brain without a project page', () => {
     await screen.findByText('Add the Webshop project in Shellie first.');
     expect(screen.queryByText(/does not describe its project/)).toBeNull();
   });
-  it('joins as today, without a project choice', async () => {
+  it("joins as today, moving in the preview's clone", async () => {
     const { a } = open({
       'brain:previewJoin': () => ({ ...preview(null), connectionId: 'c1' }),
     });
     await userEvent.click(await screen.findByRole('button', { name: 'Join' }));
     await waitFor(() => expect(calls(a, 'brain:join')).toHaveLength(1));
-    expect(calls(a, 'brain:join')[0].args).toEqual(['l', undefined, 'link']);
+    expect(calls(a, 'brain:join')[0].args).toEqual([
+      'l',
+      undefined,
+      'link',
+      { fetch: [], leaveOut: [], joinKey: 'k1' },
+    ]);
   });
 });

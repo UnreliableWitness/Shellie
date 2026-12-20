@@ -89,7 +89,7 @@ describe('joining through git', () => {
       },
     });
     await screen.findByText(/Install git, then come back here/);
-    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(await screen.findAllByRole('alert')).toHaveLength(1);
     has = true;
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
     expect(

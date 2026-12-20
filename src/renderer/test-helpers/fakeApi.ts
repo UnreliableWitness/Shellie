@@ -240,6 +240,7 @@ const defaults: FakeHandlers = {
   'brain:releaseHold': () => undefined,
   'brain:joinLink': () => 'shellie://join?org=o&project=p&repo=r',
   'brain:abandonJoin': () => undefined,
+  'brain:joinRunning': () => null,
   'project:fetchStates': () => ({}),
   'project:fetch': () => undefined,
   'project:fetchCancel': () => undefined,

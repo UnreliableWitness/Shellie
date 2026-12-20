@@ -288,6 +288,7 @@ type BrainChannels =
   | 'brain:previewJoin'
   | 'brain:join'
   | 'brain:abandonJoin'
+  | 'brain:joinRunning'
   | 'brain:project:leftOut'
   | 'brain:project:setLeftOut'
   | 'brain:discover'
@@ -884,6 +885,11 @@ export function createBrainHandlers(
     if (!d.azure) throw new Error('Azure is not set up in this build');
     return d.azure;
   };
+  /**
+   * The joins main is working on, by link: a join screen opened again while one runs shows it as running and makes no
+   * preview (no second clone of the brain). `project`: it was a join with a project page.
+   */
+  const runningJoins = new Map<string, { project: boolean }>();
   /**
    * The tracker's sign-in for the join: the connect screens' GitHub sign-in becomes its token here, in main. Without
    * one the preview asks again (none), and the join is refused.
@@ -2119,6 +2125,9 @@ export function createBrainHandlers(
       const choice = JoinChoiceSchema.optional().parse(project);
       const githubSignIn =
         !!choice?.signInForTracker && 'signIn' in choice.signInForTracker;
+      const runKey = String(link).trim();
+      const mine = !runningJoins.has(runKey);
+      if (mine) runningJoins.set(runKey, { project: !!choice?.seen });
       try {
         b = await joinBrain(joinDeps, link, {
           pat,
@@ -2130,15 +2139,19 @@ export function createBrainHandlers(
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
+      } finally {
+        if (mine) runningJoins.delete(runKey);
+        // Made or not, the join is over: the sign-in lets go of its token, as the connect screens' save does.
+        if (githubSignIn) d.githubConnect?.forget();
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
-      // The connection is made: the sign-in lets go of its token, as the connect screens' save does.
-      if (githubSignIn) d.githubConnect?.forget();
       d.remember([b.name, b.path]);
       changed(b.id);
       return view(b);
     },
     'brain:pendingJoin': async () => d.takePendingJoin?.() ?? null,
+    'brain:joinRunning': async (link) =>
+      runningJoins.get(z.string().max(4000).parse(link).trim()) ?? null,
     'brain:abandonJoin': (joinKey) =>
       waiting.abandon(z.string().max(100).parse(joinKey)),
     'brain:project:leftOut': (id, fromWindow) =>
