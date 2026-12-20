@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectFacts } from '../../../../shared/projectPages';
@@ -95,6 +95,31 @@ describe('the project card: sign-ins and bots', () => {
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
     expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+
+  it('follows the bots change event: a bot made on the Bots screen shows without a reload', async () => {
+    let bots = BOTS.slice(0, 2);
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ ...view(), bots }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+      />,
+    );
+    const card = await projectCard();
+    expect(card.queryByRole('checkbox', { name: 'Triage' })).toBeNull();
+    bots = BOTS;
+    await act(async () => {
+      fake.emit('bot:changed', {});
+      await Promise.resolve();
+    });
+    expect(
+      await (await projectCard()).findByRole('checkbox', { name: 'Triage' }),
+    ).toBeTruthy();
   });
 
   it('says in one quiet line that the list switches nothing on or off', async () => {

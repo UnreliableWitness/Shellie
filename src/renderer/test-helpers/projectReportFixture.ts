@@ -58,7 +58,8 @@ export const webFetching = repoLine('web', WEB, {
 });
 export const webFailed = repoLine('web', WEB, {
   state: 'missing',
-  text: 'web is not on this computer. The sign-in cannot read web.',
+  // Main's sentence: the reason is the fetch row's (said once, under the line).
+  text: 'web is not on this computer.',
   fix: { kind: 'fetch', identity: WEB },
 });
 export const apiFork = repoLine('api', API, {
@@ -100,7 +101,7 @@ export const botsWait = line({
   id: 'bots',
   about: 'bots',
   text: 'The bot the project expects waits for you to look at it.',
-  fix: { kind: 'bots' },
+  fix: { kind: 'bots', expected: 1 },
 });
 export const botsOn = line({
   id: 'bots',

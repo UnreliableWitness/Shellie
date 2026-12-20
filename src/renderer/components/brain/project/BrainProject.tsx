@@ -365,6 +365,11 @@ export function BrainProject({
   const [relateError, setRelateError] = useState<string | null>(null);
   // When the view shown was read, for the window-focus read (a ref: no render of its own).
   const lastRead = useRef(Date.now());
+  // A bot made or removed on the Bots screen: the card's list of the brain's bots follows (bot:changed), while shown.
+  useEffect(() => {
+    if (!ready || hidden) return;
+    return api().on('bot:changed', () => reload());
+  }, [ready, hidden, reload]);
   // A page edited by hand in another app sends no change event: back in Shellie, the view is read again. Edits keep
   // their draft and base; only the cards without one follow the new view.
   useEffect(() => {

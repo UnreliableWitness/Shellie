@@ -18,7 +18,12 @@ import {
   webMissing,
   webWaiting,
 } from '../../../test-helpers/projectReportFixture';
-import { groupLines, markOf, stateWord } from './projectComputerLines';
+import {
+  groupLines,
+  markOf,
+  spokenText,
+  stateWord,
+} from './projectComputerLines';
 import {
   reportSummary,
   type ProjectReport,
@@ -123,9 +128,21 @@ describe('marks and state words', () => {
       'Signed out',
       'Needs you',
       'Being fetched',
-      'Check this yourself',
+      'To check yourself',
       'Not checked',
     ]);
+  });
+});
+
+describe('words a screen reader hears', () => {
+  it('a refused sign-in is Signed out; a line to check yourself says its prefix once; Checking right after launch', () => {
+    expect(stateWord({ ...signIn, state: 'refused' })).toBe('Signed out');
+    expect(stateWord({ ...apiFork })).toBe('Needs you');
+    expect(stateWord({ ...agent, state: 'checking', text: 'Checking…' })).toBe(
+      'Checking',
+    );
+    expect(spokenText(apiMaven)).toBe('maven 3.9.');
+    expect(spokenText(apiNode)).toBe(apiNode.text);
   });
 });
 

@@ -19,6 +19,7 @@ import {
   apiNode,
   missing,
   NODE_FIX,
+  botsWait,
   pages,
   reportOf,
   SETUP_WITH_NODE_MISSING,
@@ -57,7 +58,7 @@ describe('This computer: fixes', () => {
     ).toBeTruthy();
     let row = lineOf(s, webWaiting.text);
     expect(within(row).getByText('Waiting to fetch')).toBeTruthy();
-    expect(within(row).getByText('Being fetched:')).toBeTruthy();
+    expect(within(row).getByText(/^Being fetched: /)).toBeTruthy();
 
     t.view.rerender(
       <ProjectComputer
@@ -93,6 +94,14 @@ describe('This computer: fixes', () => {
     const s = await t.section();
     expect(await within(s).findByText('1 thing needs you.')).toBeTruthy();
     const row = lineOf(s, webFailed.text);
+    // The reason once, under the line, and it stays across a rebuild of the report.
+    expect(
+      within(s).getAllByText(/The sign-in cannot read web\./),
+    ).toHaveLength(1);
+    await t.rebuilt(reportOf([pages, webFailed]));
+    expect(
+      within(s).getAllByText(/The sign-in cannot read web\./),
+    ).toHaveLength(1);
     await user.click(
       within(row).getByRole('button', { name: 'Try again to fetch web' }),
     );
@@ -221,7 +230,7 @@ describe('This computer: fixes', () => {
       { 'shell:openExternal': () => undefined },
     );
     const s = await t.section();
-    const go = (await within(s).findByText(/Go, from a page/)).closest('li')!;
+    const go = (await within(s).findByText(/^Go, from a page/)).closest('li')!;
     const link = within(go).getByRole('link', { name: /How to get it/ });
     expect(link.getAttribute('href')).toBe('https://go.dev/dl/');
     await user.click(link);
@@ -327,15 +336,37 @@ describe('This computer: fixes', () => {
     expect(within(l).queryByRole('button')).toBeNull();
   });
 
-  it('takes the person to the bots with Look at them', async () => {
+  it('takes the person to the bots with Look at it, for one bot', async () => {
     const user = userEvent.setup();
     const t = setupSection(missing);
     const s = await t.section();
     await user.click(
-      await within(s).findByRole('button', { name: 'Look at them' }),
+      // One bot expected: "it".
+      await within(s).findByRole('button', { name: 'Look at it' }),
     );
     expect(useStore.getState().connectionId).toBe('c1');
     expect(t.go).toHaveBeenCalledWith({ kind: 'bot-setup' });
+  });
+
+  it('says Look at them when the project expects more than one bot', async () => {
+    const t = setupSection(
+      reportOf([
+        pages,
+        {
+          ...botsWait,
+          fix: { kind: 'bots', expected: 2 },
+          text: 'The 2 bots the project expects wait for you to look at them.',
+        },
+      ]),
+    );
+    const s = await t.section();
+    // Ready: folded; the bots line is under Show what was checked.
+    await userEvent.click(
+      await within(s).findByRole('button', { name: 'Show what was checked' }),
+    );
+    expect(
+      await within(s).findByRole('button', { name: 'Look at them' }),
+    ).toBeTruthy();
   });
 
   it('asks in place about a fork: This is the right folder remembers the address the line names', async () => {
@@ -367,7 +398,7 @@ describe('This computer: fixes', () => {
     const s = await t.section();
     await user.click(
       await within(s).findByRole('button', {
-        name: "Add the folder that has api's address",
+        name: 'Add the folder that has the address of api',
       }),
     );
     await waitFor(() =>

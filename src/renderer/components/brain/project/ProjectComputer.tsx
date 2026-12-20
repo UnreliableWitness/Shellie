@@ -14,6 +14,7 @@ import {
   markOf,
   NO_REPORT,
   NOT_CHECKED,
+  spokenText,
   stateWord,
 } from './projectComputerLines';
 import { useLineFix, type FixContext } from './ProjectComputerFix';
@@ -39,8 +40,10 @@ function Line({ line, ctx }: { line: ReportLine; ctx: FixContext }) {
       </span>
       <div className="setup-line-body">
         <div>
-          <span className="visually-hidden">{stateWord(line)}: </span>
-          <span>{line.text}</span>
+          <span className="visually-hidden">
+            {stateWord(line)}: {spokenText(line)}
+          </span>
+          <span aria-hidden="true">{line.text}</span>
         </div>
         {below}
       </div>
@@ -82,8 +85,11 @@ function Section({ connectionId, brainId, fetches }: Props) {
   );
   const setup = useSetup({ run: false });
   const setupFix = useSetupFix(setup.report);
-  // The person's fold, for as long as the view is open; null follows the summary.
-  const [folded, setFolded] = useState<boolean | null>(null);
+  // The person's fold, for as long as the view is open, and whether everything was ready when they made it; null
+  // follows the summary.
+  const [fold, setFold] = useState<{ folded: boolean; ready: boolean } | null>(
+    null,
+  );
   const linesId = useId();
 
   if (!connectionId) return null;
@@ -94,7 +100,11 @@ function Section({ connectionId, brainId, fetches }: Props) {
     again();
   };
   const summary = report ? report.summary : null;
-  const open = folded === null ? !!summary?.open : !folded;
+  // A fold made while all was ready gives way when something arrives; one made while lines were open stays.
+  const open =
+    fold === null || (fold.ready && summary?.open)
+      ? !!summary?.open
+      : !fold.folded;
   const ctx: FixContext = { connectionId, brainId, fetches, setup: setupFix };
   const g = report ? groupLines(report.lines) : null;
   const lines = (ls: ReportLine[]) =>
@@ -116,7 +126,7 @@ function Section({ connectionId, brainId, fetches }: Props) {
             className="btn btn-ghost btn-sm"
             aria-expanded={open}
             aria-controls={linesId}
-            onClick={() => setFolded(open)}
+            onClick={() => setFold({ folded: open, ready: !summary.open })}
           >
             {open ? 'Hide what was checked' : 'Show what was checked'}
           </button>

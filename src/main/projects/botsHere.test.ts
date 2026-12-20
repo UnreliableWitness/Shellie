@@ -54,6 +54,20 @@ describe('botsHere', () => {
       keeper: 'waits',
       fixer: 'waits',
     });
+    // Paused on this computer: each bot that would run is paused.
+    expect(
+      await botsHere(
+        allWith({
+          enabled: true,
+          paused: true,
+          model: 'm',
+          testedModel: 'm',
+          accepted,
+        }),
+        'c1',
+        pages,
+      ),
+    ).toEqual({ triage: 'paused', keeper: 'paused', fixer: 'paused' });
     // Bots not switched on here, or another connection's settings: none is on.
     expect(await botsHere(allWith({}), 'c1', pages)).toEqual({
       triage: 'not-on',

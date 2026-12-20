@@ -30,13 +30,15 @@ export type ReportFix =
   | { kind: 'link'; url: string }
   /** The tool's install page, by its id in `KNOWN_TOOLS`: the window takes the address from that table. */
   | { kind: 'get-tool'; toolId: string }
-  | { kind: 'bots' };
+  /** `expected`: how many bots the project expects ("Look at it" for one, "Look at them" for more). */
+  | { kind: 'bots'; expected: number };
 
 /**
  * The setup check's states, plus "check this yourself" for what Shellie cannot read and "fetching" for a repository
- * the fetch queue holds (waiting or under way): neither a problem nor a thing that could not be checked.
+ * the fetch queue holds (waiting or under way): neither a problem nor a thing that could not be checked. "checking":
+ * the setup check has not finished its first run since launch, so its lines (the sign-in, the agent) are not known yet.
  */
-export type ReportState = SetupState | 'self-check' | 'fetching';
+export type ReportState = SetupState | 'self-check' | 'fetching' | 'checking';
 
 export type ReportLine = {
   /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`, `agent`, `bots`. */
@@ -70,7 +72,10 @@ export type ProjectReport = {
 
 /** A line that needs the person: missing, signed out or refused (never "check this yourself" or "fetching"). */
 export const isProblemLine = (l: ReportLine): boolean =>
-  l.state !== 'self-check' && l.state !== 'fetching' && isProblem(l.state);
+  l.state !== 'self-check' &&
+  l.state !== 'fetching' &&
+  l.state !== 'checking' &&
+  isProblem(l.state);
 
 /** A line Shellie could not check. */
 export const isNotChecked = (l: ReportLine): boolean =>
@@ -85,11 +90,14 @@ export type ReportSummary = {
 };
 
 export const READY = 'Ready to work on this project.';
+/** Right after launch, while the setup check has not finished its first run. */
+export const CHECKING = 'Checking this computer…';
 
 /**
  * The report in one line, from its parts in this order, only the parts that apply: the problems ("1 thing needs
  * you."), the repositories being fetched, what could not be checked, and what is the person's to check ("1 thing to
- * check yourself."). A bots line with something to look at is never counted. "Ready to work on this project." only
+ * check yourself."). A bots line with something to look at is never counted. While the setup check has not finished
+ * its first run, "Checking this computer…" ends it (or stands alone, folded). "Ready to work on this project." only
  * when no part applies; then the lines are folded. The one rule: main fills `ProjectReport.summary` with it.
  */
 export function reportSummary(lines: readonly ReportLine[]): ReportSummary {
@@ -98,6 +106,7 @@ export function reportSummary(lines: readonly ReportLine[]): ReportSummary {
   const fetching = count((l) => l.state === 'fetching');
   const unsure = count(isNotChecked);
   const yours = count((l) => l.state === 'self-check');
+  const checking = count((l) => l.state === 'checking');
   const parts = [
     need > 0 && `${plural(need, 'thing needs', 'things need')} you.`,
     fetching > 0 &&
@@ -105,7 +114,9 @@ export function reportSummary(lines: readonly ReportLine[]): ReportSummary {
     unsure > 0 && `${plural(unsure, 'thing', 'things')} could not be checked.`,
     yours > 0 && `${plural(yours, 'thing', 'things')} to check yourself.`,
   ].filter((p): p is string => typeof p === 'string');
+  const open = parts.length > 0;
+  if (checking > 0) parts.push(CHECKING);
   return parts.length
-    ? { text: parts.join(' '), open: true, toLookAt: need + unsure + yours > 0 }
+    ? { text: parts.join(' '), open, toLookAt: need + unsure + yours > 0 }
     : { text: READY, open: false, toLookAt: false };
 }

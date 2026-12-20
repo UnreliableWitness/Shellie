@@ -94,7 +94,7 @@ function ForkQuestion({
           })
         }
       >
-        Add the folder that has {name}&apos;s address
+        Add the folder that has the address of {name}
       </button>
       {error && (
         <span className="brain-error" role="alert">
@@ -234,7 +234,7 @@ export function useLineFix(
               go({ kind: 'bot-setup' });
             }}
           >
-            Look at them
+            {fix.expected === 1 ? 'Look at it' : 'Look at them'}
           </button>
         ),
       };

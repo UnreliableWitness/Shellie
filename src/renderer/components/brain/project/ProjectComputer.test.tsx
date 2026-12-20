@@ -16,6 +16,7 @@ import {
   reportOf,
   signIn,
   webFetching,
+  webMissing,
 } from '../../../test-helpers/projectReportFixture';
 import { ComputerSummary, ProjectComputer } from './ProjectComputer';
 
@@ -70,12 +71,16 @@ describe('ProjectComputer', () => {
       within(repos)
         .getAllByRole('listitem')
         .filter((li) => li.classList.contains('setup-line'))
-        .map((li) => li.querySelector('.setup-line-body > div')?.textContent),
+        // What a screen reader hears: the state word, then the sentence once (the shown text is hidden from it).
+        .map(
+          (li) =>
+            li.querySelector('.setup-line-body .visually-hidden')?.textContent,
+        ),
     ).toEqual([
       'Ready: api is here.',
       `Missing: ${apiNode.text}`,
       'Missing: api needs Go 1.22 or newer. Go is not on this computer.',
-      'Check this yourself: Check this yourself: maven 3.9.',
+      'To check yourself: maven 3.9.',
       'Missing: web is not on this computer.',
     ]);
     const mark = (text: string) =>
@@ -98,7 +103,7 @@ describe('ProjectComputer', () => {
       'setup-mark is-self',
     );
     expect(wait.querySelector('.setup-mark')!.textContent).toBe('');
-    expect(within(wait).getByText('Yours to look at:')).toBeTruthy();
+    expect(within(wait).getByText(/^Yours to look at: /)).toBeTruthy();
     t.view.unmount();
 
     setupSection(reportOf([pages, botsOn]));
@@ -109,6 +114,26 @@ describe('ProjectComputer', () => {
     expect(
       lineOf(s, botsOn.text).querySelector('.setup-mark')!.className,
     ).toContain('is-ok');
+  });
+
+  it('a fold made while all was ready gives way when something needs the person; one made over problems stays', async () => {
+    const user = userEvent.setup();
+    const t = setupSection(allOk);
+    const s = await t.section();
+    await user.click(
+      await within(s).findByRole('button', { name: 'Show what was checked' }),
+    );
+    await user.click(
+      within(s).getByRole('button', { name: 'Hide what was checked' }),
+    );
+    await t.rebuilt(missing);
+    expect(await within(s).findByText(apiNode.text)).toBeTruthy();
+    // Folded now, over problems: a rebuild with other problems keeps it folded.
+    await user.click(
+      within(s).getByRole('button', { name: 'Hide what was checked' }),
+    );
+    await t.rebuilt(reportOf([pages, apiNode, webMissing]));
+    expect(within(s).queryByText(apiNode.text)).toBeNull();
   });
 
   it('can be folded while something needs the person', async () => {
@@ -135,7 +160,7 @@ describe('ProjectComputer', () => {
     ).toBeTruthy();
     const l = lineOf(s, 'Not read.');
     expect(l.querySelector('.setup-mark')!.className).toBe('setup-mark');
-    expect(within(l).getByText('Not checked:')).toBeTruthy();
+    expect(within(l).getByText(/^Not checked: /)).toBeTruthy();
   });
 
   it('Check again asks for a fresh report, says it is checking and keeps the old lines meanwhile', async () => {

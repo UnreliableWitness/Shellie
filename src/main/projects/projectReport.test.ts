@@ -275,6 +275,7 @@ describe('buildProjectReport', () => {
           unknown: 0,
           selfCheck: 0,
           fetching: 0,
+          checking: 0,
         },
       },
     ]);
@@ -417,7 +418,7 @@ describe('buildProjectReport', () => {
       });
     });
 
-    it('unreachable, and no setup report yet', async () => {
+    it('unreachable; and right after launch, before the setup check has run, Checking…', async () => {
       const a = await buildProjectReport(
         deps({ setup: setupWith(check(`ado:${CONN}`, 'unreachable')) }).d,
         CONN,
@@ -429,13 +430,19 @@ describe('buildProjectReport', () => {
       });
       const b = await buildProjectReport(deps({ setup: null }).d, CONN);
       expect(line(b, 'sign-in')).toMatchObject({
-        state: 'unknown',
-        text: 'The sign-in to contoso/Shop on Azure DevOps could not be checked.',
+        state: 'checking',
+        text: 'Checking…',
+        fix: null,
       });
       expect(line(b, 'agent')).toMatchObject({
-        state: 'unknown',
-        text: 'Whether an agent is installed and signed in could not be checked.',
+        state: 'checking',
+        text: 'Checking…',
       });
+      // Never "2 things could not be checked.".
+      expect(b?.summary.text).toBe(
+        '1 thing needs you. Checking this computer…',
+      );
+      expect(b?.summary.text).not.toMatch(/could not be checked/);
     });
   });
 
@@ -500,7 +507,8 @@ describe('buildProjectReport', () => {
         repository: 'api',
         identity: API_ID,
         state: 'missing',
-        text: 'api is not on this computer. The sign-in cannot read api.',
+        // The reason is the fetch row's, under the line: once.
+        text: 'api is not on this computer.',
         fix: { kind: 'fetch', identity: API_ID },
       });
     });
@@ -811,7 +819,7 @@ describe('buildProjectReport', () => {
         [
           `need:${API_ID}:maven`,
           'self-check',
-          'Check this yourself: maven 3.9.',
+          'Check this yourself: maven 3.9 or newer.',
         ],
         [
           `need:${WEB_ID}:node`,
@@ -879,7 +887,7 @@ describe('buildProjectReport', () => {
       const r = await buildProjectReport(d, BRAIN);
       expect(line(r, `need:${API_ID}:bash`)).toMatchObject({
         state: 'self-check',
-        text: 'Check this yourself: bash 5.',
+        text: 'Check this yourself: bash 5 or newer.',
       });
       expect(line(r, `need:${API_ID}:maven`).text).toBe(
         'Check this yourself: maven.',
@@ -1033,18 +1041,30 @@ describe('buildProjectReport', () => {
       expect(await botsText({})).toMatchObject({
         state: 'ok',
         text: 'None of the 2 bots the project expects are set up here.',
-        fix: { kind: 'bots' },
+        fix: { kind: 'bots', expected: 2 },
       });
       expect(await botsText({ triage: 'on', keeper: 'not-on' })).toMatchObject({
         state: 'ok',
         text: 'Of the 2 bots the project expects, 1 is set up here.',
-        fix: { kind: 'bots' },
+        fix: { kind: 'bots', expected: 2 },
       });
       expect(await botsText({ triage: 'on', keeper: 'waits' })).toMatchObject({
         state: 'ok',
         text: 'Of the 2 bots the project expects, 1 is set up here and 1 waits for you to look at it.',
-        fix: { kind: 'bots' },
+        fix: { kind: 'bots', expected: 2 },
       });
+      // Paused on this computer: set up, but not running now; never counted as set up here.
+      expect(await botsText({ triage: 'on', keeper: 'paused' })).toMatchObject({
+        state: 'ok',
+        text: 'Of the 2 bots the project expects, 1 is set up here. 1 is paused on this computer.',
+        fix: { kind: 'bots', expected: 2 },
+      });
+      expect(
+        (await botsText({ triage: 'paused', keeper: 'paused' })).text,
+      ).toBe('The 2 bots the project expects are paused on this computer.');
+      expect((await botsText({ triage: 'paused', keeper: 'waits' })).text).toBe(
+        'None of the 2 bots the project expects is set up here; 1 waits for you to look at it. 1 is paused on this computer.',
+      );
       expect((await botsText({ triage: 'waits', keeper: 'waits' })).text).toBe(
         'The 2 bots the project expects wait for you to look at them.',
       );
@@ -1322,7 +1342,7 @@ describe('createProjectReports', () => {
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
     const first = await reports.report(BRAIN);
-    expect(line(first, 'bots').fix).toEqual({ kind: 'bots' });
+    expect(line(first, 'bots').fix).toEqual({ kind: 'bots', expected: 1 });
     states.triage = 'on';
     reports.botsChanged();
     await vi.waitFor(() => expect(changed).toHaveLength(2));

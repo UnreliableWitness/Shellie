@@ -259,6 +259,13 @@ function otherSignInLines(facts: ProjectFacts): ReportLine[] {
   return out;
 }
 
+/**
+ * A line the setup check gives (the sign-in, the agent) while it has not finished its first run since launch: not
+ * known yet, so "Checking…", never "could not be checked".
+ */
+const checkingFor = (notYet: boolean, l: ReportLine): ReportLine =>
+  notYet ? { ...l, state: 'checking', text: 'Checking…', fix: null } : l;
+
 // --- Repositories ---------------------------------------------------------------------------------------------
 
 /** What this computer has of the pages' repositories. */
@@ -413,7 +420,8 @@ function repositoryLine(
     return {
       line: make(
         'missing',
-        `${p.name} is not on this computer. ${o.fetch.message}`,
+        // Its reason is the fetch row's, under the line: said once.
+        `${p.name} is not on this computer.`,
         fetch,
       ),
       here: false,
@@ -488,7 +496,8 @@ function needLines(
       return {
         ...base,
         state: 'self-check' as const,
-        text: `Check this yourself: ${tool}${any ? '' : ` ${range}`}.`,
+        // In words when the range can be read ("1.5 or newer"); as written only when it cannot.
+        text: `Check this yourself: ${tool}${any ? '' : ` ${rangeWords(range)}`}.`,
         fix: null,
       };
     }
@@ -602,6 +611,8 @@ export type BotHere =
   | 'on'
   /** It would run here once the person looks: its tick is out of date, or the model was not tested. */
   | 'waits'
+  /** Set up here, but the project's bots are paused on this computer: it does not run now. */
+  | 'paused'
   /** Bots are off here, or this one is switched off or has no page. */
   | 'not-on';
 
@@ -633,11 +644,27 @@ export function botsLine(
     expected.filter((id) => (states[id] ?? 'not-on') === h).length;
   const on = of('on');
   const waits = of('waits');
+  const paused = of('paused');
   const be = (k: number) => (k === 1 ? 'is' : 'are');
   const wait = (k: number) =>
     `${k} ${k === 1 ? 'waits' : 'wait'} for you to look at ${k === 1 ? 'it' : 'them'}`;
+  const pausedText =
+    paused === 0
+      ? ''
+      : n === 1
+        ? 'The bot the project expects is paused on this computer.'
+        : paused === n
+          ? `The ${n} bots the project expects are paused on this computer.`
+          : `${paused} ${be(paused)} paused on this computer.`;
+  const rest = n - paused;
   const text =
-    on === n
+    paused === n
+      ? pausedText
+      : on === rest && paused > 0
+        ? `Of the ${n} bots the project expects, ${on} ${be(on)} set up here. ${pausedText}`
+        : `${baseText()}${paused > 0 ? ` ${pausedText}` : ''}`;
+  function baseText(): string {
+    return on === n
       ? `${n === 1 ? 'The bot' : n === 2 ? 'Both bots' : `All ${n} bots`} the project expects ${be(n)} set up here.`
       : n === 1
         ? waits
@@ -650,12 +677,13 @@ export function botsLine(
             : on === 0
               ? `None of the ${n} bots the project expects is set up here; ${wait(waits)}.`
               : `Of the ${n} bots the project expects, ${on} ${be(on)} set up here${waits ? ` and ${wait(waits)}` : ''}.`;
+  }
   // Bots run on the computers the team chose: one not set up here is said, never a problem to fix.
   return {
     ...base,
     state: 'ok',
     text,
-    fix: on === n ? null : { kind: 'bots' },
+    fix: on === n ? null : { kind: 'bots', expected: n },
   };
 }
 
@@ -721,21 +749,25 @@ async function build(
   const { connectionId } = brain;
   const partMs = d.limits?.partMs ?? PART_MS;
   const signInName = tried(() => d.signInName?.(connectionId) ?? null) ?? null;
+  // `notYet`: the setup check has not run since launch (not a read that failed).
   const cached = () =>
     d
       .setup()
-      .then((s) => s ?? null)
-      .catch(() => null);
+      .then((s) => ({ s: s ?? null, notYet: s == null }))
+      .catch(() => ({ s: null, notYet: false }));
   // "Check again": the sign-in is checked anew first (its own time limit); one that cannot be is "could not be checked".
   const recheck = o.fresh ? d.recheckSignIn : undefined;
   const setupRead: Promise<{
     setup: SetupReport | null;
     signIn: SetupReport | null;
+    notYet: boolean;
   }> = recheck
-    ? timed(() => recheck(connectionId), partMs).then(async (r) =>
-        r ? { setup: r, signIn: r } : { setup: await cached(), signIn: null },
-      )
-    : cached().then((s) => ({ setup: s, signIn: s }));
+    ? timed(() => recheck(connectionId), partMs).then(async (r) => {
+        if (r) return { setup: r, signIn: r, notYet: false };
+        const c = await cached();
+        return { setup: c.s, signIn: null, notYet: c.notYet };
+      })
+    : cached().then((c) => ({ setup: c.s, signIn: c.s, notYet: c.notYet }));
   const pages = await timed(
     () => (d.pages ?? readShelliePages)(brain.path),
     d.limits?.pagesMs ?? PAGES_MS,
@@ -766,7 +798,10 @@ async function build(
           text: "The project's pages could not be checked.",
           fix: null,
         },
-        signInLine(connectionId, read.signIn, null, signInName),
+        checkingFor(
+          read.notYet,
+          signInLine(connectionId, read.signIn, null, signInName),
+        ),
       ],
       read.setup,
     );
@@ -799,7 +834,13 @@ async function build(
   if (pagesFit.state !== 'ok' || !facts) {
     const read = await setupRead;
     return finish(
-      [pagesFit, signInLine(connectionId, read.signIn, facts, signInName)],
+      [
+        pagesFit,
+        checkingFor(
+          read.notYet,
+          signInLine(connectionId, read.signIn, facts, signInName),
+        ),
+      ],
       read.setup,
     );
   }
@@ -825,7 +866,7 @@ async function build(
   const present = repoLines.filter((r) => r.here).map((r) => r.p);
   const withRepo = (l: ReportLine, repoIds: string[] | undefined): ReportLine =>
     repoIds?.length ? { ...l, repoIds } : l;
-  const [versions, { setup, signIn }, bots] = await Promise.all([
+  const [versions, { setup, signIn, notYet }, bots] = await Promise.all([
     readTools(d, present, {
       fresh: !!o.fresh,
       atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
@@ -835,7 +876,7 @@ async function build(
   ]);
   const lines: ReportLine[] = [
     pagesFit,
-    signInLine(connectionId, signIn, facts, signInName),
+    checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),
     ...otherSignInLines(facts),
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
     ...repoLines
@@ -843,7 +884,7 @@ async function build(
       .flatMap((r) =>
         needLines(r.p, versions, setup).map((l) => withRepo(l, r.repoIds)),
       ),
-    agentLine(setup),
+    checkingFor(notYet, agentLine(setup)),
   ];
   if (facts.bots.length) lines.push(botsLine(facts.bots, bots));
   return finish(lines, setup, facts.bots);
@@ -862,6 +903,7 @@ function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
       unknown: count('unknown'),
       selfCheck: count('self-check'),
       fetching: count('fetching'),
+      checking: count('checking'),
     }),
   );
 }

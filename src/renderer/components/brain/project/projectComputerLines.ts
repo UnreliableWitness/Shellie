@@ -47,16 +47,30 @@ export function stateWord(l: ReportLine): string {
     case 'signed-out':
       return 'Signed out';
     case 'refused':
-      return 'Needs you';
+      // The tracker refused the token: for a person, signed out.
+      return l.about === 'sign-in' ? 'Signed out' : 'Needs you';
     case 'fetching':
       return 'Being fetched';
     case 'self-check':
-      return 'Check this yourself';
+      return 'To check yourself';
+    case 'checking':
+      return 'Checking';
     case 'unknown':
     case 'unreachable':
       return 'Not checked';
   }
 }
+
+const SELF_PREFIX = 'Check this yourself: ';
+
+/**
+ * The line as a screen reader hears it after its state word: a "Check this yourself" line without that prefix, since
+ * its state word ("To check yourself") already says it.
+ */
+export const spokenText = (l: ReportLine): string =>
+  l.state === 'self-check' && l.text.startsWith(SELF_PREFIX)
+    ? l.text.slice(SELF_PREFIX.length)
+    : l.text;
 
 /** The lines in their groups: Project, Repositories (each repository with its needs under it), Agent, Bots. */
 export type Groups = {
