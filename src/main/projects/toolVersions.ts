@@ -42,8 +42,22 @@ function javaVersion(raw: string): string {
   return old ? [old[1], old[2] ?? '0', old[3] ?? '0'].join('.') : raw;
 }
 
-/** A command, and whether it can be Apple's stub in /usr/bin (git's and python3's), which opens an install window. */
-type Candidate = Command & { appleStub?: boolean };
+/**
+ * On a Mac, `/usr/bin/<name>` is Apple's stub for a tool: run without what it stands for, it opens an install
+ * window (python3: the command line tools) or says there is no Java. It is run only when `guard` exits 0.
+ */
+type AppleStub = { name: string; guard: Command };
+type Candidate = Command & { appleStub?: AppleStub };
+
+/** The stub to watch for on a Mac (told by its `xcode-select` probe), none elsewhere. */
+const onMac = (
+  d: ToolVersionDeps,
+  name: string,
+  guard: (tools: Command) => Command,
+): AppleStub | undefined => {
+  const tools = d.windows ? undefined : d.platform.gitToolsProbe?.();
+  return tools ? { name, guard: guard(tools) } : undefined;
+};
 
 type Way = {
   /** Tried in order; the first that gives a version is the tool's. */
@@ -68,8 +82,8 @@ const WAYS: Record<string, Way> = {
     read: ({ stdout }) => last(BARE, stdout),
   },
   // Python 2 prints its version to stderr. On Windows `python` may be the Store's stub, which prints nothing on
-  // stdout and exits 9009: it never gives a version, so it never counts as installed. On a Mac `python3` may be
-  // Apple's stub, which is only run when the command line tools are there.
+  // stdout and exits 9009: it never gives a version, so it never counts as installed. On a Mac /usr/bin/python3 is
+  // Apple's stub, run only when the command line tools are there; a python3 elsewhere on PATH runs as usual.
   python: {
     commands: (d) =>
       d.windows
@@ -80,16 +94,25 @@ const WAYS: Record<string, Way> = {
         : [
             {
               ...d.platform.toolCommand('python3', ['--version']),
-              appleStub: true,
+              appleStub: onMac(d, 'python3', (tools) => tools),
             },
             d.platform.toolCommand('python', ['--version']),
           ],
     read: ({ stdout, stderr }) =>
       last(/^[ \t]*Python (\d+\.\d+(?:\.\d+)?\S*)/gm, `${stdout}\n${stderr}`),
   },
-  // `java -version` writes to stderr: `openjdk version "17.0.11" 2024-04-16`.
+  // `java -version` writes to stderr: `openjdk version "17.0.11" 2024-04-16`. On a Mac /usr/bin/java is Apple's
+  // stub, run only when `java_home` finds a JDK.
   java: {
-    commands: (d) => [d.platform.toolCommand('java', ['-version'])],
+    commands: (d) => [
+      {
+        ...d.platform.toolCommand('java', ['-version']),
+        appleStub: onMac(d, 'java', () => ({
+          command: '/usr/libexec/java_home',
+          args: [],
+        })),
+      },
+    ],
     read: ({ stdout, stderr }) => {
       const raw = last(/ version "(\d[^"]*)"/g, `${stdout}\n${stderr}`);
       return raw === null ? null : javaVersion(raw);
@@ -140,14 +163,27 @@ function raced(run: ToolVersionDeps['run']): ToolVersionDeps['run'] {
 }
 
 /**
- * Whether Apple's command line tools are there, so /usr/bin's git and python3 are real; true off a Mac. Null when
- * it could not be told.
+ * Whether to run `stub.name`: yes when it is on PATH somewhere other than /usr/bin, or it is Apple's stub and its
+ * guard says what it stands for is there; no when it is not on PATH or it is the stub alone; null when that could
+ * not be told. The lookup is `command -v`, which finds the path without running the tool (`probeCommand` would run
+ * it).
  */
-async function appleToolsHere(d: ToolVersionDeps): Promise<boolean | null> {
-  const probe = d.platform.gitToolsProbe?.();
-  if (!probe) return true;
-  const r = await attempt(d, probe, TOOL_TIMEOUT_MS);
-  return r ? r.code === 0 : null;
+async function notTheStub(
+  d: ToolVersionDeps,
+  stub: AppleStub,
+): Promise<boolean | null> {
+  const where = await attempt(
+    d,
+    d.platform.toolCommand('command', ['-v', stub.name]),
+    TOOL_TIMEOUT_MS,
+  );
+  if (!where) return null;
+  // The last line holding a path: a login shell may print its own lines first.
+  const path = last(/^[ \t]*(\/.*?)[ \t]*\r?$/gm, where.stdout);
+  if (where.code !== 0 || !path) return false;
+  if (path !== `/usr/bin/${stub.name}`) return true;
+  const guard = await attempt(d, stub.guard, TOOL_TIMEOUT_MS);
+  return guard ? guard.code === 0 : null;
 }
 
 async function readOnce(
@@ -164,13 +200,11 @@ async function readOnce(
   }
   const way = WAYS[id];
   let unreadable = false;
-  let appleTools: boolean | null | undefined;
   for (const { appleStub, ...cmd } of way.commands(d)) {
     if (appleStub) {
-      appleTools ??= await appleToolsHere(d);
-      // Without the tools it is the stub, or another one later on PATH that cannot be told apart: never run it.
-      if (appleTools === null) unreadable = true;
-      if (appleTools !== true) continue;
+      const run = await notTheStub(d, appleStub);
+      if (run === null) unreadable = true;
+      if (run !== true) continue;
     }
     const r = await attempt(d, cmd, way.timeoutMs ?? TOOL_TIMEOUT_MS);
     if (!r) {

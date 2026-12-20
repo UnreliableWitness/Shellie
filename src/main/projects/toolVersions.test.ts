@@ -128,6 +128,57 @@ describe('readToolVersion', () => {
     expect(await readToolVersion(d, 'java')).toEqual({ state: 'missing' });
   });
 
+  it("never runs a Mac's java stub when java_home finds no JDK", async () => {
+    const xcode = { command: 'xcode-select', args: ['-p'] };
+    const stub = deps(
+      {
+        'tool command -v java': out('/usr/bin/java\n'),
+        '/usr/libexec/java_home': {
+          code: 1,
+          stdout: '',
+          stderr:
+            'The operation couldn’t be completed. Unable to locate a Java Runtime.',
+        },
+      },
+      { tools: xcode },
+    );
+    expect(await readToolVersion(stub.d, 'java')).toEqual({ state: 'missing' });
+    expect(stub.keys()).toEqual([
+      'tool command -v java',
+      '/usr/libexec/java_home',
+    ]);
+
+    const jdk = deps(
+      {
+        'tool command -v java': out('/usr/bin/java\n'),
+        '/usr/libexec/java_home': out(
+          '/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home\n',
+        ),
+        'tool java -version': {
+          code: 0,
+          stdout: '',
+          stderr: 'openjdk version "21.0.3" 2024-04-16 LTS\n',
+        },
+      },
+      { tools: xcode },
+    );
+    expect(await readToolVersion(jdk.d, 'java')).toEqual(ok('21.0.3'));
+
+    const brew = deps(
+      {
+        'tool command -v java': out('/opt/homebrew/opt/openjdk/bin/java\n'),
+        'tool java -version': {
+          code: 0,
+          stdout: '',
+          stderr: 'openjdk version "23" 2024-09-17\n',
+        },
+      },
+      { tools: xcode },
+    );
+    expect(await readToolVersion(brew.d, 'java')).toEqual(ok('23'));
+    expect(brew.keys()).not.toContain('/usr/libexec/java_home');
+  });
+
   it('reads Go without its platform', async () => {
     const { d } = deps({
       'tool go version': out('go version go1.22.3 darwin/arm64\n'),
@@ -202,31 +253,62 @@ describe('readToolVersion', () => {
 
     it("never runs a Mac's python3 stub without the command line tools", async () => {
       const xcode = { command: 'xcode-select', args: ['-p'] };
+      const at = (path: string): Reply => out(`some profile line\n${path}\n`);
       const stub = deps(
-        { 'xcode-select -p': { code: 2, stdout: '' } },
+        {
+          'tool command -v python3': at('/usr/bin/python3'),
+          'xcode-select -p': { code: 2, stdout: '' },
+        },
         { tools: xcode },
       );
       expect(await readToolVersion(stub.d, 'python')).toEqual({
         state: 'missing',
       });
       // `python` is no stub on a Mac (and absent on current ones): it may run.
-      expect(stub.keys()).toEqual(['xcode-select -p', 'tool python --version']);
+      expect(stub.keys()).toEqual([
+        'tool command -v python3',
+        'xcode-select -p',
+        'tool python --version',
+      ]);
 
       const tools = deps(
         {
+          'tool command -v python3': at('/usr/bin/python3'),
           'xcode-select -p': out('/Library/Developer/CommandLineTools\n'),
           'tool python3 --version': out('Python 3.9.6\n'),
         },
         { tools: xcode },
       );
       expect(await readToolVersion(tools.d, 'python')).toEqual(ok('3.9.6'));
-      expect(tools.keys()).toEqual([
-        'xcode-select -p',
+
+      // python.org's or Homebrew's python3 runs as usual, tools or not.
+      const own = deps(
+        {
+          'tool command -v python3': at(
+            '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3',
+          ),
+          'tool python3 --version': out('Python 3.12.4\n'),
+        },
+        { tools: xcode },
+      );
+      expect(await readToolVersion(own.d, 'python')).toEqual(ok('3.12.4'));
+      expect(own.keys()).toEqual([
+        'tool command -v python3',
         'tool python3 --version',
       ]);
 
+      // No python3 on PATH: nothing to run.
+      const none = deps({}, { tools: xcode });
+      expect(await readToolVersion(none.d, 'python')).toEqual({
+        state: 'missing',
+      });
+      expect(none.keys()).not.toContain('tool python3 --version');
+
       const unsure = deps(
-        { 'xcode-select -p': { code: -1, stdout: '' } },
+        {
+          'tool command -v python3': at('/usr/bin/python3'),
+          'xcode-select -p': { code: -1, stdout: '' },
+        },
         { tools: xcode },
       );
       expect(await readToolVersion(unsure.d, 'python')).toEqual({
