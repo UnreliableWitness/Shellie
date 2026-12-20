@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,14 +7,20 @@ import { BrainSchema } from '../../../shared/brain';
 import { joinLink, type BrainHome } from '../../../shared/brainShare';
 import { AdoError, CODE_READ_DENIED } from '../../services/AdoClient';
 import { GitClient } from '../../services/GitClient';
+import type {
+  JoinPreview,
+  JoinProjectChoice,
+} from '../../../shared/brainShare';
 import type { FetchItem } from '../../../shared/projectFetch';
 import {
   PROJECT_PAGE,
+  type ProjectFacts,
   writeProjectPage,
   writeRepositoryPage,
 } from '../../../shared/projectPages';
 import type { Connection, ConnectionInput } from '../../../shared/types';
 import { BrainStore } from '../BrainStore';
+import { taskBrainOf } from '../context';
 import { LeftOutStore } from '../project/leftOutStore';
 import { scaffoldBrain } from '../scaffold';
 import { readMembers, upsertMember, writeOrigin, writeShared } from './files';
@@ -663,6 +670,7 @@ describe('a brain with a project page', () => {
   let forgotten: string[];
   let fetched: { connectionId: string; items: FetchItem[] }[];
   let refuse: string | null;
+  let inUse: boolean;
   let leftOut: LeftOutStore;
   let waiting: WaitingClones;
 
@@ -684,7 +692,12 @@ describe('a brain with a project page', () => {
 
   /** The keeper's brain at skills version 20 with a project page and repository pages, pushed to the server. */
   async function keeperDescribes(
-    o: { project?: string; templatesVersion?: number } = {},
+    o: {
+      project?: string;
+      templatesVersion?: number;
+      tracker?: ProjectFacts['tracker'];
+      name?: string;
+    } = {},
   ) {
     const keeper = path.join(root, 'keeper');
     await writeShared(
@@ -703,8 +716,8 @@ describe('a brain with a project page', () => {
       o.project ??
         writeProjectPage(
           {
-            name: 'Webshop',
-            tracker: {
+            name: o.name ?? 'Webshop',
+            tracker: o.tracker ?? {
               kind: 'azure-devops',
               organization: 'customer',
               project: 'Webshop',
@@ -774,7 +787,9 @@ describe('a brain with a project page', () => {
         },
         forget: async (id) => {
           forgotten.push(id);
+          if (inUse) return false;
           conns = conns.filter((c) => c.id !== id);
+          return true;
         },
         repos: () => [],
         remoteUrl: async () => null,
@@ -794,9 +809,22 @@ describe('a brain with a project page', () => {
     forgotten = [];
     fetched = [];
     refuse = null;
+    inUse = false;
     home = null;
     leftOut = new LeftOutStore(path.join(userData, 'project-left-out.json'));
     waiting = new WaitingClones(path.join(userData, 'brains-joining'));
+  });
+
+  /** What the join screen sends back: the preview's clone and what it showed, and the person's choices. */
+  const choose = (
+    p: JoinPreview,
+    over: Partial<JoinProjectChoice> = {},
+  ): JoinProjectChoice => ({
+    joinKey: p.joinKey,
+    seen: p.projectPage?.seen,
+    fetch: [],
+    leaveOut: [],
+    ...over,
   });
 
   it('joins a version 20 brain with no connection: makes it from the page, fetches the ticked repositories, keeps the left-out', async () => {
@@ -804,8 +832,10 @@ describe('a brain with a project page', () => {
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
     expect(p.connectionId).toBeNull();
+    expect(p.joinKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(p.projectPage?.facts?.name).toBe('Webshop');
     expect(p.projectPage?.problems).toEqual([]);
+    expect(p.projectPage?.differs).toBeNull();
     expect(p.projectPage?.bots).toBe(2);
     // The preview checks the token for the page's organization and makes nothing.
     expect(p.projectPage?.connection).toEqual({
@@ -824,16 +854,21 @@ describe('a brain with a project page', () => {
     expect(rows[1].problems.map((x) => x.message)).toEqual([
       'Shellie fetches a repository only from an https or ssh address.',
     ]);
-    expect(await waitingFolders()).toHaveLength(1);
+    expect(await waitingFolders()).toEqual([p.joinKey]);
     expect(brains.list()).toEqual([]);
+    // A second preview of this screen uses its clone again.
+    expect(
+      (await previewJoin(d, customerLink, { pat: PAT, joinKey: p.joinKey }))
+        .joinKey,
+    ).toBe(p.joinKey);
 
     const b = await joinBrain(d, customerLink, {
       pat: PAT,
-      project: {
+      project: choose(p, {
         // The tool's address is not https or ssh: it is never handed to the queue, ticked or not.
         fetch: ['github.com/acme/api', 'example.com/acme/tool'],
         leaveOut: ['github.com/acme/web', 'github.com/elsewhere/x'],
-      },
+      }),
     });
     expect(savedConnections).toMatchObject([
       {
@@ -844,6 +879,7 @@ describe('a brain with a project page', () => {
       },
     ]);
     expect(b.connectionId).toBe('made-1');
+    expect(b.project).toBe('Webshop');
     expect(brains.list().map((x) => x.id)).toEqual([b.id]);
     expect(fetched).toEqual([
       {
@@ -870,6 +906,64 @@ describe('a brain with a project page', () => {
     expect(forgotten).toEqual([]);
   });
 
+  it('refuses when the project changed since the preview, making nothing', async () => {
+    await keeperDescribes();
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    // The keeper points the page at another organization; the join's own clone sees it.
+    await keeperDescribes({
+      tracker: {
+        kind: 'azure-devops',
+        organization: 'other',
+        project: 'Webshop',
+      },
+    });
+    await expect(
+      joinBrain(d, customerLink, {
+        pat: PAT,
+        project: choose(p, { joinKey: undefined }),
+      }),
+    ).rejects.toThrow('The project changed since you looked. Look again.');
+    // Without what was shown the join does not act either.
+    await expect(
+      joinBrain(d, customerLink, {
+        pat: PAT,
+        project: { fetch: [], leaveOut: [] },
+      }),
+    ).rejects.toThrow('The project changed since you looked. Look again.');
+    expect(checked.map((c) => c.organizationUrl)).toEqual([
+      'https://dev.azure.com/customer',
+    ]);
+    expect(savedConnections).toEqual([]);
+    expect(brains.list()).toEqual([]);
+    expect(await brainFolders()).toEqual([]);
+  });
+
+  it("says so when the preview's clone is gone mid-read, never reading it as an older brain", async () => {
+    await keeperDescribes();
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    // Another screen cannot remove it (its key is this screen's): a folder that went away by other means is an error.
+    await waiting.abandon(randomUUID());
+    expect(await waitingFolders()).toEqual([p.joinKey]);
+    const gone = new WaitingClones(path.join(userData, 'brains-joining'));
+    const real = gone.take.bind(gone);
+    vi.spyOn(gone, 'take').mockImplementation(async (key, of) => {
+      const dir = await real(key, of);
+      if (dir) await fs.rm(dir, { recursive: true, force: true });
+      return dir;
+    });
+    await expect(
+      joinBrain(
+        projectDeps({ project: { ...projectDeps().project!, waiting: gone } }),
+        customerLink,
+        { pat: PAT, project: choose(p, { joinKey: undefined }) },
+      ),
+    ).rejects.toThrow("Shellie's copy of the brain for this join is gone");
+    expect(savedConnections).toEqual([]);
+    expect(brains.list()).toEqual([]);
+  });
+
   it('records the brain on the connection already there, making nothing', async () => {
     await keeperDescribes();
     conns = [conn({ id: 'c1' })];
@@ -880,12 +974,48 @@ describe('a brain with a project page', () => {
       connectionId: 'c1',
     });
     expect(p.connectionId).toBe('c1');
-    const b = await joinBrain(d, customerLink, {
-      project: { fetch: [], leaveOut: [] },
-    });
+    const b = await joinBrain(d, customerLink, { project: choose(p) });
     expect(b.connectionId).toBe('c1');
     expect(savedConnections).toEqual([]);
     expect(fetched).toEqual([]);
+  });
+
+  it("records a GitHub-tracked brain kept in Azure DevOps under the connection's project, where a task finds it", async () => {
+    await keeperDescribes({
+      tracker: { kind: 'github', owner: 'acme', board: 3 },
+      name: 'Shop',
+    });
+    conns = [
+      conn({
+        id: 'g1',
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: 'Shop board',
+        github: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: { id: 'PVT_1', number: 3, title: 'Shop board' },
+        } as Connection['github'],
+      }),
+    ];
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    expect(p.projectPage?.connection).toEqual({
+      state: 'there',
+      connectionId: 'g1',
+    });
+    expect(p.projectPage?.differs).toBe(
+      'This brain was made for Webshop. Its project page says Shop.',
+    );
+    const b = await joinBrain(d, customerLink, {
+      pat: PAT,
+      project: choose(p),
+    });
+    expect(b).toMatchObject({ connectionId: 'g1', project: 'Shop board' });
+    expect(taskBrainOf(brains, 'g1', null, () => 'Shop board')?.id).toBe(b.id);
+    expect((await previewJoin(d, customerLink, { pat: PAT })).alreadyHave).toBe(
+      true,
+    );
   });
 
   it('joins a brain with older skills as today, and needs the project added first', async () => {
@@ -893,9 +1023,9 @@ describe('a brain with a project page', () => {
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
     expect(p.projectPage).toBeNull();
-    await expect(joinBrain(d, customerLink, { pat: PAT })).rejects.toThrow(
-      'Add the Webshop project in Shellie first',
-    );
+    await expect(
+      joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
+    ).rejects.toThrow('Add the Webshop project in Shellie first');
     expect(checked).toEqual([]);
     expect(brains.list()).toEqual([]);
     expect(await brainFolders()).toEqual([]);
@@ -918,7 +1048,7 @@ describe('a brain with a project page', () => {
     await expect(
       joinBrain(d, customerLink, {
         pat: PAT,
-        project: { fetch: ['github.com/acme/api'], leaveOut: [] },
+        project: choose(p, { fetch: ['github.com/acme/api'] }),
       }),
     ).rejects.toThrow(/^The project page does not fit its form\./);
     expect(checked).toEqual([]);
@@ -940,7 +1070,7 @@ describe('a brain with a project page', () => {
       where: 'customer on Azure DevOps',
     });
     await expect(
-      joinBrain(d, companyLink, { project: { fetch: [], leaveOut: [] } }),
+      joinBrain(d, companyLink, { project: choose(p) }),
     ).rejects.toThrow('Sign in for customer on Azure DevOps');
     expect(savedConnections).toEqual([]);
     expect(brains.list()).toEqual([]);
@@ -951,11 +1081,7 @@ describe('a brain with a project page', () => {
     });
     expect(again.projectPage?.connection?.state).toBe('would-be-made');
     const b = await joinBrain(d, companyLink, {
-      project: {
-        signInForTracker: { pat: PAT },
-        fetch: [],
-        leaveOut: [],
-      },
+      project: choose(again, { signInForTracker: { pat: PAT } }),
     });
     expect(b.connectionId).toBe('made-1');
     // The brain home's token went only to the brain's organization.
@@ -965,14 +1091,14 @@ describe('a brain with a project page', () => {
   it('removes the connection it made when the brain cannot be recorded, and a second join of the link works', async () => {
     await keeperDescribes();
     const d = projectDeps();
-    await previewJoin(d, customerLink, { pat: PAT });
+    const p = await previewJoin(d, customerLink, { pat: PAT });
     const add = vi
       .spyOn(brains, 'add')
       .mockRejectedValueOnce(new Error('disk full'));
     await expect(
       joinBrain(d, customerLink, {
         pat: PAT,
-        project: { fetch: ['github.com/acme/api'], leaveOut: [] },
+        project: choose(p, { fetch: ['github.com/acme/api'] }),
       }),
     ).rejects.toThrow('disk full');
     expect(forgotten).toEqual(['made-1']);
@@ -982,30 +1108,43 @@ describe('a brain with a project page', () => {
     expect(await brainFolders()).toEqual([]);
     expect(await waitingFolders()).toEqual([]);
     add.mockRestore();
+    // The preview's clone went with the failed join: this join clones again, and its commit is the one shown.
     const b = await joinBrain(d, customerLink, {
       pat: PAT,
-      project: { fetch: ['github.com/acme/api'], leaveOut: [] },
+      project: choose(p, { fetch: ['github.com/acme/api'] }),
     });
     expect(b.connectionId).toBe('made-2');
     expect(fetched.map((f) => f.connectionId)).toEqual(['made-2']);
+  });
+
+  it('keeps a connection it made that is in use by now, and says the brain was not joined', async () => {
+    await keeperDescribes();
+    inUse = true;
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    vi.spyOn(brains, 'add').mockRejectedValueOnce(new Error('disk full'));
+    await expect(
+      joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
+    ).rejects.toThrow(
+      'disk full The project is connected on this computer now; the brain was not joined.',
+    );
+    expect(forgotten).toEqual(['made-1']);
+    expect(conns.map((c) => c.id)).toEqual(['made-1']);
+    expect(brains.list()).toEqual([]);
+    expect(await brainFolders()).toEqual([]);
   });
 
   it('makes nothing when the sign-in is refused', async () => {
     await keeperDescribes();
     refuse = 'This token cannot open the project.';
     const d = projectDeps();
-    expect(
-      (await previewJoin(d, customerLink, { pat: PAT })).projectPage
-        ?.connection,
-    ).toEqual({
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    expect(p.projectPage?.connection).toEqual({
       state: 'refused',
       message: 'This token cannot open the project.',
     });
     await expect(
-      joinBrain(d, customerLink, {
-        pat: PAT,
-        project: { fetch: [], leaveOut: [] },
-      }),
+      joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
     ).rejects.toThrow('This token cannot open the project.');
     expect(conns).toEqual([]);
     expect(brains.list()).toEqual([]);
@@ -1022,15 +1161,15 @@ describe('a brain with a project page', () => {
     const p = await previewJoin(d, customerLink);
     expect(p.projectPage?.connection?.state).toBe('several');
     await expect(
-      joinBrain(d, customerLink, { project: { fetch: [], leaveOut: [] } }),
+      joinBrain(d, customerLink, { project: choose(p) }),
     ).rejects.toThrow(/Choose the one/);
     await expect(
       joinBrain(d, customerLink, {
-        project: { connectionId: 'c9', fetch: [], leaveOut: [] },
+        project: choose(p, { joinKey: undefined, connectionId: 'c9' }),
       }),
     ).rejects.toThrow("That connection is not the project page's tracker.");
     const b = await joinBrain(d, customerLink, {
-      project: { connectionId: 'c2', fetch: [], leaveOut: [] },
+      project: choose(p, { joinKey: undefined, connectionId: 'c2' }),
     });
     expect(b.connectionId).toBe('c2');
     expect(savedConnections).toEqual([]);
@@ -1056,11 +1195,11 @@ describe('a brain with a project page', () => {
     ]);
   });
 
-  it('removes the waiting clone when the person stops', async () => {
+  it('removes the waiting clone when its screen closes', async () => {
     await keeperDescribes();
-    await previewJoin(projectDeps(), customerLink, { pat: PAT });
-    expect(await waitingFolders()).toHaveLength(1);
-    await waiting.abandon();
+    const p = await previewJoin(projectDeps(), customerLink, { pat: PAT });
+    expect(await waitingFolders()).toEqual([p.joinKey]);
+    await waiting.abandon(p.joinKey ?? '');
     expect(await waitingFolders()).toEqual([]);
     expect(brains.list()).toEqual([]);
   });

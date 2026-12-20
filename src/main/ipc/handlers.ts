@@ -1141,15 +1141,27 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
-   * Removes a connection a join made a moment ago, when the join failed after: nothing was linked to it yet (no
-   * repository, no brain), so it only goes.
+   * Removes a connection a join made a moment ago, when the join failed after, unless something uses it by now: a
+   * repository, a task, a brain, its bots' settings or a fetch. True when it was removed.
    */
-  const forgetMadeConnection = async (id: string) => {
+  const forgetMadeConnection = async (id: string): Promise<boolean> => {
+    const repos = s.repos.list();
+    const fetches = await s.projects?.['project:fetchStates'](id).catch(
+      () => ({}),
+    );
+    const used =
+      repos.some((r) => r.connectionId === id) ||
+      s.store.state.tasks.some((t) => taskConnectionId(t, repos) === id) ||
+      brain.store.list().some((b) => b.connectionId === id) ||
+      id in s.settings.get().bots.projects ||
+      Object.keys(fetches ?? {}).length > 0;
+    if (used) return false;
     await s.connections.remove(id);
     s.trackers.invalidate(id);
     dropTypes(id);
     connectionsChanged();
     s.projectGone?.(id, 'connection');
+    return true;
   };
 
   /**

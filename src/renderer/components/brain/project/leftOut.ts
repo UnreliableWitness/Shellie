@@ -57,6 +57,8 @@ export async function setLeftOut(
   identity: string,
   out: boolean,
 ): Promise<Set<string>> {
+  // The window's old list goes to main first: a change before it would make main drop it.
+  if (!known.has(brainId)) await loadLeftOut(brainId);
   const ids = await api().invoke(
     'brain:project:setLeftOut',
     brainId,

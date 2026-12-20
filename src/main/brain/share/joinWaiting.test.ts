@@ -29,67 +29,67 @@ afterEach(async () => {
 });
 
 describe('WaitingClones', () => {
-  it('clones a link once, and the join takes the clone away', async () => {
-    const a = await waiting.get('link-a', make);
-    expect(await waiting.get('link-a', make)).toBe(a);
+  it('clones a link once per preview, and the join takes the clone away', async () => {
+    const a = await waiting.get(undefined, 'link-a', make);
+    expect(await waiting.get(a.key, 'link-a', make)).toEqual(a);
     expect(made).toBe(1);
-    expect(await waiting.take('link-b')).toBeNull();
-    expect(await waiting.take('link-a')).toBe(a);
-    expect(await waiting.take('link-a')).toBeNull();
+    expect(await waiting.take(a.key, 'link-b')).toBeNull();
+    // A take of another link's clone under that key removes it: the key named it, and it is not this link's.
+    const b = await waiting.get(undefined, 'link-a', make);
+    expect(await waiting.take(b.key, 'link-a')).toBe(b.dir);
+    expect(await waiting.take(b.key, 'link-a')).toBeNull();
   });
 
-  it('makes one clone for two previews at once', async () => {
-    const [a, b] = await Promise.all([
-      waiting.get('link-a', make),
-      waiting.get('link-a', make),
-    ]);
-    expect(a).toBe(b);
-    expect(made).toBe(1);
+  it("keeps two join screens' clones apart", async () => {
+    const a = await waiting.get(undefined, 'link-a', make);
+    const b = await waiting.get(undefined, 'link-b', make);
+    expect(a.key).not.toBe(b.key);
+    await waiting.abandon(b.key);
+    expect(await left()).toEqual([a.key]);
+    expect(await waiting.take(a.key, 'link-a')).toBe(a.dir);
   });
 
-  it("removes one link's clone when another link is previewed", async () => {
-    const a = await waiting.get('link-a', make);
-    const b = await waiting.get('link-b', make);
-    expect(await left()).toEqual([path.basename(b)]);
-    expect(a).not.toBe(b);
+  it("removes a screen's own clone when it previews another link", async () => {
+    const a = await waiting.get(undefined, 'link-a', make);
+    const b = await waiting.get(a.key, 'link-b', make);
+    expect(b.key).not.toBe(a.key);
+    expect(await left()).toEqual([b.key]);
   });
 
-  it('removes the clone when the person stops, and only that link when a key is given', async () => {
-    await waiting.get('link-a', make);
-    await waiting.abandon('link-b');
-    expect(await left()).toHaveLength(1);
-    await waiting.abandon('link-a');
-    expect(await left()).toEqual([]);
-    await waiting.get('link-a', make);
-    await waiting.abandon();
+  it('removes only the clone the key names when the screen closes', async () => {
+    const a = await waiting.get(undefined, 'link-a', make);
+    await waiting.abandon('00000000-0000-0000-0000-000000000000');
+    await waiting.abandon('../escape');
+    expect(await left()).toEqual([a.key]);
+    await waiting.abandon(a.key);
     expect(await left()).toEqual([]);
   });
 
   it('leaves no folder when the clone fails, and clones again next time', async () => {
     await expect(
-      waiting.get('link-a', async (dir) => {
+      waiting.get(undefined, 'link-a', async (dir) => {
         await fs.mkdir(dir);
         throw new Error('offline');
       }),
     ).rejects.toThrow('offline');
     expect(await left()).toEqual([]);
-    await waiting.get('link-a', make);
+    await waiting.get(undefined, 'link-a', make);
     expect(await left()).toHaveLength(1);
   });
 
   it('clones again when the waiting folder is gone', async () => {
-    const a = await waiting.get('link-a', make);
-    await fs.rm(a, { recursive: true });
-    await waiting.get('link-a', make);
+    const a = await waiting.get(undefined, 'link-a', make);
+    await fs.rm(a.dir, { recursive: true });
+    const b = await waiting.get(a.key, 'link-a', make);
     expect(made).toBe(2);
+    expect(await waiting.take(a.key, 'link-a')).toBeNull();
+    expect(await waiting.take(b.key, 'link-a')).toBe(b.dir);
   });
 
-  it('removes clones older than a day at start, keeping newer ones', async () => {
+  it("removes every clone an earlier run left at start, keeping this run's", async () => {
     await fs.mkdir(path.join(root, 'old'), { recursive: true });
-    await fs.mkdir(path.join(root, 'new'));
-    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60_000);
-    await fs.utimes(path.join(root, 'old'), twoDaysAgo, twoDaysAgo);
+    const a = await waiting.get(undefined, 'link-a', make);
     await waiting.sweep();
-    expect(await left()).toEqual(['new']);
+    expect(await left()).toEqual([a.key]);
   });
 });

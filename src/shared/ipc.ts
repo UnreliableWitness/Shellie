@@ -1319,10 +1319,15 @@ export type Channels = {
    * What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's
    * organization (never stored here). Once the brain opens it is cloned to a waiting place and its project page read
    * (`projectPage`), with the tracker connection as `signInForTracker` (or the link's token) would find or make it;
-   * nothing is made.
+   * nothing is made. `joinKey`: the clone this screen's last preview left waiting, used again when it is of this link.
    */
   'brain:previewJoin': {
-    args: [link: string, pat?: string, signInForTracker?: SignInForProject];
+    args: [
+      link: string,
+      pat?: string,
+      signInForTracker?: SignInForProject,
+      joinKey?: string,
+    ];
     result: JoinPreview;
   };
   /**
@@ -1341,8 +1346,8 @@ export type Channels = {
     ];
     result: BrainView;
   };
-  /** The person stopped joining: the brain's clone waiting for the join is removed. */
-  'brain:abandonJoin': { args: []; result: void };
+  /** The join screen closed: the brain's clone its preview left waiting (`JoinPreview.joinKey`) is removed, no other. */
+  'brain:abandonJoin': { args: [joinKey: string]; result: void };
   /**
    * Shellie's own sign-in to GitHub (the device flow): asks GitHub a code, opens its page in the browser and
    * follows it; how it goes arrives as `brain:githubSignIn` events. The token never leaves main.

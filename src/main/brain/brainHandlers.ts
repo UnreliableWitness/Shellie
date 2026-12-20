@@ -493,6 +493,8 @@ const JoinChoiceSchema = z
     connectionId: z.string().min(1).max(200).optional(),
     fetch: IdentitiesSchema,
     leaveOut: IdentitiesSchema,
+    joinKey: z.string().max(100).optional(),
+    seen: z.string().max(200).optional(),
   })
   .strict();
 const ARCHIVED =
@@ -844,6 +846,7 @@ export function createBrainHandlers(
   // A brain being joined waits here between the preview and the join; what an earlier run left goes after a day.
   const waiting = new WaitingClones(path.join(d.userData, WAITING_FOLDER));
   if (d.projectJoin)
+    // Nothing of an earlier run can ask for its clones: every one goes.
     void waiting
       .sweep()
       .catch((e: unknown) =>
@@ -2070,9 +2073,10 @@ export function createBrainHandlers(
             )
           : takeOver(d.git, dir, me, now());
       }),
-    'brain:previewJoin': async (link, pat, signInForTracker) => {
+    'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
       const p = await previewJoin(joinDeps, link, {
         pat,
+        joinKey: z.string().max(100).optional().parse(joinKey),
         signInForTracker: SignInForTrackerSchema.parse(signInForTracker),
       });
       const problem = p.github?.problem?.kind;
@@ -2103,7 +2107,8 @@ export function createBrainHandlers(
       return view(b);
     },
     'brain:pendingJoin': async () => d.takePendingJoin?.() ?? null,
-    'brain:abandonJoin': () => waiting.abandon(),
+    'brain:abandonJoin': (joinKey) =>
+      waiting.abandon(z.string().max(100).parse(joinKey)),
     'brain:project:leftOut': (id, fromWindow) =>
       leftOut.get(
         z.string().min(1).parse(id),
@@ -2399,6 +2404,11 @@ export const TEAMS_FAILED_PUBLIC =
 export const PROJECT_FAILED_PUBLIC =
   'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
 
+/** What telemetry gets when a join fails: its reason can name an organization, owner, project or keeper. */
+export const JOIN_FAILED_PUBLIC =
+  'A join call failed; its reason can name an organization, owner, project or person, so it is not sent.';
+const JOIN_CHANNEL = /^brain:(previewJoin|join)$/;
+
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
   /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
@@ -2417,7 +2427,9 @@ function privateErrors<H extends object>(handlers: H): H {
         ? PROJECT_FAILED_PUBLIC
         : TEAMS_CHANNEL.test(channel)
           ? TEAMS_FAILED_PUBLIC
-          : null;
+          : JOIN_CHANNEL.test(channel)
+            ? JOIN_FAILED_PUBLIC
+            : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

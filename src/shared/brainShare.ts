@@ -437,6 +437,12 @@ export type JoinPreview = {
    * (`project` is the customer project's name.)
    */
   projectPage?: JoinProject | null;
+  /**
+   * The brain's clone this preview left waiting for the join: sent back with the next preview, the join
+   * (`JoinProjectChoice.joinKey`) and `brain:abandonJoin`. Absent when no clone waits (with `projectPage`).
+   * `connectionId` above is origin.json's match until `projectPage.connection` says `there`: use `projectPage`.
+   */
+  joinKey?: string;
 };
 
 /** One repository page of the project, as the join shows it. */
@@ -465,6 +471,13 @@ export type JoinProject = {
   repositories: JoinProjectRepository[];
   /** How many bots the page names: shown, never switched on by the join. */
   bots: number;
+  /**
+   * One sentence when origin.json names another project than the page ("This brain was made for X. Its project page
+   * says Y."): the join goes by the page. Null when they agree.
+   */
+  differs: string | null;
+  /** What was shown, sent back with the join (`JoinProjectChoice.seen`): the join refuses when it changed. */
+  seen: string;
 };
 
 /** What the person chose on the join screen for a brain with a project page (`brain:join`). */
@@ -477,6 +490,10 @@ export type JoinProjectChoice = {
   fetch: string[];
   /** The identities left out on this computer. */
   leaveOut: string[];
+  /** `JoinPreview.joinKey`: the clone the preview made, moved in rather than made again. */
+  joinKey?: string;
+  /** `JoinProject.seen` of the preview the person confirmed; required for a brain with a project page. */
+  seen?: string;
 };
 
 /** A shared brain found in a connection's project (the Join card). */

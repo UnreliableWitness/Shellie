@@ -482,7 +482,7 @@ export function BrainProject({
     setRelateError(null);
     try {
       await api().invoke('brain:project:relate', brainId, [
-        ...readLeftOut(brainId),
+        ...(await loadLeftOut(brainId)),
       ]);
     } catch (e) {
       setRelateError(plainRemoteMessage(errorMessage(e)));

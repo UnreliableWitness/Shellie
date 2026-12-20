@@ -1,8 +1,9 @@
 /**
- * The waiting place of a brain being joined (`<userData>/brains-joining/<id>`): the preview clones the brain there to
- * read its project pages, and the join moves that clone into `brains/` instead of cloning again. One clone waits at a
- * time: a preview of another link removes the one before, the person stopping removes it, and a clone left by an
- * earlier run of the app is removed at start when it is older than a day.
+ * The waiting place of the brains being joined (`<userData>/brains-joining/<key>`): a preview clones the brain there
+ * to read its project pages, and the join takes that clone out and moves it into `brains/` instead of cloning again.
+ * Each clone belongs to the one preview that made it, by its key (`joinKey`): one join screen never removes or reads
+ * another's. A screen's preview of another link removes its own clone before, the screen closing removes it, and at
+ * start every clone an earlier run left is removed (nothing can ask for it any more).
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -12,82 +13,90 @@ import { pathExists as exists, removeTree } from '../../fsRetry';
 
 /** The folder under the data folder where the clones wait. */
 export const WAITING_FOLDER = 'brains-joining';
-const DAY_MS = 24 * 60 * 60_000;
+
+/** A key from the window is a uuid, never a path. */
+const KEY = /^[0-9a-f-]{36}$/;
 
 export class WaitingClones {
-  private current: { key: string; dir: string } | null = null;
-  /** One step at a time: two previews of a link never clone it twice, a join never takes a clone being made. */
+  /** Each waiting clone by its key: what it is a clone of (the link and the brain's address) and its folder. */
+  private readonly clones = new Map<string, { of: string; dir: string }>();
+  /** One step at a time: a join never takes a clone being made, two asks never clone one key twice. */
   private lock: Promise<unknown> = Promise.resolve();
 
   /** `root`: `<userData>/brains-joining`. */
   constructor(private readonly root: string) {}
 
   /**
-   * The waiting clone of `key` (the link and the brain's address), made by `make` into an empty new folder when there
-   * is none. Another key's clone is removed first. A `make` that fails leaves no folder.
+   * The waiting clone of `of` that `key` names, when it is still there; else a new one made by `make` into an empty
+   * folder under a new key (the clone `key` named before, of another link or gone, is removed). A `make` that fails
+   * leaves no folder.
    */
-  get(key: string, make: (dir: string) => Promise<void>): Promise<string> {
+  get(
+    key: string | undefined,
+    of: string,
+    make: (dir: string) => Promise<void>,
+  ): Promise<{ key: string; dir: string }> {
     return this.locked(async () => {
-      if (this.current?.key === key) {
-        if (await exists(this.current.dir)) return this.current.dir;
-        this.current = null;
-      }
-      await this.drop();
+      const was = key === undefined ? undefined : this.clones.get(key);
+      if (key !== undefined && was?.of === of && (await exists(was.dir)))
+        return { key, dir: was.dir };
+      if (key !== undefined) await this.drop(key);
       await fs.mkdir(this.root, { recursive: true });
-      const dir = path.join(this.root, randomUUID());
+      const made = randomUUID();
+      const dir = path.join(this.root, made);
       try {
         await make(dir);
       } catch (e) {
         await removeTree(dir).catch(() => undefined);
         throw e;
       }
-      this.current = { key, dir };
-      return dir;
+      this.clones.set(made, { of, dir });
+      return { key: made, dir };
     });
   }
 
-  /** Takes the waiting clone of `key` away from the waiting place (the join moves it); null when there is none. */
-  take(key: string): Promise<string | null> {
+  /**
+   * Takes the clone `key` names out of the waiting place (the join then owns the folder: it moves or removes it);
+   * null when there is none of `of` under that key.
+   */
+  take(key: string | undefined, of: string): Promise<string | null> {
     return this.locked(async () => {
-      if (this.current?.key !== key) return null;
-      const { dir } = this.current;
-      this.current = null;
-      return (await exists(dir)) ? dir : null;
+      const was = key === undefined ? undefined : this.clones.get(key);
+      if (key === undefined || !was) return null;
+      this.clones.delete(key);
+      if (was.of === of && (await exists(was.dir))) return was.dir;
+      await removeTree(was.dir).catch(() => undefined);
+      return null;
     });
   }
 
-  /** The person stopped, or the join of `key` failed (then only that link's clone): the waiting clone goes. */
-  abandon(key?: string): Promise<void> {
-    return this.locked(async () => {
-      if (key === undefined || this.current?.key === key) await this.drop();
-    });
+  /** The join screen that made the clone closed: its clone goes, and no other. */
+  abandon(key: string): Promise<void> {
+    return this.locked(() => this.drop(key));
   }
 
-  /** At start: removes the clones an earlier run left that are older than a day. */
-  sweep(now: number = Date.now()): Promise<void> {
+  /** At start: removes every clone an earlier run left (no preview of this run holds it). */
+  sweep(): Promise<void> {
     return this.locked(async () => {
+      const held = new Set([...this.clones.values()].map((c) => c.dir));
       const names = await fs.readdir(this.root).catch(() => [] as string[]);
       for (const name of names) {
         const dir = path.join(this.root, name);
-        if (dir === this.current?.dir) continue;
-        const at = await fs.stat(dir).then(
-          (s) => s.mtimeMs,
-          () => null,
+        if (held.has(dir)) continue;
+        await removeTree(dir).catch((e: unknown) =>
+          console.warn(
+            '[brain] an old waiting clone was not removed',
+            errorMessage(e),
+          ),
         );
-        if (at !== null && now - at > DAY_MS)
-          await removeTree(dir).catch((e: unknown) =>
-            console.warn(
-              '[brain] an old waiting clone was not removed',
-              errorMessage(e),
-            ),
-          );
       }
     });
   }
 
-  private async drop(): Promise<void> {
-    const was = this.current;
-    this.current = null;
+  private async drop(key: string): Promise<void> {
+    if (!KEY.test(key)) return;
+    const was = this.clones.get(key);
+    this.clones.delete(key);
     if (was)
       await removeTree(was.dir).catch((e: unknown) =>
         console.warn(

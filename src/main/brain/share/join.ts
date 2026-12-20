@@ -2,7 +2,7 @@
  * Join (the shared-brains spec, "Join"): a colleague opens a `shellie://join?…` link, or the card of a brain in their
  * customer project, and Shellie clones the shared brain and records it on their own connection.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -116,11 +116,14 @@ export type JoinDeps = {
 /** What the join needs to set up the project its brain's project page describes. */
 export type JoinProjectDeps = {
   /** The waiting place of the brain's clone between the preview and the join. */
-  waiting: Pick<WaitingClones, 'get' | 'take' | 'abandon'>;
+  waiting: Pick<WaitingClones, 'get' | 'take'>;
   /** What `connectionForProject` needs: the connect screens' check and save. */
   connection: ConnectionForProjectDeps;
-  /** Removes a connection the join made, when a later step of the join fails. */
-  forget: (connectionId: string) => Promise<void>;
+  /**
+   * A later step of the join failed: removes the connection the join made unless something uses it by now (a
+   * repository, task, brain, bot setting or fetch); true when it was removed.
+   */
+  forget: (connectionId: string) => Promise<boolean>;
   /** The registered repositories: one whose remote is a page's repository is here already. */
   repos: () => { path: string }[];
   /** A folder's `origin` remote (`gitRemoteUrl`). */
@@ -401,7 +404,12 @@ async function inspect(
 export async function previewJoin(
   d: JoinDeps,
   link: string,
-  o: { pat?: string; signInForTracker?: SignInForProject } = {},
+  o: {
+    pat?: string;
+    signInForTracker?: SignInForProject;
+    /** The clone this join screen's last preview made (`JoinPreview.joinKey`): used again when it is of this link. */
+    joinKey?: string;
+  } = {},
 ): Promise<JoinPreview> {
   const i = await inspect(d, link, o.pat);
   if (i.needsToken)
@@ -426,37 +434,45 @@ export async function previewJoin(
     ...(i.github ? { github: i.github } : {}),
   };
   if (!d.project || i.alreadyHave) return preview;
+  const w = await waitingClone(d, d.project, link, i, o.joinKey);
   const projectPage = await previewProject(
     d,
     d.project,
-    link,
+    w.dir,
     i,
     o.signInForTracker,
   );
   const c = projectPage?.connection;
-  if (c?.state !== 'there') return { ...preview, projectPage };
+  const there =
+    c?.state === 'there'
+      ? d.connections.list().find((x) => x.id === c.connectionId)
+      : undefined;
+  if (!there) return { ...preview, joinKey: w.key, projectPage };
+  // The brain goes on the page's connection, under that connection's project (see `joinBrain`).
   return {
     ...preview,
+    joinKey: w.key,
     projectPage,
-    connectionId: c.connectionId,
-    alreadyHave: haveBrain(d, c.connectionId, i.origin.project),
+    connectionId: there.id,
+    alreadyHave: haveBrain(d, there.id, there.project),
   };
 }
 
 type Opened = Extract<Inspected, { needsToken: false }>;
 
-/** The key of a waiting clone: the link as given and the brain's address. */
-const waitingKey = (link: string, remoteUrl: string) =>
+/** What a waiting clone is of: the link as given and the brain's address. */
+const cloneOf = (link: string, remoteUrl: string) =>
   `${link.trim()}\n${remoteUrl}`;
 
-/** The brain's clone at the waiting place, made now when none waits for this link. */
+/** The brain's clone at the waiting place: the one `key` names when it is of this link, else a new one. */
 function waitingClone(
   d: JoinDeps,
   p: JoinProjectDeps,
   link: string,
   i: Opened,
-): Promise<string> {
-  return p.waiting.get(waitingKey(link, i.repo.remoteUrl), (dir) =>
+  key: string | undefined,
+): Promise<{ key: string; dir: string }> {
+  return p.waiting.get(key, cloneOf(link, i.repo.remoteUrl), (dir) =>
     clone(
       d.git,
       path.dirname(dir),
@@ -469,6 +485,33 @@ function waitingClone(
   );
 }
 
+/** The brain's copy went away between the preview and the join (or while it was read). */
+const COPY_GONE =
+  "Shellie's copy of the brain for this join is gone. Look again.";
+/** What the join would act on is not what the preview showed. */
+export const PROJECT_CHANGED =
+  'The project changed since you looked. Look again.';
+
+/**
+ * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
+ * of the waiting place, else a new one.
+ */
+async function joinClone(
+  d: JoinDeps,
+  p: JoinProjectDeps,
+  link: string,
+  i: Opened,
+  key: string | undefined,
+): Promise<string> {
+  const of = cloneOf(link, i.repo.remoteUrl);
+  const taken = await p.waiting.take(key, of);
+  if (taken) return taken;
+  const made = await waitingClone(d, p, link, i, undefined);
+  const dir = await p.waiting.take(made.key, of);
+  if (!dir) throw new Error(COPY_GONE);
+  return dir;
+}
+
 const NOT_FETCHABLE =
   'Shellie fetches a repository only from an https or ssh address.';
 const SAME_ADDRESS = 'Another repository page has the same address.';
@@ -476,7 +519,22 @@ const SAME_ADDRESS = 'Another repository page has the same address.';
 /** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
 type ProjectPages = Omit<JoinProject, 'connection'>;
 
-async function projectPagesIn(dir: string): Promise<ProjectPages | null> {
+/** The project's name as its page says it: the Azure DevOps project, or the project's own name for GitHub. */
+const pageProjectName = (f: NonNullable<JoinProject['facts']>) =>
+  f.tracker.kind === 'azure-devops' ? f.tracker.project : f.name;
+
+/**
+ * The project pages in the brain's clone `dir`. A folder that is gone or is no brain is an error, never an older
+ * brain. `seen` binds what the join acts on to what was shown: the clone's commit, the tracker and the repositories.
+ */
+async function projectPagesIn(
+  git: GitClient,
+  dir: string,
+  origin: Origin,
+): Promise<ProjectPages | null> {
+  if (!(await pathExists(dir))) throw new Error(COPY_GONE);
+  if (!(await isBrainFolder(dir))) throw new Error('This repo is not a brain');
+  const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
   const shared = await readShared(dir);
   if (!projectReady({ templatesVersion: shared?.templatesVersion ?? 0 }))
     return null;
@@ -508,14 +566,35 @@ async function projectPagesIn(dir: string): Promise<ProjectPages | null> {
     },
   );
   const read = readProjectPage(pages.project);
-  return read.ok
-    ? {
-        facts: read.facts,
-        problems: [],
-        repositories,
-        bots: read.facts.bots.length,
-      }
-    : { facts: null, problems: read.problems, repositories, bots: 0 };
+  const facts = read.ok ? read.facts : null;
+  const named = facts ? pageProjectName(facts) : null;
+  const hash = createHash('sha256')
+    .update(
+      JSON.stringify({
+        tracker: facts?.tracker ?? null,
+        name: facts?.name ?? null,
+        repositories: repositories.map((r) => [
+          r.identity,
+          r.address,
+          r.defaultBranch,
+          r.role,
+          r.problems.length,
+        ]),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 32);
+  return {
+    facts,
+    problems: read.ok ? [] : read.problems,
+    repositories,
+    bots: facts?.bots.length ?? 0,
+    differs:
+      named !== null && !sameName(named, origin.project)
+        ? `This brain was made for ${origin.project}. Its project page says ${named}.`
+        : null,
+    seen: `${head}:${hash}`,
+  };
 }
 
 /** The identities of the registered repositories whose folders are on this computer. */
@@ -550,11 +629,11 @@ async function trackerSignIn(
 async function previewProject(
   d: JoinDeps,
   p: JoinProjectDeps,
-  link: string,
+  dir: string,
   i: Opened,
   given: SignInForProject | undefined,
 ): Promise<JoinProject | null> {
-  const read = await projectPagesIn(await waitingClone(d, p, link, i));
+  const read = await projectPagesIn(d.git, dir, i.origin);
   if (!read) return null;
   const facts = read.facts;
   const [connection, here] = await Promise.all([
@@ -707,36 +786,44 @@ export async function joinBrain(
   const { origin } = i;
   const p = d.project;
   let read: ProjectPages | null = null;
+  let staged: string | null = null;
   let made: string | null = null;
   let brain: Brain;
   try {
     let connection: JoinConnection | null = i.connection;
-    read = p ? await projectPagesIn(await waitingClone(d, p, link, i)) : null;
+    // The slow work first: the brain's copy is there before any connection is made.
+    staged = p ? await joinClone(d, p, link, i, o.project?.joinKey) : null;
+    read = p && staged ? await projectPagesIn(d.git, staged, origin) : null;
     if (p && read) {
+      if (o.project?.seen !== read.seen) throw new Error(PROJECT_CHANGED);
       if (!read.facts) throw new Error(pageProblems(read.problems));
       const c = await projectConnection(
         p,
         read.facts,
-        await trackerSignIn(i, read.facts, o.project?.signInForTracker),
-        o.project?.connectionId,
+        await trackerSignIn(i, read.facts, o.project.signInForTracker),
+        o.project.connectionId,
       );
       if (c.made) made = c.id;
       connection = d.connections.list().find((x) => x.id === c.id) ?? null;
     }
     if (!connection) throw new NoConnectionError(origin.project);
-    brain = await joinAs(d, link, i, connection, o.pat);
+    // A brain with a project page goes under its connection's project: the one a task of that connection looks for.
+    brain = await joinAs(d, i, connection, {
+      pat: o.pat,
+      project: read ? connection.project : origin.project,
+      staged,
+    });
   } catch (e) {
-    // Nothing half made stays: the connection this join made, the clone waiting for it.
-    if (made)
-      await p
-        ?.forget(made)
-        .catch((r: unknown) =>
-          console.error(
-            '[brain] the connection the join made was not removed',
-            errorMessage(r),
-          ),
-        );
-    await p?.waiting.abandon(waitingKey(link, i.repo.remoteUrl));
+    // Nothing half made stays: the brain's copy, and the connection this join made unless something uses it now.
+    if (staged)
+      await fs
+        .rm(staged, { recursive: true, force: true, maxRetries: 5 })
+        .catch(() => undefined);
+    if (made && p && !(await p.forget(made).catch(() => false)))
+      throw new Error(
+        `${errorMessage(e)} The project is connected on this computer now; the brain was not joined.`,
+        { cause: e },
+      );
     throw e;
   }
   if (p && read)
@@ -747,32 +834,28 @@ export async function joinBrain(
 /** Records the brain on `connection`: the clone, the member line and its commit, the record (see `joinBrain`). */
 async function joinAs(
   d: JoinDeps,
-  link: string,
   i: Opened,
   connection: JoinConnection,
-  pat: string | undefined,
+  o: {
+    pat: string | undefined;
+    /** The project the brain is recorded under. */
+    project: string;
+    /** The brain's clone the join owns already: moved in, not made again. */
+    staged: string | null;
+  },
 ): Promise<Brain> {
   const { origin, repo } = i;
-  if (haveBrain(d, connection.id, origin.project))
+  const { pat, project, staged } = o;
+  if (haveBrain(d, connection.id, project))
     throw new Error('You already have a brain for this project');
-  return joinOnce(connection.id, origin.project, async () => {
+  return joinOnce(connection.id, project, async () => {
     const now = (d.now ?? (() => new Date()))();
     const id = randomUUID();
     const parent = path.join(d.userData, 'brains');
     const dir = path.join(parent, id);
     try {
       await fs.mkdir(parent, { recursive: true });
-      // The clone the preview made waits for this link: it is moved in, not made again.
-      const waited = await d.project?.waiting.take(
-        waitingKey(link, repo.remoteUrl),
-      );
-      if (waited)
-        await renameWithRetry(waited, dir).catch(async (e: unknown) => {
-          await fs
-            .rm(waited, { recursive: true, force: true })
-            .catch(() => undefined);
-          throw e;
-        });
+      if (staged) await renameWithRetry(staged, dir);
       else
         await clone(
           d.git,
@@ -798,7 +881,7 @@ async function joinAs(
         id,
         name: origin.name,
         connectionId: connection.id,
-        project: origin.project,
+        project,
         path: dir,
         wiki: shared?.wiki ?? null,
         templatesVersion: shared?.templatesVersion ?? 0,
@@ -828,7 +911,7 @@ async function joinAs(
         });
         await d.git.run(dir, ['add', '--', 'brain/members.json']);
         await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
-        if (haveBrain(d, connection.id, origin.project))
+        if (haveBrain(d, connection.id, project))
           throw new Error('You already have a brain for this project');
         const typedToken = pat?.trim();
         if (i.own?.signIn?.kind === 'token' && typedToken)
