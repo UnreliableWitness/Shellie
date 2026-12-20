@@ -509,7 +509,7 @@ describe("Shellie's modules", () => {
       'acme',
     ]);
     expect(ontology.types.repository.module).toBe('shellie-project');
-    expect(ontology.types.repository.file).toBe('repo-*');
+    expect(ontology.types.repository.file).toBeUndefined();
     expect(ontology.types.component.module).toBe('core');
     expect(ontology.relations.livesInRepository.module).toBe('shellie-project');
     expect(problems).toEqual([

@@ -81,7 +81,7 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 - When you delete or rename a page, fix the links to it and the front matter relations that point at it: a relation to a deleted page is removed, one to a renamed page takes the new path.
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
 - A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
-- A job never edits a project page (\`wiki/project.md\`) or a repository page (\`wiki/repo-*.md\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
+- A job never edits a project page (\`wiki/project.md\`, \`type: project\`) or a repository page (\`wiki/repo-*.md\`, \`type: repository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
 
 A page with records and relations:
 
@@ -605,12 +605,10 @@ types:
     kind: page
     icon: target
     description: "The project this brain is for: its tracker and the sign-ins a computer needs. One per brain."
-    file: project
   repository:
     kind: page
     icon: cube
     description: "One git repository of the project: its address, what it is for and what it needs."
-    file: repo-*
     fields:
       role: { values: [work, reference, sample] }
 

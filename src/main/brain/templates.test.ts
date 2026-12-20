@@ -581,11 +581,12 @@ describe("templates v20: Shellie's project module", () => {
   it('declares the project and repository pages, the roles and the relations', () => {
     expect(project.types.project).toMatchObject({
       kind: 'page',
-      file: 'project',
     });
+    // Matched by `type:` only: an older page that happens to be called project.md or repo-*.md is not one of them.
+    expect(project.types.project.file).toBeUndefined();
+    expect(project.types.repository.file).toBeUndefined();
     expect(project.types.repository).toMatchObject({
       kind: 'page',
-      file: 'repo-*',
       fields: { role: { values: ['work', 'reference', 'sample'] } },
     });
     for (const r of [
@@ -613,7 +614,7 @@ describe("templates v20: Shellie's project module", () => {
       "`ontology/core.yaml` and `ontology/shellie-project.yaml` are Shellie's and nobody edits them",
     );
     expect(schema).toContain(
-      'A job never edits a project page (`wiki/project.md`) or a repository page (`wiki/repo-*.md`)',
+      'A job never edits a project page (`wiki/project.md`, `type: project`) or a repository page (`wiki/repo-*.md`, `type: repository`)',
     );
   });
 });

@@ -36,8 +36,8 @@ describe("Shellie's project module as sentences", () => {
 
   it('reads as sentences a person can follow', () => {
     const { text } = toSentences(project, ontologyOf([project]));
-    expect(text).toContain('A project is a page, in files named project.');
-    expect(text).toContain('A repository is a page, in files named repo-*.');
+    expect(text).toContain('A project is a page.');
+    expect(text).toContain('A repository is a page.');
     expect(text).toContain(
       'Anything lives in repository any number of repositories.',
     );

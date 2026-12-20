@@ -12,7 +12,7 @@ import {
   outsideEdits,
 } from './health';
 import { applyTemplates, scaffoldBrain } from './scaffold';
-import { loadOntology } from './ontology/modules';
+import { loadOntology, typeOfPage } from './ontology/modules';
 import { validateOntology } from './ontology/validate';
 import { readPages } from './pages';
 import { addSource } from './sources';
@@ -83,6 +83,29 @@ describe('brainHealth', () => {
       from: 'wiki/component-a.md',
       to: 'wiki/component-b.md',
     });
+  });
+
+  it("does not take an older project.md or repo-*.md without type: as Shellie's kinds", async () => {
+    const managed = 'ontology/shellie-project.yaml';
+    await fs.rm(path.join(dir, managed));
+    const page = (name: string, extra: string) =>
+      `---\ntitle: ${name}\nsummary: About ${name}.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nAbout ${name}.\n`;
+    await write('wiki/project.md', page('Project', 'tracker: our own\n'));
+    await write('wiki/repo-notes.md', page('Repo notes', 'role: anything\n'));
+    await commit("Brain: v19 brain with pages named like Shellie's");
+    const before = (await brainHealth(dir, git, today, false)).ontology;
+
+    await applyTemplates(git, dir, 'Acme', [managed]);
+
+    expect((await brainHealth(dir, git, today, false)).ontology).toEqual(
+      before,
+    );
+    const { ontology } = await loadOntology(dir);
+    for (const path of ['wiki/project.md', 'wiki/repo-notes.md'])
+      expect(typeOfPage(ontology, { path, type: null })).toBeNull();
+    const check = validateOntology(ontology, [], await readPages(dir));
+    expect(check.counts.project?.count ?? 0).toBe(0);
+    expect(check.counts.repository?.count ?? 0).toBe(0);
   });
 
   it('reports a fresh brain as clean', async () => {
