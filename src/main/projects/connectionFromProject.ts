@@ -23,8 +23,6 @@ import { AdoError } from '../services/AdoClient';
 import { organizationOf, orgKeyOf } from '../services/azureRepos';
 import type { ConnectionStore } from '../services/ConnectionStore';
 
-export type { ConnectionForProject, SignInForProject };
-
 export type ConnectionForProjectDeps = {
   connections: Pick<ConnectionStore, 'list' | 'token'>;
   /** Everything the connect screens check before a save, writing nothing: the store's refusals, then the token's account. */
@@ -39,8 +37,10 @@ export type ConnectionForProjectDeps = {
 
 type Tracker = ProjectFacts['tracker'];
 
-/** A token and where it may go: a stored one only ever to its own connection's address. */
-/** `way`: how a given token came, for the save (a sign-in in Shellie, or typed). */
+/**
+ * A token and where it may go: a stored one only ever to its own connection's address. `way`: how a given token
+ * came, for the save (a sign-in in Shellie, or typed).
+ */
 type Token = {
   pat: string;
   organizationUrl: string | null;

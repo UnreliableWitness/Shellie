@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isGitAuthFailure, remoteHost } from '../../shared/gitAuth';
+import type { FetchStep } from '../../shared/projectFetch';
 import { checkAddress, remoteParts } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
@@ -31,7 +32,7 @@ export type FetchDeps = {
 };
 
 export type FetchProgress = {
-  step: 'connecting' | 'receiving' | 'checking-out';
+  step: FetchStep;
   percent: number | null;
 };
 

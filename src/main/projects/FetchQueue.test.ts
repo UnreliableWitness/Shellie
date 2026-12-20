@@ -65,6 +65,10 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
           }),
         );
       }),
+    // Tests that keep pass their own.
+    switchToManaged: async () => {
+      throw new Error('This test does not keep.');
+    },
     addManaged: async (folder, connectionId) => {
       registered.push({ folder, connectionId });
       const repo = {

@@ -12,7 +12,14 @@ import {
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
 import { gitRemoteUrl, REMOTE_READS_AT_ONCE } from '../../projects/remotes';
-import { projectView, type LocalRepo, type ProposeDeps } from './propose';
+import {
+  projectViewWithFolders,
+  type LocalRepo,
+  type ProposeDeps,
+} from './propose';
+
+const projectView = async (d: ProposeDeps) =>
+  (await projectViewWithFolders(d)).view;
 
 /** The page a repository identity gets in a brain with no other repository pages. */
 const pageOf = (identity: string) => repositoryPageName(identity, new Map());

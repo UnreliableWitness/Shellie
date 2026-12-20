@@ -60,9 +60,9 @@ export type FetchQueueDeps = {
   addManaged: (folder: string, connectionId: string) => Promise<{ id: string }>;
   /**
    * `RepoRegistry.switchToManaged`: a kept repository's record now uses the copy in `folder`; returns where its old
-   * folder is. Absent: a keep ends failed.
+   * folder is.
    */
-  switchToManaged?: (
+  switchToManaged: (
     repoId: string,
     folder: string,
   ) => Promise<{ id: string; oldPath: string }>;
@@ -110,6 +110,13 @@ export const ALREADY_HERE = 'It is already on this computer.';
 const GONE = 'The project is no longer connected on this computer.';
 const IN_THE_WAY =
   'Shellie could not find a free folder name for this repository. Try again.';
+
+/** A fetch that ended without the repository: why, in a sentence, and the reason for telemetry. */
+const failed = (message: string, reason = 'failed'): FetchState => ({
+  state: 'failed',
+  reason,
+  message,
+});
 
 const keyOf = (connectionId: string, identity: string) =>
   `${connectionId}\n${identity}`;
@@ -419,12 +426,7 @@ export class FetchQueue {
           found.connectionId === connectionId
             ? { state: 'done', repoId: found.id }
             : { state: 'done', repoId: found.id, note: ALREADY_HERE };
-      else if (!checked.ok)
-        entry.state = {
-          state: 'failed',
-          reason: 'failed',
-          message: checked.problem,
-        };
+      else if (!checked.ok) entry.state = failed(checked.problem);
       else {
         entry.address = checked.address;
         // Its folder stays only while nothing else is there; else it is decided again (a clone of it is adopted).
@@ -512,11 +514,7 @@ export class FetchQueue {
     this.d.changed(e.connectionId);
     const run = this.run(e, stop.signal)
       .catch((err: unknown) => {
-        e.state = {
-          state: 'failed',
-          reason: 'failed',
-          message: errorMessage(err),
-        };
+        e.state = failed(errorMessage(err));
       })
       .finally(() => {
         this.running.delete(run);
@@ -538,7 +536,7 @@ export class FetchQueue {
         duration: durationBucket(now() - began),
       });
     if (e.forgotten || this.d.projectName(e.connectionId) === null) {
-      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      e.state = failed(GONE);
       return;
     }
     // A fetch that completed before the app quit, but was not registered: register it.
@@ -554,7 +552,7 @@ export class FetchQueue {
         ? await this.locked(() => this.folderFor(project, e.identity))
         : null;
       if (next === null || samePath(next, e.folder)) {
-        e.state = { state: 'failed', reason: 'failed', message: IN_THE_WAY };
+        e.state = failed(IN_THE_WAY);
         end('failed');
         return;
       }
@@ -583,12 +581,12 @@ export class FetchQueue {
       e.state =
         result.reason === 'cancelled'
           ? { state: 'cancelled' }
-          : { state: 'failed', reason: result.reason, message: result.message };
+          : failed(result.message, result.reason);
       end(result.reason);
       return;
     }
     // A fetch may say something about how it went (a branch fallback): the window shows it.
-    await this.register(e, end, (result as { note?: string }).note);
+    await this.register(e, end, result.note);
   }
 
   private async completedBefore(e: Entry): Promise<boolean> {
@@ -605,15 +603,13 @@ export class FetchQueue {
     // Never registered against a connection that is gone, and its clone is removed: the project's folder name went with
     // the connection, so nothing would ever find that clone again.
     if (e.forgotten || this.d.projectName(e.connectionId) === null) {
-      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      e.state = failed(GONE);
       end('gone');
       await this.removeUnregistered(e.folder);
       return;
     }
     try {
       if (e.keeps) {
-        if (!this.d.switchToManaged)
-          throw new Error('Shellie cannot switch to its copy here.');
         // Where the old folder is lives on the record (`keptFrom`) until the person dismisses it.
         const { id } = await this.d.switchToManaged(e.keeps, e.folder);
         e.state = { state: 'done', repoId: id };
@@ -621,16 +617,10 @@ export class FetchQueue {
         return;
       }
       const repo = await this.d.addManaged(e.folder, e.connectionId);
-      e.state = note
-        ? { state: 'done', repoId: repo.id, note }
-        : { state: 'done', repoId: repo.id };
+      e.state = { state: 'done', repoId: repo.id, ...(note ? { note } : {}) };
       end('ok');
     } catch (err) {
-      e.state = {
-        state: 'failed',
-        reason: 'failed',
-        message: errorMessage(err),
-      };
+      e.state = failed(errorMessage(err));
       end('not-registered');
     }
   }

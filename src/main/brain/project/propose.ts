@@ -127,15 +127,9 @@ const pageName = (rel: string, text: string): string =>
  * What the Project view shows: the project page (or the proposal from the brain's connection), each repository page,
  * and a proposal for each repository of the connection on this computer whose remote has no page yet (`role` `work`
  * when the person added it, none when Shellie discovered it). Remotes are read at most eight at once, each given
- * at most `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason.
- */
-export async function projectView(d: ProposeDeps): Promise<ProjectView> {
-  return (await projectViewWithFolders(d)).view;
-}
-
-/**
- * The view and, by identity, the folder of each repository on this computer (an added clone before a discovered one):
- * what a pass that reads the repositories is given.
+ * at most `timeoutMs`. A repository that cannot be proposed is listed in `notProposed` with the reason. Also, by
+ * identity, the folder of each repository on this computer (an added clone before a discovered one): what a pass that
+ * reads the repositories is given.
  */
 export async function projectViewWithFolders(
   d: ProposeDeps,
@@ -182,8 +176,8 @@ export async function projectViewWithFolders(
   const repositories: ProjectViewRepository[] = [];
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
-    const local = here.get(taken.get(rel) || claimed.get(rel) || '');
     const id = taken.get(rel);
+    const local = here.get(id || claimed.get(rel) || '');
     // Two pages for one repository: both say so from the start, before any save.
     const twice = !!id && pagesOf(id, taken).length > 1;
     repositories.push({

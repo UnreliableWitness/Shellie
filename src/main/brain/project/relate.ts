@@ -58,7 +58,6 @@ type Git = Pick<GitClient, 'run'>;
 
 /** What the job's result says when the agent found nothing to suggest. */
 export const NOTHING_SUGGESTED = 'The agent found nothing to suggest.';
-export { BRAIN_CHANGED, FOLDER_CHANGED, NO_ANSWER };
 const STASH = 'Shellie: what a refused relate run wrote';
 /** What a relate run could write in the brain at all, as for other jobs: their output paths and the suggestions. */
 const BRAIN_SCOPE = [...JOB_OUTPUT, RELATIONS_FILE];

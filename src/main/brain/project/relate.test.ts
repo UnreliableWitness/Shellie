@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../shared/brain';
 import type { BrainRunView } from '../../../shared/brainRuns';
 import {
+  BRAIN_CHANGED,
+  FOLDER_CHANGED,
+  NO_ANSWER,
   RELATE_RUN_COUNT,
   RELATIONS_FILE,
   type RelationsFile,
@@ -22,12 +25,9 @@ import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import {
   answerJson,
-  BRAIN_CHANGED,
   cleanSuggestions,
   createRelateHooks,
-  FOLDER_CHANGED,
   lastRelateCost,
-  NO_ANSWER,
   NOTHING_SUGGESTED,
   plainAnswer,
   relateRepositories,

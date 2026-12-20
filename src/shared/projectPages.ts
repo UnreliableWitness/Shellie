@@ -155,8 +155,6 @@ const GithubTracker = z.object({
 export const NEED_TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 /** A need's version range: like >=22, never a command. */
 export const NEED_RANGE = /^[A-Za-z0-9.*^~<>=|\s-]+$/;
-const TOOL = NEED_TOOL;
-const RANGE = NEED_RANGE;
 const BRANCH =
   /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
 /** Whether a default branch is one the form takes: a name git reads as a branch, no option, nothing a ref refuses. */
@@ -175,7 +173,7 @@ const RepositorySchema = z.looseObject({
     z.object(
       {
         tool: text().regex(
-          TOOL,
+          NEED_TOOL,
           'must be a tool name like node or dotnet, not a command',
         ),
         range: z
@@ -187,7 +185,10 @@ const RepositorySchema = z.looseObject({
             z
               .string()
               .min(1, 'is empty')
-              .regex(RANGE, 'must be a version range like >=22, not a command'),
+              .regex(
+                NEED_RANGE,
+                'must be a version range like >=22, not a command',
+              ),
           ),
       },
       { error: 'must be a tool and a range' },

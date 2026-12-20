@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { projectReady, type BrainJob } from '../../../../shared/brain';
-import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
+import { errorMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
   trackerWords,
@@ -37,7 +37,7 @@ import {
 } from './useProjectFetches';
 import { useStore } from '../../../store';
 import { isLeftOut, loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
-import { repositoryNames, titleName } from './repositoryNames';
+import { ownName, repositoryNames } from './repositoryNames';
 import {
   RelatePass,
   RepositorySuggestions,
@@ -45,8 +45,6 @@ import {
   withSuggestion,
   type Targets,
 } from './ProjectSuggestions';
-
-export { ownName } from './repositoryNames';
 
 /** A window focus reads the view again only when the one shown is older than this. */
 export const FOCUS_READ_AFTER_MS = 30_000;
@@ -159,7 +157,7 @@ const saved = (
   /** The name its card shows. */
   label: string,
 ): ProjectSave['repositories'][number] => ({
-  name: titleName(r),
+  name: ownName(r),
   label,
   path: r.path,
   base: from.base,
@@ -430,7 +428,7 @@ export function BrainProject({
     } catch (e) {
       setProblems((p) => ({
         ...p,
-        [key]: plainRemoteMessage(errorMessage(e)),
+        [key]: errorMessage(e),
       }));
     } finally {
       setBusy(null);
@@ -490,7 +488,7 @@ export function BrainProject({
         ...(await loadLeftOut(brainId)),
       ]);
     } catch (e) {
-      setRelateError(plainRemoteMessage(errorMessage(e)));
+      setRelateError(errorMessage(e));
     } finally {
       setAsking(false);
     }
@@ -513,7 +511,7 @@ export function BrainProject({
         rs === 'all' ? null : rs.flatMap((r) => r.identity ?? []),
       );
     } catch (e) {
-      setRelateError(plainRemoteMessage(errorMessage(e)));
+      setRelateError(errorMessage(e));
       return;
     }
     setEdits((e) => {

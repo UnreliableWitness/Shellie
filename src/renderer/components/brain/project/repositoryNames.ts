@@ -14,12 +14,6 @@ export const ownName = (r: ProjectViewRepository): string => {
 };
 
 /**
- * The title a new page gets: the repository's own name from its address (its last part, the address's capitals
- * kept), never the folder's name on this computer.
- */
-export const titleName = (r: ProjectViewRepository): string => ownName(r);
-
-/**
  * The name each repository goes by on screen, by page path: its own name when no other repository of the view has
  * it, else as many of its address's last parts as tell them apart (`acme/api` beside `contoso/api`).
  */

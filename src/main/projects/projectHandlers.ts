@@ -19,8 +19,8 @@ export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 export type ProjectHandlerDeps = {
   queue: Pick<FetchQueue, 'fetch' | 'cancel' | 'states' | 'keep'>;
-  /** What "Let Shellie keep it" reads; absent (tests that do not care): it is refused. */
-  keep?: {
+  /** What "Let Shellie keep it" reads. */
+  keep: {
     /** The data folder: a folder inside `<root>/workspaces` is Shellie's already. */
     root: string;
     git: Pick<GitClient, 'run'>;
@@ -68,7 +68,7 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
   const shown = new ShownWork();
   /** What the person's folder holds that Shellie's copy will not have; null when it cannot be read. */
   const keepWork = (repo: Repo) =>
-    workAtRisk(d.keep!, repo.path, { worktrees: false }).catch((e: unknown) => {
+    workAtRisk(d.keep, repo.path, { worktrees: false }).catch((e: unknown) => {
       console.warn('[projects] what the folder holds could not be read', e);
       return null;
     });
@@ -84,8 +84,8 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
     | { ok: false; refusal: string; repo: Repo | null }
   > => {
     const k = d.keep;
-    const repo = k?.repo(repoId) ?? null;
-    if (!k || !repo)
+    const repo = k.repo(repoId) ?? null;
+    if (!repo)
       return { ok: false, refusal: 'This repository is no longer here.', repo };
     const no = (refusal: string) => ({ ok: false as const, refusal, repo });
     if (repo.managed || isInsideWorkspaces(k.root, repo.path))

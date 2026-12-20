@@ -502,7 +502,6 @@ function waitingClone(
 const COPY_GONE =
   "Shellie's copy of the brain for this join is gone. Look again.";
 /** What the join would act on is not what the preview showed. */
-export { PROJECT_CHANGED };
 
 /**
  * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
@@ -569,10 +568,6 @@ async function refreshClone(
   }
 }
 
-/** The part of `seen` that is the pages the join acts on (not the brain's commit, which moves with every member). */
-const pagesOf = (seen: string | undefined) =>
-  seen === undefined ? undefined : seen.slice(seen.indexOf(':') + 1);
-
 const SAME_ADDRESS = 'Another repository page has the same address.';
 
 /** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
@@ -584,16 +579,15 @@ const pageProjectName = (f: NonNullable<JoinProject['facts']>) =>
 
 /**
  * The project pages in the brain's clone `dir`. A folder that is gone or is no brain is an error, never an older
- * brain. `seen` binds what the join acts on to what was shown: the clone's commit, the tracker and the repositories.
+ * brain. `seen` binds what the join acts on to what was shown: a hash of the tracker and the repositories (not the
+ * brain's commit, which moves with every member).
  */
 async function projectPagesIn(
-  git: GitClient,
   dir: string,
   origin: Origin,
 ): Promise<ProjectPages | null> {
   if (!(await pathExists(dir))) throw new Error(COPY_GONE);
   if (!(await isBrainFolder(dir))) throw new Error('This repo is not a brain');
-  const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
   const shared = await readShared(dir);
   if (!projectReady({ templatesVersion: shared?.templatesVersion ?? 0 }))
     return null;
@@ -650,7 +644,7 @@ async function projectPagesIn(
       named !== null && !sameName(named, origin.project)
         ? `This brain was made for ${origin.project}. Its project page says ${named}.`
         : null,
-    seen: `${head}:${hash}`,
+    seen: hash,
   };
 }
 
@@ -686,7 +680,7 @@ async function previewProject(
   i: Opened,
   given: SignInForProject | undefined,
 ): Promise<JoinProject | null> {
-  const read = await projectPagesIn(d.git, dir, i.origin);
+  const read = await projectPagesIn(dir, i.origin);
   if (!read) return null;
   const facts = read.facts;
   const [connection, here] = await Promise.all([
@@ -846,9 +840,9 @@ export async function joinBrain(
     let connection: JoinConnection | null = i.connection;
     // The slow work first: the brain's copy is there before any connection is made.
     staged = p ? await joinClone(d, p, link, i, o.project?.joinKey) : null;
-    read = p && staged ? await projectPagesIn(d.git, staged, origin) : null;
+    read = p && staged ? await projectPagesIn(staged, origin) : null;
     if (p && read) {
-      if (!o.project || pagesOf(o.project.seen) !== pagesOf(read.seen))
+      if (!o.project || o.project.seen !== read.seen)
         throw new Error(PROJECT_CHANGED);
       if (!read.facts) throw new Error(pageProblems(read.problems));
       const c = await projectConnection(
@@ -967,13 +961,12 @@ async function joinAs(
         await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
         if (haveBrain(d, connection.id, project))
           throw new Error('You already have a brain for this project');
-        const typedToken = pat?.trim();
-        if (i.own?.signIn?.kind === 'token' && typedToken)
-          await d.signIn?.tokens.set(id, typedToken);
+        const typed = pat?.trim();
+        if (i.own?.signIn?.kind === 'token' && typed)
+          await d.signIn?.tokens.set(id, typed);
         // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
         await d.brains.add(brain);
         // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
-        const typed = pat?.trim();
         if (typed && home === 'company' && !d.home.get())
           try {
             await d.home.save({
