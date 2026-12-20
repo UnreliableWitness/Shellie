@@ -251,6 +251,7 @@ describe('startRepoFor', () => {
     connectionId,
     configFound: true,
     discovered,
+    managed: false,
     overrides: {},
   });
   const repos = [

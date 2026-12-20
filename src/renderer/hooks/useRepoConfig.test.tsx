@@ -13,6 +13,7 @@ const repo = (id: string): Repo => ({
   connectionId: null,
   configFound: true,
   discovered: false,
+  managed: false,
   overrides: {},
   workItemOnStart: {
     moveToInProgress: true,

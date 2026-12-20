@@ -19,6 +19,7 @@ const webshop: Repo = {
   connectionId: null,
   configFound: true,
   discovered: false,
+  managed: false,
   overrides: {},
   workItemOnStart: {
     moveToInProgress: true,
@@ -74,6 +75,7 @@ describe('SettingsScreen', () => {
           baseBranch: 'develop',
           configFound: false,
           discovered: false,
+          managed: false,
           overrides: {},
           workItemOnStart: {
             moveToInProgress: true,

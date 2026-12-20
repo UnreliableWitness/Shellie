@@ -1,0 +1,274 @@
+/**
+ * Fetches a project's repository into its folder (`repositoryFolder`): a clone into a temporary name beside it,
+ * renamed when complete, so a cancelled, failed or cut-short fetch never leaves a half folder under the final name.
+ * The sign-in reaches git only through its environment (`GitAuth`), never the address or the command line.
+ */
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { isGitAuthFailure } from '../../shared/gitAuth';
+import { errorMessage } from '../../shared/errors';
+import { NO_PROMPT } from '../brain/share/repoSignIn';
+import { secretValues } from '../brain/secrets';
+import { pathExists, removeTree, renameWithRetry } from '../fsRetry';
+import {
+  GitAbortedError,
+  GitError,
+  type GitClient,
+} from '../services/GitClient';
+import type { GitAuth } from '../services/gitAuth';
+import { GIT_MISSING } from '../services/gitBinary';
+
+export type FetchDeps = {
+  git: Pick<GitClient, 'run'>;
+  auth: GitAuth;
+  /** No progress from git for this long: the fetch gives up. Five minutes. */
+  stallMs?: number;
+};
+
+export type FetchProgress = {
+  step: 'connecting' | 'receiving' | 'checking-out';
+  percent: number | null;
+};
+
+export type FetchFailure =
+  | 'cancelled'
+  | 'unauthorized'
+  | 'not-found'
+  | 'unreachable'
+  | 'no-room'
+  | 'failed';
+
+export type FetchResult =
+  | { ok: true }
+  | { ok: false; reason: FetchFailure; message: string };
+
+const STALL_MS = 5 * 60_000;
+/** The longest time a Node timer takes: a clone has no fixed limit, only the stall timer. */
+const NO_LIMIT_MS = 2 ** 31 - 1;
+/** The part of the temporary folder's name after the final folder's name. */
+const FETCHING = '.fetching-';
+
+/** Receiving the objects is most of the work: resolving the deltas after it fills the last part of `receiving`. */
+const RECEIVING_SHARE = 0.8;
+
+/** What one line of git's progress says, or null for any other line. */
+function progressOf(line: string): FetchProgress | null {
+  const m =
+    /^(Receiving objects|Resolving deltas|Updating files):\s+(\d{1,3})%/.exec(
+      line.trim(),
+    );
+  if (!m) return null;
+  const n = Math.min(100, Number(m[2]));
+  if (m[1] === 'Updating files') return { step: 'checking-out', percent: n };
+  return {
+    step: 'receiving',
+    percent:
+      m[1] === 'Receiving objects'
+        ? Math.floor(n * RECEIVING_SHARE)
+        : Math.floor(100 * RECEIVING_SHARE + n * (1 - RECEIVING_SHARE)),
+  };
+}
+
+/** Git's text without anything that could be a secret: an address's user and password, and every token the secret scan knows. */
+function withoutSecrets(text: string): string {
+  let out = text.replace(
+    /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi,
+    (_m, scheme: string) => scheme,
+  );
+  for (const v of secretValues(out)) out = out.split(v).join('REDACTED');
+  return out;
+}
+
+/** The line of git's text that says what went wrong: its last `fatal:` or `error:`, else its last line. */
+function gitReason(stderr: string): string {
+  const lines = stderr
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter((l) => l && !progressOf(l) && !/^remote: .*\d+%/.test(l));
+  const said =
+    lines.filter((l) => /^(fatal|error):/i.test(l)).at(-1) ??
+    lines.at(-1) ??
+    '';
+  return withoutSecrets(said.replace(/^(fatal|error):\s*/i, '')).trim();
+}
+
+const fail = (reason: FetchFailure, message: string): FetchResult => ({
+  ok: false,
+  reason,
+  message,
+});
+
+/** Why the clone failed, in words for the person. */
+function failureOf(
+  e: unknown,
+  o: { defaultBranch: string; stalled: boolean; cancelled: boolean },
+): FetchResult {
+  if (o.cancelled) return fail('cancelled', 'The fetch was cancelled.');
+  if (o.stalled)
+    return fail(
+      'unreachable',
+      'Nothing came from the repository for five minutes, so the fetch stopped. Try again.',
+    );
+  const stderr = e instanceof GitError ? e.stderr : '';
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  if (stderr.trim() === GIT_MISSING) return fail('failed', GIT_MISSING);
+  if (code === 'ENOSPC' || /no space left on device|disk full/i.test(stderr))
+    return fail(
+      'no-room',
+      'There is not enough room on the disk for this repository.',
+    );
+  if (/remote branch .* not found/i.test(stderr))
+    return fail(
+      'not-found',
+      `The repository has no branch named ${o.defaultBranch}.`,
+    );
+  if (
+    isGitAuthFailure(stderr) ||
+    /could not read (username|password)/i.test(stderr)
+  )
+    return fail(
+      'unauthorized',
+      'The sign-in was refused. Check that it can read this repository.',
+    );
+  if (
+    /repository not found|not found|does not exist|does not appear to be a git repository|returned error: 404/i.test(
+      stderr,
+    )
+  )
+    return fail(
+      'not-found',
+      'The repository was not found, or your sign-in cannot see it.',
+    );
+  if (
+    /could not resolve host|failed to connect|connection (timed out|refused|reset)|network is unreachable|unable to access|could not read from remote|operation timed out|early eof|ssl/i.test(
+      stderr,
+    )
+  )
+    return fail(
+      'unreachable',
+      "Could not reach the repository's server. Check the network and try again.",
+    );
+  const why = stderr ? gitReason(stderr) : withoutSecrets(errorMessage(e));
+  return fail(
+    'failed',
+    why
+      ? `Git could not fetch the repository: ${why}`
+      : 'Git could not fetch the repository.',
+  );
+}
+
+/** Removes the temporary folders an earlier fetch of `folder` left (the app quit during it). */
+async function removeLeftovers(folder: string): Promise<void> {
+  const parent = path.dirname(folder);
+  const prefix = `${path.basename(folder)}${FETCHING}`.toLowerCase();
+  const names = await fs.readdir(parent).catch(() => [] as string[]);
+  for (const name of names)
+    if (name.toLowerCase().startsWith(prefix))
+      await removeTree(path.join(parent, name));
+}
+
+/**
+ * Clones `address` (the page's clean address, which becomes the remote) into `folder`, on `defaultBranch`, with
+ * long paths on and no prompt. Gives up only when git says nothing for five minutes. Never leaves a temporary or a
+ * half folder: on any outcome but success the temporary folder is removed, and a leftover from an earlier run is
+ * removed before it starts. Never throws for a failed fetch; `message` is a plain sentence without secrets.
+ */
+export async function fetchRepository(
+  d: FetchDeps,
+  o: {
+    address: string;
+    folder: string;
+    defaultBranch: string;
+    signal: AbortSignal;
+    onProgress: (p: FetchProgress) => void;
+  },
+): Promise<FetchResult> {
+  if (o.signal.aborted) return fail('cancelled', 'The fetch was cancelled.');
+  const parent = path.dirname(o.folder);
+  let temp: string | null = null;
+  const stop = new AbortController();
+  let stalled = false;
+  let stallTimer: NodeJS.Timeout | undefined;
+  const armStall = () => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      stalled = true;
+      stop.abort();
+    }, d.stallMs ?? STALL_MS);
+  };
+  const onCancel = () => stop.abort();
+  o.signal.addEventListener('abort', onCancel, { once: true });
+  try {
+    await fs.mkdir(parent, { recursive: true });
+    await removeLeftovers(o.folder);
+    if (await pathExists(o.folder))
+      return fail(
+        'failed',
+        'A folder for this repository is already there. Remove it, or use it as the repository.',
+      );
+    temp = `${o.folder}${FETCHING}${randomBytes(4).toString('hex')}`;
+    let last: FetchProgress = { step: 'connecting', percent: null };
+    o.onProgress(last);
+    const { env } = await d.auth({
+      cwd: parent,
+      remote: 'origin',
+      url: o.address,
+    });
+    let pending = '';
+    armStall();
+    await d.git.run(
+      parent,
+      [
+        'clone',
+        '--progress',
+        '-c',
+        'core.longpaths=true',
+        ...(o.defaultBranch ? ['--branch', o.defaultBranch] : []),
+        '--',
+        o.address,
+        temp,
+      ],
+      {
+        env: { ...NO_PROMPT, ...env },
+        timeoutMs: NO_LIMIT_MS,
+        ownGroup: true,
+        signal: stop.signal,
+        onStderr: (text) => {
+          armStall();
+          // Git rewrites a progress line with `\r`; a chunk can end half way through a line.
+          const lines = (pending + text).split(/[\r\n]/);
+          pending = lines.pop() ?? '';
+          for (const line of lines) {
+            const p = progressOf(line);
+            if (!p || (p.step === last.step && p.percent === last.percent))
+              continue;
+            last = p;
+            o.onProgress(p);
+          }
+        },
+      },
+    );
+    clearTimeout(stallTimer);
+    if (o.signal.aborted) throw new GitAbortedError('cancelled');
+    await renameWithRetry(temp, o.folder);
+    temp = null;
+    return { ok: true };
+  } catch (e) {
+    return failureOf(e, {
+      defaultBranch: o.defaultBranch,
+      stalled,
+      cancelled: o.signal.aborted,
+    });
+  } finally {
+    clearTimeout(stallTimer);
+    o.signal.removeEventListener('abort', onCancel);
+    if (temp)
+      await removeTree(temp).catch((e: unknown) =>
+        console.error(
+          '[projects] fetch cleanup failed',
+          withoutSecrets(errorMessage(e)),
+        ),
+      );
+  }
+}

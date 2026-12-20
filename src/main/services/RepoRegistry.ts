@@ -13,6 +13,8 @@ import {
 import type { GitClient } from './GitClient';
 import { OVERRIDE_KEYS, type OverrideKey } from '../../shared/repoConfig';
 import { samePath } from '../paths';
+import { removeTree } from '../fsRetry';
+import { isInsideWorkspaces } from '../projects/projectFolder';
 import { loadShellieConfig } from './ShellieConfig';
 import type { TaskStore } from './TaskStore';
 
@@ -122,6 +124,27 @@ export class RepoRegistry {
     return known() ?? repo;
   }
 
+  /**
+   * Registers a repository Shellie fetched into the project folder (`managed`). Writes nothing into it: its own
+   * `.shellie.yml`, when it has one, is read as for any repo. Refuses a folder already registered.
+   */
+  async addManaged(folder: string, connectionId: string | null): Promise<Repo> {
+    const top = await this.git.toplevel(await fs.realpath(folder));
+    if (!top) throw new Error(`${folder} is not a git repository`);
+    const repo = await this.describe({
+      id: randomUUID(),
+      path: top,
+      connectionId,
+      managed: true,
+    });
+    await this.store.update((s) => {
+      if (s.repos.some((r) => samePath(r.path, top)))
+        throw new Error(`${path.basename(top)} is already registered`);
+      s.repos.push(repo);
+    });
+    return repo;
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {
@@ -207,7 +230,15 @@ export class RepoRegistry {
     return repo;
   }
 
-  async remove(id: string): Promise<void> {
+  /**
+   * Forgets a repo. `deleteFolder` also deletes its folder, only for a repo Shellie fetched (`managed`) whose folder
+   * is inside `<root>/workspaces`; anything else is refused before anything changes. The folder goes first, so a
+   * folder that cannot be deleted (a process holds a file) keeps the record and can be tried again.
+   */
+  async remove(
+    id: string,
+    opts?: { deleteFolder: true; root: string },
+  ): Promise<void> {
     const open = this.store.state.tasks.filter(
       (t) => t.repoId === id && t.status !== 'done',
     );
@@ -215,6 +246,18 @@ export class RepoRegistry {
       throw new Error(
         `Repo still has ${open.length} open task(s); finish them first`,
       );
+    if (opts?.deleteFolder) {
+      const repo = this.get(id);
+      if (!repo.managed)
+        throw new Error(
+          `${repo.name} was not fetched by Shellie; its folder is only forgotten`,
+        );
+      if (!isInsideWorkspaces(opts.root, repo.path))
+        throw new Error(
+          `${repo.name} is outside Shellie's workspaces folder; its folder is only forgotten`,
+        );
+      await removeTree(repo.path);
+    }
     await this.store.update((s) => {
       s.repos = s.repos.filter((r) => r.id !== id);
     });
@@ -239,6 +282,7 @@ export class RepoRegistry {
           Repo,
           | 'workItemOnStart'
           | 'discovered'
+          | 'managed'
           | 'baseBranch'
           | 'agentCommands'
           | 'overrides'
@@ -258,6 +302,7 @@ export class RepoRegistry {
       connectionId: base.connectionId,
       configFound: config.found,
       discovered: base.discovered ?? false,
+      managed: base.managed ?? false,
       workItemOnStart: base.workItemOnStart,
       overrides: base.overrides ?? {},
       ...(base.agentCommands && { agentCommands: base.agentCommands }),

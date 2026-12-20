@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -106,6 +107,7 @@ describe('RepoRegistry', () => {
     const reg = new RepoRegistry(store, new GitClient());
     expect(reg.get('r1').workItemOnStart).toBeUndefined();
     expect(reg.get('r1').agentCommands).toBeUndefined();
+    expect(reg.get('r1').managed).toBe(false);
   });
 
   it('setAgentCommands stores trimmed commands, drops empty ones and keeps them on refresh', async () => {
@@ -389,5 +391,74 @@ describe('RepoRegistry.add options', () => {
       reg.setOverride(added.id, 'setup', 'x' as unknown as string[]),
     ).rejects.toThrow();
     expect(reg.get(added.id).overrides).toEqual({});
+  });
+});
+
+describe('RepoRegistry managed repositories', () => {
+  /** A data folder with a repository fetched into its workspaces folder. */
+  function fetched(): { root: string; folder: string } {
+    const root = tempDir('shellie-reg-data-');
+    const repos = path.join(root, 'workspaces', 'webshop', 'repos');
+    mkdirSync(repos, { recursive: true });
+    git(repos, 'init', '-q', '-b', 'main', 'api');
+    return { root, folder: path.join(repos, 'api') };
+  }
+
+  it('addManaged registers a fetched folder as managed and writes nothing into it', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const repo = await reg.addManaged(folder, 'c1');
+    expect(repo).toMatchObject({
+      managed: true,
+      discovered: false,
+      connectionId: 'c1',
+      name: 'api',
+      configFound: false,
+    });
+    expect(git(folder, 'status', '--porcelain').trim()).toBe('');
+    await expect(reg.addManaged(folder, 'c1')).rejects.toThrow(
+      /already registered/,
+    );
+    // Refresh keeps the mark.
+    expect((await reg.refresh(repo.id)).managed).toBe(true);
+  });
+
+  it('remove with deleteFolder deletes a managed folder inside the workspaces folder', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const repo = await reg.addManaged(folder, null);
+    await reg.remove(repo.id, { deleteFolder: true, root });
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it('remove refuses to delete an own folder, and keeps both the record and the folder', async () => {
+    const reg = await registry();
+    const { root } = fetched();
+    const own = makeRepo('mine');
+    const repo = await reg.add(own);
+    await expect(
+      reg.remove(repo.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/not fetched by Shellie/);
+    expect(reg.find(repo.id)).toBeDefined();
+    expect(existsSync(own)).toBe(true);
+    // Without deleteFolder it is only forgotten, as before.
+    await reg.remove(repo.id);
+    expect(reg.find(repo.id)).toBeUndefined();
+    expect(existsSync(own)).toBe(true);
+  });
+
+  it('remove refuses to delete a managed folder outside the workspaces folder', async () => {
+    const reg = await registry();
+    const outside = makeRepo('outside');
+    const repo = await reg.addManaged(outside, null);
+    await expect(
+      reg.remove(repo.id, {
+        deleteFolder: true,
+        root: tempDir('shellie-reg-data-'),
+      }),
+    ).rejects.toThrow(/outside/);
+    expect(reg.find(repo.id)).toBeDefined();
+    expect(existsSync(outside)).toBe(true);
   });
 });

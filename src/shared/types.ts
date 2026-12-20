@@ -280,6 +280,11 @@ const RepoObjectSchema = z.object({
   configFound: z.boolean(),
   /** Added by Shellie when a task's Claude session worked in it, not by the user; Start never picks it. */
   discovered: z.boolean().default(false),
+  /**
+   * Fetched by Shellie into the project folder (`<data>/workspaces/`), not a folder of the person's own: Shellie
+   * wrote nothing into it, and removing it may delete the folder.
+   */
+  managed: z.boolean().default(false),
   /** The repo's own on-start options; absent means it inherits its project's (see `effectiveStartSettings`). */
   workItemOnStart: StartSettingsSchema.optional(),
   /** The command line a Claude Code or OpenCode tab runs in this repo (#191); absent means `claude` or `opencode`. */

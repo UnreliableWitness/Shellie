@@ -96,6 +96,7 @@ beforeEach(() =>
         connectionId: null,
         configFound: true,
         discovered: false,
+        managed: false,
         overrides: {},
         workItemOnStart: {
           moveToInProgress: true,

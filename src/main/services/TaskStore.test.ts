@@ -54,6 +54,7 @@ describe('TaskStore', () => {
         connectionId: null,
         configFound: true,
         discovered: false,
+        managed: false,
         overrides: {},
         workItemOnStart: {
           moveToInProgress: true,
@@ -122,6 +123,7 @@ describe('TaskStore', () => {
             connectionId: null,
             configFound: true,
             discovered: false,
+            managed: false,
             overrides: {},
           },
         ],
@@ -237,6 +239,7 @@ describe('TaskStore', () => {
             connectionId: null,
             configFound: false,
             discovered: false,
+            managed: false,
             overrides: {},
             workItemOnStart: {
               moveToInProgress: true,

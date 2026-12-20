@@ -444,6 +444,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: settings,
   }),
@@ -455,6 +456,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
   }),
   'repos:setAgentCommands': (repoId, commands) => ({
@@ -465,6 +467,7 @@ const defaults: FakeHandlers = {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,

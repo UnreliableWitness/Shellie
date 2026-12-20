@@ -1,0 +1,157 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  isInsideWorkspaces,
+  projectSlug,
+  repositoryFolder,
+} from './projectFolder';
+
+const root = path.resolve('/data');
+const repos = (project: string) =>
+  path.join(root, 'workspaces', project, 'repos');
+
+describe('projectSlug', () => {
+  it('makes a short, lower-case, Windows-safe slug', () => {
+    expect(projectSlug('Webshop', new Set())).toBe('webshop');
+    expect(projectSlug('Café Ölmühle: <Q4> "plan"?', new Set())).toBe(
+      'cafe-olmuhle-q4-plan',
+    );
+    expect(projectSlug('a/b\\c|d*e', new Set())).toBe('a-b-c-d-e');
+    expect(projectSlug('  ..trailing dots.. ', new Set())).toBe(
+      'trailing-dots',
+    );
+  });
+
+  it('keeps a long name short and never ends it with a dash or a dot', () => {
+    const slug = projectSlug(
+      'The very long name of a customer project that goes on and on',
+      new Set(),
+    );
+    expect(slug.length).toBeLessThanOrEqual(24);
+    expect(slug).toMatch(/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/);
+  });
+
+  it('gives a name with nothing usable a fallback, and avoids the names Windows refuses', () => {
+    expect(projectSlug('***', new Set())).toBe('project');
+    expect(projectSlug('', new Set())).toBe('project');
+    expect(projectSlug('CON', new Set())).toBe('con-1');
+    expect(projectSlug('nul.txt', new Set())).toBe('nul-1.txt');
+    expect(projectSlug('com1', new Set())).toBe('com1-1');
+  });
+
+  it('is unique against the slugs taken, in any casing', () => {
+    expect(projectSlug('Webshop', new Set(['webshop']))).toBe('webshop-2');
+    expect(projectSlug('Webshop', new Set(['WEBSHOP', 'webshop-2']))).toBe(
+      'webshop-3',
+    );
+    const long = 'x'.repeat(40);
+    const first = projectSlug(long, new Set());
+    const second = projectSlug(long, new Set([first]));
+    expect(second).not.toBe(first);
+    expect(second.length).toBeLessThanOrEqual(24);
+  });
+});
+
+describe('repositoryFolder', () => {
+  it('is the repository own name under the project folder', () => {
+    expect(
+      repositoryFolder(root, 'webshop', 'github.com/contoso/api', new Set()),
+    ).toBe(path.join(repos('webshop'), 'api'));
+    expect(
+      repositoryFolder(
+        root,
+        'webshop',
+        'dev.azure.com/contoso/shop/web',
+        new Set(),
+      ),
+    ).toBe(path.join(repos('webshop'), 'web'));
+  });
+
+  it('adds the owner on a clash, then a short hash', () => {
+    expect(
+      repositoryFolder(
+        root,
+        'webshop',
+        'github.com/fabrikam/api',
+        new Set(['api']),
+      ),
+    ).toBe(path.join(repos('webshop'), 'fabrikam-api'));
+    const third = repositoryFolder(
+      root,
+      'webshop',
+      'github.com/fabrikam/api',
+      new Set(['API', 'fabrikam-api']),
+    );
+    expect(path.dirname(third)).toBe(repos('webshop'));
+    expect(path.basename(third)).toMatch(/^api-[0-9a-f]{6}$/);
+    // The same identity always gets the same hash.
+    expect(
+      repositoryFolder(
+        root,
+        'webshop',
+        'github.com/fabrikam/api',
+        new Set(['api', 'fabrikam-api']),
+      ),
+    ).toBe(third);
+  });
+
+  it('slugs an awkward repository name, and never takes a name Shellie uses beside a repository', () => {
+    expect(
+      path.basename(
+        repositoryFolder(root, 'p', 'git.example.com/a/My Repo: v2', new Set()),
+      ),
+    ).toBe('my-repo-v2');
+    expect(
+      path.basename(
+        repositoryFolder(root, 'p', 'git.example.com/a/aux', new Set()),
+      ),
+    ).toBe('aux-1');
+    expect(
+      path.basename(
+        repositoryFolder(root, 'p', 'git.example.com/a/x.worktrees', new Set()),
+      ),
+    ).toBe('x-worktrees');
+    expect(
+      path.basename(
+        repositoryFolder(
+          root,
+          'p',
+          'git.example.com/a/x.fetching-1',
+          new Set(),
+        ),
+      ),
+    ).toBe('x-fetching-1');
+  });
+
+  it('refuses a project that is not a slug', () => {
+    expect(() =>
+      repositoryFolder(root, '../elsewhere', 'github.com/a/b', new Set()),
+    ).toThrow();
+    expect(() =>
+      repositoryFolder(root, 'a/b', 'github.com/a/b', new Set()),
+    ).toThrow();
+    expect(() =>
+      repositoryFolder(root, '', 'github.com/a/b', new Set()),
+    ).toThrow();
+  });
+});
+
+describe('isInsideWorkspaces', () => {
+  it('is true only below the workspaces folder of the data folder', () => {
+    expect(isInsideWorkspaces(root, path.join(repos('p'), 'api'))).toBe(true);
+    expect(isInsideWorkspaces(root, path.join(root, 'workspaces'))).toBe(false);
+    expect(isInsideWorkspaces(root, root)).toBe(false);
+    expect(isInsideWorkspaces(root, path.join(root, 'brains', 'x'))).toBe(
+      false,
+    );
+    expect(
+      isInsideWorkspaces(root, path.join(root, 'workspaces', '..', 'x')),
+    ).toBe(false);
+    expect(isInsideWorkspaces(root, path.join(root, 'workspaces-x', 'a'))).toBe(
+      false,
+    );
+    expect(isInsideWorkspaces(root, path.resolve('/elsewhere/repo'))).toBe(
+      false,
+    );
+  });
+});

@@ -140,6 +140,7 @@ beforeEach(() =>
         connectionId: null,
         configFound: true,
         discovered: false,
+        managed: false,
         overrides: {},
         workItemOnStart: {
           moveToInProgress: true,
@@ -1739,6 +1740,7 @@ describe('TaskScreen workspaces', () => {
     connectionId: null,
     configFound: false,
     discovered: false,
+    managed: false,
     overrides: {},
     workItemOnStart: {
       moveToInProgress: true,

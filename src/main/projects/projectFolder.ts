@@ -1,0 +1,102 @@
+/**
+ * Where Shellie keeps the repositories it fetches for a project: `<data>/workspaces/<project>/repos/<repo>`. Every
+ * name in that path is a short slug that Windows accepts, never a name from a page used as it is. Pure.
+ */
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { isInside, samePath } from '../paths';
+
+/** The folder under the data folder that holds every project's fetched repositories. */
+const WORKSPACES = 'workspaces';
+const PROJECT_MAX = 24;
+const REPOSITORY_MAX = 40;
+
+/** Names Windows refuses for a file or folder, also with an extension (`nul.txt`). */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
+
+/** What a valid slug looks like: lower-case letters and digits, with dots, dashes and underscores inside. */
+const SLUG = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
+
+/** Cuts `s` to `max` characters and takes dashes and dots off its ends. */
+const trimTo = (s: string, max: number): string =>
+  s.slice(0, max).replace(/^[-._]+|[-._]+$/g, '');
+
+/**
+ * `name` as a slug of at most `max` characters: accents dropped, lower case, anything else than a letter, a digit, a
+ * dot, a dash or an underscore becomes one dash, no dot or dash at either end, never two dots in a row. A name Windows
+ * refuses gets `-1` on its first part; an empty result is `fallback`.
+ */
+function slug(name: string, max: number, fallback: string): string {
+  const plain = name
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/-{2,}/g, '-');
+  let s = trimTo(plain.replace(/^[-._]+/, ''), max) || fallback;
+  const [first, ...rest] = s.split('.');
+  if (WINDOWS_RESERVED.test(first)) s = [`${first}-1`, ...rest].join('.');
+  return s;
+}
+
+/** `base`, or `base-2`, `base-3`… cut to `max`, the first that is not in `taken` (any casing). */
+function unique(base: string, taken: Set<string>, max: number): string {
+  const used = new Set([...taken].map((t) => t.toLowerCase()));
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const end = `-${n}`;
+    const candidate = `${trimTo(base, max - end.length)}${end}`;
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/** A short, Windows-safe slug for a project's folder, not one of `taken` (the project folders already there). */
+export function projectSlug(name: string, taken: Set<string>): string {
+  return unique(slug(name, PROJECT_MAX, 'project'), taken, PROJECT_MAX);
+}
+
+/**
+ * The folder for the repository with git identity `identity` (`remoteIdentity`) in project `project` (a slug from
+ * `projectSlug`): `<root>/workspaces/<project>/repos/<name>`, `<name>` the repository's own name. When `taken` (the
+ * names already used in that project's `repos` folder, any casing) has it, the owner is added, then a short hash of
+ * the identity, so two repositories with one name from different owners get distinct folders. `taken` is not changed.
+ */
+export function repositoryFolder(
+  root: string,
+  project: string,
+  identity: string,
+  taken: Set<string>,
+): string {
+  if (!SLUG.test(project) || project.includes('..'))
+    throw new Error(`Not a project folder name: ${project}`);
+  const parts = identity.split('/').filter(Boolean);
+  // `x.worktrees` and `x.fetching-…` are names Shellie uses beside a repository's folder.
+  const own = (parts.at(-1) ?? '').replace(/\.(worktrees|fetching-)/gi, '-$1');
+  const name = slug(own, REPOSITORY_MAX, 'repository');
+  const used = new Set([...taken].map((t) => t.toLowerCase()));
+  const owner = parts.length > 2 ? parts.at(-2) : undefined;
+  const withOwner = owner
+    ? slug(`${owner}-${name}`, REPOSITORY_MAX, name)
+    : name;
+  const hash = createHash('sha256').update(identity).digest('hex').slice(0, 6);
+  const chosen = !used.has(name)
+    ? name
+    : !used.has(withOwner)
+      ? withOwner
+      : unique(
+          `${trimTo(name, REPOSITORY_MAX - hash.length - 1)}-${hash}`,
+          used,
+          REPOSITORY_MAX,
+        );
+  return path.join(root, WORKSPACES, project, 'repos', chosen);
+}
+
+/** Whether `target` is below `<root>/workspaces` (not that folder itself): the only place Shellie deletes a folder. */
+export function isInsideWorkspaces(root: string, target: string): boolean {
+  const workspaces = path.join(root, WORKSPACES);
+  return (
+    isInside(workspaces, target) &&
+    !samePath(path.resolve(workspaces), path.resolve(target))
+  );
+}
