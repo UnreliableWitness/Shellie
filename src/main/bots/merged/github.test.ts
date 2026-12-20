@@ -52,6 +52,8 @@ let hasWiki: Record<string, boolean>;
 /** What else GitHub says of a repository, or that it fails. */
 let about: Record<string, object>;
 let answers: Record<string, number>;
+/** The repositories GitHub was asked about. */
+let asked: string[];
 let prs: BotPr[];
 let refs: string[];
 let prompts: string[];
@@ -129,6 +131,7 @@ beforeEach(async () => {
   hasWiki = { api: true, web: false };
   about = {};
   answers = {};
+  asked = [];
   prs = [pr('web'), pr('api')];
   refs = [];
   prompts = [];
@@ -174,6 +177,7 @@ beforeEach(async () => {
           async () => 't',
           fakeGithub({}, undefined, (_m, p) => {
             const repo = /^\/repos\/acme\/(\w+)$/.exec(p)?.[1];
+            if (repo) asked.push(repo);
             return repo
               ? {
                   status: answers[repo] ?? 200,
@@ -386,6 +390,17 @@ describe('the Wiki keeper on a GitHub project', () => {
     expect(store.run('g1', part.runId!)?.notes).toEqual([
       'How this pull request was merged could not be told for certain: the bot may have read only a part of it',
     ]);
+  });
+
+  it('a look and a run ask GitHub only about the repositories they read', async () => {
+    makeWiki('web');
+    hasWiki.web = true;
+    prs = [pr('web')];
+    expect(await look()).toEqual({ found: [found('web')] });
+    expect(asked).toEqual(['web']);
+    asked = [];
+    expect((await mergedItem(deps, job('web'))).outcome).toBe('posted');
+    expect(asked).toEqual(['web']);
   });
 
   it('a busy repository without a wiki does not push the others out of the look', async () => {

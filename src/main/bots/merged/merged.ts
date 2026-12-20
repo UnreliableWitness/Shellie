@@ -86,7 +86,10 @@ export type MergedDeps = RunDeps & {
     pulls: Pick<PullsPart, 'closed' | 'forBot' | 'workItems'>;
     items: Pick<ItemsPart, 'details'>;
     marks: Pick<MarksPart, 'createRef' | 'deleteRef' | 'refsUnder'>;
-    wiki: Pick<WikiPart, 'wikis' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'>;
+    wiki: Pick<
+      WikiPart,
+      'wikis' | 'wiki' | 'wikiPages' | 'wikiPage' | 'saveWikiPage'
+    >;
   };
   /**
    * Each repository has a wiki of its own (GitHub); left out, the project has one. `noPages` is the project's
@@ -116,15 +119,21 @@ type FoundWiki = Wiki & Pick<TrackerWiki, 'unusable'>;
  * from a repository.
  */
 export async function wikiOf(
-  d: { tracker: { wiki: Pick<WikiPart, 'wikis'> } },
+  d: { tracker: { wiki: Pick<WikiPart, 'wikis' | 'wiki'> } },
   place: string,
   repo: string | null,
 ): Promise<FoundWiki | null> {
-  const all = await d.tracker.wiki.wikis(place);
-  const wiki =
-    repo !== null
-      ? all.find((w) => w.repositoryId.toLowerCase() === repo.toLowerCase())
-      : (all.find((w) => w.type === 'projectWiki') ?? all[0]);
+  const { wiki: part } = d.tracker;
+  let wiki: TrackerWiki | null | undefined;
+  // One repository's wiki without asking about every other's.
+  if (repo !== null && part.wiki) wiki = await part.wiki(place, repo);
+  else {
+    const all = await part.wikis(place);
+    wiki =
+      repo !== null
+        ? all.find((w) => w.repositoryId.toLowerCase() === repo.toLowerCase())
+        : (all.find((w) => w.type === 'projectWiki') ?? all[0]);
+  }
   return wiki
     ? {
         id: wiki.id,
@@ -161,9 +170,13 @@ function repoWikis(
   perRepo: PerRepo,
   place: string,
 ): (repo: string) => Promise<string | null> {
+  // Listed once for the look, where a tracker has no read of one wiki.
   let listed: ReturnType<WikiPart['wikis']> | null = null;
   const tracker = {
-    wiki: { wikis: () => (listed ??= d.tracker.wiki.wikis(place)) },
+    wiki: {
+      wikis: () => (listed ??= d.tracker.wiki.wikis(place)),
+      wiki: d.tracker.wiki.wiki?.bind(d.tracker.wiki),
+    },
   };
   const whys = new Map<string, string | null>();
   const ask = async (repo: string): Promise<string | null> => {

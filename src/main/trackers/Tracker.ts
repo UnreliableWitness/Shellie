@@ -409,6 +409,11 @@ export type TrackerWikiPage = AdoWikiPage;
 /** The wiki part of a tracker. */
 export interface WikiPart {
   wikis(place: string): Promise<TrackerWiki[]>;
+  /**
+   * One wiki, as `wikis` has it; null when there is none. For a provider where listing asks once per repository
+   * (GitHub); left out, the list is filtered.
+   */
+  wiki?(place: string, wikiId: string): Promise<TrackerWiki | null>;
   wikiPages(place: string, wikiId: string): Promise<TrackerWikiPage[]>;
   /**
    * One page with its text and ETag; null when the wiki has no page there. `fresh`: as the tracker has it now, for
