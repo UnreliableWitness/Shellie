@@ -16,6 +16,7 @@ import { brainActivity } from '../activity';
 import { PROJECT_PAGES_MESSAGE } from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { INDEX_NOT_UPDATED, saveProjectPages } from './accept';
+import { projectView } from './propose';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 
 const git = new GitClient();
@@ -564,6 +565,106 @@ describe('saveProjectPages', () => {
       ).rejects.toThrow(
         /^Another page is for this repository\. Keep one of them first\.$/,
       );
+  });
+
+  describe('a page broken by hand at the name two repositories share (one path on two hosts)', () => {
+    const GITHUB = 'https://github.com/acme/api.git';
+    const GITLAB = 'https://gitlab.com/acme/api.git';
+    const BROKEN =
+      '---\ntype: shellieRepository\ntitle: api\naddress: not an address\n---\n\n# api\n';
+    /** The view with both clones on this computer, as the Project view reads it. */
+    const view = () =>
+      projectView({
+        dir,
+        brain: { project: 'Shop', templatesVersion: 20 },
+        connection: null,
+        repos: [
+          {
+            name: 'api',
+            path: '/code/gh',
+            baseBranch: 'main',
+            discovered: false,
+          },
+          {
+            name: 'api',
+            path: '/code/gl',
+            baseBranch: 'main',
+            discovered: false,
+          },
+        ],
+        bots: [],
+        remoteUrl: async (p) => (p === '/code/gh' ? GITHUB : GITLAB),
+      });
+    /** Saves the view's card for an address, as the card sends it. */
+    const saveCard = async (address: string) => {
+      const id = remoteIdentity(address)!;
+      const card = (await view()).repositories.find(
+        (r) =>
+          (r.facts && remoteIdentity(r.facts.address) === id) ||
+          (r.state === 'broken' && id === remoteIdentity(GITHUB)),
+      )!;
+      return save({
+        repositories: [
+          { name: 'api', path: card.path, facts: facts({ address }) },
+        ],
+      });
+    };
+
+    it('gives the broken page to one repository the same way every time; each card saves, in either order', async () => {
+      for (const order of [
+        [GITHUB, GITLAB],
+        [GITLAB, GITHUB],
+      ]) {
+        await write(API, BROKEN);
+        await commitAll('Edited outside a capture');
+        const v = await view();
+        // GitHub's identity has the plain name first: it claims the broken page; GitLab is proposed at its own name.
+        expect(v.repositories.map((r) => [r.path, r.state])).toEqual(
+          expect.arrayContaining([[API, 'broken']]),
+        );
+        expect(v.repositories).toHaveLength(2);
+        for (const address of order) await saveCard(address);
+        const after = await view();
+        expect(after.repositories.map((r) => r.state)).toEqual([
+          'there',
+          'there',
+        ]);
+        expect(
+          remoteIdentity(
+            after.repositories.find((r) => r.path === API)!.facts!.address,
+          ),
+        ).toBe(remoteIdentity(GITHUB));
+        // Clean for the next order.
+        for (const r of after.repositories) await fs.rm(path.join(dir, r.path));
+        await commitAll('Removed');
+      }
+    });
+
+    it('a good page at the hashed name beside a broken page at the plain name: the good page always saves', async () => {
+      const hashed = repositoryPageName(
+        remoteIdentity(GITHUB)!,
+        new Map([[API, '']]),
+      );
+      await write(API, BROKEN);
+      await write(
+        hashed,
+        writeRepositoryPage('api', facts({ address: GITHUB }), {
+          summary: 'The API.',
+          body: '# api\n',
+          today: '2026-12-20',
+        }),
+      );
+      await commitAll('Edited outside a capture');
+      let base = facts({ address: GITHUB });
+      for (const role of ['sample', 'reference'] as const) {
+        const next = facts({ address: GITHUB, role });
+        const r = await save({
+          repositories: [{ name: 'api', path: hashed, base, facts: next }],
+        });
+        expect(r.saved).toEqual([hashed]);
+        base = next;
+      }
+    });
   });
 
   it('saves a page broken by hand at its own path when its address could not be read', async () => {

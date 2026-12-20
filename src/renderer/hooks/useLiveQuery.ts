@@ -8,7 +8,7 @@ export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
  * resets to null first; a null `load` only resets) and whenever `subscribe`'s listeners call `refetch`;
  * `subscribe` returns its unsubscribe. With `throttleMs`, refetches within that window run once, at its end.
  * `error` is true when the last load failed (the value keeps its last reading); `reload` loads again, keeping the
- * value it has until the new one comes.
+ * value it has until the new one comes. An answer to a request older than the latest one is ignored.
  */
 export function useLiveQuery<T>(
   load: (() => Promise<T>) | null,
@@ -26,16 +26,20 @@ export function useLiveQuery<T>(
     if (!load) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const run = () =>
-      load()
+    // Only the latest request's answer counts: an older read that lands after a newer one is ignored.
+    let latest = 0;
+    const run = () => {
+      const n = ++latest;
+      return load()
         .then((v) => {
-          if (!live) return;
+          if (!live || n !== latest) return;
           setValue(v);
           setError(false);
         })
         .catch(() => {
-          if (live) setError(true);
+          if (live && n === latest) setError(true);
         });
+    };
     const refetch = throttleMs
       ? () => {
           timer ??= setTimeout(() => {

@@ -14,6 +14,7 @@ import { GitClient } from '../../services/GitClient';
 import {
   cleanupTempRepos,
   commitFile,
+  git as gitIn,
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { jobSubject, RELATIONS_SUGGESTED_MESSAGE } from '../brainCommits';
@@ -414,6 +415,45 @@ describe('a relate pass with a stand-in agent', () => {
         await git.run(apiRepo, ['config', '--get', 'branch.main.remote'])
       ).trim(),
     ).toBe('origin');
+  });
+
+  it('reads a linked worktree (its .git is a file): a settings change there refuses, none keeps the answer', async () => {
+    const wt = path.join(path.dirname(apiRepo), 'api-wt');
+    gitIn(apiRepo, 'worktree', 'add', '-q', wt);
+    INPUT[0] = { ...INPUT[0], folder: wt };
+    const quiet = setup(async () => answer(GOOD));
+    quiet.ask();
+    await quiet.done();
+    expect(quiet.ended[0].status).toBe('done');
+    const t = setup(async () => {
+      gitIn(wt, 'config', 'core.fsmonitor', 'evil');
+      return answer(GOOD);
+    });
+    t.ask();
+    await t.done();
+    expect(t.ended[0].error).toBe(FOLDER_CHANGED);
+  });
+
+  it('reads a repository with a submodule entry and a large modified file without failing, and writes nothing there', async () => {
+    const sha = gitIn(apiRepo, 'rev-parse', 'HEAD').trim();
+    gitIn(
+      apiRepo,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${sha},vendor/lib`,
+    );
+    gitIn(apiRepo, 'commit', '-q', '-m', 'a submodule entry');
+    commitFile(apiRepo, 'big.bin', 'x');
+    await write('big.bin', 'y'.repeat(8 * 1024 * 1024), apiRepo);
+    const t = setup(async () => answer(GOOD));
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('done');
+    await expect(
+      fs.access(path.join(apiRepo, '.git', 'index.lock')),
+    ).rejects.toThrow();
+    expect(gitIn(apiRepo, 'stash', 'list').trim()).toBe('');
   });
 
   it('keeps the answer when only an untracked file appeared in a repository folder (a build, an editor)', async () => {

@@ -115,29 +115,66 @@ export const UNREADABLE = 'A repository page that cannot be read';
 export const TWO_PAGES =
   'Another page is for this repository. Keep one of them first.';
 
-/**
- * The pages that are a repository's: each page whose address has its identity, and a page whose address cannot be
- * read at a name its identity gets (a page broken by hand still claims its repository). Sorted.
- */
+/** The pages whose address has this identity, sorted. A page whose address cannot be read is no repository's here. */
 export function pagesOf(
   identity: string,
   taken: ReadonlyMap<string, string>,
 ): string[] {
   return [...taken]
-    .filter(
-      ([rel, id]) =>
-        id === identity || (id === '' && isPageNameOf(identity, rel)),
-    )
+    .filter(([, id]) => id === identity)
     .map(([rel]) => rel)
     .sort();
 }
 
 /**
- * The page path of a repository, the one rule for the view and the save: the page the brain already has for it
- * (wherever a split, an old name or a hand edit left it); else `wanted` (the path the view showed) when no page is
- * there and it is a name this identity can get (named beside other proposals, it stays savable alone); else the name
- * `repositoryPageName` gives it beside the pages in `taken`. `two` when two pages are the repository's: which to keep is
- * a person's choice.
+ * The one rule by which a repository claims a page whose address cannot be read (broken by hand): the save claims it
+ * only when it is the path the view showed for that repository (`wanted`) and a name the repository can get; the view
+ * gives each such page to at most one repository with no page of its own (`claimBrokenPages`).
+ */
+const claims = (
+  identity: string,
+  taken: ReadonlyMap<string, string>,
+  wanted: string | undefined,
+): wanted is string =>
+  wanted !== undefined &&
+  taken.get(wanted) === '' &&
+  isPageNameOf(identity, wanted);
+
+/**
+ * The view's claim of each page whose address cannot be read, by path: the repository (of those on this computer
+ * with no page of their own, `identities`) whose plain name it is first, else the first by identity; each repository
+ * claims at most one. The same every time; a repository left without a claim is proposed at its own name.
+ */
+export function claimBrokenPages(
+  identities: Iterable<string>,
+  taken: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const free = [...identities]
+    .filter((id) => pagesOf(id, taken).length === 0)
+    .sort();
+  const out = new Map<string, string>();
+  const used = new Set<string>();
+  const broken = [...taken]
+    .filter(([, id]) => id === '')
+    .map(([rel]) => rel)
+    .sort();
+  for (const rel of broken) {
+    const can = free.filter((id) => !used.has(id) && isPageNameOf(id, rel));
+    const plain = can.find((id) => repositoryPageName(id, new Map()) === rel);
+    const who = plain ?? can[0];
+    if (who === undefined) continue;
+    out.set(rel, who);
+    used.add(who);
+  }
+  return out;
+}
+
+/**
+ * The page path of a repository, the one rule for the save (the view names by the same rule): a page broken by hand
+ * when it is the view's path for it (`claims`); else the page the brain already has for it (wherever a split, an old
+ * name or a hand edit left it); else `wanted` when no page is there and it is a name this identity can get (named
+ * beside other proposals, it stays savable alone); else the name `repositoryPageName` gives it beside `taken`. `two`
+ * when two pages are the repository's: which to keep is a person's choice.
  */
 export function repositoryPagePath(
   identity: string,
@@ -145,6 +182,8 @@ export function repositoryPagePath(
   wanted?: string,
 ): { rel: string; two: boolean } {
   const own = pagesOf(identity, taken);
+  if (claims(identity, taken, wanted))
+    return { rel: wanted, two: own.length > 0 };
   if (own.length) return { rel: own[0], two: own.length > 1 };
   if (
     wanted !== undefined &&
@@ -371,10 +410,7 @@ export async function projectViewWithFolders(
 
   const taken = pageIdentities(pages.repositories);
   // A page whose address cannot be read, at a name a clone here gets: that clone's page, broken, never proposed again.
-  const claimed = new Map<string, string>();
-  for (const identity of here.keys())
-    for (const rel of pagesOf(identity, taken))
-      if (taken.get(rel) === '') claimed.set(rel, identity);
+  const claimed = claimBrokenPages(here.keys(), taken);
   const repositories: ProjectViewRepository[] = [];
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);

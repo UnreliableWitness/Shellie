@@ -7,18 +7,23 @@
  * only detected and refuses the answer, never put back: it may be the person's own work.
  */
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainJob } from '../../../shared/brain';
 import type { BrainRunView } from '../../../shared/brainRuns';
 import { NEED_RANGE, NEED_TOOL } from '../../../shared/projectPages';
 import {
+  BRAIN_CHANGED,
+  FOLDER_CHANGED,
   HIDDEN_CHARS,
   looksLikeCommand,
   MAX_REASON,
   MAX_SUMMARY,
+  NO_ANSWER,
   RELATE_RUN_COUNT,
   RELATIONS_FILE,
   RelationsFileSchema,
+  secretSentence,
   suggestsSomething,
   type RelationsFile,
   type RepositorySuggestion,
@@ -33,7 +38,6 @@ import type { JobRights } from '../jobs';
 import {
   commitPaths,
   putBytes,
-  readOrNull,
   restore,
   snapshot,
   touchedPaths,
@@ -55,20 +59,8 @@ type Git = Pick<GitClient, 'run'>;
 
 /** What the job's result says when the agent found nothing to suggest. */
 export const NOTHING_SUGGESTED = 'The agent found nothing to suggest.';
-/**
- * Why an answer is refused when it cannot be found, read or does not fit the form. Always this fixed sentence: a
- * refusal never repeats what the agent wrote, nor names a key or a path.
- */
-export const NO_ANSWER = "The agent's answer could not be read. Run it again.";
-/** Why an answer is refused when the run changed what a job may write in the brain. */
-export const BRAIN_CHANGED =
-  'The pass changed a page of the brain, which it may not. It was put back and nothing was kept.';
-/** Why an answer is refused when a repository folder changed during the pass (by the run or by the person). */
-export const FOLDER_CHANGED =
-  'A repository folder changed during the pass, so its answer was not kept. Run it again.';
+export { BRAIN_CHANGED, FOLDER_CHANGED, NO_ANSWER };
 const STASH = 'Shellie: what a refused relate run wrote';
-/** Git's own settings of a folder (a hook or fsmonitor there runs code later): only compared, never written. */
-const GIT_CONFIG = '.git/config';
 /** What a relate run could write in the brain at all, as for other jobs: their output paths and the suggestions. */
 const BRAIN_SCOPE = [...JOB_OUTPUT, RELATIONS_FILE];
 
@@ -269,10 +261,6 @@ const textsOf = (f: RelationsFile): string[] =>
     ...r.relations.map((x) => x.reason),
   ]);
 
-/** Why an answer that holds a secret is refused: the kind only (Shellie's own words), never the value. */
-const secretSentence = (kind: string) =>
-  `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown. Run it again.`;
-
 /** The kind of secret the suggestions hold (`findSecrets`), never the value; null when they hold none. */
 export function secretIn(f: RelationsFile): string | null {
   for (const t of textsOf(f)) {
@@ -283,33 +271,42 @@ export function secretIn(f: RelationsFile): string | null {
 }
 
 /**
- * A repository folder's fingerprint: git's status of its tracked files, the bytes of each that differs from its last
- * commit, and git's settings file. Only compared, never written: the folder is the person's.
+ * A repository folder's fingerprint: git's status of its tracked files (porcelain v2, submodules included) and a hash
+ * of git's settings file, found through git (a linked worktree's `.git` is a file). No file's content is read, nothing
+ * is written (`--no-optional-locks`), and it never throws: a part that cannot be read is a constant marker.
  */
-async function fingerprint(git: Git, dir: string): Promise<string | null> {
-  let out: string;
-  try {
-    out = await git.run(dir, [
+async function fingerprint(git: Git, dir: string): Promise<string> {
+  const h = createHash('sha256');
+  const part = async (label: string, read: () => Promise<string>) => {
+    let v: string;
+    try {
+      v = await read();
+    } catch {
+      v = '\0unreadable';
+    }
+    h.update(`\0${label}\0`).update(v);
+  };
+  await part('status', () =>
+    git.run(dir, [
+      '--no-optional-locks',
       'status',
-      '--porcelain',
-      '-z',
-      '--no-renames',
+      '--porcelain=v2',
       '--untracked-files=no',
-    ]);
-  } catch {
-    // Not a repository git can read: nothing to compare with.
-    return null;
-  }
-  const h = createHash('sha256').update(out);
-  for (const p of out
-    .split('\0')
-    .filter((e) => e.length > 3)
-    .map((e) => e.slice(3))) {
-    const bytes = await readOrNull(path.join(dir, p));
-    h.update(`\0${p}\0`).update(bytes ?? '\0gone');
-  }
-  const config = await readOrNull(path.join(dir, GIT_CONFIG));
-  h.update('\0config\0').update(config ?? '\0none');
+      '--ignore-submodules=none',
+    ]),
+  );
+  await part('config', async () => {
+    const rel = (
+      await git.run(dir, [
+        '--no-optional-locks',
+        'rev-parse',
+        '--git-path',
+        'config',
+      ])
+    ).trim();
+    const bytes = await fs.readFile(path.resolve(dir, rel));
+    return createHash('sha256').update(bytes).digest('hex');
+  });
   return h.digest('hex');
 }
 
@@ -415,8 +412,10 @@ export function createRelateHooks(d: {
       const folders: FolderState[] = [];
       for (const r of input)
         if (r.folder) {
-          const print = await fingerprint(d.git, r.folder);
-          if (print !== null) folders.push({ dir: r.folder, print });
+          folders.push({
+            dir: r.folder,
+            print: await fingerprint(d.git, r.folder),
+          });
         }
       before.set(job.id, {
         brain,

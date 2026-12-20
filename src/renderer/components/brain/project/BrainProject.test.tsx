@@ -749,16 +749,36 @@ describe('BrainProject after the app walk', () => {
     expect(within(pass).queryByRole('alert')).toBeNull();
   });
 
-  it('reads the view again when the window comes back, so a hand edit shows', async () => {
+  it('shows any other failure of the pass as one plain sentence; the detail stays in Activity', async () => {
+    show(projectView({ repositories: [viewRepo()] }), [
+      job({ error: 'spawn claude ENOENT in /Users/dana/brain' }),
+    ]);
+    const pass = await screen.findByRole('region', {
+      name: 'How these repositories relate',
+    });
+    expect(within(pass).getByRole('alert').textContent).toBe(
+      'The pass did not finish. Run it again.',
+    );
+  });
+
+  it('reads the view again when the window comes back after 30 seconds, so a hand edit shows', async () => {
     const { fake } = show(projectView({ repositories: [viewRepo()] }));
     await card('api');
     const reads = () =>
       fake.calls.filter((c) => c.channel === 'brain:project:get').length;
     const before = reads();
+    // Within 30 seconds of the last read: not again.
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(reads()).toBe(before);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 31_000);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    clock.mockRestore();
   });
 
   it('never offers a page Shellie cannot read as a relation choice', async () => {

@@ -9,6 +9,30 @@ import { NEED_RANGE, NEED_TOOL, RELATIONS } from './projectPages';
 /** The run log's count that marks a relate job's run, so what the last pass cost can be found again. */
 export const RELATE_RUN_COUNT = 'relatePasses';
 
+/**
+ * Why a relate pass's answer was refused: fixed sentences that never repeat what the agent wrote or name a key or a
+ * path. The Project view shows only these; any other failure as `RELATE_DID_NOT_FINISH`.
+ */
+export const NO_ANSWER = "The agent's answer could not be read. Run it again.";
+export const BRAIN_CHANGED =
+  'A page of the brain changed during the pass. Run it again.';
+export const FOLDER_CHANGED =
+  'A repository folder changed during the pass, so its answer was not kept. Run it again.';
+/** Why an answer that holds a secret is refused: the kind only (Shellie's own words), never the value. */
+export const secretSentence = (kind: string) =>
+  `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown. Run it again.`;
+const SECRET_SENTENCE =
+  /^The agent's answer held something that looks like an? [A-Za-z0-9 ]+, so nothing of it was kept or shown\. Run it again\.$/;
+/** What the Project view says for a pass that failed in any other way (the detail stays in Activity). */
+export const RELATE_DID_NOT_FINISH = 'The pass did not finish. Run it again.';
+
+/** The sentence the Project view shows for a failed pass's error: one of the fixed refusals, else the generic one. */
+export const relateFailureWords = (error: string): string =>
+  [NO_ANSWER, BRAIN_CHANGED, FOLDER_CHANGED].includes(error) ||
+  SECRET_SENTENCE.test(error)
+    ? error
+    : RELATE_DID_NOT_FINISH;
+
 /** The one file the pass may write. */
 export const RELATIONS_FILE = 'brain/project-relations.json';
 

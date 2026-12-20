@@ -7,6 +7,7 @@ import {
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import {
+  relateFailureWords,
   suggestsSomething,
   type RelateStatus,
   type RepositorySuggestion,
@@ -39,6 +40,9 @@ import {
 } from './ProjectSuggestions';
 
 export { ownName } from './repositoryNames';
+
+/** A window focus reads the view again only when the one shown is older than this. */
+export const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
@@ -215,7 +219,10 @@ export const relateRefusal = (jobs: readonly BrainJob[]): string | null => {
     .filter((j) => j.kind === 'relate' && j.endedAt)
     .sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1))
     .at(-1);
-  return last?.status === 'failed' && last.error ? last.error : null;
+  // Only the pass's own fixed refusals are shown here; any other failure's detail stays in Activity.
+  return last?.status === 'failed' && last.error
+    ? relateFailureWords(last.error)
+    : null;
 };
 
 /**
@@ -285,11 +292,16 @@ export function BrainProject({
   );
   const [asking, setAsking] = useState(false);
   const [relateError, setRelateError] = useState<string | null>(null);
+  // When the view shown was read, for the window-focus read (a ref: no render of its own).
+  const lastRead = useRef(Date.now());
   // A page edited by hand in another app sends no change event: back in Shellie, the view is read again. Edits keep
   // their draft and base; only the cards without one follow the new view.
   useEffect(() => {
     if (!ready) return;
     const onFocus = () => {
+      // Not again for a view read in the last 30 seconds.
+      if (Date.now() - lastRead.current < FOCUS_READ_AFTER_MS) return;
+      lastRead.current = Date.now();
       reload();
       reloadRelate();
     };
@@ -302,6 +314,7 @@ export function BrainProject({
     if (!view) return;
     onView?.(view);
     setAt(new Date());
+    lastRead.current = Date.now();
     const w = waiting.current;
     if (Object.keys(w).length === 0) return;
     waiting.current = {};
