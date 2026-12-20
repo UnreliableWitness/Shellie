@@ -43,7 +43,8 @@ export type FetchFailure =
   | 'failed';
 
 export type FetchResult =
-  | { ok: true }
+  /** `note`: what the person should know about a fetch that worked (the page's branch was not there). */
+  | { ok: true; note?: string }
   | { ok: false; reason: FetchFailure; message: string };
 
 const STALL_MS = 5 * 60_000;
@@ -102,6 +103,23 @@ const fail = (reason: FetchFailure, message: string): FetchResult => ({
   message,
 });
 
+/** Git said the branch asked for is not in the repository. */
+const isMissingBranch = (e: unknown): boolean =>
+  e instanceof GitError && /remote branch .* not found/i.test(e.stderr);
+
+/** The branch a fresh clone has checked out; null for a repository with no commit on any branch. */
+async function currentBranch(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+): Promise<string | null> {
+  try {
+    await git.run(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    return (await git.run(dir, ['branch', '--show-current'])).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Why the clone failed, in words for the person. */
 function failureOf(
   e: unknown,
@@ -126,7 +144,7 @@ function failureOf(
       'no-room',
       'There is not enough room on the disk for this repository.',
     );
-  if (/remote branch .* not found/i.test(stderr))
+  if (isMissingBranch(e))
     return fail(
       'not-found',
       `The repository has no branch named ${o.defaultBranch}.`,
@@ -289,43 +307,57 @@ export async function fetchRepository(
     });
     if (stop.signal.aborted) throw new GitAbortedError('stopped');
     let pending = '';
-    await d.git.run(
-      parent,
-      [
-        'clone',
-        '--progress',
-        '-c',
-        'core.longpaths=true',
-        ...(o.defaultBranch ? ['--branch', o.defaultBranch] : []),
-        '--',
-        o.address,
-        temp,
-      ],
-      {
-        env: { ...NO_PROMPT, ...env },
-        timeoutMs: NO_LIMIT_MS,
-        ownGroup: true,
-        signal: stop.signal,
-        onStderr: (text) => {
-          armStall();
-          // Git rewrites a progress line with `\r`; a chunk can end half way through a line.
-          const lines = (pending + text).split(/[\r\n]/);
-          pending = lines.pop() ?? '';
-          for (const line of lines) {
-            const p = progressOf(line);
-            if (!p || (p.step === last.step && p.percent === last.percent))
-              continue;
-            last = p;
-            o.onProgress(p);
-          }
+    const clone = (branch: string, into: string) =>
+      d.git.run(
+        parent,
+        [
+          'clone',
+          '--progress',
+          '-c',
+          'core.longpaths=true',
+          ...(branch ? ['--branch', branch] : []),
+          '--',
+          o.address,
+          into,
+        ],
+        {
+          env: { ...NO_PROMPT, ...env },
+          timeoutMs: NO_LIMIT_MS,
+          ownGroup: true,
+          signal: stop.signal,
+          onStderr: (text) => {
+            armStall();
+            // Git rewrites a progress line with `\r`; a chunk can end half way through a line.
+            const lines = (pending + text).split(/[\r\n]/);
+            pending = lines.pop() ?? '';
+            for (const line of lines) {
+              const p = progressOf(line);
+              if (!p || (p.step === last.step && p.percent === last.percent))
+                continue;
+              last = p;
+              o.onProgress(p);
+            }
+          },
         },
-      },
-    );
+      );
+    let note: string | undefined;
+    try {
+      await clone(o.defaultBranch, temp);
+    } catch (e) {
+      if (!o.defaultBranch || !isMissingBranch(e)) throw e;
+      // The page's branch is not there: the remote's own default branch, unless the repository has no branch at all.
+      await removeTree(temp);
+      temp = tempFor(o.folder);
+      await clone('', temp);
+      const used = await currentBranch(d.git, temp);
+      if (!used) throw e;
+      note = `The page names the branch ${o.defaultBranch}, which this repository does not have. Shellie used ${used}.`;
+    }
     clearTimeout(stallTimer);
     if (o.signal.aborted) throw new GitAbortedError('cancelled');
     await renameWithRetry(temp, o.folder);
     temp = null;
-    return { ok: true };
+    return note ? { ok: true, note } : { ok: true };
   } catch (e) {
     return failureOf(e, {
       address: o.address,

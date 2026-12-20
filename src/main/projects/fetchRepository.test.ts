@@ -196,10 +196,32 @@ describe('fetchRepository', () => {
     expect(leftovers(repos)).toEqual([]);
   });
 
-  it('a branch the remote does not have is not found, and names the branch', async () => {
-    const { folder } = target();
+  it("a branch the remote does not have: the remote's own default branch, with a note", async () => {
+    const bare = remote();
+    const { repos, folder } = target();
     const r = await fetchRepository(deps(), {
-      address: remote(),
+      address: bare,
+      allowLocal: true,
+      folder,
+      defaultBranch: 'trunk',
+      signal: new AbortController().signal,
+      onProgress: () => undefined,
+    });
+    expect(r).toEqual({
+      ok: true,
+      note: 'The page names the branch trunk, which this repository does not have. Shellie used main.',
+    });
+    expect(git(folder, 'branch', '--show-current').trim()).toBe('main');
+    expect(existsSync(path.join(folder, 'app.txt'))).toBe(true);
+    expect(leftovers(repos)).toEqual([]);
+  });
+
+  it('a repository with no branch at all still fails, names the branch and leaves nothing', async () => {
+    const empty = path.join(tempDir(), 'empty.git');
+    git(path.dirname(empty), 'init', '-q', '--bare', '-b', 'main', 'empty.git');
+    const { repos, folder } = target();
+    const r = await fetchRepository(deps(), {
+      address: empty,
       allowLocal: true,
       folder,
       defaultBranch: 'trunk',
@@ -209,6 +231,7 @@ describe('fetchRepository', () => {
     expect(r).toMatchObject({ ok: false, reason: 'not-found' });
     expect(r.ok ? '' : r.message).toContain('trunk');
     expect(existsSync(folder)).toBe(false);
+    expect(leftovers(repos)).toEqual([]);
   });
 
   it('removes a temporary folder an earlier run left, then fetches', async () => {
