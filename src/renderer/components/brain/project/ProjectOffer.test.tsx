@@ -127,6 +127,8 @@ describe('useProjectOffer', () => {
     const { result } = renderHook(() => useProjectOffer('b1', true));
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(result.current.offer).toBe(false);
+    // The window's old list went to main, and is gone from here.
+    expect(localStorage.getItem('shellie.brain.project.leftOut.b1')).toBeNull();
     localStorage.clear();
   });
 

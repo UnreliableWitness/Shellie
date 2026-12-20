@@ -48,9 +48,11 @@ import type {
   FolderInspect,
   FolderShareResult,
   JoinPreview,
+  JoinProjectChoice,
   ShareStep,
   TeamsLook,
 } from './brainShare';
+import type { SignInForProject } from './projectConnection';
 import type { BrainRunsView } from './brainRuns';
 import type { ColorScheme } from './theme';
 import type {
@@ -1134,6 +1136,19 @@ export type Channels = {
     args: [brainId: string, leftOut?: string[]];
     result: void;
   };
+  /**
+   * The repositories (by identity) left out of the brain's project on this computer. `fromWindow`: the list the
+   * window kept before (localStorage), taken in only when this computer has none for the brain yet.
+   */
+  'brain:project:leftOut': {
+    args: [brainId: string, fromWindow?: string[]];
+    result: string[];
+  };
+  /** Leaves a repository out on this computer (`out`), or proposes it again; the list as it is now. */
+  'brain:project:setLeftOut': {
+    args: [brainId: string, identity: string, out: boolean];
+    result: string[];
+  };
   /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
   'brain:project:suggestions': {
     args: [brainId: string];
@@ -1300,17 +1315,34 @@ export type Channels = {
   };
   /** A member becomes the keeper; refused while the keeper's Shellie sent changes in the last 14 days. */
   'brain:takeOver': { args: [brainId: string]; result: void };
-  /** What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's organization (never stored here). */
+  /**
+   * What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's
+   * organization (never stored here). Once the brain opens it is cloned to a waiting place and its project page read
+   * (`projectPage`), with the tracker connection as `signInForTracker` (or the link's token) would find or make it;
+   * nothing is made.
+   */
   'brain:previewJoin': {
-    args: [link: string, pat?: string];
+    args: [link: string, pat?: string, signInForTracker?: SignInForProject];
     result: JoinPreview;
   };
-  /** Clones the shared brain of a join link and records it on the person's connection; a typed `pat` becomes the brain home when there is none. */
-  /** `via`: how the person came to join (telemetry only), a link or the "Your team has a brain" card. */
+  /**
+   * Clones the shared brain of a join link (or moves in the clone the preview made) and records it on the person's
+   * connection; a typed `pat` becomes the brain home when there is none. `via`: how the person came to join
+   * (telemetry only), a link or the "Your team has a brain" card. `project`, for a brain with a project page: the
+   * tracker's sign-in or the connection picked, the repositories to fetch and those left out. The page's connection
+   * is found or made first; a failure at any step leaves nothing made.
+   */
   'brain:join': {
-    args: [link: string, pat?: string, via?: 'link' | 'card'];
+    args: [
+      link: string,
+      pat?: string,
+      via?: 'link' | 'card',
+      project?: JoinProjectChoice,
+    ];
     result: BrainView;
   };
+  /** The person stopped joining: the brain's clone waiting for the join is removed. */
+  'brain:abandonJoin': { args: []; result: void };
   /**
    * Shellie's own sign-in to GitHub (the device flow): asks GitHub a code, opens its page in the browser and
    * follows it; how it goes arrives as `brain:githubSignIn` events. The token never leaves main.

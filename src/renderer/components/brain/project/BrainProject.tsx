@@ -29,7 +29,13 @@ import {
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
-import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
+import {
+  identityOf,
+  isLeftOut,
+  loadLeftOut,
+  readLeftOut,
+  setLeftOut,
+} from './leftOut';
 import { repositoryNames, titleName } from './repositoryNames';
 import {
   RelatePass,
@@ -279,6 +285,13 @@ export function BrainProject({
   // Proposed repositories left out on this computer (by identity), and whether they are shown anyway.
   const [leftOut, setLeftOutIds] = useState(() => readLeftOut(brainId));
   const [showLeftOut, setShowLeftOut] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadLeftOut(brainId).then((ids) => live && setLeftOutIds(ids));
+    return () => {
+      live = false;
+    };
+  }, [brainId]);
   // When the view shown was read: a failed read again says from when.
   const [at, setAt] = useState(() => new Date());
   // The agent's suggestions waiting for the cards, and what the last pass cost.
@@ -446,9 +459,15 @@ export function BrainProject({
     const id = identityOf(r);
     if (!id) return;
     trackBrain(out ? 'project-leave-out' : 'project-propose-again');
-    setLeftOut(brainId, id, out);
-    setLeftOutIds(readLeftOut(brainId));
-    onView?.(view);
+    void setLeftOut(brainId, id, out).then(
+      (ids) => {
+        setLeftOutIds(ids);
+        onView?.(view);
+      },
+      // Kept as it was: the button stays as it is, so the person can try again.
+      (e: unknown) =>
+        console.error('[brain] leave out failed', errorMessage(e)),
+    );
   };
 
   const file = relate?.suggestions ?? null;

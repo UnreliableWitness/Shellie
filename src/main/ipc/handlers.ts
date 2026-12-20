@@ -393,6 +393,8 @@ export type Services = {
     runs?: BrainHandlerDeps['runs'];
     runLog?: BrainHandlerDeps['runLog'];
     ontology?: BrainHandlerDeps['ontology'];
+    /** Hands a joined project's repositories to the fetch queue (`FetchQueue.fetch`); absent: a join sets up no project. */
+    projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -1139,6 +1141,18 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
+   * Removes a connection a join made a moment ago, when the join failed after: nothing was linked to it yet (no
+   * repository, no brain), so it only goes.
+   */
+  const forgetMadeConnection = async (id: string) => {
+    await s.connections.remove(id);
+    s.trackers.invalidate(id);
+    dropTypes(id);
+    connectionsChanged();
+    s.projectGone?.(id, 'connection');
+  };
+
+  /**
    * `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. Also the save of a
    * connection made from a project page (`connectionForProject`, with `checkBeforeSave` for its dry run).
    */
@@ -1360,6 +1374,21 @@ export function createHandlers(s: Services): Handlers {
     runs: brain.runs,
     runLog: brain.runLog,
     ontology: brain.ontology,
+    // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
+    // and save, and one it made is removed again when the join fails after.
+    projectJoin:
+      'projectFetch' in brain && brain.projectFetch
+        ? {
+            connection: {
+              connections: s.connections,
+              check: checkBeforeSave,
+              save: saveConnection,
+              githubFetch: s.githubFetch,
+            },
+            forget: forgetMadeConnection,
+            fetch: brain.projectFetch,
+          }
+        : undefined,
     runLedger: s.ledgerRecords
       ? async () => {
           await s.ledgerReady?.();

@@ -5,6 +5,10 @@
  * never appears in a result, a message or a thrown error.
  */
 
+import type {
+  ConnectionForProject,
+  SignInForProject,
+} from '../../shared/projectConnection';
 import type { ProjectFacts } from '../../shared/projectPages';
 import type {
   Connection,
@@ -17,6 +21,8 @@ import { AdoError } from '../services/AdoClient';
 import { organizationOf, orgKeyOf } from '../services/azureRepos';
 import type { ConnectionStore } from '../services/ConnectionStore';
 
+export type { ConnectionForProject, SignInForProject };
+
 export type ConnectionForProjectDeps = {
   connections: Pick<ConnectionStore, 'list' | 'token'>;
   /** Everything the connect screens check before a save, writing nothing: the store's refusals, then the token's account. */
@@ -28,23 +34,6 @@ export type ConnectionForProjectDeps = {
   ) => Promise<Connection>;
   githubFetch?: typeof fetch;
 };
-
-export type SignInForProject =
-  | { pat: string }
-  | { connectionId: string }
-  | null;
-
-export type ConnectionForProject =
-  | { state: 'there'; connectionId: string }
-  /** Several connections on this computer are the page's tracker: nothing is made, the person picks one. */
-  | { state: 'several'; connections: { id: string; name: string }[] }
-  /** `note`: what the connection lacks that the page names, e.g. the board is gone. */
-  | { state: 'made'; connectionId: string; note: string | null }
-  /** Only with `dry`: what a run without it would make. */
-  | { state: 'would-be-made'; note: string | null }
-  /** `where`: the organization or owner, in words. */
-  | { state: 'needs-sign-in'; for: 'azure-devops' | 'github'; where: string }
-  | { state: 'refused'; message: string };
 
 type Tracker = ProjectFacts['tracker'];
 

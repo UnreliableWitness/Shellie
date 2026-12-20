@@ -1,41 +1,70 @@
 import type { ProjectViewRepository } from '../../../../shared/projectView';
 import { remoteIdentity } from '../../../../shared/remoteIdentity';
+import { api } from '../../../api';
 import { local } from '../../../localStorage';
 
 /**
  * The proposed repositories a person left out of the brain, per computer: by brain and the repository's identity, so
- * another clone of the same repository stays left out. Not shared: a colleague's computer still proposes them.
+ * another clone of the same repository stays left out. Kept by main (`brain:project:leftOut`), which the join uses
+ * too; not shared: a colleague's computer still proposes them. The window kept the list in localStorage before: that
+ * list goes to main on the first read and is removed here.
  */
 const KEY = (brainId: string) => `shellie.brain.project.leftOut.${brainId}`;
 
-/** The identities left out of this brain on this computer. */
-export function readLeftOut(brainId: string): Set<string> {
+/** The lists main gave, by brain: what a render reads without asking again. */
+const known = new Map<string, Set<string>>();
+
+/** What the window kept before main did, or undefined when it kept nothing. */
+function keptHere(brainId: string): string[] | undefined {
   try {
-    const raw: unknown = JSON.parse(local()?.getItem(KEY(brainId)) ?? '[]');
-    return new Set(
-      Array.isArray(raw)
-        ? raw.filter((x): x is string => typeof x === 'string')
-        : [],
-    );
+    const raw = local()?.getItem(KEY(brainId));
+    if (raw == null) return undefined;
+    const ids: unknown = JSON.parse(raw);
+    return Array.isArray(ids)
+      ? ids.filter((x): x is string => typeof x === 'string')
+      : undefined;
   } catch {
-    return new Set();
+    return undefined;
   }
 }
 
-/** Leaves a repository out (`out`) or proposes it again. */
-export function setLeftOut(
+/** The identities left out of this brain on this computer, as last read (empty before the first `loadLeftOut`). */
+export function readLeftOut(brainId: string): Set<string> {
+  return new Set(known.get(brainId) ?? []);
+}
+
+/** Reads the list from main (handing it the window's old list once); an empty list when it cannot be read. */
+export async function loadLeftOut(brainId: string): Promise<Set<string>> {
+  const before = keptHere(brainId);
+  try {
+    const ids = await api().invoke('brain:project:leftOut', brainId, before);
+    if (before !== undefined)
+      try {
+        local()?.removeItem(KEY(brainId));
+      } catch {
+        // Main has the list now; the old copy is only ignored.
+      }
+    known.set(brainId, new Set(ids));
+  } catch {
+    // A convenience: the repositories are proposed again for now.
+  }
+  return readLeftOut(brainId);
+}
+
+/** Leaves a repository out (`out`) or proposes it again; the list as it is now. */
+export async function setLeftOut(
   brainId: string,
   identity: string,
   out: boolean,
-): void {
-  const ids = readLeftOut(brainId);
-  if (out) ids.add(identity);
-  else ids.delete(identity);
-  try {
-    local()?.setItem(KEY(brainId), JSON.stringify([...ids].sort()));
-  } catch {
-    // A convenience: the repository is proposed again next time.
-  }
+): Promise<Set<string>> {
+  const ids = await api().invoke(
+    'brain:project:setLeftOut',
+    brainId,
+    identity,
+    out,
+  );
+  known.set(brainId, new Set(ids));
+  return readLeftOut(brainId);
 }
 
 /** A repository's identity, from its address; null when the view has none (a broken page). */

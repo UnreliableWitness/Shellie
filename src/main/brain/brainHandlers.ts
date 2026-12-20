@@ -58,7 +58,10 @@ import {
   previewJoin,
   type DiscoverCache,
   type JoinDeps,
+  type JoinProjectDeps,
 } from './share/join';
+import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
+import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
 import {
   leaveBrain,
   shareBrain,
@@ -283,6 +286,9 @@ type BrainChannels =
   | 'brain:takeOver'
   | 'brain:previewJoin'
   | 'brain:join'
+  | 'brain:abandonJoin'
+  | 'brain:project:leftOut'
+  | 'brain:project:setLeftOut'
   | 'brain:discover'
   | 'brain:pendingJoin'
   | 'brain:githubSignIn:start'
@@ -435,6 +441,12 @@ export type BrainHandlerDeps = {
   >;
   /** Returns and clears the join link opened before the renderer asked (main); absent in tests. */
   takePendingJoin?: () => string | null;
+  /**
+   * Setting up the project a joined brain's project page describes: its connection made from the page (the connect
+   * screens' check and save), removed again by `forget`, and the repositories handed to the fetch queue. Absent: the
+   * join goes as before (the project connected first).
+   */
+  projectJoin?: Pick<JoinProjectDeps, 'connection' | 'forget' | 'fetch'>;
 };
 
 const ROOT_FILES = new Set(['index.md', 'log.md', 'SCHEMA.md']);
@@ -465,6 +477,24 @@ const BUSY = 'A brain job is running; try again later';
 const ONTOLOGY_BUSY =
   'Shellie is working on the ontology; try again when that is done.';
 const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
+/** Repository identities from the window (`remoteIdentity`). */
+const IdentitiesSchema = z.array(z.string().min(1).max(500)).max(500);
+const SignInForTrackerSchema = z
+  .union([
+    z.object({ pat: z.string().max(1000) }).strict(),
+    z.object({ connectionId: z.string().min(1).max(200) }).strict(),
+    z.null(),
+  ])
+  .optional();
+/** What the person chose on the join screen for a brain with a project page. */
+const JoinChoiceSchema = z
+  .object({
+    signInForTracker: SignInForTrackerSchema,
+    connectionId: z.string().min(1).max(200).optional(),
+    fetch: IdentitiesSchema,
+    leaveOut: IdentitiesSchema,
+  })
+  .strict();
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
 
@@ -796,6 +826,11 @@ export function createBrainHandlers(
     forgetBrainActivity(b.path);
     // Archiving keeps the log; only a brain gone from this computer loses it.
     await d.runLog?.remove(id);
+    await leftOut
+      .remove(id)
+      .catch((e: unknown) =>
+        console.warn('[brain] left-out list not removed', errorMessage(e)),
+      );
     if (deleteFolder) await fs.rm(b.path, { recursive: true, force: true });
     if (scratch)
       await removeTree(scratch).catch((e: unknown) =>
@@ -804,6 +839,16 @@ export function createBrainHandlers(
     d.event('brain.deleted', { folder: deleteFolder });
     changed(id);
   };
+  // The repositories a person left out of a brain's project on this computer: the Project view's and the join's.
+  const leftOut = new LeftOutStore(path.join(d.userData, LEFT_OUT_FILE));
+  // A brain being joined waits here between the preview and the join; what an earlier run left goes after a day.
+  const waiting = new WaitingClones(path.join(d.userData, WAITING_FOLDER));
+  if (d.projectJoin)
+    void waiting
+      .sweep()
+      .catch((e: unknown) =>
+        console.warn('[brain] waiting clones not swept', errorMessage(e)),
+      );
   const joinDeps: JoinDeps = {
     brains: d.brains,
     git: d.git,
@@ -815,6 +860,15 @@ export function createBrainHandlers(
     signIn: d.signIn,
     github: d.github,
     now: d.now,
+    ...(d.projectJoin && {
+      project: {
+        ...d.projectJoin,
+        waiting,
+        repos: d.repos,
+        remoteUrl: gitRemoteUrl(d.git),
+        leftOut,
+      },
+    }),
   };
   const azure = (): BrainAzure => {
     if (!d.azure) throw new Error('Azure is not set up in this build');
@@ -2016,8 +2070,11 @@ export function createBrainHandlers(
             )
           : takeOver(d.git, dir, me, now());
       }),
-    'brain:previewJoin': async (link, pat) => {
-      const p = await previewJoin(joinDeps, link, { pat });
+    'brain:previewJoin': async (link, pat, signInForTracker) => {
+      const p = await previewJoin(joinDeps, link, {
+        pat,
+        signInForTracker: SignInForTrackerSchema.parse(signInForTracker),
+      });
       const problem = p.github?.problem?.kind;
       if (problem) d.event('brain.joinProblem', { problem });
       return p;
@@ -2028,11 +2085,14 @@ export function createBrainHandlers(
     'brain:githubSignIn:signOut': async () => d.github?.signOut(),
     'brain:githubSignIn:acceptInvitation': (id) =>
       github().acceptInvitation(id),
-    'brain:join': async (link, pat, via) => {
+    'brain:join': async (link, pat, via, project) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;
       try {
-        b = await joinBrain(joinDeps, link, { pat });
+        b = await joinBrain(joinDeps, link, {
+          pat,
+          project: JoinChoiceSchema.optional().parse(project),
+        });
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
@@ -2043,6 +2103,18 @@ export function createBrainHandlers(
       return view(b);
     },
     'brain:pendingJoin': async () => d.takePendingJoin?.() ?? null,
+    'brain:abandonJoin': () => waiting.abandon(),
+    'brain:project:leftOut': (id, fromWindow) =>
+      leftOut.get(
+        z.string().min(1).parse(id),
+        IdentitiesSchema.optional().parse(fromWindow),
+      ),
+    'brain:project:setLeftOut': (id, identity, out) =>
+      leftOut.set(
+        z.string().min(1).parse(id),
+        z.string().min(1).max(500).parse(identity),
+        z.boolean().parse(out),
+      ),
     'brain:discover': (connectionId, refresh) =>
       discoverCustomerBrains(joinDeps, connectionId, {
         cache: discovered,

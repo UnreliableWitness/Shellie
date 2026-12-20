@@ -1971,6 +1971,13 @@ async function boot(): Promise<void> {
           pendingJoin = null;
           return link;
         },
+        // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
+        projectFetch: (connectionId, items) =>
+          fetchQueue
+            ? fetchQueue.fetch(connectionId, items)
+            : Promise.reject(
+                new Error('Fetching repositories is not available'),
+              ),
       },
       terminalFailures,
       budget,
