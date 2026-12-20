@@ -38,10 +38,10 @@ export type RepositoryFacts = {
   defaultBranch: string;
   needs: Need[];
   /** Relations to other repositories, as `wiki/repo-<name>.md` paths. */
-  calls: string[];
-  dependsOn: string[];
-  usesAsReference: string[];
-  showsHowToUse: string[];
+  callsRepository: string[];
+  dependsOnRepository: string[];
+  usesRepositoryAsReference: string[];
+  showsHowToUseRepository: string[];
 };
 
 /** What is wrong with a page's form: the field (`tracker.owner`, `needs.2.range`) and a plain sentence naming it. */
@@ -64,10 +64,10 @@ export type WriteOptions = {
 export const PROJECT_TYPE = 'project';
 export const REPOSITORY_TYPE = 'repository';
 export const RELATIONS = [
-  'calls',
-  'dependsOn',
-  'usesAsReference',
-  'showsHowToUse',
+  'callsRepository',
+  'dependsOnRepository',
+  'usesRepositoryAsReference',
+  'showsHowToUseRepository',
 ] as const;
 
 // --- The address ---------------------------------------------------------------------------------------------
@@ -111,7 +111,6 @@ const relation = list(
 );
 
 const ProjectSchema = z.looseObject({
-  type: z.literal(PROJECT_TYPE, { error: `must be ${PROJECT_TYPE}` }),
   name: text(),
   tracker: z.looseObject(
     {
@@ -155,7 +154,6 @@ const BRANCH =
   /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
 
 const RepositorySchema = z.looseObject({
-  type: z.literal(REPOSITORY_TYPE, { error: `must be ${REPOSITORY_TYPE}` }),
   address: text().superRefine((s, ctx) => {
     const problem = addressProblem(s);
     if (problem) ctx.addIssue({ code: 'custom', message: problem });
@@ -186,10 +184,10 @@ const RepositorySchema = z.looseObject({
       { error: 'must be a tool and a range' },
     ),
   ),
-  calls: relation,
-  dependsOn: relation,
-  usesAsReference: relation,
-  showsHowToUse: relation,
+  callsRepository: relation,
+  dependsOnRepository: relation,
+  usesRepositoryAsReference: relation,
+  showsHowToUseRepository: relation,
 });
 
 // --- Problems -------------------------------------------------------------------------------------------------
@@ -321,9 +319,29 @@ function rangesAsWritten(front: string, data: Record<string, unknown>): void {
   });
 }
 
+/**
+ * A page is Shellie's project or repository page only when its front matter says so: the file name alone does not
+ * make it one, and the fields of a page that does not say so are not checked.
+ */
+function typeProblem(
+  data: Record<string, unknown>,
+  type: typeof PROJECT_TYPE | typeof REPOSITORY_TYPE,
+): FormProblem[] | null {
+  return data.type === type
+    ? null
+    : [
+        {
+          field: 'type',
+          message: `This page does not say it is a ${type} page.`,
+        },
+      ];
+}
+
 export function readProjectPage(page: string): PageRead<ProjectFacts> {
   const front = readFront(page);
   if (Array.isArray(front)) return { ok: false, problems: front };
+  const notOurs = typeProblem(front.data, PROJECT_TYPE);
+  if (notOurs) return { ok: false, problems: notOurs };
   const base = ProjectSchema.safeParse(front.data);
   const problems = base.success ? [] : problemsOf(base.error);
   const rawTracker = front.data.tracker;
@@ -355,6 +373,8 @@ export function readProjectPage(page: string): PageRead<ProjectFacts> {
 export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
   const front = readFront(page);
   if (Array.isArray(front)) return { ok: false, problems: front };
+  const notOurs = typeProblem(front.data, REPOSITORY_TYPE);
+  if (notOurs) return { ok: false, problems: notOurs };
   rangesAsWritten(front.front, front.data);
   const r = RepositorySchema.safeParse(front.data);
   if (!r.success) return { ok: false, problems: problemsOf(r.error) };
@@ -366,10 +386,10 @@ export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
       role: d.role,
       defaultBranch: d.defaultBranch,
       needs: d.needs.map(({ tool, range }) => ({ tool, range })),
-      calls: d.calls,
-      dependsOn: d.dependsOn,
-      usesAsReference: d.usesAsReference,
-      showsHowToUse: d.showsHowToUse,
+      callsRepository: d.callsRepository,
+      dependsOnRepository: d.dependsOnRepository,
+      usesRepositoryAsReference: d.usesRepositoryAsReference,
+      showsHowToUseRepository: d.showsHowToUseRepository,
     },
     body: front.body,
   };

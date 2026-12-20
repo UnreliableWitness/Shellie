@@ -32,10 +32,10 @@ const repo: RepositoryFacts = {
     { tool: 'node', range: '>=22' },
     { tool: 'dotnet', range: '9' },
   ],
-  calls: ['wiki/repo-payments.md'],
-  dependsOn: [],
-  usesAsReference: ['wiki/repo-design-system.md'],
-  showsHowToUse: [],
+  callsRepository: ['wiki/repo-payments.md'],
+  dependsOnRepository: [],
+  usesRepositoryAsReference: ['wiki/repo-design-system.md'],
+  showsHowToUseRepository: [],
 };
 
 const frontOf = (text: string) =>
@@ -149,11 +149,40 @@ describe('the project page', () => {
       ).toContain(field);
       for (const p of problems) {
         expect(p.message).toMatch(/\.$/);
-        expect(p.message.toLowerCase()).toContain(
-          p.field.split('.')[0].toLowerCase(),
-        );
+        // A wrong type has its own sentence: the page does not say what it is.
+        if (p.field === 'type')
+          expect(p.message).toBe(
+            'This page does not say it is a project page.',
+          );
+        else
+          expect(p.message.toLowerCase()).toContain(
+            p.field.split('.')[0].toLowerCase(),
+          );
       }
     }
+  });
+
+  it('is only a project page when its front matter says so', () => {
+    const page = (type: string) =>
+      `---\ntitle: P\nsummary: s\n${type}name: P\ntracker: {kind: github, owner: a}\nsources: []\n---\n\nBody\n`;
+    for (const type of [
+      '',
+      'type: component\n',
+      'type: Project\n',
+      'type: repository\n',
+    ])
+      expect(readProjectPage(page(type)), type).toEqual({
+        ok: false,
+        problems: [
+          {
+            field: 'type',
+            message: 'This page does not say it is a project page.',
+          },
+        ],
+      });
+    expect(readProjectPage(page('type: project\n'))).toMatchObject({
+      ok: true,
+    });
   });
 
   it('says a page without front matter has none', () => {
@@ -265,10 +294,10 @@ describe('a repository page', () => {
       'role',
       'defaultBranch',
       'needs',
-      'calls',
-      'dependsOn',
-      'usesAsReference',
-      'showsHowToUse',
+      'callsRepository',
+      'dependsOnRepository',
+      'usesRepositoryAsReference',
+      'showsHowToUseRepository',
       'sources',
       'last_updated',
     ]);
@@ -283,10 +312,10 @@ describe('a repository page', () => {
         role: 'sample',
         defaultBranch: 'main',
         needs: [{ tool: 'dotnet', range: '9' }],
-        calls: [],
-        dependsOn: [],
-        usesAsReference: [],
-        showsHowToUse: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
       },
       body: 'Body\n',
     });
@@ -318,10 +347,16 @@ describe('a repository page', () => {
       [{ needs: '[{tool: node, range: "22; rm -rf /"}]' }, 'needs.1.range'],
       [{ needs: '[{tool: "node && curl x", range: "22"}]' }, 'needs.1.tool'],
       [{ needs: 'node' }, 'needs'],
-      [{ calls: '[wiki/repo-a.md, repo-b]' }, 'calls.2'],
-      [{ dependsOn: '[../repo-a.md]' }, 'dependsOn.1'],
-      [{ usesAsReference: 'wiki/repo-a.md' }, 'usesAsReference'],
-      [{ showsHowToUse: '[wiki/other.md]' }, 'showsHowToUse.1'],
+      [{ callsRepository: '[wiki/repo-a.md, repo-b]' }, 'callsRepository.2'],
+      [{ dependsOnRepository: '[../repo-a.md]' }, 'dependsOnRepository.1'],
+      [
+        { usesRepositoryAsReference: 'wiki/repo-a.md' },
+        'usesRepositoryAsReference',
+      ],
+      [
+        { showsHowToUseRepository: '[wiki/other.md]' },
+        'showsHowToUseRepository.1',
+      ],
     ];
     for (const [extra, field] of cases) {
       const text = page(extra).replace(
@@ -516,6 +551,68 @@ describe('a repository page', () => {
     }
   });
 
+  it('is only a repository page when its front matter says so', () => {
+    const text = writeRepositoryPage('api', repo, {
+      summary: 's',
+      body: 'b\n',
+      today: TODAY,
+    });
+    expect(frontOf(text).type).toBe('repository');
+    for (const swap of ['', 'type: project\n', 'type: [repository]\n']) {
+      const page = text.replace('type: repository\n', swap);
+      expect(readRepositoryPage(page), swap).toEqual({
+        ok: false,
+        problems: [
+          {
+            field: 'type',
+            message: 'This page does not say it is a repository page.',
+          },
+        ],
+      });
+    }
+  });
+
+  it('writes the type back when a person removed or changed it', () => {
+    const text = writeRepositoryPage('api', repo, {
+      summary: 's',
+      body: 'b\n',
+      today: TODAY,
+    });
+    for (const swap of ['', 'type: component\n']) {
+      const out = writeRepositoryPage('api', repo, {
+        summary: 's',
+        body: 'b\n',
+        today: TODAY,
+        existing: text.replace('type: repository\n', swap),
+      });
+      expect(frontOf(out).type).toBe('repository');
+      expect(readRepositoryPage(out)).toMatchObject({ ok: true, facts: repo });
+    }
+  });
+
+  it('uses relation keys that name the repository', () => {
+    const front = frontOf(
+      writeRepositoryPage('api', repo, {
+        summary: 's',
+        body: 'b\n',
+        today: TODAY,
+      }),
+    );
+    expect(front).toMatchObject({
+      callsRepository: ['wiki/repo-payments.md'],
+      dependsOnRepository: [],
+      usesRepositoryAsReference: ['wiki/repo-design-system.md'],
+      showsHowToUseRepository: [],
+    });
+    for (const old of [
+      'calls',
+      'dependsOn',
+      'usesAsReference',
+      'showsHowToUse',
+    ])
+      expect(front, old).not.toHaveProperty(old);
+  });
+
   it('never writes a page without a role', () => {
     expect(() => write({ ...repo, role: null })).toThrow(/role/);
   });
@@ -702,10 +799,10 @@ Old body.
       'role',
       'defaultBranch',
       'needs',
-      'calls',
-      'dependsOn',
-      'usesAsReference',
-      'showsHowToUse',
+      'callsRepository',
+      'dependsOnRepository',
+      'usesRepositoryAsReference',
+      'showsHowToUseRepository',
       'sources',
       'last_updated',
     ]);
