@@ -149,6 +149,7 @@ import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
 import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
+import type { ProjectCheckFacts } from './projectCheck';
 import {
   canTakeBackOntology,
   takeBackOntology,
@@ -350,7 +351,7 @@ export type BrainHandlerDeps = {
   connections: {
     get(id: string): Pick<
       Connection,
-      'organizationUrl' | 'project' | 'user'
+      'organizationUrl' | 'project' | 'user' | 'github'
     > & {
       provider?: TrackerProvider;
     };
@@ -952,6 +953,15 @@ export function createBrainHandlers(
     const folder = folderBrainOf(b);
     return folder ? (await unsentOf(folder)).length : 0;
   };
+  /** The brain's connection for Health's project check; none once it was removed. */
+  const brainConnection = (b: Brain): ProjectCheckFacts['connection'] => {
+    try {
+      const c = d.connections.get(b.connectionId);
+      return { ...c, provider: c.provider ?? 'azure-devops' };
+    } catch {
+      return null;
+    }
+  };
   /** Health costs git calls, a ledger scan and reading every source: only for `brain:get`. */
   const view = async (b: Brain, withHealth = false): Promise<BrainView> => {
     const jobs = d.runner.jobs(b.id);
@@ -979,6 +989,7 @@ export function createBrainHandlers(
           now(),
           inFlight,
           d.runner.held(b.id),
+          { connection: brainConnection(b) },
         )
       : null;
     // Held for a newer Shellie, not for the skills: updating the skills here would not help.

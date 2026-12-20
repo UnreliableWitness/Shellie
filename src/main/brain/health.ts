@@ -16,6 +16,12 @@ import { listConflicts, readConflicts } from './conflicts';
 import { loadOntology } from './ontology/modules';
 import { validateOntology, type OntologyCheck } from './ontology/validate';
 import { readPages, type WikiPage } from './pages';
+import {
+  isProjectCheckCandidate,
+  withProjectCheck,
+  type ProjectCheckFacts,
+} from './projectCheck';
+import { PROJECT_TYPE } from '../../shared/projectPages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -133,14 +139,29 @@ function sumPictures(all: SourcePictures[]): PictureCounts {
   return sum;
 }
 
-/** The ontology's check of the pages; a load or check that throws counts as no ontology (Health never goes blank). */
+/**
+ * The ontology's check of the pages, with the project check once the brain has Shellie's project module; a load or
+ * check that throws counts as no ontology (Health never goes blank).
+ */
 async function ontologyCheck(
   brainDir: string,
   pages: WikiPage[],
+  project: ProjectCheckFacts,
 ): Promise<OntologyCheck | undefined> {
   try {
     const { ontology, problems } = await loadOntology(brainDir);
-    return validateOntology(ontology, problems, pages);
+    const check = validateOntology(ontology, problems, pages);
+    if (!Object.hasOwn(ontology.types, PROJECT_TYPE)) return check;
+    // Only the few pages at Shellie's names or of its kinds are read again, as text: a brain without them reads none.
+    const own = await Promise.all(
+      pages.filter(isProjectCheckCandidate).map(async (p) => {
+        const text = await fs
+          .readFile(path.join(brainDir, p.path), 'utf8')
+          .catch(() => null);
+        return text === null ? [] : [{ ...p, text }];
+      }),
+    );
+    return withProjectCheck(check, own.flat(), project);
   } catch (e) {
     console.error('[brain] ontology check failed', e);
     return undefined;
@@ -171,6 +192,8 @@ export async function brainHealth(
   inFlight: string[] = [],
   /** The runner holds the queue until Update skills (an OpenCode brain on old skills). */
   queueHeld = false,
+  /** What the project page is checked against: the brain's connection. */
+  project: ProjectCheckFacts = { connection: null },
 ): Promise<BrainHealth> {
   const [{ state, error }, saved] = await Promise.all([
     readState(brainDir),
@@ -189,7 +212,7 @@ export async function brainHealth(
     readTidy(brainDir),
     lastTidy(git, brainDir, now),
   ]);
-  const ontology = await ontologyCheck(brainDir, pages);
+  const ontology = await ontologyCheck(brainDir, pages, project);
   const [checked, pictures] = await Promise.all([
     checkBrain(
       { brainDir, pages, sources, indexMd, inFlight: busy, ontology },

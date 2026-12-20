@@ -1,0 +1,246 @@
+/**
+ * Health's check of the project page and the repository pages: their form, one project page per brain, repository
+ * relations that name repository pages, the tracker against the brain's connection, and one page per repository.
+ * Pure: the caller reads the few pages it needs. On screen the words are "project page" and "repository page".
+ */
+
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  PROJECT_TYPE,
+  readProjectPage,
+  readRepositoryPage,
+  RELATIONS,
+  REPOSITORY_TYPE,
+  type ProjectFacts,
+  type RepositoryFacts,
+} from '../../shared/projectPages';
+import { remoteIdentity } from '../../shared/remoteIdentity';
+import type { Connection } from '../../shared/types';
+import { organizationOf } from '../services/azureRepos';
+import type { OntologyCheck, OntologyIssue } from './ontology/validate';
+import type { WikiPage } from './pages';
+
+export type ProjectCheckFacts = {
+  /** The brain's connection; null when it has none (a removed connection). */
+  connection: Pick<
+    Connection,
+    'provider' | 'organizationUrl' | 'project' | 'github'
+  > | null;
+};
+
+/** A page the check reads: its parsed front matter and its text as on disk. */
+export type ProjectCheckPage = Pick<WikiPage, 'path' | 'type' | 'data'> & {
+  text: string;
+};
+
+const isShellieType = (type: string | null): boolean =>
+  type === PROJECT_TYPE || type === REPOSITORY_TYPE;
+
+/** Whether the check looks at a page: one at Shellie's names, or one saying it is Shellie's kind. Cheap: no I/O. */
+export const isProjectCheckCandidate = (
+  p: Pick<WikiPage, 'path' | 'type'>,
+): boolean => isShelliePagePath(p.path) || isShellieType(p.type);
+
+type Tracker = ProjectFacts['tracker'];
+
+const sameName = (a: string, b: string) =>
+  a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+
+/** A tracker in words: `contoso/Shop on Azure DevOps`, `board 3 of acme on GitHub`. */
+function trackerWords(t: Tracker): string {
+  if (t.kind === 'azure-devops')
+    return `${t.organization}/${t.project} on Azure DevOps`;
+  return t.board === null
+    ? `${t.owner} on GitHub`
+    : `board ${t.board} of ${t.owner} on GitHub`;
+}
+
+/** The connection as the page would say it; null for a GitHub connection without its owner (nothing to compare). */
+function connectionTracker(
+  c: NonNullable<ProjectCheckFacts['connection']>,
+): { tracker: Tracker; words: string } | null {
+  if (c.provider === 'github') {
+    if (!c.github) return null;
+    const tracker: Tracker = {
+      kind: 'github',
+      owner: c.github.owner,
+      board: c.github.board?.number ?? null,
+    };
+    return { tracker, words: trackerWords(tracker) };
+  }
+  const org = organizationOf(c.organizationUrl);
+  const tracker: Tracker = {
+    kind: 'azure-devops',
+    organization: org ?? '',
+    project: c.project,
+  };
+  return {
+    tracker,
+    words: org
+      ? trackerWords(tracker)
+      : `${c.project} at ${c.organizationUrl} on Azure DevOps`,
+  };
+}
+
+/** Whether the page's tracker says something else than the connection. A page without a board says less, not else. */
+function differs(page: Tracker, brain: Tracker): boolean {
+  if (page.kind !== brain.kind) return true;
+  if (page.kind === 'github' && brain.kind === 'github')
+    return (
+      !sameName(page.owner, brain.owner) ||
+      (page.board !== null && page.board !== brain.board)
+    );
+  if (page.kind === 'azure-devops' && brain.kind === 'azure-devops')
+    return (
+      // An organization the connection's address does not name cannot be compared.
+      (brain.organization !== '' &&
+        !sameName(page.organization, brain.organization)) ||
+      !sameName(page.project, brain.project)
+    );
+  return true;
+}
+
+/** A relation's values that name a repository page; any other value is a form problem the reader names. */
+const repositoryPaths = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? v.filter(
+        (x): x is string =>
+          typeof x === 'string' && x !== PROJECT_PAGE && isShelliePagePath(x),
+      )
+    : [];
+
+const label = (type: string) =>
+  type === PROJECT_TYPE ? 'the project page' : 'a repository page';
+
+/**
+ * What does not fit in the brain's project and repository pages, as ontology issues on the page they are about.
+ * Nothing for a brain without these pages; never a finding that a brain has no project page.
+ */
+export function projectCheck(
+  pages: ProjectCheckPage[],
+  facts: ProjectCheckFacts,
+): OntologyIssue[] {
+  const issues: OntologyIssue[] = [];
+  const add = (page: string, detail: string) =>
+    issues.push({ page, record: null, detail });
+  const own = pages
+    .filter(isProjectCheckCandidate)
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const byPath = new Map(own.map((p) => [p.path, p]));
+  const projectAtItsName = byPath.get(PROJECT_PAGE)?.type === PROJECT_TYPE;
+
+  let project: ProjectFacts | null = null;
+  const repositories: { path: string; facts: RepositoryFacts }[] = [];
+
+  for (const p of own) {
+    const expected = !isShelliePagePath(p.path)
+      ? null
+      : p.path === PROJECT_PAGE
+        ? PROJECT_TYPE
+        : REPOSITORY_TYPE;
+    if (expected === null) {
+      // Shellie's kind at another name: Shellie does not read it.
+      if (p.type === PROJECT_TYPE)
+        add(
+          p.path,
+          projectAtItsName
+            ? `This is a second project page. A brain has one, and this brain's is ${PROJECT_PAGE}.`
+            : `This page says it is the project page, but Shellie reads the project page only at ${PROJECT_PAGE}.`,
+        );
+      else
+        add(
+          p.path,
+          'This page says it is a repository page, but Shellie reads repository pages only at wiki/shellie-repo-<name>.md.',
+        );
+      continue;
+    }
+    // A page with front matter that names no type, or another one, is not Shellie's. Without readable front matter
+    // the reader says what is wrong with it.
+    if (p.data !== null && p.type !== expected) {
+      add(
+        p.path,
+        isShellieType(p.type)
+          ? `This page has the name of ${label(expected)} but says it is ${label(p.type as string)}.`
+          : `This page has the name of ${label(expected)} but does not say it is one, so Shellie does not read it.`,
+      );
+      continue;
+    }
+    if (expected === PROJECT_TYPE) {
+      const read = readProjectPage(p.text);
+      if (read.ok) project = read.facts;
+      else for (const problem of read.problems) add(p.path, problem.message);
+    } else {
+      const read = readRepositoryPage(p.text);
+      if (read.ok) repositories.push({ path: p.path, facts: read.facts });
+      else for (const problem of read.problems) add(p.path, problem.message);
+      // Also when the form has other problems: these issues stand in for the generic ones on these relations.
+      for (const relation of RELATIONS)
+        for (const target of repositoryPaths(p.data?.[relation])) {
+          const to = byPath.get(target);
+          if (!to)
+            add(
+              p.path,
+              `${relation} names ${target}, but there is no such page.`,
+            );
+          else if (to.type !== REPOSITORY_TYPE)
+            add(
+              p.path,
+              `${relation} names ${target}, which is not a repository page.`,
+            );
+        }
+    }
+  }
+
+  if (project && facts.connection) {
+    const brain = connectionTracker(facts.connection);
+    if (brain && differs(project.tracker, brain.tracker))
+      add(
+        PROJECT_PAGE,
+        `This page says the project is ${trackerWords(project.tracker)}, but this brain belongs to ${brain.words}.`,
+      );
+  }
+
+  const seen = new Map<string, string>();
+  for (const { path, facts: r } of repositories) {
+    const identity = remoteIdentity(r.address) ?? r.address;
+    const first = seen.get(identity);
+    if (first)
+      add(
+        path,
+        `This repository page is for the same repository as ${first}. Keep one of them.`,
+      );
+    else seen.set(identity, path);
+  }
+  return issues;
+}
+
+/** The generic issues the project check says better: Shellie's own fields and relations on its kinds' pages. */
+const OWN_DETAIL = new RegExp(
+  `^The (field "role"|relation "(${RELATIONS.join('|')})") `,
+);
+
+/**
+ * The ontology's check with the project check's issues added. On pages that say they are Shellie's kinds, the
+ * generic issues about Shellie's own fields and relations give way to the project check's, so one fault is one
+ * finding. The same check back when the brain has none of these pages.
+ */
+export function withProjectCheck(
+  check: OntologyCheck,
+  pages: ProjectCheckPage[],
+  facts: ProjectCheckFacts,
+): OntologyCheck {
+  if (!pages.some(isProjectCheckCandidate)) return check;
+  const ours = new Set(
+    pages.filter((p) => isShellieType(p.type)).map((p) => p.path),
+  );
+  return {
+    ...check,
+    issues: [
+      ...check.issues.filter(
+        (i) => !(ours.has(i.page) && OWN_DETAIL.test(i.detail)),
+      ),
+      ...projectCheck(pages, facts),
+    ],
+  };
+}

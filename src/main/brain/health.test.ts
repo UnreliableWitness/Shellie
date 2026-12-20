@@ -158,6 +158,55 @@ describe('brainHealth', () => {
     expect(h.stateError).toBeNull();
   });
 
+  it('checks the project and repository pages against the connection, one finding per fault', async () => {
+    const page = (extra: string) =>
+      `---\ntitle: T\nsummary: S.\n${extra}sources: []\nlast_updated: 2026-12-20\nconfidence: medium\n---\n# T\n\nAbout it.\n`;
+    await write(
+      'wiki/shellie-project.md',
+      page(
+        'type: shellieProject\nname: Shop\ntracker:\n  kind: azure-devops\n  organization: contoso\n  project: Shop\n',
+      ),
+    );
+    await write(
+      'wiki/shellie-repo-web.md',
+      page(
+        'type: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\ndefaultBranch: main\ncallsRepository: [wiki/shellie-repo-gone.md]\n',
+      ),
+    );
+    await commit('Brain: project pages');
+    const connection = {
+      provider: 'azure-devops' as const,
+      organizationUrl: 'https://dev.azure.com/fabrikam',
+      project: 'Shop',
+    };
+    const h = await brainHealth(dir, git, today, false, new Date(), [], false, {
+      connection,
+    });
+    expect(h.ontology.map(({ page, detail }) => ({ page, detail }))).toEqual([
+      {
+        page: 'wiki/shellie-repo-web.md',
+        detail: 'role must be work, reference or sample.',
+      },
+      {
+        page: 'wiki/shellie-repo-web.md',
+        detail:
+          'callsRepository names wiki/shellie-repo-gone.md, but there is no such page.',
+      },
+      {
+        page: 'wiki/shellie-project.md',
+        detail:
+          'This page says the project is contoso/Shop on Azure DevOps, but this brain belongs to fabrikam/Shop on Azure DevOps.',
+      },
+    ]);
+    // Without a connection there is nothing to compare the tracker with.
+    expect(
+      (await brainHealth(dir, git, today, false)).ontology.map((f) => f.detail),
+    ).toEqual([
+      'role must be work, reference or sample.',
+      'callsRepository names wiki/shellie-repo-gone.md, but there is no such page.',
+    ]);
+  });
+
   it('counts uncaptured sources and mirror pages', async () => {
     const a = await addSource(git, dir, { text: 'a', title: 'A' }, 'note');
     await addSource(git, dir, { text: 'b', title: 'B' }, 'note');
