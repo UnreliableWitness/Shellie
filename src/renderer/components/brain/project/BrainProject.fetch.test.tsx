@@ -399,3 +399,57 @@ describe('BrainProject: fetching', () => {
     expect(within(api).queryByRole('button', { name: /Fetch/ })).toBeNull();
   });
 });
+
+describe('BrainProject: This computer', () => {
+  it('shows the report at the top of the view, and asks for it only once the view has shown', async () => {
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [notHere] }),
+      'project:report': () => ({
+        connectionId: 'c1',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: 'fix',
+        lines: [
+          {
+            id: 'pages',
+            about: 'pages',
+            state: 'ok',
+            text: 'The project page fits its form.',
+            fix: null,
+          },
+          {
+            id: `repo:${API}`,
+            about: 'repository',
+            repository: 'api',
+            state: 'missing',
+            text: 'api is not on this computer.',
+            fix: { kind: 'fetch', identity: API },
+          },
+        ],
+      }),
+    });
+    const props = {
+      brainId: 'b1',
+      connectionId: 'c1',
+      templatesVersion: 20,
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    const { rerender } = render(<BrainProject {...props} hidden />);
+    await card('api');
+    expect(fake.calls.some((c) => c.channel === 'project:report')).toBe(false);
+
+    rerender(<BrainProject {...props} />);
+    const computer = await screen.findByRole('region', {
+      name: 'This computer',
+    });
+    expect(
+      await within(computer).findByText('1 thing is missing.'),
+    ).toBeTruthy();
+    // Above the project card.
+    const project = screen.getByRole('region', { name: 'Project' });
+    expect(
+      computer.compareDocumentPosition(project) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});

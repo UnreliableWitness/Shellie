@@ -18,6 +18,7 @@ import { AdoTokenField, adoTokensPage } from '../../connect/AdoTokenField';
 import { GithubSignInStep } from '../../connect/GithubSignInStep';
 import { loadLeftOut } from '../project/leftOut';
 import { RepositoryFetch } from '../project/RepositoryFetch';
+import { ComputerSummary } from '../project/ProjectComputer';
 import { useProjectFetches } from '../project/useProjectFetches';
 import type { Check } from '../guide/guideSteps';
 
@@ -487,6 +488,11 @@ export function ProjectAfterJoin({
           Fetching goes on when you leave this page.
         </p>
       )}
+      <ComputerSummary
+        connectionId={connectionId}
+        brainId={brainId}
+        seeMissing
+      />
       {project.bots > 0 && (
         <div className="share-row">
           <span>

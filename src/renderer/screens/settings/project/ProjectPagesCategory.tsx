@@ -19,6 +19,7 @@ import {
 import { useActiveBrains, useBrainQuery } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { Failed } from '../../../components/ui/LoadState';
+import { ComputerSummary } from '../../../components/brain/project/ProjectComputer';
 
 /** One page of the brain, in any state: in the brain (opens), not yet (only the Project view adds it) or not fitting. */
 function PageRow({
@@ -164,6 +165,13 @@ export function ProjectPagesCategory({
             />
           );
         })}
+        {ready && (
+          // What this computer still lacks for the project, in one line; the Project view has the lines.
+          <ComputerSummary
+            connectionId={active ? connection.id : null}
+            brainId={brain.id}
+          />
+        )}
         <div className="actions actions-start">
           <button type="button" className="btn btn-sm" onClick={openView}>
             Open the Project view

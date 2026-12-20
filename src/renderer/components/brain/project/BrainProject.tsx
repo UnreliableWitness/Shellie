@@ -30,6 +30,7 @@ import {
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
 import { RepositoryFetch } from './RepositoryFetch';
+import { ProjectComputer } from './ProjectComputer';
 import {
   fetchingCount,
   NO_FETCHES,
@@ -306,6 +307,9 @@ export function BrainProject({
   );
   const [asking, setAsking] = useState(false);
   const fetches = useProjectFetches(ready ? connectionId : null) ?? NO_FETCHES;
+  // This computer's report is asked for once the view has shown: main keeps rebuilding a report once asked.
+  const [shownOnce, setShownOnce] = useState(!hidden);
+  if (!hidden && !shownOnce) setShownOnce(true);
   const repos = useStore((s) => s.repos);
   const tasks = useStore((s) => s.tasks);
   // A fetch that ends done adds or switches a repository: the view is read again so its card says it is here.
@@ -605,6 +609,17 @@ export function BrainProject({
         </span>
       </div>
       {failed && <Stale what="the project" at={at} onRetry={reload} />}
+      <ProjectComputer
+        connectionId={shownOnce ? connectionId : null}
+        brainId={brainId}
+        fetches={fetches}
+        remoteOf={(repoId) =>
+          // A folder whose address is no page's is proposed with its own address.
+          view.repositories.find(
+            (r) => r.repoId === repoId && r.state === 'proposed',
+          )?.identity ?? null
+        }
+      />
       <p className="brain-project-note muted small">
         Shellie proposes what it finds on this computer; you choose what goes
         into the brain. Nothing runs from these pages yet.
