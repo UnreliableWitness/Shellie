@@ -12,6 +12,7 @@ import {
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
 import {
+  gitRemoteUrl,
   projectView,
   REMOTE_READS_AT_ONCE,
   type LocalRepo,
@@ -233,6 +234,34 @@ describe('projectView', () => {
       {
         folder: '/code/hangs',
         reason: 'Its remote could not be read in time.',
+      },
+    ]);
+  });
+
+  it('reads a remote through git: none for a folder without origin, unreadable for a folder that is gone', async () => {
+    const remoteUrl = gitRemoteUrl(git);
+    const signal = new AbortController().signal;
+    expect(await remoteUrl(dir, signal)).toBeNull();
+    await git.run(dir, [
+      'remote',
+      'add',
+      'origin',
+      'https://github.com/acme/brain.git',
+    ]);
+    expect(await remoteUrl(dir, signal)).toBe(
+      'https://github.com/acme/brain.git',
+    );
+    await expect(remoteUrl(path.join(dir, 'gone'), signal)).rejects.toThrow();
+    const v = await projectView(
+      deps({
+        repos: [repo({ name: 'gone', path: path.join(dir, 'gone') })],
+        remoteUrl,
+      }),
+    );
+    expect(v.notProposed).toEqual([
+      {
+        folder: path.join(dir, 'gone'),
+        reason: 'Its remote could not be read.',
       },
     ]);
   });

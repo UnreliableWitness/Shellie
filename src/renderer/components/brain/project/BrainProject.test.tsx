@@ -20,7 +20,10 @@ function setup(
 ) {
   const fake = installFakeApi({
     'brain:project:get': () => view,
-    'brain:project:save': () => ({ saved: ['wiki/shellie-repo-api.md'] }),
+    'brain:project:save': () => ({
+      saved: ['wiki/shellie-repo-api.md'],
+      note: null,
+    }),
     ...handlers,
   });
   const props = {

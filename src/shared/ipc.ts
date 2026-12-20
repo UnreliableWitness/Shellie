@@ -1114,12 +1114,13 @@ export type Channels = {
   'brain:project:get': { args: [brainId: string]; result: ProjectView };
   /**
    * Writes the project page and the given repositories' pages in one commit (`Brain: project pages`), keeping what
-   * others wrote in them; `saved`: the pages that changed. Throws with one sentence, nothing written, when a page
+   * others wrote in them; `saved`: the pages that changed; `note`: one sentence when the save left something undone
+   * (the brain's index not brought up to date), else null. Throws with one sentence, nothing written, when a page
    * cannot be saved.
    */
   'brain:project:save': {
     args: [brainId: string, save: ProjectSave];
-    result: { saved: string[] };
+    result: { saved: string[]; note: string | null };
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };

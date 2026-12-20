@@ -673,6 +673,12 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
     const theirId = idOf(theirs.data.address);
     if (ourId && theirId && ourId !== theirId)
       return keepBothRepositories(p, c, ourId, o);
+    // Which repository a side is cannot be told: never blended. The server's page stays, ours is kept as a note.
+    if (!ourId || !theirId) {
+      await c.take('theirs');
+      c.notes.push(await writeLocalNote(c.git, c.dir, p, o, c.now));
+      return;
+    }
   }
 
   let body: string;

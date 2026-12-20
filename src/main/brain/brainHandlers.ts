@@ -45,11 +45,7 @@ import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
 import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
-import {
-  GitAbortedError,
-  GitTimeoutError,
-  type GitClient,
-} from '../services/GitClient';
+import type { GitClient } from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
@@ -157,7 +153,7 @@ import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import { readBotPages } from '../bots/pages';
 import { saveProjectPages } from './project/accept';
-import { projectView } from './project/propose';
+import { gitRemoteUrl, projectView } from './project/propose';
 import type { ProjectCheckFacts } from './projectCheck';
 import {
   canTakeBackOntology,
@@ -1522,24 +1518,7 @@ export function createBrainHandlers(
         },
         repos: d.repos().filter((r) => r.connectionId === b.connectionId),
         bots: bots.bots.map((x) => x.id),
-        // Killed when the view gives up on it; a folder that is gone, or has no origin, has no remote.
-        remoteUrl: (folder, signal) =>
-          d.git
-            .run(folder, ['remote', 'get-url', 'origin'], {
-              timeoutMs: 15_000,
-              signal,
-            })
-            .then(
-              (out) => out.trim() || null,
-              (e: unknown) => {
-                if (
-                  e instanceof GitAbortedError ||
-                  e instanceof GitTimeoutError
-                )
-                  throw e;
-                return null;
-              },
-            ),
+        remoteUrl: gitRemoteUrl(d.git),
       });
     },
     'brain:project:save': async (id, save) => {
@@ -1549,7 +1528,7 @@ export function createBrainHandlers(
       const r = await saveProjectPages(b.path, d.git, b.name, save, now());
       d.event('brain.project', projectSavedProps(r));
       if (r.saved.length) changed(id);
-      return { saved: r.saved };
+      return { saved: r.saved, note: r.note };
     },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>

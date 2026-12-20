@@ -26,6 +26,7 @@ import {
 } from '../../../shared/remoteIdentity';
 import type { Connection, Repo } from '../../../shared/types';
 import { organizationOf } from '../../services/azureRepos';
+import { GitError, type GitClient } from '../../services/GitClient';
 import { splitFrontmatter } from '../pages';
 import { absPath } from '../paths';
 
@@ -99,6 +100,44 @@ export function pageIdentities(
   for (const [rel, text] of pages)
     out.set(rel, remoteIdentity(fieldOf(text, 'address')) ?? '');
   return out;
+}
+
+/**
+ * The page path of a repository: the page the brain already has for its identity (wherever a split, an old name or a
+ * hand edit left it), else the name `repositoryPageName` gives it beside the pages in `taken`.
+ */
+export function repositoryPagePath(
+  identity: string,
+  taken: ReadonlyMap<string, string>,
+): string {
+  const own = [...taken]
+    .filter(([, id]) => id === identity)
+    .map(([rel]) => rel)
+    .sort();
+  return own[0] ?? repositoryPageName(identity, taken);
+}
+
+/**
+ * `ProposeDeps.remoteUrl` on GitClient: `origin`'s URL, null when the folder has no `origin`. Any other failure (a
+ * folder that is gone, a broken repository) rejects, and so does a read the view gave up on (its git is killed).
+ */
+export function gitRemoteUrl(
+  git: Pick<GitClient, 'run'>,
+): ProposeDeps['remoteUrl'] {
+  return (folder, signal) =>
+    git
+      .run(folder, ['remote', 'get-url', 'origin'], {
+        timeoutMs: 15_000,
+        signal,
+      })
+      .then(
+        (out) => out.trim() || null,
+        (e: unknown) => {
+          if (e instanceof GitError && /no such remote/i.test(e.stderr))
+            return null;
+          throw e;
+        },
+      );
 }
 
 /** How many remotes are read at once: each is a git process, and Windows starts them one at a time. */

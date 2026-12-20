@@ -10,7 +10,7 @@ import {
   readProjectPage,
   readRepositoryPage,
   RELATIONS,
-  repositoryPageName,
+  repositoryDisplayName,
   writeProjectPage,
   writeRepositoryPage,
   type ProjectFacts,
@@ -26,7 +26,11 @@ import { rebuildIndex } from '../indexPage';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { splitFrontmatter } from '../pages';
 import { absPath } from '../paths';
-import { pageIdentities, readShelliePages } from './propose';
+import {
+  pageIdentities,
+  readShelliePages,
+  repositoryPagePath,
+} from './propose';
 
 type Git = Pick<GitClient, 'run'>;
 
@@ -80,6 +84,8 @@ const SaveSchema = z.object({
 /** What a save did, for its caller: the pages it changed, which of them are new, and the roles saved. */
 export type SaveResult = {
   saved: string[];
+  /** One sentence for the person when the save left something undone (the index not brought up to date); else null. */
+  note: string | null;
   /** Pages that did not exist before. */
   created: number;
   /** Pages that existed and changed. */
@@ -99,20 +105,47 @@ const summaryOf = (page: string): string | null => {
   return typeof v === 'string' ? v : null;
 };
 
-/** A writer's refusal as a sentence that names the page. */
-function built(rel: string, write: () => string): string {
+/** The fields as a person reads them on screen: never a key. */
+const FIELD_WORDS: Record<string, string> = {
+  name: 'name',
+  tracker: 'tracker',
+  signIns: 'sign-ins',
+  bots: 'bots',
+  address: 'address',
+  role: 'role',
+  defaultBranch: 'default branch',
+  needs: 'needs',
+  callsRepository: '"Calls"',
+  dependsOnRepository: '"Depends on"',
+  usesRepositoryAsReference: '"Uses as reference"',
+  showsHowToUseRepository: '"Shows how to use"',
+};
+const fieldWords = (key: string) => FIELD_WORDS[key] ?? key;
+
+/** What the page's index says when it was not brought up to date. */
+export const INDEX_NOT_UPDATED =
+  "The brain's index has a change that is not committed, so it does not list these pages yet.";
+
+/** A writer's refusal as a sentence that names the repository (or the project) and its fields in plain words. */
+function built(label: string, write: () => string): string {
   try {
     return write();
   } catch (e) {
-    if (e instanceof PageNotWritten)
-      throw new Error(`${rel} was not saved. ${e.message}`);
-    throw e;
+    if (!(e instanceof PageNotWritten)) throw e;
+    const problems = e.problems.map((p) => {
+      const key = p.field.split('.')[0];
+      return key in FIELD_WORDS
+        ? p.message.replaceAll(key, fieldWords(key))
+        : p.message;
+    });
+    throw new Error(`${label} was not saved: ${problems.join(' ')}`);
   }
 }
 
 /** A value in a form that compares lists as sets and objects whatever their key order. */
 function canonical(v: unknown): string {
-  if (Array.isArray(v)) return JSON.stringify(v.map(canonical).sort());
+  if (Array.isArray(v))
+    return JSON.stringify([...new Set(v.map(canonical))].sort());
   if (v && typeof v === 'object')
     return JSON.stringify(
       Object.keys(v)
@@ -145,7 +178,7 @@ function mergeFacts<F extends object>(
     }
     if (!sameValue(next[key], now[key]))
       throw new Error(
-        `${label}'s ${key} changed while you were editing. Open it again.`,
+        `${label}'s ${fieldWords(key)} changed while you were editing. Open it again.`,
       );
   }
   return out;
@@ -181,17 +214,19 @@ export function saveProjectPages(
 
     // Each repository's address and identity, before anything is named or built.
     const items = save.repositories.map((r) => {
-      const label = r.name.trim() || r.facts.address;
+      // Before the address is known to be clean, only the name the view gave: an address may hold a secret.
+      const given = r.name.trim() || 'this repository';
+      const check = checkAddress(r.facts.address);
+      if (!check.ok)
+        throw new Error(`The address of ${given} ${check.problem}.`);
+      const identity = remoteIdentity(check.clean);
+      if (identity === null)
+        throw new Error(`The address of ${given} is not a git remote address.`);
+      const label = repositoryDisplayName(identity);
       if (r.facts.role === null)
         throw new Error(
           `Choose a role for ${label}: work, reference or sample.`,
         );
-      const check = checkAddress(r.facts.address);
-      if (!check.ok)
-        throw new Error(`The address of ${label} ${check.problem}.`);
-      const identity = remoteIdentity(check.clean);
-      if (identity === null)
-        throw new Error(`The address of ${label} is not a git remote address.`);
       return {
         ...r,
         label,
@@ -212,7 +247,7 @@ export function saveProjectPages(
         a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0,
       )
       .map((i) => {
-        const rel = repositoryPageName(i.identity, taken);
+        const rel = repositoryPagePath(i.identity, taken);
         taken.set(rel, i.identity);
         return { ...i, rel };
       });
@@ -220,7 +255,7 @@ export function saveProjectPages(
     for (const i of named)
       if (i.rel !== i.path)
         throw new Error(
-          `${i.label} would now be saved as ${i.rel}, not ${i.path}: the brain or its address changed while you were editing. Open it again.`,
+          `${i.label}'s page is not where it was when you opened this: the brain or its address changed while you were editing. Open it again.`,
         );
 
     const targets = new Set([
@@ -232,7 +267,7 @@ export function saveProjectPages(
         for (const target of i.facts[key])
           if (!targets.has(target))
             throw new Error(
-              `${i.label} names ${target} in ${key}, but the brain has no such page and it is not in this save.`,
+              `${i.label}'s ${fieldWords(key)} names a repository the brain has no page for. Open it again.`,
             );
 
     const paths = [
@@ -253,7 +288,8 @@ export function saveProjectPages(
         'A project or repository page has a change that is not committed; keep or undo it first.',
       );
 
-    // Every page built before any is written.
+    // Every page built before any is written. Roles as written, after a colleague's changes are kept.
+    const roles: SaveResult['roles'] = { work: 0, reference: 0, sample: 0 };
     const out: { rel: string; text: string; was: string | null }[] = [];
     if (save.project) {
       const was = pages.project;
@@ -271,7 +307,7 @@ export function saveProjectPages(
       out.push({
         rel: PROJECT_PAGE,
         was,
-        text: built(PROJECT_PAGE, () =>
+        text: built('The project', () =>
           writeProjectPage(facts, {
             summary:
               (was !== null ? summaryOf(was) : null) ??
@@ -285,7 +321,7 @@ export function saveProjectPages(
     }
     for (const i of named) {
       const was = pages.repositories.get(i.rel) ?? null;
-      const title = i.name.trim() || i.rel;
+      const title = i.name.trim() || i.label;
       if (was === null && i.base !== null)
         throw new Error(
           `${i.label}'s page was removed while you were editing. Open it again.`,
@@ -297,10 +333,11 @@ export function saveProjectPages(
         read?.ok ? read.facts : null,
         i.facts,
       );
+      if (facts.role) roles[facts.role]++;
       out.push({
         rel: i.rel,
         was,
-        text: built(i.rel, () =>
+        text: built(i.label, () =>
           writeRepositoryPage(title, facts, {
             summary: i.summary.trim() || `The ${title} repository.`,
             body: was !== null ? bodyOf(was) : `# ${title}\n`,
@@ -312,10 +349,9 @@ export function saveProjectPages(
     }
 
     const changed = out.filter((p) => p.text !== p.was);
-    const roles: SaveResult['roles'] = { work: 0, reference: 0, sample: 0 };
-    for (const i of named) if (i.facts.role) roles[i.facts.role]++;
     const result: SaveResult = {
       saved: changed.map((p) => p.rel),
+      note: null,
       created: changed.filter((p) => p.was === null).length,
       changed: changed.filter((p) => p.was !== null).length,
       roles,
@@ -359,6 +395,7 @@ export function saveProjectPages(
         await putBytes(absPath(dir, p.rel), Buffer.from(p.text, 'utf8'));
       const index =
         indexClean && (await rebuildIndex(dir, brainName)) ? ['index.md'] : [];
+      if (!indexClean) result.note = INDEX_NOT_UPDATED;
       // Committed at once and alone: a job's guard would set aside Shellie's pages left uncommitted.
       await commitPaths(
         git,

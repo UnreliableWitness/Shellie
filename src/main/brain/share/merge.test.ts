@@ -861,6 +861,24 @@ describe('mergeServer', () => {
       await expectCleanTree(a);
     });
 
+    it('a side whose address cannot be read is never blended: the server’s page stays, ours is a note', async () => {
+      await write(
+        a,
+        REPO,
+        page(['role: work']).replace(
+          'https://github.com/acme/api',
+          '/srv/git/api',
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, page(['role: sample']));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, REPO)).toBe(page(['role: sample']));
+      await expectCleanTree(a);
+    });
+
     it('lists merge as sets: an add on either side stays, a removal on either side stays removed', async () => {
       const lists = (calls: string[], needs: string[]) =>
         page([
