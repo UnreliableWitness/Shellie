@@ -5,42 +5,18 @@ import type { TrackerProvider } from '../../shared/trackers';
 import type { Connection } from '../../shared/types';
 import { parseGithubRemote } from '../trackers/github/remote';
 import { splitRemoteRef } from './GitClient';
+import {
+  type AzureRepoRef,
+  parseAzureReposRemote,
+} from '../../shared/azureReposRemote';
 
-type AzureRepoRef = { org: string; project: string; repo: string };
+export { parseAzureReposRemote };
+
 type PrAvailability = {
   available: boolean;
   reason: string | null;
   target: AzureRepoRef | null;
 };
-
-const PATTERNS = [
-  /^https:\/\/(?:[^@/]+@)?dev\.azure\.com\/([^/]+)\/([^/]+)\/_git\/([^/?#]+?)(?:\.git)?\/?$/i,
-  /^https:\/\/(?:[^@/]+@)?([^./@]+)\.visualstudio\.com\/(?:DefaultCollection\/)?([^/]+)\/_git\/([^/?#]+?)(?:\.git)?\/?$/i,
-  /^(?:ssh:\/\/)?git@ssh\.dev\.azure\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i,
-  /^(?:ssh:\/\/)?[^@/]+@vs-ssh\.visualstudio\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i,
-];
-
-const decode = (s: string): string => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-};
-
-export function parseAzureReposRemote(url: string): AzureRepoRef | null {
-  const trimmed = url.trim();
-  for (const re of PATTERNS) {
-    const m = re.exec(trimmed);
-    if (m && m[3] !== '_git')
-      return {
-        org: decode(m[1]).toLowerCase(),
-        project: decode(m[2]),
-        repo: decode(m[3]),
-      };
-  }
-  return null;
-}
 
 /** The organization name of a connection URL (`https://dev.azure.com/<org>` or `https://<org>.visualstudio.com`). */
 export function organizationOf(orgUrl: string): string | null {

@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { remoteIdentity, repositoryPageName } from './remoteIdentity';
+
+describe('remoteIdentity', () => {
+  it('is one identity for every Azure DevOps form of a repository', () => {
+    const forms = [
+      'https://dev.azure.com/contoso/Web%20Shop/_git/DXP',
+      'https://contoso@dev.azure.com/contoso/Web%20Shop/_git/DXP',
+      'https://dev.azure.com/contoso/Web%20Shop/_git/DXP.git',
+      'https://dev.azure.com/contoso/Web%20Shop/_git/DXP/',
+      'https://contoso.visualstudio.com/Web%20Shop/_git/DXP',
+      'https://contoso.visualstudio.com/DefaultCollection/Web%20Shop/_git/DXP',
+      'git@ssh.dev.azure.com:v3/contoso/Web%20Shop/DXP',
+      'ssh://git@ssh.dev.azure.com/v3/contoso/Web%20Shop/DXP',
+      'contoso@vs-ssh.visualstudio.com:v3/contoso/Web%20Shop/DXP',
+      'https://dev.azure.com/Contoso/web%20shop/_git/dxp',
+    ];
+    const ids = new Set(forms.map(remoteIdentity));
+    expect([...ids]).toEqual(['dev.azure.com/contoso/web shop/dxp']);
+  });
+
+  it('is one identity for every GitHub form of a repository', () => {
+    const forms = [
+      'https://github.com/Acme/web.git',
+      'https://github.com/Acme/web',
+      'https://me@github.com/Acme/web/',
+      'ssh://git@github.com/Acme/web.git',
+      'git@github.com:Acme/web.git',
+      'git@github.com:acme/WEB',
+    ];
+    expect([...new Set(forms.map(remoteIdentity))]).toEqual([
+      'github.com/acme/web',
+    ]);
+  });
+
+  it('folds other hosts by host and path', () => {
+    const forms = [
+      'https://gitlab.com/Group/Sub/Tool.git',
+      'https://GitLab.com/group/sub/tool/',
+      'ssh://git@gitlab.com:2222/group/sub/tool.git',
+      'git@gitlab.com:group/sub/tool.git',
+    ];
+    expect([...new Set(forms.map(remoteIdentity))]).toEqual([
+      'gitlab.com/group/sub/tool',
+    ]);
+  });
+
+  it('differs across organizations and owners', () => {
+    expect(
+      remoteIdentity('https://dev.azure.com/contoso/Web/_git/api'),
+    ).not.toBe(remoteIdentity('https://dev.azure.com/fabrikam/Web/_git/api'));
+    expect(remoteIdentity('git@github.com:acme/api.git')).not.toBe(
+      remoteIdentity('git@github.com:other/api.git'),
+    );
+    // The same owner and name on two hosts are two repositories.
+    expect(remoteIdentity('https://github.com/acme/api')).not.toBe(
+      remoteIdentity('https://gitlab.com/acme/api'),
+    );
+  });
+
+  it('is null for a local path or an unreadable URL', () => {
+    for (const url of [
+      '',
+      '   ',
+      '/Users/me/origin.git',
+      './origin',
+      '../origin.git',
+      '~/code/origin',
+      'file:///Users/me/origin.git',
+      'C:\\code\\origin.git',
+      'C:/code/origin.git',
+      '\\\\server\\share\\origin.git',
+      'not a url',
+      'https://',
+      'https://example.com',
+      'https://example.com/',
+      'ftp://example.com/a/b.git',
+    ])
+      expect(remoteIdentity(url), url).toBeNull();
+  });
+});
+
+describe('repositoryPageName', () => {
+  it('is repo- and the last path part, lower-cased and slugged', () => {
+    expect(
+      repositoryPageName('dev.azure.com/contoso/web shop/dxp', new Set()),
+    ).toBe('repo-dxp');
+    expect(repositoryPageName('github.com/acme/web.site', new Set())).toBe(
+      'repo-web-site',
+    );
+    expect(repositoryPageName('github.com/acme/Été_Tool', new Set())).toBe(
+      'repo-ete-tool',
+    );
+  });
+
+  it('adds the owner on a clash', () => {
+    expect(
+      repositoryPageName(
+        'dev.azure.com/fabrikam/web/api',
+        new Set(['repo-api']),
+      ),
+    ).toBe('repo-fabrikam-api');
+    expect(
+      repositoryPageName('github.com/other/api', new Set(['repo-api'])),
+    ).toBe('repo-other-api');
+  });
+
+  it('adds a short stable hash when the owner name is taken too', () => {
+    const taken = new Set(['repo-api', 'repo-contoso-api']);
+    const a = repositoryPageName('dev.azure.com/contoso/two/api', taken);
+    expect(a).toMatch(/^repo-contoso-api-[a-z0-9]{1,8}$/);
+    expect(repositoryPageName('dev.azure.com/contoso/two/api', taken)).toBe(a);
+    const b = repositoryPageName('dev.azure.com/contoso/three/api', taken);
+    expect(b).not.toBe(a);
+    // Even that taken: still a free name.
+    const c = repositoryPageName(
+      'dev.azure.com/contoso/two/api',
+      new Set([...taken, a]),
+    );
+    expect(c).not.toBe(a);
+    expect(c).toMatch(/^repo-contoso-api-[a-z0-9]+$/);
+  });
+
+  it('has a name for a part that slugs to nothing', () => {
+    expect(repositoryPageName('example.com/acme/___', new Set())).toBe(
+      'repo-repository',
+    );
+  });
+});
