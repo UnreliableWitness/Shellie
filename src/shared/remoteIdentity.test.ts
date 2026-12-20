@@ -265,4 +265,29 @@ describe('looksLikeToken', () => {
     ])
       expect(looksLikeToken(n), n).toBe(false);
   });
+
+  it('finds a token inside a name: each part split on spaces and :=,;"\'() is tested', () => {
+    const pat = `${'a1B2'.repeat(19)}AZDOx9Y8`;
+    for (const t of [
+      'npm ghp_abc123',
+      'token: ghp_abc123',
+      'token:ghp_abc123',
+      'feed=glpat-xyz',
+      'npm, github_pat_11AAA',
+      '"ghp_abc"',
+      "'ghp_abc'",
+      '(ghp_abc)',
+      'a;ghp_abc',
+      `Azure DevOps ${pat}`,
+      'npm a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
+    ])
+      expect(looksLikeToken(t), t).toBe(true);
+    for (const n of [
+      'Azure DevOps contoso',
+      'npm: contoso-feed',
+      'GitHub acme (board 3)',
+      'Azure DevOps contoso, NuGet feed',
+    ])
+      expect(looksLikeToken(n), n).toBe(false);
+  });
 });

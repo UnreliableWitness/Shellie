@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readRemote } from '../projects/remotes';
+import { isInstallPage } from '../setup/installPages';
 import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
@@ -1244,8 +1245,10 @@ export function createHandlers(s: Services): Handlers {
     return verified;
   };
 
-  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132).
+  // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132);
+  // and exactly the install pages Shellie names itself (a repository's tools, the setup check's vendors).
   const allowedExternal = (url: string): boolean => {
+    if (isInstallPage(url)) return true;
     try {
       const u = new URL(url);
       return (

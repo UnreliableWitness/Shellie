@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { errorMessage } from '../../../../shared/errors';
 import { isUnderWay, type FetchState } from '../../../../shared/projectFetch';
+import { KNOWN_TOOLS } from '../../../../shared/projectNeeds';
 import { repositoryDisplayName } from '../../../../shared/projectPages';
 import type { ReportFix, ReportLine } from '../../../../shared/projectReport';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
-import { openLink } from '../../connect/LinkedText';
 import { connectionSection } from '../../GitAuthNotice';
 import { ManualWay } from '../../setup/ManualWay';
 import { FIX_LABEL } from '../../setup/setupWords';
@@ -35,7 +35,7 @@ function ForkQuestion({
   ctx,
 }: {
   line: ReportLine;
-  fix: Extract<ReportFix, { kind: 'confirm-fork' | 'choose-folder' }>;
+  fix: Extract<ReportFix, { kind: 'confirm-fork' }>;
   ctx: FixContext;
 }) {
   const go = useStore((s) => s.go);
@@ -58,25 +58,19 @@ function ForkQuestion({
   return (
     <div className="setup-line-fix small">
       <span>Is this the right folder?</span>
-      {fix.kind === 'confirm-fork' && (
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={busy}
-          onClick={() =>
-            void call(async () => {
-              counted('confirm-fork');
-              await api().invoke(
-                'repos:acceptRemote',
-                fix.repoId,
-                fix.identity,
-              );
-            })
-          }
-        >
-          This is the right folder
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        onClick={() =>
+          void call(async () => {
+            counted('confirm-fork');
+            await api().invoke('repos:acceptRemote', fix.repoId, fix.identity);
+          })
+        }
+      >
+        This is the right folder
+      </button>
       <button
         type="button"
         className="btn btn-sm btn-ghost"
@@ -134,6 +128,46 @@ function fetchRow(line: ReportLine, ctx: FixContext): ReactNode {
   );
 }
 
+/** What a line says when main would not open its page. */
+export const NOT_OPENED =
+  'Shellie could not open this page. Look it up in your browser.';
+
+/** A page to open in the browser, under a line; when it cannot be opened, one quiet sentence says so in place. */
+function OpenPage({
+  url,
+  label,
+  fix,
+}: {
+  url: string;
+  label: string;
+  fix: string;
+}) {
+  const [refused, setRefused] = useState(false);
+  return (
+    <div className="setup-line-fix small">
+      <a
+        href={url}
+        className="link"
+        onClick={(e) => {
+          e.preventDefault();
+          counted(fix);
+          setRefused(false);
+          void api()
+            .invoke('shell:openExternal', url)
+            .catch(() => setRefused(true));
+        }}
+      >
+        {label} &#8599;
+      </a>
+      {refused && (
+        <span className="muted" role="status">
+          {NOT_OPENED}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** A line's fix: a button beside it, or what goes under its text. */
 export function useLineFix(
   line: ReportLine,
@@ -169,27 +203,22 @@ export function useLineFix(
           </button>
         ),
       };
-    case 'link': {
-      const url = fix.url;
+    // The single sign-on page the setup check's line gave.
+    case 'link':
       return {
         action: null,
         below: (
-          <div className="setup-line-fix small">
-            <a
-              href={url}
-              className="link"
-              onClick={(e) => {
-                counted('link');
-                openLink(e, url);
-              }}
-            >
-              {line.about === 'sign-in'
-                ? 'Authorize on GitHub'
-                : 'How to get it'}{' '}
-              &#8599;
-            </a>
-          </div>
+          <OpenPage url={fix.url} label="Authorise on GitHub" fix="link" />
         ),
+      };
+    // Only Shellie's own table names the page: nothing from a brain's page reaches the browser.
+    case 'get-tool': {
+      const url = KNOWN_TOOLS.find((t) => t.id === fix.toolId)?.installUrl;
+      return {
+        action: null,
+        below: url ? (
+          <OpenPage url={url} label="How to get it" fix="link" />
+        ) : null,
       };
     }
     case 'bots':
@@ -210,7 +239,6 @@ export function useLineFix(
         ),
       };
     case 'confirm-fork':
-    case 'choose-folder':
       return {
         action: null,
         below: (

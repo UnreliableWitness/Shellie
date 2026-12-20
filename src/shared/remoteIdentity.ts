@@ -9,13 +9,18 @@ const SSH_SCHEMES = new Set(['ssh', 'git+ssh']);
 const TOKEN_PREFIX =
   /^(gh[pousr]_|github_pat_|glpat-|gldt-|glcbt-|glrt-|ATBB|xox[abprs]-|sk-)/;
 
-/**
- * A sign-in name that reads like a token: a known prefix, or a long run with no spaces that mixes letters and digits
- * (a name like `npm-feed-contoso-internal-packages` is not one). Not for addresses: see `checkAddress`.
- */
-export const looksLikeToken = (s: string): boolean =>
+/** One word of a name that reads like a token: a known prefix, or a long run that mixes letters and digits. */
+const tokenWord = (s: string): boolean =>
   TOKEN_PREFIX.test(s) ||
   (/^[A-Za-z0-9_\-+/=.~%]{32,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s));
+
+/**
+ * A sign-in name that reads like a token or holds one: any of its parts, split on spaces and `:=,;"'()`, has a known
+ * prefix or is a long run that mixes letters and digits ("npm ghp_…" and "token: ghp_…" are refused; a name like
+ * `npm-feed-contoso-internal-packages` is not one). Not for addresses: see `checkAddress`.
+ */
+export const looksLikeToken = (s: string): boolean =>
+  s.split(/[\s:=,;"'()]+/).some((part) => part !== '' && tokenWord(part));
 
 /** Prefixes that only a token starts with: a path segment or ssh user name starting so is refused. */
 const ADDRESS_TOKEN_PREFIX = /^(gh[pousr]_|github_pat_|glpat-|gldt-)/;

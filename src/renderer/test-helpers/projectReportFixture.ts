@@ -81,7 +81,7 @@ export const apiNode = need('node', {
 });
 export const apiGo = need('go', {
   text: 'api needs Go 1.22 or newer. Go is not on this computer.',
-  fix: { kind: 'link', url: 'https://go.dev/dl/' },
+  fix: { kind: 'get-tool', toolId: 'go' },
 });
 export const apiMaven = need('maven', {
   state: 'self-check',

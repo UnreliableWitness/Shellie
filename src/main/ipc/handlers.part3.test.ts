@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { renderTaskMd } from '../../shared/naming';
+import { KNOWN_TOOLS } from '../../shared/projectNeeds';
+import { MANUAL_URLS } from '../setup/recipes';
 import type { CreateTaskInput, Task } from '../../shared/types';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
@@ -1156,6 +1158,24 @@ describe('handlers: shell', () => {
       'https://github.com:8443/acme/web',
       'https://gist.github.com/x',
       'https://api.github.com/user',
+    ])
+      await expect(h['shell:openExternal'](bad)).rejects.toThrow(/not allowed/);
+    expect(opened).toEqual(good);
+  });
+});
+
+describe('handlers: shell, install pages', () => {
+  it('opens exactly the install pages Shellie names: every tool a repository can need, every setup vendor', async () => {
+    const { h, opened } = await harness();
+    const good = [
+      ...KNOWN_TOOLS.map((t) => t.installUrl),
+      ...Object.values(MANUAL_URLS),
+    ];
+    for (const url of good) await h['shell:openExternal'](url);
+    for (const bad of [
+      'https://nodejs.org/en/download?evil=1',
+      'https://go.dev/dl/x',
+      'https://adoptium.net.evil.example/',
     ])
       await expect(h['shell:openExternal'](bad)).rejects.toThrow(/not allowed/);
     expect(opened).toEqual(good);

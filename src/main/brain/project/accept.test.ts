@@ -508,6 +508,18 @@ describe('saveProjectPages', () => {
         }),
       ).rejects.toThrow(/The project was not saved: .*token/);
       expect(await read(PROJECT_PAGE)).toBe(was);
+      // A token inside a name is refused too.
+      for (const name of ['npm ghp_abc123', 'token: ghp_abc123'])
+        await expect(
+          save({
+            project: {
+              facts: { ...project, signIns: [name] },
+              base: project,
+            },
+            repositories: [],
+          }),
+        ).rejects.toThrow(/The project was not saved: .*token/);
+      expect(await read(PROJECT_PAGE)).toBe(was);
     });
   });
 

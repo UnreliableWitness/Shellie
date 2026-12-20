@@ -652,13 +652,14 @@ describe('buildProjectReport', () => {
           'web needs Python 3.11 or newer. This computer has 3.12.1.',
         ],
       ]);
+      // By the table's id: the window takes the address from Shellie's table, never from a page.
       expect(line(r, `need:${API_ID}:dotnet`).fix).toEqual({
-        kind: 'link',
-        url: 'https://dotnet.microsoft.com/download',
+        kind: 'get-tool',
+        toolId: 'dotnet',
       });
       expect(line(r, `need:${API_ID}:go`).fix).toEqual({
-        kind: 'link',
-        url: 'https://go.dev/dl/',
+        kind: 'get-tool',
+        toolId: 'go',
       });
       expect(line(r, `need:${API_ID}:maven`).fix).toBeNull();
       // Only the table's tools with their own flags ran; never maven, never node for an unreadable range.

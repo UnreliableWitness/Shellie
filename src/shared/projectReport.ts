@@ -19,14 +19,16 @@ export type ReportFix =
   | { kind: 'open-project-view' }
   | { kind: 'sign-in'; connectionId: string }
   | { kind: 'fetch'; identity: string }
-  | { kind: 'choose-folder'; repoId: string }
   /**
    * The own folder's remote differs from the page: "this is right" remembers the remote it has now (`identity`, the
    * address the line names).
    */
   | { kind: 'confirm-fork'; repoId: string; identity: string }
   | { kind: 'setup-fix'; checkId: SetupCheckId }
+  /** A page main was given for the line (the setup check's single sign-on link), never one from a brain's page. */
   | { kind: 'link'; url: string }
+  /** The tool's install page, by its id in `KNOWN_TOOLS`: the window takes the address from that table. */
+  | { kind: 'get-tool'; toolId: string }
   | { kind: 'bots' };
 
 /**

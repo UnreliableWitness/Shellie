@@ -441,7 +441,7 @@ function needLines(
     const words = rangeWords(range);
     const needs = `${p.name} needs ${tool.name}${words === 'any version' ? '' : ` ${words}`}.`;
     const v = versions?.get(tool.id);
-    const link = { kind: 'link' as const, url: tool.installUrl };
+    const link = { kind: 'get-tool' as const, toolId: tool.id };
     if (v?.state === 'ok') {
       const holds = satisfies(v.version, parseRange(range)!);
       return {

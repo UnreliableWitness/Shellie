@@ -130,6 +130,55 @@ describe('This computer: fixes', () => {
     const go = (await within(s).findByText(apiGo.text)).closest('li')!;
     await user.click(within(go).getByRole('link', { name: /How to get it/ }));
     expect(t.calls('shell:openExternal')).toEqual([['https://go.dev/dl/']]);
+    expect(within(go).queryByRole('status')).toBeNull();
+  });
+
+  it('takes the install page from Shellie’s table by the tool’s id, never from the line', async () => {
+    const user = userEvent.setup();
+    const t = setupSection(
+      reportOf([
+        { ...apiGo, text: 'Go, from a page that says https://evil.example/' },
+      ]),
+      { 'shell:openExternal': () => undefined },
+    );
+    const s = await t.section();
+    const go = (await within(s).findByText(/Go, from a page/)).closest('li')!;
+    const link = within(go).getByRole('link', { name: /How to get it/ });
+    expect(link.getAttribute('href')).toBe('https://go.dev/dl/');
+    await user.click(link);
+    expect(t.calls('shell:openExternal')).toEqual([['https://go.dev/dl/']]);
+  });
+
+  it('says so in place when the page could not be opened', async () => {
+    const user = userEvent.setup();
+    const t = setupSection(missing, {
+      'shell:openExternal': () => {
+        throw new Error('Opening https://go.dev/dl/ is not allowed');
+      },
+    });
+    const s = await t.section();
+    const go = (await within(s).findByText(apiGo.text)).closest('li')!;
+    await user.click(within(go).getByRole('link', { name: /How to get it/ }));
+    expect(
+      await within(go).findByText(
+        'Shellie could not open this page. Look it up in your browser.',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('has no link for a tool that is not in Shellie’s table', async () => {
+    const t = setupSection(
+      reportOf([
+        {
+          ...apiGo,
+          id: 'need:x:rust',
+          fix: { kind: 'get-tool', toolId: 'rust' },
+        },
+      ]),
+    );
+    const s = await t.section();
+    const l = (await within(s).findByText(apiGo.text)).closest('li')!;
+    expect(within(l).queryByRole('link')).toBeNull();
   });
 
   it('has no fix for a line to check yourself', async () => {
@@ -164,20 +213,20 @@ describe('This computer: fixes', () => {
     );
   });
 
-  it('authorizes single sign-on on GitHub with the line’s link', async () => {
+  it('authorises single sign-on on GitHub with the line’s link', async () => {
     const t = setupSection(
       reportOf([
         {
           ...signIn,
           state: 'refused',
-          text: 'Authorize the token for acme.',
+          text: 'Authorise the token for acme.',
           fix: { kind: 'link', url: 'https://github.com/orgs/acme/sso' },
         },
       ]),
     );
     const s = await t.section();
     expect(
-      await within(s).findByRole('link', { name: /Authorize on GitHub/ }),
+      await within(s).findByRole('link', { name: /Authorise on GitHub/ }),
     ).toBeTruthy();
   });
 
