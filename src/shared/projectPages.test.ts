@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  FIELD_WORDS,
   isShelliePagePath,
   PageNotWritten,
   PROJECT_PAGE,
@@ -167,7 +168,7 @@ describe('the project page', () => {
           );
         else
           expect(p.message.toLowerCase()).toContain(
-            p.field.split('.')[0].toLowerCase(),
+            FIELD_WORDS[p.field.split('.')[0]].toLowerCase(),
           );
       }
     }
@@ -216,7 +217,11 @@ describe('the project page', () => {
         ),
       ),
     ).toEqual([
-      { field: 'name', message: 'name is written twice; keep one (line 4).' },
+      {
+        field: 'name',
+        message:
+          'The front matter is broken at line 4: name is written twice; keep one.',
+      },
     ]);
     expect(
       problemsOf(
@@ -227,7 +232,8 @@ describe('the project page', () => {
     ).toEqual([
       {
         field: 'signIns',
-        message: 'signIns is indented with a tab (line 4); use spaces.',
+        message:
+          'The front matter is broken at line 4: it is indented with a tab near sign-ins; use spaces.',
       },
     ]);
     expect(problemsOf(readProjectPage(page('- title\n- name')))).toEqual([
@@ -243,7 +249,7 @@ describe('the project page', () => {
     expect(other).toHaveLength(1);
     expect(['summary', 'type']).toContain(other[0].field);
     expect(other[0].message).toMatch(
-      /^The front matter cannot be read at (summary|type) \(line \d\): .+\.$/,
+      /^The front matter is broken at line \d, near (summary|type): .+\.$/,
     );
   });
 
@@ -273,7 +279,7 @@ describe('the project page', () => {
         { ...project, signIns: ['ghp_abcdefghijklmnopqrstuvwxyz0123456789'] },
         { summary: 's', body: 'b', today: TODAY },
       ),
-    ).toThrow(/signIns/);
+    ).toThrow(/sign-ins/);
   });
 });
 
@@ -672,7 +678,7 @@ describe('a repository page', () => {
   });
 
   it('never writes a page without a role', () => {
-    expect(() => write({ ...repo, role: null })).toThrow(/role/);
+    expect(() => write({ ...repo, role: null })).toThrow(/Role must be/);
   });
 });
 
@@ -806,7 +812,11 @@ Old body.
     }
     expect(thrown).toBeInstanceOf(PageNotWritten);
     expect((thrown as PageNotWritten).problems).toEqual([
-      { field: 'role', message: 'role is written twice; keep one (line 5).' },
+      {
+        field: 'role',
+        message:
+          'The front matter is broken at line 5: role is written twice; keep one.',
+      },
     ]);
     expect(String(thrown)).toMatch(
       /front matter cannot be read; fix it by hand first/,
@@ -996,6 +1006,121 @@ describe('repositoryDisplayName', () => {
     expect(repositoryDisplayName('github.com/acme/api')).toBe('api');
     expect(repositoryDisplayName('dev.azure.com/contoso/web shop/dxp')).toBe(
       'dxp',
+    );
+  });
+});
+
+describe('problem messages are plain words', () => {
+  /** What a person must never read: a camelCase key, Shellie's type names, a page path. */
+  const CAMEL = /\b[a-z]+[A-Z][A-Za-z]*\b/;
+  const plain = (m: string) =>
+    !CAMEL.test(m) &&
+    !/shellie/i.test(m) &&
+    !m.includes('wiki/') &&
+    !/\.md\b/.test(m);
+
+  it('names every key the form checks with its words', () => {
+    for (const key of [
+      'name',
+      'tracker',
+      'signIns',
+      'bots',
+      'address',
+      'role',
+      'defaultBranch',
+      'needs',
+      'callsRepository',
+      'dependsOnRepository',
+      'usesRepositoryAsReference',
+      'showsHowToUseRepository',
+    ])
+      expect(plain(FIELD_WORDS[key]), key).toBe(true);
+    expect(FIELD_WORDS).toMatchObject({
+      defaultBranch: 'default branch',
+      signIns: 'sign-ins',
+      callsRepository: 'Calls',
+      dependsOnRepository: 'Depends on',
+      usesRepositoryAsReference: 'Uses as reference',
+      showsHowToUseRepository: 'Shows how to use',
+    });
+  });
+
+  it('never shows a key, a type name or a page path', () => {
+    const messages: string[] = [];
+    const take = (r: PageRead<unknown>) => {
+      if (!r.ok) messages.push(...r.problems.map((p) => p.message));
+    };
+    const project = (front: string) =>
+      `---\ntitle: P\nsummary: s\nsources: []\n${front}\n---\n\nBody\n`;
+    for (const front of [
+      'name: P',
+      'type: shellieProject',
+      'type: shellieProject\nname: P\ntracker: {kind: gitlab}',
+      'type: shellieProject\nname: P\ntracker: {kind: azure-devops}',
+      'type: shellieProject\nname: P\ntracker: {kind: github, board: -1}',
+      'type: shellieProject\nname: P\ntracker: 3\nsignIns: npm\nbots: [Not A Bot]',
+      'type: shellieProject\nname: P\ntracker: {kind: github, owner: a}\nsignIns: [ghp_abcdefghijklmnopqrstuvwxyz0123456789, 3]',
+    ])
+      take(readProjectPage(project(front)));
+    const repoPage = (front: string) =>
+      `---\ntitle: r\nsummary: s\nsources: []\ntype: shellieRepository\n${front}\n---\n\nBody\n`;
+    for (const front of [
+      '',
+      'address: /local\nrole: library\ndefaultBranch: "a b"',
+      'address: "https://me:pw@github.com/a/b.git"\nrole: work\ndefaultBranch: main',
+      'address: "https://github.com/a/ghp_x/b.git"\nrole: work\ndefaultBranch: main',
+      'address: "https://me＠github.com/a/b.git"\nrole: work\ndefaultBranch: main',
+      'address: git@github.com:a/b.git\nrole: work\ndefaultBranch: main\nneeds: [{tool: "x && y"}, {range: "1; rm"}, 3]',
+      'address: git@github.com:a/b.git\nrole: work\ndefaultBranch: main\ncallsRepository: [wiki/repo-a.md]\ndependsOnRepository: x\nusesRepositoryAsReference: [3]\nshowsHowToUseRepository: [wiki/shellie-repo-A.md]',
+    ])
+      take(readRepositoryPage(repoPage(front)));
+    take(readRepositoryPage('# no front matter\n'));
+    take(readRepositoryPage('---\n- a\n---\n'));
+    take(readProjectPage(project('type: project\nname: P')));
+    for (const facts of [
+      { ...repo, role: null },
+      { ...repo, address: 'https://me:pw@github.com/a/b.git' },
+      { ...repo, address: '/local' },
+      { ...repo, defaultBranch: 'a b' },
+      { ...repo, callsRepository: ['wiki/x.md'] },
+    ])
+      try {
+        writeRepositoryPage('r', facts, {
+          summary: 's',
+          body: 'b',
+          today: TODAY,
+        });
+      } catch (e) {
+        messages.push(...(e as PageNotWritten).problems.map((p) => p.message));
+      }
+    expect(messages.length).toBeGreaterThan(30);
+    for (const m of messages) {
+      expect(plain(m), m).toBe(true);
+      expect(m, m).not.toMatch(/Invalid input|expected /);
+      expect(m, m).toMatch(/^[A-Z].*\.$/);
+    }
+  });
+
+  it("keeps the YAML error's own key only inside a broken-front-matter sentence", () => {
+    const r = readRepositoryPage(
+      '---\ntype: shellieRepository\nmyOwnKey: 1\nmyOwnKey: 2\n---\n',
+    );
+    expect(r).toEqual({
+      ok: false,
+      problems: [
+        {
+          field: 'myOwnKey',
+          message:
+            'The front matter is broken at line 4: myOwnKey is written twice; keep one.',
+        },
+      ],
+    });
+    // A key the form knows is named in words even there.
+    const d = readRepositoryPage(
+      '---\ntype: shellieRepository\ndefaultBranch: a\ndefaultBranch: b\n---\n',
+    );
+    expect(d.ok ? '' : d.problems[0].message).toBe(
+      'The front matter is broken at line 4: default branch is written twice; keep one.',
     );
   });
 });

@@ -111,10 +111,7 @@ const REPO_PAGE = /^wiki\/shellie-repo-[a-z0-9][a-z0-9-]*\.md$/;
 const relation = list(
   z
     .string({ error: 'must be text' })
-    .regex(
-      REPO_PAGE,
-      'must be a repository page like wiki/shellie-repo-name.md',
-    ),
+    .regex(REPO_PAGE, 'must point to a repository page of this brain'),
 );
 
 const ProjectSchema = z.looseObject({
@@ -199,30 +196,69 @@ const RepositorySchema = z.looseObject({
 
 // --- Problems -------------------------------------------------------------------------------------------------
 
-/** A path as a field name, list items counted from 1: `needs.2.range`. */
+/**
+ * The words a person reads for each front matter key: problem messages name fields with these, never with the key
+ * (`field` keeps the key, for code). Shared so a save's refusals and the screens say the same.
+ */
+export const FIELD_WORDS: Readonly<Record<string, string>> = {
+  type: 'type',
+  name: 'name',
+  tracker: 'tracker',
+  kind: 'kind',
+  organization: 'organization',
+  project: 'project',
+  owner: 'owner',
+  board: 'board',
+  signIns: 'sign-ins',
+  bots: 'bots',
+  address: 'address',
+  role: 'role',
+  defaultBranch: 'default branch',
+  needs: 'needs',
+  tool: 'tool',
+  range: 'version range',
+  callsRepository: 'Calls',
+  dependsOnRepository: 'Depends on',
+  usesRepositoryAsReference: 'Uses as reference',
+  showsHowToUseRepository: 'Shows how to use',
+};
+
+/** A key as a person reads it; a key this module does not know, as written. */
+const wordsFor = (key: string): string => FIELD_WORDS[key] ?? key;
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A path as a field name for code, list items counted from 1: `needs.2.range`. */
 const fieldOf = (path: readonly PropertyKey[]): string =>
   path
     .map((p) => (typeof p === 'number' ? String(p + 1) : String(p)))
     .join('.');
 
-/** A plain sentence that names the field: `tracker.owner is missing.`, `Item 2 of needs: range is missing.` */
+/** A path as words: `tracker owner`, `default branch`. */
+const wordsOf = (path: readonly PropertyKey[]): string =>
+  path.map((p) => wordsFor(String(p))).join(' ');
+
+/** A plain sentence that names the field in words: `Tracker owner is missing.`, `Item 2 of needs: tool is missing.` */
 function sentence(path: readonly PropertyKey[], what: string): string {
   const at = path.findIndex((p) => typeof p === 'number');
-  if (at < 0) return `${fieldOf(path)} ${what}.`;
-  const list = fieldOf(path.slice(0, at));
-  const item = `Item ${(path[at] as number) + 1} of ${list}`;
-  const rest = fieldOf(path.slice(at + 1));
+  if (at < 0) return `${capital(wordsOf(path))} ${what}.`;
+  const item = `Item ${(path[at] as number) + 1} of ${wordsOf(path.slice(0, at))}`;
+  const rest = wordsOf(path.slice(at + 1));
   return rest ? `${item}: ${rest} ${what}.` : `${item} ${what}.`;
 }
 
-function problemsOf(error: z.ZodError): FormProblem[] {
+function problemsOf(
+  error: z.ZodError,
+  under: readonly PropertyKey[] = [],
+): FormProblem[] {
   const seen = new Set<string>();
   const out: FormProblem[] = [];
   for (const issue of error.issues) {
-    const field = fieldOf(issue.path);
+    const path = [...under, ...issue.path];
+    const field = fieldOf(path);
     if (seen.has(field)) continue;
     seen.add(field);
-    out.push({ field, message: sentence(issue.path, issue.message) });
+    out.push({ field, message: sentence(path, issue.message) });
   }
   return out;
 }
@@ -256,15 +292,16 @@ function yamlProblem(front: string, e: YAMLError): FormProblem {
   const line = at + 1;
   const key = keyAt(front, at);
   const field = key ?? 'front matter';
+  const broken = `The front matter is broken at line ${line}`;
   if (e.code === 'DUPLICATE_KEY' && key)
     return {
       field,
-      message: `${key} is written twice; keep one (line ${line}).`,
+      message: `${broken}: ${wordsFor(key)} is written twice; keep one.`,
     };
   if (e.code === 'TAB_AS_INDENT')
     return {
       field,
-      message: `${key ?? 'The front matter'} is indented with a tab (line ${line}); use spaces.`,
+      message: `${broken}: it is indented with a tab${key ? ` near ${wordsFor(key)}` : ''}; use spaces.`,
     };
   const why = e.message
     .split('\n')[0]
@@ -272,7 +309,7 @@ function yamlProblem(front: string, e: YAMLError): FormProblem {
     .replace(/\.$/, '');
   return {
     field,
-    message: `The front matter cannot be read ${key ? `at ${key} ` : ''}(line ${line}): ${why}.`,
+    message: `${broken}${key ? `, near ${wordsFor(key)}` : ''}: ${why}.`,
   };
 }
 
@@ -361,13 +398,7 @@ export function readProjectPage(page: string): PageRead<ProjectFacts> {
         : AzureTracker
     ).safeParse(rawTracker);
     if (t.success) tracker = t.data;
-    else
-      problems.push(
-        ...problemsOf(t.error).map((p) => ({
-          field: `tracker.${p.field}`,
-          message: `tracker.${p.message}`,
-        })),
-      );
+    else problems.push(...problemsOf(t.error, ['tracker']));
   }
   if (!base.success || !tracker) return { ok: false, problems };
   const { name, signIns, bots } = base.data;
@@ -585,13 +616,13 @@ export function writeRepositoryPage(
 ): string {
   if (facts.role === null)
     throw new PageNotWritten('repository', [
-      { field: 'role', message: 'role must be work, reference or sample.' },
+      { field: 'role', message: 'Role must be work, reference or sample.' },
     ]);
   // Checked before anything is built, so a secret never reaches the text.
   const address = checkAddress(facts.address);
   if (!address.ok)
     throw new PageNotWritten('repository', [
-      { field: 'address', message: `address ${address.problem}.` },
+      { field: 'address', message: `Address ${address.problem}.` },
     ]);
   return checked(
     'repository',
