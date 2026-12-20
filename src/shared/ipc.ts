@@ -169,6 +169,12 @@ export type RestartOptions = { withoutProjectConfig?: boolean };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
 /**
+ * How the join screen signs in for a brain's tracker: as `SignInForProject`, or with the connect screens' GitHub
+ * sign-in (`github:connect:*`), whose token main uses and never sends.
+ */
+export type TrackerSignIn = SignInForProject | { signIn: true };
+
+/**
  * The token a GitHub connect call uses: the device flow's (held in main), one the person typed, or a saved
  * connection's.
  */
@@ -1325,7 +1331,7 @@ export type Channels = {
     args: [
       link: string,
       pat?: string,
-      signInForTracker?: SignInForProject,
+      signInForTracker?: TrackerSignIn,
       joinKey?: string,
     ];
     result: JoinPreview;
@@ -1342,7 +1348,9 @@ export type Channels = {
       link: string,
       pat?: string,
       via?: 'link' | 'card',
-      project?: JoinProjectChoice,
+      project?: Omit<JoinProjectChoice, 'signInForTracker'> & {
+        signInForTracker?: TrackerSignIn;
+      },
     ];
     result: BrainView;
   };

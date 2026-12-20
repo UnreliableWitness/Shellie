@@ -39,6 +39,7 @@ import {
 import type { Events, Handlers } from '../../shared/ipc';
 import type { TelemetryProps } from '../../shared/telemetry';
 import type { GithubSignIn } from './share/githubSignIn';
+import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
@@ -447,6 +448,11 @@ export type BrainHandlerDeps = {
    * join goes as before (the project connected first).
    */
   projectJoin?: Pick<JoinProjectDeps, 'connection' | 'forget' | 'fetch'>;
+  /**
+   * The connect screens' GitHub sign-in (`github:connect:*`): the join screen signs in for a GitHub tracker with it,
+   * and its token, which never leaves main, makes the page's connection. Absent in tests.
+   */
+  githubConnect?: { token(): string | null; forget(): void };
 };
 
 const ROOT_FILES = new Set(['index.md', 'log.md', 'SCHEMA.md']);
@@ -483,6 +489,7 @@ const SignInForTrackerSchema = z
   .union([
     z.object({ pat: z.string().max(1000) }).strict(),
     z.object({ connectionId: z.string().min(1).max(200) }).strict(),
+    z.object({ signIn: z.literal(true) }).strict(),
     z.null(),
   ])
   .optional();
@@ -876,6 +883,20 @@ export function createBrainHandlers(
   const azure = (): BrainAzure => {
     if (!d.azure) throw new Error('Azure is not set up in this build');
     return d.azure;
+  };
+  /**
+   * The tracker's sign-in for the join: the connect screens' GitHub sign-in becomes its token here, in main. Without
+   * one the preview asks again (none), and the join is refused.
+   */
+  const trackerSignIn = (
+    given: z.infer<typeof SignInForTrackerSchema>,
+    joining: boolean,
+  ): SignInForProject | undefined => {
+    if (!given || !('signIn' in given)) return given;
+    const pat = d.githubConnect?.token() ?? null;
+    if (pat) return { pat };
+    if (joining) throw new Error('Sign in with GitHub first.');
+    return null;
   };
   /** Shellie's GitHub sign-in, or the words for a build that has none. */
   const github = (): GithubSignIn => {
@@ -2077,7 +2098,10 @@ export function createBrainHandlers(
       const p = await previewJoin(joinDeps, link, {
         pat,
         joinKey: z.string().max(100).optional().parse(joinKey),
-        signInForTracker: SignInForTrackerSchema.parse(signInForTracker),
+        signInForTracker: trackerSignIn(
+          SignInForTrackerSchema.parse(signInForTracker),
+          false,
+        ),
       });
       const problem = p.github?.problem?.kind;
       if (problem) d.event('brain.joinProblem', { problem });
@@ -2092,16 +2116,24 @@ export function createBrainHandlers(
     'brain:join': async (link, pat, via, project) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;
+      const choice = JoinChoiceSchema.optional().parse(project);
+      const githubSignIn =
+        !!choice?.signInForTracker && 'signIn' in choice.signInForTracker;
       try {
         b = await joinBrain(joinDeps, link, {
           pat,
-          project: JoinChoiceSchema.optional().parse(project),
+          project: choice && {
+            ...choice,
+            signInForTracker: trackerSignIn(choice.signInForTracker, true),
+          },
         });
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
+      // The connection is made: the sign-in lets go of its token, as the connect screens' save does.
+      if (githubSignIn) d.githubConnect?.forget();
       d.remember([b.name, b.path]);
       changed(b.id);
       return view(b);

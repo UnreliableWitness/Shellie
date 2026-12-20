@@ -1350,6 +1350,7 @@ export function createHandlers(s: Services): Handlers {
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,
+    githubConnect: s.githubConnect,
     rasterize: createRasterizer({ platform: s.platform, run: runWithInput }),
     git: s.git,
     runner: brain.runner,

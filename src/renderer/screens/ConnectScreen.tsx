@@ -6,6 +6,10 @@ import {
   ProviderPicker,
   type ProviderChoice,
 } from '../components/ProviderPicker';
+import {
+  AdoTokenField,
+  adoTokensPage,
+} from '../components/connect/AdoTokenField';
 import { GithubConnect } from '../components/connect/GithubConnect';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrains } from '../hooks/useBrains';
@@ -14,13 +18,6 @@ import { useStore } from '../store';
 import { track } from '../telemetry';
 
 type Probe = Channels['connections:probe']['result'];
-
-const SCOPES = [
-  'Work Items (Read & write)',
-  'Code (Read & write)',
-  'Project and Team (Read)',
-  'Wiki (Read)',
-];
 
 /** The organization URL Shellie stores (`https://dev.azure.com/<org>` or the visualstudio.com origin) from whatever was typed; null until it reads as one. */
 function organizationOf(input: string): string | null {
@@ -42,7 +39,7 @@ function organizationOf(input: string): string | null {
 /** The organization's personal access tokens page; null until the URL reads as an organization. */
 function tokensPageUrl(input: string): string | null {
   const org = organizationOf(input);
-  return org ? `${org}/_usersSettings/tokens` : null;
+  return org ? adoTokensPage(org) : null;
 }
 
 /** First-run step 2 and Settings' way to add a connection: pick a tracker, test a token, pick projects. */
@@ -221,14 +218,6 @@ export function ConnectScreen() {
   };
 
   const tokensUrl = tokensPageUrl(organizationUrl);
-  const openTokens = (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (tokensUrl)
-      void tryInvoke(
-        () => api().invoke('shell:openExternal', tokensUrl),
-        notify,
-      );
-  };
   /** A GitHub project is saved: the store learns of it before the next step is worked out. */
   const githubSaved = async () => {
     const list = await tryInvoke(
@@ -238,11 +227,6 @@ export function ConnectScreen() {
     if (list) setConnections(list);
     finish();
   };
-
-  const copyScopes = () =>
-    void navigator.clipboard
-      .writeText(SCOPES.join(', '))
-      .catch(() => notify('error', 'Could not copy to the clipboard.'));
 
   const toggle = (name: string) =>
     setTicked((t) =>
@@ -310,53 +294,16 @@ export function ConnectScreen() {
             </div>
             {!existing && (
               <>
-                <label htmlFor="connect-pat" className="muted">
-                  Personal access token
-                </label>
-                <div>
-                  <div className="connect-field">
-                    <input
-                      id="connect-pat"
-                      className="field mono"
-                      type="password"
-                      autoComplete="off"
-                      value={pat}
-                      onChange={(e) => {
-                        setPat(e.target.value);
-                        stale();
-                      }}
-                    />
-                    {testButton}
-                  </div>
-                  <p className="small muted" data-testid="connect-scopes">
-                    Needs the scopes{' '}
-                    {SCOPES.map((s, i) => (
-                      <span key={s}>
-                        <strong>{s}</strong>
-                        {i < SCOPES.length - 1 ? ', ' : '. '}
-                      </span>
-                    ))}
-                    <button type="button" className="link" onClick={copyScopes}>
-                      Copy
-                    </button>
-                    {tokensUrl && (
-                      <>
-                        {' '}
-                        &middot;{' '}
-                        <a
-                          href={tokensUrl}
-                          className="link"
-                          onClick={openTokens}
-                        >
-                          Open the tokens page &#8599;
-                        </a>
-                      </>
-                    )}
-                  </p>
-                  <p className="small muted">
-                    Wiki (Read) is only needed for a brain.
-                  </p>
-                </div>
+                <AdoTokenField
+                  id="connect-pat"
+                  value={pat}
+                  onChange={(v) => {
+                    setPat(v);
+                    stale();
+                  }}
+                  tokensUrl={tokensUrl}
+                  action={testButton}
+                />
               </>
             )}
             {error && (
