@@ -121,11 +121,14 @@ export function BrainProject({
     ) : (
       <Loading />
     );
+  onSaved,
 
   /** The one place the view saves: `key` names the card whose busy state and refusal it is. */
   const save = async (key: string, body: ProjectSave) => {
     trackBrain('project-save');
     setBusy(key);
+  /** After a save went through: the header's offer is asked again. */
+  onSaved?: () => void;
     setProblems((e) => without(e, key));
     try {
       await api().invoke('brain:project:save', brainId, body);
@@ -195,6 +198,7 @@ export function BrainProject({
             </button>
           )}
         </div>
+      onSaved?.();
         {project.facts && (
           <dl className="brain-project-facts small">
             <dt>Tracker</dt>

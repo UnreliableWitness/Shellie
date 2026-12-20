@@ -1,0 +1,149 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Connection } from '../../../../shared/types';
+import { brainView } from '../../../test-helpers/brainFixture';
+import { installFakeApi } from '../../../test-helpers/fakeApi';
+import {
+  projectView,
+  repoFacts,
+  viewRepo,
+} from '../../../test-helpers/projectViewFixture';
+import { useStore } from '../../../store';
+import { ProjectPagesCategory } from './ProjectPagesCategory';
+
+const conn = {
+  id: 'c1',
+  name: 'acme',
+  project: 'Shop',
+  provider: 'azure-devops',
+} as unknown as Connection;
+
+beforeEach(() => {
+  useStore.setState({
+    notices: [],
+    screen: { kind: 'settings', scope: 'project', connectionId: 'c1' },
+  });
+});
+
+const ready = brainView({ templatesVersion: 20 });
+
+describe('ProjectPagesCategory', () => {
+  it('says what to do without a brain, and goes to the Brains section', async () => {
+    installFakeApi({ 'brain:list': () => [] });
+    render(
+      <ProjectPagesCategory
+        connection={conn}
+        active
+        title="Project in the brain"
+      />,
+    );
+    expect(await screen.findByText(/needs a brain/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open Brains' }));
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'settings',
+      section: 'project-brains',
+      connectionId: 'c1',
+    });
+  });
+
+  it('lists the project and its repositories read-only, and opens pages and the view', async () => {
+    const a = installFakeApi({
+      'brain:list': () => [ready],
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(),
+            viewRepo({
+              path: 'wiki/shellie-repo-web.md',
+              facts: repoFacts({
+                role: 'reference',
+                address: 'https://dev.azure.com/acme/Shop/_git/web',
+              }),
+            }),
+            viewRepo({
+              path: 'wiki/shellie-repo-new.md',
+              state: 'proposed',
+              facts: repoFacts({
+                address: 'https://dev.azure.com/acme/Shop/_git/new',
+              }),
+            }),
+          ],
+        }),
+    });
+    render(
+      <ProjectPagesCategory
+        connection={conn}
+        active
+        title="Project in the brain"
+      />,
+    );
+    const api = await screen.findByRole('group', { name: 'Repository api' });
+    expect(within(api).getByText('Work')).toBeInTheDocument();
+    expect(
+      within(api).getByText('https://dev.azure.com/acme/Shop/_git/api'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('group', { name: 'Repository web' })).getByText(
+        'Reference',
+      ),
+    ).toBeInTheDocument();
+    const proposed = screen.getByRole('group', { name: 'Repository new' });
+    expect(
+      within(proposed).getByText('Not in the brain yet'),
+    ).toBeInTheDocument();
+    expect(
+      within(proposed).queryByRole('button', { name: 'Open the page' }),
+    ).toBeNull();
+
+    await userEvent.click(
+      within(api).getByRole('button', { name: 'Open the page' }),
+    );
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'brain',
+      brainId: 'b1',
+      open: { path: 'wiki/shellie-repo-api.md' },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open the Project view' }),
+    );
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'project',
+    });
+    expect(
+      a.calls.filter((c) => c.channel === 'brain:project:get'),
+    ).toHaveLength(1);
+  });
+
+  it('reads nothing while hidden', async () => {
+    const a = installFakeApi({ 'brain:list': () => [ready] });
+    render(
+      <ProjectPagesCategory
+        connection={conn}
+        active={false}
+        title="Project in the brain"
+      />,
+    );
+    await waitFor(() => expect(a.calls.length).toBeGreaterThanOrEqual(0));
+    expect(a.calls.map((c) => c.channel)).not.toContain('brain:project:get');
+  });
+
+  it('a brain with older skills only offers the Project view', async () => {
+    installFakeApi({
+      'brain:list': () => [brainView({ templatesVersion: 19 })],
+    });
+    render(
+      <ProjectPagesCategory
+        connection={conn}
+        active
+        title="Project in the brain"
+      />,
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Open the Project view' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /Repository/ })).toBeNull();
+  });
+});

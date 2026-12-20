@@ -5,6 +5,7 @@ import {
   brainTaskId,
   ontologyReady,
   picturesReady,
+  projectReady,
   writeReady,
 } from '../../shared/brain';
 import { isFolderHome } from '../../shared/brainShare';
@@ -42,6 +43,10 @@ import type {
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
 import { BrainOntology } from '../components/brain/ontology/BrainOntology';
 import { BrainProject } from '../components/brain/project/BrainProject';
+import {
+  ProjectOfferChip,
+  useProjectOffer,
+} from '../components/brain/project/ProjectOffer';
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { badgeCount } from '../components/brain/waiting';
@@ -182,6 +187,15 @@ export function BrainScreen({
   const [projectOpened, setProjectOpened] = useState<string | null>(null);
   if (view === 'project' && projectOpened !== brainId)
     setProjectOpened(brainId);
+  // The header's offer to describe the project: asked once per opening of this brain, only for a ready brain whose
+  // connection is on this computer, and again after a save in the Project view.
+  const connectionHere = useStore((s) =>
+    s.connections.some((c) => c.id === brain?.connectionId),
+  );
+  const projectOffer = useProjectOffer(
+    brainId,
+    !!brain && projectReady(brain) && connectionHere,
+  );
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),
@@ -415,6 +429,9 @@ export function BrainScreen({
                   choose('history');
                 }}
               />
+            )}
+            {view !== 'project' && projectOffer.offer && (
+              <ProjectOfferChip onOpen={() => choose('project')} />
             )}
             <div className="brain-switch" role="tablist" aria-label="View">
               <button
@@ -774,6 +791,7 @@ export function BrainScreen({
               templatesVersion={brain.templatesVersion}
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
+              onSaved={projectOffer.ask}
             />
           </div>
         )}

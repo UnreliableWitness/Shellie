@@ -1544,7 +1544,7 @@ describe('BrainScreen Sources', () => {
 });
 
 describe('BrainScreen Project', () => {
-  it('the Project tab, after Ontology, asks its data only once chosen and keeps an edit while another view is looked at', async () => {
+  it('the Project tab, after Ontology, keeps an edit while another view is looked at', async () => {
     const a = setup(brainView({ templatesVersion: 20 }), {
       'brain:project:get': () => projectView({ repositories: [viewRepo()] }),
     });
@@ -1552,9 +1552,9 @@ describe('BrainScreen Project', () => {
     const tab = await screen.findByRole('tab', { name: 'Project' });
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
     expect(tabs.indexOf('Project')).toBe(tabs.indexOf('Ontology') + 1);
-    expect(names(a)).not.toContain('brain:project:get');
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
+    expect(names(a)).toContain('brain:project:get');
     const card = within(
       await screen.findByRole('region', { name: 'Repository api' }),
     );
@@ -1565,6 +1565,52 @@ describe('BrainScreen Project', () => {
       (card.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement)
         .checked,
     ).toBe(true);
+  });
+
+  const offerSetup = (v = 20) =>
+    setup(brainView({ templatesVersion: v }), {
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(),
+            viewRepo({ state: 'proposed', path: 'wiki/shellie-repo-new.md' }),
+          ],
+        }),
+    });
+
+  it('offers Describe the project in the header, asked once, and the chip opens the view', async () => {
+    useStore.setState({ connections: [{ id: 'c1' } as never] });
+    const a = offerSetup();
+    render(<BrainScreen brainId="b1" />);
+    const chip = await screen.findByRole('button', {
+      name: 'Describe the project',
+    });
+    expect(names(a).filter((c) => c === 'brain:project:get')).toHaveLength(1);
+    await userEvent.click(chip);
+    expect(screen.getByRole('tab', { name: 'Project' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Describe the project' }),
+    ).toBeNull();
+  });
+
+  it('offers nothing, and reads nothing, for a brain not ready or whose connection is not here', async () => {
+    useStore.setState({ connections: [{ id: 'c1' } as never] });
+    const old = offerSetup(19);
+    const first = render(<BrainScreen brainId="b1" />);
+    await screen.findByText('Acme');
+    expect(names(old)).not.toContain('brain:project:get');
+    first.unmount();
+    useStore.setState({ connections: [] });
+    const away = offerSetup();
+    render(<BrainScreen brainId="b1" />);
+    await screen.findByText('Acme');
+    expect(names(away)).not.toContain('brain:project:get');
+    expect(
+      screen.queryByRole('button', { name: 'Describe the project' }),
+    ).toBeNull();
   });
 
   it('a route with focus project opens on it', async () => {
