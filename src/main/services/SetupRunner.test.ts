@@ -976,22 +976,52 @@ describe('SetupRunner: apm step', () => {
     });
   });
 
-  it('fails the step when an install fails, and a retry runs it again', async () => {
-    const { p } = setup({ FAKE_APM_FAIL: 'copilot' });
-    const first = await runner.run(p, {
-      onEvent: () => {},
-      startTerminals: async () => {},
-    });
-    expect(first).toEqual({ ok: false, failedStep: 3 });
-    delete process.env.FAKE_APM_FAIL;
+  it('warns and goes on when an install fails, so the task still starts (#550)', async () => {
+    const { p, calls } = setup({ FAKE_APM_FAIL: 'claude' });
     const { events, onEvent } = collect();
-    const retry = await runner.run(p, {
+    const started: string[][] = [];
+    const result = await runner.run(
+      { ...p, commands: ['x'] },
+      {
+        onEvent,
+        startTerminals: async (commands) => {
+          started.push(commands);
+        },
+      },
+    );
+    expect(result).toEqual({ ok: true });
+    expect(calls()).toEqual([
+      '--version',
+      'install --target claude',
+      'install --target copilot',
+    ]);
+    expect(apmStep(events)).toMatchObject({
+      status: 'warn',
+      detail:
+        'apm install failed for claude: apm install --target claude exited with code 2; continuing without it. Installed for copilot',
+    });
+    expect(started).toHaveLength(1);
+  });
+
+  it('keeps committed files as committed when an install fails (#550)', async () => {
+    const { p } = setup({ FAKE_APM_TOUCH: '1', FAKE_APM_FAIL: 'copilot' });
+    commitFile(p.repoPath, 'apm.lock.yaml', 'lock: 1\n');
+    const { events, onEvent } = collect();
+    const result = await runner.run(p, {
       onEvent,
       startTerminals: async () => {},
-      fromStep: 3,
     });
-    expect(retry).toEqual({ ok: true });
-    expect(apmStep(events)).toMatchObject({ status: 'done' });
+    expect(result).toEqual({ ok: true });
+    expect(
+      normaliseEol(
+        readFileSync(path.join(p.worktreePath, 'apm.lock.yaml'), 'utf8'),
+      ),
+    ).toBe('lock: 1\n');
+    expect(apmStep(events)).toMatchObject({
+      status: 'warn',
+      detail:
+        'apm install failed for copilot: apm install --target copilot exited with code 2; continuing without it. Installed for claude; kept apm.lock.yaml as committed',
+    });
   });
 
   it('skips quietly when the worktree has no apm.yml', async () => {

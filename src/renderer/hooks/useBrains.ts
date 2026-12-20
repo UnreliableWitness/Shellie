@@ -139,6 +139,25 @@ const subscribeList = (fn: () => void): (() => void) => {
 
 const listNow = (): BrainList => list.state;
 
+/** How many `brain:list` calls were made so far: an answer numbered at most this was asked before now. */
+export const brainListAsks = (): number => list.asked;
+
+/**
+ * The window's one brain list, for code outside React: `fn` gets every new answer with the number of its call
+ * (failed answers are skipped). Subscribing asks for a fresh list. Returns the unsubscribe.
+ */
+export function watchBrainList(
+  fn: (brains: BrainView[], asked: number) => void,
+): () => void {
+  let last = listNow().brains;
+  return subscribeList(() => {
+    const { brains, loaded } = listNow();
+    if (!loaded || brains === last) return;
+    last = brains;
+    fn(brains, list.shown);
+  });
+}
+
 /** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
 function useBrainList(): BrainList {
   return useSyncExternalStore(subscribeList, listNow);
