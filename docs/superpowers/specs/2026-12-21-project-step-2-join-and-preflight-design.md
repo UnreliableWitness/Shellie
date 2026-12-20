@@ -1,6 +1,6 @@
 # The project in the brain, step 2: join and preflight (short design)
 
-Date: 2026-12-21. Status: written for the owner's approval. Parent design:
+Date: 2026-12-21. Status: approved by the owner, 2026-12-21. Parent design:
 `2026-12-20-project-in-the-brain-design.md` (sections "The project folder", "Joining and preflight", "Names as
 built", "What step 1 left for step 2"). It said steps 2 to 4 each get a short design of their own.
 
