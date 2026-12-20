@@ -1,6 +1,6 @@
 # The project in the brain: design
 
-Date: 2026-12-20. Status: written for the owner's approval.
+Date: 2026-12-20. Status: approved by the owner, 2026-12-20.
 
 ## Intent
 
