@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
   noProjectHandlers,
@@ -4464,6 +4465,14 @@ export function createHandlers(s: Services): Handlers {
     'repos:dismissKept': async (id) => {
       await s.repos.dismissKept(id);
       reposChanged();
+    },
+    'repos:acceptRemote': async (id, identity) => {
+      const repo = await s.repos.setAcceptedRemote(
+        z.string().min(1).max(200).parse(id),
+        z.string().min(1).max(500).nullable().parse(identity),
+      );
+      reposChanged();
+      return repo;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),

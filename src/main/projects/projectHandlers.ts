@@ -10,6 +10,7 @@ import { readShelliePages } from '../brain/project/pages';
 import { readRemote, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
+import type { ProjectReports } from './projectReport';
 import { isInsideWorkspaces } from './projectFolder';
 import { openTasksRefusal } from './repoRemoval';
 import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
@@ -36,11 +37,14 @@ export type ProjectHandlerDeps = {
   };
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
+  /** The project reports, kept per connection. */
+  reports: Pick<ProjectReports, 'report'>;
 };
 
 const IdSchema = z.string().min(1).max(200);
 const IdentitySchema = z.string().min(1).max(500);
 const IdentitiesSchema = z.array(IdentitySchema).max(200);
+const ReportAskSchema = z.object({ fresh: z.boolean().optional() });
 
 /**
  * What the repository pages of a brain say to fetch, by identity: each page that fits its form, with its address and
@@ -167,6 +171,10 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
+    'project:report': async (connectionId, o) =>
+      d.reports.report(IdSchema.parse(connectionId), {
+        fresh: ReportAskSchema.parse(o ?? {}).fresh,
+      }),
   };
 }
 
@@ -181,5 +189,7 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:fetchStates': no,
     'project:keepCheck': no,
     'project:keep': no,
+    // No fetch queue, no report: as for a connection without a brain.
+    'project:report': async () => null,
   };
 }

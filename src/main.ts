@@ -60,6 +60,12 @@ import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
+import {
+  createProjectReports,
+  reportsHear,
+  type ProjectReports,
+} from './main/projects/projectReport';
+import { findGit } from './main/services/gitBinary';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -97,6 +103,7 @@ import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
 import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
+import type { SetupReport } from './shared/setup';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -542,6 +549,8 @@ let botsQuit: Promise<void> | null = null;
 let fetchQueue: FetchQueue | null = null;
 /** The registered folders' remotes, read once for the Project view, the fetch queue, the join and keep. */
 let remoteCache: RemoteCache | null = null;
+/** The project reports, kept per connection; rebuilt when an event they read passes `broadcast`. */
+let projectReports: ProjectReports | null = null;
 /** Set on quit while repositories are fetched: their stop (temporary folders removed), waited for at most 3 s. */
 let fetchesQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
@@ -612,6 +621,8 @@ function brainFilesChanged(brainId: string): void {
 function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
   if (event === 'repos:changed') remoteCache?.clear();
+  // After the cache is cleared: a report built again reads the remotes anew.
+  if (projectReports) reportsHear(projectReports, event, payload);
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
   broadcastEvent({ send, filesChanged: brainFilesChanged }, event, payload);
 }
@@ -1924,6 +1935,36 @@ async function boot(): Promise<void> {
         }),
       event: (name, props) => telemetry.event(name, props),
     });
+    /** What the reports read from the handlers once they are made: the setup check's last report, the left-out list. */
+    const reportSources = {
+      setup: async (): Promise<SetupReport | null> => null,
+      leftOut: async (_brainId: string): Promise<readonly string[]> => [],
+    };
+    const brainOfConnection = (connectionId: string) =>
+      taskBrainOf(brains, connectionId, null, (id) =>
+        connectionProject(connections, id),
+      );
+    projectReports = createProjectReports({
+      brainOf: brainOfConnection,
+      repos: () => repos.list(),
+      remotes: { remoteUrl: registeredRemoteUrl },
+      leftOut: (brainId) => reportSources.leftOut(brainId),
+      fetchStates: (connectionId) => fetchQueue?.states(connectionId) ?? {},
+      setup: () => reportSources.setup(),
+      bots: (connectionId) => botsOf(settings.get().bots, connectionId),
+      // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
+      tools: {
+        run: runProbe,
+        platform,
+        findGit: () => findGit(),
+        windows: process.platform === 'win32',
+        now: Date.now,
+      },
+      now: Date.now,
+      changed: (connectionId) =>
+        broadcast('project:reportChanged', { connectionId }),
+      event: (name, props) => telemetry.event(name, props),
+    });
     void fetchQueue
       .start()
       .catch((e: unknown) =>
@@ -1956,9 +1997,8 @@ async function boot(): Promise<void> {
           busy: (repo) => repoBusy(repo),
         },
         brainDirOf: (connectionId) =>
-          taskBrainOf(brains, connectionId, null, (id) =>
-            connectionProject(connections, id),
-          )?.path ?? null,
+          brainOfConnection(connectionId)?.path ?? null,
+        reports: projectReports,
       }),
       projectGone: (connectionId, why) => {
         const brainLeft =
@@ -2259,6 +2299,9 @@ async function boot(): Promise<void> {
         broadcast(event, payload);
       },
     });
+    reportSources.setup = () => handlers['setup:cached']();
+    reportSources.leftOut = (brainId) =>
+      handlers['brain:project:leftOut'](brainId);
     registerIpc(ipcMain, trackHandlerFailures(handlers, telemetry), isMainPage);
     lap('handlersMs');
     // A removal of Shellie's copy that stopped half way (a file was in use) was confirmed then: it is finished now.

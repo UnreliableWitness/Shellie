@@ -1,0 +1,984 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultBots, type BotsSettings } from '../../shared/bots';
+import type { FetchState } from '../../shared/projectFetch';
+import {
+  writeProjectPage,
+  writeRepositoryPage,
+  type Need,
+  type ProjectFacts,
+} from '../../shared/projectPages';
+import type { ProjectReport, ReportLine } from '../../shared/projectReport';
+import type { SetupCheck, SetupReport } from '../../shared/setup';
+import type { Repo } from '../../shared/types';
+import type { ShelliePages } from '../brain/project/pages';
+import type { Platform } from '../platform/Platform';
+import type { ProbeRunner } from '../services/agentDetector';
+import {
+  buildProjectReport,
+  createProjectReports,
+  reportsHear,
+  type ProjectReportDeps,
+} from './projectReport';
+
+const CONN = 'c1';
+const TODAY = { summary: '', body: '', today: '2026-12-21' };
+
+const projectFacts = (o: Partial<ProjectFacts> = {}): ProjectFacts => ({
+  name: 'Shop',
+  tracker: { kind: 'azure-devops', organization: 'contoso', project: 'Shop' },
+  signIns: [],
+  bots: [],
+  ...o,
+});
+
+const repoPage = (address: string, needs: Need[] = []) =>
+  writeRepositoryPage(
+    address.split('/').pop()!,
+    {
+      address,
+      role: 'work',
+      defaultBranch: 'main',
+      needs,
+      callsRepository: [],
+      dependsOnRepository: [],
+      usesRepositoryAsReference: [],
+      showsHowToUseRepository: [],
+    },
+    TODAY,
+  );
+
+const API = 'https://github.com/acme/api';
+const WEB = 'https://github.com/acme/web';
+const API_ID = 'github.com/acme/api';
+const WEB_ID = 'github.com/acme/web';
+
+const pagesOf = (
+  project: ProjectFacts | string | null,
+  repos: Record<string, string>,
+): ShelliePages => ({
+  project:
+    project === null || typeof project === 'string'
+      ? project
+      : writeProjectPage(project, TODAY),
+  repositories: new Map(Object.entries(repos)),
+});
+
+const check = (
+  id: SetupCheck['id'],
+  state: SetupCheck['state'],
+  detail: string | null = null,
+): SetupCheck => ({ id, state, detail, needed: false });
+
+const setupWith = (...checks: SetupCheck[]): SetupReport => ({
+  checkedAt: '2026-12-21T10:00:00.000Z',
+  checks,
+});
+
+const goodSetup = () =>
+  setupWith(
+    check('git', 'ok', '2.45.1'),
+    check('claude', 'ok', '1.0.0'),
+    check('opencode', 'missing'),
+    check('copilot', 'missing'),
+    check('node', 'ok', '22.3.0'),
+    check(`ado:${CONN}`, 'ok', 'contoso/Shop'),
+  );
+
+/** Tool outputs by command (`program args`); anything else fails as "not found". */
+type RunResult = Awaited<ReturnType<ProbeRunner>>;
+type Outputs = Record<string, RunResult | Promise<RunResult>>;
+
+const fakePlatform = {
+  toolCommand: (program: string, args: string[]) => ({
+    command: program,
+    args,
+  }),
+} as unknown as Platform;
+
+let tmp: string;
+const folder = async (name: string) => {
+  const f = path.join(tmp, name);
+  await fs.mkdir(f, { recursive: true });
+  return f;
+};
+
+const repo = (o: Partial<Repo> & { id: string; path: string }): Repo => ({
+  name: path.basename(o.path),
+  baseBranch: 'main',
+  connectionId: CONN,
+  configFound: false,
+  discovered: false,
+  managed: false,
+  overrides: {},
+  ...o,
+});
+
+type Setup = {
+  pages?: ShelliePages | (() => Promise<ShelliePages>);
+  repos?: Repo[];
+  remotes?: Record<string, string | null | Promise<string | null> | Error>;
+  leftOut?: string[] | (() => Promise<string[]>);
+  fetches?: Record<string, FetchState>;
+  setup?: SetupReport | null;
+  bots?: BotsSettings;
+  outputs?: Outputs;
+  brain?: { id: string; path: string } | null;
+};
+
+function deps(s: Setup = {}) {
+  const ran: string[] = [];
+  const events: { name: string; props: Record<string, number> }[] = [];
+  const changed: string[] = [];
+  const run = vi.fn(
+    async (cmd: { command: string; args: string[] }): Promise<RunResult> => {
+      const key = [cmd.command, ...cmd.args].join(' ');
+      ran.push(key);
+      const out = s.outputs?.[key];
+      return out ? await out : { code: 1, stdout: '', stderr: 'not found' };
+    },
+  );
+  const d: ProjectReportDeps = {
+    brainOf: () =>
+      s.brain === undefined ? { id: 'b1', path: '/brain' } : s.brain,
+    pages: async () =>
+      typeof s.pages === 'function'
+        ? s.pages()
+        : (s.pages ??
+          pagesOf(projectFacts(), {
+            'wiki/shellie-repo-api.md': repoPage(API),
+          })),
+    repos: () => s.repos ?? [],
+    remotes: {
+      remoteUrl: async (f) => {
+        const v = s.remotes?.[path.basename(f)];
+        if (v instanceof Error) throw v;
+        return v === undefined ? null : await v;
+      },
+      timeoutMs: 50,
+    },
+    leftOut: async () =>
+      typeof s.leftOut === 'function' ? s.leftOut() : (s.leftOut ?? []),
+    fetchStates: () => s.fetches ?? {},
+    setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
+    bots: () => s.bots ?? defaultBots(),
+    tools: {
+      run,
+      platform: fakePlatform,
+      findGit: () => '/usr/bin/git',
+      windows: true,
+      now: () => 0,
+    },
+    now: () => Date.parse('2026-12-21T12:00:00.000Z'),
+    changed: (id) => changed.push(id),
+    event: (name, props) => events.push({ name, props }),
+    limits: { pagesMs: 100, partMs: 100 },
+  };
+  return { d, ran, events, changed, run };
+}
+
+const line = (r: ProjectReport | null, id: string): ReportLine => {
+  const l = r?.lines.find((x) => x.id === id);
+  if (!l) throw new Error(`no line ${id} in ${JSON.stringify(r?.lines)}`);
+  return l;
+};
+
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-report-'));
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+describe('buildProjectReport', () => {
+  it('is null without a brain or without a project page', async () => {
+    expect(await buildProjectReport(deps({ brain: null }).d, CONN)).toBeNull();
+    expect(
+      await buildProjectReport(deps({ pages: pagesOf(null, {}) }).d, CONN),
+    ).toBeNull();
+  });
+
+  it('gives the lines in order when everything is in place', async () => {
+    const api = await folder('api');
+    const { d, events } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '>=22' },
+        ]),
+      }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: `${API}.git` },
+      outputs: {
+        'node --version': { code: 0, stdout: 'v22.3.0\n', stderr: '' },
+      },
+    });
+    const r = await buildProjectReport(d, CONN);
+    expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
+      ['pages', 'ok'],
+      ['sign-in', 'ok'],
+      [`repo:${API_ID}`, 'ok'],
+      [`need:${API_ID}:node`, 'ok'],
+      ['agent', 'ok'],
+    ]);
+    expect(r?.summary).toBe('ok');
+    expect(r?.at).toBe('2026-12-21T12:00:00.000Z');
+    expect(line(r, 'pages').text).toBe(
+      'The project page and its repository page fit their form.',
+    );
+    expect(line(r, 'sign-in').text).toBe(
+      'Signed in to contoso/Shop on Azure DevOps.',
+    );
+    expect(line(r, `repo:${API_ID}`)).toMatchObject({
+      about: 'repository',
+      repository: 'api',
+      text: 'api is here.',
+      fix: null,
+    });
+    expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+      about: 'need',
+      repository: 'api',
+      text: 'api needs Node 22 or newer. This computer has 22.3.0.',
+    });
+    expect(line(r, 'agent').text).toBe(
+      'Claude Code is installed and signed in.',
+    );
+    expect(events).toEqual([
+      {
+        name: 'project.report',
+        props: {
+          lines: 5,
+          ok: 5,
+          missing: 0,
+          signedOut: 0,
+          refused: 0,
+          unreachable: 0,
+          unknown: 0,
+          selfCheck: 0,
+        },
+      },
+    ]);
+  });
+
+  describe('pages', () => {
+    it('a page that does not fit: only the pages and the sign-in lines', async () => {
+      const { d } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API),
+          'wiki/shellie-repo-web.md': '---\ntype: shellieRepository\n---\n',
+        }),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
+      expect(line(r, 'pages')).toMatchObject({
+        state: 'refused',
+        text: 'A repository page does not fit its form.',
+        fix: { kind: 'open-project-view' },
+      });
+      expect(line(r, 'sign-in').text).toBe(
+        'Signed in to contoso/Shop on Azure DevOps.',
+      );
+      expect(r?.summary).toBe('fix');
+    });
+
+    it('a broken project page says so', async () => {
+      const { d } = deps({
+        pages: pagesOf('---\ntype: shellieProject\n---\n', {}),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, 'pages').text).toBe(
+        'The project page does not fit its form.',
+      );
+      expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
+      expect(line(r, 'sign-in').text).toBe(
+        'Signed in to the project’s tracker.',
+      );
+    });
+
+    it('pages that cannot be read in time: could not be checked, the sign-in still arrives', async () => {
+      const { d } = deps({ pages: () => new Promise(() => {}) });
+      const r = await buildProjectReport(d, CONN);
+      expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
+        ['pages', 'unknown'],
+        ['sign-in', 'ok'],
+      ]);
+      expect(line(r, 'pages').text).toBe(
+        'The project’s pages could not be checked.',
+      );
+      expect(r?.summary).toBe('unsure');
+    });
+  });
+
+  describe('sign-in', () => {
+    it('refused: sign in again', async () => {
+      const { d } = deps({ setup: setupWith(check(`ado:${CONN}`, 'refused')) });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, 'sign-in')).toMatchObject({
+        state: 'refused',
+        text: 'Shellie cannot sign in to contoso/Shop on Azure DevOps. Sign in again.',
+        fix: { kind: 'sign-in', connectionId: CONN },
+      });
+    });
+
+    it('a token single sign-on has not authorised: its words and its link', async () => {
+      const { d } = deps({
+        setup: setupWith({
+          ...check(`ado:${CONN}`, 'refused'),
+          hint: {
+            kind: 'sso',
+            text: 'Authorise this token for acme.',
+            url: 'https://github.com/orgs/acme/sso',
+          },
+        }),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, 'sign-in')).toMatchObject({
+        state: 'refused',
+        text: 'Authorise this token for acme.',
+        fix: { kind: 'link', url: 'https://github.com/orgs/acme/sso' },
+      });
+    });
+
+    it('unreachable, and no setup report yet', async () => {
+      const a = await buildProjectReport(
+        deps({ setup: setupWith(check(`ado:${CONN}`, 'unreachable')) }).d,
+        CONN,
+      );
+      expect(line(a, 'sign-in')).toMatchObject({
+        state: 'unreachable',
+        text: 'contoso/Shop on Azure DevOps did not answer.',
+        fix: null,
+      });
+      const b = await buildProjectReport(deps({ setup: null }).d, CONN);
+      expect(line(b, 'sign-in')).toMatchObject({
+        state: 'unknown',
+        text: 'The sign-in to contoso/Shop on Azure DevOps could not be checked.',
+      });
+      expect(line(b, 'agent')).toMatchObject({
+        state: 'unknown',
+        text: 'Whether an agent is installed and signed in could not be checked.',
+      });
+    });
+  });
+
+  describe('repositories', () => {
+    it('not here: fetch; waiting, fetching and a failed fetch', async () => {
+      const pages = pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API),
+        'wiki/shellie-repo-web.md': repoPage(WEB),
+      });
+      const a = await buildProjectReport(deps({ pages }).d, CONN);
+      expect(line(a, `repo:${API_ID}`)).toMatchObject({
+        state: 'missing',
+        text: 'api is not on this computer.',
+        fix: { kind: 'fetch', identity: API_ID },
+      });
+      const b = await buildProjectReport(
+        deps({
+          pages,
+          fetches: {
+            [API_ID]: { state: 'fetching', step: 'receiving', percent: 40 },
+            [WEB_ID]: { state: 'waiting' },
+          },
+        }).d,
+        CONN,
+      );
+      expect(line(b, `repo:${API_ID}`)).toMatchObject({
+        state: 'unknown',
+        text: 'api is being fetched.',
+        fix: null,
+      });
+      expect(line(b, `repo:${WEB_ID}`).text).toBe('web waits to be fetched.');
+      const c = await buildProjectReport(
+        deps({
+          pages,
+          fetches: {
+            [API_ID]: { state: 'failed', reason: 'unreachable', message: 'x' },
+          },
+        }).d,
+        CONN,
+      );
+      expect(line(c, `repo:${API_ID}`)).toMatchObject({
+        state: 'missing',
+        text: 'api is not on this computer. Its last fetch failed.',
+        fix: { kind: 'fetch', identity: API_ID },
+      });
+    });
+
+    it('left out: a quiet ok line, and its needs are not checked', async () => {
+      const { d, ran } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'node', range: '22' },
+          ]),
+        }),
+        leftOut: [API_ID],
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, `repo:${API_ID}`)).toMatchObject({
+        state: 'ok',
+        text: 'api is left out on this computer.',
+        fix: null,
+      });
+      expect(r?.lines.some((l) => l.about === 'need')).toBe(false);
+      expect(ran).toEqual([]);
+    });
+
+    it('a clone under another project or none counts as here; a folder that is gone does not', async () => {
+      const api = await folder('api');
+      const r = await buildProjectReport(
+        deps({
+          repos: [
+            repo({ id: 'r0', path: path.join(tmp, 'gone', 'web') }),
+            repo({ id: 'r1', path: api, connectionId: null }),
+          ],
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-api.md': repoPage(API),
+            'wiki/shellie-repo-web.md': repoPage(WEB),
+          }),
+          remotes: { api: API, web: WEB },
+        }).d,
+        CONN,
+      );
+      expect(line(r, `repo:${API_ID}`).state).toBe('ok');
+      expect(line(r, `repo:${WEB_ID}`).state).toBe('missing');
+    });
+
+    it('an own folder whose remote differs: confirm it; once confirmed, a quiet ok line', async () => {
+      const api = await folder('api');
+      const fork = 'https://github.com/me/api';
+      const pages = pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+        ]),
+      });
+      const outputs = {
+        'node --version': { code: 0, stdout: 'v22.3.0', stderr: '' },
+      };
+      const a = await buildProjectReport(
+        deps({
+          pages,
+          repos: [repo({ id: 'r1', path: api })],
+          remotes: { api: fork },
+          outputs,
+        }).d,
+        CONN,
+      );
+      expect(line(a, `repo:${API_ID}`)).toMatchObject({
+        state: 'refused',
+        text: 'api is in your own folder, but its address is github.com/me/api, not github.com/acme/api.',
+        fix: { kind: 'confirm-fork', repoId: 'r1' },
+      });
+      // Its tools are this computer's all the same.
+      expect(line(a, `need:${API_ID}:node`).state).toBe('ok');
+      const b = await buildProjectReport(
+        deps({
+          pages,
+          repos: [
+            repo({ id: 'r1', path: api, acceptedRemote: 'github.com/me/api' }),
+          ],
+          remotes: { api: fork },
+          outputs,
+        }).d,
+        CONN,
+      );
+      expect(line(b, `repo:${API_ID}`)).toMatchObject({
+        state: 'ok',
+        text: 'api is in your own folder, at github.com/me/api. You confirmed it is right.',
+        fix: null,
+      });
+      // Confirmed for another address: asked again.
+      const c = await buildProjectReport(
+        deps({
+          pages,
+          repos: [
+            repo({ id: 'r1', path: api, acceptedRemote: 'github.com/old/api' }),
+          ],
+          remotes: { api: fork },
+          outputs,
+        }).d,
+        CONN,
+      );
+      expect(line(c, `repo:${API_ID}`).state).toBe('refused');
+    });
+
+    it('Shellie’s own copy or another project’s folder is never taken for a fork', async () => {
+      const api = await folder('api');
+      const r = await buildProjectReport(
+        deps({
+          repos: [repo({ id: 'r1', path: api, managed: true })],
+          remotes: { api: 'https://github.com/me/api' },
+        }).d,
+        CONN,
+      );
+      expect(line(r, `repo:${API_ID}`).state).toBe('missing');
+    });
+
+    it('a remote that cannot be read in time: could not be checked', async () => {
+      const api = await folder('api');
+      const r = await buildProjectReport(
+        deps({
+          repos: [repo({ id: 'r1', path: api })],
+          remotes: { api: new Promise(() => {}) },
+        }).d,
+        CONN,
+      );
+      expect(line(r, `repo:${API_ID}`)).toMatchObject({
+        state: 'unknown',
+        text: 'Whether api is here could not be checked.',
+        fix: null,
+      });
+    });
+
+    it('a left-out list that does not answer: every repository could not be checked', async () => {
+      const r = await buildProjectReport(
+        deps({ leftOut: () => new Promise(() => {}) }).d,
+        CONN,
+      );
+      expect(line(r, `repo:${API_ID}`).state).toBe('unknown');
+      expect(line(r, 'agent').state).toBe('ok');
+    });
+  });
+
+  describe('needs', () => {
+    const twoRepos = async (apiNeeds: Need[], webNeeds: Need[]) => {
+      const api = await folder('api');
+      const web = await folder('web');
+      return {
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, apiNeeds),
+          'wiki/shellie-repo-web.md': repoPage(WEB, webNeeds),
+        }),
+        repos: [repo({ id: 'r1', path: api }), repo({ id: 'r2', path: web })],
+        remotes: { api: API, web: WEB },
+      };
+    };
+
+    it('holds, fails, missing, unreadable and check-it-yourself, grouped per repository', async () => {
+      const base = await twoRepos(
+        [
+          { tool: 'DotNet', range: '>=9' },
+          { tool: 'go', range: '1.22' },
+          { tool: 'maven', range: '3.9' },
+        ],
+        [
+          { tool: 'node', range: '20 || 22' },
+          { tool: 'docker', range: '*' },
+          { tool: 'python', range: '3.11' },
+        ],
+      );
+      const { d, ran } = deps({
+        ...base,
+        outputs: {
+          'dotnet --version': { code: 0, stdout: '8.0.404\n', stderr: '' },
+          'docker --version': {
+            code: 0,
+            stdout: 'Docker version ???',
+            stderr: '',
+          },
+          'go version': { code: 1, stdout: '', stderr: 'not recognized' },
+          'py -3 --version': { code: 0, stdout: 'Python 3.12.1', stderr: '' },
+        },
+        setup: goodSetup(),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(
+        r?.lines
+          .filter((l) => l.about === 'need')
+          .map((l) => [l.id, l.state, l.text]),
+      ).toEqual([
+        [
+          `need:${API_ID}:dotnet`,
+          'missing',
+          'api needs .NET 9 or newer. This computer has 8.0.404.',
+        ],
+        [
+          `need:${API_ID}:go`,
+          'missing',
+          'api needs Go 1.22 or newer. Go is not on this computer.',
+        ],
+        [
+          `need:${API_ID}:maven`,
+          'self-check',
+          'Check this yourself: maven 3.9.',
+        ],
+        [
+          `need:${WEB_ID}:node`,
+          'self-check',
+          'Check this yourself: Node 20 || 22.',
+        ],
+        [
+          `need:${WEB_ID}:docker`,
+          'unknown',
+          'web needs Docker. Its version here could not be checked.',
+        ],
+        [
+          `need:${WEB_ID}:python`,
+          'ok',
+          'web needs Python 3.11 or newer. This computer has 3.12.1.',
+        ],
+      ]);
+      expect(line(r, `need:${API_ID}:dotnet`).fix).toEqual({
+        kind: 'link',
+        url: 'https://dotnet.microsoft.com/download',
+      });
+      expect(line(r, `need:${API_ID}:go`).fix).toEqual({
+        kind: 'link',
+        url: 'https://go.dev/dl/',
+      });
+      expect(line(r, `need:${API_ID}:maven`).fix).toBeNull();
+      // Only the table's tools with their own flags ran; never maven, never node for an unreadable range.
+      expect(ran.sort()).toEqual([
+        'docker --version',
+        'dotnet --version',
+        'go version',
+        'py -3 --version',
+      ]);
+    });
+
+    it('a missing tool the setup check installs gets its setup fix', async () => {
+      const base = await twoRepos([{ tool: 'nodejs', range: '22' }], []);
+      const { d } = deps({
+        ...base,
+        setup: setupWith(
+          check('git', 'ok'),
+          check('claude', 'ok'),
+          check('node', 'missing'),
+          check(`ado:${CONN}`, 'ok'),
+        ),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+        state: 'missing',
+        text: 'api needs Node 22 or newer. Node is not on this computer.',
+        fix: { kind: 'setup-fix', checkId: 'node' },
+      });
+    });
+
+    it('a tool outside the table is never run', async () => {
+      const base = await twoRepos([{ tool: 'bash', range: '5' }], []);
+      const { d, ran } = deps(base);
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, `need:${API_ID}:bash`)).toMatchObject({
+        state: 'self-check',
+        text: 'Check this yourself: bash 5.',
+      });
+      expect(ran).toEqual([]);
+    });
+
+    it('each tool is read once for every repository that needs it, a few at a time', async () => {
+      const base = await twoRepos(
+        [
+          { tool: 'node', range: '22' },
+          { tool: 'go', range: '1' },
+          { tool: 'java', range: '17' },
+          { tool: 'docker', range: '20' },
+        ],
+        [
+          { tool: 'node', range: '20' },
+          { tool: 'dotnet', range: '8' },
+        ],
+      );
+      let running = 0;
+      let most = 0;
+      const { d, run } = deps(base);
+      run.mockImplementation(async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 5));
+        running--;
+        return { code: 1, stdout: '', stderr: '' };
+      });
+      await buildProjectReport(d, CONN);
+      const commands = run.mock.calls.map(([c]) => c.command);
+      expect(commands.filter((c) => c === 'node')).toHaveLength(1);
+      expect(most).toBeLessThanOrEqual(3);
+    });
+
+    it('a tool read that hangs past the part’s limit: could not be checked, the rest still arrives', async () => {
+      const base = await twoRepos([{ tool: 'node', range: '22' }], []);
+      const { d } = deps({
+        ...base,
+        outputs: { 'node --version': new Promise(() => {}) },
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+        state: 'unknown',
+        text: 'api needs Node 22 or newer. Its version here could not be checked.',
+      });
+      expect(line(r, 'agent').state).toBe('ok');
+    });
+
+    it('needs of a repository that is not here are not checked', async () => {
+      const { d, ran } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'node', range: '22' },
+          ]),
+        }),
+      });
+      const r = await buildProjectReport(d, CONN);
+      expect(r?.lines.some((l) => l.about === 'need')).toBe(false);
+      expect(ran).toEqual([]);
+    });
+  });
+
+  describe('agent', () => {
+    it('signed out, none installed, or only unknown', async () => {
+      const signedOut = await buildProjectReport(
+        deps({
+          setup: setupWith(
+            check('claude', 'signed-out', '1.0.0'),
+            check('opencode', 'missing'),
+            check('copilot', 'missing'),
+          ),
+        }).d,
+        CONN,
+      );
+      expect(line(signedOut, 'agent')).toMatchObject({
+        state: 'signed-out',
+        text: 'Claude Code is installed but not signed in.',
+        fix: { kind: 'setup-fix', checkId: 'claude' },
+      });
+      const none = await buildProjectReport(
+        deps({
+          setup: setupWith(
+            check('claude', 'missing'),
+            check('opencode', 'missing'),
+            check('copilot', 'missing'),
+          ),
+        }).d,
+        CONN,
+      );
+      expect(line(none, 'agent')).toMatchObject({
+        state: 'missing',
+        text: 'No agent is installed. Install Claude Code, OpenCode or GitHub Copilot CLI.',
+        fix: { kind: 'setup-fix', checkId: 'claude' },
+      });
+      const unsure = await buildProjectReport(
+        deps({
+          setup: setupWith(
+            check('claude', 'missing'),
+            check('opencode', 'unknown', 'installed'),
+            check('copilot', 'missing'),
+          ),
+        }).d,
+        CONN,
+      );
+      expect(line(unsure, 'agent')).toMatchObject({
+        state: 'unknown',
+        text: 'OpenCode is installed. Whether it is signed in could not be checked.',
+      });
+    });
+  });
+
+  describe('bots', () => {
+    it('how many of the bots the page expects are set up here', async () => {
+      const pages = pagesOf(projectFacts({ bots: ['triage', 'keeper'] }), {});
+      const none = await buildProjectReport(deps({ pages }).d, CONN);
+      expect(line(none, 'bots')).toMatchObject({
+        state: 'ok',
+        text: 'None of the 2 bots the project expects are set up here.',
+        fix: { kind: 'bots' },
+      });
+      const one = await buildProjectReport(
+        deps({
+          pages,
+          bots: {
+            ...defaultBots(),
+            enabled: true,
+            accepted: { triage: 'g', keeper: 'g' },
+            off: ['keeper'],
+          },
+        }).d,
+        CONN,
+      );
+      expect(line(one, 'bots').text).toBe(
+        '1 of the 2 bots the project expects is set up here.',
+      );
+      const all = await buildProjectReport(
+        deps({
+          pages,
+          bots: {
+            ...defaultBots(),
+            enabled: true,
+            accepted: { triage: 'g', keeper: 'g' },
+          },
+        }).d,
+        CONN,
+      );
+      expect(line(all, 'bots')).toMatchObject({
+        text: 'Both bots the project expects are set up here.',
+        fix: null,
+      });
+      const off = await buildProjectReport(
+        deps({
+          pages,
+          bots: { ...defaultBots(), accepted: { triage: 'g', keeper: 'g' } },
+        }).d,
+        CONN,
+      );
+      expect(line(off, 'bots').text).toBe(
+        'None of the 2 bots the project expects are set up here.',
+      );
+    });
+
+    it('no line when the page expects no bots', async () => {
+      const r = await buildProjectReport(deps().d, CONN);
+      expect(r?.lines.some((l) => l.id === 'bots')).toBe(false);
+    });
+  });
+
+  it('never throws: a source that throws is a line that could not be checked', async () => {
+    const { d } = deps();
+    d.setup = () => Promise.reject(new Error('boom'));
+    d.bots = () => {
+      throw new Error('boom');
+    };
+    d.fetchStates = () => {
+      throw new Error('boom');
+    };
+    d.pages = async () =>
+      pagesOf(projectFacts({ bots: ['triage'] }), {
+        'wiki/shellie-repo-api.md': repoPage(API),
+      });
+    const r = await buildProjectReport(d, CONN);
+    expect(line(r, 'sign-in').state).toBe('unknown');
+    expect(line(r, 'bots')).toMatchObject({
+      state: 'unknown',
+      text: 'Whether the project’s bots are set up here could not be checked.',
+    });
+    expect(line(r, `repo:${API_ID}`).state).toBe('missing');
+  });
+});
+
+describe('createProjectReports', () => {
+  it('keeps the report per connection until something changes', async () => {
+    const { d, changed } = deps();
+    const pages = vi.spyOn(d, 'pages');
+    const reports = createProjectReports(d);
+    expect(reports.kept(CONN)).toBeNull();
+    const a = await reports.report(CONN);
+    const b = await reports.report(CONN);
+    expect(b).toBe(a);
+    expect(reports.kept(CONN)).toBe(a);
+    expect(pages).toHaveBeenCalledTimes(1);
+    expect(changed).toEqual([CONN]);
+  });
+
+  it('asks that arrive together share one build; fresh builds again and reads tools again', async () => {
+    const api = await folder('api');
+    const { d, run } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+        ]),
+      }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: API },
+      outputs: { 'node --version': { code: 0, stdout: 'v22.0.0', stderr: '' } },
+    });
+    const reports = createProjectReports(d);
+    const [a, b] = await Promise.all([
+      reports.report(CONN),
+      reports.report(CONN),
+    ]);
+    expect(b).toBe(a);
+    expect(run).toHaveBeenCalledTimes(1);
+    // Tool versions are kept: a rebuild does not run node again.
+    reports.changed(CONN);
+    await vi.waitFor(() => expect(reports.kept(CONN)).not.toBe(a));
+    expect(run).toHaveBeenCalledTimes(1);
+    // The person asks: read again.
+    const c = await reports.report(CONN, { fresh: true });
+    expect(c).not.toBe(a);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a change rebuilds a kept report in the background and says so; one never asked for is not built', async () => {
+    const { d, changed } = deps();
+    const reports = createProjectReports(d);
+    reports.changed('other');
+    reports.changedAll();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(changed).toEqual([]);
+    await reports.report(CONN);
+    reports.changedAll();
+    await vi.waitFor(() => expect(changed).toEqual([CONN, CONN]));
+  });
+
+  it('changes during a build give one more build after it', async () => {
+    let release: () => void = () => {};
+    const { d, changed } = deps();
+    const pages = d.pages!;
+    let calls = 0;
+    d.pages = async (dir) => {
+      calls++;
+      if (calls === 2) await new Promise<void>((r) => (release = r));
+      return pages(dir);
+    };
+    const reports = createProjectReports(d);
+    await reports.report(CONN);
+    reports.changed(CONN);
+    reports.changed(CONN);
+    reports.changed(CONN);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    release();
+    await vi.waitFor(() => expect(calls).toBe(3));
+    await vi.waitFor(() => expect(changed).toHaveLength(3));
+  });
+
+  it('rebuilds for a brain’s change, a fetch that moved on and nothing else', async () => {
+    const { d } = deps();
+    const pages = vi.spyOn(d, 'pages');
+    const reports = createProjectReports(d);
+    await reports.report(CONN);
+    reports.brainChanged('another-brain');
+    reports.brainChanged('b1');
+    await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(2));
+    reports.fetchesChanged(CONN, {
+      [API_ID]: { state: 'fetching', step: 'receiving', percent: 10 },
+    });
+    await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(3));
+    // Only the percent moved: no rebuild.
+    reports.fetchesChanged(CONN, {
+      [API_ID]: { state: 'fetching', step: 'receiving', percent: 60 },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pages).toHaveBeenCalledTimes(3);
+    reports.fetchesChanged(CONN, {
+      [API_ID]: { state: 'done', repoId: 'r1' },
+    });
+    await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(4));
+  });
+
+  it('a null report (no brain) is kept too', async () => {
+    const { d } = deps({ brain: null });
+    const reports = createProjectReports(d);
+    expect(await reports.report(CONN)).toBeNull();
+    expect(await reports.report(CONN)).toBeNull();
+  });
+});
+
+describe('reportsHear', () => {
+  it('passes on the events a report reads, and no other', () => {
+    const r = {
+      brainChanged: vi.fn(),
+      fetchesChanged: vi.fn(),
+      changedAll: vi.fn(),
+    };
+    reportsHear(r, 'brain:changed', { brainId: 'b1' });
+    reportsHear(r, 'project:fetchChanged', { connectionId: CONN, states: {} });
+    reportsHear(r, 'setup:changed', setupWith());
+    reportsHear(r, 'connections:changed', []);
+    reportsHear(r, 'repos:changed', []);
+    reportsHear(r, 'bot:changed', {});
+    reportsHear(r, 'project:reportChanged', { connectionId: CONN });
+    reportsHear(r, 'tasks:changed', []);
+    expect(r.brainChanged).toHaveBeenCalledWith('b1');
+    expect(r.fetchesChanged).toHaveBeenCalledWith(CONN, {});
+    expect(r.changedAll).toHaveBeenCalledTimes(4);
+  });
+});

@@ -67,6 +67,7 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
+  const reported: [string, boolean | undefined][] = [];
   const handlers = createProjectHandlers({
     keep,
     queue: {
@@ -82,11 +83,31 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
       states: () => ({}),
     },
     brainDirOf: () => dir,
+    reports: {
+      report: async (connectionId, o) => {
+        reported.push([connectionId, o?.fresh]);
+        return null;
+      },
+    },
   });
-  return { handlers, asked, cancelled, kept };
+  return { handlers, asked, cancelled, kept, reported };
 }
 
 describe('project handlers', () => {
+  it('asks the reports for a connection’s report, fresh when the person asks again', async () => {
+    const t = setup(null);
+    await t.handlers['project:report']('a');
+    await t.handlers['project:report']('a', { fresh: true });
+    expect(t.reported).toEqual([
+      ['a', undefined],
+      ['a', true],
+    ]);
+    await expect(t.handlers['project:report']('')).rejects.toThrow();
+    await expect(
+      t.handlers['project:report']('a', { fresh: 'yes' } as never),
+    ).rejects.toThrow();
+  });
+
   it('fetches by identity with the address and branch of the brain’s page', async () => {
     const t = setup(
       brain({

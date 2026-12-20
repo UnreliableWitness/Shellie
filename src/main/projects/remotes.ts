@@ -52,6 +52,10 @@ export const REMOTE_READS_AT_ONCE = 8;
 
 const TIMED_OUT = Symbol('timed out');
 
+/** Why a folder's remote is not known: git failed, or did not answer in time. Not "it has none". */
+export const REMOTE_UNREAD = 'Its remote could not be read.';
+export const REMOTE_LATE = 'Its remote could not be read in time.';
+
 export type RemoteRead =
   | { ok: true; address: string; identity: string }
   | { ok: false; reason: string };
@@ -77,10 +81,9 @@ export async function readRemote(
       },
     );
   } catch {
-    return { ok: false, reason: 'Its remote could not be read.' };
+    return { ok: false, reason: REMOTE_UNREAD };
   }
-  if (url === TIMED_OUT)
-    return { ok: false, reason: 'Its remote could not be read in time.' };
+  if (url === TIMED_OUT) return { ok: false, reason: REMOTE_LATE };
   if (url === null)
     return { ok: false, reason: 'This folder has no git address.' };
   const clean = cleanAddress(url);

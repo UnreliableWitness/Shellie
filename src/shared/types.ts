@@ -295,6 +295,12 @@ const RepoObjectSchema = z.object({
    * the person dismisses it.
    */
   keptFrom: z.string().optional(),
+  /**
+   * The remote (its `remoteIdentity`) the person confirmed is right for this folder of their own, though the
+   * project's repository page names another address (a fork, a moved repository). The project report then says so
+   * quietly, as long as the folder's remote is still this one.
+   */
+  acceptedRemote: z.string().optional(),
   /** The repo's own on-start options; absent means it inherits its project's (see `effectiveStartSettings`). */
   workItemOnStart: StartSettingsSchema.optional(),
   /** The command line a Claude Code or OpenCode tab runs in this repo (#191); absent means `claude` or `opencode`. */

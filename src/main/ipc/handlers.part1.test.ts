@@ -751,6 +751,17 @@ describe('handlers: workspaces', () => {
       true,
     );
     expect(broadcasts.at(-1)?.event).toBe('repos:changed');
+
+    // "This is right" for a folder whose remote differs from its page: remembered, and taken back.
+    expect(
+      (await h['repos:acceptRemote'](apiRepo.id, 'github.com/me/api'))
+        .acceptedRemote,
+    ).toBe('github.com/me/api');
+    expect(broadcasts.at(-1)?.event).toBe('repos:changed');
+    expect(
+      (await h['repos:acceptRemote'](apiRepo.id, null)).acceptedRemote,
+    ).toBeUndefined();
+    await expect(h['repos:acceptRemote'](apiRepo.id, '')).rejects.toThrow();
   });
 });
 
