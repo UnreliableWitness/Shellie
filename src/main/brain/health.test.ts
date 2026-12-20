@@ -185,12 +185,12 @@ describe('brainHealth', () => {
     expect(h.ontology.map(({ page, detail }) => ({ page, detail }))).toEqual([
       {
         page: 'wiki/shellie-repo-web.md',
-        detail: 'role must be work, reference or sample.',
+        detail: 'Role must be work, reference or sample.',
       },
       {
         page: 'wiki/shellie-repo-web.md',
         detail:
-          'callsRepository names wiki/shellie-repo-gone.md, but there is no such page.',
+          '"Calls" names the repository gone, which has no page in this brain.',
       },
       {
         page: 'wiki/shellie-project.md',
@@ -202,8 +202,8 @@ describe('brainHealth', () => {
     expect(
       (await brainHealth(dir, git, today, false)).ontology.map((f) => f.detail),
     ).toEqual([
-      'role must be work, reference or sample.',
-      'callsRepository names wiki/shellie-repo-gone.md, but there is no such page.',
+      'Role must be work, reference or sample.',
+      '"Calls" names the repository gone, which has no page in this brain.',
     ]);
   });
 
