@@ -341,6 +341,8 @@ export type BrainRunner = Pick<
 
 export type BrainHandlerDeps = {
   brains: BrainStore;
+  /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
+  brainDeleted?: (connectionId: string | null) => void;
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
   /** How git signs in to a brain's repo on GitHub or another host; absent: only as the machine's git does. */
   signIn?: RepoSignInDeps;
@@ -790,6 +792,7 @@ export function createBrainHandlers(
     const scratch = d.teams?.workDir(id);
     // Queued jobs of the brain stay in the runner; they fail on the missing folder or brain.
     await d.brains.remove(id);
+    d.brainDeleted?.(b.connectionId);
     forgetBrainActivity(b.path);
     // Archiving keeps the log; only a brain gone from this computer loses it.
     await d.runLog?.remove(id);

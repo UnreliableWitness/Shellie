@@ -254,19 +254,40 @@ describe('FetchQueue', () => {
     const gone = path.join(t.root, 'gone', 'web');
     t.repos.push({ id: 'gone-web', path: gone, connectionId: 'a' });
     t.remotes.set(gone, 'https://github.com/acme/web');
-    // Another project's clone does not count for this one.
+    // Another project's clone, and one added by hand without a project, count too: nothing is cloned twice.
     const other = path.join(t.root, 'other', 'docs');
     mkdirSync(other, { recursive: true });
     t.repos.push({ id: 'other-docs', path: other, connectionId: 'b' });
     t.remotes.set(other, 'https://github.com/acme/docs');
+    const byHand = path.join(t.root, 'mine', 'site');
+    mkdirSync(byHand, { recursive: true });
+    t.repos.push({ id: 'my-site', path: byHand, connectionId: null });
+    t.remotes.set(byHand, 'https://github.com/acme/site');
     await t.queue.start();
-    await t.queue.fetch('a', [item('api'), item('web'), item('docs')]);
-    expect(t.queue.states('a')['github.com/acme/api']).toEqual({
-      state: 'done',
-      repoId: 'own-api',
+    await t.queue.fetch('a', [
+      item('api'),
+      item('web'),
+      item('docs'),
+      item('site'),
+    ]);
+    expect(t.queue.states('a')).toEqual({
+      'github.com/acme/api': { state: 'done', repoId: 'own-api' },
+      'github.com/acme/web': expect.objectContaining({}),
+      'github.com/acme/docs': {
+        state: 'done',
+        repoId: 'other-docs',
+        note: 'It is already on this computer.',
+      },
+      'github.com/acme/site': {
+        state: 'done',
+        repoId: 'my-site',
+        note: 'It is already on this computer.',
+      },
     });
-    await until(() => expect(t.calls).toHaveLength(2));
-    expect(names(t.calls)).toEqual(['docs', 'web']);
+    await until(() => expect(t.calls).toHaveLength(1));
+    expect(names(t.calls)).toEqual(['web']);
+    // Not linked to this project.
+    expect(t.registered).toEqual([]);
   });
 
   it('a second ask for the same repository joins the first; one identity is fetched once at a time across projects', async () => {
@@ -484,5 +505,94 @@ describe('FetchQueue', () => {
         note: 'Fetched on its default branch.',
       }),
     );
+  });
+
+  it('a retry after another repository took the freed folder name picks the next name', async () => {
+    const t = setup();
+    await t.queue.start();
+    await t.queue.fetch('a', [item('api', 'acme')]);
+    await until(() => expect(t.calls).toHaveLength(1));
+    t.queue.cancel('a', 'github.com/acme/api');
+    await until(() =>
+      expect(t.queue.states('a')['github.com/acme/api']).toEqual({
+        state: 'cancelled',
+      }),
+    );
+    await t.queue.fetch('a', [item('api', 'other')]);
+    await until(() => expect(t.calls).toHaveLength(2));
+    const taken = t.calls[1].folder;
+    expect(path.basename(taken)).toBe('api');
+    mkdirSync(taken, { recursive: true });
+    t.remotes.set(taken, 'https://github.com/other/api');
+    t.calls[1].finish({ ok: true });
+    await until(() => expect(t.registered).toHaveLength(1));
+    await t.queue.fetch('a', [item('api', 'acme')]);
+    await until(() => expect(t.calls).toHaveLength(3));
+    expect(path.basename(t.calls[2].folder)).toBe('acme-api');
+  });
+
+  it('a removed connection: waiting fetches go, running ones stop, nothing is registered, the list forgets it', async () => {
+    let connected = true;
+    const t = setup({
+      projectName: (id) => (id === 'a' && !connected ? null : `Project ${id}`),
+    });
+    await t.queue.start();
+    await t.queue.fetch('a', [
+      item('one'),
+      item('two'),
+      item('three'),
+      item('four'),
+    ]);
+    await t.queue.fetch('b', [item('five')]);
+    await until(() => expect(t.calls).toHaveLength(3));
+    connected = false;
+    t.queue.forget('a');
+    for (const c of t.calls) expect(c.signal.aborted).toBe(true);
+    expect(t.queue.states('a')).toEqual({});
+    await until(() => expect(t.calls).toHaveLength(4));
+    expect(t.calls[3].connectionId).toBe('b');
+    await until(() =>
+      expect(pendingIn(t.root)).toEqual(['github.com/acme/five']),
+    );
+    const saved = JSON.parse(
+      readFileSync(path.join(t.root, 'project-fetches.json'), 'utf8'),
+    ) as { projects: Record<string, string> };
+    expect(saved.projects).toEqual({ b: 'project-b' });
+    expect(t.registered).toEqual([]);
+    // Asked again while gone: refused.
+    await t.queue.fetch('a', [item('one')]);
+    expect(t.queue.states('a')['github.com/acme/one']).toMatchObject({
+      state: 'failed',
+    });
+  });
+
+  it('never registers against a connection removed while git finished, and never takes up a removed one after a restart', async () => {
+    let connected = true;
+    const root = tempDir();
+    const t = setup(
+      { projectName: (id) => (connected ? `Project ${id}` : null) },
+      root,
+    );
+    await t.queue.start();
+    await t.queue.fetch('a', [item('one'), item('two')]);
+    await until(() => expect(t.calls).toHaveLength(2));
+    connected = false;
+    named(t.calls, 'one').finish({ ok: true });
+    await until(() =>
+      expect(t.queue.states('a')['github.com/acme/one']).toMatchObject({
+        state: 'failed',
+        message: 'The project is no longer connected on this computer.',
+      }),
+    );
+    expect(t.registered).toEqual([]);
+    await t.queue.stop();
+    // `two` was still on the list when the app quit; its connection is gone at the next start.
+    const again = setup({ projectName: () => null }, root);
+    await again.queue.start();
+    await settle();
+    expect(again.calls).toHaveLength(0);
+    expect(again.queue.states('a')['github.com/acme/two']).toMatchObject({
+      state: 'failed',
+    });
   });
 });

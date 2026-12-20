@@ -358,6 +358,11 @@ export type Services = {
   bots?: BotHandlers;
   /** The `project:*` channels (the fetch queue); absent in tests that do not care: every call fails. */
   projects?: ProjectHandlers;
+  /**
+   * A connection was removed (`connection`), or one of its brains deleted (`brain`): main drops its project's
+   * repository fetches (`FetchQueue.forget`) when it has no brain left.
+   */
+  projectGone?: (connectionId: string, why: 'connection' | 'brain') => void;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -1313,6 +1318,9 @@ export function createHandlers(s: Services): Handlers {
 
   const brainHandlers = createBrainHandlers({
     brains: brain.store,
+    brainDeleted: (connectionId) => {
+      if (connectionId) s.projectGone?.(connectionId, 'brain');
+    },
     home: brain.home,
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,
@@ -5376,6 +5384,7 @@ export function createHandlers(s: Services): Handlers {
         if (r.connectionId === id) await s.repos.setConnection(r.id, null);
       const archived = await brain.store.archiveByConnection(id);
       await s.connections.remove(id);
+      s.projectGone?.(id, 'connection');
       s.trackers.invalidate(id);
       dropTypes(id);
       connectionsChanged();

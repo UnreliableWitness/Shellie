@@ -24,7 +24,7 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
-import type { FetchItem, FetchState } from './projectFetch';
+import type { FetchState } from './projectFetch';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -1148,16 +1148,21 @@ export type Channels = {
     result: void;
   };
   /**
-   * Fetches the connection's repositories into its project's folder (`<data>/workspaces/<project>/repos/<repo>`), at
-   * most three at once over all projects, each registered as a managed repository of the connection when it is in.
-   * One already on this computer (by its remote) is `done` at once; one that waits or is being fetched is not asked
-   * again. How each goes arrives as `project:fetchChanged` events.
+   * Fetches the connection's repositories, by identity, into its project's folder
+   * (`<data>/workspaces/<project>/repos/<repo>`), at most three at once over all projects, each registered as a
+   * managed repository of the connection when it is in. The address and default branch come from the repository
+   * pages of the connection's brain, never from the window: an identity no page names is refused (throws, nothing
+   * asked). One already on this computer (by its remote, under any project or none) is `done` at once; one that
+   * waits or is being fetched is not asked again. How each goes arrives as `project:fetchChanged` events.
    */
   'project:fetch': {
-    args: [connectionId: string, items: FetchItem[]];
+    args: [connectionId: string, identities: string[]];
     result: void;
   };
-  /** Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. */
+  /**
+   * Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. A fetch already being
+   * registered (git is done) is not stopped: it ends `done`.
+   */
   'project:fetchCancel': {
     args: [connectionId: string, identity: string];
     result: void;

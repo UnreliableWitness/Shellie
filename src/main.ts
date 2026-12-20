@@ -1920,7 +1920,21 @@ async function boot(): Promise<void> {
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
-      projects: createProjectHandlers(fetchQueue),
+      projects: createProjectHandlers({
+        queue: fetchQueue,
+        brainDirOf: (connectionId) =>
+          taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          )?.path ?? null,
+      }),
+      projectGone: (connectionId, why) => {
+        const brainLeft =
+          why === 'brain' &&
+          taskBrainOf(brains, connectionId, null, (id) =>
+            connectionProject(connections, id),
+          ) !== null;
+        if (!brainLeft) fetchQueue?.forget(connectionId);
+      },
       opencodeModelsRead: (m) => dreamModels.seen(m),
       setupFake: setupFake({
         packaged: app.isPackaged,
@@ -2815,7 +2829,8 @@ app.on('before-quit', (e) => {
   // A running bot is stopped and gives its item back; one that is not running just stops looking.
   botsQuit ??= bots?.running() ? bots.quit() : null;
   bots?.stop();
-  // Running fetches stop and stay on the list: the next launch starts them over.
+  // Running fetches stop and stay on the list: the next launch starts them over. Every path that cancels the quit
+  // returns above; one added below this line would leave the queue stopped for the session.
   const fetching = fetchQueue?.fetching() ?? false;
   const fetchesStopped = fetchQueue?.stop() ?? null;
   fetchesQuit ??= fetching ? fetchesStopped : null;

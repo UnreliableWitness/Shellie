@@ -88,7 +88,13 @@ type QueueFile = z.infer<typeof FileSchema>;
 type Entry = Pending & {
   state: FetchState;
   stop?: AbortController;
+  /** Its connection was forgotten: it is never registered. */
+  forgotten?: boolean;
 };
+
+/** The note of a repository used where it is, linked to no or another project. */
+export const ALREADY_HERE = 'It is already on this computer.';
+const GONE = 'The project is no longer connected on this computer.';
 
 /** A default branch git takes as a branch name: no option, no space or character a ref refuses. */
 const isBranchName = (b: string): boolean =>
@@ -189,6 +195,22 @@ export class FetchQueue {
     } else if (e.state.state === 'fetching') e.stop?.abort();
   }
 
+  /**
+   * The connection was removed, or its project's brain: its waiting fetches are dropped, its running ones stopped
+   * (their temporary folders go), nothing of it is registered and the stored list no longer has it.
+   */
+  forget(connectionId: string): void {
+    for (const [key, e] of this.entries)
+      if (e.connectionId === connectionId) {
+        e.forgotten = true;
+        e.stop?.abort();
+        this.entries.delete(key);
+      }
+    delete this.projects[connectionId];
+    this.save();
+    this.d.changed(connectionId);
+  }
+
   /** What the queue holds for a connection, by identity. */
   states(connectionId: string): Record<string, FetchState> {
     const out: Record<string, FetchState> = {};
@@ -260,10 +282,10 @@ export class FetchQueue {
 
   /** The folder name of the connection's project, chosen once; null when the connection is gone. */
   private async projectOf(connectionId: string): Promise<string | null> {
-    const known = this.projects[connectionId];
-    if (known) return known;
     const name = this.d.projectName(connectionId);
     if (name === null) return null;
+    const known = this.projects[connectionId];
+    if (known) return known;
     const onDisk = await fs
       .readdir(path.join(this.d.root, 'workspaces'))
       .catch(() => [] as string[]);
@@ -275,18 +297,28 @@ export class FetchQueue {
     return slug;
   }
 
-  /** The identities of the connection's repositories whose folders are on this computer, with their repo ids. */
-  private async here(connectionId: string): Promise<Map<string, string>> {
-    const own = this.d.repos().filter((r) => r.connectionId === connectionId);
-    const read = await mapLimited(own, REMOTE_READS_AT_ONCE, async (r) =>
+  /**
+   * The identities of every repository on this computer whose folder is there (any connection, or none), so nothing
+   * is cloned twice; the connection's own repository first when two have one identity. A record whose folder is gone
+   * is not here.
+   */
+  private async here(
+    connectionId: string,
+  ): Promise<Map<string, Pick<Repo, 'id' | 'connectionId'>>> {
+    const all = [...this.d.repos()].sort(
+      (a, b) =>
+        Number(b.connectionId === connectionId) -
+        Number(a.connectionId === connectionId),
+    );
+    const read = await mapLimited(all, REMOTE_READS_AT_ONCE, async (r) =>
       (await pathExists(r.path))
         ? { repo: r, remote: await readRemote(this.d, r.path) }
         : null,
     );
-    const out = new Map<string, string>();
+    const out = new Map<string, Pick<Repo, 'id' | 'connectionId'>>();
     for (const x of read)
       if (x?.remote.ok && !out.has(x.remote.identity))
-        out.set(x.remote.identity, x.repo.id);
+        out.set(x.remote.identity, x.repo);
     return out;
   }
 
@@ -312,9 +344,14 @@ export class FetchQueue {
         folder: '',
         state: { state: 'waiting' },
       };
-      const repoId = here.get(it.identity);
+      const found = here.get(it.identity);
       const checked = checkItem(it, project);
-      if (repoId) entry.state = { state: 'done', repoId };
+      if (found)
+        // One linked to no or another project is used where it is, and not linked to this one.
+        entry.state =
+          found.connectionId === connectionId
+            ? { state: 'done', repoId: found.id }
+            : { state: 'done', repoId: found.id, note: ALREADY_HERE };
       else if (!checked.ok)
         entry.state = {
           state: 'failed',
@@ -323,17 +360,14 @@ export class FetchQueue {
         };
       else {
         entry.address = checked.address;
-        // A fetch taken up after a restart keeps its folder, when it is still one of this project's.
+        // Its folder stays only while nothing else is there; else it is decided again (a clone of it is adopted).
         entry.folder =
           it.folder &&
           isInsideWorkspaces(this.d.root, it.folder) &&
-          path.dirname(it.folder) === this.reposOf(checked.project)
+          path.dirname(it.folder) === this.reposOf(checked.project) &&
+          !(await pathExists(it.folder))
             ? it.folder
-            : await this.folderFor(
-                checked.project,
-                it.identity,
-                was?.folder ?? '',
-              );
+            : await this.folderFor(checked.project, it.identity);
       }
       // Only now in the list: a fetch that ends meanwhile starts the next waiting one, never one without a folder.
       this.entries.delete(key);
@@ -347,16 +381,12 @@ export class FetchQueue {
   }
 
   /**
-   * The folder to fetch into: the one an earlier ask chose, when no other fetch holds it; else a folder of the
-   * project's `repos` that no record has and whose remote is this repository (a fetch that completed but was not
-   * registered: it is adopted, not fetched again); else a new name, not one already there (also as `<name>.worktrees`)
-   * or held by another fetch that waits or runs.
+   * The folder to fetch into, decided again at each ask against what is on disk, registered and held now: a folder
+   * of the project's `repos` that no record has and whose remote is this repository (a fetch that completed but was
+   * not registered: it is adopted, not fetched again); else a new name, not one already there (also as
+   * `<name>.worktrees`) or held by another fetch that waits or runs.
    */
-  private async folderFor(
-    project: string,
-    identity: string,
-    before: string,
-  ): Promise<string> {
+  private async folderFor(project: string, identity: string): Promise<string> {
     const repos = this.reposOf(project);
     const held = new Set(
       [...this.entries.values()]
@@ -367,12 +397,6 @@ export class FetchQueue {
         )
         .map((e) => e.folder.toLowerCase()),
     );
-    if (
-      before &&
-      path.dirname(before) === repos &&
-      !held.has(before.toLowerCase())
-    )
-      return before;
     const onDisk = await fs.readdir(repos).catch(() => [] as string[]);
     const registered = this.d.repos();
     const unclaimed = onDisk
@@ -450,6 +474,10 @@ export class FetchQueue {
         outcome,
         duration: durationBucket(now() - began),
       });
+    if (e.forgotten || this.d.projectName(e.connectionId) === null) {
+      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      return;
+    }
     // A fetch that completed before the app quit, but was not registered: register it.
     if (await this.completedBefore(e)) {
       await this.register(e, end);
@@ -492,6 +520,12 @@ export class FetchQueue {
     end: (outcome: string) => void,
     note?: string,
   ): Promise<void> {
+    // Never registered against a connection that is gone: a later ask of its project adopts the folder.
+    if (e.forgotten || this.d.projectName(e.connectionId) === null) {
+      e.state = { state: 'failed', reason: 'failed', message: GONE };
+      end('gone');
+      return;
+    }
     try {
       const repo = await this.d.addManaged(e.folder, e.connectionId);
       e.state = note
