@@ -1,13 +1,13 @@
 /**
- * What a relate job (`/relate`) is given beyond a brain job's usual rights: the repositories' folders on this computer,
- * to read and never to write, and in the brain the one file it may write. Its input names the repositories.
+ * What a relate job (`/relate`) may do: read the brain and the repositories' folders on this computer, nothing else.
+ * It writes nothing: it answers with its suggestions as JSON, and Shellie writes the file. Its input names the
+ * repositories.
  */
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
-import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import { slashes } from '../../attention/opencodePlugin';
 import { rulePaths } from '../../bots/claudeBot';
-import { brainOpencodePermission } from '../templates';
+import { askOpencodePermission } from '../ask';
 
 /** A repository the pass is told about: its identity, its folder on this computer (null: not here), its role now. */
 const InputSchema = z
@@ -47,9 +47,37 @@ export function relateInput(job: Pick<BrainJob, 'input'>): RelateInput {
 const folders = (input: RelateInput) =>
   input.flatMap((r) => (r.folder ? [r.folder] : []));
 
+/** The only tools a relate run has on Claude Code: it reads and nothing else. Shellie writes its file. */
+export const RELATE_TOOLS = 'Read,Glob,Grep';
+
 /**
- * Claude Code's flags for the folders: each one added as a working folder (`--add-dir`), and every way of writing a
- * file denied there, as its real path and as given.
+ * Files in a repository the pass never reads: settings that hold secrets, keys, and git's own folder (a remote URL may
+ * carry a token). As gitignore-style patterns under the folder.
+ */
+export const SECRET_PATHS = [
+  '.git/**',
+  '**/.git/**',
+  '**/.env',
+  '**/.env.*',
+  '**/*.pem',
+  '**/*.key',
+  '**/*.pfx',
+  '**/*.p12',
+  '**/id_rsa*',
+  '**/id_ed25519*',
+  '**/.npmrc',
+  '**/.netrc',
+  '**/.pypirc',
+  '**/.git-credentials',
+  '**/*credentials*',
+  '**/*secret*',
+  '**/appsettings.*.json',
+  '**/local.settings.json',
+];
+
+/**
+ * Claude Code's flags for the folders: each one added as a working folder (`--add-dir`) to read, and the files that may
+ * hold secrets denied (`Read` rules, as given and as its real path). There are no writing tools to deny.
  */
 export function relateClaudeFlags(input: RelateInput): string[] {
   const dirs = folders(input);
@@ -58,25 +86,34 @@ export function relateClaudeFlags(input: RelateInput): string[] {
     ...dirs
       .flatMap(rulePaths)
       .flatMap((p) =>
-        ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].flatMap((t) => [
-          '--disallowedTools',
-          `${t}(${p}/**)`,
-        ]),
+        SECRET_PATHS.flatMap((g) => ['--disallowedTools', `Read(${p}/${g})`]),
       ),
   ];
 }
 
 /**
- * OpenCode's permissions for a relate job: the brain's own, but edits only to `brain/project-relations.json`, and the
- * folders outside the brain readable (`external_directory`) and nothing else outside it. The last matching rule wins,
- * so the deny-all rules come first.
+ * OpenCode's permissions for a relate run: a question's (nothing edited, no command, no web, no subagent, every rule
+ * pattern the configs name denied by name: `askOpencodePermission`), reading the files that may hold secrets denied, and
+ * outside the brain only the folders (`external_directory`). The last matching rule wins, so the broad rule comes first.
  */
-export function relateOpencodePermission(input: RelateInput) {
-  const base = brainOpencodePermission();
+export function relateOpencodePermission(
+  input: RelateInput,
+  own: Parameters<typeof askOpencodePermission>[0] = { edit: [], bash: [] },
+) {
   const abs = (d: string) => slashes(d).replace(/\/+$/, '');
   return {
-    ...base,
-    edit: { '*': 'deny' as const, [RELATIONS_FILE]: 'allow' as const },
+    ...askOpencodePermission(own),
+    read: <Record<string, 'allow' | 'deny'>>{
+      '*': 'allow',
+      ...Object.fromEntries(
+        [
+          ...SECRET_PATHS,
+          ...folders(input).flatMap((d) =>
+            SECRET_PATHS.map((g) => `${abs(d)}/${g}`),
+          ),
+        ].map((g) => [g, 'deny' as const]),
+      ),
+    },
     external_directory: {
       '*': 'deny' as const,
       ...Object.fromEntries(

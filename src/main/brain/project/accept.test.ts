@@ -721,7 +721,7 @@ describe('saveProjectPages', () => {
 describe('saveProjectPages with the agent’s suggestions', () => {
   const suggested = (repositories: string[]) => ({
     format: 1,
-    at: '2026-12-20T10:00:00.000Z',
+    at: '2026-12-01T10:00:00.000Z',
     repositories: repositories.map((repository) => ({
       repository,
       read: true,
@@ -738,7 +738,7 @@ describe('saveProjectPages with the agent’s suggestions', () => {
     await write(FILE, JSON.stringify(suggested(repositories)));
     await commitAll('Brain: project relations suggested');
   };
-  const saveApi = (used: string[], at = '2026-12-20T10:00:00.000Z') =>
+  const saveApi = (used: string[], at = '2026-12-01T10:00:00.000Z') =>
     saveProjectPages(
       dir,
       git,
@@ -793,7 +793,7 @@ describe('saveProjectPages with the agent’s suggestions', () => {
         'Acme',
         {
           repositories: [item({ name: 'api', facts: facts({ role: null }) })],
-          suggestions: { at: '2026-12-20T10:00:00.000Z', used: [API_ID] },
+          suggestions: { at: '2026-12-01T10:00:00.000Z', used: [API_ID] },
         },
         NOW,
       ),

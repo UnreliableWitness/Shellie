@@ -384,7 +384,7 @@ export function saveProjectPages(
     // The suggestions the saved cards carried are used: taken out of their file with the save, or alone.
     const suggestionsFile = absPath(dir, RELATIONS_FILE);
     const used = save.suggestions
-      ? await takeOutUsed(dir, save.suggestions.at, save.suggestions.used)
+      ? await takeOutUsed(git, dir, save.suggestions.at, save.suggestions.used)
       : { changed: false, was: null };
     const putSuggestionsBack = () =>
       used.changed ? putBytes(suggestionsFile, used.was) : Promise.resolve();

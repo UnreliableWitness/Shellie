@@ -12,7 +12,23 @@ export const RELATE_RUN_COUNT = 'relatePasses';
 /** The one file the pass may write. */
 export const RELATIONS_FILE = 'brain/project-relations.json';
 
-const reason = z.string().trim().min(1).max(300);
+/** Characters a suggestion never holds: control characters, bidi overrides and zero-width marks. */
+export const HIDDEN_CHARS =
+  /[\p{Cc}\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+/** At most this many characters in a reason. */
+export const MAX_REASON = 300;
+/** At most this many characters in the line on what a repository is for. */
+export const MAX_SUMMARY = 200;
+
+/** One line of plain text: trimmed, never a hidden character. */
+const line = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((s) => !HIDDEN_CHARS.test(s), 'holds a hidden character');
+const reason = line(MAX_REASON);
 
 const SuggestionSchema = z.strictObject({
   repository: z.string().min(1).max(300),
@@ -27,14 +43,16 @@ const SuggestionSchema = z.strictObject({
     .nullable()
     .default(null),
   summary: z
-    .strictObject({ value: z.string().trim().min(1).max(200), reason })
+    .strictObject({ value: line(MAX_SUMMARY), reason })
     .nullable()
     .default(null),
   needs: z
     .array(
       z.strictObject({
-        tool: z.string().trim().max(40).regex(NEED_TOOL),
-        range: z.string().trim().min(1).max(40).regex(NEED_RANGE),
+        tool: line(40).regex(NEED_TOOL),
+        range: line(40)
+          .regex(NEED_RANGE)
+          .refine((r) => !looksLikeCommand(r), 'looks like a command'),
         reason,
       }),
     )
@@ -54,12 +72,25 @@ const SuggestionSchema = z.strictObject({
 
 export const RelationsFileSchema = z.strictObject({
   format: z.literal(1),
-  /** When the pass wrote it (Shellie's clock): the newer file wins a clash on sync. */
-  at: z.string().refine((s) => Number.isFinite(Date.parse(s)), 'not a time'),
+  /**
+   * When Shellie wrote it (its own clock, ISO). It names the pass: a dismissal or a save names the pass it acted on.
+   * A clash on sync is settled by the commits' times, never by this.
+   */
+  at: z.iso.datetime(),
   repositories: z.array(SuggestionSchema).max(100),
 });
 export type RelationsFile = z.infer<typeof RelationsFileSchema>;
 export type RepositorySuggestion = RelationsFile['repositories'][number];
+
+/**
+ * Whether a need's version range reads like a command rather than a range: an option (` -x`), or a word that is not a
+ * version's pre-release label (`>=1.0.0-beta.2` is a range; `rm -rf x` is not).
+ */
+export function looksLikeCommand(range: string): boolean {
+  if (/(^|\s)-/.test(range)) return true;
+  const withoutLabels = range.replace(/\d-[0-9A-Za-z.]+/g, '0');
+  return /[A-Za-z]{2,}/.test(withoutLabels);
+}
 
 /** Whether an entry suggests anything a card can take. */
 export const suggestsSomething = (s: RepositorySuggestion): boolean =>

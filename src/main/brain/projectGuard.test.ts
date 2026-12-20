@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import {
+  putBackSuggestions,
   refuseShellieEdits,
   shellieEditOf,
   shellieKindOf,
@@ -157,5 +158,29 @@ describe('refuseShellieEdits', () => {
     await commitAll('own module');
     await write(PROJECT_MODULE_PATH, 'module: shellie-project\nversion: 2\n');
     expect(await shellieEditOf(git, dir)).toBeNull();
+  });
+});
+
+describe('the suggestions file, which only a relate pass’s answer becomes', () => {
+  const FILE = 'brain/project-relations.json';
+  it('a change by any other job is put back (kept aside), and the job itself is not refused', async () => {
+    await write(
+      FILE,
+      '{"format":1,"at":"2026-12-01T00:00:00.000Z","repositories":[]}\n',
+    );
+    await commitAll('Brain: project relations suggested');
+    const before = await read(FILE);
+    await write(FILE, '{"planted":true}\n');
+    await write('wiki/ordinary.md', ordinary('Ordinary'));
+    await refuseShellieEdits(git, dir);
+    expect(await read(FILE)).toBe(before);
+    expect(await stashes()).toHaveLength(1);
+    expect(await status()).toBe('?? wiki/ordinary.md');
+  });
+  it('a file planted where there was none is removed; for the ontology job too', async () => {
+    await write(FILE, '{"planted":true}\n');
+    expect(await putBackSuggestions(git, dir)).toBe(true);
+    expect(await exists(FILE)).toBe(false);
+    expect(await putBackSuggestions(git, dir)).toBe(false);
   });
 });

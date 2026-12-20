@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import { isShelliePageType, type ShelliePageType } from '../../shared/brain';
 import { isShelliePagePath } from '../../shared/projectPages';
+import { RELATIONS_FILE } from '../../shared/projectRelations';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { splitFrontmatter } from './pages';
@@ -111,6 +112,34 @@ export async function shellieEditOf(
 }
 
 /**
+ * The suggestions for the project's repositories are written by Shellie alone, from a relate pass's answer: a change to
+ * the file by any other job (or left there by anyone) is set aside in the brain's git (a stash, so nothing is lost) and
+ * the file is as the last commit has it. Call under the brain's git lock.
+ */
+async function putBackSuggestionsHeld(git: Git, dir: string): Promise<boolean> {
+  const changed = await changedUnder(git, dir, [RELATIONS_FILE]);
+  if (!changed.length) return false;
+  await git.run(dir, [
+    '-c',
+    'core.autocrlf=false',
+    '--literal-pathspecs',
+    'stash',
+    'push',
+    '--include-untracked',
+    '-q',
+    '-m',
+    'Shellie: a change to the suggestions no relate pass made',
+    '--',
+    RELATIONS_FILE,
+  ]);
+  return true;
+}
+
+/** `putBackSuggestionsHeld` under the brain's git lock: for a job whose commit does not go through `refuseShellieEdits`. */
+export const putBackSuggestions = (git: Git, dir: string): Promise<boolean> =>
+  withBrainGit(dir, () => putBackSuggestionsHeld(git, dir));
+
+/**
  * The runner's check before a job's commit: when the run touched one of Shellie's pages or its module, everything the
  * run wrote (the job's output paths and the module) is set aside in the brain's git (a stash, as a stopped job's
  * output is, so a hand edit made meanwhile can be got back) and the job fails with one sentence. Runs under the brain's
@@ -118,6 +147,7 @@ export async function shellieEditOf(
  */
 export function refuseShellieEdits(git: Git, dir: string): Promise<void> {
   return withBrainGit(dir, async () => {
+    await putBackSuggestionsHeld(git, dir);
     const offence = await shellieEditOf(git, dir);
     if (!offence) return;
     const changed = await changedUnder(git, dir, [

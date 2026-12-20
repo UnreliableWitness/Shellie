@@ -119,7 +119,7 @@ async function readPagesAddedSince(
 const SCOPE = [...JOB_OUTPUT, PROPOSAL_FILE];
 /** Whether a path is one of the scope's paths or under one of them. */
 const within = (scope: readonly string[]) => (p: string) =>
-  scope.some((e) => p === e || p.startsWith(`${e}/`));
+  scope.some((e) => e === '.' || p === e || p.startsWith(`${e}/`));
 
 /** The paths git sees changed in the working tree, untracked files one by one. */
 export async function changedPaths(git: Git, dir: string): Promise<string[]> {
@@ -183,7 +183,7 @@ export type Snapshot = {
 
 const underOntology = (p: string) => p.startsWith('ontology/');
 
-/** The tree before a run; `scope`: what the run may produce at all (an ontology job's, by default). */
+/** The tree before a run; `scope`: what the run may produce at all (an ontology job's, by default; `.`: every path). */
 export async function snapshot(
   git: Git,
   dir: string,

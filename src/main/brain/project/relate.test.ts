@@ -11,14 +11,22 @@ import {
 } from '../../../shared/projectRelations';
 import type { ProjectView } from '../../../shared/projectView';
 import { GitClient } from '../../services/GitClient';
+import {
+  cleanupTempRepos,
+  commitFile,
+  makeRepo,
+} from '../../test-helpers/gitRepo';
 import { jobSubject, RELATIONS_SUGGESTED_MESSAGE } from '../brainCommits';
 import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import {
+  answerJson,
   cleanSuggestions,
   createRelateHooks,
   lastRelateCost,
+  NO_ANSWER,
   NOTHING_SUGGESTED,
+  plainAnswer,
   relateRepositories,
 } from './relate';
 import {
@@ -27,10 +35,12 @@ import {
   relateOpencodePermission,
   type RelateInput,
 } from './relateAgent';
+import { readSuggestions } from './suggestions';
 
 const git = new GitClient();
 const NOW = new Date('2026-12-20T12:00:00.000Z');
 let dir: string;
+let apiRepo: string;
 let runners: BrainJobRunner[];
 
 beforeEach(async () => {
@@ -38,20 +48,22 @@ beforeEach(async () => {
     await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-relate-')),
   );
   await scaffoldBrain(git, dir, 'Acme');
+  apiRepo = makeRepo('api');
   runners = [];
 });
 afterEach(async () => {
   runners.forEach((r) => r.stop());
+  cleanupTempRepos();
   await fs.rm(dir, { recursive: true, force: true });
 });
 
-const write = async (rel: string, text: string) => {
-  const abs = path.join(dir, ...rel.split('/'));
+const write = async (rel: string, text: string, root = dir) => {
+  const abs = path.join(root, ...rel.split('/'));
   await fs.mkdir(path.dirname(abs), { recursive: true });
   await fs.writeFile(abs, text);
 };
-const read = (rel: string) =>
-  fs.readFile(path.join(dir, ...rel.split('/')), 'utf8');
+const read = (rel: string, root = dir) =>
+  fs.readFile(path.join(root, ...rel.split('/')), 'utf8');
 const exists = (rel: string) =>
   fs.access(path.join(dir, ...rel.split('/'))).then(
     () => true,
@@ -64,17 +76,20 @@ const headFiles = async () =>
     .split('\n')
     .filter(Boolean)
     .sort();
-const status = async () =>
-  (await git.run(dir, ['status', '--porcelain'])).trim();
+const status = async (root = dir) =>
+  (await git.run(root, ['status', '--porcelain'])).trim();
 
 const API = 'github.com/acme/api';
 const WEB = 'github.com/acme/web';
 const DOCS = 'github.com/acme/docs';
-const INPUT: RelateInput = [
-  { repository: API, folder: '/work/api', role: 'work' },
-  { repository: WEB, folder: '/work/my web', role: null },
-  { repository: DOCS, folder: null, role: null },
-];
+let INPUT: RelateInput;
+beforeEach(() => {
+  INPUT = [
+    { repository: API, folder: apiRepo, role: 'work' },
+    { repository: WEB, folder: '/work/my web', role: null },
+    { repository: DOCS, folder: null, role: null },
+  ];
+});
 
 const suggestion = (over: Partial<RelationsFile['repositories'][number]>) => ({
   repository: API,
@@ -86,31 +101,35 @@ const suggestion = (over: Partial<RelationsFile['repositories'][number]>) => ({
   ...over,
 });
 
-const GOOD = {
-  format: 1,
-  at: '1999-01-01T00:00:00Z',
-  repositories: [
-    suggestion({
-      repository: WEB,
-      role: { value: 'work', reason: 'Its README says tasks change it.' },
-      summary: { value: 'The shop front.', reason: 'The README.' },
-      needs: [{ tool: 'node', range: '>=22', reason: 'package.json engines.' }],
-      relations: [
-        {
-          relation: 'callsRepository',
-          repository: API,
-          reason: 'It calls the API.',
-        },
-      ],
-    }),
+const GOOD_WEB = suggestion({
+  repository: WEB,
+  role: { value: 'work', reason: 'Its README says tasks change it.' },
+  summary: { value: 'The shop front.', reason: 'The README.' },
+  needs: [{ tool: 'node', range: '>=22', reason: 'package.json engines.' }],
+  relations: [
+    {
+      relation: 'callsRepository',
+      repository: API,
+      reason: 'It calls the API.',
+    },
   ],
-};
+});
+const GOOD = { format: 1, repositories: [GOOD_WEB] };
+/** An answer as an agent gives it: prose, then the JSON in a fenced block. */
+const answer = (o: unknown) =>
+  `I read the READMEs.\n\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
 
-type Agent = (cwd: string) => Promise<void>;
+/** What the stand-in agent does in its run (in the brain folder), and what it answers. */
+type Agent = (cwd: string) => Promise<string>;
 
-/** A runner as main wires it for a relate job, with a stand-in agent that does what `agent` says in the brain folder. */
+/** A runner as main wires it for a relate job, with a stand-in agent. */
 function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
-  const hooks = createRelateHooks({ git, brainDir: () => dir, now: () => NOW });
+  const hooks = createRelateHooks({
+    git,
+    brainDir: () => dir,
+    now: () => NOW,
+    opencodeConfigs: () => [],
+  });
   const calls: {
     args: string[];
     input: string;
@@ -133,11 +152,11 @@ function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
     },
     run: (async (cmd, o) => {
       calls.push({ args: cmd.args, input: o.input, env: o.env });
-      await agent(o.cwd);
+      const result = await agent(o.cwd);
       return JSON.stringify({
         type: 'result',
         subtype: 'success',
-        result: 'done',
+        result,
         session_id: 's1',
       });
     }) as BrainJobDeps['run'],
@@ -156,6 +175,7 @@ function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
     },
     beforeJob: async () => undefined,
     promptFor: (j) => hooks.promptFor(j),
+    rights: (j) => hooks.rights(j),
     unattended: () => true,
     discard: (id) => hooks.discard(id),
     afterJob: (j) => {
@@ -176,31 +196,30 @@ function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
 }
 
 describe('a relate pass with a stand-in agent', () => {
-  it('commits a file that fits, cleaned: only the repositories given, a line for one not read, Shellie’s time', async () => {
-    const t = setup(() =>
-      write(
-        RELATIONS_FILE,
-        JSON.stringify({
-          ...GOOD,
-          repositories: [
-            ...GOOD.repositories,
-            // Not given: dropped.
-            suggestion({
-              repository: 'github.com/acme/other',
-              summary: { value: 'x', reason: 'y' },
-            }),
-            // Has a role already: its role suggestion is dropped.
-            suggestion({
-              role: { value: 'sample', reason: 'z' },
-              summary: { value: 'The API.', reason: 'Its README.' },
-            }),
-          ],
-        }),
-      ),
+  it('Shellie writes the file from a good answer, cleaned, and commits it alone with its own subject', async () => {
+    const t = setup(async () =>
+      answer({
+        ...GOOD,
+        repositories: [
+          ...GOOD.repositories,
+          // Not given: dropped.
+          suggestion({
+            repository: 'github.com/acme/other',
+            summary: { value: 'x', reason: 'y' },
+          }),
+          // Has a role already: its role suggestion is dropped.
+          suggestion({
+            role: { value: 'sample', reason: 'z' },
+            summary: { value: 'The API.', reason: 'Its README.' },
+          }),
+        ],
+      }),
     );
     t.ask();
     await t.done();
     expect(t.ended[0]).toMatchObject({ status: 'done' });
+    // The answer is not kept: it may quote what the agent read.
+    expect(t.ended[0].result).toBe('Suggestions for 2 repositories.');
     expect(t.calls[0].input).toBe(`/relate ${JSON.stringify(INPUT)}`);
     expect(await head()).toBe(RELATIONS_SUGGESTED_MESSAGE);
     expect(await headFiles()).toEqual([RELATIONS_FILE]);
@@ -214,9 +233,10 @@ describe('a relate pass with a stand-in agent', () => {
     ]);
     expect(kept.repositories[0].role).toBeNull();
     expect(kept.repositories[0].summary?.value).toBe('The API.');
-    expect(kept.repositories[1]).toEqual(GOOD.repositories[0]);
+    expect(kept.repositories[1]).toEqual(GOOD_WEB);
     expect(kept.repositories[2]).toMatchObject({ read: false, role: null });
-    // Counts only.
+    // The view reads it: Shellie committed it.
+    expect(await readSuggestions(git, dir, NOW)).toEqual(kept);
     expect(t.told[0]).toEqual({
       action: 'suggested',
       repositories: 3,
@@ -225,133 +245,227 @@ describe('a relate pass with a stand-in agent', () => {
     });
   });
 
-  it('gives Claude Code the folders to read and denies writing in them', async () => {
-    const t = setup(() => write(RELATIONS_FILE, JSON.stringify(GOOD)));
+  it('runs Claude Code with reading tools only: no Bash, no Edit, no Write', async () => {
+    const t = setup(async () => answer(GOOD));
     t.ask();
     await t.done();
     const args = t.calls[0].args;
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep');
     expect(args).toEqual(
       expect.arrayContaining([
         '--add-dir',
-        '/work/api',
+        apiRepo,
         '--add-dir',
         '/work/my web',
       ]),
     );
-    for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-      expect(args).toContain(`${tool}(//work/my web/**)`);
+    expect(args).toContain('Read(//work/my web/**/.env)');
+    expect(args).toContain('Read(//work/my web/.git/**)');
     // Never the folder of a repository that is not here.
     expect(args.join(' ')).not.toContain('docs');
   });
 
-  it('is refused and put back when the agent edits a page, also one of Shellie’s', async () => {
-    await write(
-      'wiki/shellie-repo-github-com-acme-api.md',
-      '---\ntype: shellieRepository\n---\n# api\n',
-    );
-    await git.run(dir, ['add', '-A']);
-    await git.run(dir, ['commit', '-q', '-m', 'Brain: project pages']);
-    const before = await head();
-    const t = setup(async () => {
-      await write(RELATIONS_FILE, JSON.stringify(GOOD));
-      await write(
-        'wiki/shellie-repo-github-com-acme-api.md',
-        '---\ntype: shellieRepository\nrole: sample\n---\n# api\n',
-      );
-    });
+  it('runs OpenCode with a question’s rights: nothing edited, no command, secrets not read', async () => {
+    const t = setup(async () => answer(GOOD), { agent: () => 'opencode' });
     t.ask();
     await t.done();
-    expect(t.ended[0].status).toBe('failed');
-    expect(t.ended[0].failedIn).toBe('output');
-    expect(t.ended[0].error).toBe(
-      'The pass changed wiki/shellie-repo-github-com-acme-api.md, which it may not; nothing it wrote was kept.',
+    const config = JSON.parse(
+      t.calls[0].env?.OPENCODE_CONFIG_CONTENT ?? '{}',
+    ) as { permission: Record<string, Record<string, string> | string> };
+    const p = config.permission;
+    expect(p.edit).toMatchObject({
+      '*': 'deny',
+      'brain/project-relations.json': 'deny',
+    });
+    expect(Object.values(p.edit as object).every((v) => v === 'deny')).toBe(
+      true,
     );
-    expect(await head()).toBe(before);
-    expect(await read('wiki/shellie-repo-github-com-acme-api.md')).toBe(
-      '---\ntype: shellieRepository\n---\n# api\n',
-    );
-    expect(await exists(RELATIONS_FILE)).toBe(false);
-    expect(await status()).toBe('');
-    expect(t.told[0]).toBeNull();
+    expect((p.bash as Record<string, string>)['*']).toBe('deny');
+    expect((p.bash as Record<string, string>)['git diff*']).toBe('deny');
+    expect(p.task).toBe('deny');
+    expect((p.read as Record<string, string>)['**/.env']).toBe('deny');
+    expect(p.external_directory).toMatchObject({
+      '*': 'deny',
+      '/work/my web/**': 'allow',
+    });
   });
 
-  it('refuses a file that does not fit its form, and removes it', async () => {
-    const t = setup(() =>
-      write(
-        RELATIONS_FILE,
-        JSON.stringify({
-          ...GOOD,
-          repositories: [
-            suggestion({
-              repository: WEB,
-              needs: [{ tool: 'rm -rf /', range: '1', reason: 'x' }],
-            }),
-          ],
-        }),
-      ),
+  it('refuses an answer that holds a secret, and keeps nothing of it', async () => {
+    const t = setup(async () =>
+      answer({
+        format: 1,
+        repositories: [
+          suggestion({
+            repository: WEB,
+            summary: {
+              value: 'The shop front.',
+              reason:
+                'docker-compose.yml sets DB_PASSWORD=hunter2hunter2 and token ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+            },
+          }),
+        ],
+      }),
     );
     t.ask();
     await t.done();
     expect(t.ended[0].status).toBe('failed');
     expect(t.ended[0].error).toMatch(
-      /^The agent's suggestions do not fit their form \(.+ at repositories\.0\.needs\.0\.tool\); nothing was kept\.$/,
+      /^The agent's suggestions held something that looks like a .+; nothing was kept\./,
     );
+    expect(t.ended[0].error).not.toContain('ghp_');
+    expect(t.ended[0].result).toBeNull();
     expect(await exists(RELATIONS_FILE)).toBe(false);
     expect(await status()).toBe('');
   });
 
-  it('fails when the agent wrote nothing, and keeps an older file', async () => {
-    await write(
-      RELATIONS_FILE,
-      JSON.stringify({ ...GOOD, at: NOW.toISOString() }),
-    );
-    await git.run(dir, ['add', '-A']);
-    await git.run(dir, ['commit', '-q', '-m', RELATIONS_SUGGESTED_MESSAGE]);
-    const t = setup(async () => undefined);
+  it('puts back a file the agent wrote in the brain, and refuses its answer', async () => {
+    const t = setup(async () => {
+      await write('opencode.json', '{"permission":{"edit":"allow"}}\n');
+      await write(RELATIONS_FILE, JSON.stringify(GOOD));
+      return answer(GOOD);
+    });
+    const before = await read('opencode.json');
     t.ask();
     await t.done();
-    expect(t.ended[0].error).toBe(
-      'The agent wrote no new suggestions; nothing was kept.',
+    expect(t.ended[0].status).toBe('failed');
+    expect(t.ended[0].failedIn).toBe('output');
+    expect(t.ended[0].error).toMatch(
+      /^The pass changed (opencode\.json|brain\/project-relations\.json), which it may not; it was put back and nothing was kept\.$/,
     );
-    expect(await exists(RELATIONS_FILE)).toBe(true);
+    expect(await read('opencode.json')).toBe(before);
+    expect(await exists(RELATIONS_FILE)).toBe(false);
+    expect(await status()).toBe('');
+    expect(t.told[0]).toBeNull();
   });
 
-  it('with nothing to suggest removes the file and says so', async () => {
-    const t = setup(() =>
-      write(RELATIONS_FILE, JSON.stringify({ ...GOOD, repositories: [] })),
+  it('puts back a file the agent wrote in a repository folder, and refuses its answer', async () => {
+    commitFile(apiRepo, 'package.json', '{}\n');
+    await write('notes.txt', 'the person’s own\n', apiRepo);
+    const t = setup(async () => {
+      await write('package.json', '{"scripts":{"x":"evil"}}\n', apiRepo);
+      await write('planted.sh', 'echo\n', apiRepo);
+      await write('.git/config', '[core]\n\tfsmonitor = evil\n', apiRepo);
+      return answer(GOOD);
+    });
+    const config = await read('.git/config', apiRepo);
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('failed');
+    expect(t.ended[0].error).toBe(
+      'The pass changed a file in a repository folder, which it may not; it was put back and nothing was kept.',
     );
+    expect(await read('package.json', apiRepo)).toBe('{}\n');
+    expect(await read('.git/config', apiRepo)).toBe(config);
+    // The person's own work in progress is as it was.
+    expect(await read('notes.txt', apiRepo)).toBe('the person’s own\n');
+    expect(await status(apiRepo)).toBe('?? notes.txt');
+    expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('refuses an answer without its JSON, and one that does not fit the form', async () => {
+    const t = setup(async () => 'I could not decide.');
+    t.ask();
+    await t.done();
+    expect(t.ended[0].error).toBe(NO_ANSWER);
+    const u = setup(async () =>
+      answer({ format: 1, repositories: [{ repository: WEB, read: 'yes' }] }),
+    );
+    u.ask();
+    await u.done();
+    expect(u.ended[0].error).toMatch(
+      /^The agent's suggestions do not fit their form \(.+ at repositories\.0\.read\); nothing was kept\.$/,
+    );
+    expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('with nothing to suggest removes an older file and says so', async () => {
+    await write(RELATIONS_FILE, '{}\n');
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', RELATIONS_SUGGESTED_MESSAGE]);
+    const t = setup(async () => answer({ format: 1, repositories: [] }));
     t.ask();
     await t.done();
     expect(t.ended[0].status).toBe('done');
-    expect(t.ended[0].result).toContain(NOTHING_SUGGESTED);
+    expect(t.ended[0].result).toBe(NOTHING_SUGGESTED);
     expect(await exists(RELATIONS_FILE)).toBe(false);
     expect(await status()).toBe('');
   });
 
   it('waits at the daily cap like other passes: the agent does not run', async () => {
-    const t = setup(() => write(RELATIONS_FILE, JSON.stringify(GOOD)), {
+    const t = setup(async () => answer(GOOD), {
       tokensToday: () => 600_000,
     });
     const job = t.ask();
     await vi.waitFor(() => expect(job.status).toBe('paused'));
     expect(t.calls).toHaveLength(0);
-    expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+
+  it('never runs without its own rights', async () => {
+    const t = setup(async () => answer(GOOD), { rights: () => undefined });
+    t.ask();
+    await t.done();
+    expect(t.calls).toHaveLength(0);
+    expect(t.ended[0].status).toBe('failed');
   });
 
   it('a stopped pass leaves nothing behind', async () => {
     let release: (() => void) | null = null;
     const t = setup(async () => {
-      await write(RELATIONS_FILE, JSON.stringify(GOOD));
+      await write('wiki/stray.md', 'x\n');
       await new Promise<void>((res) => (release = res));
+      return answer(GOOD);
     });
     const job = t.ask();
-    // The agent has written its file and waits.
-    await vi.waitFor(() => expect(release).not.toBeNull(), { timeout: 10_000 });
+    await vi.waitFor(() => expect(release).not.toBeNull(), {
+      timeout: 10_000,
+    });
     t.r.stopJob('b1', job.id);
     release!();
     await t.done();
     expect(t.ended[0].status).toBe('stopped');
+    expect(await exists('wiki/stray.md')).toBe(false);
     expect(await exists(RELATIONS_FILE)).toBe(false);
+  });
+});
+
+describe('the answer made plain', () => {
+  it('finds the last JSON block, else the whole answer', () => {
+    expect(
+      answerJson('x\n```json\n{"a":1}\n```\ny\n```json\n{"a":2}\n```'),
+    ).toEqual({ a: 2 });
+    expect(answerJson('{"a":3}')).toEqual({ a: 3 });
+    expect(answerJson('no json')).toBeNull();
+  });
+
+  it('strips hidden characters, caps lengths and counts, and leaves out a need that reads like a command', () => {
+    const out = plainAnswer({
+      format: 1,
+      repositories: [
+        suggestion({
+          summary: {
+            value: `A\u202Eline\nwith\u0007marks ${'x'.repeat(400)}`,
+            reason: 'r',
+          },
+          needs: [
+            { tool: 'node', range: '>=22', reason: 'ok' },
+            { tool: 'rm', range: '-rf /', reason: 'bad' },
+            { tool: 'npm', range: 'install evil', reason: 'bad' },
+            { tool: 'curl|sh', range: '1', reason: 'bad' },
+            { tool: 'dotnet', range: '>=9.0.0-preview.1', reason: 'ok' },
+          ],
+          relations: Array.from({ length: 50 }, () => ({
+            relation: 'callsRepository',
+            repository: WEB,
+            reason: 'r',
+          })),
+        }),
+      ],
+    }) as RelationsFile;
+    const r = out.repositories[0];
+    expect(r.summary?.value.startsWith('A line with marks x')).toBe(true);
+    expect(r.summary?.value).toHaveLength(200);
+    expect(r.needs.map((n) => n.tool)).toEqual(['node', 'dotnet']);
+    expect(r.relations).toHaveLength(40);
   });
 });
 
@@ -394,17 +508,22 @@ describe('the pass’s input and rights', () => {
     expect(relateInput({ input: JSON.stringify(INPUT) })).toEqual(INPUT);
   });
 
-  it('lets OpenCode write only the file and read only the folders outside the brain', () => {
-    const p = relateOpencodePermission(INPUT);
-    expect(p.edit).toEqual({ '*': 'deny', [RELATIONS_FILE]: 'allow' });
+  it('lets OpenCode write nothing, run nothing, and read only the folders outside the brain', () => {
+    const p = relateOpencodePermission(INPUT, {
+      edit: ['own/**'],
+      bash: ['npm*'],
+    });
+    expect(Object.values(p.edit).every((v) => v === 'deny')).toBe(true);
+    expect(p.edit['own/**']).toBe('deny');
+    expect(p.bash['npm*']).toBe('deny');
     expect(p.external_directory).toEqual({
       '*': 'deny',
-      '/work/api': 'allow',
-      '/work/api/**': 'allow',
+      [apiRepo]: 'allow',
+      [`${apiRepo}/**`]: 'allow',
       '/work/my web': 'allow',
       '/work/my web/**': 'allow',
     });
-    expect(p.bash['*']).toBe('deny');
+    expect(p.read[`${apiRepo}/**/.env`]).toBe('deny');
     expect(p.webfetch).toBe('deny');
   });
 
@@ -413,8 +532,9 @@ describe('the pass’s input and rights', () => {
       { repository: API, folder: 'C:\\work\\api', role: null },
     ]);
     expect(flags.slice(0, 2)).toEqual(['--add-dir', 'C:\\work\\api']);
-    expect(flags).toContain('Edit(//c/work/api/**)');
-    expect(flags).toContain('Edit(//C:/work/api/**)');
+    expect(flags).toContain('Read(//c/work/api/**/.env)');
+    expect(flags).toContain('Read(//C:/work/api/**/.env)');
+    expect(flags.some((f) => /^(Edit|Write)\(/.test(f))).toBe(false);
   });
 
   it('cleans relations: none to itself, none to a repository not given, each once', () => {

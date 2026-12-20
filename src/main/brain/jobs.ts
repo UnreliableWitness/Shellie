@@ -29,11 +29,6 @@ import {
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
 import { opencodeResultWithSession } from './opencodeResult';
-import {
-  relateClaudeFlags,
-  relateInput,
-  relateOpencodePermission,
-} from './project/relateAgent';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
 
@@ -45,7 +40,7 @@ const WRITE_TIMEOUT_MS = 1_200_000;
 /** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
 export const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
 
-function brainJobFlags(model: BrainModel): string[] {
+function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   return [
     '-p',
     // A stream of events, so the run's steps can be shown while it goes; the result is its last line.
@@ -60,10 +55,13 @@ function brainJobFlags(model: BrainModel): string[] {
     // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
     // commands the brain's settings allow.
     '--tools',
-    JOB_TOOLS,
+    tools,
     '--strict-mcp-config',
   ];
 }
+
+/** A job that brings its own rights (a relate job's), and the hook that gives them was not wired: it never runs. */
+const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
 /** A headless job's own variables on top of the telemetry env: the brain's pseudo task id, as a brain terminal has. */
 export function brainJobEnv(
@@ -136,6 +134,13 @@ function opencodeInput(kind: string, input: string): string {
   return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
 }
 
+/** A job's own rights: Claude Code's tools and extra flags, OpenCode's permission. */
+export type JobRights = {
+  claudeTools: string;
+  claudeFlags: string[];
+  opencodePermission: object;
+};
+
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
 export type JobPrompt = string | { skip: string } | undefined;
 
@@ -168,6 +173,11 @@ export type BrainJobDeps = {
    * the job done with that text as its result, without running the agent. A throw fails the job.
    */
   promptFor?: (job: BrainJob) => Promise<JobPrompt>;
+  /**
+   * The rights a job runs with in place of a brain job's (a relate job's: reading only), asked after `promptFor`;
+   * undefined: the brain's. A relate job without them never runs.
+   */
+  rights?: (job: BrainJob) => JobRights | undefined;
   /**
    * True for a job that runs unattended and whose changes can be taken back: when it fails after its agent started,
    * its folder is put back (`discard`). Absent: no job is.
@@ -703,6 +713,8 @@ export class BrainJobRunner {
         : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
+    const ownRights = d.rights?.(job);
+    if (job.kind === 'relate' && !ownRights) throw new Error(NO_RIGHTS);
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;
@@ -728,10 +740,8 @@ export class BrainJobRunner {
               env: opencodeJobEnv(
                 d.env(brainId),
                 null,
-                // A relate job writes one file and reads the repositories' folders outside the brain.
-                job.kind === 'relate'
-                  ? relateOpencodePermission(relateInput(job))
-                  : undefined,
+                // A job with rights of its own (a relate job: reading only) runs on those.
+                ownRights?.opencodePermission,
               ),
               signal,
               onLine: (line) => {
@@ -751,11 +761,9 @@ export class BrainJobRunner {
               job.model && isBrainModel(job.model)
                 ? job.model
                 : d.model(brainId),
+              ownRights?.claudeTools,
             ),
-            // A relate job reads the repositories' folders, and may not write in them.
-            ...(job.kind === 'relate'
-              ? relateClaudeFlags(relateInput(job))
-              : []),
+            ...(ownRights?.claudeFlags ?? []),
           ]),
           {
             cwd: dir,

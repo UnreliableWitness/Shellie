@@ -537,7 +537,7 @@ describe('brain handlers', () => {
       });
       const file = {
         format: 1,
-        at: '2026-12-20T10:00:00.000Z',
+        at: '2026-12-01T10:00:00.000Z',
         repositories: [
           {
             repository: 'dev.azure.com/org/acme/api',

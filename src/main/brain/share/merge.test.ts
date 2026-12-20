@@ -1378,8 +1378,8 @@ describe('mergeServer', () => {
         null,
         2,
       )}\n`;
-    const T1 = '2026-12-20T10:00:00.000Z';
-    const T2 = '2026-12-20T11:00:00.000Z';
+    const T1 = '2026-11-01T10:00:00.000Z';
+    const T2 = '2026-11-01T11:00:00.000Z';
     const shared = async () => {
       await write(b, FILE, file(T1, ['x', 'y', 'z']));
       await commit(b, 'Brain: project relations suggested');
@@ -1388,13 +1388,32 @@ describe('mergeServer', () => {
       await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
     };
 
-    it('two passes: the newer file wins whole, either way round', async () => {
+    /** Commits with a committer time of its own (seconds since the epoch). */
+    const commitAt = async (dir: string, message: string, secs: number) => {
+      await git.run(dir, ['add', '-A']);
+      await git.run(dir, ['commit', '-q', '-m', message], {
+        env: { GIT_COMMITTER_DATE: `@${secs} +0000` },
+      });
+    };
+
+    it('two passes: the side committed later wins whole, whatever time the file names', async () => {
+      // A's pass names a later time, but B committed its pass later: B's wins.
       await write(a, FILE, file(T2, ['a']));
-      await commit(a, 'Brain: project relations suggested');
+      await commitAt(a, 'Brain: project relations suggested', 1_700_000_000);
       await write(b, FILE, file(T1, ['b']));
-      await commit(b, 'Brain: project relations suggested');
+      await commitAt(b, 'Brain: project relations suggested', 1_700_000_100);
       expect((await serverThenMerge()).merged).toBe(true);
-      expect(await read(a, FILE)).toBe(file(T2, ['a']));
+      expect(await read(a, FILE)).toBe(file(T1, ['b']));
+      await expectCleanTree(a);
+    });
+
+    it('a planted far-future time loses to the other side', async () => {
+      await write(a, FILE, file('2999-01-01T00:00:00.000Z', ['a']));
+      await commitAt(a, 'Brain: project relations suggested', 1_700_000_200);
+      await write(b, FILE, file(T1, ['b']));
+      await commitAt(b, 'Brain: project relations suggested', 1_700_000_100);
+      await serverThenMerge();
+      expect(await read(a, FILE)).toBe(file(T1, ['b']));
       await expectCleanTree(a);
     });
 

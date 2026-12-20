@@ -1581,7 +1581,7 @@ export function createBrainHandlers(
     'brain:project:suggestions': async (id) => {
       const b = brainOf(id);
       const [suggestions, logged = [], ledger] = await Promise.all([
-        readSuggestions(b.path),
+        readSuggestions(d.git, b.path, now()),
         d.runLog?.read(id),
         d.runLedger?.(),
       ]);

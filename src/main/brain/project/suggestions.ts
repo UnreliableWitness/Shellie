@@ -1,8 +1,8 @@
 /**
- * The suggestions waiting in `brain/project-relations.json`: read for the Project view, thinned as a person uses or
- * dismisses a card's, removed with the last one, and merged on sync (the newer file wins whole).
+ * The suggestions waiting in `brain/project-relations.json`: read for the Project view (only as Shellie committed it),
+ * thinned as a person uses or dismisses a card's, removed with the last one, and merged on sync (the side committed
+ * later wins whole).
  */
-import fs from 'node:fs/promises';
 import {
   RELATIONS_FILE,
   RelationsFileSchema,
@@ -10,9 +10,15 @@ import {
   type RelationsFile,
 } from '../../../shared/projectRelations';
 import type { GitClient } from '../../services/GitClient';
-import { RELATIONS_DISMISSED_MESSAGE } from '../brainCommits';
+import {
+  MERGE_MESSAGE,
+  PROJECT_PAGES_MESSAGE,
+  RELATIONS_DISMISSED_MESSAGE,
+  RELATIONS_SUGGESTED_MESSAGE,
+} from '../brainCommits';
+import { findSecrets } from '../secrets';
 import { withBrainGit } from '../gitMutex';
-import { commitPaths, putBytes } from '../ontology/hooks';
+import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { absPath } from '../paths';
 
 type Git = Pick<GitClient, 'run'>;
@@ -21,25 +27,106 @@ type Git = Pick<GitClient, 'run'>;
 export const suggestionsText = (f: RelationsFile): string =>
   `${JSON.stringify(f, null, 2)}\n`;
 
-/** A text read as suggestions; null when it is not JSON or does not fit the form. */
-export function parseSuggestions(text: string | null): RelationsFile | null {
+/** Every string in a value, at any depth. */
+const stringsOf = (v: unknown): string[] =>
+  typeof v === 'string'
+    ? [v]
+    : Array.isArray(v)
+      ? v.flatMap(stringsOf)
+      : v && typeof v === 'object'
+        ? Object.values(v).flatMap(stringsOf)
+        : [];
+
+/** A clock may run a little ahead of another: a pass named up to this far in the future is still shown. */
+const SKEW_MS = 5 * 60_000;
+
+/**
+ * A text read as suggestions; null when it is not JSON, does not fit the form, holds something that looks like a secret
+ * (`findSecrets` on every string), or names a time later than `now` (no pass is from the future).
+ */
+export function parseSuggestions(
+  text: string | null,
+  now: Date = new Date(),
+): RelationsFile | null {
   if (text === null) return null;
+  let raw: unknown;
   try {
-    const r = RelationsFileSchema.safeParse(JSON.parse(text));
-    return r.success ? r.data : null;
+    raw = JSON.parse(text);
   } catch {
     return null;
   }
+  const r = RelationsFileSchema.safeParse(raw);
+  if (!r.success) return null;
+  if (Date.parse(r.data.at) > now.getTime() + SKEW_MS) return null;
+  if (stringsOf(r.data.repositories).some((t) => findSecrets(t).length))
+    return null;
+  return r.data;
 }
 
-/** The suggestions waiting in the brain; null when there are none or the file cannot be read. */
-export async function readSuggestions(
+/** The subjects of Shellie's own commits of the file: a relate pass's, a dismissal's, a save that used suggestions. */
+const OWN_SUBJECTS: ReadonlySet<string> = new Set([
+  RELATIONS_SUGGESTED_MESSAGE,
+  RELATIONS_DISMISSED_MESSAGE,
+  PROJECT_PAGES_MESSAGE,
+]);
+
+/** The last commit reachable from `rev` that touched the file, with its subject and parents; null when none did. */
+async function lastTouch(
+  git: Git,
   dir: string,
+  rev: string,
+): Promise<{ subject: string; parents: string[] } | null> {
+  const out = (
+    await git
+      .run(dir, ['log', '-1', '--format=%s%x00%P', rev, '--', RELATIONS_FILE])
+      .catch(() => '')
+  ).trim();
+  if (!out) return null;
+  const [subject, parents = ''] = out.split('\0');
+  return { subject, parents: parents.split(' ').filter(Boolean) };
+}
+
+/**
+ * Whether the file as `rev` has it came from Shellie: the last commit that touched it is one of Shellie's own (by its
+ * subject), or a sync's merge whose every parent's version came from Shellie (or had no file). Anything else (a job's,
+ * a hand edit, a commit by hand) is not shown.
+ */
+export async function fromShellie(
+  git: Git,
+  dir: string,
+  rev = 'HEAD',
+  depth = 0,
+): Promise<boolean> {
+  if (depth > 8) return false;
+  const last = await lastTouch(git, dir, rev);
+  if (!last) return true;
+  if (OWN_SUBJECTS.has(last.subject)) return true;
+  if (!last.subject.startsWith(MERGE_MESSAGE) || last.parents.length < 2)
+    return false;
+  for (const p of last.parents)
+    if (!(await fromShellie(git, dir, p, depth + 1))) return false;
+  return true;
+}
+
+/** The file's text in the last commit; null when it has none. */
+const committedText = (git: Git, dir: string): Promise<string | null> =>
+  git.run(dir, ['--literal-pathspecs', 'show', `HEAD:${RELATIONS_FILE}`]).then(
+    (t) => t,
+    () => null,
+  );
+
+/**
+ * The suggestions waiting in the brain, as the last commit has them and only when Shellie committed them
+ * (`fromShellie`); null when there are none, or they cannot be read or trusted. The working tree is never read.
+ */
+export async function readSuggestions(
+  git: Git,
+  dir: string,
+  now: Date = new Date(),
 ): Promise<RelationsFile | null> {
-  const text = await fs
-    .readFile(absPath(dir, RELATIONS_FILE), 'utf8')
-    .catch(() => null);
-  return parseSuggestions(text);
+  const text = await committedText(git, dir);
+  if (text === null || !(await fromShellie(git, dir))) return null;
+  return parseSuggestions(text, now);
 }
 
 /**
@@ -66,17 +153,15 @@ export function withoutUsed(
  * for putting back. Call under the brain's git lock.
  */
 export async function takeOutUsed(
+  git: Git,
   dir: string,
   at: string,
   used: readonly string[] | 'all',
 ): Promise<{ changed: boolean; was: Buffer | null }> {
   const file = absPath(dir, RELATIONS_FILE);
-  const was = await fs.readFile(file).catch(() => null);
-  const next = withoutUsed(
-    parseSuggestions(was?.toString('utf8') ?? null),
-    at,
-    used,
-  );
+  const was = await readOrNull(file);
+  // As the view showed them: the committed file, never what lies on disk.
+  const next = withoutUsed(await readSuggestions(git, dir), at, used);
   if (next.do === 'keep') return { changed: false, was };
   await putBytes(
     file,
@@ -99,7 +184,7 @@ export function dismissSuggestions(
   which: readonly string[] | 'all',
 ): Promise<boolean> {
   return withBrainGit(dir, async () => {
-    const { changed, was } = await takeOutUsed(dir, at, which);
+    const { changed, was } = await takeOutUsed(git, dir, at, which);
     if (!changed) return false;
     try {
       await commitPaths(
@@ -116,22 +201,23 @@ export function dismissSuggestions(
   });
 }
 
-const timeOf = (f: RelationsFile) => Date.parse(f.at);
-
 /**
- * The merge rule for `brain/project-relations.json` both sides changed (the texts, null where a side removed it): never
- * conflict markers. Two passes: the newer file wins whole. One pass thinned on both sides: what both left. One side
- * removed the file while the other only thinned the same pass: removed. One side removed it and the other has a newer
- * pass: the newer pass. A side that cannot be read loses. `null`: the file is removed.
+ * The merge rule for `brain/project-relations.json` both sides changed (the texts, null where a side removed it, and
+ * when each side last committed the file, in seconds): never conflict markers. Two passes: the side committed later
+ * wins whole (a tie: theirs). One pass thinned on both sides: what both left. One side removed the file while the other
+ * only thinned the same pass: removed. One side removed it and the other has another pass: that pass. A side that
+ * cannot be read (or holds a secret, or a time in the future) loses. `null`: the file is removed.
  */
 export function mergeSuggestions(
   base: string | null,
   ours: string | null,
   theirs: string | null,
+  committed: { ours: number; theirs: number },
+  now: Date = new Date(),
 ): string | null {
-  const b = parseSuggestions(base);
-  const o = parseSuggestions(ours);
-  const t = parseSuggestions(theirs);
+  const b = parseSuggestions(base, now);
+  const o = parseSuggestions(ours, now);
+  const t = parseSuggestions(theirs, now);
   // A side whose text is there but unreadable loses to the other side.
   if (ours !== null && o === null) return t ? suggestionsText(t) : null;
   if (theirs !== null && t === null) return o ? suggestionsText(o) : null;
@@ -141,7 +227,8 @@ export function mergeSuggestions(
     // Removed on one side: the other side's file stays only when it is a pass the removing side never saw.
     return b !== null && b.at === left.at ? null : suggestionsText(left);
   }
-  if (o.at !== t.at) return suggestionsText(timeOf(o) > timeOf(t) ? o : t);
+  if (o.at !== t.at)
+    return suggestionsText(committed.ours > committed.theirs ? o : t);
   const kept = new Set(t.repositories.map((r) => r.repository));
   const both = o.repositories.filter((r) => kept.has(r.repository));
   return both.length ? suggestionsText({ ...o, repositories: both }) : null;

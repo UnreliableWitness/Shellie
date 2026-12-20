@@ -305,7 +305,29 @@ const PATH_RULES: [
     (p) => p === RELATIONS_FILE,
     async (_, c) => {
       const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
-      const merged = mergeSuggestions(b, o, t);
+      // When each side last committed the file: the time written inside it is never trusted.
+      const committed = async (rev: string) =>
+        Number(
+          (
+            await c.git
+              .run(c.dir, [
+                'log',
+                '-1',
+                '--format=%ct',
+                rev,
+                '--',
+                RELATIONS_FILE,
+              ])
+              .catch(() => '')
+          ).trim(),
+        ) || 0;
+      const merged = mergeSuggestions(
+        b,
+        o,
+        t,
+        { ours: await committed('HEAD'), theirs: await committed(c.theirs) },
+        c.now,
+      );
       if (merged === null)
         await c.git.run(c.dir, ['rm', '-q', '-f', '--', RELATIONS_FILE]);
       else await c.put(merged);

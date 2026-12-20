@@ -75,7 +75,10 @@ import {
   patchFacts,
   shellieOutdated,
 } from './main/brain/share/keeper';
-import { refuseShellieEdits } from './main/brain/projectGuard';
+import {
+  putBackSuggestions,
+  refuseShellieEdits,
+} from './main/brain/projectGuard';
 import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
@@ -1549,8 +1552,12 @@ async function boot(): Promise<void> {
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
-        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
         if (job.kind === 'relate') return relateHooks.commit(job, message);
+        // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
+        if (job.kind === 'ontology') {
+          await putBackSuggestions(git, brainOf(id).path);
+          return ontologyHooks.commit(job, message);
+        }
         // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
         await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
@@ -1577,6 +1584,8 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
+      // A relate job runs with its own rights: reading only.
+      rights: (j) => relateHooks.rights(j),
       // A tidy, an ontology or a relate job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
         j.kind === 'tidy' || j.kind === 'ontology' || j.kind === 'relate',
