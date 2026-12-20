@@ -64,9 +64,15 @@ describe('templates v8', () => {
       'brain/tidy.json',
       'brain/ontology.json',
       'ontology/core.yaml',
+      'ontology/shellie-project.yaml',
+      'wiki/project.md',
+      'wiki/repo-*.md',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
+      'deny',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -623,5 +629,38 @@ describe("templates v20: Shellie's project module", () => {
     expect(schema).toContain(
       'A job never edits a project page (`wiki/project.md`, `type: shellieProject`) or a repository page (`wiki/repo-*.md`, `type: shellieRepository`)',
     );
+  });
+});
+
+describe("templates v20: agents cannot edit Shellie's project pages", () => {
+  const SHELLIE_ONLY = [
+    'ontology/shellie-project.yaml',
+    'wiki/project.md',
+    'wiki/repo-*.md',
+  ];
+
+  it('Claude Code denies every editing tool on the module, the project page and the repository pages', () => {
+    const deny: string[] = JSON.parse(content('.claude/settings.json'))
+      .permissions.deny;
+    for (const p of SHELLIE_ONLY)
+      for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+        expect(deny).toContain(`${tool}(${p})`);
+  });
+
+  it('OpenCode denies the same paths, after the broad allow (the last matching rule wins), as sources/** is written', () => {
+    const edit = brainOpencodePermission().edit;
+    const keys = Object.keys(edit);
+    for (const p of SHELLIE_ONLY) {
+      expect(edit[p]).toBe('deny');
+      expect(keys.indexOf(p)).toBeGreaterThan(keys.indexOf('*'));
+    }
+    expect(JSON.parse(content('opencode.json')).permission.edit).toEqual(edit);
+  });
+
+  it('capture, sync, settle and tidy say these pages are changed only by a person, through Shellie', () => {
+    for (const kind of ['capture', 'sync', 'settle', 'tidy'])
+      expect(content(`.claude/skills/${kind}/SKILL.md`)).toContain(
+        'Never change, create, rename or delete the project page (`type: shellieProject`) or a repository page (`type: shellieRepository`): only a person changes them, through Shellie.',
+      );
   });
 });

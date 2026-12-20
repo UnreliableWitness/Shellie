@@ -1,5 +1,7 @@
 import {
   findingKey,
+  isAgentDeniedPage,
+  isShelliePageType,
   tidyReady,
   type Brain,
   type BrainFinding,
@@ -7,6 +9,7 @@ import {
 } from '../../shared/brain';
 import { anyPending, ENDED, kindPending } from './bookPass';
 import { NOTHING_TO_TIDY } from './jobResults';
+import { readPages } from './pages';
 import type { BrainJobRunner, JobPrompt } from './jobs';
 import {
   countAttempt,
@@ -50,8 +53,25 @@ export function createTidyHooks(d: {
   // Brain ids with a pass in flight: one at a time per brain.
   const checking = new Set<string>();
 
-  const sorted = async (brain: Brain, findings: BrainFinding[]) =>
-    sortFindings(findings, await readTidy(brain.path));
+  /**
+   * The findings still to try and those set aside. A finding on a page an agent may not change (one of Shellie's own
+   * pages by its `type:`, or a page the permission rules deny by path) is never handed to a tidy: it is set aside.
+   */
+  const sorted = async (brain: Brain, findings: BrainFinding[]) => {
+    const s = sortFindings(findings, await readTidy(brain.path));
+    if (!s.fixable.length) return s;
+    const shellie = new Set(
+      (await readPages(brain.path))
+        .filter((p) => isShelliePageType(p.type))
+        .map((p) => p.path),
+    );
+    const closed = (f: BrainFinding) =>
+      shellie.has(f.page) || isAgentDeniedPage(f.page);
+    return {
+      fixable: s.fixable.filter((f) => !closed(f)),
+      setAside: [...s.setAside, ...s.fixable.filter(closed)],
+    };
+  };
 
   return {
     sorted,

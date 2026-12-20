@@ -70,6 +70,7 @@ import {
   handOver,
   isAutomatic,
   keeperOf,
+  newerShellieWords,
   patchFacts,
   shellieOutdated,
   takeOver,
@@ -79,7 +80,6 @@ import { succeeds, unsentCount } from './share/gitUtil';
 import {
   isFolderHome,
   joinLink,
-  NEWER_SHELLIE,
   repoJoinLink,
   SCRUB_AGAIN,
   type FolderShareResult,
@@ -983,7 +983,7 @@ export function createBrainHandlers(
       : null;
     // Held for a newer Shellie, not for the skills: updating the skills here would not help.
     if (health && newerShellie && health.queueHeld)
-      health.queueHeld = NEWER_SHELLIE;
+      health.queueHeld = newerShellieWords(b);
     // Who keeps the brain, and the commits the server does not have yet (every commit before the first push).
     // Only the brain page (brain:get) reads ahead; the list refetches on every change and starts no git for it.
     const [ahead, keeper] = b.sharing
@@ -1139,7 +1139,7 @@ export function createBrainHandlers(
   const updateTemplates = async (id: string, paths: string[]) => {
     const b = brainOf(id);
     // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
-    if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
+    if (shellieOutdated(b)) throw new Error(newerShellieWords(b));
     await applyTemplates(d.git, b.path, b.name, paths);
     // On a shared brain the new version goes to everyone.
     await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());

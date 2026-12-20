@@ -6,6 +6,11 @@ import {
   AZURE_OVERVIEW,
   environmentSlug,
 } from '../../shared/brainAzure';
+import {
+  isShelliePageType,
+  SHELLIE_PAGE_TYPES,
+  type ShelliePageType,
+} from '../../shared/brain';
 import { clip, compareNames, plural } from '../../shared/text';
 import { writeAtomic } from '../fsRetry';
 import { readAzureConfig } from './azure/config';
@@ -106,6 +111,10 @@ export function indexIntro(existing: string | null): {
   return { title: lines[at].replace(/^# /, '').trim(), intro };
 }
 
+/** The heading of index.md's list of Shellie's own pages: the project page, then the repository pages. */
+export const PROJECT_INDEX_HEADING =
+  '## Project and repositories (changed by a person, through Shellie)';
+
 /** The heading of index.md's list of Azure environments; a task's context looks for it. */
 export const AZURE_INDEX_HEADING =
   '## Azure (read from Azure, not written by anyone)';
@@ -129,17 +138,19 @@ const azureLine = (e: AzureEntry) =>
   }`;
 
 /**
- * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then the Azure environments
- * when the brain has any.
+ * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then Shellie's own pages (by
+ * their `type:`, wherever they are), then the Azure environments when the brain has any.
  */
 export function renderIndex(
   title: string,
   intro: string[],
-  pages: WikiPage[],
+  allPages: WikiPage[],
   azure: AzureEntry[] = [],
 ): string {
   const out = [`# ${title}`, ''];
   if (intro.length) out.push(...intro, '');
+  const shellie = allPages.filter((p) => isShelliePageType(p.type));
+  const pages = allPages.filter((p) => !isShelliePageType(p.type));
   const top = pages.filter((p) => !p.path.slice('wiki/'.length).includes('/'));
   const folders = new Map<string, WikiPage[]>();
   for (const p of pages) {
@@ -151,12 +162,27 @@ export function renderIndex(
     if (list) list.push(p);
     else folders.set(folder, [p]);
   }
-  if (!top.length && !folders.size) out.push('(no pages yet)', '');
+  if (!top.length && !folders.size && !shellie.length)
+    out.push('(no pages yet)', '');
   if (top.length) out.push(...top.sort(pageOrder).map(line), '');
   for (const folder of [...folders.keys()].sort()) {
     out.push(`## ${folder}`, '');
     out.push(...folders.get(folder)!.sort(pageOrder).map(line), '');
   }
+  if (shellie.length)
+    out.push(
+      PROJECT_INDEX_HEADING,
+      '',
+      ...shellie
+        .sort(
+          (a, b) =>
+            SHELLIE_PAGE_TYPES.indexOf(a.type as ShelliePageType) -
+              SHELLIE_PAGE_TYPES.indexOf(b.type as ShelliePageType) ||
+            pageOrder(a, b),
+        )
+        .map(line),
+      '',
+    );
   if (azure.length)
     out.push(AZURE_INDEX_HEADING, '', ...azure.map(azureLine), '');
   return `${out.join('\n').replace(/\n+$/, '')}\n`;

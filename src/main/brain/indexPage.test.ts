@@ -328,3 +328,50 @@ describe('pageSummaryOrEmpty', () => {
     expect(pageSummary(none)).toBe('(no summary)');
   });
 });
+
+describe("renderIndex with Shellie's own pages", () => {
+  it('lists the project and repository pages, by their type, under their own heading and nowhere else', () => {
+    const pages = [
+      page(
+        'repo-web.md',
+        'title: Web\nsummary: The site.\ntype: shellieRepository',
+      ),
+      page('subject-billing.md', 'title: Billing\nsummary: Money.'),
+      page(
+        'repo-api.md',
+        'title: API\nsummary: The API.\ntype: shellieRepository',
+      ),
+      page(
+        'project.md',
+        'title: Acme\nsummary: The project.\ntype: shellieProject',
+      ),
+      // A brain's own page of such a name, without Shellie's type, is an ordinary page.
+      page('repo-legacy.md', 'title: Legacy\nsummary: Old notes.'),
+    ];
+    expect(renderIndex('T', [], pages)).toBe(
+      [
+        '# T',
+        '',
+        '- [Billing](wiki/subject-billing.md): Money.',
+        '- [Legacy](wiki/repo-legacy.md): Old notes.',
+        '',
+        '## Project and repositories (changed by a person, through Shellie)',
+        '',
+        '- [Acme](wiki/project.md): The project.',
+        '- [API](wiki/repo-api.md): The API.',
+        '- [Web](wiki/repo-web.md): The site.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('with only those pages is not empty', () => {
+    expect(
+      renderIndex(
+        'T',
+        [],
+        [page('project.md', 'title: Acme\nsummary: P.\ntype: shellieProject')],
+      ),
+    ).not.toContain('(no pages yet)');
+  });
+});

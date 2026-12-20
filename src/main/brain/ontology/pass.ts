@@ -1,4 +1,6 @@
 import {
+  isAgentDeniedPage,
+  isShelliePageType,
   ontologyReady,
   type Brain,
   type BrainJob,
@@ -94,6 +96,21 @@ function since(r: OntologyRecord): string | null {
     : null;
 }
 
+/**
+ * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`), which count as tagged, and not
+ * a page the agents' permission rules deny by path (`wiki/project.md`, `wiki/repo-*.md`), which a run could not edit.
+ */
+export async function taggablePages(dir: string): Promise<string[]> {
+  return (await readPages(dir))
+    .filter(
+      (p) =>
+        p.path !== 'wiki/index.md' &&
+        !isShelliePageType(p.type) &&
+        !isAgentDeniedPage(p.path),
+    )
+    .map((p) => p.path);
+}
+
 /** Commits that start with `Brain:` but are no job's work on a page: the fold of changes and a tidy taken back. */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
   SQUASH_MESSAGE,
@@ -173,7 +190,7 @@ export function createOntologyPass(d: {
     const offered = new Set(record.offered);
     // A page written after the accept followed the module already: it is not the back-fill's.
     const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
-    const left = (await wikiPages(b.path)).filter(
+    const left = (await taggablePages(b.path)).filter(
       (p) => !offered.has(p) && !added.has(p),
     );
     const unsafe = left.filter(unsafePage);
@@ -220,7 +237,7 @@ export function createOntologyPass(d: {
   ): Promise<number> => {
     const b = d.brains.get(id);
     if (!b || b.archived || !(await hasOwnModule(b.path))) return 0;
-    const all = await wikiPages(b.path);
+    const all = await taggablePages(b.path);
     let offered: string[] = [];
     if (which === 'unfit') {
       const { ontology, problems } = await loadOntology(b.path);

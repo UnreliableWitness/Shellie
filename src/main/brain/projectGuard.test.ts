@@ -1,0 +1,158 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GitClient } from '../services/GitClient';
+import {
+  refuseShellieEdits,
+  shellieEditOf,
+  shellieKindOf,
+} from './projectGuard';
+import { scaffoldBrain } from './scaffold';
+import { PROJECT_MODULE_PATH } from './templates';
+
+const git = new GitClient();
+let dir: string;
+
+const write = async (rel: string, text: string) => {
+  const abs = path.join(dir, ...rel.split('/'));
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await fs.writeFile(abs, text);
+};
+const read = (rel: string) =>
+  fs.readFile(path.join(dir, ...rel.split('/')), 'utf8');
+const exists = (rel: string) =>
+  fs.access(path.join(dir, ...rel.split('/'))).then(
+    () => true,
+    () => false,
+  );
+const commitAll = async (message: string) => {
+  await git.run(dir, ['add', '-A']);
+  await git.run(dir, ['commit', '-q', '-m', message]);
+};
+const status = async () =>
+  (await git.run(dir, ['status', '--porcelain'])).trim();
+const stashes = async () =>
+  (await git.run(dir, ['stash', 'list'])).split('\n').filter(Boolean);
+
+const repoPage = (name: string, type = 'shellieRepository') =>
+  `---\ntitle: ${name}\nsummary: The ${name} repository.\ntype: ${type}\naddress: https://github.com/acme/${name}.git\nrole: work\n---\nWhat ${name} is for.\n`;
+const projectPage = `---\ntitle: Acme\nsummary: The Acme project.\ntype: shellieProject\nname: Acme\n---\nThe project.\n`;
+const ordinary = (title: string, body = 'Text.\n') =>
+  `---\ntitle: ${title}\nsummary: About ${title}.\n---\n${body}`;
+
+beforeEach(async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-guard-')),
+  );
+  dir = path.join(root, 'brain');
+  await scaffoldBrain(git, dir, 'Acme');
+  await write('wiki/project.md', projectPage);
+  await write('wiki/repo-api.md', repoPage('api'));
+  await write('wiki/subject-billing.md', ordinary('Billing'));
+  await commitAll('Brain: pages');
+});
+
+afterEach(async () => {
+  await fs.rm(path.dirname(dir), { recursive: true, force: true });
+});
+
+describe('shellieKindOf', () => {
+  it("reads Shellie's kinds from the type: in the front matter only", () => {
+    expect(shellieKindOf(projectPage)).toBe('shellieProject');
+    expect(shellieKindOf(repoPage('api'))).toBe('shellieRepository');
+    expect(shellieKindOf(repoPage('api', 'repository'))).toBeNull();
+    expect(shellieKindOf(ordinary('Billing'))).toBeNull();
+    expect(shellieKindOf('no front matter')).toBeNull();
+    expect(shellieKindOf(null)).toBeNull();
+  });
+});
+
+describe('refuseShellieEdits', () => {
+  it('keeps a run that changed only ordinary pages', async () => {
+    await write('wiki/subject-billing.md', ordinary('Billing', 'New text.\n'));
+    await write('wiki/subject-new.md', ordinary('New'));
+    await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
+    expect(await read('wiki/subject-new.md')).toContain('New');
+    expect(await stashes()).toEqual([]);
+  });
+
+  it('refuses a run that changed a repository page, and puts back everything it wrote', async () => {
+    await write('wiki/repo-api.md', repoPage('api').replace('work', 'sample'));
+    await write('wiki/subject-billing.md', ordinary('Billing', 'Changed.\n'));
+    await write('log.md', '# Log\n\n- a line\n');
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'The job changed wiki/repo-api.md, a repository page, which only a person changes, through Shellie; nothing it wrote was kept.',
+    );
+    expect(await read('wiki/repo-api.md')).toBe(repoPage('api'));
+    expect(await read('wiki/subject-billing.md')).toBe(ordinary('Billing'));
+    expect(await status()).toBe('');
+    // Set aside, not thrown away.
+    expect(await stashes()).toHaveLength(1);
+  });
+
+  it('refuses a run that removed the project page', async () => {
+    await fs.rm(path.join(dir, 'wiki', 'project.md'));
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'wiki/project.md, the project page',
+    );
+    expect(await read('wiki/project.md')).toBe(projectPage);
+  });
+
+  it('refuses a run that renamed a repository page (both paths judged)', async () => {
+    await fs.rename(
+      path.join(dir, 'wiki', 'repo-api.md'),
+      path.join(dir, 'wiki', 'subject-api.md'),
+    );
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'a repository page',
+    );
+    expect(await exists('wiki/subject-api.md')).toBe(false);
+    expect(await read('wiki/repo-api.md')).toBe(repoPage('api'));
+  });
+
+  it('refuses a run that created a repository page, under any file name', async () => {
+    await write('wiki/component-web.md', repoPage('web'));
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'wiki/component-web.md, a repository page',
+    );
+    expect(await exists('wiki/component-web.md')).toBe(false);
+  });
+
+  it("refuses a run that gave an ordinary page one of Shellie's types", async () => {
+    await write(
+      'wiki/subject-billing.md',
+      ordinary('Billing').replace(
+        'summary: About Billing.\n',
+        'summary: About Billing.\ntype: shellieProject\n',
+      ),
+    );
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'wiki/subject-billing.md, the project page',
+    );
+  });
+
+  it("refuses a run that changed Shellie's module", async () => {
+    const was = await read(PROJECT_MODULE_PATH);
+    await write(PROJECT_MODULE_PATH, `${was}# more\n`);
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      "The job changed ontology/shellie-project.yaml, Shellie's own module; nothing it wrote was kept.",
+    );
+    expect(await read(PROJECT_MODULE_PATH)).toBe(was);
+  });
+
+  it("keeps a change to a brain's own page named repo-something without Shellie's type", async () => {
+    await write('wiki/repo-legacy.md', ordinary('Legacy'));
+    await commitAll('Brain: legacy');
+    await write('wiki/repo-legacy.md', ordinary('Legacy', 'Updated.\n'));
+    expect(await shellieEditOf(git, dir)).toBeNull();
+    await expect(refuseShellieEdits(git, dir)).resolves.toBeUndefined();
+  });
+
+  it("leaves a brain's own module at that path alone (from before v20) when a person edits it", async () => {
+    await write(PROJECT_MODULE_PATH, 'module: shellie-project\nversion: 1\n');
+    await commitAll('own module');
+    await write(PROJECT_MODULE_PATH, 'module: shellie-project\nversion: 2\n');
+    expect(await shellieEditOf(git, dir)).toBeNull();
+  });
+});

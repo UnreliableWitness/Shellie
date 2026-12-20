@@ -14,6 +14,8 @@ const known = new Map<string, BrainPageType>([
   ['wiki/digests/2026-w45.md', 'digest'],
   ['wiki/lesson-2026-11-04-retries.md', 'lesson'],
   ['wiki/glossary.md', 'glossary'],
+  ['wiki/project.md', 'shellieProject'],
+  ['wiki/repo-api.md', 'shellieRepository'],
 ]);
 
 const book = (chapters: unknown) => JSON.stringify({ chapters });
@@ -202,5 +204,20 @@ describe('readBook', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("Shellie's own pages in the book", () => {
+  it('keeps the project and repository pages out of the chapters', () => {
+    const b = parseBook(
+      book([
+        {
+          title: 'Who',
+          pages: ['wiki/project.md', 'wiki/account.md', 'wiki/repo-api.md'],
+        },
+      ]),
+      known,
+    );
+    expect(b?.chapters[0].pages).toEqual(['wiki/account.md']);
   });
 });

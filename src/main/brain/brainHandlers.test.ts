@@ -3286,6 +3286,18 @@ describe('brain handlers', () => {
     );
   });
 
+  it('a brain of this machine whose skills are newer than this Shellie is not updated back, and says to update Shellie', async () => {
+    const v = await h['brain:create'](NEW);
+    await brains.patch(v.id, { templatesVersion: TEMPLATES_VERSION + 1 });
+    expect((await h['brain:get'](v.id)).newerShellie).toBe(true);
+    await expect(
+      h['brain:updateTemplates'](v.id, ['SCHEMA.md']),
+    ).rejects.toThrow(
+      "A newer Shellie updated this brain's skills: update Shellie.",
+    );
+    expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION + 1);
+  });
+
   it('updateTemplates rewrites managed files and bumps the version', async () => {
     const existing = path.join(userData, 'mine');
     await scaffoldBrain(git, existing, 'Acme');

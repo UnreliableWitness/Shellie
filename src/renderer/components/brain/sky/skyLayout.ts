@@ -11,6 +11,8 @@ const SKY_MAX_STARS = 2000;
 
 /** A star's colour by page type on the dark page: light, drawn as light added to the background. */
 export const SKY_TYPE_COLOR: Record<BrainPageType, string> = {
+  shellieProject: '#f2f5ff',
+  shellieRepository: '#6fb1ff',
   subject: '#5fe0c2',
   account: '#f2f5ff',
   scope: '#b79bff',
@@ -25,6 +27,8 @@ export const SKY_TYPE_COLOR: Record<BrainPageType, string> = {
 
 /** The same types on the light page: deep colours, drawn as ink over the background. */
 export const SKY_TYPE_COLOR_LIGHT: Record<BrainPageType, string> = {
+  shellieProject: '#3b4252',
+  shellieRepository: '#0b6fd1',
   subject: '#0b8f76',
   account: '#3b4252',
   scope: '#6a45d6',

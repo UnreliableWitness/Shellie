@@ -33,7 +33,6 @@ import {
 } from './shared/ipc';
 import {
   BRAIN_HOME_CONNECTION_ID,
-  NEWER_SHELLIE,
   isFolderHome,
   isJoinLink,
 } from './shared/brainShare';
@@ -71,9 +70,11 @@ import { MarkerReads } from './main/brain/share/folder/markers';
 import { syncedBy } from './main/brain/share/folder/teams';
 import {
   isAutomatic,
+  newerShellieWords,
   patchFacts,
   shellieOutdated,
 } from './main/brain/share/keeper';
+import { refuseShellieEdits } from './main/brain/projectGuard';
 import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
@@ -1488,7 +1489,8 @@ async function boot(): Promise<void> {
       model: (id) => brains.get(id)?.options.model ?? 'sonnet',
       agent: (id) => brains.get(id)?.options.agent ?? 'claude',
       opencodeModel: (id) => brains.get(id)?.options.opencodeModel ?? null,
-      // A brain that is gone is ready: its job fails on the folder, as before. A colleague's newer skills stop the jobs.
+      // A brain that is gone is ready: its job fails on the folder, as before. Skills newer than this Shellie (a
+      // colleague's update, or an older Shellie installed again) stop the jobs.
       ready: (id) => {
         const b = brains.get(id);
         return !b || (!shellieOutdated(b) && agentReady(b));
@@ -1521,7 +1523,7 @@ async function boot(): Promise<void> {
       heldReason: (id) => {
         const b = brains.get(id);
         return b && shellieOutdated(b)
-          ? NEWER_SHELLIE
+          ? newerShellieWords(b)
           : "The brain's skills are out of date. Update them on the brain's page first.";
       },
       costOf: (id, _sessionId, since) =>
@@ -1541,6 +1543,8 @@ async function boot(): Promise<void> {
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
+        // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
+        await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
         await commitOutput(id, message);

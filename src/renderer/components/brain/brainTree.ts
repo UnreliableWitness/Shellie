@@ -20,6 +20,8 @@ export type TreeGroup = {
 
 /** A page type as the heading of its group. */
 export const TYPE_LABELS: Record<BrainPageType, string> = {
+  shellieProject: 'Project',
+  shellieRepository: 'Repositories',
   subject: 'Subjects',
   account: 'Accounts',
   scope: 'Scope',
@@ -86,6 +88,8 @@ export function sourceGroup(sources: BrainSourceRow[]): TreeGroup | null {
 
 /** The back of the book's page groups, in reading order; the digests are the weekly ones. */
 const BACK_GROUPS: [BrainPageType, string][] = [
+  ['shellieProject', 'Project'],
+  ['shellieRepository', 'Repositories'],
   ['decision', 'Decisions'],
   ['meeting', 'Meetings'],
   ['digest', 'Weekly digests'],

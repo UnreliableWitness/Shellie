@@ -625,3 +625,33 @@ describe('tagging a person asked for', () => {
     expect(inputOf(jobs[0])).toContain(pageName(1));
   });
 });
+
+describe("Shellie's own pages in the tagging", () => {
+  const repo = (name: string) =>
+    `---\ntitle: ${name}\ntype: shellieRepository\naddress: https://github.com/acme/${name}.git\n---\n# ${name}\n`;
+
+  it('a tagging batch on a brain with repository pages neither lists them nor fails on them', async () => {
+    await pages(0, 3, 'Brain: capture sources/a.md');
+    await write('wiki/repo-api.md', repo('api'));
+    await write(
+      'wiki/project.md',
+      `---\ntitle: Acme\ntype: shellieProject\n---\n# Acme\n`,
+    );
+    // Shellie's kind by its type, whatever the file name.
+    await write('wiki/component-web.md', repo('web'));
+    // A brain's own page of a name the agents are denied: a run could not tag it.
+    await write('wiki/repo-legacy.md', '---\ntitle: Legacy\n---\n# Legacy\n');
+    await ownModule();
+    await commitAll('Brain: ontology edited');
+    const p = make();
+    expect(await p.queueTagging('b1', 'all')).toBe(3);
+    expect(inputOf(jobs[0]).sort()).toEqual(
+      [pageName(0), pageName(1), pageName(2)].sort(),
+    );
+    // The batch is done: nothing is left, and the back-fill ends instead of offering Shellie's pages.
+    await end(p, jobs[0], 'done');
+    await p.ontologyPass('b1');
+    expect(jobs.filter((j) => j.status === 'queued')).toEqual([]);
+    expect((await readRecord(dir)).backfill).toBe(false);
+  });
+});

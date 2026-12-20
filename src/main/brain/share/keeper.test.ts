@@ -23,6 +23,7 @@ import {
   isAutomatic,
   keeperOf,
   patchFacts,
+  newerShellieWords,
   shellieOutdated,
   takeOver,
   UNREACHABLE,
@@ -367,5 +368,21 @@ describe('the keeper', () => {
       takeOver(git, b, MEMBER, new Date(Date.now() + 30 * DAY)),
     ).rejects.toThrow("doesn't have the server's latest changes");
     expect((await readOrigin(b))?.keeper.installId).toBe(KEEPER);
+  });
+});
+
+describe('a brain newer than this Shellie', () => {
+  it('is outdated whether it is shared or of this machine alone (an older Shellie installed again)', () => {
+    const local = { sharing: null, templatesVersion: TEMPLATES_VERSION + 1 };
+    expect(shellieOutdated(local)).toBe(true);
+    expect(
+      shellieOutdated({ ...local, templatesVersion: TEMPLATES_VERSION }),
+    ).toBe(false);
+    expect(newerShellieWords(local)).toBe(
+      "A newer Shellie updated this brain's skills: update Shellie.",
+    );
+    expect(
+      newerShellieWords({ sharing: {} as NonNullable<Brain['sharing']> }),
+    ).toBe("A colleague's Shellie is newer: update Shellie.");
   });
 });

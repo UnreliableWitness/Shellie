@@ -9,6 +9,7 @@ import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { listPageFiles, splitFrontmatter } from '../pages';
 import { absPath, JOB_OUTPUT } from '../paths';
+import { shellieKindOf } from '../projectGuard';
 import {
   PROPOSAL_FILE,
   readProposal,
@@ -470,6 +471,11 @@ function pageCheck(
   if (before === null || after === null)
     return {
       offence: `The ontology run removed or created ${page}; nothing was kept.`,
+    };
+  // Shellie's own pages are not the tagging's: a run that touched one, or gave a page one of their types, is refused.
+  if (shellieKindOf(before) || shellieKindOf(after))
+    return {
+      offence: `The ontology run changed ${page}, one of the pages only a person changes, through Shellie; nothing was kept.`,
     };
   const b = splitFrontmatter(before);
   const a = splitFrontmatter(after);

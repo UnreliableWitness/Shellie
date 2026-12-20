@@ -12,6 +12,23 @@ import {
   taskWords,
 } from './browse';
 
+describe("pageType of Shellie's own pages", () => {
+  it('goes by the declared type, not the file name', () => {
+    expect(pageType('wiki/project.md', 'shellieProject')).toBe(
+      'shellieProject',
+    );
+    expect(pageType('wiki/repo-api.md', 'shellieRepository')).toBe(
+      'shellieRepository',
+    );
+    expect(pageType('wiki/component-web.md', 'shellieRepository')).toBe(
+      'shellieRepository',
+    );
+    expect(pageType('wiki/project.md')).toBe('other');
+    expect(pageType('wiki/repo-api.md', 'repository')).toBe('other');
+    expect(pageType('wiki/component-api.md', 'component')).toBe('component');
+  });
+});
+
 describe('pageType', () => {
   it('reads the type from the file name and the digests folder', () => {
     expect(pageType('wiki/account.md')).toBe('account');

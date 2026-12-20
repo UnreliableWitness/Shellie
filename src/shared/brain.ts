@@ -676,7 +676,7 @@ export type BrainView = Brain & {
   jobs: BrainJob[];
   /** A shared brain's keeper and members, from its `brain/origin.json` and `members.json`; null for a local brain. */
   keeper: BrainKeeper | null;
-  /** A shared brain whose skills are newer than this Shellie knows: its jobs wait ("A colleague's Shellie is newer"). */
+  /** A brain whose skills are newer than this Shellie knows (a colleague's update, or an older Shellie installed again): its jobs wait. */
   newerShellie: boolean;
 };
 
@@ -688,8 +688,29 @@ export type BrainKeeper = {
   members: { installId: string; name: string }[];
 };
 
-/** Page types by file name, in the order the front page shows them. */
+/**
+ * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name): the project page and the
+ * repository pages. Only a person changes them, through Shellie; agents are denied them and refused after a run.
+ */
+export const SHELLIE_PAGE_TYPES = [
+  'shellieProject',
+  'shellieRepository',
+] as const;
+export type ShelliePageType = (typeof SHELLIE_PAGE_TYPES)[number];
+export const isShelliePageType = (t: unknown): t is ShelliePageType =>
+  (SHELLIE_PAGE_TYPES as readonly unknown[]).includes(t);
+
+/**
+ * The pages the agents' permission rules deny by path (`wiki/project.md`, `wiki/repo-*.md`), where Shellie writes its
+ * own kinds. A path rule cannot read a page's type, so a brain's own page of such a name is denied too.
+ */
+export const isAgentDeniedPage = (p: string): boolean =>
+  p === 'wiki/project.md' || /^wiki\/repo-[^/]*\.md$/.test(p);
+
+/** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [
+  'shellieProject',
+  'shellieRepository',
   'subject',
   'account',
   'scope',
@@ -705,6 +726,7 @@ export type BrainPageType = (typeof BRAIN_PAGE_TYPES)[number];
 
 /** Page types that stay at the back of the book, outside its chapters. */
 export const BACK_OF_BOOK_TYPES: ReadonlySet<BrainPageType> = new Set([
+  ...SHELLIE_PAGE_TYPES,
   'decision',
   'meeting',
   'digest',

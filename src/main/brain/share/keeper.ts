@@ -10,6 +10,8 @@ import path from 'node:path';
 import type { Brain } from '../../../shared/brain';
 import {
   isKeeper,
+  NEWER_SHELLIE,
+  NEWER_SHELLIE_HERE,
   SHARED_FIELDS,
   type BrainKeeper,
   type SharedFacts,
@@ -84,10 +86,17 @@ export function isAutomatic(b: Brain, installId: string): boolean {
   }
 }
 
-/** A shared brain whose skills are newer than this Shellie knows: its jobs wait for an update of Shellie. */
-export const shellieOutdated = (
-  b: Pick<Brain, 'sharing' | 'templatesVersion'>,
-): boolean => !!b.sharing && b.templatesVersion > TEMPLATES_VERSION;
+/**
+ * A brain whose skills are newer than this Shellie knows: its jobs, questions, dreams and bots wait for an update of
+ * Shellie, as an older Shellie does not know what the newer skills protect. A shared brain gets there by a colleague's
+ * update; a brain of this machine alone when an older Shellie is installed again over a newer one.
+ */
+export const shellieOutdated = (b: Pick<Brain, 'templatesVersion'>): boolean =>
+  b.templatesVersion > TEMPLATES_VERSION;
+
+/** Why a brain newer than this Shellie waits, in words: a colleague's Shellie on a shared brain, a newer one here otherwise. */
+export const newerShellieWords = (b: Pick<Brain, 'sharing'>): string =>
+  b.sharing ? NEWER_SHELLIE : NEWER_SHELLIE_HERE;
 
 /** On a shared brain: writes the facts to `brain/shared.json` and commits them (pushed like any brain commit). */
 async function saveSharedFacts(

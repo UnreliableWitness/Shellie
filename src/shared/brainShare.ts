@@ -385,6 +385,9 @@ export const BRAIN_HOME_CONNECTION_ID = 'brain-home';
 
 /** A shared brain's skills are newer than this Shellie knows: its jobs wait for an update of Shellie. */
 export const NEWER_SHELLIE = "A colleague's Shellie is newer: update Shellie.";
+/** The same for a brain of this machine alone: a newer Shellie updated its skills, and this one is older. */
+export const NEWER_SHELLIE_HERE =
+  "A newer Shellie updated this brain's skills: update Shellie.";
 
 /** Where this person's shared brains live when the company hosts them: an organization, a project and a PAT (never sent to the renderer). */
 export type BrainHome = {
