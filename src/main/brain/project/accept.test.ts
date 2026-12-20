@@ -254,7 +254,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's description changed while you were editing. Open it again.",
+        '"What api is for" changed while you were editing. Choose Load again to see it with your changes.',
       );
       expect(await commits()).toHaveLength(n);
       expect(await summaryNow()).toBe('The shop API.');
@@ -314,7 +314,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Open it again.",
+        "api's role changed while you were editing. Choose Load again to see it with your changes.",
       );
       expect(await commits()).toHaveLength(n);
       expect(await read(API)).toBe(was);
@@ -362,7 +362,7 @@ describe('saveProjectPages', () => {
           repositories: [{ name: 'api', facts: facts({ role: 'reference' }) }],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Open it again.",
+        "api's role changed while you were editing. Choose Load again to see it with your changes.",
       );
     });
 
@@ -377,7 +377,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's page was removed while you were editing. Open it again.",
+        "api's page was removed while you were editing. Choose Load again to see it with your changes.",
       );
     });
 
@@ -433,7 +433,7 @@ describe('saveProjectPages', () => {
           repositories: [],
         }),
       ).rejects.toThrow(
-        "The project's bots changed while you were editing. Open it again.",
+        "The project's bots changed while you were editing. Choose Load again to see it with your changes.",
       );
       await save({
         project: {
@@ -533,7 +533,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: API, facts: facts({ address: GITLAB }) },
           ],
         }),
-      ).rejects.toThrow(/Open it again\.$/);
+      ).rejects.toThrow(/Choose Load again to see it with your changes\.$/);
     });
   });
 
@@ -700,7 +700,7 @@ describe('saveProjectPages', () => {
             },
           ],
         },
-        'api\'s "Depends on" names a repository the brain has no page for. Open it again.',
+        'api\'s "Depends on" names a repository the brain has no page for. Add that repository to the brain first, or untick it under "Depends on".',
       ));
 
     it('a repository the view showed at another path: its relations would point elsewhere', () =>
@@ -710,7 +710,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: 'wiki/shellie-repo-api.md', facts: facts() },
           ],
         },
-        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Open it again.",
+        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Choose Load again to see it with your changes.",
       ));
 
     it('the same repository twice', () =>

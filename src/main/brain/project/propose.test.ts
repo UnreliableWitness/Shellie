@@ -90,6 +90,7 @@ describe('projectView', () => {
       state: 'proposed',
       path: PROJECT_PAGE,
       problems: [],
+      boardTitle: null,
       facts: {
         name: 'Shop',
         tracker: { kind: 'github', owner: 'acme', board: 3 },
@@ -126,7 +127,7 @@ describe('projectView', () => {
       },
     ]);
     expect(v.notProposed).toEqual([
-      { folder: '/code/local', reason: 'It has no remote named origin.' },
+      { folder: '/code/local', reason: 'This folder has no git address.' },
     ]);
   });
 
@@ -176,7 +177,7 @@ describe('projectView', () => {
     });
     // Broken, but its address is read: web is not proposed a second time.
     expect(by['wiki/shellie-repo-web.md']).toMatchObject({
-      name: 'web',
+      name: 'A repository page that cannot be read (web)',
       state: 'broken',
       facts: null,
       here: 'discovered',
@@ -187,6 +188,22 @@ describe('projectView', () => {
     expect(v.repositories).toHaveLength(3);
   });
 
+  it('gives the board’s title when the page names the board the connection is bound to', async () => {
+    const v = await projectView(
+      deps({
+        connection: {
+          organizationUrl: 'https://github.com/acme',
+          provider: 'github',
+          github: {
+            owner: 'acme',
+            board: { number: 3, title: 'Shellie Test' },
+          },
+        },
+      }),
+    );
+    expect(v.project.boardTitle).toBe('Shellie Test');
+  });
+
   it('shows a page broken by hand at a clone’s name as that clone’s page, and does not propose the clone again', async () => {
     const API_PAGE = pageOf('github.com/acme/api');
     await write(
@@ -194,9 +211,14 @@ describe('projectView', () => {
       '---\ntype: shellieRepository\ntitle: api\naddress: not an address\n---\n',
     );
     const v = await projectView(deps());
-    const api = v.repositories.filter((r) => r.name === 'api');
+    // One card: the broken page, named for what it is, on this computer; never the clone proposed again.
+    expect(
+      v.repositories.filter((r) => r.state === 'proposed').map((r) => r.name),
+    ).toEqual(['web']);
+    const api = v.repositories.filter((r) => r.path.includes('api'));
     expect(api).toEqual([
       expect.objectContaining({
+        name: 'A repository page that cannot be read',
         path: API_PAGE,
         state: 'broken',
         here: 'added',

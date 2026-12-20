@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import type { BrainJob } from '../../../../shared/brain';
 import type { ProjectSave, ProjectView } from '../../../../shared/projectView';
 import {
   installFakeApi,
@@ -198,6 +199,7 @@ describe('BrainProject', () => {
         repositories: [
           {
             name: 'docs-sample',
+            label: 'docs-sample',
             path: 'wiki/shellie-repo-docs-sample.md',
             base: null,
             summaryBase: null,
@@ -253,6 +255,7 @@ describe('BrainProject', () => {
       repositories: [
         {
           name: 'api',
+          label: 'api',
           path: 'wiki/shellie-repo-api.md',
           base: repoFacts(),
           summaryBase: 'The shop backend.',
@@ -332,7 +335,7 @@ describe('BrainProject', () => {
       'brain:project:save': () => {
         if (n < 2)
           throw new Error(
-            "api's role changed while you were editing. Open it again.",
+            "api's role changed while you were editing. Choose Load again to see it with your changes.",
           );
         return { saved: ['wiki/shellie-repo-api.md'], note: null };
       },
@@ -341,7 +344,7 @@ describe('BrainProject', () => {
     await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
     await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
     expect((await api.findByRole('alert')).textContent).toBe(
-      "api's role changed while you were editing. Open it again.",
+      "api's role changed while you were editing. Choose Load again to see it with your changes.",
     );
     await userEvent.click(api.getByRole('button', { name: 'Load again' }));
     await waitFor(() =>
@@ -408,7 +411,7 @@ describe('BrainProject', () => {
       summary: '',
     });
     const refusal =
-      "api's calls changed while you were editing. Open it again.";
+      "api's calls changed while you were editing. Choose Load again to see it with your changes.";
     /** api calls x; after the refused save the next view is `second`. */
     const run = (second: () => ProjectView) => {
       let n = 0;
@@ -548,7 +551,11 @@ describe('BrainProject', () => {
     await userEvent.click(a.getByRole('radio', { name: /^Sample/ }));
     await userEvent.click(a.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
-    expect(saves(fake)[0][1].repositories[0].name).toBe('api');
+    // The save's sentences name it as its card does.
+    expect(saves(fake)[0][1].repositories[0]).toMatchObject({
+      name: 'api',
+      label: 'acme/api',
+    });
   });
 
   it('moves focus to the new Tool field, and back to Add a need after Remove', async () => {
@@ -576,7 +583,7 @@ describe('BrainProject', () => {
     expect(screen.getByRole('region', { name: 'Repository api' })).toBeTruthy();
   });
 
-  it('names a repository by its own name, from its address, and titles a new page with it', async () => {
+  it('names a repository by its own name, from its address, and titles a new page with the folder’s name when the address has no capitals', async () => {
     const proposed = viewRepo({
       name: 'api-clone-2',
       path: 'wiki/shellie-repo-api.md',
@@ -588,7 +595,10 @@ describe('BrainProject', () => {
     expect(screen.queryByText('api-clone-2')).toBeNull();
     await userEvent.click(c.getByRole('button', { name: 'Add to the brain' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
-    expect(saves(fake)[0][1].repositories[0].name).toBe('api');
+    expect(saves(fake)[0][1].repositories[0]).toMatchObject({
+      name: 'api-clone-2',
+      label: 'api',
+    });
   });
 
   it('shows a broken page with its problems and Open the page', async () => {
@@ -614,7 +624,10 @@ describe('BrainProject', () => {
     setup(
       projectView({
         notProposed: [
-          { folder: '/code/scratch', reason: 'It has no remote named origin.' },
+          {
+            folder: '/code/scratch',
+            reason: 'This folder has no git address.',
+          },
         ],
       }),
     );
@@ -623,7 +636,7 @@ describe('BrainProject', () => {
     });
     expect(within(list).getByText('scratch')).toBeTruthy();
     expect(
-      within(list).getByText('It has no remote named origin.'),
+      within(list).getByText('This folder has no git address.'),
     ).toBeTruthy();
   });
 
@@ -665,5 +678,165 @@ describe('BrainProject', () => {
       ]),
     );
     expect(JSON.stringify(fake.tracked)).not.toMatch(/api|shellie-repo/);
+  });
+});
+
+describe('BrainProject after the app walk', () => {
+  const job = (over: Partial<BrainJob>): BrainJob =>
+    ({
+      id: 'j1',
+      brainId: 'b1',
+      kind: 'relate',
+      source: null,
+      status: 'failed',
+      startedAt: '2026-12-20T10:00:00Z',
+      endedAt: '2026-12-20T10:05:00Z',
+      sessionId: null,
+      result: null,
+      error: "The agent's answer could not be read. Run it again.",
+      background: false,
+      agent: 'claude',
+      model: null,
+      ...over,
+    }) as BrainJob;
+  const show = (view: ProjectView, jobs: BrainJob[] = []) => {
+    const fake = installFakeApi({
+      'brain:project:get': () => view,
+      'brain:project:suggestions': () => ({
+        suggestions: null,
+        lastPass: null,
+      }),
+    });
+    const props = {
+      brainId: 'b1',
+      templatesVersion: 20,
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+      jobs,
+    };
+    const r = render(<BrainProject {...props} />);
+    return {
+      fake,
+      rerender: (j: BrainJob[]) =>
+        r.rerender(<BrainProject {...props} jobs={j} />),
+    };
+  };
+
+  it('shows why the last pass was refused under its button, and nothing while another runs', async () => {
+    const { rerender } = show(projectView({ repositories: [viewRepo()] }), [
+      job({}),
+    ]);
+    const pass = await screen.findByRole('region', {
+      name: 'How these repositories relate',
+    });
+    expect(within(pass).getByRole('alert').textContent).toBe(
+      "The agent's answer could not be read. Run it again.",
+    );
+    rerender([
+      job({}),
+      job({ id: 'j2', status: 'running', endedAt: null, error: null }),
+    ]);
+    expect(within(pass).queryByRole('alert')).toBeNull();
+    rerender([
+      job({}),
+      job({
+        id: 'j2',
+        status: 'done',
+        endedAt: '2026-12-20T11:00:00Z',
+        error: null,
+      }),
+    ]);
+    expect(within(pass).queryByRole('alert')).toBeNull();
+  });
+
+  it('reads the view again when the window comes back, so a hand edit shows', async () => {
+    const { fake } = show(projectView({ repositories: [viewRepo()] }));
+    await card('api');
+    const reads = () =>
+      fake.calls.filter((c) => c.channel === 'brain:project:get').length;
+    const before = reads();
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it('never offers a page Shellie cannot read as a relation choice', async () => {
+    show(
+      projectView({
+        repositories: [
+          viewRepo(),
+          viewRepo({
+            name: 'A repository page that cannot be read',
+            path: 'wiki/shellie-repo-x.md',
+            state: 'broken',
+            facts: null,
+            here: 'not-here',
+          }),
+        ],
+      }),
+    );
+    const api = within(await card('api'));
+    expect(api.queryByRole('checkbox', { name: /cannot be read/ })).toBeNull();
+    expect(
+      api.queryByText(
+        'A repository can be chosen here once it is in the brain.',
+      ),
+    ).toBeNull();
+  });
+
+  it('names a GitHub board by its title when the connection knows it', async () => {
+    const view = projectView();
+    show({
+      ...view,
+      project: {
+        ...view.project,
+        facts: {
+          ...view.project.facts!,
+          tracker: { kind: 'github', owner: 'UnreliableWitness', board: 3 },
+        },
+        boardTitle: 'Shellie Test',
+      },
+    });
+    const project = await screen.findByRole('region', { name: 'Project' });
+    expect(
+      within(project).getByText(
+        'GitHub: UnreliableWitness, board Shellie Test',
+      ),
+    ).toBeTruthy();
+  });
+
+  it('saves a new page titled with the repository’s own capitals, and names it so', async () => {
+    const fake = installFakeApi({
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo({
+              name: 'myapi-folder',
+              state: 'proposed',
+              summary: '',
+              facts: repoFacts({
+                address: 'https://github.com/acme/MyApi.git',
+              }),
+            }),
+          ],
+        }),
+      'brain:project:save': () => ({ saved: [], note: null }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+      />,
+    );
+    const c = within(await card('MyApi'));
+    await userEvent.click(c.getByRole('button', { name: 'Add to the brain' }));
+    const [, body] = saves(fake)[0];
+    expect(body.repositories[0]).toMatchObject({
+      name: 'MyApi',
+      label: 'MyApi',
+    });
   });
 });

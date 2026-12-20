@@ -80,6 +80,7 @@ const SaveSchema = z.object({
   repositories: z.array(
     z.object({
       name: text,
+      label: text.optional(),
       path: text,
       summary: text,
       summaryBase: text.nullable(),
@@ -115,6 +116,9 @@ const summaryOf = (page: string): string | null => {
   const v = splitFrontmatter(page).data?.summary;
   return typeof v === 'string' ? v : null;
 };
+
+/** What a refusal about a colleague's change tells the person to do: the button the card offers. */
+const LOAD_AGAIN = ' Choose Load again to see it with your changes.';
 
 /** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
 const fieldWords = (key: string): string => {
@@ -175,7 +179,7 @@ function mergeFacts<F extends object>(
     }
     if (!sameValue(next[key], now[key]))
       throw new Error(
-        `${label}'s ${fieldWords(key)} changed while you were editing. Open it again.`,
+        `${label}'s ${fieldWords(key)} changed while you were editing.${LOAD_AGAIN}`,
       );
   }
   return out;
@@ -199,7 +203,7 @@ function mergeSummary(
   if (next === b) return n;
   if (next !== n)
     throw new Error(
-      `${label}'s description changed while you were editing. Open it again.`,
+      `"What ${label} is for" changed while you were editing.${LOAD_AGAIN}`,
     );
   return next;
 }
@@ -242,7 +246,8 @@ export function saveProjectPages(
       const identity = remoteIdentity(check.clean);
       if (identity === null)
         throw new Error(`The address of ${given} is not a git remote address.`);
-      const label = repositoryDisplayName(identity);
+      // The name the card shows (its capitals kept); the address's last part when the view gave none.
+      const label = r.label?.trim() || repositoryDisplayName(identity);
       if (r.facts.role === null)
         throw new Error(
           `Choose a role for ${label}: work, reference or sample.`,
@@ -276,7 +281,7 @@ export function saveProjectPages(
     for (const i of named)
       if (i.rel !== i.path)
         throw new Error(
-          `${i.label}'s page is not where it was when you opened this: the brain or its address changed while you were editing. Open it again.`,
+          `${i.label}'s page is not where it was when you opened this: the brain or its address changed while you were editing.${LOAD_AGAIN}`,
         );
 
     const targets = new Set([
@@ -288,7 +293,7 @@ export function saveProjectPages(
         for (const target of i.facts[key])
           if (!targets.has(target))
             throw new Error(
-              `${i.label}'s ${fieldWords(key)} names a repository the brain has no page for. Open it again.`,
+              `${i.label}'s ${fieldWords(key)} names a repository the brain has no page for. Add that repository to the brain first, or untick it under ${fieldWords(key)}.`,
             );
 
     const paths = [
@@ -316,7 +321,7 @@ export function saveProjectPages(
       const was = pages.project;
       if (was === null && save.project.base !== null)
         throw new Error(
-          "The project's page was removed while you were editing. Open it again.",
+          `The project's page was removed while you were editing.${LOAD_AGAIN}`,
         );
       const read = was === null ? null : readProjectPage(was);
       const facts: ProjectFacts = mergeFacts(
@@ -345,7 +350,7 @@ export function saveProjectPages(
       const title = i.name.trim() || i.label;
       if (was === null && i.base !== null)
         throw new Error(
-          `${i.label}'s page was removed while you were editing. Open it again.`,
+          `${i.label}'s page was removed while you were editing.${LOAD_AGAIN}`,
         );
       const read = was === null ? null : readRepositoryPage(was);
       const facts: RepositoryFacts = mergeFacts(

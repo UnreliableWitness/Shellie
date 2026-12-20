@@ -37,6 +37,8 @@ export type ProjectView = {
     path: string;
     /** Why the page does not fit (`broken`), or why nothing can be proposed (no connection here). */
     problems: FormProblem[];
+    /** The title of the GitHub board the page names, when this computer's connection knows it; else absent. */
+    boardTitle?: string | null;
   };
   repositories: ProjectViewRepository[];
   /** Repositories of the project on this computer that cannot be proposed (no remote, an unreadable one), and why. */
@@ -59,6 +61,8 @@ export type ProjectSave = {
   repositories: {
     /** The page's title for a new page (the repository's name). */
     name: string;
+    /** The repository's name as its card shows it, for the save's sentences; the address's last part when absent. */
+    label?: string;
     /** The page as the view showed it (`ProjectViewRepository.path`). */
     path: string;
     facts: RepositoryFacts;

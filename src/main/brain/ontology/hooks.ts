@@ -486,7 +486,8 @@ function pageCheck(
   // Shellie's own pages are not the tagging's: a run that touched one, or gave a page one of their types, is refused.
   if (shellieKindOf(before) || shellieKindOf(after))
     return {
-      offence: `The ontology run changed ${page}, one of the pages only a person changes, through Shellie; nothing was kept.`,
+      offence:
+        'The ontology run changed the project page or a repository page, which only a person changes, in the Project view; nothing was kept.',
     };
   const b = splitFrontmatter(before);
   const a = splitFrontmatter(after);

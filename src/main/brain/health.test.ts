@@ -207,6 +207,27 @@ describe('brainHealth', () => {
     ]);
   });
 
+  it("never counts Shellie's own pages as something to tidy, and titles their findings by the page's title", async () => {
+    await write(
+      'wiki/shellie-repo-web.md',
+      '---\ntype: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\n---\n',
+    );
+    await write(
+      'wiki/shellie-project.md',
+      '---\ntitle: Shop\nsummary: S.\ntype: shellieProject\nname: Shop\n---\n# Shop\n',
+    );
+    await commit('Brain: project pages');
+    const h = await brainHealth(dir, git, today, false);
+    const onShellie = (f: { page: string }) =>
+      f.page.startsWith('wiki/shellie-');
+    expect(h.tidy.fixable.some(onShellie)).toBe(false);
+    expect(h.tidy.setAside.some(onShellie)).toBe(false);
+    expect(h.findings.some(onShellie)).toBe(false);
+    const titles = new Map(h.ontology.map((f) => [f.page, f.title]));
+    expect(titles.get('wiki/shellie-repo-web.md')).toBe('A repository page');
+    expect(titles.get('wiki/shellie-project.md')).toBe('The project page');
+  });
+
   it('counts uncaptured sources and mirror pages', async () => {
     const a = await addSource(git, dir, { text: 'a', title: 'A' }, 'note');
     await addSource(git, dir, { text: 'b', title: 'B' }, 'note');

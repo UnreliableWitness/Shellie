@@ -296,7 +296,7 @@ function yamlProblem(front: string, e: YAMLError): FormProblem {
   const line = at + 1;
   const key = keyAt(front, at);
   const field = key ?? 'front matter';
-  const broken = `The front matter is broken at line ${line}`;
+  const broken = `The top of the page is broken at line ${line}`;
   if (e.code === 'DUPLICATE_KEY' && key)
     return {
       field,
@@ -716,6 +716,17 @@ export function isPageNameOf(identity: string, rel: string): boolean {
     if (++n > 10) return false;
   }
   return false;
+}
+
+/** The last part of an address as written, its capitals kept (`MyApi` for `https://github.com/acme/MyApi.git`); null with none. */
+export function addressName(address: string): string | null {
+  const last = address
+    .trim()
+    .replace(/[/\\]+$/, '')
+    .replace(/\.git$/i, '')
+    .split(/[/:\\]/)
+    .pop();
+  return last ? last : null;
 }
 
 /** The name of a repository for screens: the last part of its identity (`api` for `github.com/acme/api`). */

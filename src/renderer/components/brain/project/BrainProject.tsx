@@ -29,7 +29,7 @@ import {
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
 import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
-import { ownName, repositoryNames } from './repositoryNames';
+import { repositoryNames, titleName } from './repositoryNames';
 import {
   RelatePass,
   RepositorySuggestions,
@@ -43,10 +43,14 @@ export { ownName } from './repositoryNames';
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
 
-export const trackerWords = (t: ProjectFacts['tracker']): string =>
+/** The tracker in words; a GitHub board by its title when the connection knows it, else by its number. */
+export const trackerWords = (
+  t: ProjectFacts['tracker'],
+  boardTitle?: string | null,
+): string =>
   t.kind === 'azure-devops'
     ? `Azure DevOps: ${t.organization} / ${t.project}`
-    : `GitHub: ${t.owner}${t.board !== null ? `, board ${t.board}` : ''}`;
+    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
 
 /** The last part of a folder path, either slash. */
 const folderName = (folder: string) =>
@@ -154,8 +158,11 @@ const saved = (
   r: ProjectViewRepository,
   d: RepositoryDraft,
   from: Omit<Edit, 'draft' | 'start'>,
+  /** The name its card shows. */
+  label: string,
 ): ProjectSave['repositories'][number] => ({
-  name: ownName(r),
+  name: titleName(r),
+  label,
   path: r.path,
   base: from.base,
   summaryBase: from.summaryBase?.trim() ?? null,
@@ -200,6 +207,16 @@ const relatePending = (jobs: readonly BrainJob[]) =>
         j.status === 'running' ||
         j.status === 'paused'),
   );
+
+/** Why the last pass ended refused or failed (the job's own sentence), while no other pass is under way; else null. */
+export const relateRefusal = (jobs: readonly BrainJob[]): string | null => {
+  if (relatePending(jobs)) return null;
+  const last = jobs
+    .filter((j) => j.kind === 'relate' && j.endedAt)
+    .sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1))
+    .at(-1);
+  return last?.status === 'failed' && last.error ? last.error : null;
+};
 
 /**
  * The brain's Project view: its project page and one card per repository page, each either in the brain, proposed by
@@ -268,6 +285,17 @@ export function BrainProject({
   );
   const [asking, setAsking] = useState(false);
   const [relateError, setRelateError] = useState<string | null>(null);
+  // A page edited by hand in another app sends no change event: back in Shellie, the view is read again. Edits keep
+  // their draft and base; only the cards without one follow the new view.
+  useEffect(() => {
+    if (!ready) return;
+    const onFocus = () => {
+      reload();
+      reloadRelate();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [ready, reload, reloadRelate]);
   // Suggestions already laid into a card, by `<file's at> <identity>`: each is laid in once.
   const laidIn = useRef(new Set<string>());
   useEffect(() => {
@@ -470,7 +498,8 @@ export function BrainProject({
     ...r,
     name: names.get(r.path) ?? r.name,
   }));
-  const inBrain = repositories.filter((r) => r.state !== 'proposed');
+  // A relation can name only a repository whose page Shellie reads.
+  const inBrain = repositories.filter((r) => r.state === 'there');
   const outHere = repositories.filter((r) => isLeftOut(r, leftOut));
   const original = new Map(view.repositories.map((r) => [r.path, r]));
 
@@ -515,7 +544,7 @@ export function BrainProject({
         {project.facts && (
           <dl className="brain-project-facts small">
             <dt>Tracker</dt>
-            <dd>{trackerWords(project.facts.tracker)}</dd>
+            <dd>{trackerWords(project.facts.tracker, project.boardTitle)}</dd>
             <dt>Sign-ins</dt>
             <dd>
               {project.facts.signIns.length ? (
@@ -584,7 +613,7 @@ export function BrainProject({
           status={relate}
           running={relatePending(jobs)}
           asking={asking}
-          error={relateError}
+          error={relateError ?? relateRefusal(jobs)}
           waiting={
             view.repositories.filter((r) => {
               const s = suggestionOf(r);
@@ -640,7 +669,7 @@ export function BrainProject({
               const id = identityIn(raw);
               if (draft && from)
                 void save(r.path, {
-                  repositories: [saved(raw, draft, from)],
+                  repositories: [saved(raw, draft, from, r.name)],
                   // Saving the card uses its suggestions, whatever the person kept of them.
                   ...(suggestion && file && id
                     ? { suggestions: { at: file.at, used: [id] } }

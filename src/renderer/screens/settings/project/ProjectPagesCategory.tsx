@@ -116,7 +116,7 @@ export function ProjectPagesCategory({
         <SettingRow
           id="project-pages-none"
           {...row}
-          title="Project in the brain"
+          title="Project and repositories"
           description="The project and its repositories are described in a brain. This project needs a brain first."
         >
           <button type="button" className="btn btn-sm" onClick={openBrains}>
@@ -131,7 +131,7 @@ export function ProjectPagesCategory({
       <SettingRow
         id="project-pages-list"
         {...row}
-        title="Project in the brain"
+        title="Project and repositories"
         description={
           ready
             ? 'The project and its repositories, as the brain describes them.'
@@ -147,7 +147,8 @@ export function ProjectPagesCategory({
             name={view.project.facts?.name ?? 'Project'}
             state={view.project.state}
             detail={
-              view.project.facts && trackerWords(view.project.facts.tracker)
+              view.project.facts &&
+              trackerWords(view.project.facts.tracker, view.project.boardTitle)
             }
             onOpen={() => openInBrain(brain.id, view.project.path)}
           />

@@ -528,7 +528,7 @@ describe('an apply run', () => {
       await write('wiki/a.md', tagged(before, 'shellieRepository'));
     });
     expect(error).toBe(
-      'The ontology run changed wiki/a.md, one of the pages only a person changes, through Shellie; nothing was kept.',
+      'The ontology run changed the project page or a repository page, which only a person changes, in the Project view; nothing was kept.',
     );
     expect(await read('wiki/a.md')).toBe(before);
     expect((await readRecord(dir)).offered).toEqual([]);
@@ -545,7 +545,7 @@ describe('an apply run', () => {
         before.replace('title:', 'owner: a role\ntitle:'),
       );
     });
-    expect(error).toContain('one of the pages only a person changes');
+    expect(error).toContain('which only a person changes, in the Project view');
     expect(await read('wiki/a.md')).toBe(before);
   });
 

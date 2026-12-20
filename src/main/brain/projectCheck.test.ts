@@ -124,7 +124,7 @@ describe('projectCheck', () => {
     expect(issues).toHaveLength(1);
     expect(issues[0].page).toBe('wiki/shellie-project.md');
     expect(issues[0].detail).toBe(
-      'The front matter is broken at line 3, near name: Flow sequence in block collection must be sufficiently indented and end with a ].',
+      'The top of the page is broken at line 3, near name: Flow sequence in block collection must be sufficiently indented and end with a ].',
     );
   });
 

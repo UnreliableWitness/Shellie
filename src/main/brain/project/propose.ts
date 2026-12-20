@@ -11,6 +11,7 @@ import {
   REPOSITORY_PAGE_PREFIX,
   readProjectPage,
   readRepositoryPage,
+  repositoryDisplayName,
   repositoryPageName,
   type FormProblem,
   type ProjectFacts,
@@ -47,7 +48,10 @@ export type ProposeDeps = {
   /** The brain's connection; null when it is not on this computer. */
   connection:
     | (Pick<Connection, 'organizationUrl' | 'provider'> & {
-        github?: { owner: string; board: { number: number } | null };
+        github?: {
+          owner: string;
+          board: { number: number; title?: string } | null;
+        };
       })
     | null;
   /** The repositories of the brain's connection on this computer. */
@@ -103,6 +107,9 @@ export function pageIdentities(
     out.set(rel, remoteIdentity(fieldOf(text, 'address')) ?? '');
   return out;
 }
+
+/** How the view names a repository page Shellie cannot read. */
+export const UNREADABLE = 'A repository page that cannot be read';
 
 /** Why a repository's page path cannot be the one the view showed. */
 export const TWO_PAGES =
@@ -230,7 +237,7 @@ async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
   if (url === TIMED_OUT)
     return { ok: false, reason: 'Its remote could not be read in time.' };
   if (url === null)
-    return { ok: false, reason: 'It has no remote named origin.' };
+    return { ok: false, reason: 'This folder has no git address.' };
   const clean = cleanAddress(url);
   const identity = clean === null ? null : remoteIdentity(clean);
   if (clean === null || identity === null)
@@ -243,6 +250,20 @@ async function readRemote(d: ProposeDeps, folder: string): Promise<RemoteRead> {
     return { ok: false, reason: `Its remote's address ${check.problem}.` };
   return { ok: true, address: check.clean, identity };
 }
+
+/** The board's title when the page names the board this computer's connection is bound to; else null. */
+const boardTitleOf = (
+  d: ProposeDeps,
+  f: ProjectFacts | null,
+): string | null => {
+  const b = d.connection?.github?.board;
+  return f?.tracker.kind === 'github' &&
+    b?.title &&
+    f.tracker.board === b.number &&
+    f.tracker.owner.toLowerCase() === d.connection?.github?.owner.toLowerCase()
+    ? b.title
+    : null;
+};
 
 /** The tracker's sign-in, by name: what a computer needs to reach the project's work items. */
 const trackerSignIn = (t: ProjectFacts['tracker']): string =>
@@ -358,8 +379,12 @@ export async function projectViewWithFolders(
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
     const local = here.get(taken.get(rel) || claimed.get(rel) || '');
+    const id = taken.get(rel);
     repositories.push({
-      name: local?.name ?? pageName(rel, text),
+      // A page Shellie cannot read is named for what it is, never by its file name.
+      name: read.ok
+        ? (local?.name ?? pageName(rel, text))
+        : `${UNREADABLE}${id ? ` (${repositoryDisplayName(id)})` : ''}`,
       path: rel,
       state: read.ok ? 'there' : 'broken',
       facts: read.ok ? read.facts : null,
@@ -406,7 +431,11 @@ export async function projectViewWithFolders(
   return {
     view: {
       ready: projectReady(d.brain),
-      project: { ...project, path: PROJECT_PAGE },
+      project: {
+        ...project,
+        path: PROJECT_PAGE,
+        boardTitle: boardTitleOf(d, project.facts),
+      },
       repositories,
       notProposed,
     },

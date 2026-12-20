@@ -114,6 +114,15 @@ Each with what it costs if wrong.
 - A card proposed beside another repository with the same path on another host is savable alone. Two pages for one repository say so plainly. A broken page claims its clone.
 - No file path, key or type name in Health's project sentences or in the pass's refusals. The relation words have one source (`FIELD_WORDS`).
 
+## Fixes after the app walk
+
+- Health never counts Shellie's own pages as something to tidy; their problems show once, under the project check, titled "The project page" or by the repository page's title.
+- A page Shellie cannot read is one card, "A repository page that cannot be read" (with the repository's name when its address can still be read), never offered as a relation choice. At a name a clone here gets, it is that clone's page and the clone is not proposed again.
+- A refused or failed relations pass shows its sentence under the button.
+- The Project view is read again when the window comes back (a hand edit in another app sends no change event); cards being edited keep their edit and base.
+- Wording: refusals about a colleague's change name the field as the card labels it and say "Choose Load again"; a relation to a repository with no page says which relation and what to do; the GitHub board by its title when the connection knows it; "The top of the page is broken at line …"; "This folder has no git address."; Settings says "Project in the brain" once; a job refused for these pages says they are changed in the Project view, with no path; a new page's title keeps the address's capitals, else the folder's name; "A repository can be chosen here once it is in the brain." only when there is nothing to choose; the Ontology list shows Shellie's kinds as "Project" and "Repository" (built in), the module's names unchanged.
+- "Dismiss all" asks once in place (Yes / No).
+
 ## Known gaps
 
 - An older Shellie on a version 20 brain: shared brains hold its jobs, but it counts the project and repository kinds as the brain's own, which suppresses its first automatic ontology proposal. After a merge it may start a back-fill with a tag clash. Its agents do not have the new deny rules.
@@ -124,6 +133,9 @@ Each with what it costs if wrong.
 - An unsaved edit on the Project view is lost when the person leaves the brain screen. The Ontology view does the same.
 - The relations pass was never run with a real Claude Code or OpenCode. Not tried for real: `--tools Read,Glob,Grep` and the read rules together with `--add-dir`, and OpenCode's inline `edit` and `external_directory`. A repository folder is only compared before and after (tracked files' status and `.git/config`), never put back: the agent has no tool that writes, and a change the person makes there during the pass refuses the answer and costs a rerun. An untracked file the run wrote there would not be seen. The brain's `.git/config` is not compared after a relate run, as for every other job.
 - After two repositories that met at one path are split on sync (ours goes to its own name), our other pages' relations that named that path now name the server's repository. Rare: the same path on two hosts, proposed on two computers before a sync.
+- History shows another author's direct commits as "You edited pages by hand".
+- The Project view can scroll as a whole with an empty band at the bottom. Not a clear one-line fix without the app at hand; not changed.
+- A job refused for these pages still offers "Continue in terminal" (its sentence says the pages are changed in the Project view).
 - The suggestions file is trusted by its commit subject (`fromShellie`): a hand commit with Shellie's subject is trusted too. It still passes the schema and the secret check, and a person accepts each card.
 - Opening a brain reads the remote of every repository of the connection, eight at a time. On Windows each is a synchronous process start. A cache is not built. "Open the Project view" from Settings reads three times.
 - A dev build that shares the default data folder can lock the installed app out of a brain it updated.

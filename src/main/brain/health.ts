@@ -6,7 +6,12 @@ import type {
   PictureCounts,
   SourcePictures,
 } from '../../shared/brain';
-import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
+import {
+  CONFLICT_KINDS,
+  conflictIdOf,
+  isShelliePageType,
+  TIDY_KINDS,
+} from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
@@ -21,7 +26,11 @@ import {
   withProjectCheck,
   type ProjectCheckFacts,
 } from './projectCheck';
-import { PROJECT_TYPE } from '../../shared/projectPages';
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  PROJECT_TYPE,
+} from '../../shared/projectPages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -29,6 +38,12 @@ import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
 import { dayStart } from '../../shared/time';
+
+/** How Health titles one of Shellie's pages: the project page by that name, a repository page by its title. */
+const shellieTitle = (p: WikiPage): string =>
+  p.path === PROJECT_PAGE || p.type === PROJECT_TYPE
+    ? 'The project page'
+    : p.title?.trim() || 'A repository page';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -222,8 +237,20 @@ export async function brainHealth(
     // Health only counts: no source is read for alt texts.
     brainCoverage(brainDir, pages, sources, { alt: false }).catch(() => []),
   ]);
+  // Shellie's own pages (by `type:` or at their names) are never something to tidy: their problems show once, in
+  // the project check's findings, titled by the page's title.
+  const shellie = new Map(
+    pages
+      .filter((p) => isShelliePageType(p.type) || isShelliePagePath(p.path))
+      .map((p) => [p.path, shellieTitle(p)]),
+  );
   // Ontology findings are report only: they are on their own, never in what a tidy or a person's list goes by.
-  const own = checked.filter((f) => f.kind !== 'ontology');
+  const own = checked.filter(
+    (f) =>
+      f.kind !== 'ontology' &&
+      !shellie.has(f.page) &&
+      !isShelliePagePath(f.page),
+  );
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
   return {
     state,
@@ -248,7 +275,11 @@ export async function brainHealth(
         (f) => !CONFLICT_KINDS.has(f.kind) || open.has(conflictIdOf(f)),
       ),
     ],
-    ontology: checked.filter((f) => f.kind === 'ontology'),
+    ontology: checked
+      .filter((f) => f.kind === 'ontology')
+      .map((f) =>
+        shellie.has(f.page) ? { ...f, title: shellie.get(f.page) } : f,
+      ),
     pages: pages.length,
     uncaptured: sources.filter(
       (s) =>

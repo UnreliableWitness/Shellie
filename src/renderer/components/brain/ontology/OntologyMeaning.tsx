@@ -1,7 +1,13 @@
 import type { OntologyKind } from '../../../../shared/brainOntologyMap';
 import { plural } from '../../../../shared/text';
 import { HelpTip } from '../../ui';
-import { ADD_HELP, kindTag, kindWords, MEANING_HELP } from './ontologyInfo';
+import {
+  ADD_HELP,
+  kindLabel,
+  kindTag,
+  kindWords,
+  MEANING_HELP,
+} from './ontologyInfo';
 
 /** The count of a kind as a sentence: pages for a page kind, facts and the pages that hold them for a fact kind. */
 function countWords(k: OntologyKind): string {
@@ -47,7 +53,7 @@ export function OntologyMeaning({
       ) : (
         <>
           <p className="ontology-meaning-title">
-            {kindWords(kind.name)}{' '}
+            {kindLabel(kind.name)}{' '}
             <span className="muted">· {kindTag(kind)}</span>
           </p>
           <pre className="ontology-sentences">{kind.sentences}</pre>

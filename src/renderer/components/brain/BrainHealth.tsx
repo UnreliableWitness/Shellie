@@ -293,6 +293,9 @@ function OntologyFindings({
   const byPage = new Map<string, BrainFinding[]>();
   for (const f of findings)
     byPage.set(f.page, [...(byPage.get(f.page) ?? []), f]);
+  // One of Shellie's own pages goes by its title (Health gives it), never its file name.
+  const titleOf = (page: string) =>
+    byPage.get(page)?.find((f) => f.title)?.title ?? pageName(page);
   const pages = [...byPage.entries()];
   return (
     <>
@@ -322,10 +325,10 @@ function OntologyFindings({
                     aria-label={`Open ${page}`}
                     onClick={open}
                   >
-                    {pageName(page)}
+                    {titleOf(page)}
                   </button>
                 ) : (
-                  <strong className="small">{pageName(page)}</strong>
+                  <strong className="small">{titleOf(page)}</strong>
                 )}
                 {onOntology && !isModuleFile(page) && (
                   <button

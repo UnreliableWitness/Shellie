@@ -100,13 +100,13 @@ export async function shellieEditOf(
         isOwnProjectModuleText(before) &&
         isOwnProjectModuleText(now);
       if (!own)
-        return `The job changed ${PROJECT_MODULE_PATH}, Shellie's own module; nothing it wrote was kept.`;
+        return "The job changed Shellie's project module, which only Shellie changes; nothing it wrote was kept.";
       continue;
     }
     if (!p.toLowerCase().endsWith('.md')) continue;
     const kind = shellieKindOf(before) ?? shellieKindOf(now);
     if (kind)
-      return `The job changed ${p}, ${KIND_WORDS[kind]}, which only a person changes, through Shellie; nothing it wrote was kept.`;
+      return `The job changed ${KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
   }
   return null;
 }

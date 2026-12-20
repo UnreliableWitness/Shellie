@@ -216,6 +216,14 @@ describe('the agent’s suggestions on the Project view', () => {
     await userEvent.click(
       within(pass).getByRole('button', { name: 'Dismiss all' }),
     );
+    // It asks once, in place: No keeps them.
+    expect(within(pass).getByText('Dismiss all suggestions?')).toBeTruthy();
+    await userEvent.click(within(pass).getByRole('button', { name: 'No' }));
+    expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([]);
+    await userEvent.click(
+      within(pass).getByRole('button', { name: 'Dismiss all' }),
+    );
+    await userEvent.click(within(pass).getByRole('button', { name: 'Yes' }));
     expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([
       ['b1', AT, null],
     ]);

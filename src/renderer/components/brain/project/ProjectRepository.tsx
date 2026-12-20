@@ -280,7 +280,7 @@ export function ProjectRepository({
                 The brain has no other repositories yet.
               </span>
             )}
-            {hiddenOthers && (
+            {hiddenOthers && others.length === 0 && (
               <span className="muted small">
                 A repository can be chosen here once it is in the brain.
               </span>

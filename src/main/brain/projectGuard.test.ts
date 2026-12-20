@@ -86,7 +86,7 @@ describe('refuseShellieEdits', () => {
     await write('wiki/subject-billing.md', ordinary('Billing', 'Changed.\n'));
     await write('log.md', '# Log\n\n- a line\n');
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'The job changed wiki/shellie-repo-api.md, a repository page, which only a person changes, through Shellie; nothing it wrote was kept.',
+      'The job changed a repository page, which only a person changes, in the Project view; nothing it wrote was kept.',
     );
     expect(await read('wiki/shellie-repo-api.md')).toBe(repoPage('api'));
     expect(await read('wiki/subject-billing.md')).toBe(ordinary('Billing'));
@@ -98,7 +98,7 @@ describe('refuseShellieEdits', () => {
   it('refuses a run that removed the project page', async () => {
     await fs.rm(path.join(dir, 'wiki', 'shellie-project.md'));
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'wiki/shellie-project.md, the project page',
+      'The job changed the project page,',
     );
     expect(await read('wiki/shellie-project.md')).toBe(projectPage);
   });
@@ -118,7 +118,7 @@ describe('refuseShellieEdits', () => {
   it('refuses a run that created a repository page, under any file name', async () => {
     await write('wiki/component-web.md', repoPage('web'));
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'wiki/component-web.md, a repository page',
+      'The job changed a repository page,',
     );
     expect(await exists('wiki/component-web.md')).toBe(false);
   });
@@ -132,7 +132,7 @@ describe('refuseShellieEdits', () => {
       ),
     );
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'wiki/subject-billing.md, the project page',
+      'The job changed the project page,',
     );
   });
 
@@ -140,7 +140,7 @@ describe('refuseShellieEdits', () => {
     const was = await read(PROJECT_MODULE_PATH);
     await write(PROJECT_MODULE_PATH, `${was}# more\n`);
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      "The job changed ontology/shellie-project.yaml, Shellie's own module; nothing it wrote was kept.",
+      "The job changed Shellie's project module, which only Shellie changes; nothing it wrote was kept.",
     );
     expect(await read(PROJECT_MODULE_PATH)).toBe(was);
   });

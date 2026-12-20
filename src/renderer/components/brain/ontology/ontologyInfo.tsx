@@ -4,6 +4,7 @@ import type {
   OntologyQuestion,
 } from '../../../../shared/brainOntologyMap';
 import { nameWords } from '../../../../shared/ontologySentences';
+import { PROJECT_TYPE, REPOSITORY_TYPE } from '../../../../shared/projectPages';
 
 /** What each part of the Ontology tab is and counts, for its information icons. */
 export const ONTOLOGY_HELP =
@@ -31,6 +32,16 @@ export const firstDecision = (k: OntologyKind): OntologyDecision =>
 
 /** The kind's name as a person reads it. */
 export const kindWords = (name: string) => nameWords(name);
+
+/** Shellie's own kinds as a list shows them: their plain names, never the module's (`shellieRepository`). */
+const SHELLIE_KIND_LABELS: Readonly<Record<string, string>> = {
+  [PROJECT_TYPE]: 'Project',
+  [REPOSITORY_TYPE]: 'Repository',
+};
+
+/** The kind's name where a list shows it (the sentences keep `kindWords`). */
+export const kindLabel = (name: string) =>
+  SHELLIE_KIND_LABELS[name] ?? kindWords(name);
 
 /** How a kind is marked in the list. */
 export function kindTag(k: OntologyKind): string {

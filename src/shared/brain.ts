@@ -321,6 +321,8 @@ export const BrainFindingSchema = z.object({
     'ontology',
   ]),
   page: z.string(),
+  /** How the page is titled on screen when not by its file name: one of Shellie's own pages, by its title. */
+  title: z.string().optional(),
   detail: z.string(),
   /** What the finding is about, for the UI to act on (never its words): pictures that never reached the agent. */
   code: z.enum(['pictures-dropped']).optional(),

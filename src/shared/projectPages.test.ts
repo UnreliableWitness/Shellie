@@ -220,7 +220,7 @@ describe('the project page', () => {
       {
         field: 'name',
         message:
-          'The front matter is broken at line 4: name is written twice; keep one.',
+          'The top of the page is broken at line 4: name is written twice; keep one.',
       },
     ]);
     expect(
@@ -233,7 +233,7 @@ describe('the project page', () => {
       {
         field: 'signIns',
         message:
-          'The front matter is broken at line 4: it is indented with a tab near sign-ins; use spaces.',
+          'The top of the page is broken at line 4: it is indented with a tab near sign-ins; use spaces.',
       },
     ]);
     expect(problemsOf(readProjectPage(page('- title\n- name')))).toEqual([
@@ -249,7 +249,7 @@ describe('the project page', () => {
     expect(other).toHaveLength(1);
     expect(['summary', 'type']).toContain(other[0].field);
     expect(other[0].message).toMatch(
-      /^The front matter is broken at line \d, near (summary|type): .+\.$/,
+      /^The top of the page is broken at line \d, near (summary|type): .+\.$/,
     );
   });
 
@@ -815,7 +815,7 @@ Old body.
       {
         field: 'role',
         message:
-          'The front matter is broken at line 5: role is written twice; keep one.',
+          'The top of the page is broken at line 5: role is written twice; keep one.',
       },
     ]);
     expect(String(thrown)).toMatch(
@@ -1111,7 +1111,7 @@ describe('problem messages are plain words', () => {
         {
           field: 'myOwnKey',
           message:
-            'The front matter is broken at line 4: myOwnKey is written twice; keep one.',
+            'The top of the page is broken at line 4: myOwnKey is written twice; keep one.',
         },
       ],
     });
@@ -1120,7 +1120,7 @@ describe('problem messages are plain words', () => {
       '---\ntype: shellieRepository\ndefaultBranch: a\ndefaultBranch: b\n---\n',
     );
     expect(d.ok ? '' : d.problems[0].message).toBe(
-      'The front matter is broken at line 4: default branch is written twice; keep one.',
+      'The top of the page is broken at line 4: default branch is written twice; keep one.',
     );
   });
 });

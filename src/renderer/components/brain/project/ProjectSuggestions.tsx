@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   FIELD_WORDS,
   type RepositoryRole,
@@ -236,6 +237,8 @@ export function RelatePass({
   onAsk: () => void;
   onDismissAll: () => void;
 }) {
+  // Dismiss all asks once, in place.
+  const [sure, setSure] = useState(false);
   return (
     <section
       className="brain-project-card brain-project-relate"
@@ -270,18 +273,45 @@ export function RelatePass({
       )}
       {waiting > 0 && (
         <div className="actions actions-start">
-          <span className="small">
-            {waiting === 1
-              ? 'Suggestions wait on 1 repository.'
-              : `Suggestions wait on ${waiting} repositories.`}
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onDismissAll}
-          >
-            Dismiss all
-          </button>
+          {sure ? (
+            <>
+              <span className="small" role="status">
+                Dismiss all suggestions?
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setSure(false);
+                  onDismissAll();
+                }}
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSure(false)}
+              >
+                No
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="small">
+                {waiting === 1
+                  ? 'Suggestions wait on 1 repository.'
+                  : `Suggestions wait on ${waiting} repositories.`}
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSure(true)}
+              >
+                Dismiss all
+              </button>
+            </>
+          )}
         </div>
       )}
     </section>
