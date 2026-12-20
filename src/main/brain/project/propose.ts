@@ -10,12 +10,14 @@ import {
   readRepositoryPage,
   repositoryDisplayName,
   repositoryPageName,
+  trackerSignIn,
   type FormProblem,
   type ProjectFacts,
   type RepositoryFacts,
 } from '../../../shared/projectPages';
 import type {
   ProjectView,
+  ProjectViewBot,
   ProjectViewRepository,
   RepositoryHere,
 } from '../../../shared/projectView';
@@ -56,8 +58,8 @@ export type ProposeDeps = {
     | null;
   /** The repositories of the brain's connection on this computer. */
   repos: LocalRepo[];
-  /** The ids of the brain's bot pages, or their read under way: the view reads them alongside its pages and remotes. */
-  bots: string[] | Promise<string[]>;
+  /** The brain's bot pages, or their read under way: the view reads them alongside its pages and remotes. */
+  bots: ProjectViewBot[] | Promise<ProjectViewBot[]>;
 } & RemoteReader;
 
 /** The board's title when the page names the board this computer's connection is bound to; else null. */
@@ -73,10 +75,6 @@ const boardTitleOf = (
     ? b.title
     : null;
 };
-
-/** The tracker's sign-in, by name: what a computer needs to reach the project's work items. */
-const trackerSignIn = (t: ProjectFacts['tracker']): string =>
-  t.kind === 'github' ? `GitHub ${t.owner}` : `Azure DevOps ${t.organization}`;
 
 /** The project's facts from the brain's connection, or why there are none. */
 function proposedProject(
@@ -166,7 +164,13 @@ export async function projectViewWithFolders(
 
   const project = (() => {
     if (pages.project === null)
-      return { state: 'proposed' as const, ...proposedProject(d, bots) };
+      return {
+        state: 'proposed' as const,
+        ...proposedProject(
+          d,
+          bots.map((b) => b.id),
+        ),
+      };
     const read = readProjectPage(pages.project);
     return read.ok
       ? { state: 'there' as const, facts: read.facts, problems: [] }
@@ -241,6 +245,7 @@ export async function projectViewWithFolders(
         boardTitle: boardTitleOf(d, project.facts),
       },
       repositories,
+      bots: [...bots].sort((a, b) => a.name.localeCompare(b.name)),
       notProposed,
     },
     folders: new Map([...here].map(([id, h]) => [id, h.repo.path])),

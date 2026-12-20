@@ -95,6 +95,9 @@ export type BrainAction =
   | 'project-suggestions-dismiss'
   | 'project-suggestions-dismiss-all'
   | 'project-suggestion-line'
+  /** The project card: a sign-in added or removed, a bot ticked or unticked (`change`: `add`, `remove`). */
+  | 'project-sign-in'
+  | 'project-bot'
   /**
    * The Project view's This computer: Check again, a line's fix (with `fix`, a fixed kind; Fetch counts as
    * `project-fetch`), and See what is missing after a join.

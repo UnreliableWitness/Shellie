@@ -57,6 +57,7 @@ export const projectView = (over: Partial<ProjectView> = {}): ProjectView => ({
     problems: [],
   },
   repositories: [],
+  bots: [{ id: 'scope-guard', name: 'Scope guard' }],
   notProposed: [],
   ...over,
 });

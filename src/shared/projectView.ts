@@ -31,6 +31,9 @@ export type ProjectViewRepository = {
   problems: FormProblem[];
 };
 
+/** A bot of the brain, as the project card names it. */
+export type ProjectViewBot = { id: string; name: string };
+
 export type ProjectView = {
   /** The brain has Shellie's project module (templates v20 or later). */
   ready: boolean;
@@ -45,6 +48,11 @@ export type ProjectView = {
     boardTitle?: string | null;
   };
   repositories: ProjectViewRepository[];
+  /**
+   * The bots this brain has (its bot pages), by id and name: what the project card offers to tick. A page Shellie
+   * cannot read is listed by its id.
+   */
+  bots: ProjectViewBot[];
   /** Repositories of the project on this computer that cannot be proposed (no remote, an unreadable one), and why. */
   notProposed: { folder: string; reason: string }[];
 };
@@ -52,7 +60,8 @@ export type ProjectView = {
 /**
  * What a person saves. Each page carries `base`: the facts the view showed for it (`facts` of a `there` page, null for
  * a proposed or broken one; `summaryBase` likewise for a repository's summary). Per field, a change only a colleague made since stays, a change only the person made is
- * written, and a field both changed to different values refuses the save. A repository also carries the `path` the
+ * written, and a field both changed to different values refuses the save; the project's sign-ins and bots, both
+ * changed, are merged as sets (what each added, without what each removed). A repository also carries the `path` the
  * view showed: the save is refused when the page would now be written elsewhere.
  */
 export type ProjectSave = {

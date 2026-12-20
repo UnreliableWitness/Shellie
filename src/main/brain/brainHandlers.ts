@@ -1052,7 +1052,11 @@ export function createBrainHandlers(
       },
       repos: d.repos().filter((r) => r.connectionId === b.connectionId),
       // Read alongside the remotes, not before them.
-      bots: readBotPages(d.git, b.path).then((p) => p.bots.map((x) => x.id)),
+      bots: readBotPages(d.git, b.path).then((p) => [
+        ...p.bots.map(({ id, name }) => ({ id, name })),
+        // A page this Shellie cannot read is still the brain's: named by its id, never "no longer in this brain".
+        ...p.broken.map(({ id }) => ({ id, name: id })),
+      ]),
       remoteUrl: remoteUrl,
     });
   };

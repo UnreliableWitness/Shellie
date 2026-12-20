@@ -3216,6 +3216,20 @@ button.brain-reads-row:hover {
   gap: 6px;
   min-width: 0;
 }
+.brain-project-names li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brain-project-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+}
 .brain-project-need {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;

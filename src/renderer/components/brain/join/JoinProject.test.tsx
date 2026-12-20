@@ -147,6 +147,7 @@ const joinedView = (): ProjectView => ({
     viewRepo(OLD),
     viewRepo(LEFT),
   ],
+  bots: [],
   notProposed: [],
 });
 /** What main has once the join is in: the brain's pages, its left-out list and the fetches. */

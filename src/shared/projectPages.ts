@@ -254,6 +254,10 @@ export const trackerWords = (
     ? `Azure DevOps: ${t.organization} / ${t.project}`
     : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
 
+/** The tracker's sign-in, by name: what a computer needs to reach the project's work items. */
+export const trackerSignIn = (t: ProjectFacts['tracker']): string =>
+  t.kind === 'github' ? `GitHub ${t.owner}` : `Azure DevOps ${t.organization}`;
+
 /** A key as a person reads it; a key this module does not know, as written. */
 const wordsFor = (key: string): string => FIELD_WORDS[key] ?? key;
 

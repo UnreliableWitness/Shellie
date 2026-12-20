@@ -3,7 +3,7 @@ import { projectReady, type BrainJob } from '../../../../shared/brain';
 import { errorMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
-  trackerWords,
+  type ProjectFacts,
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import {
@@ -25,10 +25,10 @@ import { lastPart } from '../guide/TeamsParts';
 import {
   draftOf,
   ProjectRepository,
-  SaveRefused,
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
+import { ProjectCard } from './ProjectCard';
 import { RepositoryFetch } from './RepositoryFetch';
 import { ProjectComputer } from './ProjectComputer';
 import {
@@ -134,6 +134,42 @@ function rebase(
     edit: same(draft, fresh.start) ? null : { ...fresh, draft },
     dropped: [...dropped],
   };
+}
+
+/**
+ * A person's edit of the project card: what they made of it (`draft`), what the card showed when they started
+ * (`start`), and the page's facts then (`base`, null for a proposal).
+ */
+type ProjectEdit = {
+  draft: ProjectFacts;
+  start: ProjectFacts;
+  base: ProjectFacts | null;
+};
+
+const projectStartOf = (
+  p: ProjectView['project'],
+): Omit<ProjectEdit, 'draft'> | null =>
+  p.facts && {
+    start: p.facts,
+    base: p.state === 'there' ? p.facts : null,
+  };
+
+/**
+ * Load again on the project card: the sign-ins and bots the person added and removed laid over the page's new facts,
+ * which become the base; everything else follows the page. Null when nothing of the edit is left.
+ */
+function rebaseProject(
+  edit: ProjectEdit,
+  p: ProjectView['project'],
+): ProjectEdit | null {
+  const fresh = projectStartOf(p);
+  if (!fresh) return null;
+  const lay = (key: 'signIns' | 'bots') =>
+    changed(edit.draft[key], edit.start[key])
+      ? layList(fresh.start[key], edit.draft[key], edit.start[key])
+      : fresh.start[key];
+  const draft = { ...fresh.start, signIns: lay('signIns'), bots: lay('bots') };
+  return changed(draft, fresh.start) ? { ...fresh, draft } : null;
 }
 
 /** The quiet line after Load again left out relations to repositories no longer in the brain. */
@@ -268,6 +304,8 @@ export function BrainProject({
   }, [latest]);
   // The person's edits, by page path; a card without one shows the view's facts.
   const [edits, setEdits] = useState<Record<string, Edit>>({});
+  // The person's edit of the project card; none: the card shows the view's facts.
+  const [projectEdit, setProjectEdit] = useState<ProjectEdit | null>(null);
   // The edits as last rendered, for the effect that lays them over a new view.
   const editsNow = useRef(edits);
   editsNow.current = edits;
@@ -350,6 +388,15 @@ export function BrainProject({
     const w = waiting.current;
     if (Object.keys(w).length === 0) return;
     waiting.current = {};
+    const forProject = w[PROJECT];
+    if (forProject) {
+      delete w[PROJECT];
+      setProjectEdit((e) =>
+        e && forProject.kind === 'rebase'
+          ? rebaseProject(e, view.project)
+          : null,
+      );
+    }
     const inBrain = new Set(
       view.repositories
         .filter((x) => x.state !== 'proposed')
@@ -619,96 +666,37 @@ export function BrainProject({
         into the brain. Nothing runs from these pages yet.
       </p>
 
-      <section className="brain-project-card" aria-label="Project">
-        <div className="brain-project-card-head">
-          <h3>{project.facts?.name ?? 'Project'}</h3>
-          {project.state === 'proposed' && (
-            <span className="brain-project-mark is-proposed">
-              Not in the brain yet
-            </span>
-          )}
-          {project.state === 'broken' && (
-            <span className="brain-project-mark is-broken">
-              Does not fit the form
-            </span>
-          )}
-          <span className="brain-project-spacer" />
-          {project.state !== 'proposed' && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => open(project.path)}
-            >
-              Open the page
-            </button>
-          )}
-        </div>
-        {project.facts && (
-          <dl className="brain-project-facts small">
-            <dt>Tracker</dt>
-            <dd>{trackerWords(project.facts.tracker, project.boardTitle)}</dd>
-            <dt>Sign-ins</dt>
-            <dd>
-              {project.facts.signIns.length ? (
-                <ul className="brain-project-list">
-                  {project.facts.signIns.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="muted">None</span>
-              )}
-            </dd>
-            <dt>Bots</dt>
-            <dd>
-              {project.facts.bots.length ? (
-                <ul className="brain-project-list">
-                  {project.facts.bots.map((b) => (
-                    <li key={b}>{b}</li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="muted">None</span>
-              )}
-            </dd>
-          </dl>
-        )}
-        {project.problems.length > 0 && (
-          <ul className="brain-problems small">
-            {project.problems.map((p, i) => (
-              <li key={i}>{p.message}</li>
-            ))}
-          </ul>
-        )}
-        {project.state === 'proposed' && project.facts && (
-          <div className="actions actions-start">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={busy !== null}
-              onClick={() =>
-                void save(PROJECT, {
-                  project: { facts: project.facts!, base: null },
-                  repositories: [],
-                })
-              }
-            >
-              Add to the brain
-            </button>
-          </div>
-        )}
-        {notes[PROJECT] && (
-          <p className="brain-project-note muted small" role="status">
-            {notes[PROJECT]}
-          </p>
-        )}
-        {problems[PROJECT] && (
-          <SaveRefused
-            text={problems[PROJECT]}
-            onLoadAgain={loadAgainFor(PROJECT)}
-          />
-        )}
-      </section>
+      <ProjectCard
+        project={project}
+        bots={view.bots}
+        draft={projectEdit?.draft ?? project.facts}
+        edited={!!projectEdit}
+        busy={busy !== null}
+        note={notes[PROJECT] ?? null}
+        error={problems[PROJECT] ?? null}
+        onEdit={(next) =>
+          setProjectEdit((e) => {
+            const was = e ?? projectStartOf(project);
+            if (!was) return e;
+            // Back to where it started: the card follows the view again.
+            return changed(next, was.start) ? { ...was, draft: next } : null;
+          })
+        }
+        onUndo={() => setProjectEdit(null)}
+        onSave={() => {
+          const from = projectEdit ?? projectStartOf(project);
+          if (from)
+            void save(PROJECT, {
+              project: {
+                facts: projectEdit?.draft ?? from.start,
+                base: from.base,
+              },
+              repositories: [],
+            });
+        }}
+        onOpenPage={() => open(project.path)}
+        onLoadAgain={loadAgainFor(PROJECT)}
+      />
 
       {fetchingCount(fetches) > 0 && (
         <p className="brain-project-note muted small" role="status">
