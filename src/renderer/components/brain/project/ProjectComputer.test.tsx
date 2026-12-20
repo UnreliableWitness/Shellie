@@ -15,6 +15,7 @@ import {
   pages,
   reportOf,
   signIn,
+  webFetching,
 } from '../../../test-helpers/projectReportFixture';
 import { ComputerSummary, ProjectComputer } from './ProjectComputer';
 
@@ -42,7 +43,7 @@ describe('ProjectComputer', () => {
     expect(within(s).getByText('api is here.')).toBeTruthy();
     expect(
       within(s).getByText(
-        'Shellie checks sign-ins, repositories and the tools it knows. It runs nothing a page names.',
+        "Shellie checks the tracker's sign-in, repositories and the tools it knows. It runs nothing a page names.",
       ),
     ).toBeTruthy();
     await user.click(
@@ -54,7 +55,11 @@ describe('ProjectComputer', () => {
   it('opens when something needs the person, with the lines grouped, marked and their state in words', async () => {
     const t = setupSection(missing);
     const s = await t.section();
-    expect(await within(s).findByText('3 things need you.')).toBeTruthy();
+    expect(
+      await within(s).findByText(
+        '3 things need you. 1 thing to check yourself.',
+      ),
+    ).toBeTruthy();
     expect(
       within(s)
         .getAllByRole('group')
@@ -115,7 +120,9 @@ describe('ProjectComputer', () => {
       within(s).getByRole('button', { name: 'Hide what was checked' }),
     );
     expect(within(s).queryByText(apiNode.text)).toBeNull();
-    expect(within(s).getByText('3 things need you.')).toBeTruthy();
+    expect(
+      within(s).getByText('3 things need you. 1 thing to check yourself.'),
+    ).toBeTruthy();
   });
 
   it('marks a line that could not be checked with the quiet ring, and opens for it', async () => {
@@ -141,7 +148,10 @@ describe('ProjectComputer', () => {
     const s = await t.section();
     await within(s).findByText(apiNode.text);
     await user.click(within(s).getByRole('button', { name: 'Check again' }));
-    expect(t.calls('project:report').at(-1)).toEqual(['c1', { fresh: true }]);
+    expect(t.calls('project:report').at(-1)).toEqual([
+      'c1',
+      { fresh: true, brainId: 'b1' },
+    ]);
     expect(within(s).getByRole('button', { name: 'Checking…' })).toBeDisabled();
     expect(within(s).getByText(apiNode.text)).toBeTruthy();
     await act(async () => answer(allOk));
@@ -198,7 +208,7 @@ describe('ProjectComputer', () => {
   it('follows a rebuilt report', async () => {
     const t = setupSection(missing);
     const s = await t.section();
-    await within(s).findByText('3 things need you.');
+    await within(s).findByText('3 things need you. 1 thing to check yourself.');
     await t.rebuilt(allOk);
     expect(
       await within(s).findByText('Ready to work on this project.'),
@@ -245,7 +255,9 @@ describe('ComputerSummary', () => {
     useStore.setState({ go });
     render(<ComputerSummary connectionId="c1" brainId="b1" seeMissing />);
     expect(
-      await screen.findByText('This computer: 3 things need you.'),
+      await screen.findByText(
+        'This computer: 3 things need you. 1 thing to check yourself.',
+      ),
     ).toBeTruthy();
     await user.click(
       screen.getByRole('button', { name: 'See what is missing' }),
@@ -263,6 +275,34 @@ describe('ComputerSummary', () => {
             'project-computer-open',
       ),
     ).toBe(true);
+  });
+
+  it('asks for its own brain’s report, and offers nothing to see for repositories only being fetched', async () => {
+    const fake = installFakeApi({
+      'project:report': () => reportOf([pages, webFetching]),
+    });
+    render(<ComputerSummary connectionId="c1" brainId="b1" seeMissing />);
+    expect(
+      await screen.findByText('This computer: 1 repository is being fetched.'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(
+      fake.calls
+        .filter((c) => c.channel === 'project:report')
+        .map((c) => c.args),
+    ).toEqual([['c1', { brainId: 'b1' }]]);
+  });
+
+  it('shows another brain’s report as none of its own', async () => {
+    installFakeApi({
+      'project:report': () => ({ ...missing, brainId: 'b2' }),
+    });
+    render(<ComputerSummary connectionId="c1" brainId="b1" seeMissing />);
+    expect(
+      await screen.findByText(
+        'Once the project page is in the brain, Shellie checks what this computer needs for it.',
+      ),
+    ).toBeTruthy();
   });
 
   it('offers nothing to see when the computer is ready', async () => {

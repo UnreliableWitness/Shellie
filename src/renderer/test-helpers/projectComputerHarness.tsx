@@ -25,7 +25,10 @@ export function setupSection(
   const rebuilt = async (next: ProjectReport | null) => {
     current = next;
     await act(async () => {
-      fake.emit('project:reportChanged', { connectionId: 'c1' });
+      fake.emit('project:reportChanged', {
+        connectionId: 'c1',
+        brainId: 'b1',
+      });
       await Promise.resolve();
     });
   };

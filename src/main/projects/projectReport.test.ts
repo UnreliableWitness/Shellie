@@ -25,6 +25,7 @@ import {
 } from './projectReport';
 
 const CONN = 'c1';
+const BRAIN = 'b1';
 const TODAY = { summary: '', body: '', today: '2026-12-21' };
 
 const projectFacts = (o: Partial<ProjectFacts> = {}): ProjectFacts => ({
@@ -127,7 +128,7 @@ type Setup = {
   bots?: Record<string, BotHere>;
   recheck?: () => Promise<SetupReport>;
   outputs?: Outputs;
-  brain?: { id: string; path: string } | null;
+  brain?: { id: string; path: string; connectionId: string } | null;
 };
 
 function deps(s: Setup = {}) {
@@ -143,8 +144,10 @@ function deps(s: Setup = {}) {
     },
   );
   const d: ProjectReportDeps = {
-    brainOf: () =>
-      s.brain === undefined ? { id: 'b1', path: '/brain' } : s.brain,
+    brain: () =>
+      s.brain === undefined
+        ? { id: BRAIN, path: '/brain', connectionId: CONN }
+        : s.brain,
     pages: async () =>
       typeof s.pages === 'function'
         ? s.pages()
@@ -218,7 +221,7 @@ describe('buildProjectReport', () => {
         'node --version': { code: 0, stdout: 'v22.3.0\n', stderr: '' },
       },
     });
-    const r = await buildProjectReport(d, CONN, { asked: true });
+    const r = await buildProjectReport(d, BRAIN, { asked: true });
     expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
       ['pages', 'ok'],
       ['sign-in', 'ok'],
@@ -226,7 +229,11 @@ describe('buildProjectReport', () => {
       [`need:${API_ID}:node`, 'ok'],
       ['agent', 'ok'],
     ]);
-    expect(r?.summary).toBe('ok');
+    expect(r?.summary).toEqual({
+      text: 'Ready to work on this project.',
+      open: false,
+      toLookAt: false,
+    });
     expect(r?.at).toBe('2026-12-21T12:00:00.000Z');
     expect(line(r, 'pages').text).toBe(
       'The project page and its repository page fit their form.',
@@ -276,7 +283,7 @@ describe('buildProjectReport', () => {
           'wiki/shellie-repo-web.md': '---\ntype: shellieRepository\n---\n',
         }),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
       expect(line(r, 'pages')).toMatchObject({
         state: 'refused',
@@ -286,41 +293,41 @@ describe('buildProjectReport', () => {
       expect(line(r, 'sign-in').text).toBe(
         'Signed in to contoso/Shop on Azure DevOps.',
       );
-      expect(r?.summary).toBe('fix');
+      expect(r?.summary.text).toBe('1 thing needs you.');
     });
 
     it('a broken project page says so', async () => {
       const { d } = deps({
         pages: pagesOf('---\ntype: shellieProject\n---\n', {}),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, 'pages').text).toBe(
         'The project page does not fit its form.',
       );
       expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
       expect(line(r, 'sign-in').text).toBe(
-        'Signed in to the project’s tracker.',
+        "Signed in to the project's tracker.",
       );
     });
 
     it('pages that cannot be read in time: could not be checked, the sign-in still arrives', async () => {
       const { d } = deps({ pages: () => new Promise(() => {}) });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
         ['pages', 'unknown'],
         ['sign-in', 'ok'],
       ]);
       expect(line(r, 'pages').text).toBe(
-        'The project’s pages could not be checked.',
+        "The project's pages could not be checked.",
       );
-      expect(r?.summary).toBe('unsure');
+      expect(r?.summary.text).toBe('1 thing could not be checked.');
     });
   });
 
   describe('sign-in', () => {
     it('refused: sign in again', async () => {
       const { d } = deps({ setup: setupWith(check(`ado:${CONN}`, 'refused')) });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, 'sign-in')).toMatchObject({
         state: 'refused',
         text: 'Shellie cannot sign in to contoso/Shop on Azure DevOps. Sign in again.',
@@ -339,11 +346,55 @@ describe('buildProjectReport', () => {
           },
         }),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, 'sign-in')).toMatchObject({
         state: 'refused',
         text: 'Authorise this token for acme.',
         fix: { kind: 'link', url: 'https://github.com/orgs/acme/sso' },
+      });
+    });
+
+    it('names the connection it checks, not the page’s tracker', async () => {
+      const { d } = deps({ setup: setupWith(check(`ado:${CONN}`, 'ok')) });
+      d.signInName = () => 'contoso/Webshop on Azure DevOps';
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, 'sign-in').text).toBe(
+        'Signed in to contoso/Webshop on Azure DevOps.',
+      );
+    });
+
+    it('every sign-in the page names beyond the tracker’s is the person’s to check, named as written', async () => {
+      const { d } = deps({
+        pages: pagesOf(
+          projectFacts({
+            signIns: [
+              'azure devops CONTOSO',
+              'npm registry',
+              'NPM Registry',
+              'Vault',
+            ],
+          }),
+          {},
+        ),
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(
+        r?.lines
+          .filter((l) => l.about === 'sign-in')
+          .map((l) => [l.id, l.state, l.text]),
+      ).toEqual([
+        ['sign-in', 'ok', 'Signed in to contoso/Shop on Azure DevOps.'],
+        [
+          'sign-in:npm registry',
+          'self-check',
+          'Check this yourself: npm registry.',
+        ],
+        ['sign-in:vault', 'self-check', 'Check this yourself: Vault.'],
+      ]);
+      expect(r?.summary).toEqual({
+        text: '2 things to check yourself.',
+        open: true,
+        toLookAt: true,
       });
     });
 
@@ -410,7 +461,7 @@ describe('buildProjectReport', () => {
         text: 'web waits to be fetched.',
         fix: null,
       });
-      expect(b!.summary).not.toBe('unsure');
+      expect(b!.summary.text).toBe('2 repositories are being fetched.');
       const c = await buildProjectReport(
         deps({
           pages,
@@ -444,7 +495,7 @@ describe('buildProjectReport', () => {
         }),
         leftOut: [API_ID],
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, `repo:${API_ID}`)).toMatchObject({
         state: 'ok',
         text: 'api is left out on this computer.',
@@ -588,6 +639,47 @@ describe('buildProjectReport', () => {
       };
     };
 
+    it('an unquoted range: 3.10 on a page stays 3.10, so Python 3.9 does not hold', async () => {
+      const api = await folder('api');
+      const page = repoPage(API, [{ tool: 'python', range: '3.9' }]).replace(
+        /range: "?3\.9"?/,
+        'range: 3.10',
+      );
+      expect(page).toContain('range: 3.10\n');
+      const { d } = deps({
+        pages: pagesOf(projectFacts(), { 'wiki/shellie-repo-api.md': page }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: API },
+        outputs: {
+          'py -3 --version': { code: 0, stdout: 'Python 3.9.18', stderr: '' },
+        },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:python`)).toMatchObject({
+        state: 'missing',
+        text: 'api needs Python 3.10 or newer. This computer has 3.9.18.',
+      });
+    });
+
+    it('a need with shell characters in its range runs nothing: the person checks it', async () => {
+      const api = await folder('api');
+      const { d, ran } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'node', range: '22 | rm -rf x' },
+          ]),
+        }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: API },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+        state: 'self-check',
+        text: 'Check this yourself: Node 22 | rm -rf x.',
+      });
+      expect(ran).toEqual([]);
+    });
+
     it('holds, fails, missing, unreadable and check-it-yourself, grouped per repository', async () => {
       const base = await twoRepos(
         [
@@ -615,7 +707,7 @@ describe('buildProjectReport', () => {
         },
         setup: goodSetup(),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(
         r?.lines
           .filter((l) => l.about === 'need')
@@ -682,7 +774,7 @@ describe('buildProjectReport', () => {
           check(`ado:${CONN}`, 'ok'),
         ),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, `need:${API_ID}:node`)).toMatchObject({
         state: 'missing',
         text: 'api needs Node 22 or newer. Node is not on this computer.',
@@ -699,7 +791,7 @@ describe('buildProjectReport', () => {
         [],
       );
       const { d, ran } = deps(base);
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, `need:${API_ID}:bash`)).toMatchObject({
         state: 'self-check',
         text: 'Check this yourself: bash 5.',
@@ -733,7 +825,7 @@ describe('buildProjectReport', () => {
         running--;
         return { code: 1, stdout: '', stderr: '' };
       });
-      await buildProjectReport(d, CONN);
+      await buildProjectReport(d, BRAIN);
       const commands = run.mock.calls.map(([c]) => c.command);
       expect(commands.filter((c) => c === 'node')).toHaveLength(1);
       expect(most).toBeLessThanOrEqual(3);
@@ -745,7 +837,7 @@ describe('buildProjectReport', () => {
         ...base,
         outputs: { 'node --version': new Promise(() => {}) },
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(line(r, `need:${API_ID}:node`)).toMatchObject({
         state: 'unknown',
         text: 'api needs Node 22 or newer. Its version here could not be checked.',
@@ -761,7 +853,7 @@ describe('buildProjectReport', () => {
           ]),
         }),
       });
-      const r = await buildProjectReport(d, CONN);
+      const r = await buildProjectReport(d, BRAIN);
       expect(r?.lines.some((l) => l.about === 'need')).toBe(false);
       expect(ran).toEqual([]);
     });
@@ -900,11 +992,11 @@ describe('buildProjectReport', () => {
       pagesOf(projectFacts({ bots: ['triage'] }), {
         'wiki/shellie-repo-api.md': repoPage(API),
       });
-    const r = await buildProjectReport(d, CONN);
+    const r = await buildProjectReport(d, BRAIN);
     expect(line(r, 'sign-in').state).toBe('unknown');
     expect(line(r, 'bots')).toMatchObject({
       state: 'unknown',
-      text: 'Whether the project’s bots are set up here could not be checked.',
+      text: "Whether the project's bots are set up here could not be checked.",
     });
     expect(line(r, `repo:${API_ID}`).state).toBe('missing');
   });
@@ -924,16 +1016,16 @@ describe('createProjectReports', () => {
     };
     const reports = createProjectReports(d);
     // Returns at once while the build is held.
-    expect(reports.warm(CONN)).toBeUndefined();
-    expect(reports.kept(CONN)).toBeNull();
+    expect(reports.warm(BRAIN)).toBeUndefined();
+    expect(reports.kept(BRAIN)).toBeNull();
     // A second read during the build starts no second build.
-    reports.warm(CONN);
+    reports.warm(BRAIN);
     await vi.waitFor(() => expect(pagesCalls).toHaveBeenCalledTimes(1));
     release();
     await vi.waitFor(() => expect(changed).toEqual([CONN]));
-    expect(reports.kept(CONN)).not.toBeNull();
+    expect(reports.kept(BRAIN)).not.toBeNull();
     // Built already: nothing more.
-    reports.warm(CONN);
+    reports.warm(BRAIN);
     await new Promise((r) => setTimeout(r, 10));
     expect(pagesCalls).toHaveBeenCalledTimes(1);
     expect(events).toEqual([]);
@@ -943,16 +1035,16 @@ describe('createProjectReports', () => {
   it('warm builds nothing with a report for a connection without a brain or a project page', async () => {
     const none = deps({ brain: null });
     const reports = createProjectReports(none.d);
-    reports.warm(CONN);
+    reports.warm(BRAIN);
     await new Promise((r) => setTimeout(r, 10));
-    expect(reports.kept(CONN)).toBeNull();
+    expect(reports.kept(BRAIN)).toBeNull();
     expect(none.run).not.toHaveBeenCalled();
     expect(none.events).toEqual([]);
     const noPage = deps({ pages: pagesOf(null, {}) });
     const r2 = createProjectReports(noPage.d);
-    r2.warm(CONN);
+    r2.warm(BRAIN);
     await new Promise((r) => setTimeout(r, 10));
-    expect(r2.kept(CONN)).toBeNull();
+    expect(r2.kept(BRAIN)).toBeNull();
     expect(noPage.run).not.toHaveBeenCalled();
     expect(noPage.events).toEqual([]);
   });
@@ -961,11 +1053,11 @@ describe('createProjectReports', () => {
     const { d, changed } = deps();
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
-    expect(reports.kept(CONN)).toBeNull();
-    const a = await reports.report(CONN);
-    const b = await reports.report(CONN);
+    expect(reports.kept(BRAIN)).toBeNull();
+    const a = await reports.report(BRAIN);
+    const b = await reports.report(BRAIN);
     expect(b).toBe(a);
-    expect(reports.kept(CONN)).toBe(a);
+    expect(reports.kept(BRAIN)).toBe(a);
     expect(pages).toHaveBeenCalledTimes(1);
     expect(changed).toEqual([CONN]);
   });
@@ -986,7 +1078,7 @@ describe('createProjectReports', () => {
       remotes: { api: API, 'api-copy': API },
       outputs: { 'node --version': { code: 0, stdout: 'v18.0.0', stderr: '' } },
     });
-    const r = await buildProjectReport(d, CONN, { asked: true });
+    const r = await buildProjectReport(d, BRAIN, { asked: true });
     expect(line(r, `repo:${API_ID}`).repoIds).toEqual(['own', 'managed']);
     expect(line(r, `need:${API_ID}:node`).repoIds).toEqual(['own', 'managed']);
   });
@@ -1005,17 +1097,17 @@ describe('createProjectReports', () => {
     });
     const reports = createProjectReports(d);
     const [a, b] = await Promise.all([
-      reports.report(CONN),
-      reports.report(CONN),
+      reports.report(BRAIN),
+      reports.report(BRAIN),
     ]);
     expect(b).toBe(a);
     expect(run).toHaveBeenCalledTimes(1);
     // Tool versions are kept: a rebuild does not run node again.
-    reports.changed(CONN);
-    await vi.waitFor(() => expect(reports.kept(CONN)).not.toBe(a));
+    reports.changed(BRAIN);
+    await vi.waitFor(() => expect(reports.kept(BRAIN)).not.toBe(a));
     expect(run).toHaveBeenCalledTimes(1);
     // The person asks: read again.
-    const c = await reports.report(CONN, { fresh: true });
+    const c = await reports.report(BRAIN, { fresh: true });
     expect(c).not.toBe(a);
     expect(run).toHaveBeenCalledTimes(2);
   });
@@ -1027,7 +1119,7 @@ describe('createProjectReports', () => {
     reports.changedAll();
     await new Promise((r) => setTimeout(r, 10));
     expect(changed).toEqual([]);
-    await reports.report(CONN);
+    await reports.report(BRAIN);
     reports.changedAll();
     await vi.waitFor(() => expect(changed).toEqual([CONN, CONN]));
   });
@@ -1043,10 +1135,10 @@ describe('createProjectReports', () => {
       return pages(dir);
     };
     const reports = createProjectReports(d);
-    await reports.report(CONN);
-    reports.changed(CONN);
-    reports.changed(CONN);
-    reports.changed(CONN);
+    await reports.report(BRAIN);
+    reports.changed(BRAIN);
+    reports.changed(BRAIN);
+    reports.changed(BRAIN);
     await vi.waitFor(() => expect(calls).toBe(2));
     release();
     await vi.waitFor(() => expect(calls).toBe(3));
@@ -1057,7 +1149,7 @@ describe('createProjectReports', () => {
     const { d } = deps();
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
-    await reports.report(CONN);
+    await reports.report(BRAIN);
     reports.brainChanged('another-brain');
     reports.brainChanged('b1');
     await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(2));
@@ -1091,7 +1183,7 @@ describe('createProjectReports', () => {
     });
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
-    const first = await reports.report(CONN);
+    const first = await reports.report(BRAIN);
     expect([changed.length, events.length, run.mock.calls.length]).toEqual([
       1, 1, 1,
     ]);
@@ -1101,7 +1193,7 @@ describe('createProjectReports', () => {
     expect(events).toHaveLength(1);
     expect(run).toHaveBeenCalledTimes(1);
     expect(pages).toHaveBeenCalledTimes(1);
-    expect(reports.kept(CONN)).toBe(first);
+    expect(reports.kept(BRAIN)).toBe(first);
   });
 
   it('a bot tick that changed the bots refreshes only the bots line and tells once', async () => {
@@ -1112,12 +1204,12 @@ describe('createProjectReports', () => {
     d.bots = async () => ({ ...states });
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
-    const first = await reports.report(CONN);
+    const first = await reports.report(BRAIN);
     expect(line(first, 'bots').fix).toEqual({ kind: 'bots' });
     states.triage = 'on';
     reports.botsChanged();
     await vi.waitFor(() => expect(changed).toHaveLength(2));
-    const now = reports.kept(CONN);
+    const now = reports.kept(BRAIN);
     expect(line(now, 'bots')).toMatchObject({
       text: 'The bot the project expects is set up here.',
       fix: null,
@@ -1136,14 +1228,14 @@ describe('createProjectReports', () => {
   it('telemetry only for the builds a person asked for: the first and Check again', async () => {
     const { d, events, changed } = deps();
     const reports = createProjectReports(d);
-    await reports.report(CONN);
+    await reports.report(BRAIN);
     reports.changedAll();
     await vi.waitFor(() => expect(changed).toHaveLength(2));
     // A stale report asked for again by the view is not a person's ask either.
-    reports.changed(CONN);
+    reports.changed(BRAIN);
     await vi.waitFor(() => expect(changed).toHaveLength(3));
     expect(events).toHaveLength(1);
-    await reports.report(CONN, { fresh: true });
+    await reports.report(BRAIN, { fresh: true });
     expect(events).toHaveLength(2);
   });
 
@@ -1166,13 +1258,13 @@ describe('createProjectReports', () => {
     let at = 0;
     d.now = () => ++at;
     const reports = createProjectReports(d);
-    const first = reports.report(CONN);
+    const first = reports.report(BRAIN);
     await vi.waitFor(() => expect(calls).toBe(1));
-    reports.changed(CONN);
+    reports.changed(BRAIN);
     const asks = [
-      reports.report(CONN, { fresh: true }),
-      reports.report(CONN, { fresh: true }),
-      reports.report(CONN, { fresh: true }),
+      reports.report(BRAIN, { fresh: true }),
+      reports.report(BRAIN, { fresh: true }),
+      reports.report(BRAIN, { fresh: true }),
     ];
     release();
     await first;
@@ -1180,7 +1272,7 @@ describe('createProjectReports', () => {
     expect(calls).toBe(2);
     expect(most).toBe(1);
     expect(new Set(after).size).toBe(1);
-    expect(reports.kept(CONN)).toBe(after[0]);
+    expect(reports.kept(BRAIN)).toBe(after[0]);
     expect(after[0]?.at).not.toBe((await first)?.at);
   });
 
@@ -1193,23 +1285,111 @@ describe('createProjectReports', () => {
       recheck,
     });
     const reports = createProjectReports(d);
-    expect(line(await reports.report(CONN), 'sign-in').state).toBe('refused');
+    expect(line(await reports.report(BRAIN), 'sign-in').state).toBe('refused');
     expect(recheck).not.toHaveBeenCalled();
-    const fixed = await reports.report(CONN, { fresh: true });
+    const fixed = await reports.report(BRAIN, { fresh: true });
     expect(recheck).toHaveBeenCalledWith(CONN);
     expect(line(fixed, 'sign-in').state).toBe('ok');
     recheck.mockImplementation(() => new Promise(() => {}));
-    const late = await reports.report(CONN, { fresh: true });
+    const late = await reports.report(BRAIN, { fresh: true });
     expect(line(late, 'sign-in').state).toBe('unknown');
     // The rest of the setup report still comes from the cached one.
     expect(line(late, 'agent').state).toBe('ok');
   });
 
+  it('one report per brain: two brains of one connection each have their own, and a change of one rebuilds it alone', async () => {
+    const { d, changed } = deps();
+    const brains: Record<
+      string,
+      { id: string; path: string; connectionId: string }
+    > = {
+      b1: { id: 'b1', path: '/one', connectionId: CONN },
+      b2: { id: 'b2', path: '/two', connectionId: CONN },
+    };
+    d.brain = (id) => brains[id] ?? null;
+    const read: string[] = [];
+    d.pages = async (dir) => {
+      read.push(dir);
+      return dir === '/one'
+        ? pagesOf(projectFacts({ name: 'One' }), {})
+        : pagesOf(null, {});
+    };
+    const tells: string[] = [];
+    d.changed = (c, b) => tells.push(`${c}/${b}`);
+    const reports = createProjectReports(d);
+    const one = await reports.report('b1');
+    const two = await reports.report('b2');
+    expect(one?.brainId).toBe('b1');
+    expect(one?.connectionId).toBe(CONN);
+    // The second brain has no project page: its own answer, not the first brain's report.
+    expect(two).toBeNull();
+    expect(reports.kept('b1')).toBe(one);
+    expect(reports.kept('b2')).toBeNull();
+    reports.brainChanged('b2');
+    await vi.waitFor(() => expect(tells).toHaveLength(3));
+    expect(read).toEqual(['/one', '/two', '/two']);
+    expect(reports.kept('b1')).toBe(one);
+    expect(tells).toEqual([`${CONN}/b1`, `${CONN}/b2`, `${CONN}/b2`]);
+    expect(changed).toEqual([]);
+  });
+
+  it('a deleted or archived brain’s report is dropped, and the window is told', async () => {
+    const { d } = deps();
+    let here = true;
+    d.brain = (id) =>
+      here && id === BRAIN ? { id, path: '/brain', connectionId: CONN } : null;
+    const tells: string[] = [];
+    d.changed = (c, b) => tells.push(`${c}/${b}`);
+    const reports = createProjectReports(d);
+    expect(await reports.report(BRAIN)).not.toBeNull();
+    here = false;
+    reports.brainChanged(BRAIN);
+    await vi.waitFor(() => expect(tells).toHaveLength(2));
+    expect(tells[1]).toBe(`${CONN}/${BRAIN}`);
+    expect(reports.kept(BRAIN)).toBeNull();
+    // Nothing is kept of it: a fetch of its connection rebuilds nothing.
+    const pages = vi.spyOn(d, 'pages');
+    reports.fetchesChanged(CONN, {
+      [API_ID]: { state: 'waiting' },
+    });
+    reports.changedAll();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pages).not.toHaveBeenCalled();
+    expect(tells).toHaveLength(2);
+  });
+
+  it('a report older than ten minutes is given at once and built again behind it, for a view and for the kept read', async () => {
+    const { d, changed } = deps();
+    let now = Date.parse('2026-12-21T12:00:00.000Z');
+    d.now = () => now;
+    const pages = vi.spyOn(d, 'pages');
+    const reports = createProjectReports(d);
+    const first = await reports.report(BRAIN);
+    now += 9 * 60_000;
+    expect(await reports.report(BRAIN)).toBe(first);
+    reports.warm(BRAIN);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pages).toHaveBeenCalledTimes(1);
+    now += 2 * 60_000;
+    // The view: the old one now, never an empty card; the new one follows `changed`.
+    expect(await reports.report(BRAIN)).toBe(first);
+    await vi.waitFor(() => expect(changed).toHaveLength(2));
+    const second = reports.kept(BRAIN);
+    expect(second).not.toBe(first);
+    expect(pages).toHaveBeenCalledTimes(2);
+    // The kept read (the New task screen): the same.
+    now += 11 * 60_000;
+    expect(reports.kept(BRAIN)).toBe(second);
+    reports.warm(BRAIN);
+    await vi.waitFor(() => expect(changed).toHaveLength(3));
+    expect(pages).toHaveBeenCalledTimes(3);
+  });
+
   it('a null report (no brain) is kept too', async () => {
     const { d } = deps({ brain: null });
     const reports = createProjectReports(d);
-    expect(await reports.report(CONN)).toBeNull();
-    expect(await reports.report(CONN)).toBeNull();
+    expect(await reports.report(BRAIN)).toBeNull();
+    expect(await reports.report(BRAIN)).toBeNull();
   });
 });
 
@@ -1227,7 +1407,10 @@ describe('reportsHear', () => {
     reportsHear(r, 'connections:changed', []);
     reportsHear(r, 'repos:changed', []);
     reportsHear(r, 'bot:changed', {});
-    reportsHear(r, 'project:reportChanged', { connectionId: CONN });
+    reportsHear(r, 'project:reportChanged', {
+      connectionId: CONN,
+      brainId: BRAIN,
+    });
     reportsHear(r, 'tasks:changed', []);
     expect(r.brainChanged).toHaveBeenCalledWith('b1');
     expect(r.fetchesChanged).toHaveBeenCalledWith(CONN, {});

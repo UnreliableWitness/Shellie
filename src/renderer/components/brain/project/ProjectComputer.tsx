@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ReportLine } from '../../../../shared/projectReport';
 import { useStore } from '../../../store';
@@ -10,7 +10,6 @@ import { trackBrain } from '../brainActions';
 import {
   AGAIN_FAILED,
   COMPUTER_INFO,
-  computerSummary,
   groupLines,
   markOf,
   NO_REPORT,
@@ -77,13 +76,23 @@ export function ProjectComputer(props: Props) {
 }
 
 function Section({ connectionId, brainId, fetches }: Props) {
-  const { report, failed, checking, againFailed, again } =
-    useProjectReport(connectionId);
+  const { report, failed, checking, againFailed, again } = useProjectReport(
+    connectionId,
+    brainId,
+  );
   const setup = useSetup({ run: false });
   const setupFix = useSetupFix(setup.report);
   // The person's fold, for as long as the view is open; null follows the summary.
   const [folded, setFolded] = useState<boolean | null>(null);
   const linesId = useId();
+  // A fix run from this card ended and the setup check looked again: the report looks again too (the tools fresh).
+  const seenSetup = useRef(setup.report);
+  const fixDone = setupFix.run !== null && !setupFix.busy;
+  useEffect(() => {
+    if (setup.report === seenSetup.current) return;
+    seenSetup.current = setup.report;
+    if (fixDone) again();
+  }, [setup.report, fixDone, again]);
   if (!connectionId) return null;
   if (report === null)
     return <p className="brain-project-note muted small">{NO_REPORT}</p>;
@@ -91,7 +100,7 @@ function Section({ connectionId, brainId, fetches }: Props) {
     trackBrain('project-computer-again');
     again();
   };
-  const summary = report ? computerSummary(report) : null;
+  const summary = report ? report.summary : null;
   const open = folded === null ? !!summary?.open : !folded;
   const ctx: FixContext = { connectionId, brainId, fetches, setup: setupFix };
   const g = report ? groupLines(report.lines) : null;
@@ -198,15 +207,16 @@ export function ComputerSummary({
   seeMissing?: boolean;
 }) {
   const go = useStore((s) => s.go);
-  const { report, failed } = useProjectReport(connectionId);
+  const { report, failed } = useProjectReport(connectionId, brainId);
   if (failed) return <p className="small muted">{NOT_CHECKED}</p>;
   if (report === undefined) return null;
   if (report === null) return <p className="small muted">{NO_REPORT}</p>;
-  const summary = computerSummary(report);
+  const summary = report.summary;
   return (
     <div className="share-row project-computer-summary">
       <span className="small">This computer: {summary.text}</span>
-      {seeMissing && summary.open && (
+      {/* Not for repositories only being fetched: the join's list above shows them. */}
+      {seeMissing && summary.toLookAt && (
         <button
           type="button"
           className="btn btn-sm"

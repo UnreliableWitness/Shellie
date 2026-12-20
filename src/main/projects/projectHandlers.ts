@@ -37,8 +37,13 @@ export type ProjectHandlerDeps = {
   };
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
-  /** The project reports, kept per connection. */
+  /** The project reports, kept per brain. */
   reports: Pick<ProjectReports, 'report' | 'kept' | 'warm'>;
+  /**
+   * The brain a report is of: `brainId` when it is a brain of the connection that is not archived, else null; without
+   * one, the connection's project brain (`projectBrainOf`).
+   */
+  reportBrainOf: (connectionId: string, brainId?: string) => string | null;
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -47,6 +52,7 @@ const IdentitiesSchema = z.array(IdentitySchema).max(200);
 const ReportAskSchema = z.object({
   fresh: z.boolean().optional(),
   kept: z.boolean().optional(),
+  brainId: IdSchema.optional(),
 });
 
 /**
@@ -177,20 +183,21 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
     'project:report': async (connectionId, o) => {
       const id = IdSchema.parse(connectionId);
       const ask = ReportAskSchema.parse(o ?? {});
-      // `kept`: what was built last, or null; never starts a build.
+      const brainId = d.reportBrainOf(id, ask.brainId);
+      if (!brainId) return null;
+      // `kept`: what was built last, or null; never waits for a build.
       if (ask.kept) {
-        const kept = d.reports.kept(id);
-        // None yet: one plain build starts in the background, never awaited; the line follows `project:reportChanged`.
-        if (!kept) {
-          try {
-            d.reports.warm(id);
-          } catch {
-            // The read answers anyway.
-          }
+        const kept = d.reports.kept(brainId);
+        // None yet, or an old one: one plain build starts in the background, never awaited; the line follows
+        // `project:reportChanged`.
+        try {
+          d.reports.warm(brainId);
+        } catch {
+          // The read answers anyway.
         }
         return kept;
       }
-      return d.reports.report(id, { fresh: ask.fresh });
+      return d.reports.report(brainId, { fresh: ask.fresh });
     },
   };
 }

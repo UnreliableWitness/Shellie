@@ -4,9 +4,9 @@ import { api } from '../../../api';
 import { useLiveQuery } from '../../../hooks/useLiveQuery';
 
 /**
- * The project report main has kept for a connection, read again on each `project:reportChanged` of that connection.
- * Never builds one and never waits for one: null while there is none (or nothing is read yet), and a failed read is
- * the same as none. `connectionId` null: nothing is read.
+ * The project report main has kept for a connection's project brain (`projectBrainOf`; the report names the brain),
+ * read again on each `project:reportChanged` of that connection. Never waits for one: null while there is none (or
+ * nothing is read yet), and a failed read is the same as none. `connectionId` null: nothing is read.
  */
 export function useKeptProjectReport(
   connectionId: string | null,

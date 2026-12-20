@@ -4,6 +4,7 @@
  * (`src/main/projects/projectReport.ts`), shown by the window. Not the brain's Health check of the project pages.
  */
 import { isProblem, type SetupCheckId, type SetupState } from './setup';
+import { plural } from './text';
 
 /** What a line is about. */
 export type ReportAbout =
@@ -58,30 +59,53 @@ export type ReportLine = {
 
 export type ProjectReport = {
   connectionId: string;
+  /** The brain whose project pages it was built from: one report per brain. */
+  brainId: string;
   /** When it was built (ISO). */
   at: string;
   lines: ReportLine[];
-  /** `fix`: a line is a problem; `unsure`: none is, but one could not be checked or is the person's to check. */
-  summary: 'ok' | 'fix' | 'unsure';
+  /** The report in one line (`reportSummary`). */
+  summary: ReportSummary;
 };
 
 /** A line that needs the person: missing, signed out or refused (never "check this yourself" or "fetching"). */
 export const isProblemLine = (l: ReportLine): boolean =>
   l.state !== 'self-check' && l.state !== 'fetching' && isProblem(l.state);
 
-/** The report's summary from its lines. */
-export function reportSummary(
-  lines: readonly ReportLine[],
-): ProjectReport['summary'] {
-  if (lines.some(isProblemLine)) return 'fix';
-  if (
-    lines.some(
-      (l) =>
-        l.state === 'unknown' ||
-        l.state === 'unreachable' ||
-        l.state === 'self-check',
-    )
-  )
-    return 'unsure';
-  return 'ok';
+/** A line Shellie could not check. */
+export const isNotChecked = (l: ReportLine): boolean =>
+  l.state === 'unknown' || l.state === 'unreachable';
+
+export type ReportSummary = {
+  text: string;
+  /** Whether the lines open by themselves: anything but "Ready". */
+  open: boolean;
+  /** Something for the person besides a fetch under way: "See what is missing" leads somewhere. */
+  toLookAt: boolean;
+};
+
+export const READY = 'Ready to work on this project.';
+
+/**
+ * The report in one line, from its parts in this order, only the parts that apply: the problems ("1 thing needs
+ * you."), the repositories being fetched, what could not be checked, and what is the person's to check ("1 thing to
+ * check yourself."). A bots line with something to look at is never counted. "Ready to work on this project." only
+ * when no part applies; then the lines are folded. The one rule: main fills `ProjectReport.summary` with it.
+ */
+export function reportSummary(lines: readonly ReportLine[]): ReportSummary {
+  const count = (f: (l: ReportLine) => boolean) => lines.filter(f).length;
+  const need = count(isProblemLine);
+  const fetching = count((l) => l.state === 'fetching');
+  const unsure = count(isNotChecked);
+  const yours = count((l) => l.state === 'self-check');
+  const parts = [
+    need > 0 && `${plural(need, 'thing needs', 'things need')} you.`,
+    fetching > 0 &&
+      `${plural(fetching, 'repository is', 'repositories are')} being fetched.`,
+    unsure > 0 && `${plural(unsure, 'thing', 'things')} could not be checked.`,
+    yours > 0 && `${plural(yours, 'thing', 'things')} to check yourself.`,
+  ].filter((p): p is string => typeof p === 'string');
+  return parts.length
+    ? { text: parts.join(' '), open: true, toLookAt: need + unsure + yours > 0 }
+    : { text: READY, open: false, toLookAt: false };
 }

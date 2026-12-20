@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { mapLimit, withTimeout } from '../async';
+import { mapLimit, TIMED_OUT, withTimeout } from '../async';
 import { pathExists } from '../fsRetry';
 import { pathKey } from '../paths';
 import {
@@ -49,8 +49,6 @@ export function gitRemoteUrl(git: Pick<GitClient, 'run'>): RemoteUrl {
 
 /** How many remotes are read at once: each is a git process, and Windows starts them one at a time. */
 export const REMOTE_READS_AT_ONCE = 8;
-
-const TIMED_OUT = Symbol('timed out');
 
 /** Why a folder's remote is not known: git failed, or did not answer in time. Not "it has none". */
 export const REMOTE_UNREAD = 'Its remote could not be read.';

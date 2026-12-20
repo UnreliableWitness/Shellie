@@ -1035,10 +1035,12 @@ describe('NewTaskScreen: from a dream', () => {
 
   describe('the computer line', () => {
     const api: Repo = { ...webshop, connectionId: 'c1' };
+    // The report names the brain it was built from (main's rule picks it): See what is missing opens that one.
     const lacking = {
       connectionId: 'c1',
+      brainId: 'b2',
       at: '2026-12-21T10:00:00.000Z',
-      summary: 'fix' as const,
+      summary: { text: '1 thing needs you.', open: true, toLookAt: true },
       lines: [
         {
           id: 'need:x:node',
@@ -1088,12 +1090,12 @@ describe('NewTaskScreen: from a dream', () => {
       );
       expect(go).toHaveBeenCalledWith({
         kind: 'brain',
-        brainId: 'b1',
+        brainId: 'b2',
         focus: 'project',
       });
     });
 
-    it('says nothing when there is no kept report, and says nothing', async () => {
+    it('shows no line when main has kept no report yet', async () => {
       open();
       installFakeApi({
         'repos:config': () => config,
@@ -1117,12 +1119,18 @@ describe('NewTaskScreen: from a dream', () => {
       await screen.findByLabelText('Branch');
       current = lacking;
       await act(async () => {
-        fake.emit('project:reportChanged', { connectionId: 'other' });
+        fake.emit('project:reportChanged', {
+          connectionId: 'other',
+          brainId: 'bx',
+        });
         await Promise.resolve();
       });
       expect(screen.queryByTestId('nt-computer-line')).toBeNull();
       await act(async () => {
-        fake.emit('project:reportChanged', { connectionId: 'c1' });
+        fake.emit('project:reportChanged', {
+          connectionId: 'c1',
+          brainId: 'b2',
+        });
         await Promise.resolve();
       });
       expect(await screen.findByTestId('nt-computer-line')).toBeInTheDocument();

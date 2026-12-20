@@ -4,12 +4,15 @@ import { api } from '../../../api';
 import { useLiveQuery } from '../../../hooks/useLiveQuery';
 
 /**
- * A connection's project report (`project:report`), read again on each `project:reportChanged` of that connection.
- * `report` is undefined until the first answer, null when the connection has no brain here or no project page.
+ * A brain's project report (`project:report`), read again on each `project:reportChanged` of that brain. `report` is
+ * undefined until the first answer, null when the brain is not one of the connection's here or has no project page.
  * `again` asks for a fresh report (the tools' versions read again); the lines shown stay until it arrives.
  * `connectionId` null: nothing is read.
  */
-export function useProjectReport(connectionId: string | null): {
+export function useProjectReport(
+  connectionId: string | null,
+  brainId: string,
+): {
   report: ProjectReport | null | undefined;
   failed: boolean;
   checking: boolean;
@@ -20,18 +23,18 @@ export function useProjectReport(connectionId: string | null): {
   const load = useCallback(
     () =>
       api()
-        .invoke('project:report', connectionId!)
+        .invoke('project:report', connectionId!, { brainId })
         // A box, so that "no report" (null) differs from "not read yet".
         .then((report) => ({ report })),
-    [connectionId],
+    [connectionId, brainId],
   );
   const { value, error, reload } = useLiveQuery(
     connectionId ? load : null,
     (refetch) =>
       api().on('project:reportChanged', (e) => {
-        if (e.connectionId === connectionId) refetch();
+        if (e.brainId === brainId) refetch();
       }),
-    [connectionId],
+    [connectionId, brainId],
   );
   // Kept per connection: a Check again still running for another project never shows here.
   const [checking, setChecking] = useState<string | null>(null);
@@ -41,7 +44,7 @@ export function useProjectReport(connectionId: string | null): {
     setChecking(connectionId);
     setAgainFailed(null);
     void api()
-      .invoke('project:report', connectionId, { fresh: true })
+      .invoke('project:report', connectionId, { fresh: true, brainId })
       .then(
         () => undefined,
         () => setAgainFailed(connectionId),
@@ -50,9 +53,14 @@ export function useProjectReport(connectionId: string | null): {
         setChecking((c) => (c === connectionId ? null : c));
         reload();
       });
-  }, [connectionId, reload]);
+  }, [connectionId, brainId, reload]);
   return {
-    report: value ? value.report : undefined,
+    // Only this brain's: another's is never shown as this one's.
+    report: value
+      ? value.report && value.report.brainId !== brainId
+        ? null
+        : value.report
+      : undefined,
     failed: error && !value,
     checking: checking !== null && checking === connectionId,
     againFailed: againFailed !== null && againFailed === connectionId,

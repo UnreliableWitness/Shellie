@@ -1,4 +1,3 @@
-import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { newTaskComputerNote } from './projectComputerLines';
 import { useKeptProjectReport } from './useKeptProjectReport';
@@ -15,20 +14,18 @@ export function NewTaskComputerLine({
   repoId: string;
 }) {
   const report = useKeptProjectReport(connectionId);
-  const brains = useActiveBrains();
   const go = useStore((s) => s.go);
   const note = newTaskComputerNote(report, repoId);
-  const brain = brains.find((b) => b.connectionId === connectionId);
-  if (!note || !brain) return null;
+  if (!note || !report) return null;
+  // The brain the report was built from: "See what is missing" shows the same lines.
+  const brainId = report.brainId;
   return (
     <p className="muted small form-grid-full" data-testid="nt-computer-line">
       {note.text}{' '}
       <button
         type="button"
         className="link"
-        onClick={() =>
-          go({ kind: 'brain', brainId: brain.id, focus: 'project' })
-        }
+        onClick={() => go({ kind: 'brain', brainId, focus: 'project' })}
       >
         See what is missing
       </button>

@@ -1,4 +1,8 @@
-import type { ProjectReport, ReportLine } from '../../shared/projectReport';
+import {
+  reportSummary,
+  type ProjectReport,
+  type ReportLine,
+} from '../../shared/projectReport';
 import type { SetupFix, SetupReport } from '../../shared/setup';
 
 /** Report lines as main builds them, for the window's "This computer" tests. */
@@ -104,11 +108,13 @@ export const botsOn = line({
   text: 'Both bots the project expects are set up here.',
 });
 
+/** A report of brain b1 as main builds it: the summary by the one rule. */
 export const reportOf = (lines: ReportLine[]): ProjectReport => ({
   connectionId: 'c1',
+  brainId: 'b1',
   at: '2026-12-21T10:00:00.000Z',
   lines,
-  summary: 'ok',
+  summary: reportSummary(lines),
 });
 export const allOk = reportOf([pages, signIn, apiHere, agent]);
 /** Three things need the person (web, Node, Go); maven and the bots are theirs to look at. */

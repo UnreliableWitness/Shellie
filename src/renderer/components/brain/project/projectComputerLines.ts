@@ -1,17 +1,16 @@
 /**
- * The pure part of "This computer": the report's summary in one line, its lines in groups, and each line's mark and
- * state word. No React; the section (`ProjectComputer.tsx`) and its fixes (`ProjectComputerFix.tsx`) draw them.
+ * The pure part of "This computer": its lines in groups, and each line's mark and state word (the summary is the
+ * report's own, `reportSummary` in `src/shared/projectReport.ts`). No React; the section (`ProjectComputer.tsx`) and its fixes (`ProjectComputerFix.tsx`) draw them.
  */
 import {
   isProblemLine,
   type ProjectReport,
   type ReportLine,
 } from '../../../../shared/projectReport';
-import { plural } from '../../../../shared/text';
 
 /** What Shellie checks, said once under the lines. */
 export const COMPUTER_INFO =
-  'Shellie checks sign-ins, repositories and the tools it knows. It runs nothing a page names.';
+  "Shellie checks the tracker's sign-in, repositories and the tools it knows. It runs nothing a page names.";
 
 /** Where the section would be when there is no report: no project page in the brain yet. */
 export const NO_REPORT =
@@ -23,32 +22,6 @@ export const NOT_CHECKED = 'This computer could not be checked.';
 /** A Check again that failed: the lines shown are the last ones main gave. */
 export const AGAIN_FAILED =
   'The check could not be finished. These are the last answers.';
-
-const notChecked = (l: ReportLine) =>
-  l.state === 'unknown' || l.state === 'unreachable';
-
-/**
- * The report in one line, and whether the section opens by itself. One rule for every problem line ("needs you"); a
- * repository being fetched is counted apart, never as missing or not checked; "Check this yourself" and a bots line
- * with a fix are the person's to look at and never counted. Folded only when nothing is said but "Ready".
- */
-export function computerSummary(report: ProjectReport): {
-  text: string;
-  open: boolean;
-} {
-  const need = report.lines.filter(isProblemLine).length;
-  const fetching = report.lines.filter((l) => l.state === 'fetching').length;
-  const unsure = report.lines.filter(notChecked).length;
-  const parts = [
-    need > 0 && `${plural(need, 'thing needs', 'things need')} you.`,
-    fetching > 0 &&
-      `${plural(fetching, 'repository is', 'repositories are')} being fetched.`,
-    unsure > 0 && `${plural(unsure, 'thing', 'things')} could not be checked.`,
-  ].filter((p): p is string => typeof p === 'string');
-  return parts.length
-    ? { text: parts.join(' '), open: true }
-    : { text: 'Ready to work on this project.', open: false };
-}
 
 /** How a line is marked, with the setup check's marks. */
 export type MarkKind = 'ok' | 'problem' | 'ring' | 'self' | 'quiet';

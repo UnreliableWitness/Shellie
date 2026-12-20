@@ -60,6 +60,7 @@ import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
+import { connectionTracker } from './main/projects/projectTracker';
 import {
   botHere,
   createProjectReports,
@@ -553,6 +554,11 @@ let fetchQueue: FetchQueue | null = null;
 let remoteCache: RemoteCache | null = null;
 /** The project reports, kept per connection; rebuilt when an event they read passes `broadcast`. */
 let projectReports: ProjectReports | null = null;
+/** Which brain's report a screen asks for (`project:report`); set where the reports are made. */
+let reportBrainOf: (
+  connectionId: string,
+  brainId?: string,
+) => string | null = () => null;
 /** Set on quit while repositories are fetched: their stop (temporary folders removed), waited for at most 3 s. */
 let fetchesQuit: Promise<void> | null = null;
 /** When the pulse last refreshed (set where the handlers are made). */
@@ -1949,18 +1955,42 @@ async function boot(): Promise<void> {
       taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
+    /** A brain a report is built for: one that is not archived, of a connection that is still here. */
+    const reportBrain = (brainId: string) => {
+      const b = brains.get(brainId);
+      if (
+        !b ||
+        b.archived ||
+        connectionProject(connections, b.connectionId) === null
+      )
+        return null;
+      return { id: b.id, path: b.path, connectionId: b.connectionId };
+    };
+    reportBrainOf = (connectionId, brainId) =>
+      brainId
+        ? reportBrain(brainId)?.connectionId === connectionId
+          ? brainId
+          : null
+        : (brainOfConnection(connectionId)?.id ?? null);
     projectReports = createProjectReports({
-      brainOf: brainOfConnection,
+      brain: reportBrain,
+      signInName: (connectionId) => {
+        try {
+          return (
+            connectionTracker(connections.get(connectionId))?.words ?? null
+          );
+        } catch {
+          return null;
+        }
+      },
       repos: () => repos.list(),
       remotes: { remoteUrl: registeredRemoteUrl },
       leftOut: (brainId) => reportSources.leftOut(brainId),
       fetchStates: (connectionId) => fetchQueue?.states(connectionId) ?? {},
       setup: () => reportSources.setup(),
       // Each bot as its card shows it, read from the bot pages once per brain commit.
-      bots: async (connectionId) => {
-        const brain = brainOfConnection(connectionId);
-        if (!brain) return {};
-        const s = botsOf(settings.get().bots, connectionId);
+      bots: async (brain) => {
+        const s = botsOf(settings.get().bots, brain.connectionId);
         const { bots: pages } = await readBotPages(git, brain.path);
         const tested = s.model !== null && s.testedModel === s.model;
         return Object.fromEntries(
@@ -1977,8 +2007,8 @@ async function boot(): Promise<void> {
         now: Date.now,
       },
       now: Date.now,
-      changed: (connectionId) =>
-        broadcast('project:reportChanged', { connectionId }),
+      changed: (connectionId, brainId) =>
+        broadcast('project:reportChanged', { connectionId, brainId }),
       event: (name, props) => telemetry.event(name, props),
     });
     void fetchQueue
@@ -2015,6 +2045,8 @@ async function boot(): Promise<void> {
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
         reports: projectReports,
+        reportBrainOf: (connectionId, brainId) =>
+          reportBrainOf(connectionId, brainId),
       }),
       projectGone: (connectionId, why) => {
         const brainLeft =

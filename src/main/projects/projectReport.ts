@@ -6,7 +6,7 @@
  * ten-minute keep). Each part has its own time limit: a part that fails or runs out of time is a line that "could not
  * be checked", and the rest still arrives. Building never throws.
  */
-import { mapLimit, withTimeout } from '../async';
+import { mapLimit, TIMED_OUT, withTimeout } from '../async';
 import { AGENT_LABELS, isAgentKind, type AgentId } from '../../shared/agents';
 import type { BotCardState } from '../../shared/botView';
 import type { Events } from '../../shared/ipc';
@@ -22,6 +22,7 @@ import {
   readProjectPage,
   readRepositoryPage,
   repositoryDisplayName,
+  trackerSignIn,
   type Need,
   type ProjectFacts,
 } from '../../shared/projectPages';
@@ -39,7 +40,7 @@ import {
 } from '../../shared/setup';
 import type { Repo } from '../../shared/types';
 import { readShelliePages, type ShelliePages } from '../brain/project/pages';
-import { trackerSentence } from './projectTracker';
+import { sameName, trackerSentence } from './projectTracker';
 import {
   REMOTE_LATE,
   REMOTE_UNREAD,
@@ -53,9 +54,17 @@ import {
   type ToolVersionDeps,
 } from './toolVersions';
 
+/** A brain a report is built for: its folder and its connection. */
+export type ReportBrain = { id: string; path: string; connectionId: string };
+
+/** How long a kept report is fresh: a view that asks for an older one gets it at once, and a rebuild starts. */
+export const REPORT_KEEP_MS = 10 * 60_000;
+
 export type ProjectReportDeps = {
-  /** The connection's brain (the one its tasks use), null when it has none here. */
-  brainOf: (connectionId: string) => { id: string; path: string } | null;
+  /** A brain by id; null when it is gone, archived, or its connection is gone (its report is then dropped). */
+  brain: (brainId: string) => ReportBrain | null;
+  /** The connection as the sign-in line names it ("contoso/Shop on Azure DevOps"); absent or null: the page's tracker. */
+  signInName?: (connectionId: string) => string | null;
   /** Shellie's pages in a brain folder; tests pass their own. */
   pages?: (dir: string) => Promise<ShelliePages>;
   /** The registered repositories, of every project. */
@@ -69,7 +78,7 @@ export type ProjectReportDeps = {
   /** The setup check's last report, or null when it has not run; never a new check. */
   setup: () => Promise<SetupReport | null>;
   /** How each of the brain's bots stands on this computer (`botHere`), by id; a bot with no page is absent. */
-  bots: (connectionId: string) => Promise<Record<string, BotHere>>;
+  bots: (brain: ReportBrain) => Promise<Record<string, BotHere>>;
   /**
    * "Check again": the setup check probes the connection's sign-in line again (`recheck('ado:<id>')`) and gives its
    * report. Absent: the cached line is used.
@@ -78,8 +87,8 @@ export type ProjectReportDeps = {
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
   tools: ToolVersionDeps;
   now: () => number;
-  /** A report was built (or built again): the window asks for it. */
-  changed: (connectionId: string) => void;
+  /** A brain's report was built (or built again, or dropped): the window asks for it. */
+  changed: (connectionId: string, brainId: string) => void;
   event: (name: 'project.report', props: Record<string, number>) => void;
   /** Each part's time limit: reading the pages, and every other part (the remotes, the left-out list, the tools). */
   limits?: { pagesMs?: number; partMs?: number };
@@ -90,8 +99,6 @@ export const TOOL_READS_AT_ONCE = 3;
 const PAGES_MS = 10_000;
 /** Longer than one tool's own limit (the Azure CLI's 15 s and its grace) so a slow read still answers. */
 const PART_MS = 30_000;
-
-const TIMED_OUT = Symbol('timed out');
 
 /** `p`, or null when it fails or does not settle within `ms`. */
 async function timed<T>(p: () => Promise<T>, ms: number): Promise<T | null> {
@@ -164,10 +171,11 @@ function signInLine(
   connectionId: string,
   setup: SetupReport | null,
   facts: ProjectFacts | null,
+  name: string | null,
 ): ReportLine {
-  const tracker = facts
-    ? trackerSentence(facts.tracker)
-    : 'the project’s tracker';
+  // The connection whose sign-in is checked, as the connection says it; the page's tracker without one.
+  const tracker =
+    name ?? (facts ? trackerSentence(facts.tracker) : "the project's tracker");
   const base = { id: 'sign-in', about: 'sign-in' as const };
   const c = lineOf(setup, `ado:${connectionId}`);
   if (c?.state === 'ok')
@@ -192,7 +200,7 @@ function signInLine(
     return {
       ...base,
       state: 'unreachable',
-      text: `${facts ? tracker : 'The project’s tracker'} did not answer.`,
+      text: `${name || facts ? tracker : "The project's tracker"} did not answer.`,
       fix: null,
     };
   return {
@@ -201,6 +209,30 @@ function signInLine(
     text: `The sign-in to ${tracker} could not be checked.`,
     fix: null,
   };
+}
+
+/**
+ * The sign-ins the project page names beyond the tracker's: Shellie cannot check them, so each is "Check this
+ * yourself" with its name as written (once, case ignored).
+ */
+function otherSignInLines(facts: ProjectFacts): ReportLine[] {
+  const tracker = trackerSignIn(facts.tracker);
+  const seen: string[] = [];
+  const out: ReportLine[] = [];
+  for (const raw of facts.signIns) {
+    const name = raw.trim();
+    if (!name || sameName(name, tracker) || seen.some((s) => sameName(s, name)))
+      continue;
+    seen.push(name);
+    out.push({
+      id: `sign-in:${name.toLowerCase()}`,
+      about: 'sign-in',
+      state: 'self-check',
+      text: `Check this yourself: ${name}.`,
+      fix: null,
+    });
+  }
+  return out;
 }
 
 // --- Repositories ---------------------------------------------------------------------------------------------
@@ -226,13 +258,8 @@ function hereOf(
   const foldersOf = new Map<string, string[]>();
   const others: Here['others'] = [];
   let unsure = false;
-  // The connection's own folders first (a stable sort keeps the order otherwise).
-  const ordered = [...read].sort(
-    (a, b) =>
-      Number(b.repo.connectionId === connectionId) -
-      Number(a.repo.connectionId === connectionId),
-  );
-  for (const { repo, remote } of ordered) {
+  // `read` has the connection's own folders first (`ownFirst`).
+  for (const { repo, remote } of read) {
     if (!remote) continue;
     if (!remote.ok) {
       if (
@@ -257,9 +284,13 @@ function hereOf(
   return { byIdentity, foldersOf, others, unsure };
 }
 
-/** The same name, as a person would see it: a fork or a moved repository keeps its name. */
-const sameName = (a: string, b: string) =>
-  a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+/** The connection's own folders first (a stable sort keeps the order otherwise). */
+const ownFirst = (repos: readonly Repo[], connectionId: string): Repo[] =>
+  [...repos].sort(
+    (a, b) =>
+      Number(b.connectionId === connectionId) -
+      Number(a.connectionId === connectionId),
+  );
 
 /** A repository line, and whether its needs are checked (it is here). */
 function repositoryLine(
@@ -565,7 +596,7 @@ export function botsLine(
     return {
       ...base,
       state: 'unknown',
-      text: 'Whether the project’s bots are set up here could not be checked.',
+      text: "Whether the project's bots are set up here could not be checked.",
       fix: null,
     };
   const n = expected.length;
@@ -600,36 +631,44 @@ export function botsLine(
 /** This computer's bots of the project: each bot's state here, by id; ids with no page are absent. */
 const botStates = async (
   d: ProjectReportDeps,
-  connectionId: string,
+  brain: ReportBrain,
 ): Promise<Record<string, BotHere> | null> =>
-  timed(() => d.bots(connectionId), d.limits?.partMs ?? PART_MS);
+  timed(() => d.bots(brain), d.limits?.partMs ?? PART_MS);
 
 // --- The report -----------------------------------------------------------------------------------------------
 
 /** A report as built, with the bot ids its project page expects (the bots line is refreshed alone from them). */
-type Built = { report: ProjectReport | null; bots: string[] };
+type Built = {
+  report: ProjectReport | null;
+  bots: string[];
+  /** The brain is gone, archived or without its connection: its kept report is dropped. */
+  gone?: boolean;
+};
 
 /**
- * The connection's project report, built now; null when the connection has no brain here or its brain has no project
- * page. Never throws. `fresh`: the person asks again, so the tracker's sign-in is checked again and the tools are
- * read again. `asked`: a build a person asked for, which sends the telemetry event (a rebuild from an event does not).
+ * A brain's project report, built now; null when the brain is gone (or archived, or its connection is) or has no
+ * project page. Never throws. `fresh`: the person asks again, so the tracker's sign-in is checked again and the
+ * tools are read again. `asked`: a build a person asked for, which sends the telemetry event (a rebuild from an event
+ * does not).
  */
 export async function buildProjectReport(
   d: ProjectReportDeps,
-  connectionId: string,
+  brainId: string,
   o: { fresh?: boolean; asked?: boolean } = {},
 ): Promise<ProjectReport | null> {
-  return (await build(d, connectionId, o)).report;
+  return (await build(d, brainId, o)).report;
 }
 
 async function build(
   d: ProjectReportDeps,
-  connectionId: string,
+  brainId: string,
   o: { fresh?: boolean; asked?: boolean },
 ): Promise<Built> {
-  const brain = tried(() => d.brainOf(connectionId));
-  if (!brain) return { report: null, bots: [] };
+  const brain = tried(() => d.brain(brainId));
+  if (!brain) return { report: null, bots: [], gone: true };
+  const { connectionId } = brain;
   const partMs = d.limits?.partMs ?? PART_MS;
+  const signInName = tried(() => d.signInName?.(connectionId) ?? null) ?? null;
   const cached = () =>
     d
       .setup()
@@ -652,6 +691,7 @@ async function build(
   const finish = (lines: ReportLine[], bots: string[] = []): Built => {
     const report: ProjectReport = {
       connectionId,
+      brainId: brain.id,
       at: new Date(d.now()).toISOString(),
       lines,
       summary: reportSummary(lines),
@@ -665,10 +705,10 @@ async function build(
         id: 'pages',
         about: 'pages',
         state: 'unknown',
-        text: 'The project’s pages could not be checked.',
+        text: "The project's pages could not be checked.",
         fix: null,
       },
-      signInLine(connectionId, (await setupRead).signIn, null),
+      signInLine(connectionId, (await setupRead).signIn, null, signInName),
     ]);
   if (pages.project === null) return { report: null, bots: [] };
 
@@ -698,16 +738,11 @@ async function build(
   if (pagesFit.state !== 'ok' || !facts)
     return finish([
       pagesFit,
-      signInLine(connectionId, (await setupRead).signIn, facts),
+      signInLine(connectionId, (await setupRead).signIn, facts, signInName),
     ]);
 
-  const all = tried(() => d.repos()) ?? [];
   // The connection's own folders first: one of them stands for an identity two folders share.
-  const ordered = [...all].sort(
-    (a, b) =>
-      Number(b.connectionId === connectionId) -
-      Number(a.connectionId === connectionId),
-  );
+  const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
   const [leftOut, remotes] = await Promise.all([
     timed(() => d.leftOut(brain.id), partMs),
     repos.length ? timed(() => remotesOf(ordered, d.remotes), partMs) : [],
@@ -730,11 +765,12 @@ async function build(
   const [versions, { setup, signIn }, bots] = await Promise.all([
     readTools(d, present, !!o.fresh),
     setupRead,
-    facts.bots.length ? botStates(d, connectionId) : null,
+    facts.bots.length ? botStates(d, brain) : null,
   ]);
   const lines: ReportLine[] = [
     pagesFit,
-    signInLine(connectionId, signIn, facts),
+    signInLine(connectionId, signIn, facts, signInName),
+    ...otherSignInLines(facts),
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
     ...repoLines
       .filter((r) => r.here)
@@ -775,9 +811,13 @@ type Next = {
 };
 
 type Kept = {
-  /** Built at least once (the report may be null: no brain or no project page). */
+  /** Built at least once (the report may be null: no project page). */
   built: boolean;
   report: ProjectReport | null;
+  /** When the kept report was built (`d.now()`). */
+  builtAt: number;
+  /** The brain's connection at the last build: fetches and sign-ins are the connection's. */
+  connectionId: string | null;
   /** The bot ids the project page expected at the last build. */
   bots: string[];
   /** Something changed since it was built. */
@@ -789,40 +829,50 @@ type Kept = {
   applied: number;
   /** The bots changed while a build ran: their line is refreshed after it. */
   botsAgain: boolean;
+  /** The connection's fetch states last seen, without their progress: only a change of state rebuilds. */
+  fetchesSeen: string | null;
 };
 
 export type ProjectReports = ReturnType<typeof createProjectReports>;
 
 /**
- * The reports, kept per connection. A report is built when first asked for, and built again in the background when
+ * The reports, kept per brain. A report is built when first asked for, and built again in the background when
  * something it reads changes (`changed`, `brainChanged`, `fetchesChanged`) once it was asked for; each build ends
- * with `d.changed`. One build runs at a time per connection: asks while one runs share it, and what is asked during it
+ * with `d.changed`. One build runs at a time per brain: asks while one runs share it, and what is asked during it
  * (a change, a fresh ask) runs once after it. `fresh` (the person asks again) checks the sign-in and reads the tools
- * again. `botsChanged` refreshes only the bots line, and tells only when it changed.
+ * again. `botsChanged` refreshes only the bots line, and tells only when it changed. A kept report older than
+ * `REPORT_KEEP_MS` is given at once and built again behind it. A brain that is gone loses its report.
  */
 export function createProjectReports(d: ProjectReportDeps) {
   const kept = new Map<string, Kept>();
-  /** The fetch states last seen per connection, without their progress: only a change of state rebuilds. */
-  const fetchesSeen = new Map<string, string>();
 
-  const apply = (connectionId: string, k: Kept, seq: number, b: Built) => {
+  const tell = (k: Kept, brainId: string) => {
+    if (k.connectionId !== null)
+      tried(() => d.changed(k.connectionId!, brainId));
+  };
+
+  const apply = (brainId: string, k: Kept, seq: number, b: Built) => {
     if (seq < k.applied) return;
     k.applied = seq;
     k.report = b.report;
     k.bots = b.bots;
     k.built = true;
-    tried(() => d.changed(connectionId));
+    k.builtAt = d.now();
+    if (b.report) k.connectionId = b.report.connectionId;
+    tell(k, brainId);
+    // Gone: nothing is kept of it (the window has been told, and reads null).
+    if (b.gone && kept.get(brainId) === k && !k.next) kept.delete(brainId);
   };
 
   const start = (
-    connectionId: string,
+    brainId: string,
     k: Kept,
     o: { fresh: boolean; asked: boolean },
   ): Promise<ProjectReport | null> => {
     k.stale = false;
     const seq = ++k.seq;
-    const run = build(d, connectionId, o)
-      .then((b) => apply(connectionId, k, seq, b))
+    const run = build(d, brainId, o)
+      .then((b) => apply(brainId, k, seq, b))
       .catch((e: unknown) =>
         console.warn('[projects] the project report was not built', e),
       )
@@ -831,8 +881,8 @@ export function createProjectReports(d: ProjectReportDeps) {
         k.building = null;
         const next = k.next;
         k.next = null;
-        if (next) next.resolve(start(connectionId, k, next));
-        else if (k.botsAgain) refreshBots(connectionId, k);
+        if (next) next.resolve(start(brainId, k, next));
+        else if (k.botsAgain) refreshBots(brainId, k);
       });
     k.building = run;
     return run;
@@ -851,12 +901,14 @@ export function createProjectReports(d: ProjectReportDeps) {
     return k.next.done;
   };
 
-  const entry = (connectionId: string): Kept => {
-    let k = kept.get(connectionId);
+  const entry = (brainId: string): Kept => {
+    let k = kept.get(brainId);
     if (!k) {
       k = {
         built: false,
         report: null,
+        builtAt: 0,
+        connectionId: tried(() => d.brain(brainId))?.connectionId ?? null,
         bots: [],
         stale: false,
         building: null,
@@ -864,29 +916,35 @@ export function createProjectReports(d: ProjectReportDeps) {
         seq: 0,
         applied: 0,
         botsAgain: false,
+        fetchesSeen: null,
       };
-      kept.set(connectionId, k);
+      kept.set(brainId, k);
     }
     return k;
   };
 
-  const changed = (connectionId: string): void => {
-    const k = kept.get(connectionId);
+  /** Built longer ago than the keep: still given, and built again behind it. */
+  const old = (k: Kept) => k.built && d.now() - k.builtAt > REPORT_KEEP_MS;
+
+  const changed = (brainId: string): void => {
+    const k = kept.get(brainId);
     // Never asked for: built when it is.
     if (!k) return;
     k.stale = true;
     if (k.building) void queue(k, false, false);
-    else void start(connectionId, k, { fresh: false, asked: false });
+    else void start(brainId, k, { fresh: false, asked: false });
   };
 
   /** The bots line alone, from the bots' states now: the report is told only when the line changed. */
-  function refreshBots(connectionId: string, k: Kept): void {
+  function refreshBots(brainId: string, k: Kept): void {
     k.botsAgain = false;
     const report = k.report;
     if (!report || !k.bots.length) return;
+    const brain = tried(() => d.brain(brainId));
+    if (!brain) return changed(brainId);
     const seq = ++k.seq;
     const expected = k.bots;
-    void botStates(d, connectionId).then((states) => {
+    void botStates(d, brain).then((states) => {
       // A build began or ended meanwhile: it has the bots as they are.
       if (k.building || seq < k.applied || k.report !== report) return;
       const line = botsLine(expected, states);
@@ -895,36 +953,44 @@ export function createProjectReports(d: ProjectReportDeps) {
       const lines = report.lines.map((l) => (l.id === 'bots' ? line : l));
       k.applied = seq;
       k.report = { ...report, lines, summary: reportSummary(lines) };
-      tried(() => d.changed(connectionId));
+      tell(k, brainId);
     });
   }
 
   return {
-    /** The connection's report: the kept one while nothing changed, else built now. */
+    /**
+     * The brain's report: the kept one while nothing changed, else built now. One older than the keep is given at
+     * once while a plain rebuild starts behind it.
+     */
     report(
-      connectionId: string,
+      brainId: string,
       o: { fresh?: boolean } = {},
     ): Promise<ProjectReport | null> {
-      const k = entry(connectionId);
+      const k = entry(brainId);
       const fresh = !!o.fresh;
       if (k.building)
         return fresh || k.stale ? queue(k, fresh, fresh) : k.building;
-      if (k.built && !k.stale && !fresh) return Promise.resolve(k.report);
+      if (k.built && !k.stale && !fresh) {
+        const report = k.report;
+        if (old(k)) void start(brainId, k, { fresh: false, asked: false });
+        return Promise.resolve(report);
+      }
       // The first build of a view and "Check again" are a person's asks; a stale one rebuilt on an ask is not.
-      return start(connectionId, k, { fresh, asked: fresh || !k.built });
+      return start(brainId, k, { fresh, asked: fresh || !k.built });
     },
     /**
-     * Starts one plain build in the background when none was built or is under way (nothing waits for it; the report
-     * tells `d.changed` when done). Not a person's ask: no event, no sign-in re-probe, the tool keep is used.
+     * Starts one plain build in the background when none was built, or the kept one is older than the keep, and none
+     * is under way (nothing waits for it; the report tells `d.changed` when done). Not a person's ask: no event, no
+     * sign-in re-probe, the tool keep is used.
      */
-    warm(connectionId: string): void {
-      const k = entry(connectionId);
-      if (k.built || k.building) return;
-      void start(connectionId, k, { fresh: false, asked: false });
+    warm(brainId: string): void {
+      const k = entry(brainId);
+      if (k.building || (k.built && !old(k))) return;
+      void start(brainId, k, { fresh: false, asked: false });
     },
     /** The last report built, or null; never starts a build. */
-    kept: (connectionId: string): ProjectReport | null =>
-      kept.get(connectionId)?.report ?? null,
+    kept: (brainId: string): ProjectReport | null =>
+      kept.get(brainId)?.report ?? null,
     changed,
     /** Something every report reads changed: a sign-in, the setup check, the registered repositories. */
     changedAll(): void {
@@ -938,12 +1004,11 @@ export function createProjectReports(d: ProjectReportDeps) {
         else refreshBots(id, k);
       }
     },
-    /** A brain's files or its left-out list changed: the reports of the connections whose brain it is. */
+    /** A brain's files, its left-out list or its record changed (deleted, archived): its report. */
     brainChanged(brainId: string): void {
-      for (const id of kept.keys())
-        if (tried(() => d.brainOf(id))?.id === brainId) changed(id);
+      changed(brainId);
     },
-    /** The fetch queue moved: rebuilt when a repository's state changed, not for its progress. */
+    /** The fetch queue moved: the connection's reports are rebuilt when a repository's state changed, not its progress. */
     fetchesChanged(
       connectionId: string,
       states: Record<string, FetchState>,
@@ -952,9 +1017,11 @@ export function createProjectReports(d: ProjectReportDeps) {
         .map(([id, s]) => `${id}:${s.state}`)
         .sort()
         .join('\n');
-      if (fetchesSeen.get(connectionId) === seen) return;
-      fetchesSeen.set(connectionId, seen);
-      changed(connectionId);
+      for (const [id, k] of kept) {
+        if (k.connectionId !== connectionId || k.fetchesSeen === seen) continue;
+        k.fetchesSeen = seen;
+        changed(id);
+      }
     },
   };
 }

@@ -406,8 +406,9 @@ describe('BrainProject: This computer', () => {
       'brain:project:get': () => projectView({ repositories: [notHere] }),
       'project:report': () => ({
         connectionId: 'c1',
+        brainId: 'b1',
         at: '2026-12-21T10:00:00.000Z',
-        summary: 'fix',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
         lines: [
           {
             id: 'pages',

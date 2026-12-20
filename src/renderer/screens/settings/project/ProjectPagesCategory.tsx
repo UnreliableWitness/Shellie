@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { projectReady } from '../../../../shared/brain';
+import { projectBrainOf, projectReady } from '../../../../shared/brain';
 import {
   ROLE_WORDS,
   trackerWords,
@@ -77,7 +77,12 @@ export function ProjectPagesCategory({
 }) {
   const go = useStore((s) => s.go);
   const openInBrain = useStore((s) => s.openInBrain);
-  const brain = useActiveBrains().find((b) => b.connectionId === connection.id);
+  // The project's brain, by the one rule the New task screen and the project report use.
+  const brain = projectBrainOf(
+    useActiveBrains(),
+    connection.id,
+    connection.project,
+  );
   const ready = !!brain && projectReady(brain);
   const brainId = brain?.id ?? '';
   const load = useCallback(

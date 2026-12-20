@@ -340,8 +340,9 @@ describe('joining a brain with a project page', () => {
       ...afterJoin(() => ({ [API.identity]: { state: 'waiting' } })),
       'project:report': () => ({
         connectionId: 'made-1',
+        brainId: 'joined',
         at: '2026-12-21T10:00:00.000Z',
-        summary: 'fix',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
         lines: [
           {
             id: 'agent',
@@ -357,7 +358,10 @@ describe('joining a brain with a project page', () => {
     expect(
       await screen.findByText('This computer: 1 thing needs you.'),
     ).toBeVisible();
-    expect(calls(a, 'project:report').at(-1)?.args).toEqual(['made-1']);
+    expect(calls(a, 'project:report').at(-1)?.args).toEqual([
+      'made-1',
+      { brainId: 'joined' },
+    ]);
     await userEvent.click(
       screen.getByRole('button', { name: 'See what is missing' }),
     );

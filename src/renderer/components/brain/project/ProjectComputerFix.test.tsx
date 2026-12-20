@@ -1,10 +1,17 @@
-import { waitFor, within } from '@testing-library/react';
+import { act, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FetchState } from '../../../../shared/projectFetch';
 import { useStore } from '../../../store';
 import { setupSection } from '../../../test-helpers/projectComputerHarness';
 import { ProjectComputer } from './ProjectComputer';
+
+// The setup fix panel's terminal: a stand-in, as in the setup list's own tests.
+vi.mock('../../TerminalView', () => ({
+  TerminalView: ({ terminalId }: { terminalId: string }) => (
+    <div data-testid="terminal">{terminalId}</div>
+  ),
+}));
 import {
   apiFork,
   apiGo,
@@ -110,6 +117,62 @@ describe('This computer: fixes', () => {
       action: 'project-computer-fix',
       fix: 'setup-fix',
     });
+  });
+
+  it('when the setup check looked again after an install from here, the report is checked again too', async () => {
+    const user = userEvent.setup();
+    const t = setupSection(missing, {
+      'setup:cached': () => SETUP_WITH_NODE_MISSING,
+      'setup:fixes': () => [NODE_FIX],
+      'setup:run': () => ({
+        id: 't1',
+        kind: 'shell' as const,
+        label: 'Install',
+      }),
+    });
+    const s = await t.section();
+    const node = (await within(s).findByText(apiNode.text)).closest('li')!;
+    await user.click(
+      await within(node).findByRole('button', { name: 'Install' }),
+    );
+    const fresh = () =>
+      t
+        .calls('project:report')
+        .filter((a) => (a[1] as { fresh?: boolean })?.fresh);
+    expect(fresh()).toEqual([]);
+    await act(async () => {
+      t.fake.emit('setup:fixState', {
+        running: true,
+        step: 1,
+        outcome: null,
+        checkId: 'node',
+        commandLine: null,
+      } as never);
+      await Promise.resolve();
+    });
+    // While it runs, nothing is asked: the setup check looks again when it ends.
+    expect(fresh()).toEqual([]);
+    await act(async () => {
+      t.fake.emit('setup:fixState', {
+        running: false,
+        step: 1,
+        outcome: 'ok',
+        checkId: 'node',
+        commandLine: null,
+      } as never);
+      t.fake.emit('setup:changed', {
+        ...SETUP_WITH_NODE_MISSING,
+        checks: SETUP_WITH_NODE_MISSING.checks.map((c) =>
+          c.id === 'node'
+            ? { ...c, state: 'ok' as const, detail: '22.1.0' }
+            : c,
+        ),
+      });
+      await Promise.resolve();
+    });
+    await vi.waitFor(() =>
+      expect(fresh()).toEqual([['c1', { fresh: true, brainId: 'b1' }]]),
+    );
   });
 
   it('opens This computer for a setup fix it does not know', async () => {

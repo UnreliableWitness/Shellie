@@ -1111,6 +1111,15 @@ export function createHandlers(s: Services): Handlers {
       },
     });
 
+  /**
+   * A connection's sign-in was saved or proved good: the setup check's line for it is probed again (once the check has
+   * run), so the setup list and the project reports that read it say so without a Check again.
+   */
+  const signInChanged = (connectionId: string) => {
+    if (!setupCheck.cached()) return;
+    void setupCheck.recheck(`ado:${connectionId}`).catch(() => undefined);
+  };
+
   const verifyConnection = async (
     connectionId: string,
   ): Promise<Connection> => {
@@ -1125,6 +1134,7 @@ export function createHandlers(s: Services): Handlers {
       uniqueName,
     );
     connectionsChanged();
+    signInChanged(connectionId);
     return updated;
   };
 
@@ -1230,6 +1240,7 @@ export function createHandlers(s: Services): Handlers {
       uniqueName,
     );
     connectionsChanged();
+    signInChanged(saved.id);
     tel.event('connection.saved', {
       connections: s.connections.list().length,
       provider: saved.provider,

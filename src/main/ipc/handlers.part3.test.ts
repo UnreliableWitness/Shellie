@@ -7,6 +7,7 @@ import { renderTaskMd } from '../../shared/naming';
 import { KNOWN_TOOLS } from '../../shared/projectNeeds';
 import { MANUAL_URLS } from '../setup/recipes';
 import type { CreateTaskInput, Task } from '../../shared/types';
+import type { SetupReport } from '../../shared/setup';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { type AdoServer } from '../test-helpers/adoServer';
@@ -302,6 +303,32 @@ describe('handlers: connections', () => {
     expect(ok.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe('ok');
     expect((await h['connections:list']())[0].status).toBe('ok');
     expect(broadcasts.map((b) => b.event)).not.toContain('connections:changed');
+  });
+  it('a sign-in proved good again re-probes its setup line, so the project reports hear it', async () => {
+    const { h, server, broadcasts } = await harness(fakeCrypto(), {
+      runProbe: async () => ({ code: 1, stdout: '' }),
+    });
+    routeHealthyOrg(server);
+    const c = await h['connections:save']({
+      organizationUrl: `${server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    server.route('GET', '/unreliablewitness/_apis/connectionData', {
+      status: 401,
+      body: {},
+    });
+    await h['setup:check'](true);
+    routeHealthyOrg(server);
+    broadcasts.length = 0;
+    await h['connections:verify'](c.id);
+    await vi.waitFor(() => {
+      const last = broadcasts.filter((b) => b.event === 'setup:changed').at(-1)
+        ?.payload as SetupReport | undefined;
+      expect(last?.checks.find((x) => x.id === `ado:${c.id}`)?.state).toBe(
+        'ok',
+      );
+    });
   });
   it('removing a connection unlinks its repos', async () => {
     const { h, server, added } = await harness();

@@ -2,6 +2,7 @@ import {
   BrainsFileSchema,
   type Brain,
   type BrainsFile,
+  isProjectBrain,
 } from '../../shared/brain';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
@@ -29,10 +30,7 @@ export class BrainStore {
 
   /** The live brains of a project: an archived one is not any task's brain. */
   forProject(connectionId: string, project: string): Brain[] {
-    return this.list().filter(
-      (b) =>
-        b.connectionId === connectionId && b.project === project && !b.archived,
-    );
+    return this.list().filter((b) => isProjectBrain(b, connectionId, project));
   }
 
   async add(b: Brain): Promise<void> {

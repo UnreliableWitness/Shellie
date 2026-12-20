@@ -5,6 +5,9 @@ export const sleep = (ms: number): Promise<void> =>
 /** Yields to the event loop once, so long synchronous work does not starve IPC and timers. */
 export const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
+/** What a `withTimeout` gives back when the time ran out and the caller has no value of its own for it. */
+export const TIMED_OUT: unique symbol = Symbol('timed out');
+
 /**
  * `promise`, or `onTimeout()` when it has not settled within `ms`. The timer is always cleared, so a
  * settled promise never keeps the process alive.
