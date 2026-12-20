@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSave, ProjectView } from '../../../../shared/projectView';
@@ -277,29 +277,64 @@ describe('BrainProject', () => {
     expect((await api.findByRole('alert')).textContent).toBe(
       'A project or repository page has a change that is not committed; keep or undo it first.',
     );
+    // Reading the page again does not help here: no Load again, and the edit stays.
+    expect(api.queryByRole('button', { name: 'Load again' })).toBeNull();
+    expect(
+      (api.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement).checked,
+    ).toBe(true);
   });
 
-  it('after a refused save, Load again drops the edit and reads the view anew', async () => {
+  it('keeps the base an edit started from when the view reloads with a colleague’s change', async () => {
     let n = 0;
-    const { fake } = setup(
-      projectView({ repositories: [viewRepo()] }),
-      undefined,
-      {
-        'brain:project:get': () => {
-          n++;
-          return projectView({
-            repositories: [
-              viewRepo(n > 1 ? { summary: 'Changed by a colleague.' } : {}),
-            ],
-          });
-        },
-        'brain:project:save': () => {
+    const { fake } = setup(projectView(), undefined, {
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(
+              ++n > 1 ? { facts: repoFacts({ defaultBranch: 'develop' }) } : {},
+            ),
+          ],
+        }),
+    });
+    const api = within(await card('api'));
+    await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(n).toBe(2));
+    // The edit is the person's: the reload neither undoes it nor moves its base.
+    expect(
+      (api.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement).checked,
+    ).toBe(true);
+    await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    const sent = saves(fake)[0][1].repositories[0];
+    expect(sent.base).toEqual(repoFacts());
+    expect(sent.facts).toEqual(repoFacts({ role: 'sample' }));
+  });
+
+  it('after a colleague changed the same field, Load again keeps the person’s changes over the new facts', async () => {
+    let n = 0;
+    const { fake } = setup(projectView(), undefined, {
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(
+              ++n > 1
+                ? {
+                    summary: 'Changed by a colleague.',
+                    facts: repoFacts({ role: 'reference' }),
+                  }
+                : {},
+            ),
+          ],
+        }),
+      'brain:project:save': () => {
+        if (n < 2)
           throw new Error(
             "api's role changed while you were editing. Open it again.",
           );
-        },
+        return { saved: ['wiki/shellie-repo-api.md'], note: null };
       },
-    );
+    });
     const api = within(await card('api'));
     await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
     await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
@@ -313,13 +348,99 @@ describe('BrainProject', () => {
       ).toBe('Changed by a colleague.'),
     );
     expect(
-      (api.getByRole('radio', { name: /^Work/ }) as HTMLInputElement).checked,
+      (api.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement).checked,
     ).toBe(true);
     expect(api.queryByRole('alert')).toBeNull();
-    expect(api.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(2));
+    const sent = saves(fake)[1][1].repositories[0];
+    expect(sent.base).toEqual(repoFacts({ role: 'reference' }));
+    expect(sent.facts).toEqual(repoFacts({ role: 'sample' }));
+    expect(sent.summary).toBe('Changed by a colleague.');
+  });
+
+  it('keeps a saved edit until the new view arrives', async () => {
+    let n = 0;
+    setup(projectView(), undefined, {
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(++n > 1 ? { facts: repoFacts({ role: 'sample' }) } : {}),
+          ],
+        }),
+    });
+    const api = within(await card('api'));
+    await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
+    await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(n).toBe(2));
     expect(
-      fake.calls.filter((c) => c.channel === 'brain:project:get').length,
-    ).toBe(2);
+      (api.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement).checked,
+    ).toBe(true);
+    await waitFor(() =>
+      expect(api.queryByRole('button', { name: 'Save changes' })).toBeNull(),
+    );
+  });
+
+  it('shows what the save says beside saved as one quiet line under the card', async () => {
+    setup(projectView({ repositories: [viewRepo()] }), undefined, {
+      'brain:project:save': () => ({
+        saved: ['wiki/shellie-repo-api.md'],
+        note: 'The page is saved; the brain’s index does not list it yet.',
+      }),
+    });
+    const api = within(await card('api'));
+    await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
+    await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+    expect((await api.findByRole('status')).textContent).toBe(
+      'The page is saved; the brain’s index does not list it yet.',
+    );
+    expect(api.queryByRole('alert')).toBeNull();
+  });
+
+  it('tells two repositories with the same name apart, on cards and in relations', async () => {
+    const acme = viewRepo({
+      path: 'wiki/shellie-repo-api.md',
+      facts: repoFacts({ address: 'https://github.com/acme/api.git' }),
+    });
+    const contoso = viewRepo({
+      path: 'wiki/shellie-repo-api-2.md',
+      facts: repoFacts({ address: 'https://github.com/contoso/api.git' }),
+    });
+    const { fake } = setup(projectView({ repositories: [acme, contoso, web] }));
+    const a = within(await card('acme/api'));
+    expect(screen.getByRole('region', { name: 'Repository contoso/api' }));
+    expect(screen.getByRole('region', { name: 'Repository web' }));
+    expect(a.getByRole('checkbox', { name: 'Calls contoso/api' })).toBeTruthy();
+    // A new page's title is still the repository's own name.
+    await userEvent.click(a.getByRole('radio', { name: /^Sample/ }));
+    await userEvent.click(a.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    expect(saves(fake)[0][1].repositories[0].name).toBe('api');
+  });
+
+  it('moves focus to the new Tool field, and back to Add a need after Remove', async () => {
+    setup(projectView({ repositories: [viewRepo()] }));
+    const api = within(await card('api'));
+    await userEvent.click(api.getByRole('button', { name: 'Add a need' }));
+    expect(document.activeElement).toBe(api.getByLabelText('Tool 1'));
+    await userEvent.click(api.getByRole('button', { name: 'Remove need 1' }));
+    expect(document.activeElement).toBe(
+      api.getByRole('button', { name: 'Add a need' }),
+    );
+  });
+
+  it('says from when it shows the project when reading it again fails', async () => {
+    let n = 0;
+    const { fake } = setup(projectView(), undefined, {
+      'brain:project:get': () => {
+        if (++n > 1) throw new Error('offline');
+        return projectView({ repositories: [viewRepo()] });
+      },
+    });
+    await card('api');
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    expect(await screen.findByText(/Showing the project as of/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Repository api' })).toBeTruthy();
   });
 
   it('names a repository by its own name, from its address, and titles a new page with it', async () => {

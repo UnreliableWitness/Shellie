@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import {
   RELATIONS,
   type RepositoryFacts,
@@ -61,6 +61,7 @@ export function ProjectRepository({
   hiddenOthers,
   busy,
   error,
+  note,
   onEdit,
   onUndo,
   onSave,
@@ -77,13 +78,27 @@ export function ProjectRepository({
   hiddenOthers: boolean;
   busy: boolean;
   error: string | null;
+  /** What the last save said beside "saved", as one quiet line. */
+  note: string | null;
   onEdit: (next: RepositoryDraft) => void;
   onUndo: () => void;
   onSave: () => void;
   onOpenPage: () => void;
-  onLoadAgain: () => void;
+  /** Offered only after a refusal that reading the page again can help with. */
+  onLoadAgain?: () => void;
 }) {
   const id = useId();
+  // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
+  const focusNext = useRef<'tool' | 'add' | null>(null);
+  const addNeed = useRef<HTMLButtonElement>(null);
+  const needCount = draft?.facts.needs.length ?? 0;
+  useEffect(() => {
+    const to = focusNext.current;
+    focusNext.current = null;
+    if (to === 'add') addNeed.current?.focus();
+    if (to === 'tool')
+      document.getElementById(`${id}-tool-${needCount - 1}`)?.focus();
+  }, [needCount, id]);
   const proposed = repo.state === 'proposed';
   const facts = draft?.facts;
   const set = (over: Partial<RepositoryFacts>) =>
@@ -121,7 +136,7 @@ export function ProjectRepository({
           </span>
         )}
         <span className="muted small">{HERE_WORDS[repo.here]}</span>
-        <span className="brain-ontology-spacer" />
+        <span className="brain-project-spacer" />
         {!proposed && (
           <button
             type="button"
@@ -183,6 +198,7 @@ export function ProjectRepository({
             {facts.needs.map((n, i) => (
               <div key={i} className="brain-project-need">
                 <input
+                  id={`${id}-tool-${i}`}
                   className="field"
                   aria-label={`Tool ${i + 1}`}
                   placeholder="Tool, such as node"
@@ -200,20 +216,23 @@ export function ProjectRepository({
                   type="button"
                   className="btn btn-ghost btn-sm"
                   aria-label={`Remove need ${i + 1}`}
-                  onClick={() =>
-                    set({ needs: facts.needs.filter((_, j) => j !== i) })
-                  }
+                  onClick={() => {
+                    focusNext.current = 'add';
+                    set({ needs: facts.needs.filter((_, j) => j !== i) });
+                  }}
                 >
                   Remove
                 </button>
               </div>
             ))}
             <button
+              ref={addNeed}
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={() =>
-                set({ needs: [...facts.needs, { tool: '', range: '' }] })
-              }
+              onClick={() => {
+                focusNext.current = 'tool';
+                set({ needs: [...facts.needs, { tool: '', range: '' }] });
+              }}
             >
               Add a need
             </button>
@@ -306,34 +325,41 @@ export function ProjectRepository({
           </div>
         </>
       )}
+      {note && (
+        <p className="brain-project-note muted small" role="status">
+          {note}
+        </p>
+      )}
       {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
     </section>
   );
 }
 
 /**
- * A refused save, in the save's own words, with Load again: the card's edit is dropped and the view read anew (a
- * colleague may have changed the page meanwhile).
+ * A refused save, in the save's own words. After a refusal about a colleague's change, Load again reads the page anew
+ * and keeps what the person changed; any other refusal keeps the edit as it is.
  */
 export function SaveRefused({
   text,
   onLoadAgain,
 }: {
   text: string;
-  onLoadAgain: () => void;
+  onLoadAgain?: () => void;
 }) {
   return (
-    <div className="brain-ontology-note small">
+    <div className="brain-project-note small">
       <p className="brain-error" role="alert">
         {text}
       </p>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        onClick={onLoadAgain}
-      >
-        Load again
-      </button>
+      {onLoadAgain && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onLoadAgain}
+        >
+          Load again
+        </button>
+      )}
     </div>
   );
 }
