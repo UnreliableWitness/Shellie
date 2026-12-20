@@ -7,20 +7,32 @@ const SCHEMES = new Set(['http', 'https', 'ssh', 'git', 'git+ssh']);
 const SSH_SCHEMES = new Set(['ssh', 'git+ssh']);
 
 const TOKEN_PREFIX =
-  /^(gh[pousr]_|github_pat_|glpat-|gldt-|glcbt-|glrt-|ATBB|xox[abprs]-|sk-)/;
+  /^(gh[pousr]_|github_pat_|glpat-|gldt-|glcbt-|glrt-|ATBB|xox[abprs]-|sk-|AKIA[0-9A-Z]{12,}|-----BEGIN)/;
 
-/** One word of a name that reads like a token: a known prefix, or a long run that mixes letters and digits. */
-const tokenWord = (s: string): boolean =>
-  TOKEN_PREFIX.test(s) ||
-  (/^[A-Za-z0-9_\-+/=.~%]{32,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s));
+/** A GUID, with or without its braces: an id in a name, never a token. */
+const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
- * A sign-in name that reads like a token or holds one: any of its parts, split on spaces and `:=,;"'()`, has a known
- * prefix or is a long run that mixes letters and digits ("npm ghp_…" and "token: ghp_…" are refused; a name like
- * `npm-feed-contoso-internal-packages` is not one). Not for addresses: see `checkAddress`.
+ * One part of a name that has a token's shape: a known prefix, or a long run (40 or more) of letters and digits mixed,
+ * with no dot (a host name or an address) and no GUID in it. A version, a word or a host name is not one.
+ */
+const tokenWord = (s: string): boolean =>
+  TOKEN_PREFIX.test(s) ||
+  (/^[A-Za-z0-9_\-+/=~%]{40,}$/.test(s) &&
+    /\d/.test(s) &&
+    /[A-Za-z]/.test(s) &&
+    !GUID.test(s));
+
+/**
+ * A sign-in name that holds a token: any of its parts, split on spaces and `:=,;"'()`, has a token's shape
+ * (`tokenWord`). So "npm ghp_…" and "token: ghp_…" are refused, and "NuGet <a GUID>", "npm https://pkgs.dev.azure.com/…"
+ * or "Node 22.11.0" are names. Not for addresses: see `checkAddress`.
  */
 export const looksLikeToken = (s: string): boolean =>
   s.split(/[\s:=,;"'()]+/).some((part) => part !== '' && tokenWord(part));
+
+/** What the screens say in place of a sign-in name that looks like a token: the text itself is never shown. */
+export const TOKEN_LIKE_NAME = 'a name that looks like a token';
 
 /** Prefixes that only a token starts with: a path segment or ssh user name starting so is refused. */
 const ADDRESS_TOKEN_PREFIX = /^(gh[pousr]_|github_pat_|glpat-|gldt-)/;

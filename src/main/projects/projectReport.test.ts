@@ -370,15 +370,23 @@ describe('buildProjectReport', () => {
 
     it('every sign-in the page names beyond the tracker’s is the person’s to check, named as written', async () => {
       const { d } = deps({
+        // A page written by hand with a token in a sign-in's name: read, never quoted.
         pages: pagesOf(
-          projectFacts({
-            signIns: [
-              'azure devops CONTOSO',
-              'npm registry',
-              'NPM Registry',
-              'Vault',
-            ],
-          }),
+          writeProjectPage(
+            projectFacts({
+              signIns: [
+                'azure devops CONTOSO',
+                'npm registry',
+                'NPM Registry',
+                'Vault',
+                'TOKEN-HERE',
+              ],
+            }),
+            TODAY,
+          ).replace(
+            'TOKEN-HERE',
+            'npm ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+          ),
           {},
         ),
       });
@@ -395,9 +403,15 @@ describe('buildProjectReport', () => {
           'Check this yourself: npm registry.',
         ],
         ['sign-in:vault', 'self-check', 'Check this yourself: Vault.'],
+        [
+          'sign-in:token-1',
+          'self-check',
+          'Check this yourself: a name that looks like a token.',
+        ],
       ]);
+      expect(JSON.stringify(r)).not.toContain('ghp_');
       expect(r?.summary).toEqual({
-        text: '2 things to check yourself.',
+        text: '3 things to check yourself.',
         open: true,
         toLookAt: true,
       });
@@ -1674,6 +1688,69 @@ describe('process cost', () => {
     await t.quiet();
     expect(t.since().builds).toBe(2);
     expect(node()).toBe(before + 1);
+  });
+
+  it('one Check again whose sign-in re-probe tells every report: exactly one fresh build, no loop', async () => {
+    const t = await costly();
+    let rechecks = 0;
+    // The sign-in was refused before; the re-probe finds it fixed and, as main's broadcast does, tells the reports.
+    t.d.setup = async () =>
+      setupWith(
+        ...goodSetup().checks.map((c) =>
+          c.id === `ado:${CONN}` ? { ...c, state: 'refused' as const } : c,
+        ),
+      );
+    t.d.recheckSignIn = async () => {
+      rechecks++;
+      const r = goodSetup();
+      reportsHear(t.reports, 'setup:changed', r);
+      return r;
+    };
+    await t.reports.report('b1', { fresh: true });
+    await t.quiet();
+    expect(rechecks).toBe(1);
+    // The fresh build read the newest setup itself: no plain rebuild of b1. b2 (another connection) reads the same
+    // agent and tool lines, unchanged: nothing.
+    expect(t.since().builds).toBe(1);
+  });
+
+  it('a setup change during a Check again that the build did not read gives one plain rebuild after it', async () => {
+    const t = await costly();
+    let release: () => void = () => {};
+    t.d.recheckSignIn = async () => {
+      await new Promise<void>((r) => (release = r));
+      return goodSetup();
+    };
+    const asked = t.reports.report('b1', { fresh: true });
+    await vi.waitFor(() => expect(release).not.toBe(undefined));
+    await new Promise((r) => setTimeout(r, 10));
+    // Node was installed meanwhile: a line the fresh build will not have read.
+    const nodeNew = setupWith(
+      ...goodSetup().checks.map((c) =>
+        c.id === 'node' ? { ...c, detail: '23.0.0' } : c,
+      ),
+    );
+    t.reports.setupChanged(goodSetup());
+    t.reports.setupChanged(nodeNew);
+    release();
+    await asked;
+    await t.quiet();
+    // b1: the fresh build and one plain one after it; b2: one plain rebuild for the node line.
+    expect(t.since().builds).toBe(3);
+  });
+
+  it('dispose drops every waiting rebuild and background build: nothing starts after quit', async () => {
+    const t = await costly();
+    t.d.limits = { ...t.d.limits, settleMs: 40, warmMs: 40 };
+    const reports = createProjectReports(t.d);
+    await reports.report('b1');
+    const before = t.since().builds;
+    reports.brainChanged('b1');
+    reports.warm('b2');
+    reports.dispose();
+    reports.brainChanged('b1');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(t.since().builds).toBe(before);
   });
 
   it('an unreadable tool is kept two minutes for plain rebuilds, never for a fresh ask', async () => {

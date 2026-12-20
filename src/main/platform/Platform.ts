@@ -1,10 +1,10 @@
 import type { AgentId } from '../../shared/agents';
 import type { SetupWay } from '../../shared/setup';
 
-/** `env` is merged over the process environment by every caller that starts the command. */
 /** Apple's stand-in for a tool on a Mac (see `Platform.appleStub`). */
 export type AppleStub = { path: string; lookup: Command; guard: Command };
 
+/** `env` is merged over the process environment by every caller that starts the command. */
 export type Command = {
   command: string;
   args: string[];

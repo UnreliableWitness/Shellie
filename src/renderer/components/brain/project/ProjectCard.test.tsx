@@ -152,6 +152,26 @@ describe('the project card: sign-ins and bots', () => {
     ]);
   });
 
+  it('a page whose sign-in looks like a token loads; the name is never shown, and Remove takes it off', async () => {
+    const token = 'ghp_' + 'b'.repeat(36);
+    const { fake } = setup(
+      view({ signIns: ['Azure DevOps acme', `npm ${token}`] }),
+    );
+    const card = await projectCard();
+    expect(card.getByText('a name that looks like a token')).toBeTruthy();
+    expect(document.body.textContent).not.toContain(token);
+    await userEvent.click(
+      card.getByRole('button', {
+        name: 'Remove sign-in a name that looks like a token',
+      }),
+    );
+    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    expect(saves(fake)[0].project?.facts.signIns).toEqual([
+      'Azure DevOps acme',
+    ]);
+  });
+
   it('refuses a sign-in that looks like a token, or is listed already, in place', async () => {
     setup();
     const card = await projectCard();

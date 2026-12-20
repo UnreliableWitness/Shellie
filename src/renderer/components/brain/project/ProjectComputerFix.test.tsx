@@ -119,7 +119,7 @@ describe('This computer: fixes', () => {
     });
   });
 
-  it('when the setup check looked again after an install from here, the report is checked again too', async () => {
+  it('an install from here, in the real event order, makes no report call: main rebuilds and says so', async () => {
     const user = userEvent.setup();
     const t = setupSection(missing, {
       'setup:cached': () => SETUP_WITH_NODE_MISSING,
@@ -135,44 +135,60 @@ describe('This computer: fixes', () => {
     await user.click(
       await within(node).findByRole('button', { name: 'Install' }),
     );
-    const fresh = () =>
+    const reportCalls = () => t.calls('project:report').length;
+    const before = reportCalls();
+    const nodeOk = {
+      ...SETUP_WITH_NODE_MISSING,
+      checks: SETUP_WITH_NODE_MISSING.checks.map((c) =>
+        c.id === 'node' ? { ...c, state: 'ok' as const, detail: '22.1.0' } : c,
+      ),
+    };
+    const fixState = (running: boolean) =>
+      t.fake.emit('setup:fixState', {
+        running,
+        step: 1,
+        outcome: running ? null : 'ok',
+        checkId: 'node',
+        commandLine: null,
+      } as never);
+    // As SetupFixes runs it: the step's recheck (setup:changed) while the run still says running, then the end.
+    await act(async () => {
+      fixState(true);
+      t.fake.emit('setup:changed', nodeOk);
+      fixState(false);
+      await Promise.resolve();
+    });
+    // Later setup changes, with the finished panel still open: still nothing asked.
+    for (let i = 0; i < 3; i++)
+      await act(async () => {
+        t.fake.emit('setup:changed', { ...nodeOk });
+        await Promise.resolve();
+      });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reportCalls()).toBe(before);
+    // Main rebuilt the report: the card follows it.
+    await t.rebuilt(reportOf([pages, { ...apiNode, state: 'ok', fix: null }]));
+    expect(t.calls('project:report').length).toBe(before + 1);
+    expect(
       t
         .calls('project:report')
-        .filter((a) => (a[1] as { fresh?: boolean })?.fresh);
-    expect(fresh()).toEqual([]);
-    await act(async () => {
-      t.fake.emit('setup:fixState', {
-        running: true,
-        step: 1,
-        outcome: null,
-        checkId: 'node',
-        commandLine: null,
-      } as never);
-      await Promise.resolve();
+        .some((a) => (a[1] as { fresh?: boolean })?.fresh),
+    ).toBe(false);
+  });
+
+  it('setup events alone never make the screen ask for a report', async () => {
+    const t = setupSection(missing, {
+      'setup:cached': () => SETUP_WITH_NODE_MISSING,
     });
-    // While it runs, nothing is asked: the setup check looks again when it ends.
-    expect(fresh()).toEqual([]);
-    await act(async () => {
-      t.fake.emit('setup:fixState', {
-        running: false,
-        step: 1,
-        outcome: 'ok',
-        checkId: 'node',
-        commandLine: null,
-      } as never);
-      t.fake.emit('setup:changed', {
-        ...SETUP_WITH_NODE_MISSING,
-        checks: SETUP_WITH_NODE_MISSING.checks.map((c) =>
-          c.id === 'node'
-            ? { ...c, state: 'ok' as const, detail: '22.1.0' }
-            : c,
-        ),
+    await t.section();
+    const before = t.calls('project:report').length;
+    for (let i = 0; i < 5; i++)
+      await act(async () => {
+        t.fake.emit('setup:changed', { ...SETUP_WITH_NODE_MISSING });
+        await Promise.resolve();
       });
-      await Promise.resolve();
-    });
-    await vi.waitFor(() =>
-      expect(fresh()).toEqual([['c1', { fresh: true, brainId: 'b1' }]]),
-    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.calls('project:report').length).toBe(before);
   });
 
   it('opens This computer for a setup fix it does not know', async () => {

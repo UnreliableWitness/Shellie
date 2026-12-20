@@ -255,7 +255,7 @@ describe('looksLikeToken', () => {
       'glcbt-x',
       'glrt-x',
       'ATBBx',
-      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
+      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0',
     ])
       expect(looksLikeToken(t), t).toBe(true);
     for (const n of [
@@ -279,7 +279,10 @@ describe('looksLikeToken', () => {
       '(ghp_abc)',
       'a;ghp_abc',
       `Azure DevOps ${pat}`,
-      'npm a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
+      'npm a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0',
+      'gho_abc',
+      'AWS AKIAIOSFODNN7EXAMPLE',
+      'key -----BEGIN',
     ])
       expect(looksLikeToken(t), t).toBe(true);
     for (const n of [
@@ -287,6 +290,12 @@ describe('looksLikeToken', () => {
       'npm: contoso-feed',
       'GitHub acme (board 3)',
       'Azure DevOps contoso, NuGet feed',
+      // A GUID, an address with digits, a version, a host name, an ordinary word.
+      'NuGet 3f2504e0-4f89-11d3-9a0c-0305e82c3301',
+      'npm https://pkgs.dev.azure.com/contoso/_packaging/feed1/npm/registry/',
+      'Node 22.11.0',
+      'registry.npmjs.org',
+      'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8',
     ])
       expect(looksLikeToken(n), n).toBe(false);
   });

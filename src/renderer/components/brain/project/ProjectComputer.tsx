@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ReportLine } from '../../../../shared/projectReport';
 import { useStore } from '../../../store';
@@ -85,14 +85,7 @@ function Section({ connectionId, brainId, fetches }: Props) {
   // The person's fold, for as long as the view is open; null follows the summary.
   const [folded, setFolded] = useState<boolean | null>(null);
   const linesId = useId();
-  // A fix run from this card ended and the setup check looked again: the report looks again too (the tools fresh).
-  const seenSetup = useRef(setup.report);
-  const fixDone = setupFix.run !== null && !setupFix.busy;
-  useEffect(() => {
-    if (setup.report === seenSetup.current) return;
-    seenSetup.current = setup.report;
-    if (fixDone) again();
-  }, [setup.report, fixDone, again]);
+
   if (!connectionId) return null;
   if (report === null)
     return <p className="brain-project-note muted small">{NO_REPORT}</p>;

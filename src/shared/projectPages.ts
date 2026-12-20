@@ -123,11 +123,8 @@ const ProjectSchema = z.looseObject({
     },
     { error: missingOr('must be a mapping with kind and its address') },
   ),
-  signIns: list(
-    text().refine((s) => !looksLikeToken(s), {
-      message: "looks like a token; write the sign-in's name only",
-    }),
-  ),
+  // A name that looks like a token is read (the card removes it, Health flags it) and never written: `writeProjectPage`.
+  signIns: list(text()),
   bots: list(
     z
       .string({ error: 'must be text' })
@@ -631,6 +628,14 @@ function checked<F>(
  * A caller that writes several pages builds every page first and writes only when all of them succeed.
  */
 export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
+  const token = facts.signIns.findIndex((n) => looksLikeToken(n));
+  if (token >= 0)
+    throw new PageNotWritten('project', [
+      {
+        field: `signIns.${token + 1}`,
+        message: `Sign-in ${token + 1} looks like a token; write the sign-in's name only.`,
+      },
+    ]);
   return checked(
     'project',
     writePage('project', facts.name, projectFields, facts, o, readProjectPage),

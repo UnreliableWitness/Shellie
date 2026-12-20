@@ -33,7 +33,11 @@ import {
   type ReportLine,
   type ReportState,
 } from '../../shared/projectReport';
-import { remoteIdentity } from '../../shared/remoteIdentity';
+import {
+  looksLikeToken,
+  remoteIdentity,
+  TOKEN_LIKE_NAME,
+} from '../../shared/remoteIdentity';
 import {
   isProblem,
   type SetupCheck,
@@ -240,12 +244,16 @@ function otherSignInLines(facts: ProjectFacts): ReportLine[] {
     if (!name || sameName(name, tracker) || seen.some((s) => sameName(s, name)))
       continue;
     seen.push(name);
+    // A name that looks like a token is never put in a sentence.
+    const token = looksLikeToken(name);
     out.push({
-      id: `sign-in:${name.toLowerCase()}`,
+      id: token
+        ? `sign-in:token-${out.filter((l) => l.id.startsWith('sign-in:token-')).length + 1}`
+        : `sign-in:${name.toLowerCase()}`,
       about: 'sign-in',
       state: 'self-check',
-      text: `Check this yourself: ${name}.`,
-      fix: null,
+      text: `Check this yourself: ${token ? TOKEN_LIKE_NAME : name}.`,
+      fix: token ? { kind: 'open-project-view' } : null,
     });
   }
   return out;
@@ -894,6 +902,8 @@ type Kept = {
   setupSeen: string | null;
   /** The build under way is a fresh one: it re-probes the sign-in and reads the newest setup report itself. */
   freshRun: boolean;
+  /** The setup check changed while that fresh build ran: compared with what it read once it ends. */
+  setupDuring: SetupReport | null;
   /** A rebuild from events, waiting for them to be quiet: when the first came, and its timer. */
   settle: { since: number; timer: ReturnType<typeof setTimeout> } | null;
   /** The New task screen's background build, waiting to start. */
@@ -918,6 +928,8 @@ export function createProjectReports(d: ProjectReportDeps) {
       tried(() => d.changed(k.connectionId!, brainId));
   };
 
+  /** Set at quit: no timer starts a build any more. */
+  let disposed = false;
   /** The setup check's report last heard: which of its tool lines changed. */
   let setupHeard: SetupReport | null = null;
 
@@ -961,6 +973,15 @@ export function createProjectReports(d: ProjectReportDeps) {
       .finally(() => {
         k.building = null;
         k.freshRun = false;
+        // A setup change during a fresh build: one plain rebuild after it, only when the build read something else.
+        const during = k.setupDuring;
+        k.setupDuring = null;
+        if (
+          during &&
+          k.connectionId !== null &&
+          k.setupSeen !== setupPrint(during, k.connectionId)
+        )
+          void queue(k, false, false);
         const next = k.next;
         k.next = null;
         if (next) next.resolve(start(brainId, k, next));
@@ -1001,6 +1022,7 @@ export function createProjectReports(d: ProjectReportDeps) {
         fetchesSeen: null,
         setupSeen: null,
         freshRun: false,
+        setupDuring: null,
         settle: null,
         warm: null,
       };
@@ -1022,8 +1044,9 @@ export function createProjectReports(d: ProjectReportDeps) {
     // Never asked for: built when it is.
     if (!k) return;
     k.stale = true;
+    if (disposed) return;
     if (k.building) return void queue(k, false, false);
-    const now = Date.now();
+    const now = d.now();
     const since = k.settle?.since ?? now;
     if (k.settle) clearTimeout(k.settle.timer);
     const wait = Math.max(
@@ -1034,6 +1057,7 @@ export function createProjectReports(d: ProjectReportDeps) {
       since,
       timer: setTimeout(() => {
         k.settle = null;
+        if (disposed) return;
         if (k.building) void queue(k, false, false);
         else void start(brainId, k, { fresh: false, asked: false });
       }, wait),
@@ -1094,13 +1118,18 @@ export function createProjectReports(d: ProjectReportDeps) {
       // After a short wait, reading one tool at a time: the person is about to start a task.
       k.warm = setTimeout(() => {
         k.warm = null;
-        if (k.building || (k.built && !old(k))) return;
+        if (disposed || k.building || (k.built && !old(k))) return;
         void start(brainId, k, {
           fresh: false,
           asked: false,
           oneAtATime: true,
         });
       }, d.limits?.warmMs ?? WARM_MS);
+    },
+    /** Quit: every waiting rebuild and background build is dropped; nothing starts after this. */
+    dispose(): void {
+      disposed = true;
+      for (const k of kept.values()) unwait(k);
     },
     /** The last report built, or null; never starts a build. */
     kept: (brainId: string): ProjectReport | null =>
@@ -1112,7 +1141,7 @@ export function createProjectReports(d: ProjectReportDeps) {
     },
     /**
      * The setup check's report changed: a tool it reads that changed is read again, and only the reports whose lines
-     * of it changed are rebuilt (never one a fresh build is making: it read the newest itself).
+     * of it changed are rebuilt. One a fresh build is making is compared when that build ends (once, plain).
      */
     setupChanged(setup: SetupReport): void {
       for (const id of SETUP_TOOLS) {
@@ -1127,7 +1156,12 @@ export function createProjectReports(d: ProjectReportDeps) {
       }
       setupHeard = setup;
       for (const [id, k] of kept) {
-        if (k.freshRun || k.connectionId === null) continue;
+        if (k.connectionId === null) continue;
+        // A fresh build reads the newest itself: compared when it ends, never a second build beside it.
+        if (k.freshRun) {
+          k.setupDuring = setup;
+          continue;
+        }
         if (k.setupSeen === setupPrint(setup, k.connectionId)) continue;
         changed(id);
       }

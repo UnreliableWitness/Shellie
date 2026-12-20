@@ -35,14 +35,40 @@ export async function configFileFor(repoPath: string): Promise<string | null> {
 type BaseGit = Pick<GitClient, 'defaultBaseRef' | 'currentBranch'>;
 let defaultGit: GitClient | undefined;
 
-/** The repo's own default branch (origin/HEAD, main, master, ...), for a config that sets no `base`. */
+/** How long a repository's default branch is kept: every screen and handler that loads a config asks for it. */
+export const BASE_KEEP_MS = 30_000;
+/** Per git client, per folder: the answer (or the read under way) and when it was asked. */
+const baseKept = new WeakMap<
+  BaseGit,
+  Map<string, { at: number; branch: Promise<string> }>
+>();
+
+/**
+ * The repo's own default branch (origin/HEAD, main, master, ...), for a config that sets no `base`. Kept for
+ * `BASE_KEEP_MS` per folder, and shared by reads that arrive together: a fetched repository is loaded by several
+ * callers at once, each of which would start up to five git processes.
+ */
 async function defaultBaseBranch(
   repoPath: string,
   git: BaseGit = (defaultGit ??= new GitClient()),
 ): Promise<string> {
-  const ref = await git.defaultBaseRef(repoPath);
-  if (ref === 'HEAD') return (await git.currentBranch(repoPath)) ?? 'main';
-  return ref.replace(/^origin\//, '');
+  let kept = baseKept.get(git);
+  if (!kept) baseKept.set(git, (kept = new Map()));
+  const now = Date.now();
+  const hit = kept.get(repoPath);
+  if (hit && now - hit.at < BASE_KEEP_MS) return hit.branch;
+  const branch = (async () => {
+    const ref = await git.defaultBaseRef(repoPath);
+    if (ref === 'HEAD') return (await git.currentBranch(repoPath)) ?? 'main';
+    return ref.replace(/^origin\//, '');
+  })();
+  const entry = { at: now, branch };
+  kept.set(repoPath, entry);
+  // A failure is never kept.
+  branch.catch(() => {
+    if (kept.get(repoPath) === entry) kept.delete(repoPath);
+  });
+  return branch;
 }
 
 export async function loadShellieConfig(

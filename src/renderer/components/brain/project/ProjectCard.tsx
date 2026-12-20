@@ -5,7 +5,10 @@ import {
   type ProjectFacts,
 } from '../../../../shared/projectPages';
 import type { ProjectView } from '../../../../shared/projectView';
-import { looksLikeToken } from '../../../../shared/remoteIdentity';
+import {
+  looksLikeToken,
+  TOKEN_LIKE_NAME,
+} from '../../../../shared/remoteIdentity';
 import { trackBrain } from '../brainActions';
 import { SaveRefused } from './ProjectRepository';
 
@@ -135,19 +138,25 @@ export function ProjectCard({
             <span className="small">Sign-ins this project needs</span>
             {draft.signIns.length ? (
               <ul className="brain-project-list brain-project-names small">
-                {draft.signIns.map((s) => (
-                  <li key={s}>
-                    <span>{s}</span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      aria-label={`Remove sign-in ${s}`}
-                      onClick={() => removeSignIn(s)}
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
+                {draft.signIns.map((s) => {
+                  // A name that looks like a token is never shown: only removed.
+                  const shown = looksLikeToken(s) ? TOKEN_LIKE_NAME : s;
+                  return (
+                    <li key={s}>
+                      <span className={shown === s ? undefined : 'brain-error'}>
+                        {shown}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-label={`Remove sign-in ${shown}`}
+                        onClick={() => removeSignIn(s)}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <span className="muted small">None</span>

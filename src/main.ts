@@ -2975,6 +2975,8 @@ app.on('before-quit', (e) => {
   const fetching = fetchQueue?.fetching() ?? false;
   const fetchesStopped = fetchQueue?.stop() ?? null;
   fetchesQuit ??= fetching ? fetchesStopped : null;
+  // No project report starts a build during quit's waits.
+  projectReports?.dispose();
   stopTime();
   docsWatcher.stopAll();
   gitDirWatcher.stopAll();
