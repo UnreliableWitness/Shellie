@@ -98,3 +98,22 @@ export function ontologyJobProps(j: BrainJob): TelemetryProps | null {
   if (j.target !== 'apply') return { action: 'proposed' };
   return { action: 'applied', pages: listedPages(j.input)?.length ?? 0 };
 }
+
+/**
+ * `brain.project` for a save of the project and repository pages: the repositories saved by role, pages made and pages
+ * changed. Counts only: never a page, repository or address.
+ */
+export function projectSavedProps(r: {
+  created: number;
+  changed: number;
+  roles: Record<'work' | 'reference' | 'sample', number>;
+}): TelemetryProps {
+  return {
+    action: 'saved',
+    work: r.roles.work,
+    reference: r.roles.reference,
+    sample: r.roles.sample,
+    created: r.created,
+    changed: r.changed,
+  };
+}

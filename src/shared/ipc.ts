@@ -37,6 +37,8 @@ import type {
   OntologyText,
 } from './brainOntologyMap';
 import type { SentenceProblem } from './ontologySentences';
+import type { ProjectSave, ProjectView } from './projectView';
+import type { RelateStatus } from './projectRelations';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -1106,6 +1108,44 @@ export type Channels = {
   'brain:ontology:takeBack': { args: [brainId: string]; result: void };
   /** Continues tagging the pages against the brain's own module after it was stopped. */
   'brain:ontology:continue': { args: [brainId: string]; result: void };
+  /**
+   * The Project view: the brain's project and repository pages, and Shellie's proposal for what they lack (worked out
+   * now from the connection and this computer's repositories; never stored).
+   */
+  'brain:project:get': { args: [brainId: string]; result: ProjectView };
+  /**
+   * Writes the project page and the given repositories' pages in one commit (`Brain: project pages`), keeping what
+   * others wrote in them; `saved`: the pages that changed; `note`: one sentence when the save left something undone
+   * (the brain's index not brought up to date), else null. Throws with one sentence, nothing written, when a page
+   * cannot be saved.
+   */
+  'brain:project:save': {
+    args: [brainId: string, save: ProjectSave];
+    result: { saved: string[]; note: string | null };
+  };
+  /**
+   * Starts "Work out how these repositories relate" on a person's word: an agent reads the repositories' folders on
+   * this computer and writes suggestions (`brain/project-relations.json`). Throws with one sentence when it cannot run
+   * here (old skills, a shared brain another computer keeps, one already running, nothing to read).
+   */
+  'brain:project:relate': {
+    /** `leftOut`: the identities left out on this computer; the pass skips them. */
+    args: [brainId: string, leftOut?: string[]];
+    result: void;
+  };
+  /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
+  'brain:project:suggestions': {
+    args: [brainId: string];
+    result: RelateStatus;
+  };
+  /**
+   * Dismisses the suggestions made at `at` for the repositories given (by identity), or all of them (null): taken out
+   * of the file, removed with the last, committed alone. Nothing happens when the file is another pass's.
+   */
+  'brain:project:dismissSuggestions': {
+    args: [brainId: string, at: string, repositories: string[] | null];
+    result: void;
+  };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */

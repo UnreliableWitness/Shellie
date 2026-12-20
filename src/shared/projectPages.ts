@@ -1,0 +1,735 @@
+/**
+ * The fixed form of a brain's project page (`wiki/shellie-project.md`) and its repository pages
+ * (`wiki/shellie-repo-<name>.md`):
+ * read with Shellie's own schema into facts or plain problems, and written back keeping what this module does not
+ * own. Pure: no I/O.
+ */
+
+import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml';
+import { z } from 'zod';
+import { BOT_ID } from './bots';
+import { checkAddress, looksLikeToken } from './remoteIdentity';
+
+/** A tool and the versions of it a repository needs: a declaration, never a command. */
+export type Need = { tool: string; range: string };
+
+export type ProjectFacts = {
+  name: string;
+  tracker:
+    | { kind: 'azure-devops'; organization: string; project: string }
+    | { kind: 'github'; owner: string; board: number | null };
+  /** The sign-ins a computer needs, by name. Never a token. */
+  signIns: string[];
+  /** The ids of the brain's bots the project expects to run. */
+  bots: string[];
+};
+
+export type RepositoryRole = 'work' | 'reference' | 'sample';
+
+export type RepositoryFacts = {
+  /** As a person would clone it, no credentials. */
+  address: string;
+  /** Null only in a proposal: such facts are never written. */
+  role: RepositoryRole | null;
+  defaultBranch: string;
+  needs: Need[];
+  /** Relations to other repositories, as `wiki/shellie-repo-<name>.md` paths. */
+  callsRepository: string[];
+  dependsOnRepository: string[];
+  usesRepositoryAsReference: string[];
+  showsHowToUseRepository: string[];
+};
+
+/** What is wrong with a page's form: the field (`tracker.owner`, `needs.2.range`) and a plain sentence naming it. */
+export type FormProblem = { field: string; message: string };
+
+export type PageRead<F> =
+  | { ok: true; facts: F; body: string }
+  | { ok: false; problems: FormProblem[] };
+
+export type WriteOptions = {
+  summary: string;
+  /** The text below the front matter (a page read gives it back as `body`). */
+  body: string;
+  /** `yyyy-mm-dd`, written as `last_updated` when anything changed. */
+  today: string;
+  /** The page as it is now, when there is one: every key and comment this module does not own is kept. */
+  existing?: string;
+};
+
+/**
+ * Where Shellie's pages live: file names no brain uses, so path rules can protect them without touching a brain's own
+ * pages. Which kind a page is still comes from its `type:`.
+ */
+export const PROJECT_PAGE = 'wiki/shellie-project.md';
+export const REPOSITORY_PAGE_PREFIX = 'wiki/shellie-repo-';
+
+/** Whether a brain-relative path (`/` or `\\`) is Shellie's project page or one of its repository pages. */
+export function isShelliePagePath(path: string): boolean {
+  const p = path.replaceAll('\\', '/');
+  return p === PROJECT_PAGE || REPO_PAGE.test(p);
+}
+
+/** The `type:` of the pages: named so a brain's own kinds (a `project`, a `repository`) never clash. */
+export const PROJECT_TYPE = 'shellieProject';
+export const REPOSITORY_TYPE = 'shellieRepository';
+export const RELATIONS = [
+  'callsRepository',
+  'dependsOnRepository',
+  'usesRepositoryAsReference',
+  'showsHowToUseRepository',
+] as const;
+
+// --- The address ---------------------------------------------------------------------------------------------
+
+/** What is wrong with a stored address, as the end of a sentence that starts with `address`; null when it is clean. */
+function addressProblem(address: string): string | null {
+  const check = checkAddress(address);
+  if (!check.ok) return check.problem;
+  return check.clean === address ? null : `must be written as ${check.clean}`;
+}
+
+// --- The schemas ----------------------------------------------------------------------------------------------
+
+const missingOr = (wrong: string) => (iss: { input: unknown }) =>
+  iss.input === undefined || iss.input === null ? 'is missing' : wrong;
+
+const text = () =>
+  z
+    .string({ error: missingOr('must be text') })
+    .trim()
+    .min(1, 'is empty');
+
+/** A list that may be left out (or left empty in YAML, which reads as null). */
+const list = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item, { error: 'must be a list' })
+    .nullish()
+    .transform((v) => v ?? []);
+
+const REPO_PAGE = /^wiki\/shellie-repo-[a-z0-9][a-z0-9-]*\.md$/;
+const relation = list(
+  z
+    .string({ error: 'must be text' })
+    .regex(REPO_PAGE, 'must point to a repository page of this brain'),
+);
+
+const ProjectSchema = z.looseObject({
+  name: text(),
+  tracker: z.looseObject(
+    {
+      kind: z.enum(['azure-devops', 'github'], {
+        error: missingOr('must be azure-devops or github'),
+      }),
+    },
+    { error: missingOr('must be a mapping with kind and its address') },
+  ),
+  signIns: list(
+    text().refine((s) => !looksLikeToken(s), {
+      message: "looks like a token; write the sign-in's name only",
+    }),
+  ),
+  bots: list(
+    z
+      .string({ error: 'must be text' })
+      .regex(BOT_ID, 'must be a bot id like scope-guard'),
+  ),
+});
+
+const AzureTracker = z.object({
+  kind: z.literal('azure-devops'),
+  organization: text(),
+  project: text(),
+});
+const GithubTracker = z.object({
+  kind: z.literal('github'),
+  owner: text(),
+  board: z
+    .number({ error: 'must be a board number' })
+    .int('must be a whole number')
+    .positive('must be a positive number')
+    .nullish()
+    .transform((v) => v ?? null),
+});
+
+/** A need's tool: a name like node or dotnet, never a command. */
+export const NEED_TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+/** A need's version range: like >=22, never a command. */
+export const NEED_RANGE = /^[A-Za-z0-9.*^~<>=|\s-]+$/;
+const TOOL = NEED_TOOL;
+const RANGE = NEED_RANGE;
+const BRANCH =
+  /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[^\s\p{Cc}~^:?*[\\]+(?<![./])$/u;
+
+const RepositorySchema = z.looseObject({
+  address: text().superRefine((s, ctx) => {
+    const problem = addressProblem(s);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem });
+  }),
+  role: z.enum(['work', 'reference', 'sample'], {
+    error: missingOr('must be work, reference or sample'),
+  }),
+  defaultBranch: text().regex(BRANCH, 'is not a branch name'),
+  needs: list(
+    z.object(
+      {
+        tool: text().regex(
+          TOOL,
+          'must be a tool name like node or dotnet, not a command',
+        ),
+        range: z
+          .union([z.string(), z.number()], {
+            error: missingOr('must be a version range'),
+          })
+          .transform((v) => String(v).trim())
+          .pipe(
+            z
+              .string()
+              .min(1, 'is empty')
+              .regex(RANGE, 'must be a version range like >=22, not a command'),
+          ),
+      },
+      { error: 'must be a tool and a range' },
+    ),
+  ),
+  callsRepository: relation,
+  dependsOnRepository: relation,
+  usesRepositoryAsReference: relation,
+  showsHowToUseRepository: relation,
+});
+
+// --- Problems -------------------------------------------------------------------------------------------------
+
+/**
+ * The words a person reads for each front matter key: problem messages name fields with these, never with the key
+ * (`field` keeps the key, for code). Shared so a save's refusals and the screens say the same.
+ */
+export const FIELD_WORDS: Readonly<Record<string, string>> = {
+  type: 'type',
+  name: 'name',
+  tracker: 'tracker',
+  kind: 'kind',
+  organization: 'organization',
+  project: 'project',
+  owner: 'owner',
+  board: 'board',
+  signIns: 'sign-ins',
+  bots: 'bots',
+  address: 'address',
+  role: 'role',
+  defaultBranch: 'default branch',
+  needs: 'needs',
+  tool: 'tool',
+  range: 'version range',
+  callsRepository: 'Calls',
+  dependsOnRepository: 'Depends on',
+  usesRepositoryAsReference: 'Uses as reference',
+  showsHowToUseRepository: 'Shows how to use',
+};
+
+/** A key as a person reads it; a key this module does not know, as written. */
+const wordsFor = (key: string): string => FIELD_WORDS[key] ?? key;
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A path as a field name for code, list items counted from 1: `needs.2.range`. */
+const fieldOf = (path: readonly PropertyKey[]): string =>
+  path
+    .map((p) => (typeof p === 'number' ? String(p + 1) : String(p)))
+    .join('.');
+
+/** A path as words: `tracker owner`, `default branch`. */
+const wordsOf = (path: readonly PropertyKey[]): string =>
+  path.map((p) => wordsFor(String(p))).join(' ');
+
+/** A plain sentence that names the field in words: `Tracker owner is missing.`, `Item 2 of needs: tool is missing.` */
+function sentence(path: readonly PropertyKey[], what: string): string {
+  const at = path.findIndex((p) => typeof p === 'number');
+  if (at < 0) return `${capital(wordsOf(path))} ${what}.`;
+  const item = `Item ${(path[at] as number) + 1} of ${wordsOf(path.slice(0, at))}`;
+  const rest = wordsOf(path.slice(at + 1));
+  return rest ? `${item}: ${rest} ${what}.` : `${item} ${what}.`;
+}
+
+function problemsOf(
+  error: z.ZodError,
+  under: readonly PropertyKey[] = [],
+): FormProblem[] {
+  const seen = new Set<string>();
+  const out: FormProblem[] = [];
+  for (const issue of error.issues) {
+    const path = [...under, ...issue.path];
+    const field = fieldOf(path);
+    if (seen.has(field)) continue;
+    seen.add(field);
+    out.push({ field, message: sentence(path, issue.message) });
+  }
+  return out;
+}
+
+// --- Reading --------------------------------------------------------------------------------------------------
+
+const FRONT = /^---\n([\s\S]*?)\n---(?:\n|$)/;
+const BOM = '\uFEFF';
+
+/** The page in LF without a byte-order mark, its front matter text and its body (leading blank lines dropped). */
+function split(page: string): { front: string; body: string } | null {
+  const lf = page.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+  const m = FRONT.exec(lf);
+  if (!m) return null;
+  return { front: m[1], body: lf.slice(m[0].length).replace(/^\n+/, '') };
+}
+
+/** The key a line of front matter belongs to: its own, or the nearest one above it. */
+function keyAt(front: string, line: number): string | null {
+  const lines = front.split('\n');
+  for (let i = Math.min(line, lines.length) - 1; i >= 0; i--) {
+    const m = /^\s*([A-Za-z_][\w-]*)\s*:/.exec(lines[i]);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** A YAML error as a plain sentence that names the key and the line of the page (the `---` line is line 1). */
+function yamlProblem(front: string, e: YAMLError): FormProblem {
+  const at = e.linePos?.[0]?.line ?? 1;
+  const line = at + 1;
+  const key = keyAt(front, at);
+  const field = key ?? 'front matter';
+  const broken = `The top of the page is broken at line ${line}`;
+  if (e.code === 'DUPLICATE_KEY' && key)
+    return {
+      field,
+      message: `${broken}: ${wordsFor(key)} is written twice; keep one.`,
+    };
+  if (e.code === 'TAB_AS_INDENT')
+    return {
+      field,
+      message: `${broken}: it is indented with a tab${key ? ` near ${wordsFor(key)}` : ''}; use spaces.`,
+    };
+  const why = e.message
+    .split('\n')[0]
+    .replace(/ at line \d+, column \d+:?$/, '')
+    .replace(/\.$/, '');
+  return {
+    field,
+    message: `${broken}${key ? `, near ${wordsFor(key)}` : ''}: ${why}.`,
+  };
+}
+
+/** The front matter as a mapping, or the problems that say why it is not one. */
+function readFront(
+  page: string,
+):
+  | { data: Record<string, unknown>; body: string; front: string }
+  | FormProblem[] {
+  const parts = split(page);
+  if (!parts)
+    return [
+      {
+        field: 'front matter',
+        message:
+          'The page has no front matter: it must start with a line of three dashes, its fields, and another such line.',
+      },
+    ];
+  const doc = parseDocument(parts.front);
+  if (doc.errors.length)
+    return doc.errors.slice(0, 1).map((e) => yamlProblem(parts.front, e));
+  if (!isMap(doc.contents))
+    return [
+      {
+        field: 'front matter',
+        message: doc.contents
+          ? 'The front matter is a list or a single value, not fields with names.'
+          : 'The front matter is empty.',
+      },
+    ];
+  return {
+    data: doc.toJS() as Record<string, unknown>,
+    body: parts.body,
+    front: parts.front,
+  };
+}
+
+/**
+ * A version written without quotes reads as a number (`1.10` as 1.1): take the text as written instead.
+ */
+function rangesAsWritten(front: string, data: Record<string, unknown>): void {
+  if (!Array.isArray(data.needs)) return;
+  const doc = parseDocument(front);
+  data.needs.forEach((need, i) => {
+    if (!need || typeof need !== 'object') return;
+    const n = need as Record<string, unknown>;
+    if (typeof n.range !== 'number') return;
+    const node = doc.getIn(['needs', i, 'range'], true);
+    if (isScalar(node) && node.range)
+      n.range = front.slice(node.range[0], node.range[1]);
+  });
+}
+
+/**
+ * A page is Shellie's project or repository page only when its front matter says so: the file name alone does not
+ * make it one, and the fields of a page that does not say so are not checked.
+ */
+function typeProblem(
+  data: Record<string, unknown>,
+  type: typeof PROJECT_TYPE | typeof REPOSITORY_TYPE,
+): FormProblem[] | null {
+  const label = type === PROJECT_TYPE ? 'project' : 'repository';
+  return data.type === type
+    ? null
+    : [
+        {
+          field: 'type',
+          message: `This page does not say it is a ${label} page.`,
+        },
+      ];
+}
+
+export function readProjectPage(page: string): PageRead<ProjectFacts> {
+  const front = readFront(page);
+  if (Array.isArray(front)) return { ok: false, problems: front };
+  const notOurs = typeProblem(front.data, PROJECT_TYPE);
+  if (notOurs) return { ok: false, problems: notOurs };
+  const base = ProjectSchema.safeParse(front.data);
+  const problems = base.success ? [] : problemsOf(base.error);
+  const rawTracker = front.data.tracker;
+  let tracker: ProjectFacts['tracker'] | null = null;
+  if (base.success || !problems.some((p) => p.field.startsWith('tracker'))) {
+    const t = (
+      (rawTracker as { kind?: unknown }).kind === 'github'
+        ? GithubTracker
+        : AzureTracker
+    ).safeParse(rawTracker);
+    if (t.success) tracker = t.data;
+    else problems.push(...problemsOf(t.error, ['tracker']));
+  }
+  if (!base.success || !tracker) return { ok: false, problems };
+  const { name, signIns, bots } = base.data;
+  return {
+    ok: true,
+    facts: { name, tracker, signIns, bots },
+    body: front.body,
+  };
+}
+
+export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
+  const front = readFront(page);
+  if (Array.isArray(front)) return { ok: false, problems: front };
+  const notOurs = typeProblem(front.data, REPOSITORY_TYPE);
+  if (notOurs) return { ok: false, problems: notOurs };
+  rangesAsWritten(front.front, front.data);
+  const r = RepositorySchema.safeParse(front.data);
+  if (!r.success) return { ok: false, problems: problemsOf(r.error) };
+  const d = r.data;
+  return {
+    ok: true,
+    facts: {
+      address: d.address,
+      role: d.role,
+      defaultBranch: d.defaultBranch,
+      needs: d.needs.map(({ tool, range }) => ({ tool, range })),
+      callsRepository: d.callsRepository,
+      dependsOnRepository: d.dependsOnRepository,
+      usesRepositoryAsReference: d.usesRepositoryAsReference,
+      showsHowToUseRepository: d.showsHowToUseRepository,
+    },
+    body: front.body,
+  };
+}
+
+// --- Writing --------------------------------------------------------------------------------------------------
+
+/** The front matter keys this module owns, in the order a new page gets them, as plain values. */
+function projectFields(f: ProjectFacts): [string, unknown][] {
+  const tracker =
+    f.tracker.kind === 'azure-devops'
+      ? {
+          kind: f.tracker.kind,
+          organization: f.tracker.organization,
+          project: f.tracker.project,
+        }
+      : {
+          kind: f.tracker.kind,
+          owner: f.tracker.owner,
+          ...(f.tracker.board === null ? {} : { board: f.tracker.board }),
+        };
+  return [
+    ['type', PROJECT_TYPE],
+    ['name', f.name],
+    ['tracker', tracker],
+    ['signIns', f.signIns],
+    ['bots', f.bots],
+  ];
+}
+
+function repositoryFields(f: RepositoryFacts): [string, unknown][] {
+  return [
+    ['type', REPOSITORY_TYPE],
+    ['address', f.address],
+    ['role', f.role],
+    ['defaultBranch', f.defaultBranch],
+    ['needs', f.needs.map(({ tool, range }) => ({ tool, range }))],
+    ...RELATIONS.map((k): [string, unknown] => [k, f[k]]),
+  ];
+}
+
+const same = (a: unknown, b: unknown): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** A page this module would not write, or would not change: which fields and why, for the caller to show. */
+export class PageNotWritten extends Error {
+  constructor(
+    readonly kind: 'project' | 'repository',
+    readonly problems: FormProblem[],
+    why = 'its facts do not fit the form',
+  ) {
+    super(
+      `The ${kind} page was not written because ${why}: ${problems.map((p) => p.message).join(' ')}`,
+    );
+    this.name = 'PageNotWritten';
+  }
+}
+
+/** Keys a page did not have go before `sources` and `last_updated`, so the page keeps the usual order. */
+function insertBeforeTail(doc: Document, key: string, value: unknown): void {
+  const map = doc.contents;
+  if (!isMap(map)) return;
+  const tail = map.items.findIndex((p) =>
+    ['sources', 'last_updated'].includes(
+      String((p.key as { value?: unknown })?.value),
+    ),
+  );
+  doc.set(key, value);
+  if (tail < 0) return;
+  const pair = map.items.pop();
+  if (pair) map.items.splice(tail, 0, pair);
+}
+
+function writePage<F>(
+  kind: 'project' | 'repository',
+  title: string,
+  toFields: (facts: F) => [string, unknown][],
+  facts: F,
+  o: WriteOptions,
+  read: (page: string) => PageRead<F>,
+): string {
+  const fields = toFields(facts);
+  const body = o.body.replace(/^\n+/, '');
+  if (o.existing === undefined) {
+    const fresh = new Document(
+      Object.fromEntries([
+        ['title', title],
+        ['summary', o.summary],
+        ...fields,
+        ['sources', []],
+        ['last_updated', o.today],
+      ]),
+    );
+    return `---\n${fresh.toString({ lineWidth: 0 }).replace(/\n+$/, '')}\n---\n\n${body}`;
+  }
+
+  // A page whose front matter cannot be read is a person's text this module would lose: never written over.
+  const now = readFront(o.existing);
+  if (Array.isArray(now))
+    throw new PageNotWritten(
+      kind,
+      now,
+      'its front matter cannot be read; fix it by hand first',
+    );
+
+  // A save without changes keeps the very same bytes, last_updated included.
+  const before = read(o.existing);
+  if (
+    before.ok &&
+    same(toFields(before.facts), fields) &&
+    before.body === body &&
+    now.data.summary === o.summary
+  )
+    return o.existing;
+
+  const doc = parseDocument(now.front);
+  const has = (k: string) => Object.hasOwn(now.data, k);
+  /** A key the page has keeps its place; one it lacked goes before `sources` and `last_updated`. */
+  const put = (k: string, v: unknown) => {
+    if (has(k)) doc.set(k, v);
+    else insertBeforeTail(doc, k, v);
+  };
+  if (typeof now.data.title !== 'string' || !now.data.title.trim())
+    put('title', title);
+  if (now.data.summary !== o.summary) put('summary', o.summary);
+  for (const [key, value] of fields) {
+    if (same(now.data[key], value)) continue;
+    if (!has(key)) {
+      put(key, value);
+      continue;
+    }
+    // The tracker leaf by leaf, so a person's own keys in it stay.
+    if (key === 'tracker' && isMap(doc.get('tracker'))) {
+      const t = value as Record<string, unknown>;
+      const was = now.data.tracker as Record<string, unknown>;
+      for (const k of ['organization', 'project', 'owner', 'board'])
+        if (!(k in t) && k in was) doc.deleteIn(['tracker', k]);
+      for (const [k, v] of Object.entries(t))
+        if (!same(was[k], v)) doc.setIn(['tracker', k], v);
+      continue;
+    }
+    doc.set(key, value);
+  }
+  if (!Array.isArray(now.data.sources)) doc.set('sources', []);
+  doc.set('last_updated', o.today);
+  const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
+  const out = `${o.existing.startsWith(BOM) ? BOM : ''}---\n${front}\n---\n\n${body}`;
+  return o.existing.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out;
+}
+
+/** Facts that fit the form, or the problems that keep them from being written. */
+function checked<F>(
+  kind: 'project' | 'repository',
+  page: string,
+  read: (page: string) => PageRead<F>,
+): string {
+  const check = read(page);
+  if (!check.ok) throw new PageNotWritten(kind, check.problems);
+  return page;
+}
+
+/**
+ * The project page, new or (with `existing`) rewritten, as text: nothing is written to disk here. Throws
+ * `PageNotWritten` for facts that do not fit the form and for an existing page whose front matter cannot be read.
+ * A caller that writes several pages builds every page first and writes only when all of them succeed.
+ */
+export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
+  return checked(
+    'project',
+    writePage('project', facts.name, projectFields, facts, o, readProjectPage),
+    readProjectPage,
+  );
+}
+
+/**
+ * A repository page, new or (with `existing`) rewritten, as text: nothing is written to disk here. The address must
+ * pass `checkAddress` (a caller checks it first to refuse an address that had credentials) and is written in its
+ * clean form. Throws `PageNotWritten` as `writeProjectPage` does, for a refused address and for a null role. A caller
+ * that writes several pages builds every page first and writes only when all of them succeed.
+ */
+export function writeRepositoryPage(
+  name: string,
+  facts: RepositoryFacts,
+  o: WriteOptions,
+): string {
+  if (facts.role === null)
+    throw new PageNotWritten('repository', [
+      { field: 'role', message: 'Role must be work, reference or sample.' },
+    ]);
+  // Checked before anything is built, so a secret never reaches the text.
+  const address = checkAddress(facts.address);
+  if (!address.ok)
+    throw new PageNotWritten('repository', [
+      { field: 'address', message: `Address ${address.problem}.` },
+    ]);
+  return checked(
+    'repository',
+    writePage(
+      'repository',
+      name,
+      repositoryFields,
+      { ...facts, address: address.clean },
+      o,
+      readRepositoryPage,
+    ),
+    readRepositoryPage,
+  );
+}
+
+// --- Page names -----------------------------------------------------------------------------------------------
+
+const slug = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+/** FNV-1a, 32 bits, in base 36: short and the same on every computer. */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/** The longest name after `wiki/shellie-repo-`; a longer one is cut and given a hash so it stays one repository's. */
+const NAME_MAX = 80;
+
+/** A slug cut to leave room for `-<hash>`, and the hash. */
+const hashed = (name: string, identity: string): string =>
+  `${name.slice(0, NAME_MAX - 9).replace(/-+$/, '')}-${shortHash(identity)}`;
+
+/**
+ * The path of the page for a repository identity (see `remoteIdentity`), from the identity alone, so every computer
+ * names one repository's page the same and two repositories never share one: `wiki/shellie-repo-<slug of the
+ * identity's path>.md` (owner and name, `acme-api`; for Azure DevOps organization, project and repository,
+ * `contoso-web-api`). The host is not in the name. Only when `taken` shows that name belongs to another identity (the
+ * same path on another host), a short hash of the identity is added; a name over 80 characters is cut and given the
+ * hash too.
+ *
+ * `taken` maps the path of every repository page the brain has to the identity of its address (any other text, such
+ * as an empty string, for a page whose address cannot be read: it is another's).
+ */
+export function repositoryPageName(
+  identity: string,
+  taken: ReadonlyMap<string, string>,
+): string {
+  const free = (rel: string) => {
+    const owner = taken.get(rel);
+    return owner === undefined || owner === identity;
+  };
+  for (const rel of pageNamesOf(identity)) if (free(rel)) return rel;
+  throw new Error('unreachable');
+}
+
+/** The page paths an identity can be given, in the order `repositoryPageName` tries them: plain, hashed, salted. */
+function* pageNamesOf(identity: string): Generator<string> {
+  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
+  const full =
+    slug(identity.split('/').filter(Boolean).slice(1).join('-')) ||
+    'repository';
+  if (full.length <= NAME_MAX) yield pathOf(full);
+  yield pathOf(hashed(full, identity));
+  // Two identities whose hashes meet: salted until the name is this one's.
+  for (let salt = 1; ; salt++)
+    yield pathOf(hashed(full, `${identity}#${salt}`));
+}
+
+/**
+ * Whether `rel` is a name `repositoryPageName` can give this identity (plain, hashed, or one of the first salted ones),
+ * whatever other pages the brain has: a proposal named beside other proposals stays savable on its own.
+ */
+export function isPageNameOf(identity: string, rel: string): boolean {
+  let n = 0;
+  for (const name of pageNamesOf(identity)) {
+    if (name === rel) return true;
+    if (++n > 10) return false;
+  }
+  return false;
+}
+
+/** The last part of an address as written, its capitals kept (`MyApi` for `https://github.com/acme/MyApi.git`); null with none. */
+export function addressName(address: string): string | null {
+  const last = address
+    .trim()
+    .replace(/[/\\]+$/, '')
+    .replace(/\.git$/i, '')
+    .split(/[/:\\]/)
+    .pop();
+  return last ? last : null;
+}
+
+/** The name of a repository for screens: the last part of its identity (`api` for `github.com/acme/api`). */
+export function repositoryDisplayName(identity: string): string {
+  return identity.split('/').filter(Boolean).at(-1) ?? identity;
+}

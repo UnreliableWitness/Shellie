@@ -385,6 +385,9 @@ export const BRAIN_HOME_CONNECTION_ID = 'brain-home';
 
 /** A shared brain's skills are newer than this Shellie knows: its jobs wait for an update of Shellie. */
 export const NEWER_SHELLIE = "A colleague's Shellie is newer: update Shellie.";
+/** The same for a brain of this machine alone: a newer Shellie updated its skills, and this one is older. */
+export const NEWER_SHELLIE_HERE =
+  "A newer Shellie updated this brain's skills: update Shellie.";
 
 /** Where this person's shared brains live when the company hosts them: an organization, a project and a PAT (never sent to the renderer). */
 export type BrainHome = {
@@ -540,6 +543,8 @@ const BRAIN_ACTIVITY_KINDS = [
   'ontologyAskedAgain',
   'ontologyTagged',
   'ontologyTakenBack',
+  /** A person saved the project and repository pages from the Project view. */
+  'projectDescribed',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -600,6 +605,8 @@ export function activityText(e: BrainActivityEntry): string {
         : 'tagged pages against the ontology';
     case 'ontologyTakenBack':
       return 'took the ontology back';
+    case 'projectDescribed':
+      return 'described the project';
     case 'azure':
       // No lines at all: what the read changed could not be told.
       return e.lines && e.lines.length === 0

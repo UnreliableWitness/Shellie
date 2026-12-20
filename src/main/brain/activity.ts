@@ -29,6 +29,7 @@ import {
   ONTOLOGY_TAKEN_BACK_MESSAGE,
   parseJobSubject,
   SCRUB_MESSAGE,
+  PROJECT_PAGES_MESSAGE,
   SHARE_MESSAGE,
   SQUASH_MESSAGE,
 } from './brainCommits';
@@ -89,6 +90,7 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     [OUTSIDE_EDIT_MESSAGE]: 'edited',
     [SQUASH_MESSAGE]: 'changed',
     [AZURE_MESSAGE]: 'azure',
+    [PROJECT_PAGES_MESSAGE]: 'projectDescribed',
     'Brain: settle conflict': 'settled',
     'Brain: answer to a conflict': 'answered',
   };

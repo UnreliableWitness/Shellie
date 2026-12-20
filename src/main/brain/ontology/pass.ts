@@ -1,4 +1,5 @@
 import {
+  isShelliePageType,
   ontologyReady,
   type Brain,
   type BrainJob,
@@ -9,9 +10,11 @@ import {
   proposeGaveUp,
   type OntologyRecord,
 } from '../../../shared/brainOntology';
+import { isShelliePagePath } from '../../../shared/projectPages';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_PREFIX,
+  PROJECT_PAGES_MESSAGE,
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
 } from '../brainCommits';
@@ -94,10 +97,29 @@ function since(r: OntologyRecord): string | null {
     : null;
 }
 
-/** Commits that start with `Brain:` but are no job's work on a page: the fold of changes and a tidy taken back. */
+/**
+ * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`, or at Shellie's page paths,
+ * which the agents are denied), which count as tagged.
+ */
+export async function taggablePages(dir: string): Promise<string[]> {
+  return (await readPages(dir))
+    .filter(
+      (p) =>
+        p.path !== 'wiki/index.md' &&
+        !isShelliePageType(p.type) &&
+        !isShelliePagePath(p.path),
+    )
+    .map((p) => p.path);
+}
+
+/**
+ * Commits that start with `Brain:` but are no job's work on a page: the fold of changes, a tidy taken back, and a
+ * person's save of the project and repository pages.
+ */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
+  PROJECT_PAGES_MESSAGE,
 ]);
 
 /** Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. */
@@ -173,7 +195,7 @@ export function createOntologyPass(d: {
     const offered = new Set(record.offered);
     // A page written after the accept followed the module already: it is not the back-fill's.
     const added = await pagesAddedSince(d.git, b.path, record.acceptedAt);
-    const left = (await wikiPages(b.path)).filter(
+    const left = (await taggablePages(b.path)).filter(
       (p) => !offered.has(p) && !added.has(p),
     );
     const unsafe = left.filter(unsafePage);
@@ -220,7 +242,7 @@ export function createOntologyPass(d: {
   ): Promise<number> => {
     const b = d.brains.get(id);
     if (!b || b.archived || !(await hasOwnModule(b.path))) return 0;
-    const all = await wikiPages(b.path);
+    const all = await taggablePages(b.path);
     let offered: string[] = [];
     if (which === 'unfit') {
       const { ontology, problems } = await loadOntology(b.path);
@@ -307,7 +329,10 @@ export function createOntologyPass(d: {
   ): Promise<boolean> => {
     // The cheap reads first: most ticks end here.
     if (!b.options.proposeOntology) return false;
-    const pages = (await wikiPages(b.path)).length;
+    // Shellie's own pages are not the brain's knowledge: saving them never brings a proposal nearer.
+    const pages = (await wikiPages(b.path)).filter(
+      (p) => !isShelliePagePath(p),
+    ).length;
     if (pages < FIRST_AT) return false;
     return shouldPropose({
       pages,

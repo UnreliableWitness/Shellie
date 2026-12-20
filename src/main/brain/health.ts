@@ -6,7 +6,12 @@ import type {
   PictureCounts,
   SourcePictures,
 } from '../../shared/brain';
-import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
+import {
+  CONFLICT_KINDS,
+  conflictIdOf,
+  isShelliePageType,
+  TIDY_KINDS,
+} from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
@@ -16,6 +21,16 @@ import { listConflicts, readConflicts } from './conflicts';
 import { loadOntology } from './ontology/modules';
 import { validateOntology, type OntologyCheck } from './ontology/validate';
 import { readPages, type WikiPage } from './pages';
+import {
+  isProjectCheckCandidate,
+  withProjectCheck,
+  type ProjectCheckFacts,
+} from './projectCheck';
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  PROJECT_TYPE,
+} from '../../shared/projectPages';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
 import { readState } from './state';
@@ -23,6 +38,12 @@ import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
 import { tokensOf } from '../../shared/budget';
 import { dayStart } from '../../shared/time';
+
+/** How Health titles one of Shellie's pages: the project page by that name, a repository page by its title. */
+const shellieTitle = (p: WikiPage): string =>
+  p.path === PROJECT_PAGE || p.type === PROJECT_TYPE
+    ? 'The project page'
+    : p.title?.trim() || 'A repository page';
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -133,14 +154,29 @@ function sumPictures(all: SourcePictures[]): PictureCounts {
   return sum;
 }
 
-/** The ontology's check of the pages; a load or check that throws counts as no ontology (Health never goes blank). */
+/**
+ * The ontology's check of the pages, with the project check once the brain has Shellie's project module; a load or
+ * check that throws counts as no ontology (Health never goes blank).
+ */
 async function ontologyCheck(
   brainDir: string,
   pages: WikiPage[],
+  project: ProjectCheckFacts,
 ): Promise<OntologyCheck | undefined> {
   try {
     const { ontology, problems } = await loadOntology(brainDir);
-    return validateOntology(ontology, problems, pages);
+    const check = validateOntology(ontology, problems, pages);
+    if (!Object.hasOwn(ontology.types, PROJECT_TYPE)) return check;
+    // Only the few pages at Shellie's names or of its kinds are read again, as text: a brain without them reads none.
+    const own = await Promise.all(
+      pages.filter(isProjectCheckCandidate).map(async (p) => {
+        const text = await fs
+          .readFile(path.join(brainDir, p.path), 'utf8')
+          .catch(() => null);
+        return text === null ? [] : [{ ...p, text }];
+      }),
+    );
+    return withProjectCheck(check, own.flat(), project);
   } catch (e) {
     console.error('[brain] ontology check failed', e);
     return undefined;
@@ -171,6 +207,8 @@ export async function brainHealth(
   inFlight: string[] = [],
   /** The runner holds the queue until Update skills (an OpenCode brain on old skills). */
   queueHeld = false,
+  /** What the project page is checked against: the brain's connection. */
+  project: ProjectCheckFacts = { connection: null },
 ): Promise<BrainHealth> {
   const [{ state, error }, saved] = await Promise.all([
     readState(brainDir),
@@ -189,7 +227,7 @@ export async function brainHealth(
     readTidy(brainDir),
     lastTidy(git, brainDir, now),
   ]);
-  const ontology = await ontologyCheck(brainDir, pages);
+  const ontology = await ontologyCheck(brainDir, pages, project);
   const [checked, pictures] = await Promise.all([
     checkBrain(
       { brainDir, pages, sources, indexMd, inFlight: busy, ontology },
@@ -199,8 +237,20 @@ export async function brainHealth(
     // Health only counts: no source is read for alt texts.
     brainCoverage(brainDir, pages, sources, { alt: false }).catch(() => []),
   ]);
+  // Shellie's own pages (by `type:` or at their names) are never something to tidy: their problems show once, in
+  // the project check's findings, titled by the page's title.
+  const shellie = new Map(
+    pages
+      .filter((p) => isShelliePageType(p.type) || isShelliePagePath(p.path))
+      .map((p) => [p.path, shellieTitle(p)]),
+  );
   // Ontology findings are report only: they are on their own, never in what a tidy or a person's list goes by.
-  const own = checked.filter((f) => f.kind !== 'ontology');
+  const own = checked.filter(
+    (f) =>
+      f.kind !== 'ontology' &&
+      !shellie.has(f.page) &&
+      !isShelliePagePath(f.page),
+  );
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
   return {
     state,
@@ -225,7 +275,11 @@ export async function brainHealth(
         (f) => !CONFLICT_KINDS.has(f.kind) || open.has(conflictIdOf(f)),
       ),
     ],
-    ontology: checked.filter((f) => f.kind === 'ontology'),
+    ontology: checked
+      .filter((f) => f.kind === 'ontology')
+      .map((f) =>
+        shellie.has(f.page) ? { ...f, title: shellie.get(f.page) } : f,
+      ),
     pages: pages.length,
     uncaptured: sources.filter(
       (s) =>

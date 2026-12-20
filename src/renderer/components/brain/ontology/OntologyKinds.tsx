@@ -1,5 +1,5 @@
 import type { OntologyMap } from '../../../../shared/brainOntologyMap';
-import { kindTag, kindWords } from './ontologyInfo';
+import { kindLabel, kindTag } from './ontologyInfo';
 
 /**
  * The brain's kinds as one list: those it has or that are its own, each marked built in, yours or a fact in a page,
@@ -35,7 +35,7 @@ export function OntologyKinds({
         aria-pressed={selected === name}
         onClick={() => onSelect(name)}
       >
-        <span className="ontology-kind-name">{kindWords(name)}</span>
+        <span className="ontology-kind-name">{kindLabel(name)}</span>
         {missing > 0 && (
           <span className="ontology-kind-warn">
             {missing} {missing === 1 ? 'doesn’t' : 'don’t'} fit

@@ -1,5 +1,6 @@
 import {
   backfillWaitsUntil,
+  isShellieModule,
   proposeGaveUp,
   type Ontology,
   type OntologyProposal,
@@ -42,7 +43,7 @@ function existingKind(
     name,
     kind: t.kind,
     module: t.module,
-    own: t.module !== 'core',
+    own: !isShellieModule(t.module),
     extended: (t.extendedBy?.length ?? 0) > 0,
     proposed: false,
     description: t.description,
@@ -185,7 +186,7 @@ function backfillOf(
   pages: WikiPage[],
   decided: Decided,
 ): OntologyMap['backfill'] {
-  if (!o.modules.some((m) => m.name !== 'core')) return null;
+  if (!o.modules.some((m) => !isShellieModule(m.name))) return null;
   const r = decided.record;
   const added = decided.addedAfterAccept ?? new Set<string>();
   const all = new Set(
@@ -226,7 +227,7 @@ export function buildOntologyMap(
     relations: Object.values(o.relations).map((r) => ({
       name: r.name,
       sentence: relationLine(r),
-      own: r.module !== 'core',
+      own: !isShellieModule(r.module),
     })),
     questions,
     proposal: proposal
@@ -308,14 +309,14 @@ export async function ontologyMapOf(
 
 /**
  * The brain's ontology status from what the caller read and a listing of `ontology/` (a module file other than
- * `core.yaml` is a module of the brain's own): no page and no module is read.
+ * Shellie's modules is a module of the brain's own): no page and no module is read.
  */
 export async function ontologyStatusOf(
   brainDir: string,
   state: MapState,
 ): Promise<OntologyStatus> {
   const own = (await ontologyFiles(brainDir).catch(() => [])).some(
-    (f) => f !== 'core.yaml',
+    (f) => !isShellieModule(f.slice(0, -'.yaml'.length)),
   );
   return {
     proposalWaits: state.proposal.status === 'ok',

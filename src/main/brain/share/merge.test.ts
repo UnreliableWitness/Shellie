@@ -4,18 +4,25 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../services/GitClient';
 import { OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
-import { scaffoldBrain } from '../scaffold';
+import { applyTemplates, scaffoldBrain } from '../scaffold';
 import {
   isPersonFree,
   JOIN_MESSAGE,
   KEEPER_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   MERGE_MESSAGE,
   parseJobSubject,
   SHARE_MESSAGE,
   SHARED_FACTS_MESSAGE,
   SQUASH_MESSAGE,
 } from '../brainCommits';
+import { PROJECT_MODULE_MARK } from '../templates';
 import { mergeServer } from './merge';
+import {
+  PROJECT_PAGE as PROJECT_PAGE_PATH,
+  readRepositoryPage,
+  repositoryPageName,
+} from '../../../shared/projectPages';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -762,6 +769,329 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  describe("Shellie's project and repository pages", () => {
+    const REPO = 'wiki/shellie-repo-api.md';
+    const page = (fields: string[], body = '# api\n') =>
+      `---\ntitle: api\nsummary: The API.\ntype: shellieRepository\naddress: https://github.com/acme/api\n${fields.join('\n')}\nsources: []\nlast_updated: 2026-12-20\n---\n\n${body}`;
+
+    it('two colleagues saving the same new page get one page: our keys only we have, theirs where both differ', async () => {
+      await write(
+        a,
+        REPO,
+        page(['role: work', 'defaultBranch: main', 'owner: Ann']),
+      );
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, page(['role: reference', 'defaultBranch: main']));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+      expect(await read(a, REPO)).toBe(
+        page(['role: reference', 'defaultBranch: main', 'owner: Ann']),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('keeps a key only we changed, the server’s other changes and its body', async () => {
+      await write(a, REPO, page(['role: work', 'defaultBranch: main']));
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      await write(a, REPO, page(['role: sample', 'defaultBranch: main']));
+      await commit(a, 'Brain: project pages');
+      await write(
+        b,
+        REPO,
+        page(
+          ['role: work', 'defaultBranch: develop', 'owner: Bram'],
+          '# api\n\nAsk Bram.\n',
+        ).replace('last_updated: 2026-12-20', 'last_updated: 2026-12-21'),
+      );
+      await commit(b, 'Edited outside a capture');
+      const r = await serverThenMerge();
+      expect(r.notes).toEqual([]);
+      expect(await read(a, REPO)).toBe(
+        page(
+          ['role: sample', 'defaultBranch: develop', 'owner: Bram'],
+          '# api\n\nAsk Bram.\n',
+        ).replace('last_updated: 2026-12-20', 'last_updated: 2026-12-21'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('both bodies changed: the page rule takes the server’s body, our key change stays, our hand edit is kept as a note', async () => {
+      await write(a, REPO, page(['role: work']));
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      await write(a, REPO, page(['role: sample'], '# api\n\nFrom A.\n'));
+      await commit(a, 'Edited outside a capture');
+      await write(b, REPO, page(['role: work'], '# api\n\nFrom B.\n'));
+      await commit(b, 'Edited outside a capture');
+      const r = await serverThenMerge();
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, REPO)).toBe(
+        page(['role: sample'], '# api\n\nFrom B.\n'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('two different repositories at one path both keep a page, never blended', async () => {
+      const other = (address: string, role: string) =>
+        page([`role: ${role}`]).replace(
+          'address: https://github.com/acme/api',
+          `address: ${address}`,
+        );
+      await write(a, REPO, other('https://github.com/acme/api', 'work'));
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, other('https://github.com/other/api', 'sample'));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r.notes).toEqual([]);
+      expect(await read(a, REPO)).toBe(
+        other('https://github.com/other/api', 'sample'),
+      );
+      const ours = repositoryPageName(
+        'github.com/acme/api',
+        new Map([[REPO, 'github.com/other/api']]),
+      );
+      expect(ours).not.toBe(REPO);
+      expect(await read(a, ours)).toBe(
+        other('https://github.com/acme/api', 'work'),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('a side whose address cannot be read is never blended: the server’s page stays, ours is a note', async () => {
+      await write(
+        a,
+        REPO,
+        page(['role: work']).replace(
+          'https://github.com/acme/api',
+          '/srv/git/api',
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      await write(b, REPO, page(['role: sample']));
+      await commit(b, 'Brain: project pages');
+      const r = await serverThenMerge();
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, REPO)).toBe(page(['role: sample']));
+      await expectCleanTree(a);
+    });
+
+    it('lists merge as sets: an add on either side stays, a removal on either side stays removed', async () => {
+      const lists = (calls: string[], needs: string[]) =>
+        page([
+          'role: work',
+          'defaultBranch: main',
+          `callsRepository: [${calls.join(', ')}]`,
+          `needs: [${needs.join(', ')}]`,
+        ]);
+      const n = (tool: string, range: string) =>
+        `{ tool: ${tool}, range: "${range}" }`;
+      await write(
+        a,
+        REPO,
+        lists(
+          ['wiki/shellie-repo-x.md', 'wiki/shellie-repo-gone.md'],
+          [n('node', '>=20'), n('dotnet', '8'), n('java', '17')],
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      // A adds db and drops gone; changes node; drops java.
+      await write(
+        a,
+        REPO,
+        lists(
+          ['wiki/shellie-repo-x.md', 'wiki/shellie-repo-db.md'],
+          [n('node', '>=22'), n('dotnet', '9')],
+        ),
+      );
+      await commit(a, 'Brain: project pages');
+      // B adds web; changes dotnet too; adds python.
+      await write(
+        b,
+        REPO,
+        lists(
+          [
+            'wiki/shellie-repo-x.md',
+            'wiki/shellie-repo-gone.md',
+            'wiki/shellie-repo-web.md',
+          ],
+          [
+            n('node', '>=20'),
+            n('dotnet', '10'),
+            n('java', '17'),
+            n('python', '3'),
+          ],
+        ),
+      );
+      await commit(b, 'Brain: project pages');
+      await serverThenMerge();
+      const merged = readRepositoryPage(await read(a, REPO));
+      expect(merged.ok && merged.facts.callsRepository).toEqual([
+        'wiki/shellie-repo-x.md',
+        'wiki/shellie-repo-web.md',
+        'wiki/shellie-repo-db.md',
+      ]);
+      expect(merged.ok && merged.facts.needs).toEqual([
+        { tool: 'node', range: '>=22' },
+        { tool: 'dotnet', range: '10' },
+        { tool: 'python', range: '3' },
+      ]);
+      await expectCleanTree(a);
+    });
+
+    it('a side whose front matter cannot be read: the page rule takes a whole side', async () => {
+      await write(
+        a,
+        PROJECT_PAGE_PATH,
+        '---\ntype: shellieProject\nname: [\n---\n',
+      );
+      await commit(a, 'Edited outside a capture');
+      await write(
+        b,
+        PROJECT_PAGE_PATH,
+        '---\ntype: shellieProject\nname: Shop\n---\n',
+      );
+      await commit(b, 'Brain: project pages');
+      await serverThenMerge();
+      expect(await read(a, PROJECT_PAGE_PATH)).toBe(
+        '---\ntype: shellieProject\nname: Shop\n---\n',
+      );
+      await expectCleanTree(a);
+    });
+  });
+
+  describe("Shellie's project module", () => {
+    const file = 'ontology/shellie-project.yaml';
+    const shared = (v: number) =>
+      JSON.stringify({
+        format: 1,
+        wiki: null,
+        lastRefreshAt: null,
+        lastDigestAt: null,
+        templatesVersion: v,
+        updatedAt: {
+          wiki: '1970-01-01T00:00:00.000Z',
+          lastRefreshAt: '1970-01-01T00:00:00.000Z',
+          lastDigestAt: '1970-01-01T00:00:00.000Z',
+          templatesVersion: `2026-12-${v}T00:00:00.000Z`,
+        },
+      }) + '\n';
+    const managed = (v: number) =>
+      `${PROJECT_MODULE_MARK}\nmodule: shellie-project\nversion: ${v}\n`;
+    /** A brain named "Shellie Project" accepted its own module at this path before v20. */
+    const OWN =
+      'module: shellie-project\nversion: 1\ntypes:\n  gadget: { kind: page, description: A gadget., file: gadget-* }\n';
+    const MOVED = OWN.replace('module: shellie-project', 'module: brain');
+
+    it('resolves a clash like SCHEMA.md', async () => {
+      // The lower side is the server's: its text would win if the file were taken as a module of the brain's own.
+      await write(a, file, managed(2));
+      await write(a, 'brain/shared.json', shared(20));
+      await commit(a, 'Brain: update skills to v20');
+      await write(b, file, managed(1));
+      await write(b, 'brain/shared.json', shared(19));
+      await commit(b, 'Brain: update skills to v19');
+      await serverThenMerge();
+      expect(await read(a, file)).toBe(managed(2));
+      await expectCleanTree(a);
+    });
+
+    /** Both laptops start from a brain whose own module sits at the old path. */
+    const startOwn = async () => {
+      await write(b, file, OWN);
+      await commit(b, 'Brain: ontology accepted');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+    const EDITED = OWN.replace('A gadget.', 'A gadget, edited.');
+    const brainFiles = async (dir: string) =>
+      (await fs.readdir(path.join(dir, 'ontology')))
+        .filter((f) => f.startsWith('brain'))
+        .sort();
+    /** Syncs both ways once more: nothing changes and no second module appears. */
+    const syncAgain = async () => {
+      await push(a);
+      await fetch(b);
+      await mergeServer(git, b, 'origin/main', NOW);
+      await push(b);
+      await fetch(a);
+      await mergeServer(git, a, 'origin/main', NOW);
+      for (const dir of [a, b]) {
+        expect(await brainFiles(dir)).toEqual(['brain.yaml']);
+        await expectCleanTree(dir);
+      }
+    };
+
+    it('the server moved the module and we edited it at the old path: the moved file stays, our edit is a note', async () => {
+      await startOwn();
+      await applyTemplates(git, b, 'Shellie Project', [file]);
+      await write(a, file, EDITED);
+      await commit(a, ONTOLOGY_EDITED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(await read(a, file)).toBe(await read(b, file));
+      expect(await read(a, 'ontology/brain.yaml')).toBe(MOVED);
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, r.notes[0])).toContain('A gadget, edited.');
+      expect(await brainFiles(a)).toEqual(['brain.yaml']);
+      await expectCleanTree(a);
+      await syncAgain();
+    });
+
+    it("we moved the module and the server edited it at the old path: the server's text takes the moved file", async () => {
+      await startOwn();
+      await applyTemplates(git, a, 'Shellie Project', [file]);
+      await write(b, file, EDITED);
+      await commit(b, ONTOLOGY_EDITED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(await read(a, file)).toContain(PROJECT_MODULE_MARK);
+      expect(await read(a, 'ontology/brain.yaml')).toBe(
+        EDITED.replace('module: shellie-project', 'module: brain'),
+      );
+      expect(r.notes).toEqual([]);
+      expect(await brainFiles(a)).toEqual(['brain.yaml']);
+      await expectCleanTree(a);
+      await syncAgain();
+    });
+
+    it('keeps the own text beside an unrelated ontology/brain.yaml as brain-2.yaml', async () => {
+      const other =
+        'module: brain\nversion: 1\ntypes:\n  widget: { kind: page, description: A widget., file: widget-* }\n';
+      await write(b, 'ontology/brain.yaml', other);
+      await startOwn();
+      await write(a, file, EDITED);
+      await commit(a, ONTOLOGY_EDITED_MESSAGE);
+      await write(b, file, managed(2));
+      await commit(b, 'Brain: update skills to v20');
+      await serverThenMerge();
+      expect(await read(a, 'ontology/brain.yaml')).toBe(other);
+      expect(await read(a, 'ontology/brain-2.yaml')).toBe(
+        EDITED.replace('module: shellie-project', 'module: brain-2'),
+      );
+      await expectCleanTree(a);
+    });
+
+    for (const ownSide of ['ours', 'theirs'] as const)
+      it(`keeps a brain's own module of that name (${ownSide}) as ontology/brain.yaml`, async () => {
+        const [own, shellie] = ownSide === 'ours' ? [a, b] : [b, a];
+        await write(own, file, OWN);
+        await write(own, 'brain/shared.json', shared(19));
+        await commit(own, 'Brain: ontology accepted');
+        await write(shellie, file, managed(2));
+        await write(shellie, 'brain/shared.json', shared(20));
+        await commit(shellie, 'Brain: update skills to v20');
+        await serverThenMerge();
+        expect(await read(a, file)).toBe(managed(2));
+        expect(await read(a, 'ontology/brain.yaml')).toBe(MOVED);
+        await expectCleanTree(a);
+      });
+  });
+
   it('takes theirs on a clash on another module', async () => {
     await write(a, 'ontology/other.yaml', 'module: other\nversion: 1\n');
     await commit(a, 'Brain: module');
@@ -1028,6 +1358,84 @@ describe('mergeServer', () => {
       await commit(b, 'Brain: ontology accepted');
       await serverThenMerge();
       expect(await read(a, 'ontology/acme.yaml')).toBe(module('service'));
+      await expectCleanTree(a);
+    });
+  });
+
+  describe('the suggestions for the project’s repositories', () => {
+    const FILE = 'brain/project-relations.json';
+    const entry = (repository: string) => ({
+      repository,
+      read: true,
+      role: null,
+      summary: { value: `About ${repository}.`, reason: 'Its README.' },
+      needs: [],
+      relations: [],
+    });
+    const file = (at: string, repositories: string[]) =>
+      `${JSON.stringify(
+        { format: 1, at, repositories: repositories.map(entry) },
+        null,
+        2,
+      )}\n`;
+    const T1 = '2026-11-01T10:00:00.000Z';
+    const T2 = '2026-11-01T11:00:00.000Z';
+    const shared = async () => {
+      await write(b, FILE, file(T1, ['x', 'y', 'z']));
+      await commit(b, 'Brain: project relations suggested');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+
+    /** Commits with a committer time of its own (seconds since the epoch). */
+    const commitAt = async (dir: string, message: string, secs: number) => {
+      await git.run(dir, ['add', '-A']);
+      await git.run(dir, ['commit', '-q', '-m', message], {
+        env: { GIT_COMMITTER_DATE: `@${secs} +0000` },
+      });
+    };
+
+    it('two passes: the side committed later wins whole, whatever time the file names', async () => {
+      // A's pass names a later time, but B committed its pass later: B's wins.
+      await write(a, FILE, file(T2, ['a']));
+      await commitAt(a, 'Brain: project relations suggested', 1_700_000_000);
+      await write(b, FILE, file(T1, ['b']));
+      await commitAt(b, 'Brain: project relations suggested', 1_700_000_100);
+      expect((await serverThenMerge()).merged).toBe(true);
+      expect(await read(a, FILE)).toBe(file(T1, ['b']));
+      await expectCleanTree(a);
+    });
+
+    it('a planted far-future time loses to the other side', async () => {
+      await write(a, FILE, file('2999-01-01T00:00:00.000Z', ['a']));
+      await commitAt(a, 'Brain: project relations suggested', 1_700_000_200);
+      await write(b, FILE, file(T1, ['b']));
+      await commitAt(b, 'Brain: project relations suggested', 1_700_000_100);
+      await serverThenMerge();
+      expect(await read(a, FILE)).toBe(file(T1, ['b']));
+      await expectCleanTree(a);
+    });
+
+    it('one pass thinned on both sides keeps what both left; never conflict markers', async () => {
+      await shared();
+      await write(a, FILE, file(T1, ['y', 'z']));
+      await commit(a, 'Brain: project relations dismissed');
+      await write(b, FILE, file(T1, ['x', 'z']));
+      await commit(b, 'Brain: project relations dismissed');
+      await serverThenMerge();
+      expect(await read(a, FILE)).toBe(file(T1, ['z']));
+      await expectCleanTree(a);
+    });
+
+    it('used up on one side while the other dismissed one: removed', async () => {
+      await shared();
+      await fs.rm(path.join(a, FILE));
+      await commit(a, 'Brain: project relations dismissed');
+      await write(b, FILE, file(T1, ['x', 'y']));
+      await commit(b, 'Brain: project relations dismissed');
+      await serverThenMerge();
+      await expect(read(a, FILE)).rejects.toThrow();
       await expectCleanTree(a);
     });
   });

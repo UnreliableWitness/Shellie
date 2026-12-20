@@ -259,6 +259,11 @@ export const ONTOLOGY_TEMPLATES = 18;
 /** Whether the brain's skills follow the ontology (templates v18 or later). */
 export const ontologyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= ONTOLOGY_TEMPLATES;
+/** The skills version that ships `ontology/shellie-project.yaml`: older brains have no project or repository kinds. */
+export const PROJECT_TEMPLATES = 20;
+/** Whether the brain has Shellie's project module (templates v20 or later): the project and its repositories need it. */
+export const projectReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= PROJECT_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
@@ -316,6 +321,8 @@ export const BrainFindingSchema = z.object({
     'ontology',
   ]),
   page: z.string(),
+  /** How the page is titled on screen when not by its file name: one of Shellie's own pages, by its title. */
+  title: z.string().optional(),
   detail: z.string(),
   /** What the finding is about, for the UI to act on (never its words): pictures that never reached the agent. */
   code: z.enum(['pictures-dropped']).optional(),
@@ -476,6 +483,11 @@ export const BRAIN_JOB_KINDS = [
   'tidy',
   /** The brain's own ontology proposed (`/ontology propose`) or applied to listed pages (`/ontology apply`). */
   'ontology',
+  /**
+   * How the project's repositories relate, suggested on a person's word (`/relate`, the repositories as its input):
+   * writes `brain/project-relations.json` and nothing else.
+   */
+  'relate',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([
@@ -509,7 +521,10 @@ export type BrainJob = {
    * job's mode: `propose` or `apply`.
    */
   target?: string;
-  /** An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). */
+  /**
+   * An ontology job's argument after its mode, a JSON array: the pages to tag (`apply`), the questions (`propose`). A
+   * relate job's argument: the repositories (`RelateInput`).
+   */
   input?: string;
   /** How many times the job ran again because its output clashed with a colleague's change (shared brains). */
   replays: number;
@@ -671,7 +686,7 @@ export type BrainView = Brain & {
   jobs: BrainJob[];
   /** A shared brain's keeper and members, from its `brain/origin.json` and `members.json`; null for a local brain. */
   keeper: BrainKeeper | null;
-  /** A shared brain whose skills are newer than this Shellie knows: its jobs wait ("A colleague's Shellie is newer"). */
+  /** A brain whose skills are newer than this Shellie knows (a colleague's update, or an older Shellie installed again): its jobs wait. */
   newerShellie: boolean;
 };
 
@@ -683,8 +698,28 @@ export type BrainKeeper = {
   members: { installId: string; name: string }[];
 };
 
-/** Page types by file name, in the order the front page shows them. */
+/**
+ * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name): the project page and the
+ * repository pages. Only a person changes them, through Shellie; agents are denied them and refused after a run.
+ * The same values as `PROJECT_TYPE` and `REPOSITORY_TYPE` in projectPages.ts (a test holds them equal): written out
+ * here because projectPages.ts imports bots.ts, which imports this file.
+ */
+export const SHELLIE_PAGE_TYPES = [
+  'shellieProject',
+  'shellieRepository',
+] as const;
+export type ShelliePageType = (typeof SHELLIE_PAGE_TYPES)[number];
+export const isShelliePageType = (t: unknown): t is ShelliePageType =>
+  (SHELLIE_PAGE_TYPES as readonly unknown[]).includes(t);
+
+/** What Shellie answers when anything but a person in the Project view would change one of Shellie's pages. */
+export const SHELLIE_PAGES_REFUSAL =
+  "Shellie's project and repository pages are changed in the Project view.";
+
+/** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [
+  'shellieProject',
+  'shellieRepository',
   'subject',
   'account',
   'scope',
@@ -700,6 +735,7 @@ export type BrainPageType = (typeof BRAIN_PAGE_TYPES)[number];
 
 /** Page types that stay at the back of the book, outside its chapters. */
 export const BACK_OF_BOOK_TYPES: ReadonlySet<BrainPageType> = new Set([
+  ...SHELLIE_PAGE_TYPES,
   'decision',
   'meeting',
   'digest',

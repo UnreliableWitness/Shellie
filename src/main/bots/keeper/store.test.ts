@@ -259,6 +259,42 @@ describe('answering a proposal', () => {
     expect((await readKeeper(brain)).proposals[0].state).toBe('open');
   });
 
+  it("never applies a change to one of Shellie's pages, by its type or by an edit that gives it the type", async () => {
+    commitFile(
+      brain,
+      'wiki/orders.md',
+      PAGE.replace('# Orders', '---\ntype: shellieRepository\n---\n# Orders'),
+    );
+    const before = page();
+    await expect(
+      answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),
+    ).rejects.toThrow(
+      "Shellie's project and repository pages are changed in the Project view.",
+    );
+    expect(page()).toBe(before);
+    expect((await readKeeper(brain)).proposals[0].state).toBe('open');
+    // It can still be declined.
+    expect(
+      await answerProposal(d, brain, { id: 'p1', accept: false, at: AT }),
+    ).toBe('ok');
+  });
+
+  it("never applies a change at Shellie's page paths", async () => {
+    commitFile(brain, 'wiki/shellie-project.md', PAGE);
+    await noteRun(d, brain, {
+      itemId: 8,
+      prs: [9],
+      at: AT,
+      proposal: proposal({ id: 'p2', page: 'wiki/shellie-project.md' }),
+    });
+    await expect(
+      answerProposal(d, brain, { id: 'p2', accept: true, at: AT }),
+    ).rejects.toThrow('changed in the Project view');
+    expect(
+      fs.readFileSync(path.join(brain, 'wiki/shellie-project.md'), 'utf8'),
+    ).toBe(PAGE);
+  });
+
   it('declining keeps the page and the reason', async () => {
     expect(
       await answerProposal(d, brain, {

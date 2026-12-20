@@ -6,10 +6,16 @@ import { OWNED_KEYS } from '../../../shared/brainOntology';
 import {
   buildOntology,
   filePattern,
+  hasOwnModule,
   loadOntology,
   readModule,
   typeOfPage,
 } from './modules';
+import { GitClient } from '../../services/GitClient';
+import { scaffoldBrain } from '../scaffold';
+import { ontologyStatusOf } from './map';
+import { shouldPropose } from './pass';
+import { readProposal, readRecord } from './proposal';
 
 let dir: string;
 beforeEach(async () => {
@@ -442,6 +448,86 @@ describe('a module that adds to a kind of another module', () => {
     expect(Object.keys(ontology.types.decision.fields ?? {})).toEqual([
       'status',
       'owner',
+    ]);
+  });
+});
+
+describe("Shellie's modules", () => {
+  it('a scaffolded brain has no module of its own and loads without a problem', async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    expect(await hasOwnModule(brain)).toBe(false);
+    const { ontology, problems } = await loadOntology(brain);
+    expect(problems).toEqual([]);
+    expect(ontology.modules.map((m) => m.name)).toEqual([
+      'core',
+      'shellie-project',
+    ]);
+    expect(ontology.types.shellieRepository.module).toBe('shellie-project');
+  });
+
+  it('a scaffolded brain has no proposal waiting, no back-fill, and is proposed to as a brain with only core', async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    const proposal = await readProposal(brain);
+    const record = await readRecord(brain);
+    expect(proposal.status).toBe('none');
+    expect(
+      await ontologyStatusOf(brain, { proposal, record, canTakeBack: false }),
+    ).toMatchObject({ proposalWaits: false, backfill: null });
+    // A brain that dismissed a proposal and changed nothing since is not proposed to again.
+    const asked = {
+      pages: 100,
+      changedSince: 0,
+      hasOwnModule: await hasOwnModule(brain),
+      proposalWaiting: false,
+      record: { ...record, dismissedAt: '2026-12-01T00:00:00Z' },
+      option: true,
+      ready: true,
+      keeper: true,
+    };
+    expect(asked.hasOwnModule).toBe(false);
+    expect(shouldPropose(asked)).toBe(false);
+  });
+
+  it("are read before the brain's own, so a kind or relation of Shellie's wins and the brain's module gets the finding", async () => {
+    const brain = path.join(dir, 'brain');
+    await scaffoldBrain(new GitClient(), brain, 'Acme');
+    // `acme` sorts before `core` and `shellie-project`: the order is Shellie's first, not by name.
+    await fs.writeFile(
+      path.join(brain, 'ontology', 'acme.yaml'),
+      mod(
+        'acme',
+        `types:\n  shellieRepository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesInRepository: { from: any, to: text }\n`,
+      ),
+    );
+    expect(await hasOwnModule(brain)).toBe(true);
+    const { ontology, problems } = await loadOntology(brain);
+    expect(ontology.modules.map((m) => m.name)).toEqual([
+      'core',
+      'shellie-project',
+      'acme',
+    ]);
+    expect(ontology.types.shellieRepository.module).toBe('shellie-project');
+    expect(ontology.types.shellieRepository.file).toBeUndefined();
+    expect(ontology.types.component.module).toBe('core');
+    expect(ontology.relations.livesInRepository.module).toBe('shellie-project');
+    expect(problems).toEqual([
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"shellieRepository" is one of Shellie\'s own kinds. Give yours another name.',
+      },
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"component" is one of Shellie\'s own kinds. Give yours another name.',
+      },
+      {
+        file: 'ontology/acme.yaml',
+        detail:
+          '"livesInRepository" is one of Shellie\'s own relations. Give yours another name.',
+      },
     ]);
   });
 });

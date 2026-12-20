@@ -538,6 +538,28 @@ describe('addToBrain', () => {
     expect(note).not.toContain('Why Invoices');
   });
 
+  it("refuses the whole add when a page proposal reaches one of Shellie's pages, by path or by type", async () => {
+    const repo = '---\ntitle: API\ntype: shellieRepository\n---\nThe API.\n';
+    for (const [seed, file] of [
+      [{}, 'wiki/shellie-repo-api.md'],
+      [{ 'wiki/component-api.md': repo }, 'wiki/component-api.md'],
+    ] as const) {
+      rmSync(root, { recursive: true, force: true });
+      await makeBrain(brainDir, seed);
+      const head = git(brainDir, 'rev-parse', 'HEAD').trim();
+      const r = await result([
+        { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+        { id: 'p2', title: 'API', file, text: 'Changed by a dream\n' },
+      ]);
+      await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
+        "Shellie's project and repository pages are changed in the Project view.",
+      );
+      expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
+      expect(status()).toBe('');
+      expect(existsSync(path.join(brainDir, 'wiki', 'billing.md'))).toBe(false);
+    }
+  });
+
   it('refuses the whole add when the note holds a secret', async () => {
     await makeBrain(brainDir);
     const head = git(brainDir, 'rev-parse', 'HEAD').trim();

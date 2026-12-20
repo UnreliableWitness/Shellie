@@ -5,10 +5,23 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isMap, isScalar, parseDocument, type Document } from 'yaml';
 import { BrainStateSchema, type BrainBook } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
-import { OntologyRecordSchema } from '../../../shared/brainOntology';
+import {
+  OntologyRecordSchema,
+  SHELLIE_MODULES,
+} from '../../../shared/brainOntology';
 import { MembersSchema, SharedFactsSchema } from '../../../shared/brainShare';
+import {
+  isShelliePagePath,
+  PROJECT_PAGE,
+  repositoryPageName,
+} from '../../../shared/projectPages';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
+import { pageIdentities, readShelliePages } from '../project/propose';
+import { mergeSuggestions } from '../project/suggestions';
+import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
   DREAM_PREFIX,
   isOntologyApply,
@@ -22,6 +35,12 @@ import {
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
 import { hasOwnModule } from '../ontology/modules';
+import { keepOwnProjectModule, movedOwnProjectModule } from '../scaffold';
+import {
+  asMovedOwnModule,
+  isOwnProjectModuleText,
+  PROJECT_MODULE_PATH,
+} from '../templates';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
@@ -47,10 +66,14 @@ type MergeResult = { merged: boolean; rerun: JobRef[]; notes: string[] };
 
 const RAW = ['-c', 'core.quotepath=off'];
 
+/** `ontology/core.yaml` and Shellie's other modules: they ship with the templates. */
+const isShellieModuleFile = (p: string) =>
+  SHELLIE_MODULES.some((m) => p === `ontology/${m}.yaml`);
+
 /** The template files the skills live in: the side with the higher `templatesVersion` wins them. */
 const isSkillsPath = (p: string) =>
   p === 'SCHEMA.md' ||
-  p === 'ontology/core.yaml' ||
+  isShellieModuleFile(p) ||
   p === 'opencode.json' ||
   p === '.gitignore' ||
   p.startsWith('.claude/') ||
@@ -263,6 +286,7 @@ const PATH_RULES: [
   [(p) => p === 'index.md', (_, c) => c.take('theirs')],
   // A bot's page is one small text people rarely change at once; the server's wins, as for anything unknown.
   [(p) => p.startsWith('bots/'), (_, c) => c.take('theirs')],
+  [(p) => p === PROJECT_MODULE_PATH, resolveProjectModule],
   [isSkillsPath, async (_, c) => c.take(await c.skillsWinner())],
   // The mirror: the next refresh brings either side up to date.
   [(p) => p.startsWith('sources/wiki/'), (_, c) => c.take('theirs')],
@@ -272,6 +296,42 @@ const PATH_RULES: [
   [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
+  ],
+  // Shellie's project and repository pages: no settle job may change them, so the rule settles every clash itself.
+  [isShelliePagePath, resolveShelliePage],
+  // The suggestions for the project's repositories: the newer pass wins whole; one pass thinned on both sides keeps
+  // what both left; never conflict markers.
+  [
+    (p) => p === RELATIONS_FILE,
+    async (_, c) => {
+      const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
+      // When each side last committed the file: the time written inside it is never trusted.
+      const committed = async (rev: string) =>
+        Number(
+          (
+            await c.git
+              .run(c.dir, [
+                'log',
+                '-1',
+                '--format=%ct',
+                rev,
+                '--',
+                RELATIONS_FILE,
+              ])
+              .catch(() => '')
+          ).trim(),
+        ) || 0;
+      const merged = mergeSuggestions(
+        b,
+        o,
+        t,
+        { ours: await committed('HEAD'), theirs: await committed(c.theirs) },
+        c.now,
+      );
+      if (merged === null)
+        await c.git.run(c.dir, ['rm', '-q', '-f', '--', RELATIONS_FILE]);
+      else await c.put(merged);
+    },
   ],
   [(p) => p.startsWith('wiki/') || p.startsWith('reads/'), resolvePage],
   [isOwnModule, resolveOwnModule],
@@ -434,9 +494,66 @@ async function offerAgain(git: GitRun, dir: string, pages: string[]) {
   await git.run(dir, ['add', '--', RECORD_FILE]);
 }
 
-/** `ontology/<name>.yaml` of the brain's own: the built-in module is Shellie's and has its own rule. */
+/** `ontology/<name>.yaml` of the brain's own: Shellie's modules are template files and have their own rule. */
 function isOwnModule(p: string): boolean {
-  return /^ontology\/[^/]+\.yaml$/.test(p) && p !== 'ontology/core.yaml';
+  return /^ontology\/[^/]+\.yaml$/.test(p) && !isShellieModuleFile(p);
+}
+
+/**
+ * Shellie's project module both sides changed. A side whose text is not Shellie's module is a brain's own module of
+ * that name from before v20 (a brain named "Shellie Project"): Shellie's side takes the path and the own text is
+ * never lost. When Shellie's side already moved that same module (its update wrote `ontology/brain.yaml`), the old
+ * text is the other side of that file and the own-module rule settles it: the server's side wins and a hand edit of
+ * ours is kept as a note source. Otherwise the text is kept as `ontology/brain.yaml` (or the next free name). Two
+ * sides of Shellie's take the higher skills; two own sides are an own module.
+ */
+async function resolveProjectModule(p: string, c: Conflict): Promise<void> {
+  const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
+  const own = (t: string | null): t is string =>
+    t !== null && isOwnProjectModuleText(t);
+  if (own(ours) && own(theirs)) return resolveOwnModule(p, c);
+  const text = own(ours) ? ours : own(theirs) ? theirs : null;
+  if (text === null) return c.take(await c.skillsWinner());
+  const ownIsOurs = text === ours;
+  await c.take(ownIsOurs ? 'theirs' : 'ours');
+  const moved = await movedOwnProjectModule(c.dir, text);
+  if (moved === null) {
+    const kept = await keepOwnProjectModule(c.dir, text);
+    await c.git.run(c.dir, ['add', '--', kept]);
+    return;
+  }
+  const name = moved.path.slice('ontology/'.length, -'.yaml'.length);
+  const handEdited = async (paths: string[]) => {
+    for (const x of paths)
+      if (
+        (await commitsOn(c, ourRange(c), x)).some(
+          (s) => s.subject === ONTOLOGY_EDITED_MESSAGE,
+        )
+      )
+        return true;
+    return false;
+  };
+  if (ownIsOurs) {
+    // The server moved it: its file stays, and our edit at the old path is told.
+    if (await handEdited([p]))
+      c.notes.push(
+        await writeLocalNote(
+          c.git,
+          c.dir,
+          moved.path,
+          asMovedOwnModule(text, name),
+          c.now,
+        ),
+      );
+    return;
+  }
+  // We moved it and the server still edits it at the old path: the server's text wins the moved file.
+  if (await handEdited([p, moved.path]))
+    c.notes.push(
+      await writeLocalNote(c.git, c.dir, moved.path, moved.text, c.now),
+    );
+  await fs.writeFile(absPath(c.dir, moved.path), asMovedOwnModule(text, name));
+  await c.git.run(c.dir, ['add', '--', moved.path]);
 }
 
 /**
@@ -497,6 +614,166 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
   }
   if (outsideEdit && ours !== null)
     c.notes.push(await writeLocalNote(git, dir, p, ours, c.now));
+}
+
+/** A page's front matter as a YAML document and its body, in LF; null when the front matter cannot be read. */
+function pageParts(
+  text: string,
+): { doc: Document; data: Record<string, unknown>; body: string } | null {
+  const lf = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+  const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(lf);
+  if (!m) return null;
+  const doc = parseDocument(m[1]);
+  if (doc.errors.length || !isMap(doc.contents)) return null;
+  return {
+    doc,
+    data: doc.toJS() as Record<string, unknown>,
+    body: lf.slice(m[0].length).replace(/^\n+/, ''),
+  };
+}
+
+const sameValue = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A list of a Shellie page merged three ways as a set: what either side added stays, what either side removed stays
+ * removed. `needs` goes by tool: a range only we changed is ours, one both changed is the server's. The server's
+ * order first, then what only we added.
+ */
+function mergeLists(
+  key: string,
+  base: unknown[],
+  ours: unknown[],
+  theirs: unknown[],
+): unknown[] {
+  const idOf = (x: unknown): string =>
+    key === 'needs' && isRecord(x) && typeof x.tool === 'string'
+      ? x.tool
+      : JSON.stringify(x);
+  const byId = (xs: unknown[]) => new Map(xs.map((x) => [idOf(x), x]));
+  const [b, o, t] = [byId(base), byId(ours), byId(theirs)];
+  const out: unknown[] = [];
+  for (const id of new Set([...t.keys(), ...o.keys()])) {
+    const inO = o.has(id);
+    const inT = t.has(id);
+    // In the base and gone on either side: removed.
+    if (b.has(id) && (!inO || !inT)) continue;
+    if (inO && inT)
+      out.push(sameValue(t.get(id), b.get(id)) ? o.get(id) : t.get(id));
+    else out.push(inT ? t.get(id) : o.get(id));
+  }
+  return out;
+}
+
+/**
+ * Two repositories' pages at one path (made on two computers before either synced): the server's stays at the path,
+ * ours is written under the name its identity gets beside the server's pages. When that name is taken already (a page
+ * of the same repository is there), our text is kept as a note instead.
+ */
+async function keepBothRepositories(
+  p: string,
+  c: Conflict,
+  ourId: string,
+  ours: string,
+): Promise<void> {
+  await c.take('theirs');
+  const taken = pageIdentities((await readShelliePages(c.dir)).repositories);
+  const own = repositoryPageName(ourId, taken);
+  if (own === p || taken.has(own)) {
+    c.notes.push(await writeLocalNote(c.git, c.dir, p, ours, c.now));
+    return;
+  }
+  await fs.writeFile(absPath(c.dir, own), ours);
+  await c.git.run(c.dir, ['add', '--', own]);
+}
+
+/**
+ * Shellie's project page or a repository page both sides changed (or both made). Front matter key by key: our value
+ * for a key only we changed (or only we have, when both made the page), the server's otherwise; `last_updated` the
+ * later of the two. The body as the page rule settles it when both changed it, else the side that changed it. A side
+ * that removed the page, or whose front matter cannot be read, goes to the page rule whole. Never leaves markers: a
+ * settle job cannot change these pages.
+ */
+async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
+  const [b, o, t] = await Promise.all([c.stage(1), c.stage(2), c.stage(3)]);
+  const ours = o === null ? null : pageParts(o);
+  const theirs = t === null ? null : pageParts(t);
+  if (!ours || !theirs || o === null || t === null) return resolvePage(p, c);
+  const base = b === null ? null : pageParts(b);
+
+  // Two repositories that met at one path are never blended: the server's page stays, ours goes to its own name.
+  if (p !== PROJECT_PAGE) {
+    const idOf = (v: unknown) =>
+      typeof v === 'string' ? remoteIdentity(v) : null;
+    const ourId = idOf(ours.data.address);
+    const theirId = idOf(theirs.data.address);
+    if (ourId && theirId && ourId !== theirId)
+      return keepBothRepositories(p, c, ourId, o);
+    // Which repository a side is cannot be told: never blended. The server's page stays, ours is kept as a note.
+    if (!ourId || !theirId) {
+      await c.take('theirs');
+      c.notes.push(await writeLocalNote(c.git, c.dir, p, o, c.now));
+      return;
+    }
+  }
+
+  let body: string;
+  if (ours.body === theirs.body) body = theirs.body;
+  else if (base && base.body === theirs.body) body = ours.body;
+  else if (base && base.body === ours.body) body = theirs.body;
+  else {
+    // Both changed it: the page rule picks a side (and keeps a lost hand edit of ours as a note).
+    await resolvePage(p, c);
+    const kept = pageParts(await fs.readFile(absPath(c.dir, p), 'utf8'));
+    body = kept?.body ?? theirs.body;
+  }
+
+  const doc = theirs.doc;
+  const keys = new Set([
+    ...Object.keys(theirs.data),
+    ...Object.keys(ours.data),
+  ]);
+  for (const key of keys) {
+    const ov = ours.data[key];
+    const tv = theirs.data[key];
+    if (sameValue(ov, tv)) continue;
+    if (key === 'last_updated') {
+      const later = [ov, tv]
+        .filter((v) => typeof v === 'string')
+        .sort()
+        .at(-1);
+      if (later !== undefined) doc.set(key, later);
+      continue;
+    }
+    if (Array.isArray(ov) && Array.isArray(tv)) {
+      const bv = base?.data[key];
+      doc.set(key, mergeLists(key, Array.isArray(bv) ? bv : [], ov, tv));
+      continue;
+    }
+    const onlyOurs = base
+      ? sameValue(tv, base.data[key]) && !sameValue(ov, base.data[key])
+      : tv === undefined;
+    if (!onlyOurs) continue;
+    if (ov === undefined) doc.delete(key);
+    else if (tv !== undefined) doc.set(key, ov);
+    else {
+      // A key the server's page lacks goes before `sources` and `last_updated`, where a page keeps such keys.
+      doc.set(key, ov);
+      const map = doc.contents;
+      if (isMap(map)) {
+        const at = map.items.findIndex(
+          (x) =>
+            isScalar(x.key) &&
+            ['sources', 'last_updated'].includes(String(x.key.value)),
+        );
+        const pair = map.items.pop();
+        if (pair) map.items.splice(at < 0 ? map.items.length : at, 0, pair);
+      }
+    }
+  }
+  const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
+  const out = `${t.startsWith('\uFEFF') ? '\uFEFF' : ''}---\n${front}\n---\n\n${body}`;
+  await c.put(t.includes('\r\n') ? out.replaceAll('\n', '\r\n') : out);
 }
 
 /**

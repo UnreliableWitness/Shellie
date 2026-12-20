@@ -35,6 +35,19 @@ export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
 export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
 
+/**
+ * A person saved the project and repository pages from the Project view (Shellie's own code, no agent). Not a job's
+ * work on a page: it does not count towards an ontology proposal. History: "described the project".
+ */
+export const PROJECT_PAGES_MESSAGE = 'Brain: project pages';
+/**
+ * A `/relate` job's commit: the suggestions for the project's repositories (`brain/project-relations.json`). Not a
+ * job subject `parseJobSubject` reads back: it is never run again after a clash. Housekeeping: not shown in History.
+ */
+export const RELATIONS_SUGGESTED_MESSAGE = 'Brain: project relations suggested';
+/** A person dismissed suggestions for the project's repositories, or the last of them was used. Housekeeping. */
+export const RELATIONS_DISMISSED_MESSAGE = 'Brain: project relations dismissed';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */
@@ -110,7 +123,8 @@ export const jobTargetOpts = (
 
 /**
  * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
- * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`): never run again after a clash.
+ * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`), and a relate job's
+ * (`RELATIONS_SUGGESTED_MESSAGE`): never run again after a clash.
  */
 export const jobSubject = (
   j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,
@@ -119,6 +133,7 @@ export const jobSubject = (
     return j.target === 'apply'
       ? ontologyApplyMessage(listedPages(j.input)?.length ?? 0)
       : ONTOLOGY_PROPOSAL_MESSAGE;
+  if (j.kind === 'relate') return RELATIONS_SUGGESTED_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;
 };

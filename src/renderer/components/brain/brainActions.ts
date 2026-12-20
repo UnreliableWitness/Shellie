@@ -62,13 +62,30 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Explore, History, Sources or Ontology view chosen. */
+  /** The Read, Add, Explore, History, Sources, Ontology or Project view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
   | 'view-history'
   | 'view-sources'
   | 'view-ontology'
+  | 'view-project'
+  /**
+   * The Project view: a project or repository page saved (Add to the brain, Save changes), one opened, a proposed
+   * repository left out on this computer or proposed again.
+   */
+  | 'project-save'
+  | 'project-open-page'
+  | 'project-leave-out'
+  | 'project-propose-again'
+  /**
+   * The Project view's agent pass: asked for (Work out how these repositories relate), one repository's suggestions
+   * dismissed, all of them dismissed, a suggested line used in place of the one there.
+   */
+  | 'project-relate'
+  | 'project-suggestions-dismiss'
+  | 'project-suggestions-dismiss-all'
+  | 'project-suggestion-line'
   /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.

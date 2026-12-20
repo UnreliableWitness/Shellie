@@ -1,3 +1,5 @@
+import { repositoryPageName } from '../../shared/projectPages';
+import { remoteIdentity } from '../../shared/remoteIdentity';
 import { ASK_LEFT_BY_QUIT } from '../../shared/brainAsk';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -31,6 +33,7 @@ import {
   OUTSIDE_EDIT_MESSAGE,
   refreshIndex,
   TEAMS_FAILED_PUBLIC,
+  PROJECT_FAILED_PUBLIC,
   verifyPage,
   type BrainHandlerDeps,
 } from './brainHandlers';
@@ -349,6 +352,225 @@ describe('brain handlers', () => {
         keptHere: true,
         keeper: null,
       });
+    });
+  });
+
+  describe('the project', () => {
+    it('the view proposes from the connection, a save writes the pages and sends counts only, a failure only its fixed words', async () => {
+      const v = await h['brain:create'](NEW);
+      const view = await h['brain:project:get'](v.id);
+      expect(view.ready).toBe(true);
+      expect(view.project).toMatchObject({
+        state: 'proposed',
+        facts: {
+          name: 'Acme',
+          tracker: {
+            kind: 'azure-devops',
+            organization: 'org',
+            project: 'Acme',
+          },
+          signIns: ['Azure DevOps org'],
+        },
+      });
+      const facts = {
+        address: 'https://dev.azure.com/org/Acme/_git/api',
+        role: 'work' as const,
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+      };
+      const apiPage = repositoryPageName(
+        remoteIdentity(facts.address)!,
+        new Map(),
+      );
+      const r = await h['brain:project:save'](v.id, {
+        project: { facts: view.project.facts!, base: null },
+        repositories: [
+          {
+            name: 'api',
+            path: apiPage,
+            summary: 'The API.',
+            summaryBase: null,
+            facts,
+            base: null,
+          },
+        ],
+      });
+      expect(r.saved).toEqual(['wiki/shellie-project.md', apiPage]);
+      expect(events).toContainEqual([
+        'brain.project',
+        {
+          action: 'saved',
+          work: 1,
+          reference: 0,
+          sample: 0,
+          created: 2,
+          changed: 0,
+        },
+      ]);
+      const e = await h['brain:project:save'](v.id, {
+        repositories: [
+          {
+            name: 'web',
+            path: 'wiki/shellie-repo-web.md',
+            base: null,
+            summary: '',
+            summaryBase: null,
+            facts: {
+              ...facts,
+              address: 'https://u:p@dev.azure.com/org/Acme/_git/web',
+            },
+          },
+        ],
+      }).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({ publicMessage: PROJECT_FAILED_PUBLIC });
+    });
+  });
+
+  describe('working out how the repositories relate', () => {
+    const shared = {
+      home: 'company' as const,
+      remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+      repositoryId: 'r',
+      homeOrganizationUrl: 'https://dev.azure.com/org',
+      homeProject: 'Default',
+      joinedAt: '2026-11-13T09:00:00.000Z',
+      lastPullAt: null,
+      lastPushAt: null,
+      status: 'ok' as const,
+      heldFile: null,
+    };
+    /** A clone of the brain's project on this computer, so the pass has a folder to read. */
+    const withClone = () => {
+      const repo = makeRepo('api');
+      sh(
+        repo,
+        'remote',
+        'add',
+        'origin',
+        'https://dev.azure.com/org/Acme/_git/api',
+      );
+      h = createBrainHandlers({
+        ...deps,
+        repos: () => [
+          {
+            id: 'r1',
+            connectionId: 'c1',
+            name: 'api',
+            path: repo,
+            baseBranch: 'main',
+            discovered: false,
+          } as Repo,
+        ],
+      });
+      return repo;
+    };
+
+    it('queues the pass by hand with the repositories by identity and their folders, counts only to telemetry', async () => {
+      const repo = withClone();
+      const v = await h['brain:create'](NEW);
+      await h['brain:project:relate'](v.id);
+      expect(enqueued.at(-1)).toEqual([
+        v.id,
+        'relate',
+        null,
+        {
+          input: JSON.stringify([
+            {
+              repository: 'dev.azure.com/org/acme/api',
+              folder: repo,
+              role: 'work',
+            },
+          ]),
+          byHand: true,
+        },
+      ]);
+      expect(events).toContainEqual([
+        'brain.project',
+        { action: 'relateAsked', repositories: 1, here: 1 },
+      ]);
+    });
+
+    it('is refused while one waits or runs, with nothing on this computer, and on a shared brain another computer keeps', async () => {
+      const v = await h['brain:create'](NEW);
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'None of these repositories is on this computer',
+      );
+      withClone();
+      pending = [{ ...job(v.id, 'relate', null), status: 'paused' }];
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'Shellie is already working out how these repositories relate.',
+      );
+      pending = [];
+      await writeOrigin(v.path, {
+        format: 1,
+        organizationUrl: 'https://dev.azure.com/org',
+        project: 'Default',
+        name: 'Acme',
+        keeper: { installId: 'someone-else', name: 'Dries' },
+        sharedAt: '2026-11-13T09:00:00.000Z',
+      });
+      await brains.patch(v.id, { sharing: shared });
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        "Dries's Shellie keeps this brain and runs its agent passes; ask there.",
+      );
+      await brains.patch(v.id, { templatesVersion: 19 });
+      await expect(h['brain:project:relate'](v.id)).rejects.toThrow(
+        'Update skills',
+      );
+      expect(enqueued.filter((e) => e[1] === 'relate')).toEqual([]);
+      // Only from the Project view, with its repositories.
+      await expect(h['brain:run'](v.id, 'relate' as never)).rejects.toThrow(
+        'Ask for this on the Project view',
+      );
+    });
+
+    it('gives the waiting suggestions, no figure without a pass, and dismisses them', async () => {
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:project:suggestions'](v.id)).toEqual({
+        suggestions: null,
+        lastPass: null,
+      });
+      const file = {
+        format: 1,
+        at: '2026-12-01T10:00:00.000Z',
+        repositories: [
+          {
+            repository: 'dev.azure.com/org/acme/api',
+            read: true,
+            role: null,
+            summary: { value: 'The API.', reason: 'Its README.' },
+            needs: [],
+            relations: [],
+          },
+        ],
+      };
+      await fs.writeFile(
+        path.join(v.path, 'brain', 'project-relations.json'),
+        JSON.stringify(file),
+      );
+      await git.run(v.path, ['add', '-A']);
+      await git.run(v.path, [
+        'commit',
+        '-q',
+        '-m',
+        'Brain: project relations suggested',
+      ]);
+      expect((await h['brain:project:suggestions'](v.id)).suggestions).toEqual(
+        file,
+      );
+      await h['brain:project:dismissSuggestions'](v.id, file.at, null);
+      expect(
+        (await h['brain:project:suggestions'](v.id)).suggestions,
+      ).toBeNull();
+      expect(events).toContainEqual([
+        'brain.project',
+        { action: 'suggestionsDismissed', all: true, repositories: 0 },
+      ]);
     });
   });
 
@@ -3284,6 +3506,18 @@ describe('brain handlers', () => {
     await expect(h['brain:tidyTakeBack'](v.id, tidy)).rejects.toThrow(
       'These pages changed since: bare',
     );
+  });
+
+  it('a brain of this machine whose skills are newer than this Shellie is not updated back, and says to update Shellie', async () => {
+    const v = await h['brain:create'](NEW);
+    await brains.patch(v.id, { templatesVersion: TEMPLATES_VERSION + 1 });
+    expect((await h['brain:get'](v.id)).newerShellie).toBe(true);
+    await expect(
+      h['brain:updateTemplates'](v.id, ['SCHEMA.md']),
+    ).rejects.toThrow(
+      "A newer Shellie updated this brain's skills: update Shellie.",
+    );
+    expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION + 1);
   });
 
   it('updateTemplates rewrites managed files and bumps the version', async () => {

@@ -14,6 +14,8 @@ import {
   BOT_COMMIT_PREFIX,
   BOT_KEEPER_MESSAGE,
 } from '../../brain/brainCommits';
+import { SHELLIE_PAGES_REFUSAL } from '../../../shared/brain';
+import { isShellieTarget } from '../../brain/projectGuard';
 import { commitMade, type BrainWriter } from '../pages';
 import { isWikiPage, KEEPER_LIMITS } from './report';
 
@@ -205,6 +207,9 @@ export function answerProposal(
     if (!page) return none('stale');
     const applied = applyProposal(page.now, { before: p.before, after });
     if (applied === 'stale') return none('stale');
+    // Shellie's own pages, by path or by the type before or after the change: never applied, whoever proposed it.
+    if (isShellieTarget(p.page, page.now, applied.text))
+      throw new Error(SHELLIE_PAGES_REFUSAL);
     p.state = 'accepted';
     p.after = after;
     p.answered = answered;

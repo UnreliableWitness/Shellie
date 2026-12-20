@@ -1,0 +1,765 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { projectReady, type BrainJob } from '../../../../shared/brain';
+import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
+import {
+  RELATIONS,
+  type ProjectFacts,
+  type RepositoryFacts,
+} from '../../../../shared/projectPages';
+import {
+  relateFailureWords,
+  suggestsSomething,
+  type RelateStatus,
+  type RepositorySuggestion,
+} from '../../../../shared/projectRelations';
+import type {
+  ProjectSave,
+  ProjectView,
+  ProjectViewRepository,
+} from '../../../../shared/projectView';
+import { remoteIdentity } from '../../../../shared/remoteIdentity';
+import { api } from '../../../api';
+import { useBrainQuery } from '../../../hooks/useBrains';
+import { Failed, Loading, Stale } from '../../ui/LoadState';
+import { trackBrain } from '../brainActions';
+import {
+  draftOf,
+  ProjectRepository,
+  SaveRefused,
+  type RepositoryDraft,
+} from './ProjectRepository';
+import { takeOfferRead } from './ProjectOffer';
+import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
+import { repositoryNames, titleName } from './repositoryNames';
+import {
+  RelatePass,
+  RepositorySuggestions,
+  withoutSuggestion,
+  withSuggestion,
+  type Targets,
+} from './ProjectSuggestions';
+
+export { ownName } from './repositoryNames';
+
+/** A window focus reads the view again only when the one shown is older than this. */
+export const FOCUS_READ_AFTER_MS = 30_000;
+
+/** The project card's key for its busy state and refusal; repositories use their page path. */
+const PROJECT = 'project';
+
+/** The tracker in words; a GitHub board by its title when the connection knows it, else by its number. */
+export const trackerWords = (
+  t: ProjectFacts['tracker'],
+  boardTitle?: string | null,
+): string =>
+  t.kind === 'azure-devops'
+    ? `Azure DevOps: ${t.organization} / ${t.project}`
+    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
+
+/** The last part of a folder path, either slash. */
+const folderName = (folder: string) =>
+  folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
+
+/**
+ * A person's edit of one repository card: what they made of it (`draft`), what the card showed when they started
+ * (`start`), and what that page had then (`base` and `summaryBase`, null when it was not in the brain). A reload of the
+ * view never changes an edit; only Load again lays it over the new facts.
+ */
+type Edit = {
+  draft: RepositoryDraft;
+  start: RepositoryDraft;
+  base: RepositoryFacts | null;
+  summaryBase: string | null;
+};
+
+const startOf = (r: ProjectViewRepository): Omit<Edit, 'draft'> | null => {
+  const start = draftOf(r);
+  const there = r.state === 'there';
+  return (
+    start && {
+      start,
+      base: there ? r.facts : null,
+      summaryBase: there ? r.summary : null,
+    }
+  );
+};
+
+const changed = (a: unknown, b: unknown) =>
+  JSON.stringify(a) !== JSON.stringify(b);
+
+/** A list laid over: the new one, plus what the person added and minus what they removed against where they started. */
+function layList<T>(fresh: T[], mine: T[], start: T[]): T[] {
+  const key = (x: T) => JSON.stringify(x);
+  const had = new Set(start.map(key));
+  const has = new Set(mine.map(key));
+  const removed = new Set(start.map(key).filter((k) => !has.has(k)));
+  const out = fresh.filter((x) => !removed.has(key(x)));
+  const seen = new Set(out.map(key));
+  for (const x of mine)
+    if (!had.has(key(x)) && !seen.has(key(x))) {
+      out.push(x);
+      seen.add(key(x));
+    }
+  return out;
+}
+
+/**
+ * Load again: the person's changes laid over the page's new facts, which become the base. A value keeps the person's
+ * when they changed it; a list (needs, relations) keeps what they added and removed, nothing more, so a colleague's
+ * removal stays removed. A relation to a repository no longer in the brain (`inBrain`) is left out and named in
+ * `dropped`. `edit` null when the page has no facts to edit now (broken) or nothing of the edit is left.
+ */
+function rebase(
+  edit: Edit,
+  r: ProjectViewRepository,
+  inBrain: Set<string>,
+): { edit: Edit | null; dropped: string[] } {
+  const fresh = startOf(r);
+  if (!fresh) return { edit: null, dropped: [] };
+  const facts = { ...fresh.start.facts } as Record<string, unknown>;
+  const mine = edit.draft.facts as Record<string, unknown>;
+  const was = edit.start.facts as Record<string, unknown>;
+  for (const key of Object.keys(mine)) {
+    if (!changed(mine[key], was[key])) continue;
+    facts[key] = Array.isArray(mine[key])
+      ? layList(facts[key] as unknown[], mine[key], was[key] as unknown[])
+      : mine[key];
+  }
+  const dropped = new Set<string>();
+  for (const key of RELATIONS) {
+    const list = facts[key] as string[];
+    for (const p of list) if (!inBrain.has(p)) dropped.add(p);
+    facts[key] = list.filter((p) => inBrain.has(p)).sort();
+  }
+  const draft: RepositoryDraft = {
+    facts: facts as RepositoryFacts,
+    summary: changed(edit.draft.summary, edit.start.summary)
+      ? edit.draft.summary
+      : fresh.start.summary,
+  };
+  return {
+    edit: same(draft, fresh.start) ? null : { ...fresh, draft },
+    dropped: [...dropped],
+  };
+}
+
+/** The quiet line after Load again left out relations to repositories no longer in the brain. */
+const droppedWords = (names: string[]) =>
+  names
+    .map(
+      (n) => `${n} is no longer in the brain, so that relation was left out.`,
+    )
+    .join(' ');
+
+/** A refusal Load again can help with: the page changed or went away while the person edited it. */
+const LOAD_AGAIN = /while you were editing|was removed|(open|load) it again/i;
+
+/**
+ * A repository's edit as the save sends it: needs trimmed, a row left empty dropped, with the path the view showed
+ * and the base the edit started from, so the save keeps what a colleague changed meanwhile and refuses a clash.
+ */
+const saved = (
+  r: ProjectViewRepository,
+  d: RepositoryDraft,
+  from: Omit<Edit, 'draft' | 'start'>,
+  /** The name its card shows. */
+  label: string,
+): ProjectSave['repositories'][number] => ({
+  name: titleName(r),
+  label,
+  path: r.path,
+  base: from.base,
+  summaryBase: from.summaryBase?.trim() ?? null,
+  summary: d.summary.trim(),
+  facts: {
+    ...d.facts,
+    needs: d.facts.needs
+      .map((n) => ({ tool: n.tool.trim(), range: n.range.trim() }))
+      .filter((n) => n.tool || n.range),
+  },
+});
+
+/** The record without `key`. */
+function without<T>(r: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...r };
+  delete next[key];
+  return next;
+}
+
+const same = (a: RepositoryDraft | null, b: RepositoryDraft | null) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** A repository's identity in the view (its address's), or null for a page whose facts cannot be read. */
+const identityIn = (r: ProjectViewRepository): string | null =>
+  r.facts && remoteIdentity(r.facts.address);
+
+/** The repositories a relation can name, by identity: those with a page in the brain. */
+const targetsOf = (view: ProjectView): Targets =>
+  new Map(
+    view.repositories.flatMap((r) => {
+      const id = r.state === 'proposed' ? null : identityIn(r);
+      return id ? [[id, r.path] as const] : [];
+    }),
+  );
+
+/** The pass is queued, running or paused at the daily budget. */
+const relatePending = (jobs: readonly BrainJob[]) =>
+  jobs.some(
+    (j) =>
+      j.kind === 'relate' &&
+      (j.status === 'queued' ||
+        j.status === 'running' ||
+        j.status === 'paused'),
+  );
+
+/** Why the last pass ended refused or failed (the job's own sentence), while no other pass is under way; else null. */
+export const relateRefusal = (jobs: readonly BrainJob[]): string | null => {
+  if (relatePending(jobs)) return null;
+  const last = jobs
+    .filter((j) => j.kind === 'relate' && j.endedAt)
+    .sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1))
+    .at(-1);
+  // Only the pass's own fixed refusals are shown here; any other failure's detail stays in Activity.
+  return last?.status === 'failed' && last.error
+    ? relateFailureWords(last.error)
+    : null;
+};
+
+/**
+ * The brain's Project view: its project page and one card per repository page, each either in the brain, proposed by
+ * Shellie from this computer ("Not in the brain yet", added with Add to the brain) or broken (its problems and Open the
+ * page). A person chooses a repository's role, what it is for, its needs and its relations to the repositories in the
+ * brain; Shellie's own code writes the pages. Nothing runs from them in this step.
+ */
+export function BrainProject({
+  brainId,
+  templatesVersion,
+  onOpenPage,
+  onUpdateSkills,
+  onView,
+  jobs = [],
+}: {
+  brainId: string;
+  templatesVersion: number;
+  onOpenPage: (path: string) => void;
+  onUpdateSkills: () => void;
+  /** Each view read, so the header's offer follows it (after a save too) without a read of its own. */
+  onView?: (view: ProjectView) => void;
+  /** The brain's jobs: a pass that works out how the repositories relate shows as under way. */
+  jobs?: BrainJob[];
+}) {
+  const ready = projectReady({ templatesVersion });
+  const load = useCallback(
+    // The first read is the one the header's offer already started, when there is one.
+    () => takeOfferRead(brainId) ?? api().invoke('brain:project:get', brainId),
+    [brainId],
+  );
+  const {
+    value: view,
+    error: failed,
+    reload,
+  } = useBrainQuery<ProjectView>(ready ? load : null, brainId);
+  // The person's edits, by page path; a card without one shows the view's facts.
+  const [edits, setEdits] = useState<Record<string, Edit>>({});
+  // The edits as last rendered, for the effect that lays them over a new view.
+  const editsNow = useRef(edits);
+  editsNow.current = edits;
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  // What a save said beside "saved", by key (the index does not list the page yet): one quiet line under the card.
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  // What waits for the next view, by key: a saved edit to drop, or an edit to lay over the new facts (Load again, with
+  // the names the repositories had then, to name one that is gone).
+  const waiting = useRef<
+    Record<
+      string,
+      { kind: 'saved' } | { kind: 'rebase'; names: Map<string, string> }
+    >
+  >({});
+  // Proposed repositories left out on this computer (by identity), and whether they are shown anyway.
+  const [leftOut, setLeftOutIds] = useState(() => readLeftOut(brainId));
+  const [showLeftOut, setShowLeftOut] = useState(false);
+  // When the view shown was read: a failed read again says from when.
+  const [at, setAt] = useState(() => new Date());
+  // The agent's suggestions waiting for the cards, and what the last pass cost.
+  const loadRelate = useCallback(
+    () => api().invoke('brain:project:suggestions', brainId),
+    [brainId],
+  );
+  const { value: relate, reload: reloadRelate } = useBrainQuery<RelateStatus>(
+    ready ? loadRelate : null,
+    brainId,
+  );
+  const [asking, setAsking] = useState(false);
+  const [relateError, setRelateError] = useState<string | null>(null);
+  // When the view shown was read, for the window-focus read (a ref: no render of its own).
+  const lastRead = useRef(Date.now());
+  // A page edited by hand in another app sends no change event: back in Shellie, the view is read again. Edits keep
+  // their draft and base; only the cards without one follow the new view.
+  useEffect(() => {
+    if (!ready) return;
+    const onFocus = () => {
+      // Not again for a view read in the last 30 seconds.
+      if (Date.now() - lastRead.current < FOCUS_READ_AFTER_MS) return;
+      lastRead.current = Date.now();
+      reload();
+      reloadRelate();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [ready, reload, reloadRelate]);
+  // Suggestions already laid into a card, by `<file's at> <identity>`: each is laid in once.
+  const laidIn = useRef(new Set<string>());
+  useEffect(() => {
+    if (!view) return;
+    onView?.(view);
+    setAt(new Date());
+    lastRead.current = Date.now();
+    const w = waiting.current;
+    if (Object.keys(w).length === 0) return;
+    waiting.current = {};
+    const inBrain = new Set(
+      view.repositories
+        .filter((x) => x.state !== 'proposed')
+        .map((x) => x.path),
+    );
+    const said: Record<string, string> = {};
+    const next = { ...editsNow.current };
+    for (const [key, what] of Object.entries(w)) {
+      const edit = next[key];
+      if (!edit) continue;
+      const r = view.repositories.find((x) => x.path === key);
+      if (what.kind === 'rebase' && r) {
+        const out = rebase(edit, r, inBrain);
+        if (out.edit) next[key] = out.edit;
+        else delete next[key];
+        if (out.dropped.length)
+          said[key] = droppedWords(
+            out.dropped.map((p) => what.names.get(p) ?? 'A repository'),
+          );
+      } else delete next[key];
+    }
+    setEdits(next);
+    if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
+  }, [view]);
+
+  // The agent's suggestions become unsaved edits on their cards (matched by identity), each once.
+  useEffect(() => {
+    const file = relate?.suggestions;
+    if (!view || !file) return;
+    const targets = targetsOf(view);
+    const lay: {
+      path: string;
+      r: ProjectViewRepository;
+      s: RepositorySuggestion;
+    }[] = [];
+    for (const r of view.repositories) {
+      const id = identityIn(r);
+      const s = id && file.repositories.find((x) => x.repository === id);
+      if (!id || !s || !suggestsSomething(s)) continue;
+      const key = `${file.at} ${id}`;
+      if (laidIn.current.has(key)) continue;
+      laidIn.current.add(key);
+      lay.push({ path: r.path, r, s });
+    }
+    if (!lay.length) return;
+    setEdits((e) => {
+      const next = { ...e };
+      for (const { path, r, s } of lay) {
+        const was = next[path] ?? startOf(r);
+        if (!was) continue;
+        const draft = withSuggestion(
+          next[path]?.draft ?? was.start,
+          s,
+          targets,
+        );
+        if (!same(draft, was.start)) next[path] = { ...was, draft };
+      }
+      return next;
+    });
+  }, [view, relate]);
+
+  if (!ready || view?.ready === false)
+    return (
+      <div className="brain-project-empty">
+        <p>This brain’s skills are older than this view needs.</p>
+        <p className="muted small">
+          Update skills brings the project and repository pages that ship with
+          Shellie.
+        </p>
+        <button type="button" className="btn" onClick={onUpdateSkills}>
+          Update skills
+        </button>
+      </div>
+    );
+  if (!view)
+    return failed ? (
+      <Failed what="The project could not be read." onRetry={reload} />
+    ) : (
+      <Loading />
+    );
+
+  /** The one place the view saves: `key` names the card whose busy state and refusal it is. */
+  const save = async (key: string, body: ProjectSave) => {
+    trackBrain('project-save');
+    setBusy(key);
+    setProblems((e) => without(e, key));
+    setNotes((n) => without(n, key));
+    try {
+      const r = await api().invoke('brain:project:save', brainId, body);
+      if (r.note) setNotes((n) => ({ ...n, [key]: r.note! }));
+      // The edit stays until the new view shows what was saved.
+      waiting.current[key] = { kind: 'saved' };
+      reload();
+      if (body.suggestions) reloadRelate();
+    } catch (e) {
+      setProblems((p) => ({
+        ...p,
+        [key]: plainRemoteMessage(errorMessage(e)),
+      }));
+    } finally {
+      setBusy(null);
+    }
+  };
+  /** After a refusal about a colleague's change: the view is read anew and the edit laid over its facts. */
+  const loadAgain = (key: string) => {
+    setProblems((p) => without(p, key));
+    setNotes((n) => without(n, key));
+    waiting.current[key] = {
+      kind: 'rebase',
+      names: new Map(
+        view.repositories.map((r) => [r.path, names.get(r.path) ?? r.name]),
+      ),
+    };
+    reload();
+  };
+  const loadAgainFor = (key: string) =>
+    problems[key] && LOAD_AGAIN.test(problems[key])
+      ? () => loadAgain(key)
+      : undefined;
+  const open = (path: string) => {
+    trackBrain('project-open-page');
+    onOpenPage(path);
+  };
+  /** Leave out (or propose again) a proposed repository on this computer; the header's offer follows. */
+  const leave = (r: ProjectViewRepository, out: boolean) => {
+    const id = identityOf(r);
+    if (!id) return;
+    trackBrain(out ? 'project-leave-out' : 'project-propose-again');
+    setLeftOut(brainId, id, out);
+    setLeftOutIds(readLeftOut(brainId));
+    onView?.(view);
+  };
+
+  const file = relate?.suggestions ?? null;
+  const suggestionOf = (r: ProjectViewRepository) => {
+    const id = identityIn(r);
+    return (id && file?.repositories.find((x) => x.repository === id)) || null;
+  };
+  const targets = targetsOf(view);
+  const ask = async () => {
+    trackBrain('project-relate');
+    setAsking(true);
+    setRelateError(null);
+    try {
+      await api().invoke('brain:project:relate', brainId, [
+        ...readLeftOut(brainId),
+      ]);
+    } catch (e) {
+      setRelateError(plainRemoteMessage(errorMessage(e)));
+    } finally {
+      setAsking(false);
+    }
+  };
+  /** Dismisses suggestions (of the repositories given, or all): taken out of the cards' edits and out of the file. */
+  const dismiss = async (rs: ProjectViewRepository[] | 'all') => {
+    if (!file) return;
+    trackBrain(
+      rs === 'all'
+        ? 'project-suggestions-dismiss-all'
+        : 'project-suggestions-dismiss',
+    );
+    const of = rs === 'all' ? view.repositories : rs;
+    setRelateError(null);
+    try {
+      await api().invoke(
+        'brain:project:dismissSuggestions',
+        brainId,
+        file.at,
+        rs === 'all' ? null : rs.flatMap((r) => identityIn(r) ?? []),
+      );
+    } catch (e) {
+      setRelateError(plainRemoteMessage(errorMessage(e)));
+      return;
+    }
+    setEdits((e) => {
+      const next = { ...e };
+      for (const r of of) {
+        const s = suggestionOf(r);
+        const edit = next[r.path];
+        if (!s || !edit) continue;
+        const draft = withoutSuggestion(edit.draft, edit.start, s, targets);
+        if (same(draft, edit.start)) delete next[r.path];
+        else next[r.path] = { ...edit, draft };
+      }
+      return next;
+    });
+    reloadRelate();
+  };
+
+  const project = view.project;
+  const names = repositoryNames(view.repositories);
+  const repositories = view.repositories.map((r) => ({
+    ...r,
+    name: names.get(r.path) ?? r.name,
+  }));
+  // A relation can name only a repository whose page Shellie reads.
+  const inBrain = repositories.filter((r) => r.state === 'there');
+  const outHere = repositories.filter((r) => isLeftOut(r, leftOut));
+  const original = new Map(view.repositories.map((r) => [r.path, r]));
+
+  return (
+    <div className="brain-project">
+      <div className="brain-project-head">
+        <h2>Project</h2>
+        <span className="muted">
+          the project and its repositories, as pages in the brain
+        </span>
+      </div>
+      {failed && <Stale what="the project" at={at} onRetry={reload} />}
+      <p className="brain-project-note muted small">
+        Shellie proposes what it finds on this computer; you choose what goes
+        into the brain. Nothing runs from these pages yet.
+      </p>
+
+      <section className="brain-project-card" aria-label="Project">
+        <div className="brain-project-card-head">
+          <h3>{project.facts?.name ?? 'Project'}</h3>
+          {project.state === 'proposed' && (
+            <span className="brain-project-mark is-proposed">
+              Not in the brain yet
+            </span>
+          )}
+          {project.state === 'broken' && (
+            <span className="brain-project-mark is-broken">
+              Does not fit the form
+            </span>
+          )}
+          <span className="brain-project-spacer" />
+          {project.state !== 'proposed' && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => open(project.path)}
+            >
+              Open the page
+            </button>
+          )}
+        </div>
+        {project.facts && (
+          <dl className="brain-project-facts small">
+            <dt>Tracker</dt>
+            <dd>{trackerWords(project.facts.tracker, project.boardTitle)}</dd>
+            <dt>Sign-ins</dt>
+            <dd>
+              {project.facts.signIns.length ? (
+                <ul className="brain-project-list">
+                  {project.facts.signIns.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="muted">None</span>
+              )}
+            </dd>
+            <dt>Bots</dt>
+            <dd>
+              {project.facts.bots.length ? (
+                <ul className="brain-project-list">
+                  {project.facts.bots.map((b) => (
+                    <li key={b}>{b}</li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="muted">None</span>
+              )}
+            </dd>
+          </dl>
+        )}
+        {project.problems.length > 0 && (
+          <ul className="brain-problems small">
+            {project.problems.map((p, i) => (
+              <li key={i}>{p.message}</li>
+            ))}
+          </ul>
+        )}
+        {project.state === 'proposed' && project.facts && (
+          <div className="actions actions-start">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy !== null}
+              onClick={() =>
+                void save(PROJECT, {
+                  project: { facts: project.facts!, base: null },
+                  repositories: [],
+                })
+              }
+            >
+              Add to the brain
+            </button>
+          </div>
+        )}
+        {notes[PROJECT] && (
+          <p className="brain-project-note muted small" role="status">
+            {notes[PROJECT]}
+          </p>
+        )}
+        {problems[PROJECT] && (
+          <SaveRefused
+            text={problems[PROJECT]}
+            onLoadAgain={loadAgainFor(PROJECT)}
+          />
+        )}
+      </section>
+
+      {repositories.some((r) => r.facts) && (
+        <RelatePass
+          status={relate}
+          running={relatePending(jobs)}
+          asking={asking}
+          error={relateError ?? relateRefusal(jobs)}
+          waiting={
+            view.repositories.filter((r) => {
+              const s = suggestionOf(r);
+              return !!s && suggestsSomething(s);
+            }).length
+          }
+          onAsk={() => void ask()}
+          onDismissAll={() => void dismiss('all')}
+        />
+      )}
+
+      {repositories.length === 0 && view.notProposed.length === 0 && (
+        <p className="muted small">
+          No repositories yet. Add a repository of this project in Settings and
+          it is proposed here.
+        </p>
+      )}
+      {repositories.map((r) => {
+        const out = isLeftOut(r, leftOut);
+        if (out && !showLeftOut) return null;
+        const edit = edits[r.path];
+        const draft = edit?.draft ?? draftOf(r);
+        const others = inBrain
+          .filter((o) => o.path !== r.path)
+          .map((o) => ({ name: o.name, path: o.path }));
+        const raw = original.get(r.path)!;
+        const suggestion = suggestionOf(raw);
+        return (
+          <ProjectRepository
+            key={r.path}
+            repo={r}
+            draft={draft}
+            edited={!!edit}
+            others={others}
+            hiddenOthers={repositories.some(
+              (o) => o.path !== r.path && o.state === 'proposed',
+            )}
+            busy={busy !== null}
+            error={problems[r.path] ?? null}
+            note={notes[r.path] ?? null}
+            onEdit={(next) =>
+              setEdits((e) => {
+                const was = e[r.path] ?? startOf(raw);
+                if (!was) return e;
+                // Back to where it started: the card follows the view again.
+                if (same(next, was.start)) return without(e, r.path);
+                return { ...e, [r.path]: { ...was, draft: next } };
+              })
+            }
+            onUndo={() => setEdits((e) => without(e, r.path))}
+            onSave={() => {
+              const from = edit ?? startOf(raw);
+              const id = identityIn(raw);
+              if (draft && from)
+                void save(r.path, {
+                  repositories: [saved(raw, draft, from, r.name)],
+                  // Saving the card uses its suggestions, whatever the person kept of them.
+                  ...(suggestion && file && id
+                    ? { suggestions: { at: file.at, used: [id] } }
+                    : {}),
+                });
+            }}
+            suggestions={
+              suggestion &&
+              draft && (
+                <RepositorySuggestions
+                  suggestion={suggestion}
+                  name={r.name}
+                  nameOf={(id) => {
+                    const o = repositories.find((x) => identityIn(x) === id);
+                    return o ? o.name : null;
+                  }}
+                  targets={targets}
+                  summaryNow={draft.summary}
+                  busy={busy !== null}
+                  onUseSummary={(line) => {
+                    trackBrain('project-suggestion-line');
+                    setEdits((e) => {
+                      const was = e[r.path] ?? startOf(raw);
+                      if (!was) return e;
+                      const next = {
+                        ...(e[r.path]?.draft ?? was.start),
+                        summary: line,
+                      };
+                      return { ...e, [r.path]: { ...was, draft: next } };
+                    });
+                  }}
+                  onDismiss={() => void dismiss([raw])}
+                />
+              )
+            }
+            leftOut={r.state === 'proposed' ? out : undefined}
+            onLeaveOut={(o) => leave(raw, o)}
+            onOpenPage={() => open(r.path)}
+            onLoadAgain={loadAgainFor(r.path)}
+          />
+        );
+      })}
+
+      {outHere.length > 0 && (
+        <p className="brain-project-note muted small">
+          {outHere.length === 1
+            ? '1 repository left out.'
+            : `${outHere.length} repositories left out.`}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-expanded={showLeftOut}
+            onClick={() => setShowLeftOut((v) => !v)}
+          >
+            {showLeftOut ? 'Hide' : 'Show'}
+          </button>
+        </p>
+      )}
+
+      {view.notProposed.length > 0 && (
+        <section className="brain-project-card" aria-label="Not proposed">
+          <h3>Not proposed</h3>
+          <p className="muted small">
+            These folders of the project could not be proposed.
+          </p>
+          <ul className="brain-project-not small">
+            {view.notProposed.map((n) => (
+              <li key={n.folder}>
+                <span>{folderName(n.folder)}</span>
+                <span className="muted">{n.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

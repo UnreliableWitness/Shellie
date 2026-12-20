@@ -521,6 +521,34 @@ describe('an apply run', () => {
     expect((await readRecord(dir)).offered).toEqual([]);
   });
 
+  it("is refused when it gave a listed page one of Shellie's own types", async () => {
+    const h = make();
+    const before = await read('wiki/a.md');
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write('wiki/a.md', tagged(before, 'shellieRepository'));
+    });
+    expect(error).toBe(
+      'The ontology run changed the project page or a repository page, which only a person changes, in the Project view; nothing was kept.',
+    );
+    expect(await read('wiki/a.md')).toBe(before);
+    expect((await readRecord(dir)).offered).toEqual([]);
+  });
+
+  it("is refused when it changed a listed page that is one of Shellie's own", async () => {
+    await write('wiki/a.md', tagged(await read('wiki/a.md'), 'shellieProject'));
+    await commitAll('Accept the project page');
+    const h = make();
+    const before = await read('wiki/a.md');
+    const error = await run(h, applyJob(['wiki/a.md']), async () => {
+      await write(
+        'wiki/a.md',
+        before.replace('title:', 'owner: a role\ntitle:'),
+      );
+    });
+    expect(error).toContain('which only a person changes, in the Project view');
+    expect(await read('wiki/a.md')).toBe(before);
+  });
+
   it('leaves a person’s edits outside the job’s output paths as they are: not refused, not committed', async () => {
     await handEdits.before();
     const h = make();

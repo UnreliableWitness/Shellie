@@ -25,4 +25,20 @@ describe('useLiveQuery', () => {
     await waitFor(() => expect(result.current.error).toBe(true));
     expect(result.current.value).toBe('v1');
   });
+
+  it('ignores an older read that lands after a newer one', async () => {
+    const pending: ((v: string) => void)[] = [];
+    const { result } = renderHook(() =>
+      useLiveQuery(
+        () => new Promise<string>((resolve) => pending.push(resolve)),
+        () => () => undefined,
+        [],
+      ),
+    );
+    act(() => result.current.reload());
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1]('new'));
+    await act(async () => pending[0]('old'));
+    expect(result.current.value).toBe('new');
+  });
 });

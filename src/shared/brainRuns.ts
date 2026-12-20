@@ -79,6 +79,7 @@ export function channelOfJob(
       return 'settle';
     case 'retract':
     case 'ontology':
+    case 'relate':
       return 'other';
     default: {
       // A new job kind is a compile error here until it is given a channel.

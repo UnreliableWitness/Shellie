@@ -82,5 +82,8 @@ export async function readBook(
       return null;
     }
   }
-  return parseBook(raw, new Map(pages.map((p) => [p.path, pageType(p.path)])));
+  return parseBook(
+    raw,
+    new Map(pages.map((p) => [p.path, pageType(p.path, p.type)])),
+  );
 }

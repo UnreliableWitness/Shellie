@@ -9,6 +9,7 @@ import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { listPageFiles, splitFrontmatter } from '../pages';
 import { absPath, JOB_OUTPUT } from '../paths';
+import { shellieKindOf } from '../projectGuard';
 import {
   PROPOSAL_FILE,
   readProposal,
@@ -116,8 +117,9 @@ async function readPagesAddedSince(
  * (`runModules`); one that already had a change before the run is a person's work in progress and is not judged.
  */
 const SCOPE = [...JOB_OUTPUT, PROPOSAL_FILE];
-const inScope = (p: string) =>
-  SCOPE.some((e) => p === e || p.startsWith(`${e}/`));
+/** Whether a path is one of the scope's paths or under one of them. */
+const within = (scope: readonly string[]) => (p: string) =>
+  scope.some((e) => e === '.' || p === e || p.startsWith(`${e}/`));
 
 /** The paths git sees changed in the working tree, untracked files one by one. */
 export async function changedPaths(git: Git, dir: string): Promise<string[]> {
@@ -165,8 +167,10 @@ const same = (a: Buffer | null, b: Buffer | null) =>
   a === null || b === null ? a === b : a.equals(b);
 
 /** The working tree just before a run: what differed from the last commit, and the listed pages' text. */
-type Snapshot = {
+export type Snapshot = {
   dir: string;
+  /** Whether a path is in what the run may produce at all (its checks judge and put back only those). */
+  inScope: (p: string) => boolean;
   /** Each path that differed from the last commit, with its content then (null: it was deleted). */
   dirty: Map<string, Buffer | null>;
   /** An apply's pages, with their text then (null: there was none). */
@@ -179,11 +183,14 @@ type Snapshot = {
 
 const underOntology = (p: string) => p.startsWith('ontology/');
 
-async function snapshot(
+/** The tree before a run; `scope`: what the run may produce at all (an ontology job's, by default; `.`: every path). */
+export async function snapshot(
   git: Git,
   dir: string,
   pages: string[],
+  scope: readonly string[] = SCOPE,
 ): Promise<Snapshot> {
+  const inScope = within(scope);
   const changed = await changedPaths(git, dir);
   const dirty = new Map<string, Buffer | null>();
   for (const p of changed.filter(inScope))
@@ -196,6 +203,7 @@ async function snapshot(
     modules.set(p, await readOrNull(absPath(dir, p)));
   return {
     dir,
+    inScope,
     dirty,
     pages: texts,
     modules,
@@ -207,7 +215,7 @@ async function snapshot(
  * What the run changed: the paths in scope it wrote, deleted or created and the module files that are the run's
  * (sorted); `dirtyNow` holds those of them that differ from HEAD now.
  */
-type Touched = {
+export type Touched = {
   paths: string[];
   dirtyNow: ReadonlySet<string>;
 };
@@ -244,11 +252,13 @@ async function runModules(
   return out;
 }
 
-async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
+export async function touchedPaths(git: Git, s: Snapshot): Promise<Touched> {
   const changed = await changedPaths(git, s.dir);
   const changedSet = new Set(changed);
   const modules = new Set(await runModules(git, s, changedSet));
-  const dirtyNow = new Set(changed.filter((p) => inScope(p) || modules.has(p)));
+  const dirtyNow = new Set(
+    changed.filter((p) => s.inScope(p) || modules.has(p)),
+  );
   const touched: string[] = [...modules];
   for (const p of new Set([...s.dirty.keys(), ...dirtyNow])) {
     if (modules.has(p)) continue;
@@ -273,11 +283,13 @@ export async function putBytes(file: string, bytes: Buffer | null) {
  * stash, as a stopped job's output is), so nothing is discarded without a copy: a person's edit made meanwhile can
  * be got back. `drop` names paths that are purely the agent's output: put back with no copy kept.
  */
-async function restore(
+export async function restore(
   git: Git,
   s: Snapshot,
   t: Touched,
   drop: ReadonlySet<string> = new Set(),
+  /** The stash's message: what the refused run was. */
+  what = 'Shellie: what a refused ontology run wrote',
 ) {
   const kept = t.paths.filter((p) => !drop.has(p) && t.dirtyNow.has(p));
   if (kept.length)
@@ -290,7 +302,7 @@ async function restore(
       '--include-untracked',
       '-q',
       '-m',
-      'Shellie: what a refused ontology run wrote',
+      what,
       '--',
       ...kept,
     ]);
@@ -470,6 +482,12 @@ function pageCheck(
   if (before === null || after === null)
     return {
       offence: `The ontology run removed or created ${page}; nothing was kept.`,
+    };
+  // Shellie's own pages are not the tagging's: a run that touched one, or gave a page one of their types, is refused.
+  if (shellieKindOf(before) || shellieKindOf(after))
+    return {
+      offence:
+        'The ontology run changed the project page or a repository page, which only a person changes, in the Project view; nothing was kept.',
     };
   const b = splitFrontmatter(before);
   const a = splitFrontmatter(after);

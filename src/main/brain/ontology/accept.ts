@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import type { OntologyModule } from '../../../shared/brainOntology';
+import {
+  isShellieModule,
+  type OntologyModule,
+} from '../../../shared/brainOntology';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_ACCEPTED_MESSAGE,
@@ -26,10 +29,10 @@ type Git = Pick<GitClient, 'run'>;
 export const MAX_QUESTIONS = 5;
 export const MAX_QUESTION_LENGTH = 200;
 
-/** The brain's own module: the slug of its name, `brain` when that is empty or would be Shellie's `core`. */
+/** The brain's own module: the slug of its name, `brain` when that is empty or would be one of Shellie's modules. */
 export function ownModuleName(brainName: string): string {
   const slug = slugify(brainName);
-  return slug === '' || slug === 'core' ? 'brain' : slug;
+  return slug === '' || isShellieModule(slug) ? 'brain' : slug;
 }
 
 const moduleFile = (name: string) => `ontology/${name}.yaml`;

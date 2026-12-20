@@ -7,6 +7,7 @@ import {
   BrainOptionsSchema,
   BrainSchema,
   ontologyReady,
+  projectReady,
   BrainWikiSchema,
   picturesReady,
   tidyReady,
@@ -70,6 +71,7 @@ import {
   handOver,
   isAutomatic,
   keeperOf,
+  newerShellieWords,
   patchFacts,
   shellieOutdated,
   takeOver,
@@ -79,7 +81,6 @@ import { succeeds, unsentCount } from './share/gitUtil';
 import {
   isFolderHome,
   joinLink,
-  NEWER_SHELLIE,
   repoJoinLink,
   SCRUB_AGAIN,
   type FolderShareResult,
@@ -130,6 +131,7 @@ import {
   joinOutcome,
   ontologyAcceptProps,
   pagesBucket,
+  projectSavedProps,
   sizeBucket,
 } from './brainTelemetry';
 import { readBook } from './book';
@@ -147,7 +149,14 @@ import {
 import { withBrainGit } from './gitMutex';
 import { removeTree } from '../fsRetry';
 import { AZURE_DIR } from '../../shared/brainAzure';
+import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
+import { readBotPages } from '../bots/pages';
+import { saveProjectPages } from './project/accept';
+import { gitRemoteUrl, projectViewWithFolders } from './project/propose';
+import { lastRelateCost, relateRepositories } from './project/relate';
+import { dismissSuggestions, readSuggestions } from './project/suggestions';
+import type { ProjectCheckFacts } from './projectCheck';
 import {
   canTakeBackOntology,
   takeBackOntology,
@@ -241,6 +250,11 @@ type BrainChannels =
   | 'brain:ontology:proposeAgain'
   | 'brain:ontology:takeBack'
   | 'brain:ontology:continue'
+  | 'brain:project:get'
+  | 'brain:project:save'
+  | 'brain:project:relate'
+  | 'brain:project:suggestions'
+  | 'brain:project:dismissSuggestions'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:azure:save'
@@ -349,7 +363,7 @@ export type BrainHandlerDeps = {
   connections: {
     get(id: string): Pick<
       Connection,
-      'organizationUrl' | 'project' | 'user'
+      'organizationUrl' | 'project' | 'user' | 'github'
     > & {
       provider?: TrackerProvider;
     };
@@ -359,7 +373,10 @@ export type BrainHandlerDeps = {
   task: (taskId: string) => Task;
   /** The transcript files of the task's Claude Code sessions that were saved; absent in most tests (none). */
   claudeSessionFiles?: (task: Task) => string[];
-  repos: () => Pick<Repo, 'id' | 'connectionId'>[];
+  repos: () => Pick<
+    Repo,
+    'id' | 'connectionId' | 'name' | 'path' | 'baseBranch' | 'discovered'
+  >[];
   ledgerToday: (brainId: string) => { tokens: number; costEur: number };
   broadcast: <
     K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
@@ -918,6 +935,32 @@ export function createBrainHandlers(
   };
   /** Whether an ontology job of the brain is queued, running or paused here. */
   const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
+  /** Whether a relate pass of the brain is queued, running or paused here. */
+  const relatePending = (id: string) =>
+    d.runner.jobs(id).some((j) => j.kind === 'relate' && PENDING.has(j.status));
+  /** The Project view of a brain, with each repository's folder on this computer by identity. */
+  const projectViewOf = async (b: Brain) => {
+    const connection = (() => {
+      try {
+        return d.connections.get(b.connectionId);
+      } catch {
+        return null;
+      }
+    })();
+    const bots = await readBotPages(d.git, b.path);
+    return projectViewWithFolders({
+      dir: b.path,
+      brain: b,
+      connection: connection && {
+        organizationUrl: connection.organizationUrl,
+        provider: connection.provider ?? 'azure-devops',
+        github: connection.github,
+      },
+      repos: d.repos().filter((r) => r.connectionId === b.connectionId),
+      bots: bots.bots.map((x) => x.id),
+      remoteUrl: gitRemoteUrl(d.git),
+    });
+  };
   /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
   const backfillHere = async (b: Brain): Promise<BackfillHere> => {
     const keptHere = isAutomatic(b, await myInstall());
@@ -951,6 +994,15 @@ export function createBrainHandlers(
     const folder = folderBrainOf(b);
     return folder ? (await unsentOf(folder)).length : 0;
   };
+  /** The brain's connection for Health's project check; none once it was removed. */
+  const brainConnection = (b: Brain): ProjectCheckFacts['connection'] => {
+    try {
+      const c = d.connections.get(b.connectionId);
+      return { ...c, provider: c.provider ?? 'azure-devops' };
+    } catch {
+      return null;
+    }
+  };
   /** Health costs git calls, a ledger scan and reading every source: only for `brain:get`. */
   const view = async (b: Brain, withHealth = false): Promise<BrainView> => {
     const jobs = d.runner.jobs(b.id);
@@ -978,11 +1030,12 @@ export function createBrainHandlers(
           now(),
           inFlight,
           d.runner.held(b.id),
+          { connection: brainConnection(b) },
         )
       : null;
     // Held for a newer Shellie, not for the skills: updating the skills here would not help.
     if (health && newerShellie && health.queueHeld)
-      health.queueHeld = NEWER_SHELLIE;
+      health.queueHeld = newerShellieWords(b);
     // Who keeps the brain, and the commits the server does not have yet (every commit before the first push).
     // Only the brain page (brain:get) reads ahead; the list refetches on every change and starts no git for it.
     const [ahead, keeper] = b.sharing
@@ -1138,7 +1191,7 @@ export function createBrainHandlers(
   const updateTemplates = async (id: string, paths: string[]) => {
     const b = brainOf(id);
     // This Shellie's skills are older than the brain's: applying them would undo a colleague's update.
-    if (shellieOutdated(b)) throw new Error(NEWER_SHELLIE);
+    if (shellieOutdated(b)) throw new Error(newerShellieWords(b));
     await applyTemplates(d.git, b.path, b.name, paths);
     // On a shared brain the new version goes to everyone.
     await patchFacts(d, id, { templatesVersion: TEMPLATES_VERSION }, now());
@@ -1370,7 +1423,7 @@ export function createBrainHandlers(
         typeof version === 'number' ? version : undefined,
       );
       const { ontology } = await loadOntology(b.path);
-      const own = (x: { module: string }) => x.module !== 'core';
+      const own = (x: { module: string }) => !isShellieModule(x.module);
       d.event('brain.ontology', {
         action: 'edited',
         kinds: Object.values(ontology.types).filter(own).length,
@@ -1476,6 +1529,99 @@ export function createBrainHandlers(
       await d.ontology?.queueBackfill(id);
       changed(id);
     },
+    'brain:project:get': async (id) => (await projectViewOf(brainOf(id))).view,
+    'brain:project:save': async (id, save) => {
+      const b = live(id);
+      if (!projectReady(b))
+        throw new Error('Update skills to describe the project in this brain.');
+      const r = await saveProjectPages(b.path, d.git, b.name, save, now());
+      d.event('brain.project', projectSavedProps(r));
+      if (save.suggestions?.used.length)
+        d.event('brain.project', {
+          action: 'suggestionsUsed',
+          repositories: save.suggestions.used.length,
+        });
+      // The suggestions file may have changed without a page.
+      if (r.saved.length || save.suggestions) changed(id);
+      return { saved: r.saved, note: r.note };
+    },
+    'brain:project:relate': async (id, leftOut) => {
+      const b = live(id);
+      if (!projectReady(b))
+        throw new Error('Update skills to describe the project in this brain.');
+      if (b.sharing && !isAutomatic(b, await myInstall())) {
+        const keeper = await keeperOf(b.path, await myInstall());
+        throw new Error(
+          keeper
+            ? `${keeper.name}'s Shellie keeps this brain and runs its agent passes; ask there.`
+            : 'The Shellie that keeps this brain runs its agent passes; ask there.',
+        );
+      }
+      if (relatePending(id))
+        throw new Error(
+          'Shellie is already working out how these repositories relate.',
+        );
+      const { view, folders } = await projectViewOf(b);
+      const input = relateRepositories(
+        view,
+        folders,
+        new Set(
+          Array.isArray(leftOut)
+            ? leftOut.filter((x): x is string => typeof x === 'string')
+            : [],
+        ),
+      );
+      if (!input.some((r) => r.folder !== null))
+        throw new Error(
+          'None of these repositories is on this computer, so there is nothing to read. Add one in Settings first.',
+        );
+      d.runner.enqueue(id, 'relate', null, {
+        input: JSON.stringify(input),
+        byHand: true,
+      });
+      d.event('brain.project', {
+        action: 'relateAsked',
+        repositories: input.length,
+        here: input.filter((r) => r.folder !== null).length,
+      });
+      changed(id);
+    },
+    'brain:project:suggestions': async (id) => {
+      const b = brainOf(id);
+      const [suggestions, logged = [], ledger] = await Promise.all([
+        readSuggestions(d.git, b.path, now()),
+        d.runLog?.read(id),
+        d.runLedger?.(),
+      ]);
+      const runs = withTokens(
+        [...logged].sort((x, y) => Date.parse(x.at) - Date.parse(y.at)),
+        ledger?.records ?? [],
+        ledger?.sessionOf ?? (() => null),
+      );
+      return { suggestions, lastPass: lastRelateCost(runs) };
+    },
+    'brain:project:dismissSuggestions': async (id, at, repositories) => {
+      const b = live(id);
+      if (
+        typeof at !== 'string' ||
+        (repositories !== null &&
+          (!Array.isArray(repositories) ||
+            repositories.some((r) => typeof r !== 'string')))
+      )
+        throw new Error('The suggestions to dismiss could not be read.');
+      const done = await dismissSuggestions(
+        d.git,
+        b.path,
+        at,
+        repositories ?? 'all',
+      );
+      d.event('brain.project', {
+        action: 'suggestionsDismissed',
+        all: repositories === null,
+        repositories: repositories?.length ?? 0,
+      });
+      if (done) changed(id);
+    },
     'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
@@ -1490,6 +1636,9 @@ export function createBrainHandlers(
       // A long read is written about something (brain:write).
       if ((kind as string) === 'write')
         throw new Error('A long read needs something to write about');
+      // The repositories' pass is asked for on the Project view (brain:project:relate), with its repositories.
+      if ((kind as string) === 'relate')
+        throw new Error('Ask for this on the Project view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);
@@ -2171,13 +2320,17 @@ export const ONTOLOGY_FAILED_PUBLIC =
 export const TEAMS_FAILED_PUBLIC =
   'A Teams folder call failed; its reason can name a folder, project or person, so it is not sent.';
 
+/** What telemetry gets when a `brain:project:*` call fails: its reason can name a page, a repository or an address. */
+export const PROJECT_FAILED_PUBLIC =
+  'A project call failed; its reason can name pages, repositories or addresses, so it is not sent.';
+
 /** The channels of a Teams folder: their failures can hold a path in the team's OneDrive, or a project not known here. */
 const TEAMS_CHANNEL =
   /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
 
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
- * (the brain's slug) or a colleague, and those of a Teams folder. The person is shown the full sentence; telemetry gets
+ * (the brain's slug) or a colleague; those of `brain:project:*` (pages, repositories, addresses) and of a Teams folder. The person is shown the full sentence; telemetry gets
  * a fixed one.
  */
 function privateErrors<H extends object>(handlers: H): H {
@@ -2185,9 +2338,11 @@ function privateErrors<H extends object>(handlers: H): H {
   for (const [channel, fn] of Object.entries(out)) {
     const said = channel.startsWith('brain:ontology:')
       ? ONTOLOGY_FAILED_PUBLIC
-      : TEAMS_CHANNEL.test(channel)
-        ? TEAMS_FAILED_PUBLIC
-        : null;
+      : channel.startsWith('brain:project:')
+        ? PROJECT_FAILED_PUBLIC
+        : TEAMS_CHANNEL.test(channel)
+          ? TEAMS_FAILED_PUBLIC
+          : null;
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

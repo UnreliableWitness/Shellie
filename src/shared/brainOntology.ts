@@ -11,6 +11,13 @@ export const OWNED_KEYS = [
   'type',
 ] as const;
 
+/** The modules that ship with Shellie, in the order they are read: before any module of the brain's own. */
+export const SHELLIE_MODULES = ['core', 'shellie-project'] as const;
+
+/** Whether a module name is one of Shellie's: nobody edits those, and a brain never has one as its own. */
+export const isShellieModule = (name: string): boolean =>
+  (SHELLIE_MODULES as readonly string[]).includes(name);
+
 const EndpointWord = z.enum(['page', 'record', 'any']);
 
 /** The words a relation's end may be instead of a list of types: every page, record or type, or free text. */

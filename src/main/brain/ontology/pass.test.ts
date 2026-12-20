@@ -235,6 +235,20 @@ describe('the ontology pass', () => {
     expect(jobs).toHaveLength(1);
   });
 
+  it("starts no proposal for a save of Shellie's project and repository pages", async () => {
+    await pages(0, FIRST_AT - 1, 'Brain: capture sources/a.md');
+    await write('wiki/shellie-project.md', '---\ntype: shellieProject\n---\n');
+    await write(
+      'wiki/shellie-repo-api.md',
+      '---\ntype: shellieRepository\n---\n',
+    );
+    await commitAll('Brain: project pages');
+    expect(await pagesChangedByJobs(git, dir, null)).toBe(FIRST_AT - 1);
+    const p = make();
+    await p.ontologyPass('b1');
+    expect(jobs).toEqual([]);
+  });
+
   it('does not propose with the option off, a proposal waiting, or on a machine that is not the keeper', async () => {
     await pages(0, FIRST_AT, 'Brain: capture sources/a.md');
     const p = make();
@@ -623,5 +637,37 @@ describe('tagging a person asked for', () => {
     expect(await p.queueTagging('b1', 'all')).toBe(2);
     expect(inputOf(jobs[0])).toContain(pageName(0));
     expect(inputOf(jobs[0])).toContain(pageName(1));
+  });
+});
+
+describe("Shellie's own pages in the tagging", () => {
+  const repo = (name: string) =>
+    `---\ntitle: ${name}\ntype: shellieRepository\naddress: https://github.com/acme/${name}.git\n---\n# ${name}\n`;
+
+  it('a tagging batch on a brain with repository pages neither lists them nor fails on them', async () => {
+    await pages(0, 3, 'Brain: capture sources/a.md');
+    await write('wiki/shellie-repo-api.md', repo('api'));
+    await write(
+      'wiki/shellie-project.md',
+      `---\ntitle: Acme\ntype: shellieProject\n---\n# Acme\n`,
+    );
+    // Shellie's kind by its type, whatever the file name.
+    await write('wiki/component-web.md', repo('web'));
+    // At Shellie's page path without the type: left out too (the agents are denied it).
+    await write('wiki/shellie-repo-old.md', '---\ntitle: Old\n---\n# Old\n');
+    // A brain's own page named repo-something is an ordinary page: tagged like any.
+    await write('wiki/repo-legacy.md', '---\ntitle: Legacy\n---\n# Legacy\n');
+    await ownModule();
+    await commitAll('Brain: ontology edited');
+    const p = make();
+    expect(await p.queueTagging('b1', 'all')).toBe(4);
+    expect(inputOf(jobs[0]).sort()).toEqual(
+      [pageName(0), pageName(1), pageName(2), 'wiki/repo-legacy.md'].sort(),
+    );
+    // The batch is done: nothing is left, and the back-fill ends instead of offering Shellie's pages.
+    await end(p, jobs[0], 'done');
+    await p.ontologyPass('b1');
+    expect(jobs.filter((j) => j.status === 'queued')).toEqual([]);
+    expect((await readRecord(dir)).backfill).toBe(false);
   });
 });

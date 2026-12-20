@@ -40,7 +40,7 @@ const WRITE_TIMEOUT_MS = 1_200_000;
 /** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
 export const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
 
-function brainJobFlags(model: BrainModel): string[] {
+function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   return [
     '-p',
     // A stream of events, so the run's steps can be shown while it goes; the result is its last line.
@@ -55,10 +55,13 @@ function brainJobFlags(model: BrainModel): string[] {
     // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
     // commands the brain's settings allow.
     '--tools',
-    JOB_TOOLS,
+    tools,
     '--strict-mcp-config',
   ];
 }
+
+/** A job that brings its own rights (a relate job's), and the hook that gives them was not wired: it never runs. */
+const NO_RIGHTS = 'This job’s rights were not prepared; nothing ran.';
 
 /** A headless job's own variables on top of the telemetry env: the brain's pseudo task id, as a brain terminal has. */
 export function brainJobEnv(
@@ -97,11 +100,13 @@ export function opencodeJobArgs(
 export function opencodeJobEnv(
   base: Record<string, string>,
   plugin: string | null = null,
+  /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
+  permission: object = brainOpencodePermission(),
 ): Record<string, string> {
   return {
     ...base,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission: brainOpencodePermission(),
+      permission,
       ...(plugin ? { plugin: [plugin] } : {}),
     }),
   };
@@ -128,6 +133,13 @@ function opencodeInput(kind: string, input: string): string {
   if (input === `/${kind}`) return '';
   return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
 }
+
+/** A job's own rights: Claude Code's tools and extra flags, OpenCode's permission. */
+export type JobRights = {
+  claudeTools: string;
+  claudeFlags: string[];
+  opencodePermission: object;
+};
 
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
 export type JobPrompt = string | { skip: string } | undefined;
@@ -161,6 +173,11 @@ export type BrainJobDeps = {
    * the job done with that text as its result, without running the agent. A throw fails the job.
    */
   promptFor?: (job: BrainJob) => Promise<JobPrompt>;
+  /**
+   * The rights a job runs with in place of a brain job's (a relate job's: reading only), asked after `promptFor`;
+   * undefined: the brain's. A relate job without them never runs.
+   */
+  rights?: (job: BrainJob) => JobRights | undefined;
   /**
    * True for a job that runs unattended and whose changes can be taken back: when it fails after its agent started,
    * its folder is put back (`discard`). Absent: no job is.
@@ -207,9 +224,11 @@ const prompt = (j: BrainJob) =>
     ? '/sync book'
     : j.kind === 'ontology'
       ? `/ontology ${j.target ?? 'propose'}${j.input ? ` ${j.input}` : ''}`
-      : j.source
-        ? `/${j.kind} ${j.source}`
-        : `/${j.kind}`;
+      : j.kind === 'relate'
+        ? `/relate ${j.input ?? ''}`.trim()
+        : j.source
+          ? `/${j.kind} ${j.source}`
+          : `/${j.kind}`;
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -694,6 +713,8 @@ export class BrainJobRunner {
         : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
+    const ownRights = d.rights?.(job);
+    if (job.kind === 'relate' && !ownRights) throw new Error(NO_RIGHTS);
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;
@@ -716,7 +737,12 @@ export class BrainJobRunner {
               cwd: dir,
               input: opencodeInput(job.kind, input),
               timeoutMs,
-              env: opencodeJobEnv(d.env(brainId)),
+              env: opencodeJobEnv(
+                d.env(brainId),
+                null,
+                // A job with rights of its own (a relate job: reading only) runs on those.
+                ownRights?.opencodePermission,
+              ),
               signal,
               onLine: (line) => {
                 const step = opencodeStep(line, dir);
@@ -730,14 +756,15 @@ export class BrainJobRunner {
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
         const stdout = await d.run(
-          d.platform.claudeCommand(
-            null,
-            brainJobFlags(
+          d.platform.claudeCommand(null, [
+            ...brainJobFlags(
               job.model && isBrainModel(job.model)
                 ? job.model
                 : d.model(brainId),
+              ownRights?.claudeTools,
             ),
-          ),
+            ...(ownRights?.claudeFlags ?? []),
+          ]),
           {
             cwd: dir,
             input,

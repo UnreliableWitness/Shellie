@@ -3,6 +3,8 @@ import { shortDay } from './recent';
 
 /** The section heading per type, in the front page's order. */
 const TYPE_LABELS: Record<BrainPageType, string> = {
+  shellieProject: 'Project',
+  shellieRepository: 'Repositories',
   subject: 'Subjects',
   account: 'Account',
   scope: 'Scope',

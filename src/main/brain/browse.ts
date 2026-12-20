@@ -7,6 +7,7 @@ import path from 'node:path';
 import GithubSlugger from 'github-slugger';
 import {
   BRAIN_PAGE_TYPES,
+  isShelliePageType,
   type BrainPageRow,
   type BrainPageType,
   type BrainSearchHit,
@@ -21,8 +22,15 @@ import { parseSourceFrontmatter } from './sourceFile';
 const DAY = /^\d{4}-\d{2}-\d{2}/;
 const CONFIDENCE = new Set(['high', 'medium', 'low']);
 
-/** The type a page's file name says it is; a page under digests/ is a digest; the rest is other. */
-export function pageType(pagePath: string): BrainPageType {
+/**
+ * The type a page is: Shellie's own kinds by the `type:` its front matter declares (`declared`), the others by what
+ * its file name says; a page under digests/ is a digest; the rest is other.
+ */
+export function pageType(
+  pagePath: string,
+  declared: string | null = null,
+): BrainPageType {
+  if (isShelliePageType(declared)) return declared;
   const rel = pagePath.replace(/^wiki\//, '');
   if (rel.startsWith('digests/')) return 'digest';
   const name = path.posix.basename(rel);
@@ -76,7 +84,7 @@ export async function pageRows(brainDir: string): Promise<BrainPageRow[]> {
       path: p.path,
       title: pageTitle(p),
       summary: pageSummaryOrEmpty(p),
-      type: pageType(p.path),
+      type: pageType(p.path, p.type),
       lastUpdated: p.lastUpdated,
       confidence:
         p.confidence && CONFIDENCE.has(p.confidence)

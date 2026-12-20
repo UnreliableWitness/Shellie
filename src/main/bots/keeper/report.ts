@@ -1,4 +1,5 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
+import { isShellieTarget } from '../../brain/projectGuard';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
 export const KEEPER_LIMITS = {
@@ -134,6 +135,9 @@ export function checkKeeperReport(
   if (!why || why.length > KEEPER_LIMITS.why)
     return { failed: 'no short reason' };
   const now = world.page(page);
+  // Shellie's project and repository pages are a person's, in the Project view: a keeper never proposes for one.
+  if (isShellieTarget(page, now, before === '' ? after : null))
+    return { failed: "one of Shellie's project or repository pages" };
   if (before === '') {
     if (now !== null) return { failed: 'a new page that is already there' };
   } else {

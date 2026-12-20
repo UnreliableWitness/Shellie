@@ -1,12 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { parse } from 'yaml';
 import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath } from './paths';
 import {
+  asMovedOwnModule,
+  isOwnProjectModuleText,
   managedTemplateFiles,
+  PROJECT_MODULE_PATH,
   TEMPLATES_VERSION,
   templateFiles,
 } from './templates';
@@ -61,6 +65,69 @@ export async function isBrainFolder(dir: string): Promise<boolean> {
   );
 }
 
+/**
+ * Writes a brain's own module text that was found at Shellie's project module path to `ontology/brain.yaml` (or
+ * `brain-2.yaml` and on when that is taken), renamed to match, and returns the path written. Pages need no change:
+ * kinds are matched by name.
+ */
+export async function keepOwnProjectModule(
+  dir: string,
+  text: string,
+): Promise<string> {
+  let name = 'brain';
+  for (let n = 2; await isFile(absPath(dir, `ontology/${name}.yaml`)); n++)
+    name = `brain-${n}`;
+  const rel = `ontology/${name}.yaml`;
+  await fs.writeFile(absPath(dir, rel), asMovedOwnModule(text, name));
+  return rel;
+}
+
+/** The kinds and relations a module text names; none when it cannot be read. */
+function moduleNames(text: string): Set<string> {
+  try {
+    const m = parse(text) as {
+      types?: Record<string, unknown>;
+      relations?: Record<string, unknown>;
+    } | null;
+    return new Set([
+      ...Object.keys(m?.types ?? {}),
+      ...Object.keys(m?.relations ?? {}),
+    ]);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Where an own module from Shellie's project module path was already moved to: the first `ontology/brain.yaml`,
+ * `brain-2.yaml` and on that names a kind or relation the text names too (a colleague's update moved the same
+ * module). Null when there is none, so the text is unrelated to every module there.
+ */
+export async function movedOwnProjectModule(
+  dir: string,
+  text: string,
+): Promise<{ path: string; text: string } | null> {
+  const names = moduleNames(text);
+  for (let n = 1; ; n++) {
+    const rel = `ontology/${n === 1 ? 'brain' : `brain-${n}`}.yaml`;
+    const there = await fs
+      .readFile(absPath(dir, rel), 'utf8')
+      .catch(() => null);
+    if (there === null) return null;
+    if ([...moduleNames(there)].some((x) => names.has(x)))
+      return { path: rel, text: there };
+  }
+}
+
+/** A brain's own module at Shellie's project module path (a brain named "Shellie Project" before v20), moved off it. */
+async function moveOwnProjectModule(dir: string): Promise<string[]> {
+  const text = await fs
+    .readFile(absPath(dir, PROJECT_MODULE_PATH), 'utf8')
+    .catch(() => null);
+  if (text === null || !isOwnProjectModuleText(text)) return [];
+  return [await keepOwnProjectModule(dir, text)];
+}
+
 export async function templateDiff(
   dir: string,
   name: string,
@@ -89,6 +156,10 @@ export async function applyTemplates(
   paths: string[],
 ): Promise<void> {
   const wanted = new Set(paths);
+  // A brain's own module at Shellie's project module path is moved off it and Shellie's written there, in this
+  // commit, whichever paths were chosen: the brain's version goes up with it, and must not while the own text sits there.
+  const moved = await moveOwnProjectModule(dir);
+  if (moved.length > 0) wanted.add(PROJECT_MODULE_PATH);
   const files = managedTemplateFiles(name).filter((f) => wanted.has(f.path));
   await writeAll(dir, files);
   const retired: string[] = [];
@@ -97,7 +168,7 @@ export async function applyTemplates(
     await fs.rm(absPath(dir, p));
     retired.push(p);
   }
-  const written = [...files.map((f) => f.path), ...retired];
+  const written = [...files.map((f) => f.path), ...moved, ...retired];
   await withBrainGit(dir, async () => {
     await git.run(dir, ['add', '-A', '--', ...written]);
     // Only the template files: nothing else staged in the brain lands in this commit.

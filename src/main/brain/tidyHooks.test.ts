@@ -177,6 +177,47 @@ describe('the tidy job', () => {
   });
 });
 
+describe("findings on Shellie's own pages", () => {
+  it("are never handed to a tidy: set aside, by the type of the page or Shellie's page paths; a brain's own repo- page is not", async () => {
+    await fs.mkdir(path.join(dir, 'wiki'));
+    await fs.writeFile(
+      path.join(dir, 'wiki', 'p01.md'),
+      '---\ntitle: A\ntype: shellieRepository\n---\nText.\n',
+    );
+    found = [
+      finding(1),
+      finding(2),
+      { ...finding(3), page: 'wiki/repo-legacy.md' },
+      { ...finding(4), page: 'wiki/shellie-project.md' },
+    ];
+    const h = make();
+    expect(input(await h.promptFor(tidyJob('j1')))).toEqual([
+      { kind: 'frontmatter', page: 'wiki/p02.md', detail: 'no frontmatter' },
+      {
+        kind: 'frontmatter',
+        page: 'wiki/repo-legacy.md',
+        detail: 'no frontmatter',
+      },
+    ]);
+    const { setAside } = await h.sorted(brain, found);
+    expect(setAside.map((f) => f.page).sort()).toEqual([
+      'wiki/p01.md',
+      'wiki/shellie-project.md',
+    ]);
+  });
+
+  it('alone leave nothing to tidy, and no tidy is queued by itself', async () => {
+    found = [{ ...finding(1), page: 'wiki/shellie-repo-api.md' }];
+    const h = make();
+    expect(await h.promptFor(tidyJob('j1'))).toEqual({
+      skip: expect.any(String),
+    });
+    brain.options.tidyByItself = true;
+    await h.tidyPass('b1');
+    expect(jobs).toEqual([]);
+  });
+});
+
 describe('the tidy pass', () => {
   it('queues one background tidy when something is fixable', async () => {
     const h = make();

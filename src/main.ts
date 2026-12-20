@@ -33,7 +33,6 @@ import {
 } from './shared/ipc';
 import {
   BRAIN_HOME_CONNECTION_ID,
-  NEWER_SHELLIE,
   isFolderHome,
   isJoinLink,
 } from './shared/brainShare';
@@ -60,6 +59,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
@@ -71,9 +71,14 @@ import { MarkerReads } from './main/brain/share/folder/markers';
 import { syncedBy } from './main/brain/share/folder/teams';
 import {
   isAutomatic,
+  newerShellieWords,
   patchFacts,
   shellieOutdated,
 } from './main/brain/share/keeper';
+import {
+  putBackSuggestions,
+  refuseShellieEdits,
+} from './main/brain/projectGuard';
 import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
@@ -1436,6 +1441,11 @@ async function boot(): Promise<void> {
       git,
       brainDir: (id) => brainOf(id).path,
     });
+    // "Work out how these repositories relate": its one file checked and committed, anything else put back.
+    const relateHooks = createRelateHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+    });
     const ontologyPass = createOntologyPass({
       brains,
       runner: () => brainRunner,
@@ -1488,7 +1498,8 @@ async function boot(): Promise<void> {
       model: (id) => brains.get(id)?.options.model ?? 'sonnet',
       agent: (id) => brains.get(id)?.options.agent ?? 'claude',
       opencodeModel: (id) => brains.get(id)?.options.opencodeModel ?? null,
-      // A brain that is gone is ready: its job fails on the folder, as before. A colleague's newer skills stop the jobs.
+      // A brain that is gone is ready: its job fails on the folder, as before. Skills newer than this Shellie (a
+      // colleague's update, or an older Shellie installed again) stop the jobs.
       ready: (id) => {
         const b = brains.get(id);
         return !b || (!shellieOutdated(b) && agentReady(b));
@@ -1521,7 +1532,7 @@ async function boot(): Promise<void> {
       heldReason: (id) => {
         const b = brains.get(id);
         return b && shellieOutdated(b)
-          ? NEWER_SHELLIE
+          ? newerShellieWords(b)
           : "The brain's skills are out of date. Update them on the brain's page first.";
       },
       costOf: (id, _sessionId, since) =>
@@ -1534,13 +1545,21 @@ async function boot(): Promise<void> {
       ...brainRunDeps,
       discard: async (id) => {
         await ontologyHooks.discard(id);
+        await relateHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
-        if (job.kind === 'ontology') return ontologyHooks.commit(job, message);
+        if (job.kind === 'relate') return relateHooks.commit(job, message);
+        // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
+        if (job.kind === 'ontology') {
+          await putBackSuggestions(git, brainOf(id).path);
+          return ontologyHooks.commit(job, message);
+        }
+        // Shellie's own pages and module are a person's: a run that touched one is refused, what it wrote put back.
+        await refuseShellieEdits(git, brainOf(id).path);
         // Before the commit, so what a long read was written from is part of it.
         await readsHooks.stamp(job);
         await commitOutput(id, message);
@@ -1557,6 +1576,7 @@ async function boot(): Promise<void> {
           readsHooks,
           tidyHooks,
           ontologyHooks,
+          relateHooks,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -1564,8 +1584,11 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
-      // A tidy or an ontology job runs unattended, and what it changes can be taken back.
-      unattended: (j) => j.kind === 'tidy' || j.kind === 'ontology',
+      // A relate job runs with its own rights: reading only.
+      rights: (j) => relateHooks.rights(j),
+      // A tidy, an ontology or a relate job runs unattended, and what it changes can be taken back.
+      unattended: (j) =>
+        j.kind === 'tidy' || j.kind === 'ontology' || j.kind === 'relate',
       afterJob: (j) => {
         // First, whatever the other hooks do.
         brainSyncing.jobEnded(j);
@@ -1580,6 +1603,8 @@ async function boot(): Promise<void> {
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
         ontologyHooks.afterJob(j);
+        const relateEvent = relateHooks.afterJob(j);
+        if (relateEvent) telemetry.event('brain.project', relateEvent);
         const ontologyEvent = ontologyJobProps(j);
         if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass

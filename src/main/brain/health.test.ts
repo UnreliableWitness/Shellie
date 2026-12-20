@@ -11,7 +11,10 @@ import {
   ledgerToday,
   outsideEdits,
 } from './health';
-import { scaffoldBrain } from './scaffold';
+import { applyTemplates, scaffoldBrain } from './scaffold';
+import { loadOntology, typeOfPage } from './ontology/modules';
+import { validateOntology } from './ontology/validate';
+import { readPages } from './pages';
 import { addSource } from './sources';
 import { updateConflicts } from './conflicts';
 import { writeState } from './state';
@@ -44,8 +47,105 @@ describe('brainHealth', () => {
   };
   const today = { tokens: 1200, costEur: 0.5 };
 
+  it("gives an existing brain no new finding once Shellie's project module comes, and its own relations still work", async () => {
+    // A v19 brain: no project module yet, its own `dependsOn`, and pages using `dependsOn`, `calls` and `role`.
+    const managed = 'ontology/shellie-project.yaml';
+    await fs.rm(path.join(dir, managed));
+    await write(
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\nrelations:\n  dependsOn: { from: [component], to: [component], cardinality: many }\n',
+    );
+    const page = (name: string, extra: string) =>
+      `---\ntitle: ${name}\nsummary: The ${name} part.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nThe ${name} part.\n`;
+    await write(
+      'wiki/component-a.md',
+      page(
+        'A',
+        'dependsOn: [wiki/component-b.md]\ncalls: [wiki/component-b.md]\nrole: anything\n',
+      ),
+    );
+    await write('wiki/component-b.md', page('B', ''));
+    await commit('Brain: v19 brain with its own module');
+    const before = (await brainHealth(dir, git, today, false)).ontology;
+
+    await applyTemplates(git, dir, 'Acme', [managed]);
+
+    expect((await brainHealth(dir, git, today, false)).ontology).toEqual(
+      before,
+    );
+    expect(before).toEqual([]);
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.relations.dependsOn.module).toBe('acme');
+    const check = validateOntology(ontology, problems, await readPages(dir));
+    expect(check.edges).toContainEqual({
+      relation: 'dependsOn',
+      from: 'wiki/component-a.md',
+      to: 'wiki/component-b.md',
+    });
+  });
+
+  it("does not take an older project.md or repo-*.md without type: as Shellie's kinds", async () => {
+    const managed = 'ontology/shellie-project.yaml';
+    await fs.rm(path.join(dir, managed));
+    const page = (name: string, extra: string) =>
+      `---\ntitle: ${name}\nsummary: About ${name}.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nAbout ${name}.\n`;
+    await write('wiki/project.md', page('Project', 'tracker: our own\n'));
+    await write('wiki/repo-notes.md', page('Repo notes', 'role: anything\n'));
+    await commit("Brain: v19 brain with pages named like Shellie's");
+    const before = (await brainHealth(dir, git, today, false)).ontology;
+
+    await applyTemplates(git, dir, 'Acme', [managed]);
+
+    expect((await brainHealth(dir, git, today, false)).ontology).toEqual(
+      before,
+    );
+    const { ontology } = await loadOntology(dir);
+    for (const path of ['wiki/project.md', 'wiki/repo-notes.md'])
+      expect(typeOfPage(ontology, { path, type: null })).toBeNull();
+    const check = validateOntology(ontology, [], await readPages(dir));
+    expect(check.counts.shellieProject?.count ?? 0).toBe(0);
+    expect(check.counts.shellieRepository?.count ?? 0).toBe(0);
+  });
+
+  it("gives a brain with its own project and repository kinds the same Health after Shellie's module comes", async () => {
+    const managed = 'ontology/shellie-project.yaml';
+    await fs.rm(path.join(dir, managed));
+    await write(
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\ntypes:\n  project: { kind: page, description: A customer project., file: project-*, fields: { status: { values: [open, closed] } } }\n  repository: { kind: page, description: A repository., file: repo-* }\nrelations:\n  partOf: { from: [repository], to: [project], cardinality: one }\n',
+    );
+    const page = (name: string, extra: string) =>
+      `---\ntitle: ${name}\nsummary: About ${name}.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nAbout ${name}.\n`;
+    await write('wiki/project-alpha.md', page('Alpha', 'status: open\n'));
+    await write('wiki/project-beta.md', page('Beta', 'status: unknown\n'));
+    await write(
+      'wiki/repo-api.md',
+      page('API', 'partOf: wiki/project-alpha.md\n'),
+    );
+    await commit('Brain: v19 brain with its own project kinds');
+    const before = await brainHealth(dir, git, today, false);
+
+    await applyTemplates(git, dir, 'Acme', [managed]);
+
+    const after = await brainHealth(dir, git, today, false);
+    const found = (h: typeof before) =>
+      h.ontology.map(({ page, detail }) => ({ page, detail }));
+    expect(found(after)).toEqual(found(before));
+    // The brain's own finding (beta's status) is there both times: its kinds are still checked.
+    expect(before.ontology).toHaveLength(1);
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.types.project.module).toBe('acme');
+    expect(ontology.types.repository.module).toBe('acme');
+    expect(typeOfPage(ontology, { path: 'wiki/repo-api.md', type: null })).toBe(
+      'repository',
+    );
+  });
+
   it('reports a fresh brain as clean', async () => {
     const h = await brainHealth(dir, git, today, false);
+    expect(h.ontology).toEqual([]);
     expect(h).toMatchObject({
       uncaptured: 0,
       mirrorPages: 0,
@@ -56,6 +156,76 @@ describe('brainHealth', () => {
     });
     expect(h.state).not.toBeNull();
     expect(h.stateError).toBeNull();
+  });
+
+  it('checks the project and repository pages against the connection, one finding per fault', async () => {
+    const page = (extra: string) =>
+      `---\ntitle: T\nsummary: S.\n${extra}sources: []\nlast_updated: 2026-12-20\nconfidence: medium\n---\n# T\n\nAbout it.\n`;
+    await write(
+      'wiki/shellie-project.md',
+      page(
+        'type: shellieProject\nname: Shop\ntracker:\n  kind: azure-devops\n  organization: contoso\n  project: Shop\n',
+      ),
+    );
+    await write(
+      'wiki/shellie-repo-web.md',
+      page(
+        'type: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\ndefaultBranch: main\ncallsRepository: [wiki/shellie-repo-gone.md]\n',
+      ),
+    );
+    await commit('Brain: project pages');
+    const connection = {
+      provider: 'azure-devops' as const,
+      organizationUrl: 'https://dev.azure.com/fabrikam',
+      project: 'Shop',
+    };
+    const h = await brainHealth(dir, git, today, false, new Date(), [], false, {
+      connection,
+    });
+    expect(h.ontology.map(({ page, detail }) => ({ page, detail }))).toEqual([
+      {
+        page: 'wiki/shellie-repo-web.md',
+        detail: 'Role must be work, reference or sample.',
+      },
+      {
+        page: 'wiki/shellie-repo-web.md',
+        detail:
+          '"Calls" names the repository gone, which has no page in this brain.',
+      },
+      {
+        page: 'wiki/shellie-project.md',
+        detail:
+          'This page says the project is contoso/Shop on Azure DevOps, but this brain belongs to fabrikam/Shop on Azure DevOps.',
+      },
+    ]);
+    // Without a connection there is nothing to compare the tracker with.
+    expect(
+      (await brainHealth(dir, git, today, false)).ontology.map((f) => f.detail),
+    ).toEqual([
+      'Role must be work, reference or sample.',
+      '"Calls" names the repository gone, which has no page in this brain.',
+    ]);
+  });
+
+  it("never counts Shellie's own pages as something to tidy, and titles their findings by the page's title", async () => {
+    await write(
+      'wiki/shellie-repo-web.md',
+      '---\ntype: shellieRepository\naddress: https://github.com/acme/web\nrole: boss\n---\n',
+    );
+    await write(
+      'wiki/shellie-project.md',
+      '---\ntitle: Shop\nsummary: S.\ntype: shellieProject\nname: Shop\n---\n# Shop\n',
+    );
+    await commit('Brain: project pages');
+    const h = await brainHealth(dir, git, today, false);
+    const onShellie = (f: { page: string }) =>
+      f.page.startsWith('wiki/shellie-');
+    expect(h.tidy.fixable.some(onShellie)).toBe(false);
+    expect(h.tidy.setAside.some(onShellie)).toBe(false);
+    expect(h.findings.some(onShellie)).toBe(false);
+    const titles = new Map(h.ontology.map((f) => [f.page, f.title]));
+    expect(titles.get('wiki/shellie-repo-web.md')).toBe('A repository page');
+    expect(titles.get('wiki/shellie-project.md')).toBe('The project page');
   });
 
   it('counts uncaptured sources and mirror pages', async () => {

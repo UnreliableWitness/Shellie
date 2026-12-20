@@ -322,6 +322,26 @@ describe('BrainHealth', () => {
       ).toHaveLength(3);
     });
 
+    it("titles a finding on one of Shellie's own pages by the title Health gives, never its file name", () => {
+      installFakeApi({});
+      render(
+        <BrainHealth
+          brain={withOntology(
+            [
+              {
+                ...onto('wiki/shellie-repo-acme-web.md', 'Role must be work.'),
+                title: 'A repository page',
+              },
+            ],
+            20,
+          )}
+          onOpen={() => undefined}
+        />,
+      );
+      expect(health()).toHaveTextContent('A repository page');
+      expect(health()).not.toHaveTextContent('shellie-repo');
+    });
+
     it('a page row opens its kind on the Ontology tab', async () => {
       installFakeApi({});
       const onOntology = vi.fn();
