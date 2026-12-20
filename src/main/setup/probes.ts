@@ -15,7 +15,7 @@ export type ProbeDeps = {
 type Result = Omit<SetupCheck, 'needed'>;
 type Command = Parameters<ProbeRunner>[0];
 
-const PROBE_TIMEOUT_MS = 5000;
+export const PROBE_TIMEOUT_MS = 5000;
 // eslint-disable-next-line no-control-regex -- matches the escape character on purpose
 const ANSI = /\x1b\[[0-9;]*m/g;
 
@@ -23,9 +23,10 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 export async function attempt(
   d: Pick<ProbeDeps, 'run'>,
   cmd: Command,
-): Promise<{ code: number; stdout: string } | null> {
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<{ code: number; stdout: string; stderr?: string } | null> {
   try {
-    const r = await d.run(cmd, PROBE_TIMEOUT_MS);
+    const r = await d.run(cmd, timeoutMs);
     return r.code === -1 ? null : r;
   } catch {
     return null;
@@ -35,7 +36,9 @@ export async function attempt(
 /** On a Mac without Apple's command line tools this is no git: running it opens a window that offers to install them. */
 const APPLE_GIT = '/usr/bin/git';
 
-export async function probeGit(d: ProbeDeps): Promise<Result> {
+export async function probeGit(
+  d: Pick<ProbeDeps, 'platform' | 'run' | 'findGit'>,
+): Promise<Result> {
   const unknown: Result = { id: 'git', state: 'unknown', detail: null };
   const git = d.findGit();
   if (!git) return { id: 'git', state: 'missing', detail: null };
@@ -116,7 +119,7 @@ export async function probeNode(d: ProbeDeps): Promise<Result> {
 }
 
 /** `az` starts a Python runtime: slower than the other probes, Windows most of all. */
-const AZ_TIMEOUT_MS = 15_000;
+export const AZ_TIMEOUT_MS = 15_000;
 
 /**
  * The Azure CLI and its sign-in in one run of `az account show`: ok with the account, signed out when az asks for
