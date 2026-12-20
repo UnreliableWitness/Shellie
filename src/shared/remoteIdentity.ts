@@ -24,12 +24,15 @@ const tokenWord = (s: string): boolean =>
     !GUID.test(s));
 
 /**
- * A sign-in name that holds a token: any of its parts, split on spaces and `:=,;"'()`, has a token's shape
- * (`tokenWord`). So "npm ghp_…" and "token: ghp_…" are refused, and "NuGet <a GUID>", "npm https://pkgs.dev.azure.com/…"
+ * A sign-in name that holds a token: any of its parts, split on spaces and `:=,;"'()@<>[]{}!?` and with a full
+ * stop at its end dropped, has a token's shape (`tokenWord`). So "npm ghp_…" and "token: ghp_…" are refused, and "NuGet <a GUID>", "npm https://pkgs.dev.azure.com/…"
  * or "Node 22.11.0" are names. Not for addresses: see `checkAddress`.
  */
 export const looksLikeToken = (s: string): boolean =>
-  s.split(/[\s:=,;"'()]+/).some((part) => part !== '' && tokenWord(part));
+  s
+    .split(/[\s:=,;"'()@<>[\]{}!?]+/)
+    .map((part) => part.replace(/\.+$/, ''))
+    .some((part) => part !== '' && tokenWord(part));
 
 /** What the screens say in place of a sign-in name that looks like a token: the text itself is never shown. */
 export const TOKEN_LIKE_NAME = 'a name that looks like a token';

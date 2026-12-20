@@ -18,7 +18,7 @@ The check never blocks. It does not stop a task from starting, a bot from runnin
   - "1 repository is being fetched." or "2 repositories are being fetched."
   - "1 thing could not be checked." or "2 things could not be checked."
   - "1 thing to check yourself." or "2 things to check yourself." This counts the "Check this yourself" lines: a need Shellie cannot read, and each sign-in the project page names beyond the tracker's.
-  - "Checking this computer…" right after launch, while the setup check has not finished its first run: the sign-in and agent lines say "Checking…" then, never "could not be checked". Alone it keeps the card folded.
+  - "Checking this computer…" right after launch, while the setup check has not finished its first run: the sign-in and agent lines say "Checking…" then, never "could not be checked". Alone it keeps the card folded. If that first check itself fails, "Checking…" stays until "Check again" is pressed.
 - A bots line with something to look at is never counted. The rule is one function, `reportSummary` in `src/shared/projectReport.ts`: main fills the report's `summary` with it and the screens show that.
 - The lines come in four groups: Project (the pages and the tracker sign-in), Repositories (each repository with its needs under it), Agent and Bots. Each line has a mark and a hidden word for screen readers ("Ready", "Missing", "Signed out" (also a refused sign-in), "Needs you", "Being fetched", "To check yourself", "Checking", "Not checked", "Yours to look at"); a screen reader hears the word, then the sentence once ("To check yourself: npm registry."). A quiet dashed mark is used for "Check this yourself" and for a bots line with something to look at.
 - A line says what it found, for example "api needs .NET 9 or newer. This computer has 8.0.404." or "api needs Go 1.22 or newer. Go is not on this computer." Under the lines: "Shellie checks the tracker's sign-in, repositories and the tools it knows. It runs nothing a page names."
@@ -93,7 +93,7 @@ The check never blocks. It does not stop a task from starting, a bot from runnin
 - A bot tick (a bot run starting or ending) refreshes the bots line alone. It reads no tool, page or remote, sends nothing when the line did not change, and sends no telemetry.
 - The warm build: the New task screen reads the kept report and never waits for one. When none exists or it is older than ten minutes, that read starts one plain background build two seconds later, reading one tool at a time, and returns at once. The build does not re-probe the sign-in and sends no telemetry. The line arrives when the build ends. Nothing is built at app start.
 - A setup change that arrives while a Check again builds is compared when that build ends: at most one plain rebuild after it, never a second fresh one. One Check again is exactly one fresh build (pinned by a test that sends the re-probe's `setup:changed` back into the reports).
-- At quit, the reports' waiting rebuilds and background builds are dropped (`dispose`), so nothing starts during quit's waits.
+- At quit, the reports' waiting rebuilds and background builds are dropped (`dispose`), so no new rebuild starts from a timer during quit's waits. A build that is already running at quit can still start the one build queued behind it.
 - Check again: one call, `project:report` with `fresh`. It reads the tools again and first re-checks the sign-in, so a token the person just fixed reads ok. When the re-check fails or runs out of time the sign-in line says "could not be checked" and the other lines use the cached setup check. It rebuilds only the report asked for.
 - A fix made inside Shellie shows without Check again: an install run from the card ends with the setup check's new line, which makes main forget the tool's kept version and rebuild the reports that read it (the card asks for nothing: an earlier version asked for a fresh build on every setup event and could loop, since a fresh build's sign-in re-probe sends one); a sign-in saved in Settings, or a connection checked and found working, makes main probe that sign-in's setup line again, and the reports that read it follow.
 
@@ -140,6 +140,20 @@ A dev app on its own data folder, with stand-in agents, a stand-in `node`, `dotn
 | 13 | Calm and words | Pass: no dialog, no notification from this feature, nothing cut off at 960 × 600 ("Check again" wraps below the summary), light and dark readable. Odd: right after launch "2 things could not be checked." for about 20 s (fixed: "Checking this computer…", lines "Checking…"). |
 | 14 | Processes | Pass: idle two minutes, 0 shells, 0 git, 0 tool runs (bots on: 2 git a minute, the bots'); five quick Check agains with fast tools, 5 × three tool runs and 3 git; with a 4 s `dotnet`, one build (the button waits). Token grep over the data folder and logs: no token found. |
 
+### The second walk (8 steps, dev app at e0ea97ce)
+
+A short walk of what the last round changed, same method. All eight passed.
+
+- Launch: "Checking this computer…" for about 20 s, then it settled. "could not be checked" never showed.
+- A folded "Ready" card opened by itself when a problem arrived through Shellie. A tool removed in the person's own terminal is only seen at "Check again" or after ten minutes: the tool's answer is kept that long.
+- One good fetch started 17 git processes (the first walk counted 32): the clone, 6 of its helpers and 10 short reads.
+- A bot added on the Bots screen showed on the card without a reload. A paused bot reads "is paused on this computer." with the quiet mark.
+- The loop check: an install run from the card, its panel left open, one "Check again", then three minutes idle: no shells, no tool reads, no tracker calls. Four quick "Check again" clicks made four builds.
+- A page with a token-like sign-in name loaded. The made-up text was found 0 times on screen, in 2040 files of data and logs, and in the page written back.
+- Left as seen: "Add the folder that has the address of …" is a borderless button beside an outlined one, so it reads as plain text.
+
+After the second walk, one more gap in the token rule was closed (a token followed by a full stop, or inside brackets or an address), with tests.
+
 ## Rulings made without the owner
 
 Each with what it costs if wrong.
@@ -171,7 +185,7 @@ Each with what it costs if wrong.
 - Settings refuses a token that does not work without saying anything on screen (the walk saw it only in the log). Older than this feature.
 - Settings › project › Connection can say "Connected as …" while the card says Shellie cannot sign in, until Verify.
 - The join's last step ("This computer: …" after Set up, See what is missing) was read in code and tested, not walked.
-- A failed fetch's reason is kept for the session only: the fetch queue stores what waits or runs, so after a restart the line offers plain Fetch again.
+- A failed fetch's reason is kept for the session only: the fetch queue stores what waits or runs, so after a restart the line offers plain Fetch again. The first walk also saw a reason go within one session and plain Fetch come back. No path that drops it was found, and the second walk did not see it again (the reason stayed after leaving the view and coming back).
 - Node that is there but too old offers only "How to get it": the install recipes do not upgrade an installed Node.
 - The Project view reads its view again on each bot change event while it is shown (one read of the pages and the cached remotes per bot pass).
 - A token that runs out during a session still reads "Signed in" until Check again, a save of the connection or the next launch: the setup check probes the sign-in once per launch, and the ten-minute rebuild uses its cached line.

@@ -283,9 +283,19 @@ describe('looksLikeToken', () => {
       'gho_abc',
       'AWS AKIAIOSFODNN7EXAMPLE',
       'key -----BEGIN',
+      // An Azure DevOps token has no prefix: its shape is the only guard, whatever stands around it.
+      `npm ${pat}.`,
+      `https://me:${pat}@dev.azure.com/acme`,
+      `npm [${pat}]`,
+      `npm <${pat}>`,
+      `npm {${pat}}`,
+      `npm ${pat}!`,
     ])
       expect(looksLikeToken(t), t).toBe(true);
     for (const n of [
+      'Is this the feed? Yes!',
+      'npm [contoso feed] <internal>',
+      'me@contoso.com',
       'Azure DevOps contoso',
       'npm: contoso-feed',
       'GitHub acme (board 3)',
