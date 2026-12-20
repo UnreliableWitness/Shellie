@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { parse } from 'yaml';
 import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { CREATED_MESSAGE } from './brainCommits';
@@ -81,6 +82,43 @@ export async function keepOwnProjectModule(
   return rel;
 }
 
+/** The kinds and relations a module text names; none when it cannot be read. */
+function moduleNames(text: string): Set<string> {
+  try {
+    const m = parse(text) as {
+      types?: Record<string, unknown>;
+      relations?: Record<string, unknown>;
+    } | null;
+    return new Set([
+      ...Object.keys(m?.types ?? {}),
+      ...Object.keys(m?.relations ?? {}),
+    ]);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Where an own module from Shellie's project module path was already moved to: the first `ontology/brain.yaml`,
+ * `brain-2.yaml` and on that names a kind or relation the text names too (a colleague's update moved the same
+ * module). Null when there is none, so the text is unrelated to every module there.
+ */
+export async function movedOwnProjectModule(
+  dir: string,
+  text: string,
+): Promise<{ path: string; text: string } | null> {
+  const names = moduleNames(text);
+  for (let n = 1; ; n++) {
+    const rel = `ontology/${n === 1 ? 'brain' : `brain-${n}`}.yaml`;
+    const there = await fs
+      .readFile(absPath(dir, rel), 'utf8')
+      .catch(() => null);
+    if (there === null) return null;
+    if ([...moduleNames(there)].some((x) => names.has(x)))
+      return { path: rel, text: there };
+  }
+}
+
 /** A brain's own module at Shellie's project module path (a brain named "Shellie Project" before v20), moved off it. */
 async function moveOwnProjectModule(dir: string): Promise<string[]> {
   const text = await fs
@@ -118,11 +156,11 @@ export async function applyTemplates(
   paths: string[],
 ): Promise<void> {
   const wanted = new Set(paths);
+  // A brain's own module at Shellie's project module path is moved off it and Shellie's written there, in this
+  // commit, whichever paths were chosen: the brain's version goes up with it, and must not while the own text sits there.
+  const moved = await moveOwnProjectModule(dir);
+  if (moved.length > 0) wanted.add(PROJECT_MODULE_PATH);
   const files = managedTemplateFiles(name).filter((f) => wanted.has(f.path));
-  // Before Shellie's module is written over it: a brain's own module there is moved, in the same commit.
-  const moved = wanted.has(PROJECT_MODULE_PATH)
-    ? await moveOwnProjectModule(dir)
-    : [];
   await writeAll(dir, files);
   const retired: string[] = [];
   for (const p of RETIRED_TEMPLATE_PATHS) {

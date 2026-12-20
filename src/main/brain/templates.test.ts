@@ -578,14 +578,21 @@ describe("templates v20: Shellie's project module", () => {
     );
   });
 
+  it('keeps the marker line exactly as every version wrote it', () => {
+    // Brains of every version are told apart from a brain's own module by this line: never change it.
+    expect(PROJECT_MODULE_MARK).toBe(
+      "# Shellie's module for the project and its repositories. Shellie keeps it up to date: never edit it.",
+    );
+  });
+
   it('declares the project and repository pages, the roles and the relations', () => {
-    expect(project.types.project).toMatchObject({
+    expect(project.types.shellieProject).toMatchObject({
       kind: 'page',
     });
     // Matched by `type:` only: an older page that happens to be called project.md or repo-*.md is not one of them.
-    expect(project.types.project.file).toBeUndefined();
-    expect(project.types.repository.file).toBeUndefined();
-    expect(project.types.repository).toMatchObject({
+    expect(project.types.shellieProject.file).toBeUndefined();
+    expect(project.types.shellieRepository.file).toBeUndefined();
+    expect(project.types.shellieRepository).toMatchObject({
       kind: 'page',
       fields: { role: { values: ['work', 'reference', 'sample'] } },
     });
@@ -596,13 +603,13 @@ describe("templates v20: Shellie's project module", () => {
       'showsHowToUseRepository',
     ])
       expect(project.relations[r]).toEqual({
-        from: ['repository'],
-        to: ['repository'],
+        from: ['shellieRepository'],
+        to: ['shellieRepository'],
         cardinality: 'many',
       });
     expect(project.relations.livesInRepository).toEqual({
       from: 'any',
-      to: ['repository'],
+      to: ['shellieRepository'],
       cardinality: 'many',
     });
   });
@@ -614,7 +621,7 @@ describe("templates v20: Shellie's project module", () => {
       "`ontology/core.yaml` and `ontology/shellie-project.yaml` are Shellie's and nobody edits them",
     );
     expect(schema).toContain(
-      'A job never edits a project page (`wiki/project.md`, `type: project`) or a repository page (`wiki/repo-*.md`, `type: repository`)',
+      'A job never edits a project page (`wiki/project.md`, `type: shellieProject`) or a repository page (`wiki/repo-*.md`, `type: shellieRepository`)',
     );
   });
 });

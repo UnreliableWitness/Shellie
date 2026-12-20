@@ -327,6 +327,26 @@ describe('brain scaffold', () => {
     expect(ontology.types.gadget.module).toBe('brain');
   });
 
+  it("applyTemplates moves an own module off the path even when Shellie's module was not chosen, so the version never goes up over it", async () => {
+    await scaffoldBrain(git, dir, 'Shellie Project');
+    const file = 'ontology/shellie-project.yaml';
+    const managed = await fs.readFile(path.join(dir, file), 'utf8');
+    const own =
+      'module: shellie-project\nversion: 1\ntypes:\n  gadget: { kind: page, description: A gadget., file: gadget-* }\n';
+    await fs.writeFile(path.join(dir, file), own);
+    await git.run(dir, ['commit', '-qam', 'Brain: ontology accepted']);
+
+    await applyTemplates(git, dir, 'Shellie Project', [
+      '.claude/skills/lint/SKILL.md',
+    ]);
+
+    expect(await fs.readFile(path.join(dir, file), 'utf8')).toBe(managed);
+    expect(
+      await fs.readFile(path.join(dir, 'ontology/brain.yaml'), 'utf8'),
+    ).toBe(own.replace('module: shellie-project', 'module: brain'));
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
   it("applyTemplates leaves an older Shellie project module as Shellie's and moves nothing", async () => {
     await scaffoldBrain(git, dir, 'Acme');
     const file = 'ontology/shellie-project.yaml';

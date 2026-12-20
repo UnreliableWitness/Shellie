@@ -25,8 +25,12 @@ import {
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
 import { hasOwnModule } from '../ontology/modules';
-import { keepOwnProjectModule } from '../scaffold';
-import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from '../templates';
+import { keepOwnProjectModule, movedOwnProjectModule } from '../scaffold';
+import {
+  asMovedOwnModule,
+  isOwnProjectModuleText,
+  PROJECT_MODULE_PATH,
+} from '../templates';
 import { mergeRecord, RECORD_FILE, writeRecord } from '../ontology/proposal';
 import { pathExists } from '../../fsRetry';
 import { absPath } from '../paths';
@@ -451,8 +455,11 @@ function isOwnModule(p: string): boolean {
 
 /**
  * Shellie's project module both sides changed. A side whose text is not Shellie's module is a brain's own module of
- * that name from before v20 (a brain named "Shellie Project"): Shellie's side is taken and the own text is kept as
- * `ontology/brain.yaml`, never lost. Two sides of Shellie's take the higher skills; two own sides are an own module.
+ * that name from before v20 (a brain named "Shellie Project"): Shellie's side takes the path and the own text is
+ * never lost. When Shellie's side already moved that same module (its update wrote `ontology/brain.yaml`), the old
+ * text is the other side of that file and the own-module rule settles it: the server's side wins and a hand edit of
+ * ours is kept as a note source. Otherwise the text is kept as `ontology/brain.yaml` (or the next free name). Two
+ * sides of Shellie's take the higher skills; two own sides are an own module.
  */
 async function resolveProjectModule(p: string, c: Conflict): Promise<void> {
   const [ours, theirs] = await Promise.all([c.stage(2), c.stage(3)]);
@@ -461,9 +468,46 @@ async function resolveProjectModule(p: string, c: Conflict): Promise<void> {
   if (own(ours) && own(theirs)) return resolveOwnModule(p, c);
   const text = own(ours) ? ours : own(theirs) ? theirs : null;
   if (text === null) return c.take(await c.skillsWinner());
-  await c.take(text === ours ? 'theirs' : 'ours');
-  const kept = await keepOwnProjectModule(c.dir, text);
-  await c.git.run(c.dir, ['add', '--', kept]);
+  const ownIsOurs = text === ours;
+  await c.take(ownIsOurs ? 'theirs' : 'ours');
+  const moved = await movedOwnProjectModule(c.dir, text);
+  if (moved === null) {
+    const kept = await keepOwnProjectModule(c.dir, text);
+    await c.git.run(c.dir, ['add', '--', kept]);
+    return;
+  }
+  const name = moved.path.slice('ontology/'.length, -'.yaml'.length);
+  const handEdited = async (paths: string[]) => {
+    for (const x of paths)
+      if (
+        (await commitsOn(c, ourRange(c), x)).some(
+          (s) => s.subject === ONTOLOGY_EDITED_MESSAGE,
+        )
+      )
+        return true;
+    return false;
+  };
+  if (ownIsOurs) {
+    // The server moved it: its file stays, and our edit at the old path is told.
+    if (await handEdited([p]))
+      c.notes.push(
+        await writeLocalNote(
+          c.git,
+          c.dir,
+          moved.path,
+          asMovedOwnModule(text, name),
+          c.now,
+        ),
+      );
+    return;
+  }
+  // We moved it and the server still edits it at the old path: the server's text wins the moved file.
+  if (await handEdited([p, moved.path]))
+    c.notes.push(
+      await writeLocalNote(c.git, c.dir, moved.path, moved.text, c.now),
+    );
+  await fs.writeFile(absPath(c.dir, moved.path), asMovedOwnModule(text, name));
+  await c.git.run(c.dir, ['add', '--', moved.path]);
 }
 
 /**

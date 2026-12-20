@@ -104,8 +104,43 @@ describe('brainHealth', () => {
     for (const path of ['wiki/project.md', 'wiki/repo-notes.md'])
       expect(typeOfPage(ontology, { path, type: null })).toBeNull();
     const check = validateOntology(ontology, [], await readPages(dir));
-    expect(check.counts.project?.count ?? 0).toBe(0);
-    expect(check.counts.repository?.count ?? 0).toBe(0);
+    expect(check.counts.shellieProject?.count ?? 0).toBe(0);
+    expect(check.counts.shellieRepository?.count ?? 0).toBe(0);
+  });
+
+  it("gives a brain with its own project and repository kinds the same Health after Shellie's module comes", async () => {
+    const managed = 'ontology/shellie-project.yaml';
+    await fs.rm(path.join(dir, managed));
+    await write(
+      'ontology/acme.yaml',
+      'module: acme\nversion: 1\ntypes:\n  project: { kind: page, description: A customer project., file: project-*, fields: { status: { values: [open, closed] } } }\n  repository: { kind: page, description: A repository., file: repo-* }\nrelations:\n  partOf: { from: [repository], to: [project], cardinality: one }\n',
+    );
+    const page = (name: string, extra: string) =>
+      `---\ntitle: ${name}\nsummary: About ${name}.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nAbout ${name}.\n`;
+    await write('wiki/project-alpha.md', page('Alpha', 'status: open\n'));
+    await write('wiki/project-beta.md', page('Beta', 'status: unknown\n'));
+    await write(
+      'wiki/repo-api.md',
+      page('API', 'partOf: wiki/project-alpha.md\n'),
+    );
+    await commit('Brain: v19 brain with its own project kinds');
+    const before = await brainHealth(dir, git, today, false);
+
+    await applyTemplates(git, dir, 'Acme', [managed]);
+
+    const after = await brainHealth(dir, git, today, false);
+    const found = (h: typeof before) =>
+      h.ontology.map(({ page, detail }) => ({ page, detail }));
+    expect(found(after)).toEqual(found(before));
+    // The brain's own finding (beta's status) is there both times: its kinds are still checked.
+    expect(before.ontology).toHaveLength(1);
+    const { ontology, problems } = await loadOntology(dir);
+    expect(problems).toEqual([]);
+    expect(ontology.types.project.module).toBe('acme');
+    expect(ontology.types.repository.module).toBe('acme');
+    expect(typeOfPage(ontology, { path: 'wiki/repo-api.md', type: null })).toBe(
+      'repository',
+    );
   });
 
   it('reports a fresh brain as clean', async () => {

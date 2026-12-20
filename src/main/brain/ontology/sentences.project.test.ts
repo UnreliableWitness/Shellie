@@ -36,20 +36,22 @@ describe("Shellie's project module as sentences", () => {
 
   it('reads as sentences a person can follow', () => {
     const { text } = toSentences(project, ontologyOf([project]));
-    expect(text).toContain('A project is a page.');
-    expect(text).toContain('A repository is a page.');
+    expect(text).toContain('A shellie project is a page.');
+    expect(text).toContain('A shellie repository is a page.');
     expect(text).toContain(
-      'Anything lives in repository any number of repositories.',
+      'Anything lives in repository any number of shellie repositories.',
     );
     expect(text).toContain(
-      '  It depends on repository any number of repositories.',
-    );
-    expect(text).toContain('  It calls repository any number of repositories.');
-    expect(text).toContain(
-      '  It uses repository as reference any number of repositories.',
+      '  It depends on repository any number of shellie repositories.',
     );
     expect(text).toContain(
-      '  It shows how to use repository any number of repositories.',
+      '  It calls repository any number of shellie repositories.',
+    );
+    expect(text).toContain(
+      '  It uses repository as reference any number of shellie repositories.',
+    );
+    expect(text).toContain(
+      '  It shows how to use repository any number of shellie repositories.',
     );
   });
 });

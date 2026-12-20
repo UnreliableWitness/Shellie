@@ -81,7 +81,7 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 - When you delete or rename a page, fix the links to it and the front matter relations that point at it: a relation to a deleted page is removed, one to a renamed page takes the new path.
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
 - A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
-- A job never edits a project page (\`wiki/project.md\`, \`type: project\`) or a repository page (\`wiki/repo-*.md\`, \`type: repository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
+- A job never edits a project page (\`wiki/project.md\`, \`type: shellieProject\`) or a repository page (\`wiki/repo-*.md\`, \`type: shellieRepository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
 
 A page with records and relations:
 
@@ -588,24 +588,28 @@ relations:
   ownedBy: { from: record, to: text, cardinality: one }
 `;
 
-/** The first line of Shellie's project module: a file at its path without it is a brain's own module of that name. */
+/**
+ * The first line of Shellie's project module: a file at its path without it is a brain's own module of that name.
+ * Never change it: brains on every version are told apart from a brain's own module by this exact line (a test pins it).
+ */
 export const PROJECT_MODULE_MARK =
   "# Shellie's module for the project and its repositories. Shellie keeps it up to date: never edit it.";
 
 /**
  * Shellie's module for the project in the brain: the project page, its repository pages and how they relate. Its
- * relation names say "repository", so they do not take names a brain's own module or its pages already use.
+ * kinds and relations say "shellie" or "repository", so they do not take names a brain's own module or its pages
+ * already use (a consultancy's brain may well have its own `project`). Pages are its kinds only by `type:`.
  */
 const PROJECT_MODULE = `${PROJECT_MODULE_MARK}
 module: shellie-project
 version: 1
 
 types:
-  project:
+  shellieProject:
     kind: page
     icon: target
     description: "The project this brain is for: its tracker and the sign-ins a computer needs. One per brain."
-  repository:
+  shellieRepository:
     kind: page
     icon: cube
     description: "One git repository of the project: its address, what it is for and what it needs."
@@ -613,11 +617,11 @@ types:
       role: { values: [work, reference, sample] }
 
 relations:
-  callsRepository: { from: [repository], to: [repository], cardinality: many }
-  dependsOnRepository: { from: [repository], to: [repository], cardinality: many }
-  usesRepositoryAsReference: { from: [repository], to: [repository], cardinality: many }
-  showsHowToUseRepository: { from: [repository], to: [repository], cardinality: many }
-  livesInRepository: { from: any, to: [repository], cardinality: many }
+  callsRepository: { from: [shellieRepository], to: [shellieRepository], cardinality: many }
+  dependsOnRepository: { from: [shellieRepository], to: [shellieRepository], cardinality: many }
+  usesRepositoryAsReference: { from: [shellieRepository], to: [shellieRepository], cardinality: many }
+  showsHowToUseRepository: { from: [shellieRepository], to: [shellieRepository], cardinality: many }
+  livesInRepository: { from: any, to: [shellieRepository], cardinality: many }
 `;
 
 /** The path of Shellie's project module. */

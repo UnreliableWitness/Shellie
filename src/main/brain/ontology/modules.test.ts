@@ -463,7 +463,7 @@ describe("Shellie's modules", () => {
       'core',
       'shellie-project',
     ]);
-    expect(ontology.types.repository.module).toBe('shellie-project');
+    expect(ontology.types.shellieRepository.module).toBe('shellie-project');
   });
 
   it('a scaffolded brain has no proposal waiting, no back-fill, and is proposed to as a brain with only core', async () => {
@@ -498,7 +498,7 @@ describe("Shellie's modules", () => {
       path.join(brain, 'ontology', 'acme.yaml'),
       mod(
         'acme',
-        `types:\n  repository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesInRepository: { from: any, to: text }\n`,
+        `types:\n  shellieRepository: { kind: page, description: Ours., file: repository-* }\n  component: { kind: page, description: Ours too. }\nrelations:\n  livesInRepository: { from: any, to: text }\n`,
       ),
     );
     expect(await hasOwnModule(brain)).toBe(true);
@@ -508,15 +508,15 @@ describe("Shellie's modules", () => {
       'shellie-project',
       'acme',
     ]);
-    expect(ontology.types.repository.module).toBe('shellie-project');
-    expect(ontology.types.repository.file).toBeUndefined();
+    expect(ontology.types.shellieRepository.module).toBe('shellie-project');
+    expect(ontology.types.shellieRepository.file).toBeUndefined();
     expect(ontology.types.component.module).toBe('core');
     expect(ontology.relations.livesInRepository.module).toBe('shellie-project');
     expect(problems).toEqual([
       {
         file: 'ontology/acme.yaml',
         detail:
-          '"repository" is one of Shellie\'s own kinds. Give yours another name.',
+          '"shellieRepository" is one of Shellie\'s own kinds. Give yours another name.',
       },
       {
         file: 'ontology/acme.yaml',

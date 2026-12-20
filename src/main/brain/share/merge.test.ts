@@ -4,11 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../services/GitClient';
 import { OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
-import { scaffoldBrain } from '../scaffold';
+import { applyTemplates, scaffoldBrain } from '../scaffold';
 import {
   isPersonFree,
   JOIN_MESSAGE,
   KEEPER_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
   MERGE_MESSAGE,
   parseJobSubject,
   SHARE_MESSAGE,
@@ -796,6 +797,81 @@ describe('mergeServer', () => {
       await commit(b, 'Brain: update skills to v19');
       await serverThenMerge();
       expect(await read(a, file)).toBe(managed(2));
+      await expectCleanTree(a);
+    });
+
+    /** Both laptops start from a brain whose own module sits at the old path. */
+    const startOwn = async () => {
+      await write(b, file, OWN);
+      await commit(b, 'Brain: ontology accepted');
+      await push(b);
+      await fetch(a);
+      await git.run(a, ['merge', '-q', '--ff-only', 'origin/main']);
+    };
+    const EDITED = OWN.replace('A gadget.', 'A gadget, edited.');
+    const brainFiles = async (dir: string) =>
+      (await fs.readdir(path.join(dir, 'ontology')))
+        .filter((f) => f.startsWith('brain'))
+        .sort();
+    /** Syncs both ways once more: nothing changes and no second module appears. */
+    const syncAgain = async () => {
+      await push(a);
+      await fetch(b);
+      await mergeServer(git, b, 'origin/main', NOW);
+      await push(b);
+      await fetch(a);
+      await mergeServer(git, a, 'origin/main', NOW);
+      for (const dir of [a, b]) {
+        expect(await brainFiles(dir)).toEqual(['brain.yaml']);
+        await expectCleanTree(dir);
+      }
+    };
+
+    it('the server moved the module and we edited it at the old path: the moved file stays, our edit is a note', async () => {
+      await startOwn();
+      await applyTemplates(git, b, 'Shellie Project', [file]);
+      await write(a, file, EDITED);
+      await commit(a, ONTOLOGY_EDITED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(await read(a, file)).toBe(await read(b, file));
+      expect(await read(a, 'ontology/brain.yaml')).toBe(MOVED);
+      expect(r.notes).toHaveLength(1);
+      expect(await read(a, r.notes[0])).toContain('A gadget, edited.');
+      expect(await brainFiles(a)).toEqual(['brain.yaml']);
+      await expectCleanTree(a);
+      await syncAgain();
+    });
+
+    it("we moved the module and the server edited it at the old path: the server's text takes the moved file", async () => {
+      await startOwn();
+      await applyTemplates(git, a, 'Shellie Project', [file]);
+      await write(b, file, EDITED);
+      await commit(b, ONTOLOGY_EDITED_MESSAGE);
+      const r = await serverThenMerge();
+      expect(await read(a, file)).toContain(PROJECT_MODULE_MARK);
+      expect(await read(a, 'ontology/brain.yaml')).toBe(
+        EDITED.replace('module: shellie-project', 'module: brain'),
+      );
+      expect(r.notes).toEqual([]);
+      expect(await brainFiles(a)).toEqual(['brain.yaml']);
+      await expectCleanTree(a);
+      await syncAgain();
+    });
+
+    it('keeps the own text beside an unrelated ontology/brain.yaml as brain-2.yaml', async () => {
+      const other =
+        'module: brain\nversion: 1\ntypes:\n  widget: { kind: page, description: A widget., file: widget-* }\n';
+      await write(b, 'ontology/brain.yaml', other);
+      await startOwn();
+      await write(a, file, EDITED);
+      await commit(a, ONTOLOGY_EDITED_MESSAGE);
+      await write(b, file, managed(2));
+      await commit(b, 'Brain: update skills to v20');
+      await serverThenMerge();
+      expect(await read(a, 'ontology/brain.yaml')).toBe(other);
+      expect(await read(a, 'ontology/brain-2.yaml')).toBe(
+        EDITED.replace('module: shellie-project', 'module: brain-2'),
+      );
       await expectCleanTree(a);
     });
 
