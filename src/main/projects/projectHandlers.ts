@@ -32,7 +32,7 @@ export type ProjectHandlerDeps = {
     root: string;
     git: Pick<GitClient, 'run'>;
     repo: (id: string) => Repo | undefined;
-    tasks: () => readonly Pick<Task, 'repoId' | 'status'>[];
+    tasks: () => readonly Task[];
     remoteUrl: ProposeDeps['remoteUrl'];
     /** Why the repository's dreams hold its folder (a dream running, a result to review), else null. */
     dreams?: (repo: Repo) => string | null;

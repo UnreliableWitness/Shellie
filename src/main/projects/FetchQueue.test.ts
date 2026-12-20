@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -531,6 +532,61 @@ describe('FetchQueue', () => {
     expect(path.basename(t.calls[2].folder)).toBe('acme-api');
   });
 
+  it('a folder that took a waiting fetch’s name meanwhile gives it another name, and is left alone', async () => {
+    const t = setup();
+    await t.queue.start();
+    await t.queue.fetch('a', [
+      item('one'),
+      item('two'),
+      item('three'),
+      item('four'),
+    ]);
+    await until(() => expect(t.calls).toHaveLength(3));
+    const repos = path.join(t.root, 'workspaces', 'project-a', 'repos');
+    const inTheWay = path.join(repos, 'four');
+    mkdirSync(path.join(inTheWay, 'mine'), { recursive: true });
+    t.remotes.set(inTheWay, 'https://github.com/someone/four.git');
+    named(t.calls, 'one').finish({ ok: false, reason: 'failed', message: 'x' });
+    await until(() => expect(t.calls).toHaveLength(4));
+    expect(path.basename(t.calls[3].folder)).toBe('acme-four');
+    expect(existsSync(path.join(inTheWay, 'mine'))).toBe(true);
+  });
+
+  it('removes the temporary folders a quit left, at start, never a registered folder or another name', async () => {
+    const root = tempDir();
+    const repos = path.join(root, 'workspaces', 'project-a', 'repos');
+    const left = path.join(repos, 'api.fetching-0123abcd');
+    const registered = path.join(repos, 'web.fetching-89abcdef');
+    const other = path.join(repos, 'docs.fetching-later');
+    const plain = path.join(repos, 'site');
+    for (const f of [left, registered, other, plain])
+      mkdirSync(path.join(f, 'x'), { recursive: true });
+    const t = setup({}, root);
+    t.repos.push({ id: 'odd', path: registered, connectionId: 'a' });
+    await t.queue.start();
+    expect(existsSync(left)).toBe(false);
+    for (const f of [registered, other, plain])
+      expect(existsSync(f), f).toBe(true);
+  });
+
+  it('a clone kept under the old project folder is found again by its address after the connection is added again', async () => {
+    const t = setup();
+    // Removing the connection unlinked its repositories; the clone stays in the old project's folder.
+    const old = path.join(t.root, 'workspaces', 'project-a', 'repos', 'api');
+    mkdirSync(old, { recursive: true });
+    t.repos.push({ id: 'api', path: old, connectionId: null });
+    t.remotes.set(old, 'https://github.com/acme/api.git');
+    await t.queue.start();
+    await t.queue.fetch('a2', [item('api')]);
+    expect(t.queue.states('a2')['github.com/acme/api']).toEqual({
+      state: 'done',
+      repoId: 'api',
+      note: 'It is already on this computer.',
+    });
+    await settle();
+    expect(t.calls).toHaveLength(0);
+  });
+
   it('a removed connection: waiting fetches go, running ones stop, nothing is registered, the list forgets it', async () => {
     let connected = true;
     const t = setup({
@@ -577,6 +633,9 @@ describe('FetchQueue', () => {
     await t.queue.fetch('a', [item('one'), item('two')]);
     await until(() => expect(t.calls).toHaveLength(2));
     connected = false;
+    // The clone is complete on disk (the fake fetch makes no folder, so the test does).
+    const done = named(t.calls, 'one').folder;
+    mkdirSync(path.join(done, '.git'), { recursive: true });
     named(t.calls, 'one').finish({ ok: true });
     await until(() =>
       expect(t.queue.states('a')['github.com/acme/one']).toMatchObject({
@@ -585,6 +644,8 @@ describe('FetchQueue', () => {
       }),
     );
     expect(t.registered).toEqual([]);
+    // Nothing would ever find it again: it is removed.
+    await until(() => expect(existsSync(done)).toBe(false));
     await t.queue.stop();
     // `two` was still on the list when the app quit; its connection is gone at the next start.
     const again = setup({ projectName: () => null }, root);
@@ -621,7 +682,10 @@ describe('FetchQueue', () => {
       expect(t.calls[0].folder).toBe(
         path.join(t.root, 'workspaces', 'project-a', 'repos', 'api'),
       );
-      expect(pendingIn(t.root)).toEqual(['github.com/acme/api']);
+      // The list is written after the ask, one write after the other: waited for, as a loaded machine is slow.
+      await until(() =>
+        expect(pendingIn(t.root)).toEqual(['github.com/acme/api']),
+      );
       t.calls[0].finish({ ok: true });
       await until(() =>
         expect(t.queue.states('a')['github.com/acme/api']).toMatchObject({
@@ -677,6 +741,22 @@ describe('FetchQueue', () => {
       );
       expect(t.calls).toHaveLength(1);
       expect(folder).toBeTruthy();
+    });
+
+    it('says a keep of the repository runs while it waits or runs, and not after', async () => {
+      const t = setup({
+        switchToManaged: async (id) => ({ id, oldPath: '/x/api' }),
+      });
+      own(t);
+      await t.queue.start();
+      expect(t.queue.keeping('old')).toBe(false);
+      await t.queue.keep('a', item('api'), 'old');
+      expect(t.queue.keeping('old')).toBe(true);
+      await until(() => expect(t.calls).toHaveLength(1));
+      expect(t.queue.keeping('old')).toBe(true);
+      expect(t.queue.keeping('other')).toBe(false);
+      t.calls[0].finish({ ok: true });
+      await until(() => expect(t.queue.keeping('old')).toBe(false));
     });
 
     it('refuses a keep while a fetch of the same repository waits or runs', async () => {

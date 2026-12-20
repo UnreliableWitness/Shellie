@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -90,6 +91,34 @@ describe('fetchRepository', () => {
     expect(leftovers(repos)).toEqual([]);
     // Shellie writes nothing into the repository.
     expect(git(folder, 'status', '--porcelain').trim()).toBe('');
+  });
+
+  it('checks out a file deeper than Windows’ 260 characters, with long paths on', async () => {
+    // The source has the deep file only in git (never written there), so making it needs no long paths.
+    const repo = makeRepo('deep');
+    writeFileSync(path.join(repo, 'blob.txt'), 'deep\n');
+    const sha = git(repo, 'hash-object', '-w', 'blob.txt').trim();
+    const deep = [
+      ...Array.from({ length: 12 }, (_, i) => `segment-${i}-of-a-deep-tree`),
+      'file.txt',
+    ].join('/');
+    expect(deep.length).toBeGreaterThan(300);
+    git(repo, 'update-index', '--add', '--cacheinfo', `100644,${sha},${deep}`);
+    git(repo, 'commit', '-q', '-m', 'deep');
+    const bare = addOrigin(repo);
+    const { folder } = target();
+    const r = await fetchRepository(deps(), {
+      address: bare,
+      allowLocal: true,
+      folder,
+      defaultBranch: 'main',
+      signal: new AbortController().signal,
+      onProgress: () => undefined,
+    });
+    expect(r).toEqual({ ok: true });
+    const file = path.join(folder, ...deep.split('/'));
+    expect(file.length).toBeGreaterThan(260);
+    expect(readFileSync(file, 'utf8')).toBe('deep\n');
   });
 
   it('reports receiving with percentages over a real transport, never going back', async () => {
@@ -501,6 +530,10 @@ describe('fetchRepository', () => {
       '--upload-pack=touch /tmp/x',
       ' https://github.com/a/b.git',
       'https://user:pw@github.com/a/b.git',
+      // A host ssh would read as an option.
+      'ssh://-oProxyCommand=touch%20x/a/b',
+      'ssh://git@-oProxyCommand=x/a/b',
+      'git@-oProxyCommand=x:a/b',
     ];
     for (const address of refused) {
       const r = await fetchRepository(deps({ git: fake }), {

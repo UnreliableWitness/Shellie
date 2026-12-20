@@ -25,7 +25,7 @@ import {
   REMOTE_READS_AT_ONCE,
   type ProposeDeps,
 } from '../brain/project/propose';
-import { pathExists, writeJsonAtomic } from '../fsRetry';
+import { pathExists, removeTree, writeJsonAtomic } from '../fsRetry';
 import { samePath } from '../paths';
 import type { FetchProgress, FetchResult } from './fetchRepository';
 import {
@@ -105,6 +105,8 @@ type Entry = Pending & {
 /** The note of a repository used where it is, linked to no or another project. */
 export const ALREADY_HERE = 'It is already on this computer.';
 const GONE = 'The project is no longer connected on this computer.';
+const IN_THE_WAY =
+  'Shellie could not find a free folder name for this repository. Try again.';
 
 /** A default branch git takes as a branch name: no option, no space or character a ref refuses. */
 const isBranchName = (b: string): boolean =>
@@ -172,6 +174,8 @@ export class FetchQueue {
     return this.locked(async () => {
       const file = await this.read();
       this.projects = file.projects;
+      // Nothing runs yet: every temporary folder is a leftover of a fetch the app quit during.
+      await this.sweepTemporary();
       const byConnection = new Map<string, Pending[]>();
       for (const p of file.pending) {
         const list = byConnection.get(p.connectionId) ?? [];
@@ -248,6 +252,15 @@ export class FetchQueue {
     return out;
   }
 
+  /** Whether a keep of the repository `repoId` waits or runs (its record switches to the copy when it is in). */
+  keeping(repoId: string): boolean {
+    return [...this.entries.values()].some(
+      (e) =>
+        e.keeps === repoId &&
+        (e.state.state === 'waiting' || e.state.state === 'fetching'),
+    );
+  }
+
   /** Whether a fetch runs now. */
   fetching(): boolean {
     return this.running.size > 0;
@@ -259,6 +272,34 @@ export class FetchQueue {
     for (const e of this.entries.values()) e.stop?.abort();
     await Promise.allSettled(this.running);
     await this.writes;
+  }
+
+  /**
+   * Removes the temporary folders fetches left when the app quit before their removal finished (`<name>.fetching-<8
+   * hex>`, as `fetchRepository` names them, in any project's `repos`), never a registered repository's folder. Only
+   * at start, when no fetch runs.
+   */
+  private async sweepTemporary(): Promise<void> {
+    const workspaces = path.join(this.d.root, 'workspaces');
+    const projects = await fs.readdir(workspaces).catch(() => [] as string[]);
+    const registered = this.d.repos();
+    for (const project of projects) {
+      const repos = path.join(workspaces, project, 'repos');
+      for (const name of await fs.readdir(repos).catch(() => [] as string[])) {
+        const leftover = path.join(repos, name);
+        if (
+          !/\.fetching-[0-9a-f]{8}$/i.test(name) ||
+          !isInsideWorkspaces(this.d.root, leftover) ||
+          registered.some((r) => samePath(r.path, leftover))
+        )
+          continue;
+        await removeTree(leftover).catch((e: unknown) =>
+          console.warn(
+            `[projects] a fetch's temporary folder could not be removed (${errorMessage(e)})`,
+          ),
+        );
+      }
+    }
   }
 
   private locked<T>(f: () => Promise<T>): Promise<T> {
@@ -531,6 +572,25 @@ export class FetchQueue {
       await this.register(e, end);
       return;
     }
+    // Another folder took its name since it was asked for (not this repository's clone): it gets another name, or
+    // adopts a clone of it that is there.
+    if (await pathExists(e.folder)) {
+      const project = this.projects[e.connectionId];
+      const next = project
+        ? await this.locked(() => this.folderFor(project, e.identity))
+        : null;
+      if (next === null || samePath(next, e.folder)) {
+        e.state = { state: 'failed', reason: 'failed', message: IN_THE_WAY };
+        end('failed');
+        return;
+      }
+      e.folder = next;
+      this.save();
+      if (await this.completedBefore(e)) {
+        await this.register(e, end);
+        return;
+      }
+    }
     const result = await this.d
       .fetch(e.connectionId, {
         address: e.address,
@@ -568,10 +628,12 @@ export class FetchQueue {
     end: (outcome: string) => void,
     note?: string,
   ): Promise<void> {
-    // Never registered against a connection that is gone: a later ask of its project adopts the folder.
+    // Never registered against a connection that is gone, and its clone is removed: the project's folder name went with
+    // the connection, so nothing would ever find that clone again.
     if (e.forgotten || this.d.projectName(e.connectionId) === null) {
       e.state = { state: 'failed', reason: 'failed', message: GONE };
       end('gone');
+      await this.removeUnregistered(e.folder);
       return;
     }
     try {
@@ -597,6 +659,21 @@ export class FetchQueue {
       };
       end('not-registered');
     }
+  }
+
+  /** Removes a clone the queue fetched that no record has, only inside the workspaces folder. */
+  private async removeUnregistered(folder: string): Promise<void> {
+    if (
+      !folder ||
+      !isInsideWorkspaces(this.d.root, folder) ||
+      this.d.repos().some((r) => samePath(r.path, folder))
+    )
+      return;
+    await removeTree(folder).catch((e: unknown) =>
+      console.warn(
+        `[projects] a fetched folder of a removed project could not be removed (${errorMessage(e)})`,
+      ),
+    );
   }
 
   private progress(e: Entry, step: FetchStep, percent: number | null): void {

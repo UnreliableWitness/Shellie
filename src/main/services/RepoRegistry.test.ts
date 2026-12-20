@@ -642,4 +642,56 @@ describe('RepoRegistry managed repositories', () => {
     );
     expect(reg.get(old.id)).toMatchObject({ path: own, managed: false });
   });
+
+  it('keep and remove refuse while an open task has the repository as a second workspace', async () => {
+    const reg = await registry();
+    const { root, folder } = fetched();
+    const own = makeRepo('mine');
+    const old = await reg.add(own);
+    const managed = await reg.addManaged(folder, null);
+    await (reg as unknown as { store: TaskStore }).store.update((s) => {
+      s.tasks.push({
+        ...openTask,
+        repoId: 'another',
+        extraWorkspaces: [
+          {
+            id: 'w2',
+            repoId: old.id,
+            branch: 'task/x',
+            worktreePath: '/w2',
+            baseRef: 'main',
+            baseSha: null,
+            source: 'manual',
+            summary: null,
+            pullRequest: null,
+            reopen: null,
+            dropped: false,
+          },
+          {
+            id: 'w3',
+            repoId: managed.id,
+            branch: 'task/x',
+            worktreePath: '/w3',
+            baseRef: 'main',
+            baseSha: null,
+            source: 'manual',
+            summary: null,
+            pullRequest: null,
+            reopen: null,
+            dropped: false,
+          },
+        ],
+      } as unknown as (typeof s.tasks)[number]);
+    });
+    const second = fetched();
+    await expect(reg.switchToManaged(old.id, second.folder)).rejects.toThrow(
+      /1 open task/,
+    );
+    expect(reg.get(old.id)).toMatchObject({ path: own, managed: false });
+    await expect(
+      reg.remove(managed.id, { deleteFolder: true, root }),
+    ).rejects.toThrow(/open task/);
+    expect(existsSync(folder)).toBe(true);
+    expect(reg.find(managed.id)).toBeDefined();
+  });
 });

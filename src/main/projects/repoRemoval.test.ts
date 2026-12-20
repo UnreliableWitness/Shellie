@@ -12,10 +12,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Repo, Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, commitFile, git } from '../test-helpers/gitRepo';
-import { moreThan, NO_WORK } from '../../shared/repoRemoval';
+import { moreThan, NO_WORK, workWords } from '../../shared/repoRemoval';
 import {
   deletesFolder,
   inUse,
+  openTasksRefusal,
   removalCheck,
   removeWorktreeFolder,
   seenRefusal,
@@ -69,8 +70,25 @@ const task = (over: Partial<Task>): Task =>
     repoId: 'r1',
     status: 'ready',
     worktreePath: '/x',
+    extraWorkspaces: [],
     ...over,
   }) as Task;
+
+/** A second workspace of a multi-repo task: a worktree of `repoId` at `worktreePath`. */
+const extra = (repoId: string, worktreePath: string) =>
+  ({
+    id: 'w2',
+    repoId,
+    branch: 'task/x',
+    worktreePath,
+    baseRef: 'origin/main',
+    baseSha: null,
+    source: 'manual',
+    summary: null,
+    pullRequest: null,
+    reopen: null,
+    dropped: false,
+  }) as unknown as Task['extraWorkspaces'][number];
 
 const deps = (
   root: string,
@@ -157,6 +175,39 @@ describe('workAtRisk', () => {
     const own = await workAtRisk(g, folder, { worktrees: false });
     expect(own.worktrees).toEqual([]);
     expect(own.detached).toBe(0);
+  });
+
+  it('names a worktree of the clone in another folder, also a clean one, since it stops working', async () => {
+    const { root, folder } = fetched();
+    const away = path.join(root, 'elsewhere', 'mine');
+    mkdirSync(path.dirname(away));
+    git(folder, 'worktree', 'add', '-q', '-b', 'task/away', away);
+    git(
+      folder,
+      'worktree',
+      'add',
+      '-q',
+      '-b',
+      'task/old',
+      path.join(`${folder}.worktrees`, 'old'),
+    );
+    const clean = await workAtRisk(g, folder, { worktrees: true });
+    expect(clean.worktrees).toEqual([
+      { name: 'mine', uncommitted: 0, elsewhere: true },
+    ]);
+    writeFileSync(path.join(away, 'wip.txt'), 'wip');
+    const w = await workAtRisk(g, folder, { worktrees: true });
+    expect(w.worktrees).toEqual([
+      { name: 'mine', uncommitted: 1, elsewhere: true },
+    ]);
+    expect(workWords(w, 'remove')).toContain(
+      'A worktree of it in another folder, mine, stops working; it has 1 file with changes that are not committed.',
+    );
+    expect(moreThan(w, clean)).toBe(true);
+    // A keep leaves the folder and its worktrees alone: not read.
+    expect(
+      (await workAtRisk(g, folder, { worktrees: false })).worktrees,
+    ).toEqual([]);
   });
 
   it('is empty for a folder that is gone', async () => {
@@ -265,6 +316,78 @@ describe('removalCheck', () => {
         )
       ).refusal,
     ).toBe('api has 2 open tasks. Finish them first.');
+  });
+
+  it('refuses while an open task has the repository as a second workspace, wherever its worktree is', async () => {
+    const { root, folder, repo } = fetched();
+    const away = path.join(root, 'elsewhere', 'w');
+    const tasks = [
+      task({
+        repoId: 'other',
+        worktreePath: '/y',
+        extraWorkspaces: [extra('r1', away)],
+      }),
+    ];
+    expect(
+      (await removalCheck(deps(root, { tasks }), repo, new ShownWork()))
+        .refusal,
+    ).toBe('api has 1 open task. Finish it first.');
+    // An own folder is only forgotten: still refused, as `RepoRegistry.remove` refuses it.
+    expect(
+      (
+        await removalCheck(
+          deps(root, { tasks }),
+          { ...repo, managed: false },
+          new ShownWork(),
+        )
+      ).refusal,
+    ).toBe('api has 1 open task. Finish it first.');
+    // Another repository's second workspace in this clone's worktrees folder holds it too.
+    const beside = path.join(`${folder}.worktrees`, 'fix');
+    expect(
+      inUse(
+        deps(root, {
+          tasks: [
+            task({
+              repoId: 'other',
+              worktreePath: '/y',
+              extraWorkspaces: [extra('other2', beside)],
+            }),
+          ],
+        }),
+        repo,
+      ),
+    ).toBe(
+      'A task that is not finished works in the folder of api. Finish it first.',
+    );
+    // A dropped workspace or a finished task does not.
+    expect(
+      openTasksRefusal(
+        {
+          tasks: () => [
+            task({
+              repoId: 'other',
+              extraWorkspaces: [{ ...extra('r1', away), dropped: true }],
+            }),
+          ],
+        },
+        repo,
+      ),
+    ).toBeNull();
+    expect(
+      openTasksRefusal(
+        {
+          tasks: () => [
+            task({
+              repoId: 'other',
+              status: 'done',
+              extraWorkspaces: [extra('r1', away)],
+            }),
+          ],
+        },
+        repo,
+      ),
+    ).toBeNull();
   });
 
   it('refuses while an open task of another repository or a terminal works in the folder or its worktrees', async () => {

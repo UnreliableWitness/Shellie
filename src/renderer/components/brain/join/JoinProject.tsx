@@ -4,7 +4,6 @@ import type {
   JoinProjectRepository,
 } from '../../../../shared/brainShare';
 import type { TrackerSignIn } from '../../../../shared/ipc';
-import type { FetchState, FetchStep } from '../../../../shared/projectFetch';
 import type {
   ProjectFacts,
   RepositoryRole,
@@ -16,6 +15,8 @@ import { useStore } from '../../../store';
 import { AdoTokenField, adoTokensPage } from '../../connect/AdoTokenField';
 import { GithubSignInStep } from '../../connect/GithubSignInStep';
 import { loadLeftOut } from '../project/leftOut';
+import { RepositoryFetch } from '../project/RepositoryFetch';
+import { useProjectFetches } from '../project/useProjectFetches';
 import type { Check } from '../guide/guideSteps';
 
 /**
@@ -46,12 +47,6 @@ const ROLE_WORDS: Record<RepositoryRole, string> = {
   reference: 'Reference',
   sample: 'Sample',
 };
-const STEP_WORDS: Record<FetchStep, string> = {
-  connecting: 'Connecting',
-  receiving: 'Downloading',
-  'checking-out': 'Writing the files',
-};
-
 /** The host a repository is fetched from: the first part of its identity (`dev.azure.com/…`, `github.com/…`). */
 const hostOf = (r: JoinProjectRepository) => r.identity.split('/')[0];
 
@@ -373,33 +368,6 @@ export function SetUpRows({
   );
 }
 
-/** How each repository's fetch goes, for a connection: asked again on every `project:fetchChanged` of it. */
-function useFetchStates(
-  connectionId: string,
-): Record<string, FetchState> | null {
-  const [states, setStates] = useState<Record<string, FetchState> | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = () =>
-      void api()
-        .invoke('project:fetchStates', connectionId)
-        .then(
-          (s) => live && setStates(s),
-          // Not known: the rows say what the brain's pages and this computer say.
-          () => live && setStates((now) => now ?? {}),
-        );
-    load();
-    const off = api().on('project:fetchChanged', (e) => {
-      if (e.connectionId === connectionId) load();
-    });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [connectionId]);
-  return states;
-}
-
 /** A repository of the joined brain's project, as main has it now. */
 type AfterRow = Named & {
   key: string;
@@ -447,103 +415,6 @@ function useJoinedProject(brainId: string, load: boolean) {
   return got;
 }
 
-function FetchRow({
-  r,
-  identity,
-  s,
-  connectionId,
-}: {
-  r: Named;
-  identity: string;
-  s: FetchState;
-  connectionId: string;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const ask = (call: () => Promise<void>) => {
-    setError(null);
-    void call().catch((e: unknown) =>
-      setError(e instanceof Error ? e.message : String(e)),
-    );
-  };
-  const cancel = (
-    <button
-      type="button"
-      className="btn btn-sm"
-      aria-label={`Cancel fetching ${r.name}`}
-      onClick={() =>
-        ask(() => api().invoke('project:fetchCancel', connectionId, identity))
-      }
-    >
-      Cancel
-    </button>
-  );
-  const again = (
-    <button
-      type="button"
-      className="btn btn-sm"
-      aria-label={`Try again to fetch ${r.name}`}
-      onClick={() =>
-        ask(() => api().invoke('project:fetch', connectionId, [identity]))
-      }
-    >
-      Try again
-    </button>
-  );
-  const body = () => {
-    switch (s.state) {
-      case 'waiting':
-        return (
-          <>
-            <span className="muted">Waiting</span>
-            {cancel}
-          </>
-        );
-      case 'fetching':
-        return (
-          <>
-            <span className="muted">
-              {STEP_WORDS[s.step]}
-              {s.percent === null ? '' : ` ${s.percent}%`}
-            </span>
-            {cancel}
-          </>
-        );
-      case 'done':
-        return <span className="muted">Fetched</span>;
-      case 'failed':
-        return (
-          <>
-            <span className="conn-status-bad">{s.message}</span>
-            {again}
-          </>
-        );
-      case 'cancelled':
-        return (
-          <>
-            <span className="muted">Cancelled</span>
-            {again}
-          </>
-        );
-    }
-  };
-  return (
-    <li className="join-repo">
-      <span>
-        <RepoName r={r} />
-      </span>
-      <span className="join-repo-state">{body()}</span>
-      {s.state === 'done' && s.note && (
-        <span className="join-repo-said small muted">{s.note}</span>
-      )}
-      {error && (
-        <span role="alert" className="join-repo-said conn-status-bad">
-          {error}
-        </span>
-      )}
-    </li>
-  );
-}
-
 /** What a repository that is not being fetched says after the join. */
 function standingAfter(r: AfterRow, leftOut: Set<string>): ReactNode {
   if (r.here) return <span className="join-repo-said muted">Here already</span>;
@@ -581,7 +452,7 @@ export function ProjectAfterJoin({
   connectionId: string;
   onlyWhenFetched?: boolean;
 }) {
-  const states = useFetchStates(connectionId);
+  const states = useProjectFetches(connectionId);
   const asked = states !== null && Object.keys(states).length > 0;
   const project = useJoinedProject(
     brainId,
@@ -598,14 +469,20 @@ export function ProjectAfterJoin({
       <ul className="join-repos" aria-label="Repositories">
         {project.rows.map((r) => {
           const s = r.identity ? states?.[r.identity] : undefined;
+          // The Project view's fetch, with its words, Cancel and Try again: one row for both screens.
           return s && r.identity ? (
-            <FetchRow
-              key={r.key}
-              r={r}
-              identity={r.identity}
-              s={s}
-              connectionId={connectionId}
-            />
+            <li key={r.key} className="join-repo">
+              <span>
+                <RepoName r={r} />
+              </span>
+              <RepositoryFetch
+                name={r.name}
+                identity={r.identity}
+                connectionId={connectionId}
+                state={s}
+                notHere
+              />
+            </li>
           ) : (
             <li key={r.key} className="join-repo">
               <span>

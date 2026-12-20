@@ -234,10 +234,22 @@ const inProjectFolder = (folder: string): boolean => {
   );
 };
 
-/** Whether git may fetch `address`: https or ssh (also the `user@host:path` form), never a local path or another transport. */
+/** The host part of an address as git reads it (after `scheme://` and a user, or before the `:` of `user@host:path`). */
+const hostPart = (a: string): string | null =>
+  (
+    /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?([^/:]*)/i.exec(a) ??
+    /^(?:[^@/]+@)?([^:/]+):/.exec(a)
+  )?.[1] ?? null;
+
+/**
+ * Whether git may fetch `address`: https or ssh (also the `user@host:path` form), never a local path or another
+ * transport, and never a host that starts with `-`, which ssh would read as an option.
+ */
 export function fetchableAddress(address: string): boolean {
   const a = address.trim();
   if (a !== address || a.startsWith('-') || !checkAddress(a).ok) return false;
+  const host = hostPart(a);
+  if (!host || host.startsWith('-')) return false;
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(a)?.[1].toLowerCase();
   return scheme === undefined
     ? !a.includes('::')
@@ -293,7 +305,9 @@ export async function fetchRepository(
     if (await pathExists(o.folder))
       return fail(
         'failed',
-        'A folder for this repository is already there. Remove it, or use it as the repository.',
+        // The queue gives such a folder another name, or adopts it when it is this repository's clone, before it
+        // asks; this is only a folder that came meanwhile, and the next ask chooses again.
+        'Another folder took the name Shellie chose for this repository. Try again.',
       );
     temp = tempFor(o.folder);
     let last: FetchProgress = { step: 'connecting', percent: null };

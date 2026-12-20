@@ -900,7 +900,8 @@ export function createBrainHandlers(
   ): SignInForProject | undefined => {
     if (!given || !('signIn' in given)) return given;
     const pat = d.githubConnect?.token() ?? null;
-    if (pat) return { pat };
+    // Saved as made with a sign-in, so the connect telemetry counts it as one.
+    if (pat) return { pat, way: 'sign-in' };
     if (joining) throw new Error('Sign in with GitHub first.');
     return null;
   };

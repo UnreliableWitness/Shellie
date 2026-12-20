@@ -342,6 +342,30 @@ describe('connectionForProject on GitHub', () => {
     expect(gh.calls.every((c) => c.auth === 'Bearer ghp_new')).toBe(true);
   });
 
+  it('saves a connection made with the GitHub sign-in in Shellie as a sign-in, a typed token as a token', async () => {
+    const ways: (string | undefined)[] = [];
+    const withWays = (gh: typeof fetch): ConnectionForProjectDeps => {
+      const d = deps(gh);
+      return {
+        ...d,
+        save: async (input, way) => {
+          ways.push(way);
+          return d.save(input, way);
+        },
+      };
+    };
+    const gh = fakeGithub(OWNERS, boardsAnswer([BOARD_3]));
+    await connectionForProject(withWays(gh.fetch), github('acme', 3), {
+      pat: 'ghp_signed',
+      way: 'sign-in',
+    });
+    await store.remove(store.list()[0].id);
+    await connectionForProject(withWays(gh.fetch), github('acme', 3), {
+      pat: 'ghp_typed',
+    });
+    expect(ways).toEqual(['sign-in', 'token']);
+  });
+
   it('a board that is gone: a connection without a board, and a note', async () => {
     const gh = fakeGithub(OWNERS, boardsAnswer([{ ...BOARD_3, number: 4 }]));
     const r = await connectionForProject(deps(gh.fetch), github('acme', 3), {

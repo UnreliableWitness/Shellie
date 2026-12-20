@@ -199,6 +199,17 @@ describe('the dream scheduler', () => {
     expect(fake.calls).toHaveLength(2);
   });
 
+  it('starts no dream in a repository while a keep of it runs', async () => {
+    let held = true;
+    start({ repoHeld: (id) => held && id === REPO.id });
+    await tick();
+    await tick();
+    expect(fake.calls).toHaveLength(0);
+    held = false;
+    await tick();
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('keeps the wait, and reads no sessions while a cheaper check fails', async () => {
     setBlock(dreaming({ enabled: false }));
     start();

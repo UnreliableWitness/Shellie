@@ -13,7 +13,7 @@ const STEP_WORDS: Record<FetchStep, string> = {
 };
 
 /**
- * A repository card's fetch: for one that is not on this computer, Fetch, then its step and percentage with Cancel,
+ * A repository's fetch, on its card in the Project view and on its row of the join screen: for one that is not on this computer, Fetch, then its step and percentage with Cancel,
  * or why it failed with Try again; for the person's own folder (`keep`), "Let Shellie keep it", which asks in place
  * first and names the work Shellie's copy will not have. What a finished fetch said (`note`) shows as one quiet line.
  */
@@ -165,6 +165,13 @@ export function RepositoryFetch({
         );
       case 'done':
         return notHere ? <span className="muted small">Fetched</span> : null;
+      case 'cancelled':
+        return (
+          <>
+            <span className="muted small">Cancelled</span>
+            {tryAgain}
+          </>
+        );
       default:
         return first();
     }

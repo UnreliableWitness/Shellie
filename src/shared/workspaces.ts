@@ -39,6 +39,14 @@ export function activeWorkspaces(task: Task): WorkspaceView[] {
   return taskWorkspaces(task).filter((w) => !w.dropped);
 }
 
+/**
+ * Whether a task works in the repository: its home is it, or one of its workspaces still in the task (a second
+ * workspace of a multi-repo task records a worktree of that repository).
+ */
+export const usesRepo = (task: Task, repoId: string): boolean =>
+  task.repoId === repoId ||
+  activeWorkspaces(task).some((w) => w.repoId === repoId);
+
 /** How many repo colors there are (`--repo-1` … in tokens.css); repos past the last wrap around. */
 export const REPO_COLORS = 6;
 

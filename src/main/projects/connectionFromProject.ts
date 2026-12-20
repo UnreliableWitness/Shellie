@@ -38,7 +38,13 @@ export type ConnectionForProjectDeps = {
 type Tracker = ProjectFacts['tracker'];
 
 /** A token and where it may go: a stored one only ever to its own connection's address. */
-type Token = { pat: string; organizationUrl: string | null; given: boolean };
+/** `way`: how a given token came, for the save (a sign-in in Shellie, or typed). */
+type Token = {
+  pat: string;
+  organizationUrl: string | null;
+  given: boolean;
+  way?: 'sign-in' | 'token';
+};
 
 /** An Azure DevOps organization or a GitHub owner as a plain name: letters, digits and hyphens. */
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
@@ -87,7 +93,12 @@ async function tokenFor(
 ): Promise<Token | null> {
   if (signIn && 'pat' in signIn)
     return signIn.pat.trim()
-      ? { pat: signIn.pat.trim(), organizationUrl: null, given: true }
+      ? {
+          pat: signIn.pat.trim(),
+          organizationUrl: null,
+          given: true,
+          way: signIn.way ?? 'token',
+        }
       : null;
   const same = d.connections.list().filter((c) => orgKeyOf(c) === key);
   if (signIn)
@@ -141,7 +152,7 @@ async function finish(
     }
     const saved = await d.save(
       made.input,
-      made.token.given ? 'token' : undefined,
+      made.token.given ? made.token.way : undefined,
     );
     return { state: 'made', connectionId: saved.id, note: made.note };
   } catch (e) {

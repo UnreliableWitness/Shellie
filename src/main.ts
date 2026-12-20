@@ -2491,6 +2491,8 @@ async function boot(): Promise<void> {
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
         brainOf: dreamBrainOf,
+        // A keep of the repository switches its folder: no dream starts in it meanwhile.
+        repoHeld: (repoId) => fetchQueue?.keeping(repoId) ?? false,
         // Shared with `dream:get`; asked only once the cheap checks pass.
         models: dreamModels,
         idleSeconds: () => powerMonitor.getSystemIdleTime(),

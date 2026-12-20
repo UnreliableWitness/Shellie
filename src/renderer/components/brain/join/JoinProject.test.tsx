@@ -270,7 +270,7 @@ describe('joining a brain with a project page', () => {
     });
     const rows = () =>
       within(screen.getByRole('list', { name: 'Repositories' }));
-    expect(await rows().findAllByText('Waiting')).toHaveLength(2);
+    expect(await rows().findAllByText('Waiting to fetch')).toHaveLength(2);
     expect(rows().getByText('Here already')).toBeVisible();
     expect(rows().getByText('Left out on this computer')).toBeVisible();
     expect(
@@ -327,6 +327,35 @@ describe('joining a brain with a project page', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Look at them' }));
     expect(useStore.getState().connectionId).toBe('made-1');
     expect(useStore.getState().screen).toEqual({ kind: 'bot-setup' });
+  });
+
+  it('a refused Try again says why in plain words, never Electron’s wrapper', async () => {
+    const { a } = open({
+      ...afterJoin(() => ({
+        [DOCS.identity]: {
+          state: 'failed',
+          reason: 'denied',
+          message: 'The sign-in cannot reach this repository.',
+        },
+      })),
+      'project:fetch': () => {
+        throw new Error(
+          "Error invoking remote method 'project:fetch': Error: This project has no brain on this computer.",
+        );
+      },
+    });
+    await userEvent.click(await setUp());
+    const rows = within(
+      await screen.findByRole('list', { name: 'Repositories' }),
+    );
+    await userEvent.click(
+      await rows.findByRole('button', { name: 'Try again to fetch docs' }),
+    );
+    expect(calls(a, 'project:fetch')).toHaveLength(1);
+    expect(
+      await rows.findByText('This project has no brain on this computer.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/Error invoking remote method/)).toBeNull();
   });
 
   it('asks for a token for the Azure DevOps organization when none reaches it, and keeps it for the join', async () => {
@@ -586,7 +615,7 @@ describe('leaving, coming back and looking again', () => {
     const rows = within(
       await screen.findByRole('list', { name: 'Repositories' }),
     );
-    expect(rows.getByText('Waiting')).toBeVisible();
+    expect(rows.getByText('Waiting to fetch')).toBeVisible();
     expect(rows.getByText('Downloading 10%')).toBeVisible();
     expect(rows.getByText('Here already')).toBeVisible();
     expect(rows.getByText('Left out on this computer')).toBeVisible();
@@ -607,7 +636,7 @@ describe('leaving, coming back and looking again', () => {
     const rows = within(
       await screen.findByRole('list', { name: 'Repositories' }),
     );
-    expect(rows.getByText('Waiting')).toBeVisible();
+    expect(rows.getByText('Waiting to fetch')).toBeVisible();
     expect(useStore.getState().screen).toEqual({
       kind: 'brain-join',
       link: 'l',

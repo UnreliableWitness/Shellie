@@ -15,6 +15,7 @@ import {
   type WorkAtRisk,
 } from '../../shared/repoRemoval';
 import type { Repo, Task } from '../../shared/types';
+import { activeWorkspaces, usesRepo } from '../../shared/workspaces';
 import { removeTree } from '../fsRetry';
 import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
@@ -25,7 +26,7 @@ export type RemovalDeps = {
   /** The data folder: only a folder inside `<root>/workspaces` is ever deleted. */
   root: string;
   git: Pick<GitClient, 'run'>;
-  tasks: () => readonly Pick<Task, 'repoId' | 'status' | 'worktreePath'>[];
+  tasks: () => readonly Task[];
   /** The folders open terminals run in. */
   terminalCwds: () => readonly string[];
   /** Why something else running uses the repository now (a bot's run of its project), else null. */
@@ -172,6 +173,23 @@ export async function workAtRisk(
       const c = await changes(git, dir).catch(() => null);
       if (c && c.count > 0) worktrees.push({ name, uncommitted: c.count });
     }
+    // A worktree of the clone in another folder (a person's own, or one Shellie did not put beside it): it stops
+    // working when the clone goes, so it is always named, with its uncommitted changes.
+    // Compared as the disk has them: git names worktrees by their real path (a temp folder behind a link on macOS).
+    const real = (p: string) => fs.realpath(p).catch(() => p);
+    const mine = [beside, folder, await real(beside), await real(folder)];
+    for (const b of blocks.slice(1)) {
+      const dir = b.find((l) => l.startsWith('worktree '))?.slice(9);
+      if (!dir || !(await exists(path.join(dir, '.git')))) continue;
+      const at = [dir, await real(dir)];
+      if (mine.some((m) => at.some((d) => isInside(m, d)))) continue;
+      const c = await changes(git, dir).catch(() => null);
+      worktrees.push({
+        name: path.basename(dir),
+        uncommitted: c?.count ?? 0,
+        elsewhere: true,
+      });
+    }
   }
   return {
     uncommitted: own.count,
@@ -228,15 +246,16 @@ export function seenRefusal(
   return null;
 }
 
+/** The open tasks that work in the repository, as their home or as a second workspace. */
 const openCount = (
-  d: { tasks: () => readonly Pick<Task, 'repoId' | 'status'>[] },
+  d: { tasks: () => readonly Task[] },
   repo: Pick<Repo, 'id'>,
 ): number =>
-  d.tasks().filter((t) => t.repoId === repo.id && t.status !== 'done').length;
+  d.tasks().filter((t) => t.status !== 'done' && usesRepo(t, repo.id)).length;
 
 /** The refusal of open tasks on the repository, as `RepoRegistry.remove` has it, in a plain sentence; else null. */
 export function openTasksRefusal(
-  d: { tasks: () => readonly Pick<Task, 'repoId' | 'status'>[] },
+  d: { tasks: () => readonly Task[] },
   repo: Pick<Repo, 'id' | 'name'>,
 ): string | null {
   const n = openCount(d, repo);
@@ -255,7 +274,13 @@ export function inUse(
 ): string | null {
   const within = (p: string) =>
     isInside(repo.path, p) || isInside(worktreeRoot(repo.path), p);
-  if (d.tasks().some((t) => t.status !== 'done' && within(t.worktreePath)))
+  // Every worktree of an unfinished task: its home and its second workspaces (another repository's task may have one
+  // of this repository's worktrees, or work in a folder inside this one).
+  const folders = (t: Task) => [
+    t.worktreePath,
+    ...activeWorkspaces(t).map((w) => w.worktreePath),
+  ];
+  if (d.tasks().some((t) => t.status !== 'done' && folders(t).some(within)))
     return `A task that is not finished works in the folder of ${repo.name}. Finish it first.`;
   if (d.terminalCwds().some(within))
     return `A terminal is open in the folder of ${repo.name}. Close it first.`;

@@ -19,8 +19,12 @@ export type WorkAtRisk = {
    * (`.env`, `.env.*`, the repository's `copy:` sources), which tasks copy from this folder.
    */
   ignored: { count: number; names: string[] };
-  /** For a removal: the finished tasks' worktrees beside the clone with changes not committed, by folder name. */
-  worktrees: { name: string; uncommitted: number }[];
+  /**
+   * For a removal: the finished tasks' worktrees beside the clone with changes not committed, by folder name; and
+   * every worktree of the clone in another folder (`elsewhere`), with or without changes, since it stops working
+   * when the clone goes.
+   */
+  worktrees: { name: string; uncommitted: number; elsewhere?: true }[];
 };
 
 /** What `repos:remove` would do with a repository. */
@@ -106,7 +110,13 @@ export function workWords(
     );
   for (const t of w.worktrees)
     out.push(
-      `The finished task folder ${t.name} has ${plural(t.uncommitted, 'file', 'files')} with changes that are not committed.`,
+      t.elsewhere
+        ? `A worktree of it in another folder, ${t.name}, stops working${
+            t.uncommitted > 0
+              ? `; it has ${plural(t.uncommitted, 'file', 'files')} with changes that are not committed`
+              : ''
+          }.`
+        : `The finished task folder ${t.name} has ${plural(t.uncommitted, 'file', 'files')} with changes that are not committed.`,
     );
   return out;
 }

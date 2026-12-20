@@ -30,7 +30,11 @@ import {
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
 import { RepositoryFetch } from './RepositoryFetch';
-import { fetchingCount, useProjectFetches } from './useProjectFetches';
+import {
+  fetchingCount,
+  NO_FETCHES,
+  useProjectFetches,
+} from './useProjectFetches';
 import { useStore } from '../../../store';
 import {
   identityOf,
@@ -310,7 +314,7 @@ export function BrainProject({
     brainId,
   );
   const [asking, setAsking] = useState(false);
-  const fetches = useProjectFetches(ready ? connectionId : null);
+  const fetches = useProjectFetches(ready ? connectionId : null) ?? NO_FETCHES;
   const repos = useStore((s) => s.repos);
   const tasks = useStore((s) => s.tasks);
   // A fetch that ends done adds or switches a repository: the view is read again so its card says it is here.

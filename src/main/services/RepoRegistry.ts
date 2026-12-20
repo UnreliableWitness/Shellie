@@ -16,6 +16,7 @@ import { samePath } from '../paths';
 import { removeTree } from '../fsRetry';
 import { isInsideWorkspaces } from '../projects/projectFolder';
 import { loadShellieConfig } from './ShellieConfig';
+import { usesRepo } from '../../shared/workspaces';
 import type { TaskStore } from './TaskStore';
 
 type AddRepoOptions = {
@@ -132,8 +133,11 @@ export class RepoRegistry {
     const real = await fs.realpath(folder);
     const top = await this.git.toplevel(real);
     // Not the checkout around it: a data folder inside a git checkout (a dev run) must never register that checkout.
+    // Named by its folder's name only: this message can reach a card, and the data folder's path is never shown.
     if (!top || !samePath(top, real))
-      throw new Error(`${folder} is not a git repository`);
+      throw new Error(
+        `The fetched folder of ${path.basename(folder)} is not a git repository.`,
+      );
     const repo = await this.describe({
       id: randomUUID(),
       path: top,
@@ -176,8 +180,9 @@ export class RepoRegistry {
       if (now.removing) throw new Error(`${now.name} is being removed`);
       if (now.managed)
         throw new Error(`${now.name} is already Shellie's own copy`);
+      // Also a task that has the repository as a second workspace: its worktree belongs to the old folder's git.
       const open = s.tasks.filter(
-        (t) => t.repoId === id && t.status !== 'done',
+        (t) => t.status !== 'done' && usesRepo(t, id),
       ).length;
       if (open > 0)
         throw new Error(
@@ -308,8 +313,9 @@ export class RepoRegistry {
       now?: () => Date;
     },
   ): Promise<void> {
+    // A task with the repository as its home or as a second workspace.
     const open = this.store.state.tasks.filter(
-      (t) => t.repoId === id && t.status !== 'done',
+      (t) => t.status !== 'done' && usesRepo(t, id),
     );
     if (open.length > 0)
       throw new Error(

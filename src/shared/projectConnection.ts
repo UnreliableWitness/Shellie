@@ -8,9 +8,8 @@
  * used when it is for the same organization or owner.
  */
 export type SignInForProject =
-  | { pat: string }
-  | { connectionId: string }
-  | null;
+  /** `way`: set by main only, when the token came from Shellie's GitHub sign-in, not typed. */
+  { pat: string; way?: 'sign-in' } | { connectionId: string } | null;
 
 export type ConnectionForProject =
   | { state: 'there'; connectionId: string }

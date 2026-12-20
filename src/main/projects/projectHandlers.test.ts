@@ -214,6 +214,28 @@ describe('project handlers', () => {
           },
           /1 open task/,
         ],
+        // A task of another repository with this one as its second workspace.
+        [
+          {
+            tasks: [
+              {
+                id: 't',
+                repoId: 'other',
+                status: 'ready',
+                homeDropped: false,
+                extraWorkspaces: [
+                  {
+                    id: 'w2',
+                    repoId: 'r1',
+                    worktreePath: '/w2',
+                    dropped: false,
+                  },
+                ],
+              } as unknown as Task,
+            ],
+          },
+          /1 open task/,
+        ],
         [{ repo: { connectionId: 'b' } }, /another project/],
         [{ address: 'https://github.com/acme/other.git' }, /no page/],
         [

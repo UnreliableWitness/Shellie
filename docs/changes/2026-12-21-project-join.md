@@ -16,7 +16,8 @@ Fetching a repository (`src/main/projects/fetchRepository.ts`, `projectFolder.ts
 - A repository goes into `<data>/workspaces/<project>/repos/<name>`. The project part is a short slug of the project name. The name is the slug of the repository's own name. On a clash it is `<owner>-<name>`, then `<name>-<6 hex>`. A name that could look like a temporary folder or a worktrees folder is changed.
 - The clone goes into `<name>.fetching-<8 hex>` and is renamed when it is complete. Git's long-paths setting is on. A failed or cancelled fetch removes the temporary folder. Leftovers are cleaned only when they match the exact pattern of this folder and are not a registered repository.
 - Progress is read from git and never goes back. A fetch that worked ends at 100. A stall timer ends a fetch with no output for five minutes. There is no fixed time limit.
-- Only https or ssh addresses are fetched. Local paths, `file://`, `git://`, `ext::`, a leading dash, a space and an address with a password are refused before git runs.
+- Only https or ssh addresses are fetched. Local paths, `file://`, `git://`, `ext::`, a leading dash, a host that starts with a dash (ssh would read it as an option), a space and an address with a password are refused before git runs.
+- A folder that took the chosen name before the fetch started is left alone: the queue adopts it when it is this repository's clone, else picks another name. Only when no name can be chosen does the row say "Shellie could not find a free folder name for this repository. Try again." No sentence asks the person to act inside Shellie's data folder, and no message names a data-folder path.
 - The sign-in reaches git through the environment (a header scoped to the address, or ssh with no prompt), never through the address. A token is scrubbed from every message.
 - Failures are named in plain words: not signed in, not found, unreachable, no room, and for ssh a refused key or an unknown host key.
 - When the page's default branch is not in the repository, Shellie clones the remote's own default branch and says so. An empty repository fails.
@@ -27,7 +28,10 @@ The fetch queue (`src/main/projects/FetchQueue.ts`, `projectHandlers.ts`):
 - Three fetches run at once and one per repository. The list is kept in `project-fetches.json`, so a fetch survives a restart: a waiting one waits again, a half one starts again, and one that finished but was not registered is registered.
 - The window sends identities only. Main reads the addresses and default branches from the brain's pages.
 - A repository already on this computer by its remote, under any connection or none, is not cloned again. It answers "It is already on this computer".
-- The queue stops a connection's fetches when the connection is removed or its last brain is deleted. A fetch that finishes after that is not registered.
+- The queue stops a connection's fetches when the connection is removed or its last brain is deleted. A fetch that finishes after that is not registered, and its clone is removed (the project's folder name went with the connection, so nothing would find it again).
+- At start, before any fetch runs, every `<name>.fetching-<8 hex>` folder in any project's `repos` that no record has is removed: a temporary folder whose removal did not finish before a quit does not stay.
+- A clone registered under a connection that was removed keeps its record (without a project). When the connection is added again its project gets a new folder name, and the clone in the old folder is found by its git address and used where it is ("It is already on this computer").
+- No dream starts in a repository while a keep of it waits or runs (`FetchQueue.keeping`, checked by the dream scheduler).
 - Events carry the connection id only. The window sees identities, never folders.
 
 A connection made from the project page (`src/main/projects/connectionFromProject.ts`):
@@ -51,9 +55,9 @@ The join (`src/main/brain/share/join.ts`, `joinWaiting.ts`):
 The join screen (`src/renderer/components/brain/join/JoinProject.tsx`):
 
 - It shows the project, the tracker in words ("GitHub: acme, board 3"), the connection ("Will be added" or "Here"), one row per repository (role, here or will be fetched, a problem), an untick to leave one out on this computer, and the bots as a line. Nothing is switched on.
-- A sign-in for the tracker is asked in the screen: a token field for Azure DevOps, the GitHub sign-in or a pasted token for GitHub.
+- A sign-in for the tracker is asked in the screen: a token field for Azure DevOps, the GitHub sign-in or a pasted token for GitHub. A connection made with the GitHub sign-in in Shellie is saved as made with a sign-in, a pasted token as a token (the window cannot claim it; main sets it).
 - A page that does not fit its form shows its problems and no Set up.
-- After Set up the screen stays and shows each fetch with its state, Cancel and Try again. Fetching goes on when the person leaves.
+- After Set up the screen stays and shows each fetch with its state, Cancel and Try again. Fetching goes on when the person leaves. Each row is the Project view's own fetch part (`RepositoryFetch`, `useProjectFetches`), so both screens use the same words, and a refused request shows in plain words, never Electron's "Error invoking remote method".
 
 Get started (`GetStartedScreen.tsx`, `onboardingState.ts`):
 
@@ -65,9 +69,9 @@ The Project view (`RepositoryFetch.tsx`, `repoRemoval.ts`):
 - A repository card that is not on this computer has Fetch, then its state and percentage with Cancel, or the reason and Try again. A quiet line above the cards says "Fetching 2 repositories".
 - "Let Shellie keep it" on a repository in the person's own folder fetches a clone and switches the record to it. The record keeps its id, so settings, tasks, cost and brain links follow. The old folder is left alone and named.
 - Removing a managed repository asks in place and deletes Shellie's copy. An own folder is only forgotten, as before.
-- Every loss is named before the question: uncommitted files (every untracked file counted), an uncommitted `.shellie.yml`, commits on no remote, commits on a detached HEAD, stashes, ignored files that look like settings (`.env`, `.env.*`, the `copy:` sources, names only), and finished tasks' worktrees with changes. A read that fails says so and is not shown as "nothing". A removal that stopped half way says that part is already deleted.
+- Every loss is named before the question, including a worktree of the clone in another folder (it stops working; its uncommitted files are counted): uncommitted files (every untracked file counted), an uncommitted `.shellie.yml`, commits on no remote, commits on a detached HEAD, stashes, ignored files that look like settings (`.env`, `.env.*`, the `copy:` sources, names only), and finished tasks' worktrees with changes. A read that fails says so and is not shown as "nothing". A removal that stopped half way says that part is already deleted.
 - The check runs again at delete time against what was shown (`seen`). More than was shown refuses with a sentence. Less is fine.
-- Dreams and bots are respected. A running dream, or one with a result or an opened branch in the folder, refuses a removal or keep ("Finish or discard the dream first"). A running dream is stopped first and the removal waits for it. Open tasks, unfinished tasks, terminals in the folder and a bot's run refuse as before.
+- Dreams and bots are respected. A running dream, or one with a result or an opened branch in the folder, refuses a removal or keep ("Finish or discard the dream first"). A running dream is stopped first and the removal waits for it. Open tasks, unfinished tasks, terminals in the folder and a bot's run refuse as before. An open task counts also when the repository is one of its second workspaces (`usesRepo`, through `activeWorkspaces`), and a second workspace's worktree in the folder holds it: for a removal, for "Let Shellie keep it", in `RepoRegistry.remove` and in `switchToManaged`.
 - Every git read uses `--no-optional-locks`.
 
 Telemetry (`docs/telemetry.md`, checked against the code on 2026-12-21): `project.fetch` (`outcome`, `duration`), `repo.removed.deletedCopy`, and the `brain.screen.action` values `project-fetch`, `project-fetch-again`, `project-fetch-cancel`, `project-keep` and `project-keep-confirm`. The join itself still reports through `brain.join`. `brain:previewJoin` and `brain:join` are in the private-error list. Never a project, repository, folder, address or sign-in name.
@@ -75,6 +79,8 @@ Telemetry (`docs/telemetry.md`, checked against the code on 2026-12-21): `projec
 ## What was verified
 
 - Unit and component tests for each part, written first for the fetch, the queue, the connection, the join and the removal; most review fixes came with tests that fail on the old code. A real git server is used for the join tests and a fake git for the queue.
+- A fetch of a repository with a file deeper than 260 characters (made only in git, so the source needs no long paths) checks it out with long paths on; it runs on macOS and on Windows CI.
+- The final review's fixes came each with a test: second workspaces refusing a removal and a keep, a worktree elsewhere named, the dream held during a keep, the temporary folders swept at start, a gone connection's clone removed, a folder in the way renamed, a host with a dash, the sign-in's `way`, and the join row's plain error.
 - The last full suite run, after the removal fixes: 11181 tests passed. Typecheck and lint were clean in the parts touched.
 - App walk: see the pull request.
 - Each task was reviewed by a second agent, and Task 4 was reviewed again. Every Critical and Important finding was fixed.
@@ -107,12 +113,14 @@ Each with what it costs if wrong.
 
 - Closing the window or quitting leaves a waiting clone of the brain until the next start, which removes it.
 - A quit between saving the connection and recording the brain leaves the connection, with its token, saved.
-- A connection made through the GitHub sign-in is saved as made with a token, not a sign-in. The label is cosmetic.
 - A flicker of the repository step in Get started after a restart, until the queue has read the remotes. The hook also runs for people who dismissed Get started. A failed hand-off to the queue after the join is only logged, so a row can read "Waiting".
 - Each fetch request first reads every repository's remote of the project (eight at a time, ten seconds each) while holding the queue's lock. A dead network drive can make an ask take about ten seconds.
 - Shellie's no-prompt ssh setting overrides the person's own `core.sshCommand` during a fetch. On Windows this can bypass an ssh agent, so a clone that works in a terminal can fail here.
 - The stall timer does not cover the sign-in step or one very large file. Cancel during the registration step does nothing.
-- A fetch that finishes while its connection is removed is not registered. Whether its folder is then removed was not established here.
+- A clone that completed but was not registered (the app quit between the two) while its connection was removed stays under the old project folder: the next start drops the fetch, and a later connection of the same project picks a new folder name and does not look in the old one.
+- Every removal question mentions the ignored files after `npm ci`, and a build writing ignored files between the question and the confirm makes the confirm refuse ("holds more work than Shellie showed"). Safe, but it may irritate.
+- Repository and project pages of an untrusted brain clone are read through symlinks. Nothing is sent anywhere.
+- Get started puts the join card after the agents card, not first as the spec says.
 - The old folder can come back as a second record after a keep, when an agent works in it and the workspace detector finds it. The Project view then shows two records of one repository.
 - A keep asked while a plain fetch of the same repository waits or runs is joined to that fetch. The card shows that fetch's result and does not switch.
 - After a restart the keep's note that names the old folder is gone. A finished task's pending worktree clean-up still points at the old folder.

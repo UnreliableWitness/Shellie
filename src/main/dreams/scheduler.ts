@@ -63,6 +63,11 @@ export type DreamSchedulerDeps = {
   };
   store: DreamStore;
   runner: Pick<DreamRunner, 'dream' | 'running'>;
+  /**
+   * Whether something else holds the repository's folder now ("Let Shellie keep it" fetches its copy and switches
+   * its record): no dream starts in it meanwhile. Absent: nothing does.
+   */
+  repoHeld?: (repoId: string) => boolean;
   /** OpenCode's model list, shared with `dream:get` (`opencodeModelList`). */
   models: Pick<OpencodeModelList, 'known' | 'get'>;
   idleSeconds: () => number;
@@ -287,7 +292,8 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
         cfg?.on &&
         cfg.folders.length > 0 &&
         (!manual || r.id === manual.repoId) &&
-        d.store.repo(r.id).result === null
+        d.store.repo(r.id).result === null &&
+        !d.repoHeld?.(r.id)
       );
     });
     for (const r of candidates)
@@ -409,7 +415,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   const start = (repoId: string): boolean => {
     const repo = d.repos().find((r) => r.id === repoId);
     const project = repo?.connectionId ?? null;
-    if (!repo || project === null) return false;
+    if (!repo || project === null || d.repoHeld?.(repoId)) return false;
     const s = dreamingOf(all(), project);
     const cfg = s.repos[repoId];
     // Checked again here: a switch-off may have landed while the check was reading sessions or asking for models.

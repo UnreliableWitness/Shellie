@@ -2,16 +2,20 @@ import { useEffect, useState } from 'react';
 import type { FetchState } from '../../../../shared/projectFetch';
 import { api } from '../../../api';
 
+/** No fetch known (yet). */
+export const NO_FETCHES: Record<string, FetchState> = {};
+
 /**
  * How each repository's fetch of a connection's project goes, by identity: read on mount and again on every
- * `project:fetchChanged` of that connection. Empty without a connection, or when the read fails.
+ * `project:fetchChanged` of that connection. Null until the first read answered (the join screen waits for it);
+ * empty without a connection, or when the read fails. The Project view and the join screen both use it.
  */
 export function useProjectFetches(
   connectionId: string | null,
-): Record<string, FetchState> {
-  const [states, setStates] = useState<Record<string, FetchState>>({});
+): Record<string, FetchState> | null {
+  const [states, setStates] = useState<Record<string, FetchState> | null>(null);
   useEffect(() => {
-    setStates({});
+    setStates(connectionId ? null : NO_FETCHES);
     if (!connectionId) return;
     let live = true;
     const load = () =>
@@ -19,7 +23,8 @@ export function useProjectFetches(
         .invoke('project:fetchStates', connectionId)
         .then(
           (s) => live && setStates(s),
-          () => undefined,
+          // Not known: the screens say what the brain's pages and this computer say.
+          () => live && setStates((now) => now ?? NO_FETCHES),
         );
     load();
     const off = api().on('project:fetchChanged', (e) => {
