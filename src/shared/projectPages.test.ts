@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+  isShelliePagePath,
   PageNotWritten,
+  PROJECT_PAGE,
+  REPOSITORY_PAGE_PREFIX,
+  repositoryPageName,
   type PageRead,
   type ProjectFacts,
   type RepositoryFacts,
@@ -32,9 +36,9 @@ const repo: RepositoryFacts = {
     { tool: 'node', range: '>=22' },
     { tool: 'dotnet', range: '9' },
   ],
-  callsRepository: ['wiki/repo-payments.md'],
+  callsRepository: ['wiki/shellie-repo-payments.md'],
   dependsOnRepository: [],
-  usesRepositoryAsReference: ['wiki/repo-design-system.md'],
+  usesRepositoryAsReference: ['wiki/shellie-repo-design-system.md'],
   showsHowToUseRepository: [],
 };
 
@@ -358,10 +362,13 @@ describe('a repository page', () => {
       [{ needs: '[{tool: node, range: "22; rm -rf /"}]' }, 'needs.1.range'],
       [{ needs: '[{tool: "node && curl x", range: "22"}]' }, 'needs.1.tool'],
       [{ needs: 'node' }, 'needs'],
-      [{ callsRepository: '[wiki/repo-a.md, repo-b]' }, 'callsRepository.2'],
+      [
+        { callsRepository: '[wiki/shellie-repo-a.md, repo-b]' },
+        'callsRepository.2',
+      ],
       [{ dependsOnRepository: '[../repo-a.md]' }, 'dependsOnRepository.1'],
       [
-        { usesRepositoryAsReference: 'wiki/repo-a.md' },
+        { usesRepositoryAsReference: 'wiki/shellie-repo-a.md' },
         'usesRepositoryAsReference',
       ],
       [
@@ -649,9 +656,9 @@ describe('a repository page', () => {
       }),
     );
     expect(front).toMatchObject({
-      callsRepository: ['wiki/repo-payments.md'],
+      callsRepository: ['wiki/shellie-repo-payments.md'],
       dependsOnRepository: [],
-      usesRepositoryAsReference: ['wiki/repo-design-system.md'],
+      usesRepositoryAsReference: ['wiki/shellie-repo-design-system.md'],
       showsHowToUseRepository: [],
     });
     for (const old of [
@@ -856,5 +863,130 @@ Old body.
       'sources',
       'last_updated',
     ]);
+  });
+});
+
+describe("where Shellie's pages live", () => {
+  it('has file names no brain uses', () => {
+    expect(PROJECT_PAGE).toBe('wiki/shellie-project.md');
+    expect(REPOSITORY_PAGE_PREFIX).toBe('wiki/shellie-repo-');
+    for (const p of [
+      'wiki/shellie-project.md',
+      'wiki/shellie-repo-api.md',
+      'wiki/shellie-repo-contoso-api-1x2y3z.md',
+      'wiki\\shellie-repo-api.md',
+    ])
+      expect(isShelliePagePath(p), p).toBe(true);
+    for (const p of [
+      'wiki/project.md',
+      'wiki/repo-api.md',
+      'wiki/shellie-repo-.md',
+      'wiki/shellie-repo-API.md',
+      'wiki/shellie-repo-api.txt',
+      'wiki/sub/shellie-repo-api.md',
+      'wiki/shellie-project.md.bak',
+      'shellie-project.md',
+    ])
+      expect(isShelliePagePath(p), p).toBe(false);
+  });
+
+  it('refuses a relation to a page that is not one of them', () => {
+    const page = writeRepositoryPage('api', repo, {
+      summary: 's',
+      body: 'b\n',
+      today: TODAY,
+    }).replace(
+      '  - wiki/shellie-repo-payments.md',
+      '  - wiki/repo-payments.md',
+    );
+    expect(problemsOf(readRepositoryPage(page)).map((p) => p.field)).toEqual([
+      'callsRepository.1',
+    ]);
+  });
+});
+
+describe('repositoryPageName', () => {
+  const none = new Map<string, string>();
+
+  it('is shellie-repo- and the last path part, lower-cased and slugged', () => {
+    expect(repositoryPageName('dev.azure.com/contoso/web shop/dxp', none)).toBe(
+      'wiki/shellie-repo-dxp.md',
+    );
+    expect(repositoryPageName('github.com/acme/web.site', none)).toBe(
+      'wiki/shellie-repo-web-site.md',
+    );
+    expect(repositoryPageName('github.com/acme/Été_Tool', none)).toBe(
+      'wiki/shellie-repo-ete-tool.md',
+    );
+    expect(repositoryPageName('example.com/acme/___', none)).toBe(
+      'wiki/shellie-repo-repository.md',
+    );
+    for (const id of ['github.com/acme/api', 'example.com/acme/___'])
+      expect(isShelliePagePath(repositoryPageName(id, none))).toBe(true);
+  });
+
+  it('answers the name a repository already owns', () => {
+    const taken = new Map([
+      ['wiki/shellie-repo-api.md', 'github.com/acme/api'],
+    ]);
+    expect(repositoryPageName('github.com/acme/api', taken)).toBe(
+      'wiki/shellie-repo-api.md',
+    );
+  });
+
+  it('adds the owner when the name belongs to another repository, then a hash', () => {
+    const a = 'dev.azure.com/contoso/one/api';
+    const b = 'dev.azure.com/fabrikam/web/api';
+    const c = 'dev.azure.com/fabrikam/other/api';
+    const taken = new Map([['wiki/shellie-repo-api.md', a]]);
+    expect(repositoryPageName(b, taken)).toBe(
+      'wiki/shellie-repo-fabrikam-api.md',
+    );
+    taken.set('wiki/shellie-repo-fabrikam-api.md', b);
+    expect(repositoryPageName(b, taken)).toBe(
+      'wiki/shellie-repo-fabrikam-api.md',
+    );
+    const hashed = repositoryPageName(c, taken);
+    expect(hashed).toMatch(
+      /^wiki\/shellie-repo-fabrikam-api-[a-z0-9]{1,8}\.md$/,
+    );
+    // An unreadable page's address is another's.
+    expect(
+      repositoryPageName(a, new Map([['wiki/shellie-repo-api.md', '']])),
+    ).toBe('wiki/shellie-repo-contoso-api.md');
+  });
+
+  it('is the same on every computer, whatever order the pages were made in', () => {
+    const a = 'github.com/acme/api';
+    const b = 'github.com/other/api';
+    // Two computers that each knew only their own repository both pick the plain name for it…
+    expect(repositoryPageName(a, none)).toBe('wiki/shellie-repo-api.md');
+    expect(repositoryPageName(b, none)).toBe('wiki/shellie-repo-api.md');
+    // …and once a page exists, each answer depends only on who owns which name, not on what was asked first.
+    const afterA = new Map([['wiki/shellie-repo-api.md', a]]);
+    const askFirstB = [
+      repositoryPageName(b, afterA),
+      repositoryPageName(a, afterA),
+    ];
+    const askFirstA = [
+      repositoryPageName(a, afterA),
+      repositoryPageName(b, afterA),
+    ];
+    expect(askFirstB).toEqual([
+      'wiki/shellie-repo-other-api.md',
+      'wiki/shellie-repo-api.md',
+    ]);
+    expect(askFirstA.reverse()).toEqual(askFirstB);
+    // The hash depends on the identity alone.
+    const full = new Map([
+      ['wiki/shellie-repo-api.md', a],
+      ['wiki/shellie-repo-other-api.md', 'example.com/x/y'],
+    ]);
+    expect(repositoryPageName(b, full)).toBe(
+      repositoryPageName(b, new Map(full)),
+    );
+    expect(repositoryPageName(b, full)).not.toBe(
+      repositoryPageName('gitlab.com/other/api', full),
+    );
   });
 });

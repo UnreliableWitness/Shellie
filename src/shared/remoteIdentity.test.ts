@@ -4,7 +4,6 @@ import {
   cleanAddress,
   looksLikeToken,
   remoteIdentity,
-  repositoryPageName,
 } from './remoteIdentity';
 
 describe('remoteIdentity', () => {
@@ -261,53 +260,5 @@ describe('looksLikeToken', () => {
       'api',
     ])
       expect(looksLikeToken(n), n).toBe(false);
-  });
-});
-
-describe('repositoryPageName', () => {
-  it('is repo- and the last path part, lower-cased and slugged', () => {
-    expect(
-      repositoryPageName('dev.azure.com/contoso/web shop/dxp', new Set()),
-    ).toBe('repo-dxp');
-    expect(repositoryPageName('github.com/acme/web.site', new Set())).toBe(
-      'repo-web-site',
-    );
-    expect(repositoryPageName('github.com/acme/Été_Tool', new Set())).toBe(
-      'repo-ete-tool',
-    );
-  });
-
-  it('adds the owner on a clash', () => {
-    expect(
-      repositoryPageName(
-        'dev.azure.com/fabrikam/web/api',
-        new Set(['repo-api']),
-      ),
-    ).toBe('repo-fabrikam-api');
-    expect(
-      repositoryPageName('github.com/other/api', new Set(['repo-api'])),
-    ).toBe('repo-other-api');
-  });
-
-  it('adds a short stable hash when the owner name is taken too', () => {
-    const taken = new Set(['repo-api', 'repo-contoso-api']);
-    const a = repositoryPageName('dev.azure.com/contoso/two/api', taken);
-    expect(a).toMatch(/^repo-contoso-api-[a-z0-9]{1,8}$/);
-    expect(repositoryPageName('dev.azure.com/contoso/two/api', taken)).toBe(a);
-    const b = repositoryPageName('dev.azure.com/contoso/three/api', taken);
-    expect(b).not.toBe(a);
-    // Even that taken: still a free name.
-    const c = repositoryPageName(
-      'dev.azure.com/contoso/two/api',
-      new Set([...taken, a]),
-    );
-    expect(c).not.toBe(a);
-    expect(c).toMatch(/^repo-contoso-api-[a-z0-9]+$/);
-  });
-
-  it('has a name for a part that slugs to nothing', () => {
-    expect(repositoryPageName('example.com/acme/___', new Set())).toBe(
-      'repo-repository',
-    );
   });
 });

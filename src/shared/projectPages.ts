@@ -1,5 +1,6 @@
 /**
- * The fixed form of a brain's project page (`wiki/project.md`) and its repository pages (`wiki/repo-<name>.md`):
+ * The fixed form of a brain's project page (`wiki/shellie-project.md`) and its repository pages
+ * (`wiki/shellie-repo-<name>.md`):
  * read with Shellie's own schema into facts or plain problems, and written back keeping what this module does not
  * own. Pure: no I/O.
  */
@@ -32,7 +33,7 @@ export type RepositoryFacts = {
   role: RepositoryRole | null;
   defaultBranch: string;
   needs: Need[];
-  /** Relations to other repositories, as `wiki/repo-<name>.md` paths. */
+  /** Relations to other repositories, as `wiki/shellie-repo-<name>.md` paths. */
   callsRepository: string[];
   dependsOnRepository: string[];
   usesRepositoryAsReference: string[];
@@ -55,6 +56,19 @@ export type WriteOptions = {
   /** The page as it is now, when there is one: every key and comment this module does not own is kept. */
   existing?: string;
 };
+
+/**
+ * Where Shellie's pages live: file names no brain uses, so path rules can protect them without touching a brain's own
+ * pages. Which kind a page is still comes from its `type:`.
+ */
+export const PROJECT_PAGE = 'wiki/shellie-project.md';
+export const REPOSITORY_PAGE_PREFIX = 'wiki/shellie-repo-';
+
+/** Whether a brain-relative path (`/` or `\\`) is Shellie's project page or one of its repository pages. */
+export function isShelliePagePath(path: string): boolean {
+  const p = path.replaceAll('\\', '/');
+  return p === PROJECT_PAGE || REPO_PAGE.test(p);
+}
 
 /** The `type:` of the pages: named so a brain's own kinds (a `project`, a `repository`) never clash. */
 export const PROJECT_TYPE = 'shellieProject';
@@ -93,11 +107,14 @@ const list = <T extends z.ZodType>(item: T) =>
     .nullish()
     .transform((v) => v ?? []);
 
-const REPO_PAGE = /^wiki\/repo-[a-z0-9][a-z0-9-]*\.md$/;
+const REPO_PAGE = /^wiki\/shellie-repo-[a-z0-9][a-z0-9-]*\.md$/;
 const relation = list(
   z
     .string({ error: 'must be text' })
-    .regex(REPO_PAGE, 'must be a repository page like wiki/repo-name.md'),
+    .regex(
+      REPO_PAGE,
+      'must be a repository page like wiki/shellie-repo-name.md',
+    ),
 );
 
 const ProjectSchema = z.looseObject({
@@ -588,4 +605,61 @@ export function writeRepositoryPage(
     ),
     readRepositoryPage,
   );
+}
+
+// --- Page names -----------------------------------------------------------------------------------------------
+
+const slug = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+
+/** FNV-1a, 32 bits, in base 36: short and the same on every computer. */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * The path of the page for a repository identity (see `remoteIdentity`), the same on every computer: it depends on
+ * the identity and on which identities own the names, never on the order pages were made in.
+ * `wiki/shellie-repo-<last path part>.md`; when `taken` shows that name belongs to another identity,
+ * `…-<owner>-<name>.md` (the owner is the first path part: GitHub owner, Azure DevOps organization, GitLab group);
+ * when that is another's too, `…-<owner>-<name>-<hash of the identity>.md`. A name `taken` gives to this identity is
+ * its own and is answered again.
+ *
+ * `taken` maps the path of every repository page the brain has to the identity of its address (any other text, such
+ * as an empty string, for a page whose address cannot be read: it is another's).
+ */
+export function repositoryPageName(
+  identity: string,
+  taken: ReadonlyMap<string, string>,
+): string {
+  const free = (path: string) => {
+    const owner = taken.get(path);
+    return owner === undefined || owner === identity;
+  };
+  const pathOf = (name: string) => `${REPOSITORY_PAGE_PREFIX}${name}.md`;
+  const parts = identity.split('/').filter(Boolean);
+  const name = slug(parts.at(-1) ?? '') || 'repository';
+  const plain = pathOf(name);
+  if (free(plain)) return plain;
+  const owner = parts.length > 2 ? slug(parts[1]) : '';
+  const ownedName = owner ? `${owner}-${name}` : name;
+  if (free(pathOf(ownedName))) return pathOf(ownedName);
+  for (let salt = 0; ; salt++) {
+    const hashed = pathOf(
+      `${ownedName}-${shortHash(salt ? `${identity}#${salt}` : identity)}`,
+    );
+    if (free(hashed)) return hashed;
+  }
 }
