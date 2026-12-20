@@ -2003,7 +2003,6 @@ async function boot(): Promise<void> {
         run: runProbe,
         platform,
         findGit: () => findGit(),
-        windows: process.platform === 'win32',
         now: Date.now,
       },
       now: Date.now,

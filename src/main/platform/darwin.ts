@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ONEDRIVE_TIMEOUT_MS,
+  type AppleStub,
   type Command,
   type OneDriveAccount,
   type Platform,
@@ -144,6 +145,11 @@ export function darwinPlatform(
     probeCommand: (name) =>
       login(['-c', `command -v ${name} && ${name} --version`]),
     gitToolsProbe: () => ({ command: 'xcode-select', args: ['-p'] }),
+    pythonVersionArgs: () => [
+      ['python3', '--version'],
+      ['python', '--version'],
+    ],
+    appleStub: (name) => macAppleStub(toolCommand, name),
     installers: ['brew', 'npm'],
     installWays: (check, has): SetupWay[] => {
       const brew = (formula: string, cask = false) =>
@@ -214,5 +220,25 @@ export function darwinPlatform(
     openOneDrive: async () => {
       await opened(['-a', 'OneDrive']);
     },
+  };
+}
+
+/**
+ * Apple's stand-ins in /usr/bin: python3 runs only with the command line tools there (`xcode-select -p`), java only
+ * when `java_home` finds a JDK. `command -v` says where a name resolves without running it.
+ */
+export function macAppleStub(
+  toolCommand: (name: string, args: string[]) => Command,
+  name: string,
+): AppleStub | null {
+  const guard: Record<string, Command> = {
+    python3: { command: 'xcode-select', args: ['-p'] },
+    java: { command: '/usr/libexec/java_home', args: [] },
+  };
+  if (!Object.hasOwn(guard, name)) return null;
+  return {
+    path: `/usr/bin/${name}`,
+    lookup: toolCommand('command', ['-v', name]),
+    guard: guard[name],
   };
 }

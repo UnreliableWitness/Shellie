@@ -1,5 +1,5 @@
-import { KNOWN_TOOLS } from '../../shared/projectNeeds';
-import type { Command } from '../platform/Platform';
+import { compareVersions, KNOWN_TOOLS } from '../../shared/projectNeeds';
+import type { AppleStub, Command } from '../platform/Platform';
 import {
   attempt,
   AZ_TIMEOUT_MS,
@@ -12,13 +12,15 @@ export type ToolVersionDeps = Pick<
   ProbeDeps,
   'run' | 'platform' | 'findGit'
 > & {
-  /** Windows asks the py launcher for Python first. */
-  windows: boolean;
   now: () => number;
 };
 
 export type ToolVersion =
-  | { state: 'ok'; version: string }
+  /**
+   * `version`: the newest; `versions`: every one installed side by side, for a tool that has several (the .NET SDKs),
+   * in the order it listed them.
+   */
+  | { state: 'ok'; version: string; versions?: string[] }
   | { state: 'missing' }
   | { state: 'unreadable' };
 
@@ -26,8 +28,14 @@ export type ToolVersion =
 export const TOOL_TIMEOUT_MS = PROBE_TIMEOUT_MS;
 /** How long a tool's version is kept before it is read again. */
 export const TOOL_KEEP_MS = 10 * 60_000;
+/** How long a tool that could not be read is left alone by plain reads (a fresh read asks at once). */
+export const UNREADABLE_KEEP_MS = 2 * 60_000;
 
-type Read = (out: { stdout: string; stderr: string }) => string | null;
+/** The version found (or every version, for a tool that lists several), or null. */
+type Read = (out: {
+  stdout: string;
+  stderr: string;
+}) => string | string[] | null;
 
 /** The last match of `re`'s first group in `text`: a login shell may print its own lines before the tool's. */
 const last = (re: RegExp, text: string): string | null =>
@@ -43,20 +51,23 @@ function javaVersion(raw: string): string {
 }
 
 /**
- * On a Mac, `/usr/bin/<name>` is Apple's stub for a tool: run without what it stands for, it opens an install
- * window (python3: the command line tools) or says there is no Java. It is run only when `guard` exits 0.
+ * A command, and Apple's stand-in for its program when there is one (`Platform.appleStub`): run without what it stands
+ * for, it opens an install window (python3: the command line tools) or says there is no Java. Run only when its
+ * guard exits 0.
  */
-type AppleStub = { name: string; guard: Command };
 type Candidate = Command & { appleStub?: AppleStub };
 
-/** The stub to watch for on a Mac (told by its `xcode-select` probe), none elsewhere. */
-const onMac = (
+/** `name args…` through the platform's tool command, with Apple's stand-in for `name` when the platform has one. */
+const candidate = (
   d: ToolVersionDeps,
   name: string,
-  guard: (tools: Command) => Command,
-): AppleStub | undefined => {
-  const tools = d.windows ? undefined : d.platform.gitToolsProbe?.();
-  return tools ? { name, guard: guard(tools) } : undefined;
+  args: string[],
+): Candidate => {
+  const stub = d.platform.appleStub?.(name);
+  return {
+    ...d.platform.toolCommand(name, args),
+    ...(stub && { appleStub: stub }),
+  };
 };
 
 type Way = {
@@ -64,7 +75,12 @@ type Way = {
   commands: (d: ToolVersionDeps) => Candidate[];
   read: Read;
   timeoutMs?: number;
+  /** It ran (exit 0) and listed nothing: the tool is not there (.NET with runtimes only). */
+  emptyIsMissing?: boolean;
 };
+
+/** `dotnet --list-sdks`: `8.0.404 [C:\Program Files\dotnet\sdk]`, one SDK a line. */
+const SDK_LINE = /^[ \t]*v?(\d+\.\d+\.\d+\S*)[ \t]+\[.*\][ \t]*\r?$/gm;
 
 /**
  * Every tool's fixed command and how its output is read. The keys are `KNOWN_TOOLS`' ids (git apart: the setup
@@ -76,43 +92,32 @@ const WAYS: Record<string, Way> = {
     commands: (d) => [d.platform.toolCommand('node', ['--version'])],
     read: ({ stdout }) => last(BARE, stdout),
   },
-  // The SDK's version, which is what a repository builds with.
+  // Every SDK installed side by side, which is what a repository builds with (a `global.json` picks among them): a
+  // need holds when any of them does. Runtimes alone are no SDK.
   dotnet: {
-    commands: (d) => [d.platform.toolCommand('dotnet', ['--version'])],
-    read: ({ stdout }) => last(BARE, stdout),
+    commands: (d) => [d.platform.toolCommand('dotnet', ['--list-sdks'])],
+    read: ({ stdout }) => {
+      const sdks = [...stdout.matchAll(SDK_LINE)].map((m) => m[1]);
+      return sdks.length ? sdks : null;
+    },
+    emptyIsMissing: true,
   },
   // Python 2 prints its version to stderr. On Windows `python` may be the Store's stub, which prints nothing on
   // stdout and exits 9009: it never gives a version, so it never counts as installed. On a Mac /usr/bin/python3 is
-  // Apple's stub, run only when the command line tools are there; a python3 elsewhere on PATH runs as usual.
+  // Apple's stub, run only when the command line tools are there; a python3 elsewhere on PATH runs as usual. The
+  // platform says the order (Windows: the py launcher first).
   python: {
     commands: (d) =>
-      d.windows
-        ? [
-            d.platform.toolCommand('py', ['-3', '--version']),
-            d.platform.toolCommand('python', ['--version']),
-          ]
-        : [
-            {
-              ...d.platform.toolCommand('python3', ['--version']),
-              appleStub: onMac(d, 'python3', (tools) => tools),
-            },
-            d.platform.toolCommand('python', ['--version']),
-          ],
+      d.platform
+        .pythonVersionArgs()
+        .map(([name, ...args]) => candidate(d, name, args)),
     read: ({ stdout, stderr }) =>
       last(/^[ \t]*Python (\d+\.\d+(?:\.\d+)?\S*)/gm, `${stdout}\n${stderr}`),
   },
   // `java -version` writes to stderr: `openjdk version "17.0.11" 2024-04-16`. On a Mac /usr/bin/java is Apple's
   // stub, run only when `java_home` finds a JDK.
   java: {
-    commands: (d) => [
-      {
-        ...d.platform.toolCommand('java', ['-version']),
-        appleStub: onMac(d, 'java', () => ({
-          command: '/usr/libexec/java_home',
-          args: [],
-        })),
-      },
-    ],
+    commands: (d) => [candidate(d, 'java', ['-version'])],
     read: ({ stdout, stderr }) => {
       const raw = last(/ version "(\d[^"]*)"/g, `${stdout}\n${stderr}`);
       return raw === null ? null : javaVersion(raw);
@@ -163,25 +168,20 @@ function raced(run: ToolVersionDeps['run']): ToolVersionDeps['run'] {
 }
 
 /**
- * Whether to run `stub.name`: yes when it is on PATH somewhere other than /usr/bin, or it is Apple's stub and its
- * guard says what it stands for is there; no when it is not on PATH or it is the stub alone; null when that could
- * not be told. The lookup is `command -v`, which finds the path without running the tool (`probeCommand` would run
- * it).
+ * Whether to run a tool that has Apple's stand-in: yes when it resolves somewhere other than the stand-in's path, or
+ * it is the stand-in and its guard says what it stands for is there; no when it is not on PATH or it is the stand-in
+ * alone; null when that could not be told. The lookup finds the path without running the tool.
  */
 async function notTheStub(
   d: ToolVersionDeps,
   stub: AppleStub,
 ): Promise<boolean | null> {
-  const where = await attempt(
-    d,
-    d.platform.toolCommand('command', ['-v', stub.name]),
-    TOOL_TIMEOUT_MS,
-  );
+  const where = await attempt(d, stub.lookup, TOOL_TIMEOUT_MS);
   if (!where) return null;
   // The last line holding a path: a login shell may print its own lines first.
   const path = last(/^[ \t]*(\/.*?)[ \t]*\r?$/gm, where.stdout);
   if (where.code !== 0 || !path) return false;
-  if (path !== `/usr/bin/${stub.name}`) return true;
+  if (path !== stub.path) return true;
   const guard = await attempt(d, stub.guard, TOOL_TIMEOUT_MS);
   return guard ? guard.code === 0 : null;
 }
@@ -211,10 +211,14 @@ async function readOnce(
       unreadable = true;
       continue;
     }
-    const version = way.read({ stdout: r.stdout, stderr: r.stderr ?? '' });
-    if (version) return { state: 'ok', version };
-    // It ran and said nothing like a version: a tool that works would have.
-    if (r.code === 0) unreadable = true;
+    const found = way.read({ stdout: r.stdout, stderr: r.stderr ?? '' });
+    if (typeof found === 'string') return { state: 'ok', version: found };
+    if (found) {
+      const newest = [...found].sort(compareVersions).at(-1)!;
+      return { state: 'ok', version: newest, versions: found };
+    }
+    // It ran and said nothing like a version: a tool that works would have, unless listing nothing means none.
+    if (r.code === 0 && !way.emptyIsMissing) unreadable = true;
   }
   return unreadable ? { state: 'unreadable' } : { state: 'missing' };
 }
@@ -222,14 +226,23 @@ async function readOnce(
 /** Kept per runner, so a test's fake runner has its own. */
 const kept = new WeakMap<
   ToolVersionDeps['run'],
-  Map<string, { at: number; result: Promise<ToolVersion> }>
+  Map<string, { at: number; keepMs: number; result: Promise<ToolVersion> }>
 >();
+
+/** Forgets what was read of a tool (the setup check found it changed: installed, updated): the next read runs it. */
+export function forgetToolVersion(
+  d: Pick<ToolVersionDeps, 'run'>,
+  toolId: string,
+): void {
+  kept.get(d.run)?.delete(toolId);
+}
 
 /**
  * This computer's version of a tool from `KNOWN_TOOLS`, by its id (an alias or any other name runs nothing and
  * is unreadable). Missing when the tool is not there; unreadable when it ran out of time, could not be run, or
  * printed something Shellie does not know. A version or a missing tool is kept for ten minutes per tool (reads that
- * arrive while one runs share it); an unreadable one is not kept. `fresh` reads again.
+ * arrive while one runs share it); an unreadable one for two minutes, so rebuilds do not start it again and again.
+ * `fresh` reads again, whatever is kept.
  */
 export async function readToolVersion(
   d: ToolVersionDeps,
@@ -247,14 +260,13 @@ export async function readToolVersion(
   }
   const now = d.now();
   const k = tools.get(toolId);
-  if (k && !o.fresh && now - k.at < TOOL_KEEP_MS) return k.result;
+  if (k && !o.fresh && now - k.at < k.keepMs) return k.result;
   const result = readOnce(d, toolId).catch((): ToolVersion => ({
     state: 'unreadable',
   }));
-  const entry = { at: now, result };
+  const entry = { at: now, keepMs: TOOL_KEEP_MS, result };
   tools.set(toolId, entry);
   const v = await result;
-  if (v.state === 'unreadable' && tools.get(toolId) === entry)
-    tools.delete(toolId);
+  if (v.state === 'unreadable') entry.keepMs = UNREADABLE_KEEP_MS;
   return v;
 }

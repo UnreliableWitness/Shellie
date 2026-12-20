@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { macAppleStub } from '../platform/darwin';
 import type { Command, Platform } from '../platform/Platform';
 import {
+  forgetToolVersion,
   readToolVersion,
   TOOL_GRACE_MS,
   TOOL_TIMEOUT_MS,
@@ -24,16 +26,31 @@ function deps(
 ) {
   const calls: { key: string; timeoutMs: number }[] = [];
   let clock = 1_000_000;
+  const toolCommand = (name: string, args: string[]) => ({
+    command: 'tool',
+    args: [name, ...args],
+  });
+  // As the two platforms say it: Windows asks the py launcher first and has no Apple stand-ins; a Mac (`tools`, its
+  // xcode-select probe) has them.
   const d: ToolVersionDeps = {
     platform: {
       gitToolsProbe: o.tools ? () => o.tools as Command : undefined,
-      toolCommand: (name: string, args: string[]) => ({
-        command: 'tool',
-        args: [name, ...args],
-      }),
+      toolCommand,
+      pythonVersionArgs: () =>
+        o.windows
+          ? [
+              ['py', '-3', '--version'],
+              ['python', '--version'],
+            ]
+          : [
+              ['python3', '--version'],
+              ['python', '--version'],
+            ],
+      appleStub: o.tools
+        ? (name: string) => macAppleStub(toolCommand, name)
+        : undefined,
     } as unknown as Platform,
     findGit: () => (o.git === undefined ? '/opt/bin/git' : o.git),
-    windows: o.windows ?? false,
     now: () => clock,
     run: async (cmd, timeoutMs) => {
       const key = [cmd.command, ...cmd.args].join(' ');
@@ -69,18 +86,42 @@ describe('readToolVersion', () => {
     expect(keys()).toEqual(['tool node --version']);
   });
 
-  it('reads the .NET SDK version, preview included', async () => {
-    const { d } = deps({
-      'tool dotnet --version': out('9.0.100-rc.2.24474.11\n'),
+  it('reads every installed .NET SDK, preview included, the newest as its version', async () => {
+    const { d, keys } = deps({
+      'tool dotnet --list-sdks': out(
+        '8.0.404 [/usr/local/share/dotnet/sdk]\n9.0.100-rc.2.24474.11 [/usr/local/share/dotnet/sdk]\n',
+      ),
     });
-    expect(await readToolVersion(d, 'dotnet')).toEqual(
-      ok('9.0.100-rc.2.24474.11'),
+    expect(await readToolVersion(d, 'dotnet')).toEqual({
+      state: 'ok',
+      version: '9.0.100-rc.2.24474.11',
+      versions: ['8.0.404', '9.0.100-rc.2.24474.11'],
+    });
+    expect(keys()).toEqual(['tool dotnet --list-sdks']);
+    // Windows writes its paths with backslashes and CRLF.
+    const win = deps(
+      {
+        'tool dotnet --list-sdks': out(
+          '9.0.100 [C:\\Program Files\\dotnet\\sdk]\r\n8.0.404 [C:\\Program Files\\dotnet\\sdk]\r\n',
+        ),
+      },
+      { windows: true },
     );
+    expect(await readToolVersion(win.d, 'dotnet')).toEqual({
+      state: 'ok',
+      version: '9.0.100',
+      versions: ['9.0.100', '8.0.404'],
+    });
+  });
+
+  it('counts a dotnet with runtimes only, no SDK, as missing', async () => {
+    const { d } = deps({ 'tool dotnet --list-sdks': out('') });
+    expect(await readToolVersion(d, 'dotnet')).toEqual({ state: 'missing' });
   });
 
   it('counts dotnet without an SDK as missing', async () => {
     const { d } = deps({
-      'tool dotnet --version': {
+      'tool dotnet --list-sdks': {
         code: 145,
         stdout:
           'The command could not be loaded, possibly because:\n  * You intended to execute a .NET SDK command:\n      No .NET SDKs were found.\n',
@@ -393,7 +434,7 @@ describe('readToolVersion', () => {
     expect(TOOL_TIMEOUT_MS).toBe(5000);
   });
 
-  it('answers at the limit when the run never ends, and does not keep that', async () => {
+  it('answers at the limit when the run never ends; a fresh read asks again', async () => {
     vi.useFakeTimers();
     const { d, keys } = deps({ 'tool az version --output json': 'hang' });
     const read = readToolVersion(d, 'az');
@@ -406,7 +447,10 @@ describe('readToolVersion', () => {
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(await read).toEqual({ state: 'unreadable' });
-    const again = readToolVersion(d, 'az');
+    // A plain read leaves it alone for two minutes; a fresh one runs it again.
+    expect(await readToolVersion(d, 'az')).toEqual({ state: 'unreadable' });
+    expect(keys()).toHaveLength(1);
+    const again = readToolVersion(d, 'az', { fresh: true });
     await vi.advanceTimersByTimeAsync(15_000 + TOOL_GRACE_MS);
     await again;
     expect(keys()).toHaveLength(2);
@@ -420,12 +464,26 @@ describe('readToolVersion', () => {
     expect(await read).toEqual({ state: 'unreadable' });
   });
 
-  it('does not keep an unreadable answer', async () => {
-    const { d, keys } = deps({
+  it('keeps an unreadable answer two minutes for a plain read, never for a fresh one', async () => {
+    const { d, keys, later } = deps({
       'tool docker --version': out('podman version 4.9.3\n'),
     });
     await readToolVersion(d, 'docker');
+    later(119_000);
+    expect(await readToolVersion(d, 'docker')).toEqual({ state: 'unreadable' });
+    expect(keys()).toHaveLength(1);
+    await readToolVersion(d, 'docker', { fresh: true });
+    expect(keys()).toHaveLength(2);
+    later(2 * 60_000 + 1);
     await readToolVersion(d, 'docker');
+    expect(keys()).toHaveLength(3);
+  });
+
+  it('forgets a kept answer when told (the setup check found the tool changed)', async () => {
+    const { d, keys } = deps({ 'tool node --version': out('v22.1.0\n') });
+    await readToolVersion(d, 'node');
+    forgetToolVersion(d, 'node');
+    await readToolVersion(d, 'node');
     expect(keys()).toHaveLength(2);
   });
 

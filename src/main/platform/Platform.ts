@@ -2,6 +2,9 @@ import type { AgentId } from '../../shared/agents';
 import type { SetupWay } from '../../shared/setup';
 
 /** `env` is merged over the process environment by every caller that starts the command. */
+/** Apple's stand-in for a tool on a Mac (see `Platform.appleStub`). */
+export type AppleStub = { path: string; lookup: Command; guard: Command };
+
 export type Command = {
   command: string;
   args: string[];
@@ -78,6 +81,17 @@ export interface Platform {
   probeCommand(name: string): Command;
   /** macOS: `xcode-select -p` (exit 0 when the command line tools are there); absent on Windows. */
   gitToolsProbe?(): Command;
+  /**
+   * How to ask for Python's version here, in the order to try: `[program, ...args]` each, run through `toolCommand`.
+   * Windows asks the py launcher first.
+   */
+  pythonVersionArgs(): string[][];
+  /**
+   * macOS: Apple's stand-in for a tool (`python3`, `java`) that opens an install window when run without the real
+   * one: the path it has, a command that says where the name resolves without running it, and a probe that exits 0
+   * when the real tool is there. Null for any other name; absent on Windows (no such stand-ins).
+   */
+  appleStub?(name: string): AppleStub | null;
   /** The installers that can exist here, probed with `toolCommand(<name>, ['--version'])` (exit 0 means present). */
   installers: readonly ('winget' | 'brew' | 'npm')[];
   /**

@@ -93,11 +93,16 @@ const goodSetup = () =>
 type RunResult = Awaited<ReturnType<ProbeRunner>>;
 type Outputs = Record<string, RunResult | Promise<RunResult>>;
 
+/** As Windows says it: the py launcher first, no Apple stand-ins. */
 const fakePlatform = {
   toolCommand: (program: string, args: string[]) => ({
     command: program,
     args,
   }),
+  pythonVersionArgs: () => [
+    ['py', '-3', '--version'],
+    ['python', '--version'],
+  ],
 } as unknown as Platform;
 
 let tmp: string;
@@ -174,13 +179,13 @@ function deps(s: Setup = {}) {
       run,
       platform: fakePlatform,
       findGit: () => '/usr/bin/git',
-      windows: true,
       now: () => 0,
     },
     now: () => Date.parse('2026-12-21T12:00:00.000Z'),
     changed: (id) => changed.push(id),
     event: (name, props) => events.push({ name, props }),
-    limits: { pagesMs: 100, partMs: 100 },
+    // Events settle and the warm build waits: not in these tests, unless one says so.
+    limits: { pagesMs: 100, partMs: 100, settleMs: 0, warmMs: 0 },
   };
   return { d, ran, events, changed, run };
 }
@@ -639,6 +644,68 @@ describe('buildProjectReport', () => {
       };
     };
 
+    it('.NET side by side: a need holds when any SDK does, else names the newest', async () => {
+      const api = await folder('api');
+      const two = (range: string) =>
+        deps({
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-api.md': repoPage(API, [
+              { tool: 'dotnet', range },
+            ]),
+          }),
+          repos: [repo({ id: 'r1', path: api })],
+          remotes: { api: API },
+          outputs: {
+            'dotnet --list-sdks': {
+              code: 0,
+              stdout:
+                '8.0.404 [C:\\Program Files\\dotnet\\sdk]\r\n9.0.100 [C:\\Program Files\\dotnet\\sdk]\r\n',
+              stderr: '',
+            },
+          },
+        }).d;
+      const need = async (range: string) =>
+        line(
+          await buildProjectReport(two(range), BRAIN),
+          `need:${API_ID}:dotnet`,
+        );
+      for (const range of ['8.x', '~8.0', '<9'])
+        expect(await need(range), range).toMatchObject({
+          state: 'ok',
+          text: expect.stringMatching(/This computer has 8\.0\.404\.$/),
+        });
+      expect(await need('9')).toMatchObject({
+        state: 'ok',
+        text: 'api needs .NET 9 or newer. This computer has 9.0.100.',
+      });
+      expect(await need('>=10')).toMatchObject({
+        state: 'missing',
+        text: 'api needs .NET 10 or newer. This computer has 9.0.100.',
+        fix: { kind: 'get-tool', toolId: 'dotnet' },
+      });
+    });
+
+    it('when the tools part runs out of time, the tools already read keep their answer', async () => {
+      const api = await folder('api');
+      const { d } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'go', range: '1.22' },
+            { tool: 'node', range: '22' },
+          ]),
+        }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: API },
+        outputs: {
+          'go version': new Promise(() => {}),
+          'node --version': { code: 0, stdout: 'v22.1.0', stderr: '' },
+        },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:node`).state).toBe('ok');
+      expect(line(r, `need:${API_ID}:go`).state).toBe('unknown');
+    });
+
     it('an unquoted range: 3.10 on a page stays 3.10, so Python 3.9 does not hold', async () => {
       const api = await folder('api');
       const page = repoPage(API, [{ tool: 'python', range: '3.9' }]).replace(
@@ -696,7 +763,11 @@ describe('buildProjectReport', () => {
       const { d, ran } = deps({
         ...base,
         outputs: {
-          'dotnet --version': { code: 0, stdout: '8.0.404\n', stderr: '' },
+          'dotnet --list-sdks': {
+            code: 0,
+            stdout: '8.0.404 [/usr/local/share/dotnet/sdk]\n',
+            stderr: '',
+          },
           'docker --version': {
             code: 0,
             stdout: 'Docker version ???',
@@ -757,7 +828,7 @@ describe('buildProjectReport', () => {
       // Only the table's tools with their own flags ran; never maven, never node for an unreadable range.
       expect(ran.sort()).toEqual([
         'docker --version',
-        'dotnet --version',
+        'dotnet --list-sdks',
         'go version',
         'py -3 --version',
       ]);
@@ -1137,9 +1208,11 @@ describe('createProjectReports', () => {
     const reports = createProjectReports(d);
     await reports.report(BRAIN);
     reports.changed(BRAIN);
-    reports.changed(BRAIN);
-    reports.changed(BRAIN);
     await vi.waitFor(() => expect(calls).toBe(2));
+    // During the build: one more after it, however many.
+    reports.changed(BRAIN);
+    reports.changed(BRAIN);
+    reports.changed(BRAIN);
     release();
     await vi.waitFor(() => expect(calls).toBe(3));
     await vi.waitFor(() => expect(changed).toHaveLength(3));
@@ -1393,6 +1466,203 @@ describe('createProjectReports', () => {
   });
 });
 
+describe('process cost', () => {
+  /** A project with two repositories here, one needing an Azure CLI that cannot be read; two brains kept. */
+  const costly = async () => {
+    const api = await folder('api');
+    const web = await folder('web');
+    const t = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+          { tool: 'az', range: '2' },
+        ]),
+        'wiki/shellie-repo-web.md': repoPage(WEB),
+      }),
+      repos: [repo({ id: 'r1', path: api }), repo({ id: 'r2', path: web })],
+      remotes: { api: API, web: WEB },
+      outputs: {
+        'node --version': { code: 0, stdout: 'v22.1.0', stderr: '' },
+        // Runs, says nothing like a version: unreadable.
+        'az version --output json': { code: 0, stdout: '{}', stderr: '' },
+      },
+    });
+    t.d.limits = { ...t.d.limits, settleMs: 30 };
+    let now = 0;
+    t.d.tools.now = () => now;
+    const remoteReads = vi.fn();
+    const remoteUrl = t.d.remotes.remoteUrl;
+    t.d.remotes = {
+      ...t.d.remotes,
+      remoteUrl: (f, signal) => {
+        remoteReads();
+        return remoteUrl(f, signal);
+      },
+    };
+    const pages = vi.spyOn(t.d, 'pages');
+    const brains: Record<string, ReturnType<ProjectReportDeps['brain']>> = {
+      b1: { id: 'b1', path: '/one', connectionId: CONN },
+      b2: { id: 'b2', path: '/two', connectionId: 'c2' },
+    };
+    t.d.brain = (id) => brains[id] ?? null;
+    const reports = createProjectReports(t.d);
+    await reports.report('b1');
+    await reports.report('b2');
+    const counts = () => ({
+      builds: pages.mock.calls.length,
+      gitRemotes: remoteReads.mock.calls.length,
+      tools: t.run.mock.calls.length,
+    });
+    const start = counts();
+    const since = () => {
+      const c = counts();
+      return {
+        builds: c.builds - start.builds,
+        gitRemotes: c.gitRemotes - start.gitRemotes,
+        tools: c.tools - start.tools,
+      };
+    };
+    /** Waits until nothing more is built. */
+    const quiet = async () => {
+      let last = -1;
+      while (pages.mock.calls.length !== last) {
+        last = pages.mock.calls.length;
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    };
+    return {
+      ...t,
+      reports,
+      since,
+      quiet,
+      advance: (ms: number) => (now += ms),
+    };
+  };
+
+  it('ten fetch steps in a row: one rebuild of that connection’s report', async () => {
+    const t = await costly();
+    const steps: FetchState[] = [
+      { state: 'waiting' },
+      { state: 'fetching', step: 'connecting', percent: 0 },
+      { state: 'fetching', step: 'receiving', percent: 10 },
+      { state: 'failed', reason: 'x', message: 'x' },
+      { state: 'waiting' },
+      { state: 'fetching', step: 'receiving', percent: 20 },
+      { state: 'done', repoId: 'r9' },
+      { state: 'waiting' },
+      { state: 'fetching', step: 'receiving', percent: 30 },
+      { state: 'done', repoId: 'r8' },
+    ];
+    for (const s of steps) t.reports.fetchesChanged(CONN, { [WEB_ID]: s });
+    await t.quiet();
+    expect(t.since()).toEqual({ builds: 1, gitRemotes: 2, tools: 0 });
+  });
+
+  it('a sync’s burst of brain changes: one rebuild', async () => {
+    const t = await costly();
+    for (let i = 0; i < 20; i++) t.reports.brainChanged('b1');
+    await t.quiet();
+    expect(t.since()).toEqual({ builds: 1, gitRemotes: 2, tools: 0 });
+  });
+
+  it('repeated Check again: each reads again at once, and only the report asked for', async () => {
+    const t = await costly();
+    // The sign-in's re-probe tells every report that the setup check changed, as main's broadcast does.
+    t.d.recheckSignIn = async () => {
+      const r = goodSetup();
+      reportsHear(t.reports, 'setup:changed', r);
+      return r;
+    };
+    for (let i = 0; i < 3; i++) await t.reports.report('b1', { fresh: true });
+    await t.quiet();
+    // Three builds of b1 (node and az read each time), none of b2.
+    expect(t.since()).toEqual({ builds: 3, gitRemotes: 6, tools: 6 });
+  });
+
+  it('the New task screen’s background build waits, then reads one tool at a time', async () => {
+    const api = await folder('api');
+    let running = 0;
+    let most = 0;
+    const slow = (stdout: string) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((r) => {
+        running++;
+        most = Math.max(most, running);
+        setTimeout(() => {
+          running--;
+          r({ code: 0, stdout, stderr: '' });
+        }, 10);
+      });
+    const t = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-api.md': repoPage(API, [
+          { tool: 'node', range: '22' },
+          { tool: 'go', range: '1' },
+          { tool: 'docker', range: '1' },
+        ]),
+      }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: API },
+    });
+    const outputs: Record<string, () => Promise<unknown>> = {
+      'node --version': () => slow('v22.1.0'),
+      'go version': () => slow('go version go1.22.0 x'),
+      'docker --version': () => slow('Docker version 27.0.0, build x'),
+    };
+    t.d.tools.run = vi.fn(async (cmd: { command: string; args: string[] }) => {
+      const f = outputs[[cmd.command, ...cmd.args].join(' ')];
+      return (f ? await f() : { code: 1, stdout: '' }) as never;
+    });
+    t.d.limits = { ...t.d.limits, warmMs: 60 };
+    const reports = createProjectReports(t.d);
+    reports.warm(BRAIN);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.d.tools.run).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(reports.kept(BRAIN)).not.toBeNull());
+    expect(t.d.tools.run).toHaveBeenCalledTimes(3);
+    expect(most).toBe(1);
+  });
+
+  it('a tool the setup check found changed is read again, and only reports whose setup lines changed are rebuilt', async () => {
+    const t = await costly();
+    const node = () =>
+      t.run.mock.calls.filter((c) => c[0].command === 'node').length;
+    const before = node();
+    // The same lines again (another connection's line moved): nothing is rebuilt.
+    t.reports.setupChanged(
+      setupWith(...goodSetup().checks, check('ado:c9', 'refused')),
+    );
+    await t.quiet();
+    expect(t.since().builds).toBe(0);
+    // Node was installed or updated: read again, and every report that reads Node's line is rebuilt.
+    t.reports.setupChanged(
+      setupWith(
+        ...goodSetup().checks.map((c) =>
+          c.id === 'node' ? { ...c, detail: '23.0.0' } : c,
+        ),
+      ),
+    );
+    await t.quiet();
+    expect(t.since().builds).toBe(2);
+    expect(node()).toBe(before + 1);
+  });
+
+  it('an unreadable tool is kept two minutes for plain rebuilds, never for a fresh ask', async () => {
+    const t = await costly();
+    const az = () =>
+      t.run.mock.calls.filter((c) => c[0].command === 'az').length;
+    const before = az();
+    t.reports.brainChanged('b1');
+    await t.quiet();
+    expect(az()).toBe(before);
+    t.advance(2 * 60_000 + 1);
+    t.reports.brainChanged('b1');
+    await t.quiet();
+    expect(az()).toBe(before + 1);
+    await t.reports.report('b1', { fresh: true });
+    expect(az()).toBe(before + 2);
+  });
+});
+
 describe('reportsHear', () => {
   it('passes on the events a report reads, and no other', () => {
     const r = {
@@ -1400,6 +1670,7 @@ describe('reportsHear', () => {
       fetchesChanged: vi.fn(),
       changedAll: vi.fn(),
       botsChanged: vi.fn(),
+      setupChanged: vi.fn(),
     };
     reportsHear(r, 'brain:changed', { brainId: 'b1' });
     reportsHear(r, 'project:fetchChanged', { connectionId: CONN, states: {} });
@@ -1414,7 +1685,8 @@ describe('reportsHear', () => {
     reportsHear(r, 'tasks:changed', []);
     expect(r.brainChanged).toHaveBeenCalledWith('b1');
     expect(r.fetchesChanged).toHaveBeenCalledWith(CONN, {});
-    expect(r.changedAll).toHaveBeenCalledTimes(3);
+    expect(r.changedAll).toHaveBeenCalledTimes(2);
+    expect(r.setupChanged).toHaveBeenCalledWith(setupWith());
     expect(r.botsChanged).toHaveBeenCalledTimes(1);
   });
 });

@@ -12,6 +12,7 @@ import type { BotCardState } from '../../shared/botView';
 import type { Events } from '../../shared/ipc';
 import type { FetchState } from '../../shared/projectFetch';
 import {
+  compareVersions,
   knownTool,
   parseRange,
   rangeWords,
@@ -49,6 +50,7 @@ import {
   type RemoteReader,
 } from './remotes';
 import {
+  forgetToolVersion,
   readToolVersion,
   type ToolVersion,
   type ToolVersionDeps,
@@ -90,12 +92,26 @@ export type ProjectReportDeps = {
   /** A brain's report was built (or built again, or dropped): the window asks for it. */
   changed: (connectionId: string, brainId: string) => void;
   event: (name: 'project.report', props: Record<string, number>) => void;
-  /** Each part's time limit: reading the pages, and every other part (the remotes, the left-out list, the tools). */
-  limits?: { pagesMs?: number; partMs?: number };
+  /**
+   * Each part's time limit: reading the pages, and every other part (the remotes, the left-out list, the tools).
+   * `settleMs`: how long a rebuild from an event waits for the next event (a fetch's steps, a sync's changes) before
+   * it starts. `warmMs`: how long the New task screen's background build waits before it starts.
+   */
+  limits?: {
+    pagesMs?: number;
+    partMs?: number;
+    settleMs?: number;
+    warmMs?: number;
+  };
 };
 
 /** How many tools are read at once: each is a process, and Windows starts them one at a time. */
 export const TOOL_READS_AT_ONCE = 3;
+/** A rebuild from events starts once they have been quiet this long, and never later than `SETTLE_MOST_MS`. */
+const SETTLE_MS = 1000;
+const SETTLE_MOST_MS = 5000;
+/** The New task screen's background build waits this long: a person about to start a task gets the processes first. */
+const WARM_MS = 2000;
 const PAGES_MS = 10_000;
 /** Longer than one tool's own limit (the Azure CLI's 15 s and its grace) so a slow read still answers. */
 const PART_MS = 30_000;
@@ -408,40 +424,40 @@ const checkable = (n: Need): { tool: KnownTool; range: string } | null => {
   return tool && parseRange(n.range) ? { tool, range: n.range } : null;
 };
 
-/** The versions of the table's tools the repositories that are here need, each read once, a few at a time. */
+/**
+ * The versions of the table's tools the repositories that are here need, each read once, `atOnce` at a time. When the
+ * part runs out of time, the tools already read keep their answer; the others are not in the map.
+ */
 async function readTools(
   d: ProjectReportDeps,
   repos: PageRepo[],
-  fresh: boolean,
-): Promise<Map<string, ToolVersion> | null> {
+  o: { fresh: boolean; atOnce: number },
+): Promise<Map<string, ToolVersion>> {
   const ids = [
     ...new Set(
       repos.flatMap((r) => r.needs.flatMap((n) => checkable(n)?.tool.id ?? [])),
     ),
   ].sort();
-  if (!ids.length) return new Map();
-  return timed(
-    async () =>
-      new Map(
-        await mapLimit(
-          ids,
-          TOOL_READS_AT_ONCE,
-          async (id) =>
-            [
-              id,
-              await readToolVersion(d.tools, id, { fresh }).catch(
-                (): ToolVersion => ({ state: 'unreadable' }),
-              ),
-            ] as const,
-        ),
-      ),
+  const got = new Map<string, ToolVersion>();
+  if (!ids.length) return got;
+  await timed(
+    () =>
+      mapLimit(ids, o.atOnce, async (id) => {
+        got.set(
+          id,
+          await readToolVersion(d.tools, id, { fresh: o.fresh }).catch(
+            (): ToolVersion => ({ state: 'unreadable' }),
+          ),
+        );
+      }),
     d.limits?.partMs ?? PART_MS,
   );
+  return got;
 }
 
 function needLines(
   p: PageRepo,
-  versions: Map<string, ToolVersion> | null,
+  versions: Map<string, ToolVersion>,
   setup: SetupReport | null,
 ): ReportLine[] {
   const seen = new Map<string, number>();
@@ -471,14 +487,18 @@ function needLines(
     const { tool, range } = can;
     const words = rangeWords(range);
     const needs = `${p.name} needs ${tool.name}${words === 'any version' ? '' : ` ${words}`}.`;
-    const v = versions?.get(tool.id);
+    const v = versions.get(tool.id);
     const link = { kind: 'get-tool' as const, toolId: tool.id };
     if (v?.state === 'ok') {
-      const holds = satisfies(v.version, parseRange(range)!);
+      // Several side by side (the .NET SDKs): it holds when any does, and names the newest that does; else the newest.
+      const holding = (v.versions ?? [v.version])
+        .filter((x) => satisfies(x, parseRange(range)!))
+        .sort(compareVersions);
+      const holds = holding.length > 0;
       return {
         ...base,
         state: holds ? ('ok' as const) : ('missing' as const),
-        text: `${needs} This computer has ${v.version}.`,
+        text: `${needs} This computer has ${holds ? holding.at(-1) : v.version}.`,
         fix: holds ? null : link,
       };
     }
@@ -637,10 +657,28 @@ const botStates = async (
 
 // --- The report -----------------------------------------------------------------------------------------------
 
+/** What a report reads of the setup check: the connection's sign-in line, the agents, and Git, Node and the Azure CLI. */
+function setupPrint(setup: SetupReport | null, connectionId: string): string {
+  const read = (setup?.checks ?? []).filter(
+    (c) =>
+      c.id === `ado:${connectionId}` ||
+      isAgentKind(c.id) ||
+      SETUP_TOOLS.includes(c.id),
+  );
+  return JSON.stringify(
+    read.map((c) => [c.id, c.state, c.detail, c.hint ?? null]),
+  );
+}
+
+/** The table's tools the setup check also reads (and installs). */
+const SETUP_TOOLS: readonly string[] = ['git', 'node', 'az'];
+
 /** A report as built, with the bot ids its project page expects (the bots line is refreshed alone from them). */
 type Built = {
   report: ProjectReport | null;
   bots: string[];
+  /** The setup check's report it read (`setupPrint`), so a change of other lines rebuilds nothing. */
+  setupSeen?: string;
   /** The brain is gone, archived or without its connection: its kept report is dropped. */
   gone?: boolean;
 };
@@ -654,15 +692,18 @@ type Built = {
 export async function buildProjectReport(
   d: ProjectReportDeps,
   brainId: string,
-  o: { fresh?: boolean; asked?: boolean } = {},
+  o: BuildOptions = {},
 ): Promise<ProjectReport | null> {
   return (await build(d, brainId, o)).report;
 }
 
+/** `oneAtATime`: the tools are read one after another (the New task screen's background build). */
+type BuildOptions = { fresh?: boolean; asked?: boolean; oneAtATime?: boolean };
+
 async function build(
   d: ProjectReportDeps,
   brainId: string,
-  o: { fresh?: boolean; asked?: boolean },
+  o: BuildOptions,
 ): Promise<Built> {
   const brain = tried(() => d.brain(brainId));
   if (!brain) return { report: null, bots: [], gone: true };
@@ -688,7 +729,11 @@ async function build(
     () => (d.pages ?? readShelliePages)(brain.path),
     d.limits?.pagesMs ?? PAGES_MS,
   );
-  const finish = (lines: ReportLine[], bots: string[] = []): Built => {
+  const finish = (
+    lines: ReportLine[],
+    setup: SetupReport | null,
+    bots: string[] = [],
+  ): Built => {
     const report: ProjectReport = {
       connectionId,
       brainId: brain.id,
@@ -697,19 +742,24 @@ async function build(
       summary: reportSummary(lines),
     };
     if (o.asked) sendEvent(d, lines);
-    return { report, bots };
+    return { report, bots, setupSeen: setupPrint(setup, connectionId) };
   };
-  if (!pages)
-    return finish([
-      {
-        id: 'pages',
-        about: 'pages',
-        state: 'unknown',
-        text: "The project's pages could not be checked.",
-        fix: null,
-      },
-      signInLine(connectionId, (await setupRead).signIn, null, signInName),
-    ]);
+  if (!pages) {
+    const read = await setupRead;
+    return finish(
+      [
+        {
+          id: 'pages',
+          about: 'pages',
+          state: 'unknown',
+          text: "The project's pages could not be checked.",
+          fix: null,
+        },
+        signInLine(connectionId, read.signIn, null, signInName),
+      ],
+      read.setup,
+    );
+  }
   if (pages.project === null) return { report: null, bots: [] };
 
   const project = readProjectPage(pages.project);
@@ -735,11 +785,13 @@ async function build(
   }
   const pagesFit = pagesLine(project.ok, broken, repos.length);
   // A page that does not fit: nothing that depends on the pages is said.
-  if (pagesFit.state !== 'ok' || !facts)
-    return finish([
-      pagesFit,
-      signInLine(connectionId, (await setupRead).signIn, facts, signInName),
-    ]);
+  if (pagesFit.state !== 'ok' || !facts) {
+    const read = await setupRead;
+    return finish(
+      [pagesFit, signInLine(connectionId, read.signIn, facts, signInName)],
+      read.setup,
+    );
+  }
 
   // The connection's own folders first: one of them stands for an identity two folders share.
   const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
@@ -763,7 +815,10 @@ async function build(
   const withRepo = (l: ReportLine, repoIds: string[] | undefined): ReportLine =>
     repoIds?.length ? { ...l, repoIds } : l;
   const [versions, { setup, signIn }, bots] = await Promise.all([
-    readTools(d, present, !!o.fresh),
+    readTools(d, present, {
+      fresh: !!o.fresh,
+      atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
+    }),
     setupRead,
     facts.bots.length ? botStates(d, brain) : null,
   ]);
@@ -780,7 +835,7 @@ async function build(
     agentLine(setup),
   ];
   if (facts.bots.length) lines.push(botsLine(facts.bots, bots));
-  return finish(lines, facts.bots);
+  return finish(lines, setup, facts.bots);
 }
 
 function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
@@ -806,6 +861,7 @@ function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
 type Next = {
   fresh: boolean;
   asked: boolean;
+  oneAtATime?: boolean;
   done: Promise<ProjectReport | null>;
   resolve: (r: ProjectReport | null | Promise<ProjectReport | null>) => void;
 };
@@ -831,6 +887,14 @@ type Kept = {
   botsAgain: boolean;
   /** The connection's fetch states last seen, without their progress: only a change of state rebuilds. */
   fetchesSeen: string | null;
+  /** The setup check's lines the last build read (`setupPrint`). */
+  setupSeen: string | null;
+  /** The build under way is a fresh one: it re-probes the sign-in and reads the newest setup report itself. */
+  freshRun: boolean;
+  /** A rebuild from events, waiting for them to be quiet: when the first came, and its timer. */
+  settle: { since: number; timer: ReturnType<typeof setTimeout> } | null;
+  /** The New task screen's background build, waiting to start. */
+  warm: ReturnType<typeof setTimeout> | null;
 };
 
 export type ProjectReports = ReturnType<typeof createProjectReports>;
@@ -851,11 +915,15 @@ export function createProjectReports(d: ProjectReportDeps) {
       tried(() => d.changed(k.connectionId!, brainId));
   };
 
+  /** The setup check's report last heard: which of its tool lines changed. */
+  let setupHeard: SetupReport | null = null;
+
   const apply = (brainId: string, k: Kept, seq: number, b: Built) => {
     if (seq < k.applied) return;
     k.applied = seq;
     k.report = b.report;
     k.bots = b.bots;
+    if (b.setupSeen !== undefined) k.setupSeen = b.setupSeen;
     k.built = true;
     k.builtAt = d.now();
     if (b.report) k.connectionId = b.report.connectionId;
@@ -864,12 +932,22 @@ export function createProjectReports(d: ProjectReportDeps) {
     if (b.gone && kept.get(brainId) === k && !k.next) kept.delete(brainId);
   };
 
+  /** No rebuild waits any more: one starts now. */
+  const unwait = (k: Kept) => {
+    if (k.settle) clearTimeout(k.settle.timer);
+    if (k.warm) clearTimeout(k.warm);
+    k.settle = null;
+    k.warm = null;
+  };
+
   const start = (
     brainId: string,
     k: Kept,
-    o: { fresh: boolean; asked: boolean },
+    o: { fresh: boolean; asked: boolean; oneAtATime?: boolean },
   ): Promise<ProjectReport | null> => {
+    unwait(k);
     k.stale = false;
+    k.freshRun = o.fresh;
     const seq = ++k.seq;
     const run = build(d, brainId, o)
       .then((b) => apply(brainId, k, seq, b))
@@ -879,6 +957,7 @@ export function createProjectReports(d: ProjectReportDeps) {
       .then(() => k.report)
       .finally(() => {
         k.building = null;
+        k.freshRun = false;
         const next = k.next;
         k.next = null;
         if (next) next.resolve(start(brainId, k, next));
@@ -917,6 +996,10 @@ export function createProjectReports(d: ProjectReportDeps) {
         applied: 0,
         botsAgain: false,
         fetchesSeen: null,
+        setupSeen: null,
+        freshRun: false,
+        settle: null,
+        warm: null,
       };
       kept.set(brainId, k);
     }
@@ -926,13 +1009,32 @@ export function createProjectReports(d: ProjectReportDeps) {
   /** Built longer ago than the keep: still given, and built again behind it. */
   const old = (k: Kept) => k.built && d.now() - k.builtAt > REPORT_KEEP_MS;
 
+  /**
+   * Something the report reads changed: rebuilt once the events have been quiet for `settleMs` (a fetch's steps and
+   * a sync's changes come in bursts), and never later than `SETTLE_MOST_MS` after the first; after the build under
+   * way when one runs. A view that asks meanwhile gets it built at once.
+   */
   const changed = (brainId: string): void => {
     const k = kept.get(brainId);
     // Never asked for: built when it is.
     if (!k) return;
     k.stale = true;
-    if (k.building) void queue(k, false, false);
-    else void start(brainId, k, { fresh: false, asked: false });
+    if (k.building) return void queue(k, false, false);
+    const now = Date.now();
+    const since = k.settle?.since ?? now;
+    if (k.settle) clearTimeout(k.settle.timer);
+    const wait = Math.max(
+      0,
+      Math.min(d.limits?.settleMs ?? SETTLE_MS, since + SETTLE_MOST_MS - now),
+    );
+    k.settle = {
+      since,
+      timer: setTimeout(() => {
+        k.settle = null;
+        if (k.building) void queue(k, false, false);
+        else void start(brainId, k, { fresh: false, asked: false });
+      }, wait),
+    };
   };
 
   /** The bots line alone, from the bots' states now: the report is told only when the line changed. */
@@ -985,16 +1087,47 @@ export function createProjectReports(d: ProjectReportDeps) {
      */
     warm(brainId: string): void {
       const k = entry(brainId);
-      if (k.building || (k.built && !old(k))) return;
-      void start(brainId, k, { fresh: false, asked: false });
+      if (k.building || k.warm || (k.built && !old(k))) return;
+      // After a short wait, reading one tool at a time: the person is about to start a task.
+      k.warm = setTimeout(() => {
+        k.warm = null;
+        if (k.building || (k.built && !old(k))) return;
+        void start(brainId, k, {
+          fresh: false,
+          asked: false,
+          oneAtATime: true,
+        });
+      }, d.limits?.warmMs ?? WARM_MS);
     },
     /** The last report built, or null; never starts a build. */
     kept: (brainId: string): ProjectReport | null =>
       kept.get(brainId)?.report ?? null,
     changed,
-    /** Something every report reads changed: a sign-in, the setup check, the registered repositories. */
+    /** Something every report reads changed: the connections, the registered repositories. */
     changedAll(): void {
       for (const id of kept.keys()) changed(id);
+    },
+    /**
+     * The setup check's report changed: a tool it reads that changed is read again, and only the reports whose lines
+     * of it changed are rebuilt (never one a fresh build is making: it read the newest itself).
+     */
+    setupChanged(setup: SetupReport): void {
+      for (const id of SETUP_TOOLS) {
+        const was = setupHeard?.checks.find((c) => c.id === id);
+        const now = setup.checks.find((c) => c.id === id);
+        if (
+          setupHeard &&
+          JSON.stringify([was?.state, was?.detail]) !==
+            JSON.stringify([now?.state, now?.detail])
+        )
+          tried(() => forgetToolVersion(d.tools, id));
+      }
+      setupHeard = setup;
+      for (const [id, k] of kept) {
+        if (k.freshRun || k.connectionId === null) continue;
+        if (k.setupSeen === setupPrint(setup, k.connectionId)) continue;
+        changed(id);
+      }
     },
     /** The bots changed (or a bot pass ran): only the bots lines, never the tools. */
     botsChanged(): void {
@@ -1033,7 +1166,11 @@ export function createProjectReports(d: ProjectReportDeps) {
 export function reportsHear<K extends keyof Events>(
   reports: Pick<
     ProjectReports,
-    'brainChanged' | 'fetchesChanged' | 'changedAll' | 'botsChanged'
+    | 'brainChanged'
+    | 'fetchesChanged'
+    | 'changedAll'
+    | 'botsChanged'
+    | 'setupChanged'
   >,
   event: K,
   payload: Events[K],
@@ -1043,11 +1180,9 @@ export function reportsHear<K extends keyof Events>(
   else if (event === 'project:fetchChanged') {
     const p = payload as Events['project:fetchChanged'];
     reports.fetchesChanged(p.connectionId, p.states);
-  } else if (
-    event === 'setup:changed' ||
-    event === 'connections:changed' ||
-    event === 'repos:changed'
-  )
+  } else if (event === 'setup:changed')
+    reports.setupChanged(payload as Events['setup:changed']);
+  else if (event === 'connections:changed' || event === 'repos:changed')
     reports.changedAll();
   // Sent at the end of every bot pass and when a run starts or ends: the bots line alone.
   else if (event === 'bot:changed') reports.botsChanged();

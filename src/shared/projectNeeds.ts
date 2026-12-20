@@ -92,6 +92,14 @@ function compare(a: Parts, b: Parts): number {
   return 0;
 }
 
+/** Orders two versions by their numeric parts (`sort(compareVersions)` puts the newest last); a non-version first. */
+export function compareVersions(a: string, b: string): number {
+  const pa = versionParts(a);
+  const pb = versionParts(b);
+  if (!pa || !pb) return Number(!!pa) - Number(!!pb);
+  return compare(pa, pb);
+}
+
 /** The first version past every version that starts with `parts` at `index`: [3, 11] at 1 is [3, 12]. */
 const bump = (parts: Parts, index: number): Parts => [
   ...parts.slice(0, index),
