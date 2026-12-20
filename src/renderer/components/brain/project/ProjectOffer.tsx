@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ProjectView } from '../../../../shared/projectView';
 import { api } from '../../../api';
+import { isLeftOut, readLeftOut } from './leftOut';
 
-/** The project page is missing, or this computer has repositories the brain lacks, and Shellie could propose them. */
-const offers = (v: ProjectView): boolean =>
-  v.ready &&
-  ((v.project.state === 'proposed' && v.project.facts !== null) ||
-    v.repositories.some((r) => r.state === 'proposed'));
+/**
+ * The project page is missing, or this computer has repositories the brain lacks, and Shellie could propose them. A
+ * repository the person left out on this computer does not count.
+ */
+const offers = (v: ProjectView, brainId: string): boolean => {
+  if (!v.ready) return false;
+  if (v.project.state === 'proposed' && v.project.facts !== null) return true;
+  const out = readLeftOut(brainId);
+  return v.repositories.some(
+    (r) => r.state === 'proposed' && !isLeftOut(r, out),
+  );
+};
 
 /** The read the offer started, by brain, for the Project view to take when it is opened soon after. */
 const started = new Map<string, { read: Promise<ProjectView>; at: number }>();
@@ -27,7 +35,10 @@ export function takeOfferRead(brainId: string): Promise<ProjectView> | null {
 export function useProjectOffer(brainId: string, enabled: boolean) {
   const [offer, setOffer] = useState(false);
   // The Project view reports each view it reads (after a save too): the offer follows it without a read of its own.
-  const follow = useCallback((v: ProjectView) => setOffer(offers(v)), []);
+  const follow = useCallback(
+    (v: ProjectView) => setOffer(offers(v, brainId)),
+    [brainId],
+  );
   useEffect(() => {
     if (!enabled) {
       setOffer(false);
@@ -37,7 +48,7 @@ export function useProjectOffer(brainId: string, enabled: boolean) {
     const read = api().invoke('brain:project:get', brainId);
     started.set(brainId, { read, at: Date.now() });
     read.then(
-      (v) => live && setOffer(offers(v)),
+      (v) => live && setOffer(offers(v, brainId)),
       () => live && setOffer(false),
     );
     return () => {

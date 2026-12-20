@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import {
   projectView,
+  repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
 import {
@@ -101,6 +102,32 @@ describe('useProjectOffer', () => {
     renderHook(() => useProjectOffer('b9', true));
     expect(takeOfferRead('b9')).not.toBeNull();
     expect(takeOfferRead('b9')).toBeNull();
+  });
+
+  it('does not count a repository left out on this computer', async () => {
+    localStorage.setItem(
+      'shellie.brain.project.leftOut.b1',
+      JSON.stringify(['github.com/acme/scratch']),
+    );
+    installFakeApi({
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(),
+            viewRepo({
+              state: 'proposed',
+              path: 'wiki/shellie-repo-scratch.md',
+              facts: repoFacts({
+                address: 'https://github.com/acme/scratch.git',
+              }),
+            }),
+          ],
+        }),
+    });
+    const { result } = renderHook(() => useProjectOffer('b1', true));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(result.current.offer).toBe(false);
+    localStorage.clear();
   });
 
   it('offers nothing when the read fails', async () => {

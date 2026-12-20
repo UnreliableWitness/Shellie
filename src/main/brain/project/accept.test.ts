@@ -85,12 +85,15 @@ type Item = {
   base?: RepositoryFacts | null;
   path?: string;
   summary?: string;
+  summaryBase?: string | null;
 };
 /** A save item as the view sends it: the path the view showed, the facts it showed as `base` (none: a proposal). */
 const item = (i: Item) => ({
   summary: '',
   base: null,
   path: pageOf(i.facts.address),
+  // By default the person left the summary as the view showed it: unchanged against a page that was there.
+  summaryBase: i.base ? (i.summary ?? '') : null,
   ...i,
 });
 const save = (input: {
@@ -177,6 +180,85 @@ describe('saveProjectPages', () => {
     expect(after).toContain('Ask Bram before changing the schema.');
     expect(after).toContain('role: reference');
     expect(after).toContain('defaultBranch: develop');
+  });
+
+  describe('the summary, merged like a field', () => {
+    const SUMMARY = /^summary: (.*)$/m;
+    const summaryNow = async () => SUMMARY.exec(await read(API))?.[1];
+    /** The page with summary "The API."; then a colleague changes it to "The shop API.". */
+    const colleagueSummary = async () => {
+      await save({
+        repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
+      });
+      await save({
+        repositories: [
+          {
+            name: 'api',
+            base: facts(),
+            facts: facts(),
+            summary: 'The shop API.',
+            summaryBase: 'The API.',
+          },
+        ],
+      });
+    };
+
+    it('keeps a colleague’s summary when the person did not change it', async () => {
+      await colleagueSummary();
+      await save({
+        repositories: [
+          {
+            name: 'api',
+            base: facts(),
+            facts: facts({ role: 'sample' }),
+            summary: 'The API.',
+            summaryBase: 'The API.',
+          },
+        ],
+      });
+      expect(await summaryNow()).toBe('The shop API.');
+      expect(await read(API)).toContain('role: sample');
+    });
+
+    it('writes the person’s summary when only they changed it', async () => {
+      await save({
+        repositories: [{ name: 'api', summary: 'The API.', facts: facts() }],
+      });
+      await save({
+        repositories: [
+          {
+            name: 'api',
+            base: facts(),
+            facts: facts(),
+            summary: 'Orders and payments.',
+            summaryBase: 'The API.',
+          },
+        ],
+      });
+      expect(await summaryNow()).toBe('Orders and payments.');
+    });
+
+    it('refuses when both changed it to different texts, naming the repository and description', async () => {
+      await colleagueSummary();
+      const n = (await commits()).length;
+      await expect(
+        save({
+          repositories: [
+            {
+              name: 'api',
+              base: facts(),
+              facts: facts(),
+              summary: 'Orders and payments.',
+              summaryBase: 'The API.',
+            },
+          ],
+        }),
+      ).rejects.toThrow(
+        "api's description changed while you were editing. Open it again.",
+      );
+      expect(await commits()).toHaveLength(n);
+      expect(await summaryNow()).toBe('The shop API.');
+    });
   });
 
   describe('a colleague’s change to a field since the view', () => {

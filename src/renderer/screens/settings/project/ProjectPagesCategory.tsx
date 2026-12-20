@@ -15,6 +15,7 @@ import {
 } from '../../../components/settings/SettingRow';
 import { useActiveBrains, useBrainQuery } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
+import { Failed } from '../../../components/ui/LoadState';
 
 const ROLE: Record<RepositoryRole, string> = {
   work: 'Work',
@@ -86,10 +87,11 @@ export function ProjectPagesCategory({
     [brainId],
   );
   // Asked only while this scope is shown: it looks at the repositories' remotes.
-  const { value: view } = useBrainQuery<ProjectView>(
-    active && ready ? load : null,
-    brainId,
-  );
+  const {
+    value: view,
+    error: failed,
+    reload,
+  } = useBrainQuery<ProjectView>(active && ready ? load : null, brainId);
   const names = view
     ? repositoryNames(view.repositories)
     : new Map<string, string>();
@@ -136,6 +138,9 @@ export function ProjectPagesCategory({
             : 'This brain’s skills are older than the project view needs.'
         }
       >
+        {failed && !view && (
+          <Failed what="The project could not be read." onRetry={reload} />
+        )}
         {view && (
           <PageRow
             label="Project"

@@ -76,6 +76,7 @@ const SaveSchema = z.object({
       name: text,
       path: text,
       summary: text,
+      summaryBase: text.nullable(),
       facts: RepositoryFactsSchema,
       base: RepositoryFactsSchema.nullable(),
     }),
@@ -169,6 +170,29 @@ function mergeFacts<F extends object>(
       );
   }
   return out;
+}
+
+/**
+ * The one-line description to write, merged like a field (`fieldWords` has none for it, so it is named here): the
+ * person's where only they changed it since `base`, the page's where only a colleague did; both changed to different
+ * texts refuses the save. `now` null: there is no page to keep it of.
+ */
+function mergeSummary(
+  label: string,
+  base: string | null,
+  now: string | null,
+  next: string,
+): string {
+  if (now === null) return next;
+  const b = base?.trim();
+  const n = now.trim();
+  if (n === b) return next;
+  if (next === b) return n;
+  if (next !== n)
+    throw new Error(
+      `${label}'s description changed while you were editing. Open it again.`,
+    );
+  return next;
 }
 
 const yyyymmdd = (d: Date) =>
@@ -321,12 +345,18 @@ export function saveProjectPages(
         i.facts,
       );
       if (facts.role) roles[facts.role]++;
+      const summary = mergeSummary(
+        i.label,
+        i.summaryBase,
+        was === null ? null : (summaryOf(was) ?? ''),
+        i.summary.trim(),
+      );
       out.push({
         rel: i.rel,
         was,
         text: built(i.label, () =>
           writeRepositoryPage(title, facts, {
-            summary: i.summary.trim() || `The ${title} repository.`,
+            summary: summary || `The ${title} repository.`,
             body: was !== null ? bodyOf(was) : `# ${title}\n`,
             today,
             ...(was !== null && { existing: was }),

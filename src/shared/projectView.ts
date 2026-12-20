@@ -44,7 +44,7 @@ export type ProjectView = {
 
 /**
  * What a person saves. Each page carries `base`: the facts the view showed for it (`facts` of a `there` page, null for
- * a proposed or broken one). Per field, a change only a colleague made since stays, a change only the person made is
+ * a proposed or broken one; `summaryBase` likewise for a repository's summary). Per field, a change only a colleague made since stays, a change only the person made is
  * written, and a field both changed to different values refuses the save. A repository also carries the `path` the
  * view showed: the save is refused when the page would now be written elsewhere.
  */
@@ -58,5 +58,10 @@ export type ProjectSave = {
     facts: RepositoryFacts;
     base: RepositoryFacts | null;
     summary: string;
+    /**
+     * The summary the view showed when editing started (null for a proposed page): merged like a field, so a
+     * colleague's newer summary is kept when the person did not change it, and both changing it refuses the save.
+     */
+    summaryBase: string | null;
   }[];
 };

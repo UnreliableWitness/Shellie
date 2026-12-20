@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { projectReady } from '../../../../shared/brain';
 import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
-import type {
-  ProjectFacts,
-  RepositoryFacts,
+import {
+  RELATIONS,
+  type ProjectFacts,
+  type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import type {
   ProjectSave,
@@ -21,6 +22,7 @@ import {
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
+import { identityOf, isLeftOut, readLeftOut, setLeftOut } from './leftOut';
 import { ownName, repositoryNames } from './repositoryNames';
 
 export { ownName } from './repositoryNames';
@@ -39,43 +41,94 @@ const folderName = (folder: string) =>
 
 /**
  * A person's edit of one repository card: what they made of it (`draft`), what the card showed when they started
- * (`start`), and the facts that page had then (`base`, null when it was not in the brain). A reload of the view never
- * changes an edit; only Load again lays it over the new facts.
+ * (`start`), and what that page had then (`base` and `summaryBase`, null when it was not in the brain). A reload of the
+ * view never changes an edit; only Load again lays it over the new facts.
  */
 type Edit = {
   draft: RepositoryDraft;
   start: RepositoryDraft;
   base: RepositoryFacts | null;
+  summaryBase: string | null;
 };
 
-const startOf = (
-  r: ProjectViewRepository,
-): Pick<Edit, 'start' | 'base'> | null => {
+const startOf = (r: ProjectViewRepository): Omit<Edit, 'draft'> | null => {
   const start = draftOf(r);
-  return start && { start, base: r.state === 'there' ? r.facts : null };
+  const there = r.state === 'there';
+  return (
+    start && {
+      start,
+      base: there ? r.facts : null,
+      summaryBase: there ? r.summary : null,
+    }
+  );
 };
+
+const changed = (a: unknown, b: unknown) =>
+  JSON.stringify(a) !== JSON.stringify(b);
+
+/** A list laid over: the new one, plus what the person added and minus what they removed against where they started. */
+function layList<T>(fresh: T[], mine: T[], start: T[]): T[] {
+  const key = (x: T) => JSON.stringify(x);
+  const had = new Set(start.map(key));
+  const has = new Set(mine.map(key));
+  const removed = new Set(start.map(key).filter((k) => !has.has(k)));
+  const out = fresh.filter((x) => !removed.has(key(x)));
+  const seen = new Set(out.map(key));
+  for (const x of mine)
+    if (!had.has(key(x)) && !seen.has(key(x))) {
+      out.push(x);
+      seen.add(key(x));
+    }
+  return out;
+}
 
 /**
- * Load again: the fields the person changed keep their value, every other one takes the page's new facts, and the new
- * facts become the base. Null when the page has no facts to edit now (broken) or nothing of the edit is left.
+ * Load again: the person's changes laid over the page's new facts, which become the base. A value keeps the person's
+ * when they changed it; a list (needs, relations) keeps what they added and removed, nothing more, so a colleague's
+ * removal stays removed. A relation to a repository no longer in the brain (`inBrain`) is left out and named in
+ * `dropped`. `edit` null when the page has no facts to edit now (broken) or nothing of the edit is left.
  */
-function rebase(edit: Edit, r: ProjectViewRepository): Edit | null {
+function rebase(
+  edit: Edit,
+  r: ProjectViewRepository,
+  inBrain: Set<string>,
+): { edit: Edit | null; dropped: string[] } {
   const fresh = startOf(r);
-  if (!fresh) return null;
-  const changed = <T,>(a: T, b: T) => JSON.stringify(a) !== JSON.stringify(b);
+  if (!fresh) return { edit: null, dropped: [] };
   const facts = { ...fresh.start.facts } as Record<string, unknown>;
   const mine = edit.draft.facts as Record<string, unknown>;
   const was = edit.start.facts as Record<string, unknown>;
-  for (const key of Object.keys(mine))
-    if (changed(mine[key], was[key])) facts[key] = mine[key];
+  for (const key of Object.keys(mine)) {
+    if (!changed(mine[key], was[key])) continue;
+    facts[key] = Array.isArray(mine[key])
+      ? layList(facts[key] as unknown[], mine[key], was[key] as unknown[])
+      : mine[key];
+  }
+  const dropped = new Set<string>();
+  for (const key of RELATIONS) {
+    const list = facts[key] as string[];
+    for (const p of list) if (!inBrain.has(p)) dropped.add(p);
+    facts[key] = list.filter((p) => inBrain.has(p)).sort();
+  }
   const draft: RepositoryDraft = {
     facts: facts as RepositoryFacts,
     summary: changed(edit.draft.summary, edit.start.summary)
       ? edit.draft.summary
       : fresh.start.summary,
   };
-  return same(draft, fresh.start) ? null : { ...fresh, draft };
+  return {
+    edit: same(draft, fresh.start) ? null : { ...fresh, draft },
+    dropped: [...dropped],
+  };
 }
+
+/** The quiet line after Load again left out relations to repositories no longer in the brain. */
+const droppedWords = (names: string[]) =>
+  names
+    .map(
+      (n) => `${n} is no longer in the brain, so that relation was left out.`,
+    )
+    .join(' ');
 
 /** A refusal Load again can help with: the page changed or went away while the person edited it. */
 const LOAD_AGAIN = /while you were editing|was removed|(open|load) it again/i;
@@ -87,11 +140,12 @@ const LOAD_AGAIN = /while you were editing|was removed|(open|load) it again/i;
 const saved = (
   r: ProjectViewRepository,
   d: RepositoryDraft,
-  base: RepositoryFacts | null,
+  from: Omit<Edit, 'draft' | 'start'>,
 ): ProjectSave['repositories'][number] => ({
   name: ownName(r),
   path: r.path,
-  base,
+  base: from.base,
+  summaryBase: from.summaryBase?.trim() ?? null,
   summary: d.summary.trim(),
   facts: {
     ...d.facts,
@@ -144,12 +198,24 @@ export function BrainProject({
   } = useBrainQuery<ProjectView>(ready ? load : null, brainId);
   // The person's edits, by page path; a card without one shows the view's facts.
   const [edits, setEdits] = useState<Record<string, Edit>>({});
+  // The edits as last rendered, for the effect that lays them over a new view.
+  const editsNow = useRef(edits);
+  editsNow.current = edits;
   const [busy, setBusy] = useState<string | null>(null);
   const [problems, setProblems] = useState<Record<string, string>>({});
   // What a save said beside "saved", by key (the index does not list the page yet): one quiet line under the card.
   const [notes, setNotes] = useState<Record<string, string>>({});
-  // What waits for the next view, by key: a saved edit to drop, or an edit to lay over the new facts (Load again).
-  const waiting = useRef<Record<string, 'saved' | 'rebase'>>({});
+  // What waits for the next view, by key: a saved edit to drop, or an edit to lay over the new facts (Load again, with
+  // the names the repositories had then, to name one that is gone).
+  const waiting = useRef<
+    Record<
+      string,
+      { kind: 'saved' } | { kind: 'rebase'; names: Map<string, string> }
+    >
+  >({});
+  // Proposed repositories left out on this computer (by identity), and whether they are shown anyway.
+  const [leftOut, setLeftOutIds] = useState(() => readLeftOut(brainId));
+  const [showLeftOut, setShowLeftOut] = useState(false);
   // When the view shown was read: a failed read again says from when.
   const [at, setAt] = useState(() => new Date());
   useEffect(() => {
@@ -159,18 +225,29 @@ export function BrainProject({
     const w = waiting.current;
     if (Object.keys(w).length === 0) return;
     waiting.current = {};
-    setEdits((e) => {
-      const next = { ...e };
-      for (const [key, what] of Object.entries(w)) {
-        const edit = next[key];
-        if (!edit) continue;
-        const r = view.repositories.find((x) => x.path === key);
-        const rebased = what === 'rebase' && r ? rebase(edit, r) : null;
-        if (rebased) next[key] = rebased;
+    const inBrain = new Set(
+      view.repositories
+        .filter((x) => x.state !== 'proposed')
+        .map((x) => x.path),
+    );
+    const said: Record<string, string> = {};
+    const next = { ...editsNow.current };
+    for (const [key, what] of Object.entries(w)) {
+      const edit = next[key];
+      if (!edit) continue;
+      const r = view.repositories.find((x) => x.path === key);
+      if (what.kind === 'rebase' && r) {
+        const out = rebase(edit, r, inBrain);
+        if (out.edit) next[key] = out.edit;
         else delete next[key];
-      }
-      return next;
-    });
+        if (out.dropped.length)
+          said[key] = droppedWords(
+            out.dropped.map((p) => what.names.get(p) ?? 'A repository'),
+          );
+      } else delete next[key];
+    }
+    setEdits(next);
+    if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
   }, [view]);
 
   if (!ready || view?.ready === false)
@@ -203,7 +280,7 @@ export function BrainProject({
       const r = await api().invoke('brain:project:save', brainId, body);
       if (r.note) setNotes((n) => ({ ...n, [key]: r.note! }));
       // The edit stays until the new view shows what was saved.
-      waiting.current[key] = 'saved';
+      waiting.current[key] = { kind: 'saved' };
       reload();
     } catch (e) {
       setProblems((p) => ({
@@ -217,7 +294,13 @@ export function BrainProject({
   /** After a refusal about a colleague's change: the view is read anew and the edit laid over its facts. */
   const loadAgain = (key: string) => {
     setProblems((p) => without(p, key));
-    waiting.current[key] = 'rebase';
+    setNotes((n) => without(n, key));
+    waiting.current[key] = {
+      kind: 'rebase',
+      names: new Map(
+        view.repositories.map((r) => [r.path, names.get(r.path) ?? r.name]),
+      ),
+    };
     reload();
   };
   const loadAgainFor = (key: string) =>
@@ -228,6 +311,15 @@ export function BrainProject({
     trackBrain('project-open-page');
     onOpenPage(path);
   };
+  /** Leave out (or propose again) a proposed repository on this computer; the header's offer follows. */
+  const leave = (r: ProjectViewRepository, out: boolean) => {
+    const id = identityOf(r);
+    if (!id) return;
+    trackBrain(out ? 'project-leave-out' : 'project-propose-again');
+    setLeftOut(brainId, id, out);
+    setLeftOutIds(readLeftOut(brainId));
+    onView?.(view);
+  };
 
   const project = view.project;
   const names = repositoryNames(view.repositories);
@@ -236,6 +328,7 @@ export function BrainProject({
     name: names.get(r.path) ?? r.name,
   }));
   const inBrain = repositories.filter((r) => r.state !== 'proposed');
+  const outHere = repositories.filter((r) => isLeftOut(r, leftOut));
   const original = new Map(view.repositories.map((r) => [r.path, r]));
 
   return (
@@ -350,6 +443,8 @@ export function BrainProject({
         </p>
       )}
       {repositories.map((r) => {
+        const out = isLeftOut(r, leftOut);
+        if (out && !showLeftOut) return null;
         const edit = edits[r.path];
         const draft = edit?.draft ?? draftOf(r);
         const others = inBrain
@@ -379,23 +474,34 @@ export function BrainProject({
               })
             }
             onUndo={() => setEdits((e) => without(e, r.path))}
-            onSave={() =>
-              draft &&
-              void save(r.path, {
-                repositories: [
-                  saved(
-                    raw,
-                    draft,
-                    edit ? edit.base : (startOf(raw)?.base ?? null),
-                  ),
-                ],
-              })
-            }
+            onSave={() => {
+              const from = edit ?? startOf(raw);
+              if (draft && from)
+                void save(r.path, { repositories: [saved(raw, draft, from)] });
+            }}
+            leftOut={r.state === 'proposed' ? out : undefined}
+            onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}
             onLoadAgain={loadAgainFor(r.path)}
           />
         );
       })}
+
+      {outHere.length > 0 && (
+        <p className="brain-project-note muted small">
+          {outHere.length === 1
+            ? '1 repository left out.'
+            : `${outHere.length} repositories left out.`}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-expanded={showLeftOut}
+            onClick={() => setShowLeftOut((v) => !v)}
+          >
+            {showLeftOut ? 'Hide' : 'Show'}
+          </button>
+        </p>
+      )}
 
       {view.notProposed.length > 0 && (
         <section className="brain-project-card" aria-label="Not proposed">

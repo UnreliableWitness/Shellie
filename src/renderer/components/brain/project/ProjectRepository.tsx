@@ -67,6 +67,8 @@ export function ProjectRepository({
   onSave,
   onOpenPage,
   onLoadAgain,
+  leftOut,
+  onLeaveOut,
 }: {
   repo: ProjectViewRepository;
   /** What is shown: the person's edit, else the view's facts; null for a broken page. */
@@ -86,6 +88,9 @@ export function ProjectRepository({
   onOpenPage: () => void;
   /** Offered only after a refusal that reading the page again can help with. */
   onLoadAgain?: () => void;
+  /** For a proposed repository: whether it is left out on this computer (Leave out, Propose again). */
+  leftOut?: boolean;
+  onLeaveOut?: (out: boolean) => void;
 }) {
   const id = useId();
   // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
@@ -298,6 +303,15 @@ export function ProjectRepository({
                 </button>
                 {facts.role === null && (
                   <span className="muted small">Choose a role first.</span>
+                )}
+                {leftOut !== undefined && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onLeaveOut?.(!leftOut)}
+                  >
+                    {leftOut ? 'Propose again' : 'Leave out'}
+                  </button>
                 )}
               </>
             ) : (

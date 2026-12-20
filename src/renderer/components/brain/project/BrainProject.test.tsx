@@ -200,6 +200,7 @@ describe('BrainProject', () => {
             name: 'docs-sample',
             path: 'wiki/shellie-repo-docs-sample.md',
             base: null,
+            summaryBase: null,
             summary: 'Shows the API in use.',
             facts: repoFacts({
               address: 'https://github.com/acme/docs-sample.git',
@@ -254,6 +255,7 @@ describe('BrainProject', () => {
           name: 'api',
           path: 'wiki/shellie-repo-api.md',
           base: repoFacts(),
+          summaryBase: 'The shop backend.',
           summary: 'The shop backend.',
           facts: repoFacts({
             dependsOnRepository: ['wiki/shellie-repo-web.md'],
@@ -395,6 +397,137 @@ describe('BrainProject', () => {
       'The page is saved; the brain’s index does not list it yet.',
     );
     expect(api.queryByRole('alert')).toBeNull();
+  });
+
+  describe('Load again lays lists over element by element', () => {
+    const X = 'wiki/shellie-repo-x.md';
+    const xRepo = viewRepo({
+      name: 'x',
+      path: X,
+      facts: repoFacts({ address: 'https://dev.azure.com/acme/Shop/_git/x' }),
+      summary: '',
+    });
+    const refusal =
+      "api's calls changed while you were editing. Open it again.";
+    /** api calls x; after the refused save the next view is `second`. */
+    const run = (second: () => ProjectView) => {
+      let n = 0;
+      const first = projectView({
+        repositories: [
+          viewRepo({ facts: repoFacts({ callsRepository: [X] }) }),
+          web,
+          xRepo,
+        ],
+      });
+      return setup(first, undefined, {
+        'brain:project:get': () => (++n > 1 ? second() : first),
+        'brain:project:save': () => {
+          if (n < 2) throw new Error(refusal);
+          return { saved: ['wiki/shellie-repo-api.md'], note: null };
+        },
+      });
+    };
+    const addWebAndLoadAgain = async () => {
+      const api = within(await card('api'));
+      await userEvent.click(api.getByRole('checkbox', { name: 'Calls web' }));
+      await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+      expect((await api.findByRole('alert')).textContent).toBe(refusal);
+      await userEvent.click(api.getByRole('button', { name: 'Load again' }));
+      return api;
+    };
+
+    it('a relation a colleague removed does not come back', async () => {
+      const { fake } = run(() =>
+        projectView({ repositories: [viewRepo(), web, xRepo] }),
+      );
+      const api = await addWebAndLoadAgain();
+      await waitFor(() =>
+        expect(
+          (api.getByRole('checkbox', { name: 'Calls x' }) as HTMLInputElement)
+            .checked,
+        ).toBe(false),
+      );
+      expect(
+        (api.getByRole('checkbox', { name: 'Calls web' }) as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+      await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(saves(fake)).toHaveLength(2));
+      const sent = saves(fake)[1][1].repositories[0];
+      expect(sent.facts.callsRepository).toEqual(['wiki/shellie-repo-web.md']);
+      expect(sent.base?.callsRepository).toEqual([]);
+    });
+
+    it('a relation to a repository no longer in the brain is left out, and said so', async () => {
+      const { fake } = run(() =>
+        projectView({
+          repositories: [
+            viewRepo({ facts: repoFacts({ callsRepository: [X] }) }),
+            web,
+          ],
+        }),
+      );
+      const api = await addWebAndLoadAgain();
+      expect((await api.findByRole('status')).textContent).toBe(
+        'x is no longer in the brain, so that relation was left out.',
+      );
+      await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(saves(fake)).toHaveLength(2));
+      expect(saves(fake)[1][1].repositories[0].facts.callsRepository).toEqual([
+        'wiki/shellie-repo-web.md',
+      ]);
+    });
+  });
+
+  it('sends the summary the card showed when editing started as its base', async () => {
+    let n = 0;
+    const { fake } = setup(projectView(), undefined, {
+      'brain:project:get': () =>
+        projectView({
+          repositories: [
+            viewRepo(++n > 1 ? { summary: 'Changed by a colleague.' } : {}),
+          ],
+        }),
+    });
+    const api = within(await card('api'));
+    await userEvent.click(api.getByRole('radio', { name: /^Sample/ }));
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() => expect(n).toBe(2));
+    await userEvent.click(api.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    const sent = saves(fake)[0][1].repositories[0];
+    // The save keeps the colleague's summary: the person's is the one they started from.
+    expect(sent.summaryBase).toBe('The shop backend.');
+    expect(sent.summary).toBe('The shop backend.');
+  });
+
+  it('leaves a proposed repository out on this computer, folded into one line, and proposes it again', async () => {
+    localStorage.clear();
+    const proposed = viewRepo({
+      name: 'scratch',
+      path: 'wiki/shellie-repo-scratch.md',
+      state: 'proposed',
+      summary: '',
+      facts: repoFacts({ address: 'https://github.com/acme/scratch.git' }),
+    });
+    const view = projectView({ repositories: [viewRepo(), proposed] });
+    const { fake } = setup(view);
+    const c = within(await card('scratch'));
+    await userEvent.click(c.getByRole('button', { name: 'Leave out' }));
+    expect(
+      screen.queryByRole('region', { name: 'Repository scratch' }),
+    ).toBeNull();
+    expect(screen.getByText('1 repository left out.')).toBeTruthy();
+    expect(localStorage.getItem('shellie.brain.project.leftOut.b1')).toBe(
+      '["github.com/acme/scratch"]',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }));
+    const again = within(await card('scratch'));
+    await userEvent.click(again.getByRole('button', { name: 'Propose again' }));
+    expect(screen.queryByText(/left out\./)).toBeNull();
+    expect(localStorage.getItem('shellie.brain.project.leftOut.b1')).toBe('[]');
+    expect(JSON.stringify(fake.tracked)).toContain('project-leave-out');
+    expect(JSON.stringify(fake.tracked)).not.toMatch(/scratch/);
   });
 
   it('tells two repositories with the same name apart, on cards and in relations', async () => {

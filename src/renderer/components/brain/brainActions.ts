@@ -70,9 +70,14 @@ export type BrainAction =
   | 'view-sources'
   | 'view-ontology'
   | 'view-project'
-  /** The Project view: a project or repository page saved (Add to the brain, Save changes), one opened. */
+  /**
+   * The Project view: a project or repository page saved (Add to the brain, Save changes), one opened, a proposed
+   * repository left out on this computer or proposed again.
+   */
   | 'project-save'
   | 'project-open-page'
+  | 'project-leave-out'
+  | 'project-propose-again'
   /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.

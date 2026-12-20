@@ -178,6 +178,31 @@ describe('ProjectPagesCategory', () => {
     }
   });
 
+  it('says so when the project cannot be read, and tries again', async () => {
+    let n = 0;
+    installFakeApi({
+      'brain:list': () => [ready],
+      'brain:project:get': () => {
+        if (++n === 1) throw new Error('offline');
+        return projectView({ repositories: [viewRepo()] });
+      },
+    });
+    render(
+      <ProjectPagesCategory
+        connection={conn}
+        active
+        title="Project in the brain"
+      />,
+    );
+    expect(
+      await screen.findByText('The project could not be read.'),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(
+      await screen.findByRole('group', { name: 'Repository api' }),
+    ).toBeInTheDocument();
+  });
+
   it('reads nothing while hidden', async () => {
     const a = installFakeApi({ 'brain:list': () => [ready] });
     render(

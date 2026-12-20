@@ -393,6 +393,7 @@ describe('brain handlers', () => {
             name: 'api',
             path: apiPage,
             summary: 'The API.',
+            summaryBase: null,
             facts,
             base: null,
           },
@@ -417,6 +418,7 @@ describe('brain handlers', () => {
             path: 'wiki/shellie-repo-web.md',
             base: null,
             summary: '',
+            summaryBase: null,
             facts: {
               ...facts,
               address: 'https://u:p@dev.azure.com/org/Acme/_git/web',
