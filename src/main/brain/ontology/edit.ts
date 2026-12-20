@@ -21,7 +21,7 @@ import { readPages } from '../pages';
 import { absPath } from '../paths';
 import { ownModuleName } from './accept';
 import { commitWithRecord, putBytes, readOrNull, wikiPages } from './hooks';
-import { ontologyMapOf, type MapState } from './map';
+import { ontologyMapFrom, type MapState } from './map';
 import {
   buildOntology,
   loadOntology,
@@ -117,6 +117,11 @@ export async function checkDraft(
   state: MapState,
   /** The text is the module's file, not sentences. */
   asYaml = false,
+  /**
+   * What the caller keeps of the brain as saved from one check to the next, until the brain changes: the pages that
+   * do not fit its ontology now, worked out here when absent.
+   */
+  known: { unfit?: ReadonlySet<string> } = {},
 ): Promise<
   { problems: SentenceProblem[] } | { map: OntologyMap; stopFitting: number }
 > {
@@ -148,15 +153,17 @@ export async function checkDraft(
       problems: mine.map((p) => ({ line: 1, text: '', hint: p.detail })),
     };
   const pages = await readPages(dir);
-  const now = await loadOntology(dir);
-  const before = unfit(
-    validateOntology(now.ontology, now.problems, pages).issues,
-  );
-  const after = unfit(
-    validateOntology(draft.ontology, draft.problems, pages).issues,
-  );
+  if (!known.unfit) {
+    const now = await loadOntology(dir);
+    known.unfit = unfit(
+      validateOntology(now.ontology, now.problems, pages).issues,
+    );
+  }
+  const before = known.unfit;
+  const check = validateOntology(draft.ontology, draft.problems, pages);
+  const after = unfit(check.issues);
   return {
-    map: await ontologyMapOf(dir, state, draft),
+    map: ontologyMapFrom(draft.ontology, check, pages, state),
     stopFitting: [...after].filter((p) => !before.has(p)).length,
   };
 }

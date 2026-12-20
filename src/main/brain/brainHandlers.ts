@@ -119,6 +119,7 @@ import {
   ontologyMapOf,
   ontologyStatusOf,
   type BackfillHere,
+  type MapState,
 } from './ontology/map';
 import {
   acceptProposal,
@@ -1062,6 +1063,16 @@ export function createBrainHandlers(
       now: now().getTime(),
     };
   };
+  /**
+   * What a draft check takes from the saved map, per brain: the answers that cost git, and the pages that do not fit
+   * the saved ontology. Kept from each map read (the tab reads the map again whenever the brain changes).
+   */
+  const draftBase = new Map<
+    string,
+    Pick<MapState, 'canTakeBack' | 'addedAfterAccept'> & {
+      unfit?: ReadonlySet<string>;
+    }
+  >();
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {
     const b = brainOf(id);
@@ -1439,6 +1450,7 @@ export function createBrainHandlers(
         dir,
         record.acceptedAt,
       );
+      draftBase.set(id, { canTakeBack, addedAfterAccept });
       return ontologyMapOf(dir, {
         proposal,
         record,
@@ -1472,12 +1484,23 @@ export function createBrainHandlers(
       if (typeof text !== 'string')
         throw new Error('The text could not be read.');
       const dir = b.path;
-      const [proposal, record, canTakeBack, here] = await Promise.all([
+      const [proposal, record, here] = await Promise.all([
         readProposal(dir),
         readRecord(dir),
-        canTakeBackOntology(d.git, dir),
         backfillHere(b),
       ]);
+      let base = draftBase.get(id);
+      if (!base) {
+        base = {
+          canTakeBack: await canTakeBackOntology(d.git, dir),
+          addedAfterAccept: await pagesAddedSince(
+            d.git,
+            dir,
+            record.acceptedAt,
+          ),
+        };
+        draftBase.set(id, base);
+      }
       return checkDraft(
         dir,
         b.name,
@@ -1485,15 +1508,12 @@ export function createBrainHandlers(
         {
           proposal,
           record,
-          canTakeBack,
-          addedAfterAccept: await pagesAddedSince(
-            d.git,
-            dir,
-            record.acceptedAt,
-          ),
+          canTakeBack: base.canTakeBack,
+          addedAfterAccept: base.addedAfterAccept,
           ...here,
         },
         asYaml === true,
+        base,
       );
     },
     'brain:ontology:save': async (id, text, asYaml, version) => {

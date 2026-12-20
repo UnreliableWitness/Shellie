@@ -270,6 +270,31 @@ const NOTHING_READ: MapState = {
   canTakeBack: false,
 };
 
+const decidedOf = (state: MapState): Decided => ({
+  ...state,
+  proposalId: state.proposal.status === 'ok' ? state.proposal.id : undefined,
+  proposalInvalid:
+    state.proposal.status === 'invalid' ? state.proposal.detail : null,
+});
+const proposalOf = (state: MapState) =>
+  state.proposal.status === 'ok' ? state.proposal.proposal : null;
+
+/** The map of an ontology from pages already read and its validation already made: nothing is read again. */
+export function ontologyMapFrom(
+  ontology: Ontology,
+  check: OntologyCheck,
+  pages: WikiPage[],
+  state: MapState = NOTHING_READ,
+): OntologyMap {
+  return buildOntologyMap(
+    ontology,
+    check,
+    pages,
+    proposalOf(state),
+    decidedOf(state),
+  );
+}
+
 /** The map of a brain folder, from what loads. A broken module or an unreadable folder gives a smaller map, never an error. */
 export async function ontologyMapOf(
   brainDir: string,
@@ -277,23 +302,14 @@ export async function ontologyMapOf(
   /** An ontology to draw in place of the one on disk: a draft a person is writing. */
   draft?: { ontology: Ontology; problems: OntologyProblem[] },
 ): Promise<OntologyMap> {
-  const decided: Decided = {
-    ...state,
-    proposalId: state.proposal.status === 'ok' ? state.proposal.id : undefined,
-    proposalInvalid:
-      state.proposal.status === 'invalid' ? state.proposal.detail : null,
-  };
-  const proposal =
-    state.proposal.status === 'ok' ? state.proposal.proposal : null;
   try {
     const { ontology, problems } = draft ?? (await loadOntology(brainDir));
     const pages = await readPages(brainDir);
-    return buildOntologyMap(
+    return ontologyMapFrom(
       ontology,
       validateOntology(ontology, problems, pages),
       pages,
-      proposal,
-      decided,
+      state,
     );
   } catch (e) {
     console.error('[brain] ontology map failed', e);
@@ -302,7 +318,7 @@ export async function ontologyMapOf(
       EMPTY_CHECK,
       [],
       null,
-      decided,
+      decidedOf(state),
     );
   }
 }
