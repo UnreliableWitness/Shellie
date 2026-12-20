@@ -1587,6 +1587,9 @@ describe('BrainScreen Project', () => {
     });
     expect(names(a).filter((c) => c === 'brain:project:get')).toHaveLength(1);
     await userEvent.click(chip);
+    // The Project view takes the offer's read: still one request.
+    await screen.findAllByRole('region', { name: /^Repository / });
+    expect(names(a).filter((c) => c === 'brain:project:get')).toHaveLength(1);
     expect(screen.getByRole('tab', { name: 'Project' })).toHaveAttribute(
       'aria-selected',
       'true',

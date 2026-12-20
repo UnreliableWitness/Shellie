@@ -8,32 +8,43 @@ const offers = (v: ProjectView): boolean =>
   ((v.project.state === 'proposed' && v.project.facts !== null) ||
     v.repositories.some((r) => r.state === 'proposed'));
 
+/** The read the offer started, by brain, for the Project view to take when it is opened soon after. */
+const started = new Map<string, { read: Promise<ProjectView>; at: number }>();
+const SHARE_MS = 30_000;
+
+/** The offer's read, once, when it is recent: the Project view opened in the same visit does not read the remotes again. */
+export function takeOfferRead(brainId: string): Promise<ProjectView> | null {
+  const s = started.get(brainId);
+  started.delete(brainId);
+  return s && Date.now() - s.at < SHARE_MS ? s.read : null;
+}
+
 /**
  * Whether the brain's header offers to describe the project. Asked once when `enabled` turns on (the brain is ready and
- * its connection is on this computer) and again only when `ask` is called (after a save): the read looks at the
+ * its connection is on this computer) and not again by itself (`follow` takes the views the Project view reads, after a save too): the read looks at the
  * repositories' remotes, so it never follows a render. A failed read offers nothing.
  */
 export function useProjectOffer(brainId: string, enabled: boolean) {
   const [offer, setOffer] = useState(false);
-  const [asked, setAsked] = useState(0);
-  const ask = useCallback(() => setAsked((n) => n + 1), []);
+  // The Project view reports each view it reads (after a save too): the offer follows it without a read of its own.
+  const follow = useCallback((v: ProjectView) => setOffer(offers(v)), []);
   useEffect(() => {
     if (!enabled) {
       setOffer(false);
       return;
     }
     let live = true;
-    api()
-      .invoke('brain:project:get', brainId)
-      .then(
-        (v) => live && setOffer(offers(v)),
-        () => live && setOffer(false),
-      );
+    const read = api().invoke('brain:project:get', brainId);
+    started.set(brainId, { read, at: Date.now() });
+    read.then(
+      (v) => live && setOffer(offers(v)),
+      () => live && setOffer(false),
+    );
     return () => {
       live = false;
     };
-  }, [brainId, enabled, asked]);
-  return { offer, ask };
+  }, [brainId, enabled]);
+  return { offer, follow };
 }
 
 /** One quiet chip in the brain's header: no spark, no count. */

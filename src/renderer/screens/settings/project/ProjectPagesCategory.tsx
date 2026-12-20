@@ -1,9 +1,13 @@
 import { useCallback } from 'react';
 import { projectReady } from '../../../../shared/brain';
 import type { RepositoryRole } from '../../../../shared/projectPages';
-import type { ProjectView } from '../../../../shared/projectView';
+import type {
+  ProjectPageState,
+  ProjectView,
+} from '../../../../shared/projectView';
 import type { Connection } from '../../../../shared/types';
 import { api } from '../../../api';
+import { trackerWords } from '../../../components/brain/project/BrainProject';
 import { repositoryNames } from '../../../components/brain/project/repositoryNames';
 import {
   SettingRow,
@@ -17,6 +21,50 @@ const ROLE: Record<RepositoryRole, string> = {
   reference: 'Reference',
   sample: 'Sample',
 };
+
+/** One page of the brain, in any state: in the brain (opens), not yet (only the Project view adds it) or not fitting. */
+function PageRow({
+  label,
+  name,
+  role = null,
+  state,
+  detail,
+  onOpen,
+}: {
+  label: string;
+  name: string;
+  role?: RepositoryRole | null;
+  state: ProjectPageState;
+  detail?: string | null;
+  onOpen: () => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="small">
+      <strong>{name}</strong>
+      {role && (
+        <>
+          {' '}
+          <span>{ROLE[role]}</span>
+        </>
+      )}
+      {state === 'proposed' && (
+        <>
+          {' '}
+          <span className="muted">Not in the brain yet</span>
+        </>
+      )}
+      {detail && <div className="muted">{detail}</div>}
+      {state === 'broken' && (
+        <div className="muted">This page does not fit its form.</div>
+      )}
+      {state !== 'proposed' && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onOpen}>
+          Open the page
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** What the project's brain holds of the project and its repositories, read only; the Project view changes it. */
 export function ProjectPagesCategory({
@@ -88,50 +136,29 @@ export function ProjectPagesCategory({
             : 'This brain’s skills are older than the project view needs.'
         }
       >
-        {view?.project.facts && (
-          <p className="small">
-            <strong>{view.project.facts.name}</strong>
-            {view.project.state === 'proposed' && (
-              <>
-                {' '}
-                <span className="muted">Not in the brain yet</span>
-              </>
-            )}
-          </p>
+        {view && (
+          <PageRow
+            label="Project"
+            name={view.project.facts?.name ?? 'Project'}
+            state={view.project.state}
+            detail={
+              view.project.facts && trackerWords(view.project.facts.tracker)
+            }
+            onOpen={() => openInBrain(brain.id, view.project.path)}
+          />
         )}
         {view?.repositories.map((r) => {
           const name = names.get(r.path) ?? r.name;
           return (
-            <div
+            <PageRow
               key={r.path}
-              role="group"
-              aria-label={`Repository ${name}`}
-              className="small"
-            >
-              <strong>{name}</strong>
-              {r.facts?.role && (
-                <>
-                  {' '}
-                  <span>{ROLE[r.facts.role]}</span>
-                </>
-              )}
-              {r.state === 'proposed' && (
-                <>
-                  {' '}
-                  <span className="muted">Not in the brain yet</span>
-                </>
-              )}
-              {r.facts && <div className="muted">{r.facts.address}</div>}
-              {r.state !== 'proposed' && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => openInBrain(brain.id, r.path)}
-                >
-                  Open the page
-                </button>
-              )}
-            </div>
+              label={`Repository ${name}`}
+              name={name}
+              role={r.facts?.role ?? null}
+              state={r.state}
+              detail={r.facts?.address}
+              onOpen={() => openInBrain(brain.id, r.path)}
+            />
           );
         })}
         <div className="actions actions-start">

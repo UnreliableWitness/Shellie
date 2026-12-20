@@ -791,7 +791,7 @@ export function BrainScreen({
               templatesVersion={brain.templatesVersion}
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
-              onSaved={projectOffer.ask}
+              onView={projectOffer.follow}
             />
           </div>
         )}

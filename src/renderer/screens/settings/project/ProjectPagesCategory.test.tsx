@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '../../../../shared/types';
@@ -117,6 +117,67 @@ describe('ProjectPagesCategory', () => {
     ).toHaveLength(1);
   });
 
+  it('shows the project and a repository in each state', async () => {
+    const view = (state: 'there' | 'broken' | 'proposed') =>
+      projectView({
+        project: {
+          ...projectView().project,
+          state,
+          facts: state === 'broken' ? null : projectView().project.facts,
+          problems: [],
+        },
+        repositories: [
+          viewRepo({
+            state,
+            facts: state === 'broken' ? null : repoFacts(),
+          }),
+        ],
+      });
+    for (const state of ['there', 'broken', 'proposed'] as const) {
+      installFakeApi({
+        'brain:list': () => [ready],
+        'brain:project:get': () => view(state),
+      });
+      const { unmount } = render(
+        <ProjectPagesCategory
+          connection={conn}
+          active
+          title="Project in the brain"
+        />,
+      );
+      const project = await screen.findByRole('group', { name: 'Project' });
+      const repo = screen.getByRole('group', { name: 'Repository api' });
+      for (const row of [project, repo]) {
+        const open = within(row).queryByRole('button', {
+          name: 'Open the page',
+        });
+        expect(!!open).toBe(state !== 'proposed');
+        expect(!!within(row).queryByText('Not in the brain yet')).toBe(
+          state === 'proposed',
+        );
+        expect(
+          !!within(row).queryByText('This page does not fit its form.'),
+        ).toBe(state === 'broken');
+      }
+      expect(
+        screen.getByRole('button', { name: 'Open the Project view' }),
+      ).toBeInTheDocument();
+      if (state === 'there') {
+        expect(
+          within(project).getByText('Azure DevOps: acme / Shop'),
+        ).toBeInTheDocument();
+        await userEvent.click(
+          within(project).getByRole('button', { name: 'Open the page' }),
+        );
+        expect(useStore.getState().screen).toMatchObject({
+          kind: 'brain',
+          open: { path: 'wiki/shellie-project.md' },
+        });
+      }
+      unmount();
+    }
+  });
+
   it('reads nothing while hidden', async () => {
     const a = installFakeApi({ 'brain:list': () => [ready] });
     render(
@@ -126,7 +187,10 @@ describe('ProjectPagesCategory', () => {
         title="Project in the brain"
       />,
     );
-    await waitFor(() => expect(a.calls.length).toBeGreaterThanOrEqual(0));
+    await waitFor(() =>
+      expect(a.calls.map((c) => c.channel)).toContain('brain:list'),
+    );
+    await act(async () => undefined);
     expect(a.calls.map((c) => c.channel)).not.toContain('brain:project:get');
   });
 

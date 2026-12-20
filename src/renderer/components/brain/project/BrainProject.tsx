@@ -20,6 +20,7 @@ import {
   SaveRefused,
   type RepositoryDraft,
 } from './ProjectRepository';
+import { takeOfferRead } from './ProjectOffer';
 import { ownName, repositoryNames } from './repositoryNames';
 
 export { ownName } from './repositoryNames';
@@ -27,7 +28,7 @@ export { ownName } from './repositoryNames';
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
 
-const trackerWords = (t: ProjectFacts['tracker']): string =>
+export const trackerWords = (t: ProjectFacts['tracker']): string =>
   t.kind === 'azure-devops'
     ? `Azure DevOps: ${t.organization} / ${t.project}`
     : `GitHub: ${t.owner}${t.board !== null ? `, board ${t.board}` : ''}`;
@@ -121,18 +122,19 @@ export function BrainProject({
   templatesVersion,
   onOpenPage,
   onUpdateSkills,
-  onSaved,
+  onView,
 }: {
   brainId: string;
   templatesVersion: number;
   onOpenPage: (path: string) => void;
   onUpdateSkills: () => void;
-  /** After a save went through: the header's offer is asked again. */
-  onSaved?: () => void;
+  /** Each view read, so the header's offer follows it (after a save too) without a read of its own. */
+  onView?: (view: ProjectView) => void;
 }) {
   const ready = projectReady({ templatesVersion });
   const load = useCallback(
-    () => api().invoke('brain:project:get', brainId),
+    // The first read is the one the header's offer already started, when there is one.
+    () => takeOfferRead(brainId) ?? api().invoke('brain:project:get', brainId),
     [brainId],
   );
   const {
@@ -152,6 +154,7 @@ export function BrainProject({
   const [at, setAt] = useState(() => new Date());
   useEffect(() => {
     if (!view) return;
+    onView?.(view);
     setAt(new Date());
     const w = waiting.current;
     if (Object.keys(w).length === 0) return;
@@ -202,7 +205,6 @@ export function BrainProject({
       // The edit stays until the new view shows what was saved.
       waiting.current[key] = 'saved';
       reload();
-      onSaved?.();
     } catch (e) {
       setProblems((p) => ({
         ...p,

@@ -12,7 +12,11 @@ import {
   projectView,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
-import { ProjectOfferChip, useProjectOffer } from './ProjectOffer';
+import {
+  ProjectOfferChip,
+  takeOfferRead,
+  useProjectOffer,
+} from './ProjectOffer';
 
 describe('useProjectOffer', () => {
   it('offers when the project page is missing', async () => {
@@ -64,7 +68,7 @@ describe('useProjectOffer', () => {
     expect(again.result.current.offer).toBe(false);
   });
 
-  it('reads nothing while not enabled, once when enabled, and again only when asked', async () => {
+  it('reads nothing while not enabled, once when enabled, and follows the views it is given', async () => {
     const { calls } = installFakeApi({
       'brain:project:get': () => projectView(),
     });
@@ -81,8 +85,22 @@ describe('useProjectOffer', () => {
     rerender({ on: true });
     await act(async () => undefined);
     expect(count()).toBe(1);
-    act(() => result.current.ask());
-    await waitFor(() => expect(count()).toBe(2));
+    act(() =>
+      result.current.follow(
+        projectView({
+          project: { ...projectView().project, state: 'proposed' },
+        }),
+      ),
+    );
+    expect(result.current.offer).toBe(true);
+    expect(count()).toBe(1);
+  });
+
+  it('hands its read to the Project view once', async () => {
+    installFakeApi({ 'brain:project:get': () => projectView() });
+    renderHook(() => useProjectOffer('b9', true));
+    expect(takeOfferRead('b9')).not.toBeNull();
+    expect(takeOfferRead('b9')).toBeNull();
   });
 
   it('offers nothing when the read fails', async () => {
