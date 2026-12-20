@@ -752,7 +752,17 @@ describe('handlers: workspaces', () => {
     );
     expect(broadcasts.at(-1)?.event).toBe('repos:changed');
 
-    // "This is right" for a folder whose remote differs from its page: remembered, and taken back.
+    // "This is right" for a folder whose remote differs from its page: only the address the folder has now is
+    // remembered, and it is taken back.
+    await expect(
+      h['repos:acceptRemote'](apiRepo.id, 'github.com/me/api'),
+    ).rejects.toThrow(
+      'The folder of api no longer has that address. Check again, then answer for the address it has now.',
+    );
+    git(api, 'remote', 'add', 'origin', 'https://github.com/me/api.git');
+    await expect(
+      h['repos:acceptRemote'](apiRepo.id, 'github.com/someone/api'),
+    ).rejects.toThrow(/no longer has that address/);
     expect(
       (await h['repos:acceptRemote'](apiRepo.id, 'github.com/me/api'))
         .acceptedRemote,

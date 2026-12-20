@@ -20,14 +20,20 @@ export type ReportFix =
   | { kind: 'sign-in'; connectionId: string }
   | { kind: 'fetch'; identity: string }
   | { kind: 'choose-folder'; repoId: string }
-  /** The own folder's remote differs from the page: "this is right" remembers the remote it has now. */
-  | { kind: 'confirm-fork'; repoId: string }
+  /**
+   * The own folder's remote differs from the page: "this is right" remembers the remote it has now (`identity`, the
+   * address the line names).
+   */
+  | { kind: 'confirm-fork'; repoId: string; identity: string }
   | { kind: 'setup-fix'; checkId: SetupCheckId }
   | { kind: 'link'; url: string }
   | { kind: 'bots' };
 
-/** The setup check's states, plus "check this yourself" for what Shellie cannot read. */
-export type ReportState = SetupState | 'self-check';
+/**
+ * The setup check's states, plus "check this yourself" for what Shellie cannot read and "fetching" for a repository
+ * the fetch queue holds (waiting or under way): neither a problem nor a thing that could not be checked.
+ */
+export type ReportState = SetupState | 'self-check' | 'fetching';
 
 export type ReportLine = {
   /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`, `agent`, `bots`. */
@@ -35,6 +41,8 @@ export type ReportLine = {
   about: ReportAbout;
   /** The repository's own name, for lines about one. */
   repository?: string;
+  /** The repository's identity (as the fetch queue knows it), for lines about one. */
+  identity?: string;
   state: ReportState;
   /** One plain sentence. */
   text: string;
@@ -50,12 +58,15 @@ export type ProjectReport = {
   summary: 'ok' | 'fix' | 'unsure';
 };
 
+/** A line that needs the person: missing, signed out or refused (never "check this yourself" or "fetching"). */
+export const isProblemLine = (l: ReportLine): boolean =>
+  l.state !== 'self-check' && l.state !== 'fetching' && isProblem(l.state);
+
 /** The report's summary from its lines. */
 export function reportSummary(
   lines: readonly ReportLine[],
 ): ProjectReport['summary'] {
-  if (lines.some((l) => l.state !== 'self-check' && isProblem(l.state)))
-    return 'fix';
+  if (lines.some(isProblemLine)) return 'fix';
   if (
     lines.some(
       (l) =>

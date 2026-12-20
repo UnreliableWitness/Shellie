@@ -443,7 +443,7 @@ describe('BrainProject: This computer', () => {
       name: 'This computer',
     });
     expect(
-      await within(computer).findByText('1 thing is missing.'),
+      await within(computer).findByText('1 thing needs you.'),
     ).toBeTruthy();
     // Above the project card.
     const project = screen.getByRole('region', { name: 'Project' });

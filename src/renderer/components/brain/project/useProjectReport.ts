@@ -13,6 +13,8 @@ export function useProjectReport(connectionId: string | null): {
   report: ProjectReport | null | undefined;
   failed: boolean;
   checking: boolean;
+  /** The last Check again failed: the report shown is the one before it. */
+  againFailed: boolean;
   again: () => void;
 } {
   const load = useCallback(
@@ -31,22 +33,29 @@ export function useProjectReport(connectionId: string | null): {
       }),
     [connectionId],
   );
-  const [checking, setChecking] = useState(false);
+  // Kept per connection: a Check again still running for another project never shows here.
+  const [checking, setChecking] = useState<string | null>(null);
+  const [againFailed, setAgainFailed] = useState<string | null>(null);
   const again = useCallback(() => {
     if (!connectionId) return;
-    setChecking(true);
+    setChecking(connectionId);
+    setAgainFailed(null);
     void api()
       .invoke('project:report', connectionId, { fresh: true })
-      .catch(() => undefined)
+      .then(
+        () => undefined,
+        () => setAgainFailed(connectionId),
+      )
       .finally(() => {
-        setChecking(false);
+        setChecking((c) => (c === connectionId ? null : c));
         reload();
       });
   }, [connectionId, reload]);
   return {
     report: value ? value.report : undefined,
     failed: error && !value,
-    checking,
+    checking: checking !== null && checking === connectionId,
+    againFailed: againFailed !== null && againFailed === connectionId,
     again,
   };
 }

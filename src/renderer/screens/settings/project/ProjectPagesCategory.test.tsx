@@ -272,7 +272,7 @@ describe('ProjectPagesCategory', () => {
       />,
     );
     expect(
-      await screen.findByText('This computer: 1 thing is missing.'),
+      await screen.findByText('This computer: 1 thing needs you.'),
     ).toBeInTheDocument();
     expect(a.calls.find((c) => c.channel === 'project:report')?.args).toEqual([
       'c1',

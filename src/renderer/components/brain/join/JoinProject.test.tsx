@@ -354,7 +354,7 @@ describe('joining a brain with a project page', () => {
     });
     await userEvent.click(await setUp());
     expect(
-      await screen.findByText('This computer: 1 thing is missing.'),
+      await screen.findByText('This computer: 1 thing needs you.'),
     ).toBeVisible();
     expect(calls(a, 'project:report').at(-1)?.args).toEqual(['made-1']);
     await userEvent.click(

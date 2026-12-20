@@ -262,6 +262,7 @@ function repositoryLine(
     id: `repo:${p.identity}`,
     about: 'repository' as const,
     repository: p.name,
+    identity: p.identity,
   };
   const make = (
     state: ReportState,
@@ -306,19 +307,25 @@ function repositoryLine(
       line: make(
         'refused',
         `${p.name} is in your own folder, but its address is ${other.identity}, not ${p.identity}.`,
-        { kind: 'confirm-fork', repoId: other.repo.id },
+        {
+          kind: 'confirm-fork',
+          repoId: other.repo.id,
+          identity: other.identity,
+        },
       ),
       here: true,
     };
   }
+  // The fetch queue holds it: its own state, so the window shows the fetch's progress and Cancel, never "could not
+  // be checked".
   if (o.fetch?.state === 'waiting')
     return {
-      line: make('unknown', `${p.name} waits to be fetched.`),
+      line: make('fetching', `${p.name} waits to be fetched.`),
       here: false,
     };
   if (o.fetch?.state === 'fetching')
     return {
-      line: make('unknown', `${p.name} is being fetched.`),
+      line: make('fetching', `${p.name} is being fetched.`),
       here: false,
     };
   if (o.here.unsure)
@@ -327,11 +334,12 @@ function repositoryLine(
       here: false,
     };
   const fetch = { kind: 'fetch' as const, identity: p.identity };
+  // The failure's own sentence, with the fetch fix (Try again).
   if (o.fetch?.state === 'failed')
     return {
       line: make(
         'missing',
-        `${p.name} is not on this computer. Its last fetch failed.`,
+        `${p.name} is not on this computer. ${o.fetch.message}`,
         fetch,
       ),
       here: false,
@@ -396,6 +404,7 @@ function needLines(
       id: `need:${p.identity}:${key}${count > 1 ? `:${count}` : ''}`,
       about: 'need' as const,
       repository: p.name,
+      identity: p.identity,
     };
     if (!can) {
       const tool = knownTool(n.tool)?.name ?? n.tool.trim();
@@ -725,6 +734,7 @@ function sendEvent(d: ProjectReportDeps, lines: ReportLine[]): void {
       unreachable: count('unreachable'),
       unknown: count('unknown'),
       selfCheck: count('self-check'),
+      fetching: count('fetching'),
     }),
   );
 }

@@ -613,12 +613,6 @@ export function BrainProject({
         connectionId={shownOnce ? connectionId : null}
         brainId={brainId}
         fetches={fetches}
-        remoteOf={(repoId) =>
-          // A folder whose address is no page's is proposed with its own address.
-          view.repositories.find(
-            (r) => r.repoId === repoId && r.state === 'proposed',
-          )?.identity ?? null
-        }
       />
       <p className="brain-project-note muted small">
         Shellie proposes what it finds on this computer; you choose what goes

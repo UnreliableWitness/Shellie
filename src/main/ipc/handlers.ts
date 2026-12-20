@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { readRemote } from '../projects/remotes';
 import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
 import {
@@ -4480,10 +4481,27 @@ export function createHandlers(s: Services): Handlers {
       reposChanged();
     },
     'repos:acceptRemote': async (id, identity) => {
-      const repo = await s.repos.setAcceptedRemote(
-        z.string().min(1).max(200).parse(id),
-        z.string().min(1).max(500).nullable().parse(identity),
-      );
+      const repoId = z.string().min(1).max(200).parse(id);
+      const accepted = z.string().min(1).max(500).nullable().parse(identity);
+      if (accepted !== null) {
+        const r = s.repos.list().find((x) => x.id === repoId);
+        if (!r) throw new Error('That repository is no longer in Shellie.');
+        // Only the address the folder has now, read through main's shared remote cache: a stale screen confirms nothing.
+        const now = await readRemote(
+          {
+            remoteUrl:
+              s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+                ? s.brain.remoteUrl
+                : (p) => s.git.remoteUrl(p, 'origin'),
+          },
+          r.path,
+        );
+        if (!now.ok || now.identity !== accepted)
+          throw new Error(
+            `The folder of ${r.name} no longer has that address. Check again, then answer for the address it has now.`,
+          );
+      }
+      const repo = await s.repos.setAcceptedRemote(repoId, accepted);
       reposChanged();
       return repo;
     },

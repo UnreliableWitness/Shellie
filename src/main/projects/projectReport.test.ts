@@ -260,6 +260,7 @@ describe('buildProjectReport', () => {
           unreachable: 0,
           unknown: 0,
           selfCheck: 0,
+          fetching: 0,
         },
       },
     ]);
@@ -388,24 +389,46 @@ describe('buildProjectReport', () => {
         }).d,
         CONN,
       );
-      expect(line(b, `repo:${API_ID}`)).toMatchObject({
-        state: 'unknown',
+      // Pinned whole: the window's tests (ProjectComputerFix.test.tsx) use these very lines with these fetch states.
+      expect(line(b, `repo:${API_ID}`)).toEqual({
+        id: `repo:${API_ID}`,
+        about: 'repository',
+        repository: 'api',
+        identity: API_ID,
+        state: 'fetching',
         text: 'api is being fetched.',
         fix: null,
       });
-      expect(line(b, `repo:${WEB_ID}`).text).toBe('web waits to be fetched.');
+      expect(line(b, `repo:${WEB_ID}`)).toEqual({
+        id: `repo:${WEB_ID}`,
+        about: 'repository',
+        repository: 'web',
+        identity: WEB_ID,
+        state: 'fetching',
+        text: 'web waits to be fetched.',
+        fix: null,
+      });
+      expect(b!.summary).not.toBe('unsure');
       const c = await buildProjectReport(
         deps({
           pages,
           fetches: {
-            [API_ID]: { state: 'failed', reason: 'unreachable', message: 'x' },
+            [API_ID]: {
+              state: 'failed',
+              reason: 'unauthorized',
+              message: 'The sign-in cannot read api.',
+            },
           },
         }).d,
         CONN,
       );
-      expect(line(c, `repo:${API_ID}`)).toMatchObject({
+      expect(line(c, `repo:${API_ID}`)).toEqual({
+        id: `repo:${API_ID}`,
+        about: 'repository',
+        repository: 'api',
+        identity: API_ID,
         state: 'missing',
-        text: 'api is not on this computer. Its last fetch failed.',
+        text: 'api is not on this computer. The sign-in cannot read api.',
         fix: { kind: 'fetch', identity: API_ID },
       });
     });
@@ -472,7 +495,11 @@ describe('buildProjectReport', () => {
       expect(line(a, `repo:${API_ID}`)).toMatchObject({
         state: 'refused',
         text: 'api is in your own folder, but its address is github.com/me/api, not github.com/acme/api.',
-        fix: { kind: 'confirm-fork', repoId: 'r1' },
+        fix: {
+          kind: 'confirm-fork',
+          repoId: 'r1',
+          identity: 'github.com/me/api',
+        },
       });
       // Its tools are this computer's all the same.
       expect(line(a, `need:${API_ID}:node`).state).toBe('ok');
