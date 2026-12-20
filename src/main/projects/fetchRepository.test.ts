@@ -42,7 +42,12 @@ afterAll(() => {
   cleanupTempRepos();
 });
 
-const noAuth: GitAuth = async () => ({ env: {}, connectionId: null });
+// The fetch runs with the same clean git settings as the helpers here: a Windows runner's own `core.autocrlf` would
+// check files out with CRLF, which the helpers then read as changed.
+const noAuth: GitAuth = async () => ({
+  env: { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+  connectionId: null,
+});
 const deps = (over: Partial<FetchDeps> = {}): FetchDeps => ({
   git: new GitClient(),
   auth: noAuth,

@@ -51,7 +51,8 @@ export function commitFile(
 /** Adds a bare `origin` next to the repo and pushes main to it. Returns the bare path. */
 export function addOrigin(repo: string): string {
   const root = path.dirname(repo);
-  git(root, 'init', '-q', '--bare', 'origin.git');
+  // Named, so the bare repository's HEAD is not this computer's `init.defaultBranch` (CI's is `master`).
+  git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
   const bare = path.join(root, 'origin.git');
   git(repo, 'remote', 'add', 'origin', bare);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
