@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  checkAddress,
   cleanAddress,
   looksLikeToken,
   remoteIdentity,
@@ -137,13 +138,13 @@ describe('cleanAddress', () => {
         'https://example.com:8443/a/b.git?x=1#y',
         'https://example.com:8443/a/b.git',
       ],
-      ['me:hunter2@github.com:acme/api.git', 'github.com:acme/api.git'],
+      ['me:hunter2@github.com:acme/api.git', 'me@github.com:acme/api.git'],
       ['git@github.com:acme/api.git', 'git@github.com:acme/api.git'],
       [
         'ssh://git@example.com:2222/a/b.git',
         'ssh://git@example.com:2222/a/b.git',
       ],
-      ['ssh://deploy@example.com/a/b.git', 'ssh://example.com/a/b.git'],
+      ['ssh://deploy@example.com/a/b.git', 'ssh://deploy@example.com/a/b.git'],
       ['https://git@github.com/a/b.git', 'https://github.com/a/b.git'],
       ['/Users/me/api.git', null],
       ['https://example.com', null],
@@ -152,6 +153,92 @@ describe('cleanAddress', () => {
     ];
     for (const [url, clean] of cases)
       expect(cleanAddress(url), url).toBe(clean);
+  });
+});
+
+describe('cleanAddress, more forms', () => {
+  it('keeps IPv6 hosts in brackets and refuses look-alike @ and control characters', () => {
+    expect(cleanAddress('ssh://git@[2001:db8::1]:2222/a/b.git')).toBe(
+      'ssh://git@[2001:db8::1]:2222/a/b.git',
+    );
+    expect(cleanAddress('git@[::1]:a/b.git')).toBe('git@[::1]:a/b.git');
+    expect(cleanAddress('https://me:pw@[::1]:8443/a/b.git')).toBe(
+      'https://[::1]:8443/a/b.git',
+    );
+    for (const url of [
+      'https://me＠github.com/a/b.git',
+      'git﹫github.com:a/b.git',
+      'https://github.com/a/b.git\u0007',
+      'https://github.com/a\u007f/b.git',
+    ])
+      expect(cleanAddress(url), url).toBeNull();
+  });
+});
+
+describe('checkAddress', () => {
+  it('gives the clean form of an address with nothing to drop', () => {
+    for (const [raw, clean] of [
+      ['git@github.com:acme/api.git', 'git@github.com:acme/api.git'],
+      [
+        'ssh://jane@gerrit.example.com:29418/acme/api',
+        'ssh://jane@gerrit.example.com:29418/acme/api',
+      ],
+      ['HTTPS://GitHub.com/acme/api.git', 'https://github.com/acme/api.git'],
+      [
+        '  https://dev.azure.com/c/p/_git/r  ',
+        'https://dev.azure.com/c/p/_git/r',
+      ],
+      [
+        'https://dev.azure.com/c/p/_git/3f2a9c1e-7b4d-4e8a-9f61-2c5d8e7a0b14',
+        'https://dev.azure.com/c/p/_git/3f2a9c1e-7b4d-4e8a-9f61-2c5d8e7a0b14',
+      ],
+    ])
+      expect(checkAddress(raw), raw).toEqual({ ok: true, clean });
+  });
+
+  it('refuses what a page never keeps, naming the clean form and not the secret', () => {
+    for (const [raw, clean] of [
+      [
+        'https://me:hunter2@github.com/acme/api.git',
+        'https://github.com/acme/api.git',
+      ],
+      [
+        'https://contoso@dev.azure.com/c/p/_git/r',
+        'https://dev.azure.com/c/p/_git/r',
+      ],
+      ['me:hunter2@github.com:acme/api.git', 'me@github.com:acme/api.git'],
+      [
+        'ssh://me%3Ahunter2@example.com/a/b.git',
+        'ssh://me@example.com/a/b.git',
+      ],
+      [
+        'https://example.com/a/b.git?token=hunter2',
+        'https://example.com/a/b.git',
+      ],
+      ['https://example.com/a/b.git#hunter2', 'https://example.com/a/b.git'],
+    ]) {
+      const r = checkAddress(raw);
+      expect(r.ok, raw).toBe(false);
+      if (r.ok) continue;
+      expect(r.problem).toContain(`must be written as ${clean};`);
+      expect(r.problem).not.toContain('hunter2');
+    }
+  });
+
+  it('refuses tokens by prefix, odd characters and what is not a remote', () => {
+    expect(checkAddress('https://example.com/ghp_x/api.git')).toEqual({
+      ok: false,
+      problem:
+        'has a part that looks like a token; write the address without it',
+    });
+    expect(checkAddress('https://me＠github.com/a/b.git')).toEqual({
+      ok: false,
+      problem: 'has a character that does not belong in an address',
+    });
+    expect(checkAddress('/Users/me/api.git')).toEqual({
+      ok: false,
+      problem: 'is not a git remote address',
+    });
   });
 });
 

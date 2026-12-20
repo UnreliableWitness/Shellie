@@ -7,12 +7,7 @@
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
 import { BOT_ID } from './bots';
-import {
-  cleanAddress,
-  looksLikeToken,
-  remoteIdentity,
-  tokenInPath,
-} from './remoteIdentity';
+import { checkAddress, looksLikeToken } from './remoteIdentity';
 
 /** A tool and the versions of it a repository needs: a declaration, never a command. */
 export type Need = { tool: string; range: string };
@@ -61,8 +56,9 @@ export type WriteOptions = {
   existing?: string;
 };
 
-export const PROJECT_TYPE = 'project';
-export const REPOSITORY_TYPE = 'repository';
+/** The `type:` of the pages: named so a brain's own kinds (a `project`, a `repository`) never clash. */
+export const PROJECT_TYPE = 'shellieProject';
+export const REPOSITORY_TYPE = 'shellieRepository';
 export const RELATIONS = [
   'callsRepository',
   'dependsOnRepository',
@@ -72,17 +68,11 @@ export const RELATIONS = [
 
 // --- The address ---------------------------------------------------------------------------------------------
 
-/** What is wrong with an address, as the end of a sentence that starts with `address`; null when it is clean. */
+/** What is wrong with a stored address, as the end of a sentence that starts with `address`; null when it is clean. */
 function addressProblem(address: string): string | null {
-  // Checked first, so the clean form named below never carries the token.
-  if (tokenInPath(address))
-    return 'has a part that looks like a token; write the address without it';
-  const clean = cleanAddress(address);
-  if (clean === null || remoteIdentity(clean) === null)
-    return 'is not a git remote address';
-  if (clean !== address)
-    return `must be written as ${clean}, without a user name, password, query or fragment`;
-  return null;
+  const check = checkAddress(address);
+  if (!check.ok) return check.problem;
+  return check.clean === address ? null : `must be written as ${check.clean}`;
 }
 
 // --- The schemas ----------------------------------------------------------------------------------------------
@@ -327,12 +317,13 @@ function typeProblem(
   data: Record<string, unknown>,
   type: typeof PROJECT_TYPE | typeof REPOSITORY_TYPE,
 ): FormProblem[] | null {
+  const label = type === PROJECT_TYPE ? 'project' : 'repository';
   return data.type === type
     ? null
     : [
         {
           field: 'type',
-          message: `This page does not say it is a ${type} page.`,
+          message: `This page does not say it is a ${label} page.`,
         },
       ];
 }
@@ -552,8 +543,9 @@ function checked<F>(
 }
 
 /**
- * The project page, new or (with `existing`) rewritten. Throws `PageNotWritten` for facts that do not fit the form
- * and for an existing page whose front matter cannot be read.
+ * The project page, new or (with `existing`) rewritten, as text: nothing is written to disk here. Throws
+ * `PageNotWritten` for facts that do not fit the form and for an existing page whose front matter cannot be read.
+ * A caller that writes several pages builds every page first and writes only when all of them succeed.
  */
 export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
   return checked(
@@ -564,8 +556,10 @@ export function writeProjectPage(facts: ProjectFacts, o: WriteOptions): string {
 }
 
 /**
- * A repository page, new or (with `existing`) rewritten. The address is written in its clean form (no user name,
- * password, query or fragment). Throws `PageNotWritten` as `writeProjectPage` does, and for a null role.
+ * A repository page, new or (with `existing`) rewritten, as text: nothing is written to disk here. The address must
+ * pass `checkAddress` (a caller checks it first to refuse an address that had credentials) and is written in its
+ * clean form. Throws `PageNotWritten` as `writeProjectPage` does, for a refused address and for a null role. A caller
+ * that writes several pages builds every page first and writes only when all of them succeed.
  */
 export function writeRepositoryPage(
   name: string,
@@ -576,18 +570,11 @@ export function writeRepositoryPage(
     throw new PageNotWritten('repository', [
       { field: 'role', message: 'role must be work, reference or sample.' },
     ]);
-  // Cleaned before anything is built, so a secret never reaches the text.
-  const address = tokenInPath(facts.address)
-    ? null
-    : cleanAddress(facts.address);
-  if (address === null)
+  // Checked before anything is built, so a secret never reaches the text.
+  const address = checkAddress(facts.address);
+  if (!address.ok)
     throw new PageNotWritten('repository', [
-      {
-        field: 'address',
-        message: tokenInPath(facts.address)
-          ? 'address has a part that looks like a token.'
-          : 'address is not a git remote address.',
-      },
+      { field: 'address', message: `address ${address.problem}.` },
     ]);
   return checked(
     'repository',
@@ -595,7 +582,7 @@ export function writeRepositoryPage(
       'repository',
       name,
       repositoryFields,
-      { ...facts, address },
+      { ...facts, address: address.clean },
       o,
       readRepositoryPage,
     ),

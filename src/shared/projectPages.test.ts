@@ -57,7 +57,7 @@ describe('the project page', () => {
     expect(front).toMatchObject({
       title: 'Web Shop',
       summary: 'What the Web Shop project is.',
-      type: 'project',
+      type: 'shellieProject',
       sources: [],
       last_updated: TODAY,
     });
@@ -108,36 +108,42 @@ describe('the project page', () => {
       `---\ntitle: P\nsummary: s\nsources: []\nlast_updated: ${TODAY}\n${front}\n---\n\nBody\n`;
     const cases: [string, string][] = [
       ['type: component\nname: P\ntracker: {kind: github, owner: a}', 'type'],
-      ['type: project\ntracker: {kind: github, owner: a}', 'name'],
-      ['type: project\nname: P', 'tracker'],
-      ['type: project\nname: P\ntracker: {kind: gitlab}', 'tracker.kind'],
+      ['type: shellieProject\ntracker: {kind: github, owner: a}', 'name'],
+      ['type: shellieProject\nname: P', 'tracker'],
       [
-        'type: project\nname: P\ntracker: {kind: azure-devops, project: x}',
+        'type: shellieProject\nname: P\ntracker: {kind: gitlab}',
+        'tracker.kind',
+      ],
+      [
+        'type: shellieProject\nname: P\ntracker: {kind: azure-devops, project: x}',
         'tracker.organization',
       ],
       [
-        'type: project\nname: P\ntracker: {kind: azure-devops, organization: x}',
+        'type: shellieProject\nname: P\ntracker: {kind: azure-devops, organization: x}',
         'tracker.project',
       ],
-      ['type: project\nname: P\ntracker: {kind: github}', 'tracker.owner'],
       [
-        'type: project\nname: P\ntracker: {kind: github, owner: a, board: two}',
+        'type: shellieProject\nname: P\ntracker: {kind: github}',
+        'tracker.owner',
+      ],
+      [
+        'type: shellieProject\nname: P\ntracker: {kind: github, owner: a, board: two}',
         'tracker.board',
       ],
       [
-        'type: project\nname: P\ntracker: {kind: github, owner: a, board: -1}',
+        'type: shellieProject\nname: P\ntracker: {kind: github, owner: a, board: -1}',
         'tracker.board',
       ],
       [
-        'type: project\nname: P\ntracker: {kind: github, owner: a}\nsignIns: npm',
+        'type: shellieProject\nname: P\ntracker: {kind: github, owner: a}\nsignIns: npm',
         'signIns',
       ],
       [
-        'type: project\nname: P\ntracker: {kind: github, owner: a}\nsignIns: [3]',
+        'type: shellieProject\nname: P\ntracker: {kind: github, owner: a}\nsignIns: [3]',
         'signIns.1',
       ],
       [
-        'type: project\nname: P\ntracker: {kind: github, owner: a}\nbots: [Not A Bot]',
+        'type: shellieProject\nname: P\ntracker: {kind: github, owner: a}\nbots: [Not A Bot]',
         'bots.1',
       ],
     ];
@@ -169,7 +175,8 @@ describe('the project page', () => {
       '',
       'type: component\n',
       'type: Project\n',
-      'type: repository\n',
+      'type: project\n',
+      'type: shellieRepository\n',
     ])
       expect(readProjectPage(page(type)), type).toEqual({
         ok: false,
@@ -180,7 +187,7 @@ describe('the project page', () => {
           },
         ],
       });
-    expect(readProjectPage(page('type: project\n'))).toMatchObject({
+    expect(readProjectPage(page('type: shellieProject\n'))).toMatchObject({
       ok: true,
     });
   });
@@ -199,14 +206,18 @@ describe('the project page', () => {
     const page = (front: string) => `---\n${front}\n---\n\nBody\n`;
     expect(
       problemsOf(
-        readProjectPage(page('title: P\nname: P\nname: Q\ntype: project')),
+        readProjectPage(
+          page('title: P\nname: P\nname: Q\ntype: shellieProject'),
+        ),
       ),
     ).toEqual([
       { field: 'name', message: 'name is written twice; keep one (line 4).' },
     ]);
     expect(
       problemsOf(
-        readProjectPage(page('title: P\nsignIns:\n\t- npm\ntype: project')),
+        readProjectPage(
+          page('title: P\nsignIns:\n\t- npm\ntype: shellieProject'),
+        ),
       ),
     ).toEqual([
       {
@@ -222,7 +233,7 @@ describe('the project page', () => {
       },
     ]);
     const other = problemsOf(
-      readProjectPage(page('title: P\nsummary: [open\ntype: project')),
+      readProjectPage(page('title: P\nsummary: [open\ntype: shellieProject')),
     );
     expect(other).toHaveLength(1);
     expect(['summary', 'type']).toContain(other[0].field);
@@ -274,7 +285,7 @@ describe('a repository page', () => {
     expect(frontOf(text)).toMatchObject({
       title: 'api',
       summary: 'The api.',
-      type: 'repository',
+      type: 'shellieRepository',
       sources: [],
       last_updated: TODAY,
     });
@@ -304,7 +315,7 @@ describe('a repository page', () => {
   });
 
   it('reads absent relations and needs as empty, and a bare version as text', () => {
-    const text = `---\ntitle: api\nsummary: s\ntype: repository\naddress: git@github.com:acme/api.git\nrole: sample\ndefaultBranch: main\nneeds:\n  - tool: dotnet\n    range: 9\nsources: []\nlast_updated: ${TODAY}\n---\n\nBody\n`;
+    const text = `---\ntitle: api\nsummary: s\ntype: shellieRepository\naddress: git@github.com:acme/api.git\nrole: sample\ndefaultBranch: main\nneeds:\n  - tool: dotnet\n    range: 9\nsources: []\nlast_updated: ${TODAY}\n---\n\nBody\n`;
     expect(readRepositoryPage(text)).toEqual({
       ok: true,
       facts: {
@@ -332,7 +343,7 @@ describe('a repository page', () => {
       const lines = Object.entries(fields)
         .filter(([, v]) => v !== undefined)
         .map(([k, v]) => `${k}: ${v}`);
-      return `---\ntitle: api\nsummary: s\ntype: repository\nsources: []\nlast_updated: ${TODAY}\n${lines.join('\n')}\n---\n\nBody\n`;
+      return `---\ntitle: api\nsummary: s\ntype: shellieRepository\nsources: []\nlast_updated: ${TODAY}\n${lines.join('\n')}\n---\n\nBody\n`;
     };
     const cases: [Record<string, string | undefined>, string][] = [
       [{ type: 'project' }, 'type'],
@@ -360,7 +371,7 @@ describe('a repository page', () => {
     ];
     for (const [extra, field] of cases) {
       const text = page(extra).replace(
-        /^type: repository\n(?=[\s\S]*^type:)/m,
+        /^type: shellieRepository\n(?=[\s\S]*^type:)/m,
         '',
       );
       const problems = problemsOf(readRepositoryPage(text));
@@ -375,14 +386,10 @@ describe('a repository page', () => {
     }
   });
 
-  it('refuses credentials in the address on read, and writes only the clean address', () => {
+  it('refuses credentials in the address on read and on write, and never repeats them', () => {
     const forms: [string, string][] = [
       [
         'https://me:hunter2@github.com/acme/api.git',
-        'https://github.com/acme/api.git',
-      ],
-      [
-        'https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/acme/api.git',
         'https://github.com/acme/api.git',
       ],
       [
@@ -398,16 +405,16 @@ describe('a repository page', () => {
         'https://gitlab.com/acme/api.git',
       ],
       [
-        'https://gldt-abcdefghijklmnopqrst@gitlab.com/acme/api.git',
-        'https://gitlab.com/acme/api.git',
-      ],
-      [
         'https://user%3Apass@github.com/acme/api.git',
         'https://github.com/acme/api.git',
       ],
       [
         'https://short@gitlab.example.com/acme/api.git',
         'https://gitlab.example.com/acme/api.git',
+      ],
+      [
+        'https://contoso@dev.azure.com/contoso/Web/_git/api',
+        'https://dev.azure.com/contoso/Web/_git/api',
       ],
       [
         'https://example.com/acme/api.git?access_token=abc',
@@ -418,21 +425,21 @@ describe('a repository page', () => {
         'https://example.com/acme/api.git',
       ],
       [
-        'https://example.com/acme/api.git?foo=ghp_abcdefghijklmnopqrstuvwxyz0123456789',
-        'https://example.com/acme/api.git',
-      ],
-      [
         'https://example.com/acme/api.git#secret',
         'https://example.com/acme/api.git',
       ],
       [
         'me:hunter2@gitlab.example.com:acme/api.git',
-        'gitlab.example.com:acme/api.git',
+        'me@gitlab.example.com:acme/api.git',
       ],
-      ['me:hunter2@github.com:acme/api.git', 'github.com:acme/api.git'],
+      ['me:hunter2@github.com:acme/api.git', 'me@github.com:acme/api.git'],
       [
         'ssh://me:hunter2@example.com:2222/acme/api.git',
-        'ssh://example.com:2222/acme/api.git',
+        'ssh://me@example.com:2222/acme/api.git',
+      ],
+      [
+        'ssh://me%3Ahunter2@example.com/acme/api.git',
+        'ssh://me@example.com/acme/api.git',
       ],
     ];
     for (const [address, clean] of forms) {
@@ -446,74 +453,101 @@ describe('a repository page', () => {
         problems.map((p) => p.field),
         address,
       ).toEqual(['address']);
-      expect(problems[0].message).toContain(clean);
-      const written = write({ ...repo, address });
-      expect(written, address).not.toContain('hunter2');
-      expect(written).not.toMatch(
-        /ghp_|glpat-|gldt-|token|key=|pass|short@|#secret|oauth2/,
+      expect(problems[0].message).toContain(`must be written as ${clean}`);
+      expect(problems[0].message).not.toMatch(
+        /hunter2|abc|glpat|pass@|short@|secret|contoso@/,
       );
-      expect(readRepositoryPage(written)).toMatchObject({
-        ok: true,
-        facts: { address: clean },
-      });
+      let thrown: unknown;
+      try {
+        write({ ...repo, address });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, address).toBeInstanceOf(PageNotWritten);
+      expect(String(thrown)).not.toMatch(
+        /hunter2|=abc|glpat-|%3Apass|short@|#secret/,
+      );
     }
   });
 
-  it('refuses a token in the path, and never names it', () => {
+  it('refuses a token in the path or as the ssh user, by its prefix only', () => {
+    const pat = `${'a1B2c3D4'.repeat(9)}abcdAZDOwxyz`;
+    expect(pat).toHaveLength(84);
     for (const address of [
       'https://gitlab.com/acme/ghp_abcdefghijklmnopqrstuvwxyz0123456789/api.git',
-      'https://example.com/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8/api.git',
+      'https://gitlab.com/acme/glpat-abcdefghijklmnopqrst/api.git',
+      'https://gitlab.com/acme/gldt-abcdefghijklmnopqrst/api.git',
+      'https://example.com/acme/github_pat_11ABCDEFG/api.git',
+      `https://example.com/${pat}/api.git`,
+      'ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com:acme/api.git',
     ]) {
       const page = write().replace(
         `address: ${repo.address}`,
         `address: "${address}"`,
       );
       const problems = problemsOf(readRepositoryPage(page));
-      expect(problems.map((p) => p.field)).toEqual(['address']);
-      expect(problems[0].message).not.toContain('abcdef');
-      expect(problems[0].message).not.toContain('a1b2c3');
+      expect(
+        problems.map((p) => p.field),
+        address,
+      ).toEqual(['address']);
+      expect(problems[0].message).toMatch(/looks like a token/);
+      expect(problems[0].message).not.toMatch(/abcdef|AZDO|11ABC/);
       expect(() => write({ ...repo, address })).toThrow(PageNotWritten);
-      try {
-        write({ ...repo, address });
-      } catch (e) {
-        expect(String(e)).not.toMatch(/abcdef|a1b2c3/);
-      }
     }
   });
 
-  it('keeps git@ on ssh forms and drops any other user name', () => {
-    const cases: [string, string][] = [
-      ['git@github.com:acme/api.git', 'git@github.com:acme/api.git'],
-      [
-        'ssh://git@ssh.dev.azure.com/v3/contoso/Web/api',
-        'ssh://git@ssh.dev.azure.com/v3/contoso/Web/api',
-      ],
-      [
-        'https://contoso@dev.azure.com/contoso/Web/_git/api',
-        'https://dev.azure.com/contoso/Web/_git/api',
-      ],
-      [
-        'https://git@github.com/acme/api.git',
-        'https://github.com/acme/api.git',
-      ],
-    ];
-    for (const [address, clean] of cases)
-      expect(readRepositoryPage(write({ ...repo, address }))).toMatchObject({
+  it('accepts Azure DevOps repository GUIDs and long names in the path', () => {
+    for (const address of [
+      'https://dev.azure.com/contoso/Web/_git/3f2a9c1e-7b4d-4e8a-9f61-2c5d8e7a0b14',
+      'https://github.com/acme/a-very-long-repository-name-for-the-2026-platform-v2',
+      'https://example.com/team/0123456789abcdef0123456789abcdef01234567.git',
+    ])
+      expect(
+        readRepositoryPage(write({ ...repo, address })),
+        address,
+      ).toMatchObject({
         ok: true,
-        facts: { address: clean },
+        facts: { address },
       });
-    // A page that stores the user name is told the clean form.
-    const page = write().replace(
-      `address: ${repo.address}`,
-      'address: https://contoso@dev.azure.com/contoso/Web/_git/api',
-    );
-    expect(problemsOf(readRepositoryPage(page))).toEqual([
-      {
-        field: 'address',
-        message:
-          'address must be written as https://dev.azure.com/contoso/Web/_git/api, without a user name, password, query or fragment.',
-      },
-    ]);
+  });
+
+  it('keeps the ssh user name and drops nothing else from a clean address', () => {
+    for (const address of [
+      'git@github.com:acme/api.git',
+      'deploy@gitlab.example.com:acme/api.git',
+      'ssh://git@ssh.dev.azure.com/v3/contoso/Web/api',
+      'ssh://jane@gerrit.example.com:29418/acme/api',
+      'ssh://git@[2001:db8::1]:2222/acme/api.git',
+      'git@[2001:db8::1]:acme/api.git',
+      'https://[::1]:8443/acme/api.git',
+    ])
+      expect(
+        readRepositoryPage(write({ ...repo, address })),
+        address,
+      ).toMatchObject({
+        ok: true,
+        facts: { address },
+      });
+  });
+
+  it('refuses an address with a look-alike @ or a control character', () => {
+    for (const address of [
+      'https://me＠github.com/acme/api.git',
+      'https://github.com/acme/api.git\u0007',
+      'https://git\u0000hub.com/acme/api.git',
+      'git﹫github.com:acme/api.git',
+    ]) {
+      expect(() => write({ ...repo, address }), address).toThrow(
+        /does not belong in an address/,
+      );
+      const page = write().replace(
+        `address: ${repo.address}`,
+        `address: ${JSON.stringify(address)}`,
+      );
+      expect(problemsOf(readRepositoryPage(page)).map((p) => p.field)).toEqual([
+        'address',
+      ]);
+    }
   });
 
   it('refuses an address it cannot read, on write', () => {
@@ -523,6 +557,17 @@ describe('a repository page', () => {
     expect(() =>
       write({ ...repo, address: 'https://u:p/ss@host.com/a' }),
     ).toThrow(/address/);
+  });
+
+  it('writes the clean form of an address that differs only in case or spaces', () => {
+    expect(
+      readRepositoryPage(
+        write({ ...repo, address: ' HTTPS://GitHub.com/Acme/api.git ' }),
+      ),
+    ).toMatchObject({
+      ok: true,
+      facts: { address: 'https://github.com/Acme/api.git' },
+    });
   });
 
   it('reads an unquoted version as written', () => {
@@ -557,9 +602,14 @@ describe('a repository page', () => {
       body: 'b\n',
       today: TODAY,
     });
-    expect(frontOf(text).type).toBe('repository');
-    for (const swap of ['', 'type: project\n', 'type: [repository]\n']) {
-      const page = text.replace('type: repository\n', swap);
+    expect(frontOf(text).type).toBe('shellieRepository');
+    for (const swap of [
+      '',
+      'type: repository\n',
+      'type: shellieProject\n',
+      'type: [shellieRepository]\n',
+    ]) {
+      const page = text.replace('type: shellieRepository\n', swap);
       expect(readRepositoryPage(page), swap).toEqual({
         ok: false,
         problems: [
@@ -578,14 +628,14 @@ describe('a repository page', () => {
       body: 'b\n',
       today: TODAY,
     });
-    for (const swap of ['', 'type: component\n']) {
+    for (const swap of ['', 'type: component\n', 'type: repository\n']) {
       const out = writeRepositoryPage('api', repo, {
         summary: 's',
         body: 'b\n',
         today: TODAY,
-        existing: text.replace('type: repository\n', swap),
+        existing: text.replace('type: shellieRepository\n', swap),
       });
-      expect(frontOf(out).type).toBe('repository');
+      expect(frontOf(out).type).toBe('shellieRepository');
       expect(readRepositoryPage(out)).toMatchObject({ ok: true, facts: repo });
     }
   });
@@ -644,7 +694,7 @@ describe('rewriting an existing page', () => {
 title: The API
 summary: Old summary.
 # kept: a person's note
-type: repository
+type: shellieRepository
 confidence: high
 verified: 2026-12-01
 address: ${repo.address}
@@ -739,7 +789,7 @@ Old body.
   });
 
   it('refuses to write over front matter that cannot be read, and says why', () => {
-    const existing = `---\ntitle: The API\ntype: repository\nrole: work\nrole: sample\nowner_team: pay # note\nsources: [a.md]\n---\n\nOld\n`;
+    const existing = `---\ntitle: The API\ntype: shellieRepository\nrole: work\nrole: sample\nowner_team: pay # note\nsources: [a.md]\n---\n\nOld\n`;
     let thrown: unknown;
     try {
       writeRepositoryPage('api', repo, { ...opts, today: TODAY, existing });
@@ -784,7 +834,7 @@ Old body.
   });
 
   it('puts a key the page lacked before sources and last_updated, and keeps a byte-order mark', () => {
-    const existing = `\uFEFF---\ntitle: api\nsummary: The api.\ntype: repository\naddress: ${repo.address}\nrole: work\ndefaultBranch: main\nsources: []\nlast_updated: 2026-12-01\n---\n\nOld\n`;
+    const existing = `\uFEFF---\ntitle: api\nsummary: The api.\ntype: shellieRepository\naddress: ${repo.address}\nrole: work\ndefaultBranch: main\nsources: []\nlast_updated: 2026-12-01\n---\n\nOld\n`;
     const out = writeRepositoryPage('api', repo, {
       ...opts,
       today: TODAY,

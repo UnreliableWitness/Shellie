@@ -10,17 +10,39 @@ const TOKEN_PREFIX =
   /^(gh[pousr]_|github_pat_|glpat-|gldt-|glcbt-|glrt-|ATBB|xox[abprs]-|sk-)/;
 
 /**
- * A word that reads like a token rather than a name: a known prefix, or a long run with no spaces that mixes letters
- * and digits (a name like `npm-feed-contoso-internal-packages` is not one).
+ * A sign-in name that reads like a token: a known prefix, or a long run with no spaces that mixes letters and digits
+ * (a name like `npm-feed-contoso-internal-packages` is not one). Not for addresses: see `checkAddress`.
  */
 export const looksLikeToken = (s: string): boolean =>
   TOKEN_PREFIX.test(s) ||
   (/^[A-Za-z0-9_\-+/=.~%]{32,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s));
 
+/** Prefixes that only a token starts with: a path segment or ssh user name starting so is refused. */
+const ADDRESS_TOKEN_PREFIX = /^(gh[pousr]_|github_pat_|glpat-|gldt-)/;
+
+/**
+ * Whether a part of an address is certainly a token. Never by length: an Azure DevOps repository GUID or a long name
+ * is not one. An Azure DevOps PAT is told only by its current form (84 characters with `AZDO` at 76 to 79); the old
+ * 52-character form cannot be told from a name.
+ */
+const isTokenPart = (s: string): boolean =>
+  ADDRESS_TOKEN_PREFIX.test(s) ||
+  (/^[A-Za-z0-9]{84}$/.test(s) && s.slice(76, 80) === 'AZDO');
+
+/** Whether text has a character no address has: a control character or a look-alike of `@` (fullwidth, small). */
+const hasForeign = (text: string): boolean => {
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0xff20 || c === 0xfe6b)
+      return true;
+  }
+  return false;
+};
+
 type Remote = {
   /** Lower-cased; null for the scp form (`host:path`). */
   scheme: string | null;
-  /** As written, decoded; null when there is none. */
+  /** The user part as written, still encoded, password included; null when there is none. */
   user: string | null;
   host: string;
   port: string | null;
@@ -39,7 +61,7 @@ const decode = (s: string): string => {
 /** The parts of a remote on any host; null for a local path or an unreadable URL. */
 function parseRemote(url: string): Remote | null {
   const s = url.trim();
-  if (!s || /\s/.test(s)) return null;
+  if (!s || /\s/.test(s) || hasForeign(s)) return null;
   // A Windows drive (`C:\`, `C:/`) would read as an scp host of one letter.
   if (/^[a-z]:[\\/]/i.test(s) || s.startsWith('\\\\')) return null;
   const noQuery = (p: string) => p.replace(/[?#].*$/, '');
@@ -53,11 +75,12 @@ function parseRemote(url: string): Remote | null {
     // The user part is everything before the last `@` of the authority, so `a@b:c@host` keeps nothing of `a@b:c`.
     const at = authority.lastIndexOf('@');
     const hostPort = authority.slice(at + 1);
-    const hp = /^([^:@[\]]+)(?::(\d*))?$/.exec(hostPort);
+    // A name, or an IPv6 address in brackets.
+    const hp = /^([^:@[\]]+|\[[0-9a-f:.]+\])(?::(\d*))?$/i.exec(hostPort);
     if (!hp) return null;
     return {
       scheme: name,
-      user: at < 0 ? null : decode(authority.slice(0, at)),
+      user: at < 0 ? null : authority.slice(0, at),
       host: hp[1].toLowerCase(),
       port: hp[2] || null,
       path: noQuery(slash < 0 ? '' : rest.slice(slash)),
@@ -65,16 +88,17 @@ function parseRemote(url: string): Remote | null {
   }
   if (s.includes('://')) return null;
   // The scp form: `[user@]host:path`; the host is what follows the last `@` before the colon.
-  const scp = /^(?:(.*)@)?([^@/:]+):(.+)$/.exec(s);
+  const scp = /^(?:(.*)@)?([^@/:[\]]+|\[[0-9a-f:.]+\]):(.+)$/i.exec(s);
   if (!scp) return null;
   const host = scp[2].toLowerCase();
   // A host without a dot is more likely a word with a colon than a server.
-  if (!host.includes('.') && host !== 'localhost') return null;
+  if (!host.includes('.') && !host.startsWith('[') && host !== 'localhost')
+    return null;
   const path = noQuery(scp[3]);
   if (!path || path.startsWith('/')) return null;
   return {
     scheme: null,
-    user: scp[1] === undefined ? null : decode(scp[1]),
+    user: scp[1] === undefined ? null : scp[1],
     host,
     port: null,
     path,
@@ -83,25 +107,77 @@ function parseRemote(url: string): Remote | null {
 
 const pathParts = (r: Remote): string[] => r.path.split('/').filter(Boolean);
 
+/** The ssh user name without its password, as written; null when there is none or it is empty. */
+const sshUser = (user: string | null): string | null => {
+  if (user === null) return null;
+  // A password follows the first `:`, written or percent-encoded.
+  const name = user.split(/:|%3a/i)[0];
+  return name || null;
+};
+
 /**
- * The address rebuilt from its parts: scheme, host, port and path only. The user name is kept only when it is `git`
- * on an ssh form (where it is the account, not a person); a password, any other user name, a query and a fragment
- * are left out. Null when the address cannot be read as a remote.
+ * The address rebuilt from its parts: scheme, host, port and path. On ssh and scp forms the user name is kept (it
+ * is the account to sign in as, not a secret) and its password is dropped; on http and https the user and password
+ * are both dropped. A query and a fragment are always dropped. Null when the address cannot be read as a remote.
  */
 export function cleanAddress(url: string): string | null {
   const r = parseRemote(url);
   if (!r || !pathParts(r).length) return null;
   const sshLike = r.scheme === null || SSH_SCHEMES.has(r.scheme);
-  const user = sshLike && r.user === 'git' ? 'git@' : '';
+  const name = sshLike ? sshUser(r.user) : null;
+  const user = name ? `${name}@` : '';
   if (r.scheme === null) return `${user}${r.host}:${r.path}`;
   return `${r.scheme}://${user}${r.host}${r.port ? `:${r.port}` : ''}${r.path}`;
 }
 
-/** Whether a path segment of the address reads like a token (a second line behind `cleanAddress`). */
-export const tokenInPath = (url: string): boolean => {
+/** Whether a path segment, or the ssh user name, is certainly a token (prefixes only, never length). */
+export const tokenInAddress = (url: string): boolean => {
   const r = parseRemote(url);
-  return !!r && pathParts(r).some((p) => looksLikeToken(decode(p)));
+  if (!r) return false;
+  const user = r.user === null ? null : decode(r.user);
+  return (
+    (user !== null && isTokenPart(user.split(':')[0])) ||
+    pathParts(r).some((p) => isTokenPart(decode(p)))
+  );
 };
+
+export type AddressCheck =
+  | { ok: true; clean: string }
+  | { ok: false; problem: string };
+
+/**
+ * Whether an address may go in a page, before anything is written. Refused: a character no address has, a token in
+ * it, an address that is not a git remote, and one that carries what a page never keeps (a password, a user name on
+ * http or https, a query or a fragment). Otherwise its clean form, which differs from `raw` only in case or
+ * surrounding spaces. `problem` ends a sentence that starts with `address`, and never repeats a secret.
+ */
+export function checkAddress(raw: string): AddressCheck {
+  if (hasForeign(raw))
+    return {
+      ok: false,
+      problem: 'has a character that does not belong in an address',
+    };
+  if (tokenInAddress(raw))
+    return {
+      ok: false,
+      problem:
+        'has a part that looks like a token; write the address without it',
+    };
+  const r = parseRemote(raw);
+  const clean = cleanAddress(raw);
+  if (!r || clean === null || remoteIdentity(clean) === null)
+    return { ok: false, problem: 'is not a git remote address' };
+  const sshLike = r.scheme === null || SSH_SCHEMES.has(r.scheme);
+  const dropped =
+    /[?#]/.test(raw) ||
+    (r.user !== null && (!sshLike || sshUser(r.user) !== r.user));
+  if (dropped)
+    return {
+      ok: false,
+      problem: `must be written as ${clean}; an address in a page never carries a password, a query or a fragment, nor a user name on https`,
+    };
+  return { ok: true, clean };
+}
 
 const AZURE_SSH_HOSTS = new Set([
   'ssh.dev.azure.com',
