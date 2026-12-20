@@ -227,6 +227,7 @@ export function BrainProject({
   onView,
   jobs = [],
   connectionId = null,
+  hidden = false,
 }: {
   brainId: string;
   /** The brain's connection: its project's repositories are fetched through it. Null: Fetch is not offered. */
@@ -238,6 +239,11 @@ export function BrainProject({
   onView?: (view: ProjectView) => void;
   /** The brain's jobs: a pass that works out how the repositories relate shows as under way. */
   jobs?: BrainJob[];
+  /**
+   * The view is kept mounted but not shown (another view of the brain is open): a change of the brain is read once
+   * when it shows again, not on every change.
+   */
+  hidden?: boolean;
 }) {
   const ready = projectReady({ templatesVersion });
   const load = useCallback(
@@ -249,7 +255,7 @@ export function BrainProject({
     value: view,
     error: failed,
     reload,
-  } = useBrainQuery<ProjectView>(ready ? load : null, brainId);
+  } = useBrainQuery<ProjectView>(ready ? load : null, brainId, hidden);
   // The person's edits, by page path; a card without one shows the view's facts.
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   // The edits as last rendered, for the effect that lays them over a new view.
@@ -287,6 +293,7 @@ export function BrainProject({
   const { value: relate, reload: reloadRelate } = useBrainQuery<RelateStatus>(
     ready ? loadRelate : null,
     brainId,
+    hidden,
   );
   const [asking, setAsking] = useState(false);
   const fetches = useProjectFetches(ready ? connectionId : null) ?? NO_FETCHES;

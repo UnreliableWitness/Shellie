@@ -903,4 +903,38 @@ describe('BrainProject after the app walk', () => {
       label: 'MyApi',
     });
   });
+
+  it('reads nothing while hidden, and the view once when it shows again after the brain changed', async () => {
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [viewRepo()] }),
+    });
+    const props = {
+      brainId: 'b1',
+      templatesVersion: 20,
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    const { rerender } = render(<BrainProject {...props} />);
+    await card('api');
+    const reads = (channel: string) =>
+      fake.calls.filter((c) => c.channel === channel).length;
+    const before = {
+      view: reads('brain:project:get'),
+      suggestions: reads('brain:project:suggestions'),
+    };
+    expect(before.view).toBe(1);
+    rerender(<BrainProject {...props} hidden />);
+    // A brain changes often while another of its views is open (an agent writing pages): five changes, no read.
+    for (let i = 0; i < 5; i++) {
+      act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    expect(reads('brain:project:get')).toBe(before.view);
+    expect(reads('brain:project:suggestions')).toBe(before.suggestions);
+    rerender(<BrainProject {...props} />);
+    await waitFor(() =>
+      expect(reads('brain:project:get')).toBe(before.view + 1),
+    );
+    expect(reads('brain:project:suggestions')).toBe(before.suggestions + 1);
+  });
 });

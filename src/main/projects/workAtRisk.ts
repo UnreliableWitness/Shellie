@@ -77,31 +77,44 @@ export async function workAtRisk(
   if (!(await pathExists(folder))) return NO_WORK;
   const git = d.git;
   const copy = (await (d.copySources ?? defaultCopySources)(folder)).map(norm);
-  const own = await changes(git, folder, copy);
-  const unpushed: string[] = [];
-  for (const ref of lines(
-    await read(git, folder, [
-      'for-each-ref',
-      '--format=%(refname)',
-      'refs/heads',
-    ]),
-  )) {
-    const count = await read(git, folder, [
-      'rev-list',
-      '--count',
-      ref,
-      '--not',
-      '--remotes',
+  // The reads that do not wait on each other run at once (each is a git process: slow to start on Windows).
+  const [own, branchTips, unpushedTips, stashList, worktreeList, ignoredList] =
+    await Promise.all([
+      changes(git, folder, copy),
+      read(git, folder, [
+        'for-each-ref',
+        '--format=%(objectname) %(refname)',
+        'refs/heads',
+      ]),
+      // The ref tips among the commits no remote has: a branch has commits on no remote exactly when its tip is one.
+      read(git, folder, [
+        'rev-list',
+        '--branches',
+        '--not',
+        '--remotes',
+        '--simplify-by-decoration',
+      ]),
+      read(git, folder, ['stash', 'list']),
+      read(git, folder, ['worktree', 'list', '--porcelain']),
+      read(git, folder, [
+        'ls-files',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+      ]),
     ]);
-    if (Number(count.trim()) > 0)
-      unpushed.push(ref.replace(/^refs\/heads\//, ''));
+  const notPushed = new Set(lines(unpushedTips).map((l) => l.trim()));
+  const unpushed: string[] = [];
+  for (const l of lines(branchTips)) {
+    const space = l.indexOf(' ');
+    if (notPushed.has(l.slice(0, space)))
+      unpushed.push(l.slice(space + 1).replace(/^refs\/heads\//, ''));
   }
-  const stashes = lines(await read(git, folder, ['stash', 'list'])).length;
+  const stashes = lines(stashList).length;
 
   // Detached HEADs: the folder's own, and with `worktrees` every worktree's (they share the clone's commits).
-  const blocks = (await read(git, folder, ['worktree', 'list', '--porcelain']))
-    .split(/\n\n+/)
-    .map((b) => lines(b));
+  const blocks = worktreeList.split(/\n\n+/).map((b) => lines(b));
   const heads = new Set<string>();
   for (const [i, b] of blocks.entries()) {
     if (i > 0 && !o.worktrees) break;
@@ -124,15 +137,7 @@ export async function workAtRisk(
       ).trim(),
     );
 
-  const listed = lines(
-    await read(git, folder, [
-      'ls-files',
-      '--others',
-      '--ignored',
-      '--exclude-standard',
-      '--directory',
-    ]),
-  );
+  const listed = lines(ignoredList);
   // `--directory` also lists a folder that only holds ignored entries listed themselves: counted once, by its entries.
   const ignored = listed.filter(
     (e) => !(e.endsWith('/') && listed.some((x) => x !== e && x.startsWith(e))),

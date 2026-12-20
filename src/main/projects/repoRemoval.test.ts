@@ -226,6 +226,32 @@ describe('workAtRisk', () => {
     rmSync(folder, { recursive: true, force: true });
     expect(await workAtRisk(g, folder, { worktrees: true })).toEqual(NO_WORK);
   });
+  it('reads with six git processes, however many branches the folder has', async () => {
+    const { folder } = fetched();
+    for (const b of ['one', 'two', 'three', 'four']) {
+      git(folder, 'switch', '-q', '-c', b, 'main');
+      commitFile(folder, `${b}.txt`, `${b}\n`);
+    }
+    git(folder, 'switch', '-q', '-c', 'pushed', 'main');
+    git(folder, 'switch', '-q', 'main');
+    const commands: string[][] = [];
+    const real = new GitClient();
+    const counted = {
+      run: (cwd: string, args: string[]) => {
+        commands.push(args);
+        return real.run(cwd, args);
+      },
+    };
+    const w = await workAtRisk(
+      { git: counted, copySources: async () => [] },
+      folder,
+      { worktrees: false },
+    );
+    expect(w.unpushed.sort()).toEqual(['four', 'one', 'three', 'two']);
+    // Before: a `rev-list --count` per branch (six here), so eleven in all; now one `rev-list` for every branch.
+    expect(commands).toHaveLength(6);
+    expect(commands.filter((a) => a.includes('rev-list'))).toHaveLength(1);
+  });
 });
 
 describe('what was shown', () => {

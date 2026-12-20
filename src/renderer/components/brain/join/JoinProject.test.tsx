@@ -291,7 +291,7 @@ describe('joining a brain with a project page', () => {
       [DOCS.identity]: { state: 'waiting' },
     };
     await act(async () =>
-      a.emit('project:fetchChanged', { connectionId: 'made-1' }),
+      a.emit('project:fetchChanged', { connectionId: 'made-1', states }),
     );
     expect(await rows().findByText('Downloading 42%')).toBeVisible();
     await userEvent.click(
@@ -314,7 +314,7 @@ describe('joining a brain with a project page', () => {
       },
     };
     await act(async () =>
-      a.emit('project:fetchChanged', { connectionId: 'made-1' }),
+      a.emit('project:fetchChanged', { connectionId: 'made-1', states }),
     );
     expect(await rows().findByText('Fetched')).toBeVisible();
     expect(rows().getByText(/Shellie used main/)).toBeVisible();

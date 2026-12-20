@@ -794,6 +794,7 @@ export function BrainScreen({
               onUpdateSkills={openBrainSettings}
               onView={projectOffer.follow}
               jobs={brain.jobs}
+              hidden={view !== 'project'}
             />
           </div>
         )}

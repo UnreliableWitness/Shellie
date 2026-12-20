@@ -56,8 +56,8 @@ export type ProposeDeps = {
     | null;
   /** The repositories of the brain's connection on this computer. */
   repos: LocalRepo[];
-  /** The ids of the brain's bot pages. */
-  bots: string[];
+  /** The ids of the brain's bot pages, or their read under way: the view reads them alongside its pages and remotes. */
+  bots: string[] | Promise<string[]>;
 } & RemoteReader;
 
 /** The board's title when the page names the board this computer's connection is bound to; else null. */
@@ -81,6 +81,7 @@ const trackerSignIn = (t: ProjectFacts['tracker']): string =>
 /** The project's facts from the brain's connection, or why there are none. */
 function proposedProject(
   d: ProposeDeps,
+  bots: string[],
 ):
   | { facts: ProjectFacts; problems: [] }
   | { facts: null; problems: FormProblem[] } {
@@ -106,7 +107,7 @@ function proposedProject(
       name: d.brain.project,
       tracker,
       signIns: [trackerSignIn(tracker)],
-      bots: [...d.bots].sort(),
+      bots: [...bots].sort(),
     },
     problems: [],
   };
@@ -134,9 +135,11 @@ const pageName = (rel: string, text: string): string =>
 export async function projectViewWithFolders(
   d: ProposeDeps,
 ): Promise<{ view: ProjectView; folders: Map<string, string> }> {
-  const [pages, remotes] = await Promise.all([
+  // The bot pages (when the caller is still reading them), the pages and the remotes, all at once.
+  const [pages, remotes, bots] = await Promise.all([
     readShelliePages(d.dir),
     remotesOf(d.repos, d, 'read'),
+    d.bots,
   ]);
 
   // What this computer has of each identity: added when any clone of it was added by the person.
@@ -163,7 +166,7 @@ export async function projectViewWithFolders(
 
   const project = (() => {
     if (pages.project === null)
-      return { state: 'proposed' as const, ...proposedProject(d) };
+      return { state: 'proposed' as const, ...proposedProject(d, bots) };
     const read = readProjectPage(pages.project);
     return read.ok
       ? { state: 'there' as const, facts: read.facts, problems: [] }

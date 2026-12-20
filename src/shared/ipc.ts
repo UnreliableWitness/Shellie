@@ -1841,8 +1841,11 @@ export type Events = {
   'budget:open': Record<string, never>;
   /** The main window entered or left full screen (also sent on every load). */
   'window:fullScreen': boolean;
-  /** A repository fetch of this connection's project waits, moved on or ended; the renderer asks `project:fetchStates`. */
-  'project:fetchChanged': { connectionId: string };
+  /** A repository fetch of this connection's project waits, moved on or ended: how each goes now (`project:fetchStates`). */
+  'project:fetchChanged': {
+    connectionId: string;
+    states: Record<string, FetchState>;
+  };
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
   'brain:changed': { brainId: string };
   /** A brain's Azure read in progress: the environment and how far; null when it ended. */

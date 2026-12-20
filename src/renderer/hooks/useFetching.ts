@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { FetchState } from '../../shared/projectFetch';
 import { api } from '../api';
 import { anyFetching } from '../onboardingState';
 import { useStore } from '../store';
@@ -18,18 +19,28 @@ export function useFetching(): boolean {
     }
     const connectionIds = ids.split('\n');
     let live = true;
-    const load = () =>
-      void Promise.all(
-        connectionIds.map((id) =>
-          api()
-            .invoke('project:fetchStates', id)
-            .catch(() => ({})),
-        ),
-      ).then((all) => {
-        if (live) setFetching(all.some(anyFetching));
-      });
-    load();
-    const off = api().on('project:fetchChanged', load);
+    // Each connection's fetches: read once, then as each `project:fetchChanged` carries that connection's.
+    const byConnection = new Map<string, Record<string, FetchState>>();
+    const show = () =>
+      setFetching([...byConnection.values()].some(anyFetching));
+    void Promise.all(
+      connectionIds.map((id) =>
+        api()
+          .invoke('project:fetchStates', id)
+          .catch(() => ({}))
+          .then((states) => {
+            // An event that came first is newer.
+            if (!byConnection.has(id)) byConnection.set(id, states);
+          }),
+      ),
+    ).then(() => {
+      if (live) show();
+    });
+    const off = api().on('project:fetchChanged', (e) => {
+      if (!connectionIds.includes(e.connectionId)) return;
+      byConnection.set(e.connectionId, e.states);
+      if (live) show();
+    });
     return () => {
       live = false;
       off();

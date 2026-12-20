@@ -126,9 +126,13 @@ const answer = (o: unknown) =>
 type Agent = (cwd: string) => Promise<string>;
 
 /** A runner as main wires it for a relate job, with a stand-in agent. */
-function setup(agent: Agent, over: Partial<BrainJobDeps> = {}) {
+function setup(
+  agent: Agent,
+  over: Partial<BrainJobDeps> = {},
+  hooksGit: Pick<GitClient, 'run'> = git,
+) {
   const hooks = createRelateHooks({
-    git,
+    git: hooksGit,
     brainDir: () => dir,
     now: () => NOW,
     opencodeConfigs: () => [],
@@ -415,6 +419,28 @@ describe('a relate pass with a stand-in agent', () => {
         await git.run(apiRepo, ['config', '--get', 'branch.main.remote'])
       ).trim(),
     ).toBe('origin');
+  });
+
+  it('finds each folder’s git settings once: a status per folder after the pass, two before it', async () => {
+    const folderRuns: string[][] = [];
+    const counting = {
+      run: (
+        cwd: string,
+        args: string[],
+        o?: Parameters<GitClient['run']>[2],
+      ) => {
+        if (cwd !== dir) folderRuns.push(args);
+        return git.run(cwd, args, o);
+      },
+    };
+    const t = setup(async () => answer(GOOD), {}, counting);
+    t.ask();
+    await t.done();
+    expect(t.ended[0].status).toBe('done');
+    // Two folders given: before the pass `rev-parse` and `status` each, after it `status` each. Before this, each pass
+    // asked git for the settings file again: eight.
+    expect(folderRuns).toHaveLength(6);
+    expect(folderRuns.filter((a) => a.includes('rev-parse'))).toHaveLength(2);
   });
 
   it('reads a linked worktree (its .git is a file): a settings change there refuses, none keeps the answer', async () => {

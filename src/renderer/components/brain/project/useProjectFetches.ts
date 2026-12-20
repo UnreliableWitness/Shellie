@@ -6,9 +6,10 @@ import { api } from '../../../api';
 export const NO_FETCHES: Record<string, FetchState> = {};
 
 /**
- * How each repository's fetch of a connection's project goes, by identity: read on mount and again on every
- * `project:fetchChanged` of that connection. Null until the first read answered (the join screen waits for it);
- * empty without a connection, or when the read fails. The Project view and the join screen both use it.
+ * How each repository's fetch of a connection's project goes, by identity: read on mount, then as every
+ * `project:fetchChanged` of that connection carries it. Null until the first read answered or an event came (the
+ * join screen waits for it); empty without a connection, or when the read fails. The Project view and the join screen
+ * both use it.
  */
 export function useProjectFetches(
   connectionId: string | null,
@@ -18,17 +19,19 @@ export function useProjectFetches(
     setStates(connectionId ? null : NO_FETCHES);
     if (!connectionId) return;
     let live = true;
-    const load = () =>
-      void api()
-        .invoke('project:fetchStates', connectionId)
-        .then(
-          (s) => live && setStates(s),
-          // Not known: the screens say what the brain's pages and this computer say.
-          () => live && setStates((now) => now ?? NO_FETCHES),
-        );
-    load();
+    // An event is newer than the first read: a read answered after one is dropped.
+    let heard = false;
+    void api()
+      .invoke('project:fetchStates', connectionId)
+      .then(
+        (s) => live && !heard && setStates(s),
+        // Not known: the screens say what the brain's pages and this computer say.
+        () => live && setStates((now) => now ?? NO_FETCHES),
+      );
     const off = api().on('project:fetchChanged', (e) => {
-      if (e.connectionId === connectionId) load();
+      if (e.connectionId !== connectionId) return;
+      heard = true;
+      setStates(e.states);
     });
     return () => {
       live = false;

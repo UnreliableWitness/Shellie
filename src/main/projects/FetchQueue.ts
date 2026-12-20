@@ -70,6 +70,11 @@ export type FetchQueueDeps = {
   repos: () => Pick<Repo, 'id' | 'path' | 'connectionId'>[];
   /** A folder's `origin` URL (`gitRemoteUrl`), read as the Project view reads it. */
   remoteUrl: RemoteUrl;
+  /**
+   * A registered repository's `origin` URL, through main's remote cache (`RemoteCache`); a folder no record has
+   * (one the queue fetched, a clone to adopt) is read with `remoteUrl`.
+   */
+  registeredRemoteUrl: RemoteUrl;
   timeoutMs?: number;
   /** The project's name of a connection; null when the connection is gone. */
   projectName: (connectionId: string) => string | null;
@@ -383,7 +388,10 @@ export class FetchQueue {
         Number(b.connectionId === connectionId) -
         Number(a.connectionId === connectionId),
     );
-    const read = await remotesOf(all, this.d);
+    const read = await remotesOf(all, {
+      remoteUrl: this.d.registeredRemoteUrl,
+      timeoutMs: this.d.timeoutMs,
+    });
     const out = new Map<string, Pick<Repo, 'id' | 'connectionId'>>();
     for (const x of read)
       if (x.remote?.ok && !out.has(x.remote.identity))

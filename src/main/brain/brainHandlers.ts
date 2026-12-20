@@ -157,7 +157,7 @@ import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
 import { readBotPages } from '../bots/pages';
 import { saveProjectPages } from './project/accept';
-import { gitRemoteUrl } from '../projects/remotes';
+import { gitRemoteUrl, type RemoteUrl } from '../projects/remotes';
 import { projectViewWithFolders } from './project/propose';
 import { lastRelateCost, relateRepositories } from './project/relate';
 import { dismissSuggestions, readSuggestions } from './project/suggestions';
@@ -350,6 +350,8 @@ export type BrainRunner = Pick<
 
 export type BrainHandlerDeps = {
   brains: BrainStore;
+  /** A registered folder's `origin` URL, through main's remote cache (`RemoteCache`); absent: git is asked each time. */
+  remoteUrl?: RemoteUrl;
   /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
   brainDeleted?: (connectionId: string | null) => void;
   home: Pick<BrainHomeStore, 'get' | 'save' | 'remove' | 'token'>;
@@ -781,6 +783,7 @@ export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
   const now = d.now ?? (() => new Date());
+  const remoteUrl = d.remoteUrl ?? gitRemoteUrl(d.git);
   /**
    * Queues a conflict's settle (the person's decision or Retry: by hand), unless one for it is queued, running or
    * paused already: that one becomes the person's.
@@ -877,7 +880,7 @@ export function createBrainHandlers(
         ...d.projectJoin,
         waiting,
         repos: d.repos,
-        remoteUrl: gitRemoteUrl(d.git),
+        remoteUrl: remoteUrl,
         leftOut,
       },
     }),
@@ -1036,7 +1039,6 @@ export function createBrainHandlers(
         return null;
       }
     })();
-    const bots = await readBotPages(d.git, b.path);
     return projectViewWithFolders({
       dir: b.path,
       brain: b,
@@ -1046,8 +1048,9 @@ export function createBrainHandlers(
         github: connection.github,
       },
       repos: d.repos().filter((r) => r.connectionId === b.connectionId),
-      bots: bots.bots.map((x) => x.id),
-      remoteUrl: gitRemoteUrl(d.git),
+      // Read alongside the remotes, not before them.
+      bots: readBotPages(d.git, b.path).then((p) => p.bots.map((x) => x.id)),
+      remoteUrl: remoteUrl,
     });
   };
   /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */

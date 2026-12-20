@@ -2,8 +2,10 @@
  * A folder's git remote as a repository page may hold it: read through git, given up on when it takes too long, a few
  * at a time. Used by the Project view, the fetch queue, the join and "Let Shellie keep it".
  */
+import path from 'node:path';
 import { mapLimit, withTimeout } from '../async';
 import { pathExists } from '../fsRetry';
+import { pathKey } from '../paths';
 import {
   checkAddress,
   cleanAddress,
@@ -109,4 +111,45 @@ export function remotesOf<R extends { path: string }>(
         ? await readRemote(d, repo.path)
         : null,
   }));
+}
+
+/** How long a folder's remote read stays good: a person rarely changes `origin`, and a launch reads every folder. */
+export const REMOTE_KEPT_MS = 30_000;
+
+/**
+ * The remotes of the registered repositories' folders, read once and kept a short while: the Project view, the fetch
+ * queue, the join and "Let Shellie keep it" all read them, often at the same moment. A read under way is shared
+ * (one git for readers at the same moment); a read that fails is not kept. `clear` forgets everything: the
+ * registered folders changed (`repos:changed`).
+ */
+export class RemoteCache {
+  private readonly kept = new Map<
+    string,
+    { at: number; url: Promise<string | null> }
+  >();
+
+  constructor(
+    private readonly read: RemoteUrl,
+    private readonly o: { keptMs?: number; now?: () => number } = {},
+  ) {}
+
+  /** A `RemoteUrl` through the cache. */
+  readonly remoteUrl: RemoteUrl = (folder, signal) => {
+    const key = pathKey(path.resolve(folder));
+    const now = (this.o.now ?? Date.now)();
+    const was = this.kept.get(key);
+    if (was && now - was.at < (this.o.keptMs ?? REMOTE_KEPT_MS)) return was.url;
+    const url = this.read(folder, signal);
+    const entry = { at: now, url };
+    this.kept.set(key, entry);
+    // A failed read (a folder that is gone, a read given up on) is read again next time.
+    url.catch(() => {
+      if (this.kept.get(key) === entry) this.kept.delete(key);
+    });
+    return url;
+  };
+
+  clear(): void {
+    this.kept.clear();
+  }
 }

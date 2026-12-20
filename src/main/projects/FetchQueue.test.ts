@@ -12,6 +12,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import type { FetchProgress, FetchResult } from './fetchRepository';
 import { FetchQueue, type FetchQueueDeps } from './FetchQueue';
+import { RemoteCache } from './remotes';
 
 const scratch: string[] = [];
 function tempDir(): string {
@@ -50,6 +51,13 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
   const changed: string[] = [];
   const repos: { id: string; path: string; connectionId: string | null }[] = [];
   const remotes = new Map<string, string>();
+  const reads: string[] = [];
+  const readFake = async (folder: string) => {
+    reads.push(folder);
+    const url = remotes.get(folder);
+    if (url === undefined) throw new Error('no such folder');
+    return url;
+  };
   const deps: FetchQueueDeps = {
     root,
     file: path.join(root, 'project-fetches.json'),
@@ -80,11 +88,8 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
       return repo;
     },
     repos: () => repos,
-    remoteUrl: async (folder) => {
-      const url = remotes.get(folder);
-      if (url === undefined) throw new Error('no such folder');
-      return url;
-    },
+    remoteUrl: readFake,
+    registeredRemoteUrl: readFake,
     projectName: (id) => (id === 'gone' ? null : `Project ${id}`),
     changed: (id) => changed.push(id),
     event: (name, props) => events.push([name, props]),
@@ -100,6 +105,7 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
     changed,
     repos,
     remotes,
+    reads,
     root,
   };
 }
@@ -404,6 +410,44 @@ describe('FetchQueue', () => {
       readFileSync(path.join(root, 'project-fetches.json'), 'utf8'),
     ) as { projects: Record<string, string> };
     expect(after.projects).toEqual({ a: 'project-a' });
+  });
+
+  it('at launch reads each registered folder’s remote once for every connection, through the remote cache', async () => {
+    const root = tempDir();
+    const first = setup({}, root);
+    await first.queue.start();
+    await first.queue.fetch('a', [item('one')]);
+    await first.queue.fetch('b', [item('two')]);
+    await until(() => expect(first.calls).toHaveLength(2));
+    await first.queue.stop();
+
+    /** Three registered folders, and the list holds fetches of two connections. */
+    const launch = (cached: boolean) => {
+      const t = setup({}, root);
+      if (cached)
+        t.deps.registeredRemoteUrl = new RemoteCache(
+          t.deps.remoteUrl,
+        ).remoteUrl;
+      for (const name of ['api', 'web', 'docs']) {
+        const folder = path.join(root, 'own', name);
+        mkdirSync(folder, { recursive: true });
+        t.repos.push({ id: name, path: folder, connectionId: 'a' });
+        t.remotes.set(folder, `https://github.com/acme/${name}`);
+      }
+      return t;
+    };
+    // Without the cache each connection's turn read every folder again: six git processes.
+    const before = launch(false);
+    await before.queue.start();
+    expect(before.reads).toHaveLength(6);
+    await until(() => expect(before.calls).toHaveLength(2));
+    await before.queue.stop();
+    // With it, one per folder.
+    const after = launch(true);
+    await after.queue.start();
+    expect(after.reads).toHaveLength(3);
+    await until(() => expect(after.calls).toHaveLength(2));
+    await after.queue.stop();
   });
 
   it('registers a folder a fetch completed before the app quit, instead of fetching it again', async () => {
