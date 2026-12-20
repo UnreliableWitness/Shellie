@@ -684,14 +684,16 @@ describe('the pass’s input and rights', () => {
     expect(Object.values(p.edit).every((v) => v === 'deny')).toBe(true);
     expect(p.edit['own/**']).toBe('deny');
     expect(p.bash['npm*']).toBe('deny');
+    // OpenCode matches paths with forward slashes, on Windows too.
+    const api = apiRepo.replace(/\\/g, '/');
     expect(p.external_directory).toEqual({
       '*': 'deny',
-      [apiRepo]: 'allow',
-      [`${apiRepo}/**`]: 'allow',
+      [api]: 'allow',
+      [`${api}/**`]: 'allow',
       '/work/my web': 'allow',
       '/work/my web/**': 'allow',
     });
-    expect(p.read[`${apiRepo}/**/.env`]).toBe('deny');
+    expect(p.read[`${api}/**/.env`]).toBe('deny');
     expect(p.webfetch).toBe('deny');
   });
 
