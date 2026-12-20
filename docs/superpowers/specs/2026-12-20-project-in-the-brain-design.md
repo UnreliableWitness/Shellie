@@ -204,12 +204,12 @@ project folder, never in the brain.
   them.
 - **`needs` is a declaration, never a command**: a tool name and a version range, checked by Shellie's own code
   for the tools it knows; an unknown tool is shown as "check this yourself".
-- **Names.** The module file is `shellie-project.yaml` and its kinds are `project` and `repository`. A brain's own
+- **Names.** (Changed as built: see "Names as built".) The module file is `shellie-project.yaml` and its kinds are `project` and `repository`. A brain's own
   module that already uses one of those names, or a relation name of the module, gets a Health finding naming the
   clash; Shellie's module wins and nothing of the brain's is renamed by itself.
-- **Components stay.** Core's `component` pages describe parts of the system; a repository page describes a git
+- **Components stay.** (Changed as built: the relation is `livesInRepository`.) Core's `component` pages describe parts of the system; a repository page describes a git
   repository. They sit beside each other, and `livesIn` links a component (or any page) to its repositories.
-- **Identity.** A local repository is matched to its page by its remote address, with https, ssh and Azure DevOps
+- **Identity.** (Changed as built: the page's name comes from the whole path of the identity, not from the remote's last part.) A local repository is matched to its page by its remote address, with https, ssh and Azure DevOps
   `_git` forms treated as one. The page's name comes from the remote. The same repository may be in two projects
   (a clone each). An own folder whose remote differs (a fork) is flagged in preflight and the person confirms.
 - **Who proposes.** Any member's computer proposes pages for what the brain lacks (a repository it has and the
@@ -220,9 +220,9 @@ project folder, never in the brain.
 - **Joining a brain kept in an Azure DevOps repository** needs that sign-in before the page can be read. Step 2's
   flow is then: sign in first (the join link names the organization), then read the page. The field is needed
   either way.
-- **`livesIn` in step 1.** The relation exists and `related.ts` uses it when present. No tagging pass adds it to
+- **`livesIn` in step 1.** (Changed as built: the relation is `livesInRepository`.) The relation exists and `related.ts` uses it when present. No tagging pass adds it to
   existing pages; new captures and the Brain keeper do.
-- **Settings in step 1** shows the project and its repositories read-only, with "Open the page". Role, the line
+- **Settings in step 1.** (Changed as built: role, line, needs and relations are edited in the Project view of the brain, which Settings opens.) Settings shows the project and its repositories read-only, with "Open the page". Role, the line
   on what a repository is for, and relations are edited on the page or in the accept screen.
 - **Roles in the first proposal.** A repository the person added is proposed as `work`; one Shellie discovered is
   proposed without a role and the accept screen asks. No agent runs by itself in step 1. "Work out how these
@@ -230,7 +230,8 @@ project folder, never in the brain.
 - **Archived brains** are ignored.
 - **Who may change what runs on everyone's computer (owner, 2026-12-20: "Accept suggestion").**
   - Agents never change a project or repository page directly: they propose, and a person accepts. The brain
-    template's deny rules cover these pages as they cover `ontology/core.yaml`.
+    template's deny rules cover these pages as they cover `ontology/core.yaml`. (As built: by path and by a check
+    after every run, which looks at the page's `type:`; dreams' and bots' proposals refuse them too.)
   - Each computer asks once when a repository's commands (`setup`, `run`) change, showing the old and the new;
     until the person says yes, the old ones are used.
   - A factory worker runs only commands a named person approved.
@@ -277,3 +278,33 @@ details.
 - A project without a brain keeps working with per-computer settings only.
 - Before a task or bot run only cheap checks run.
 - Existing tasks finish the old way.
+
+## Names as built
+
+Step 1 changed these names after the design was approved. The code and the pages use the new ones.
+
+| In the design | As built | Why |
+|---|---|---|
+| Kinds `project`, `repository` | `shellieProject`, `shellieRepository` | A brain may have its own `project` kind. Shellie's pages say `type: shellieProject` or `type: shellieRepository`. The screens say Project and Repository. |
+| Relations `calls`, `dependsOn`, `usesAsReference`, `showsHowToUse`, `livesIn` | `callsRepository`, `dependsOnRepository`, `usesRepositoryAsReference`, `showsHowToUseRepository`, `livesInRepository` | Existing pages and own modules use the short names. |
+| Pages `project.md`, `repo-<name>.md` | `wiki/shellie-project.md`, `wiki/shellie-repo-<owner>-<name>.md` | A brain's own `project.md` and `repo-*.md` stay editable. The name is the slug of the identity's whole path, so two repositories of one name never share a page. |
+| Module `ontology/shellie-project.yaml` | Same file and module name, `shellie-project` | An own module of the brain already at that path is moved to `ontology/brain.yaml`. |
+
+The kinds are known by `type:` only, never by file name. Relations in a page are stored as page paths.
+
+## What step 1 left for step 2
+
+From the reviews and reports of step 1. Nothing here blocks step 2.
+
+- Nothing acts on the pages. Step 2 is the first that reads the tracker, sign-ins, bots and `needs`. It must handle a page that does not fit its form by showing which page and why, as Health does.
+- The relations pass has never run with a real agent. Before step 2 builds on its output, run it once on a brain of a real project with Claude Code and with OpenCode, on macOS and on Windows. Check that the edit denial on the repositories holds, and OpenCode's glob with Windows paths.
+- The after-run check covers jobs only. The brain terminal has none. Step 2 starts clones and runs commands, so decide whether an agent in the brain terminal may touch these pages.
+- An older Shellie on a version 20 brain counts the new kinds as the brain's own and may start a back-fill. Step 2 should say what version a computer needs before it joins.
+- Opening a brain reads every remote, and Settings reads again. Step 2 reads the same remotes for clones and preflight, so keep these reads in one cache keyed by folder, before Windows runs it on every open.
+- An Azure DevOps token in the old 52-character form is not recognised in an address. Preflight must not echo an address that it did not clean.
+- "Leave out" lives on one computer. Decide whether join should ask a new colleague about the repositories the others left out.
+- The project card is read only, so sign-ins and bots are edited on the page. Join needs them to be right: decide where they are edited.
+- An unsaved edit is lost when the person leaves the brain screen. Preflight fixes that send a person to the Project view make this more likely.
+- The view at 960 × 600 was never looked at.
+- The `.shellie.yml` settings (`base`, `branch`, `copy`, `copyAgentConfig`, `setup`, `run`, `apm`, `reviewCollapse`) are not in the repository facts yet. The page writer keeps keys it does not know, so step 4 can add them.
+- Roles in the first proposal need the accept screen to ask for a repository Shellie found. Step 2's clones are such repositories.
