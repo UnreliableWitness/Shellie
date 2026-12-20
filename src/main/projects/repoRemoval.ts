@@ -69,17 +69,25 @@ const looksLikeSettings = (entry: string, copy: string[]) => {
   return /^\.env(\..+)?$/.test(path.posix.basename(e)) || copy.includes(e);
 };
 
-/** Files with changes in a worktree (each untracked file counts) and whether `.shellie.yml` is one of them. */
+/**
+ * Files with changes in a worktree (each untracked file counts), whether `.shellie.yml` is one of them, and the
+ * untracked ones that look like settings (`copy`: the `copy:` sources), by name.
+ */
 async function changes(
   git: Pick<GitClient, 'run'>,
   folder: string,
-): Promise<{ count: number; settings: boolean }> {
+  copy: string[] = [],
+): Promise<{ count: number; settings: boolean; settingsNames: string[] }> {
   const status = lines(
     await read(git, folder, ['status', '--porcelain', '--untracked-files=all']),
   );
   return {
     count: status.length,
     settings: status.some((l) => l.slice(3) === SETTINGS),
+    settingsNames: status
+      .filter((l) => l.startsWith('??') && looksLikeSettings(l.slice(3), copy))
+      .map((l) => norm(l.slice(3)))
+      .slice(0, NAMES_SHOWN),
   };
 }
 
@@ -96,7 +104,8 @@ export async function workAtRisk(
 ): Promise<WorkAtRisk> {
   if (!(await exists(folder))) return NO_WORK;
   const git = d.git;
-  const own = await changes(git, folder);
+  const copy = (await (d.copySources ?? defaultCopySources)(folder)).map(norm);
+  const own = await changes(git, folder, copy);
   const unpushed: string[] = [];
   for (const ref of lines(
     await read(git, folder, [
@@ -143,7 +152,6 @@ export async function workAtRisk(
       ).trim(),
     );
 
-  const copy = (await (d.copySources ?? defaultCopySources)(folder)).map(norm);
   const listed = lines(
     await read(git, folder, [
       'ls-files',
@@ -194,6 +202,7 @@ export async function workAtRisk(
   return {
     uncommitted: own.count,
     settingsFile: own.settings,
+    ...(own.settingsNames.length > 0 && { settingsNames: own.settingsNames }),
     unpushed,
     detached,
     stashes,

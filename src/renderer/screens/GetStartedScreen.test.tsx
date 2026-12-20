@@ -587,6 +587,13 @@ describe('Two ways in', () => {
     expect(
       within(card('A brain for your project')).getByLabelText('Done'),
     ).toBeTruthy();
+    // Shellie fetches it: no .shellie.yml is proposed.
+    expect(
+      within(card('Add a repository')).getByText(
+        'Shellie is fetching your project’s repositories into its own folder.',
+      ),
+    ).toBeTruthy();
+    expect(within(card('Add a repository')).queryByText(/proposes/)).toBeNull();
   });
 
   it('a repository that is not being fetched leaves the step to do', async () => {

@@ -687,3 +687,7 @@ export function activityText(e: BrainActivityEntry): string {
         : 'read Azure';
   }
 }
+
+/** A join refused because what it would act on is not what the preview showed: the join screen offers Look again. */
+export const PROJECT_CHANGED =
+  'The project changed since you looked. Look again.';

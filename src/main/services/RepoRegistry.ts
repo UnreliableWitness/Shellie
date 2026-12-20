@@ -388,6 +388,7 @@ export class RepoRegistry {
       Partial<
         Pick<
           Repo,
+          | 'name'
           | 'workItemOnStart'
           | 'discovered'
           | 'managed'
@@ -402,7 +403,8 @@ export class RepoRegistry {
     const config = await this.loadConfig(base.path);
     return {
       id: base.id,
-      name: path.basename(base.path),
+      // Shellie's copy keeps the name it was given (a kept repository its old folder's name), whatever its folder is.
+      name: base.managed && base.name ? base.name : path.basename(base.path),
       path: base.path,
       // Without a config file the base branch Shellie was given (the inspected one) stays, as long as it exists.
       baseBranch: config.found

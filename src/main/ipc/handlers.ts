@@ -132,7 +132,7 @@ import {
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
-import { folderPaths, toRel, worktreeRoot } from '../paths';
+import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import {
   CostServerError,
@@ -1507,7 +1507,11 @@ export function createHandlers(s: Services): Handlers {
         worktreePath: w.worktreePath,
         branch: deleteBranch ? w.branch : null,
       },
-      { now: Date.now },
+      {
+        now: Date.now,
+        managed: (p) =>
+          s.repos.list().some((r) => r.managed && samePath(r.path, p)),
+      },
     );
     if (left) tel.event('cleanup.deferred', { code: left.code });
     return left;

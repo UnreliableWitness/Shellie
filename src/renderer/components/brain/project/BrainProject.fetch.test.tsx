@@ -279,6 +279,69 @@ describe('BrainProject: fetching', () => {
     expect(callsOf(t.fake, 'project:keep')).toEqual([]);
   });
 
+  it('leaves a page’s repository out on this computer, and fetches one left out at the join after all', async () => {
+    const user = userEvent.setup();
+    let out: string[] = [API];
+    const t = setup(projectView({ repositories: [notHere] }), {
+      'brain:project:leftOut': () => out,
+      'brain:project:setLeftOut': (_b, id, o) => {
+        out = o ? [...out, id] : out.filter((x) => x !== id);
+        return out;
+      },
+    });
+    const api = await card('api');
+    // Left out at the join: said, with the way back.
+    expect(
+      await within(api).findByText('Left out on this computer'),
+    ).toBeVisible();
+    expect(within(api).queryByRole('button', { name: 'Fetch api' })).toBeNull();
+    await user.click(
+      within(api).getByRole('button', { name: 'Fetch api after all' }),
+    );
+    await waitFor(() =>
+      expect(callsOf(t.fake, 'brain:project:setLeftOut')).toEqual([
+        ['b1', API, false],
+      ]),
+    );
+    expect(callsOf(t.fake, 'project:fetch')).toEqual([['c1', [API]]]);
+    // Off the list: Fetch, and Leave out on this computer beside it.
+    await user.click(
+      await within(api).findByRole('button', {
+        name: 'Leave api out on this computer',
+      }),
+    );
+    await waitFor(() =>
+      expect(callsOf(t.fake, 'brain:project:setLeftOut').at(-1)).toEqual([
+        'b1',
+        API,
+        true,
+      ]),
+    );
+    expect(
+      await within(api).findByText('Left out on this computer'),
+    ).toBeVisible();
+  });
+
+  it('a failed keep whose card can no longer be kept says so plainly on Try again, asking nothing', async () => {
+    const user = userEvent.setup();
+    useStore.setState({
+      repos: [ownRepo()],
+      tasks: [{ id: 't', repoId: 'r-web', status: 'ready' } as TaskView],
+    });
+    const t = setup(projectView({ repositories: [web] }));
+    await t.push({
+      [WEB]: { state: 'failed', reason: 'failed', message: 'It failed.' },
+    });
+    const w = await card('web');
+    await user.click(
+      await within(w).findByRole('button', { name: 'Try again to fetch web' }),
+    );
+    expect(await within(w).findByRole('alert')).toHaveTextContent(
+      'Shellie cannot keep its own copy of web now.',
+    );
+    expect(callsOf(t.fake, 'project:keepCheck')).toEqual([]);
+  });
+
   it('offers nothing for Shellie’s own copy, a repository with an open task, or without a connection', async () => {
     useStore.setState({ repos: [ownRepo({ managed: true })], tasks: [] });
     const first = setup(projectView({ repositories: [web] }));

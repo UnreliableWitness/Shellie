@@ -192,6 +192,24 @@ describe('connectionForProject on Azure DevOps', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('a refused token names every permission the join needs, not only Work Items', async () => {
+    refuse = new AdoError(
+      'unauthorized',
+      '/_apis/connectionData',
+      'Azure DevOps rejected the token (check that it is valid and has Work Items read scope)',
+      401,
+    );
+    expect(
+      await connectionForProject(deps(), azure('contoso', 'Shop'), {
+        pat: 'pat-1234',
+      }),
+    ).toEqual({
+      state: 'refused',
+      message:
+        "Azure DevOps refused this token for contoso. The join needs a token with Code (Read), for the brain and the repositories, and Work Items (Read), for the project's work.",
+    });
+  });
+
   it('a token without access to the project says so, not that the name is wrong', async () => {
     refuse = new AdoError(
       'not-found',

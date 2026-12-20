@@ -73,9 +73,11 @@ export async function setLeftOut(
 export const identityOf = (r: ProjectViewRepository): string | null =>
   r.facts && remoteIdentity(r.facts.address);
 
-/** Whether a proposed repository is left out here; a page in the brain never is. */
+/**
+ * Whether a repository is left out on this computer: a proposed one (not put in the brain), or a page in the brain
+ * the person chose not to fetch here (at the join or in the Project view). One list serves both.
+ */
 export const isLeftOut = (r: ProjectViewRepository, ids: Set<string>) => {
-  if (r.state !== 'proposed') return false;
   const id = identityOf(r);
   return id !== null && ids.has(id);
 };

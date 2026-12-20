@@ -571,7 +571,8 @@ describe('RepoRegistry managed repositories', () => {
     expect(now).toMatchObject({
       id: old.id,
       path: realpathSync.native(folder),
-      name: 'api',
+      // The repository keeps the name the person knew, not the copy's folder name.
+      name: 'mine',
       managed: true,
       connectionId: 'c1',
       overrides: { base: 'develop' },
@@ -589,7 +590,10 @@ describe('RepoRegistry managed repositories', () => {
     expect(await reg.switchToManaged(old.id, folder)).toMatchObject({
       oldPath: own,
     });
-    expect((await reg.refresh(old.id)).keptFrom).toBe(own);
+    expect(await reg.refresh(old.id)).toMatchObject({
+      keptFrom: own,
+      name: 'mine',
+    });
     expect((await reg.dismissKept(old.id)).keptFrom).toBeUndefined();
   });
 

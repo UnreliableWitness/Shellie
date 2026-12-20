@@ -250,6 +250,11 @@ export function fetchableAddress(address: string): boolean {
   if (a !== address || a.startsWith('-') || !checkAddress(a).ok) return false;
   const host = hostPart(a);
   if (!host || host.startsWith('-')) return false;
+  // A user part that starts with `-` too: ssh would read `-oX@host` as an option as well.
+  const user = (
+    /^[a-z][a-z0-9+.-]*:\/\/([^@/]*)@/i.exec(a) ?? /^([^@/:]+)@[^:/]+:/.exec(a)
+  )?.[1];
+  if (user?.startsWith('-')) return false;
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(a)?.[1].toLowerCase();
   return scheme === undefined
     ? !a.includes('::')

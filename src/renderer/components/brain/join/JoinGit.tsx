@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Brain } from '../../../../shared/brain';
-import { archiveFirst, type JoinPreview } from '../../../../shared/brainShare';
+import {
+  archiveFirst,
+  PROJECT_CHANGED,
+  type JoinPreview,
+} from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import type { TrackerSignIn } from '../../../../shared/ipc';
 import { api } from '../../../api';
@@ -53,6 +57,7 @@ export function JoinGit({
   entered,
   onBack,
   onTeams,
+  onProjectPage,
 }: {
   link: string;
   /** Whether a link or the "Your team has a brain" card opened it (telemetry only). */
@@ -62,6 +67,8 @@ export function JoinGit({
   onBack: () => void;
   /** Null while joining through Teams is not offered. */
   onTeams: (() => void) | null;
+  /** Whether the brain has a project page Shellie sets the project up from (the screen's title says so). */
+  onProjectPage?: (has: boolean) => void;
 }) {
   const go = useStore((s) => s.go);
   const after = useAfterJoin(from);
@@ -129,6 +136,8 @@ export function JoinGit({
     return p;
   };
   const page = preview && !preview.needsToken ? preview.projectPage : undefined;
+  const hasPage = !!page;
+  useEffect(() => onProjectPage?.(hasPage), [hasPage, onProjectPage]);
   /** The join that ends now set up a project page's project: the screen stays on it rather than leading away. */
   const withPage = useRef(false);
   if (page) withPage.current = true;
@@ -141,6 +150,8 @@ export function JoinGit({
     [after],
   );
   const run = useJoinRun(place, joinedHere);
+  /** The failed run the person pressed Look again after. */
+  const [lookedAgain, setLookedAgain] = useState<typeof run>(undefined);
   const joining = run?.error === null;
   const joined = useJoinedBrain(joining ? null : place);
   /**
@@ -278,8 +289,14 @@ export function JoinGit({
   const known = preview && !preview.needsToken ? preview : null;
   /** Shellie's own GitHub sign-in is offered for this repo, and nothing opens it yet. */
   const github = preview?.needsToken ? preview.github : undefined;
-  const failed = joining || joined ? null : (run?.error ?? null);
+  // A failure the person looked again after is not shown any more.
+  const failed =
+    joining || joined || (run && run === lookedAgain)
+      ? null
+      : (run?.error ?? null);
   const looking = !preview && !error && !joining;
+  // The brain that has the project already is the one joined here: no step says so as if it were unfinished.
+  const theirs = !!known?.alreadyHave && !joined && !setUp;
   const checked = ordered([
     // A repo address is opened with git: one that was read proves it works. Another link is asked of Azure DevOps.
     gitStep(setup, joining, known?.own === true),
@@ -293,21 +310,18 @@ export function JoinGit({
       ? projectChecks(
           page,
           choice,
-          known?.alreadyHave ? { project: known.project } : null,
+          theirs && known ? { project: known.project } : null,
         )
       : [
           {
             id: 'project',
             title: !known
               ? 'The project is in Shellie'
-              : known.alreadyHave
+              : theirs
                 ? `The ${known.project} project has a brain already`
                 : `The ${known.project} project is in Shellie`,
-            ok:
-              known !== null &&
-              known.connectionId !== null &&
-              !known.alreadyHave,
-            problem: known?.alreadyHave,
+            ok: known !== null && known.connectionId !== null && !theirs,
+            problem: theirs,
           },
         ]),
     { id: 'join', title: page ? 'Set up' : 'Join', ok: false },
@@ -526,6 +540,21 @@ export function JoinGit({
               <p role="alert" className="conn-status-bad">
                 {shownError}
               </p>
+            )}
+            {shownError === PROJECT_CHANGED && s.id === 'join' && (
+              <div className="share-row">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={checking}
+                  onClick={() => {
+                    setLookedAgain(run);
+                    lookAgain();
+                  }}
+                >
+                  Look again
+                </button>
+              </div>
             )}
           </div>
         )}

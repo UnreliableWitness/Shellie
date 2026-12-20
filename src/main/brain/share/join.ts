@@ -14,6 +14,7 @@ import {
 } from '../../../shared/brain';
 import {
   joinLink,
+  PROJECT_CHANGED,
   parseJoinLink,
   parseRepoJoin,
   repoHomeOf,
@@ -489,8 +490,7 @@ function waitingClone(
 const COPY_GONE =
   "Shellie's copy of the brain for this join is gone. Look again.";
 /** What the join would act on is not what the preview showed. */
-export const PROJECT_CHANGED =
-  'The project changed since you looked. Look again.';
+export { PROJECT_CHANGED };
 
 /**
  * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
@@ -505,12 +505,49 @@ async function joinClone(
 ): Promise<string> {
   const of = cloneOf(link, i.repo.remoteUrl);
   const taken = await p.waiting.take(key, of);
-  if (taken) return taken;
+  if (taken) {
+    // The brain may have changed since the preview: the join acts on it as it is now, and `seen` tells.
+    await refreshClone(d.git, taken, i);
+    return taken;
+  }
   const made = await waitingClone(d, p, link, i, undefined);
   const dir = await p.waiting.take(made.key, of);
   if (!dir) throw new Error(COPY_GONE);
   return dir;
 }
+
+/** How long the join waits for the waiting clone's fetch before it goes on with what was shown. */
+const REFRESH_TIMEOUT_MS = 30_000;
+
+/**
+ * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
+ * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
+ */
+async function refreshClone(
+  git: GitClient,
+  dir: string,
+  i: Opened,
+): Promise<void> {
+  try {
+    const scope = i.own ? null : azureHeaderScope(i.repo.remoteUrl);
+    const env = scope
+      ? extraHeaderEnv(scope, await i.token())
+      : { ...NO_PROMPT, ...i.own?.env };
+    await git.run(dir, ['fetch', '--quiet', 'origin'], {
+      env,
+      timeoutMs: REFRESH_TIMEOUT_MS,
+    });
+    await git.run(dir, ['reset', '--quiet', '--hard', '@{upstream}']);
+  } catch (e) {
+    console.warn(
+      `[brain] the waiting clone was not brought up to date; the join uses what was shown (${errorMessage(e)})`,
+    );
+  }
+}
+
+/** The part of `seen` that is the pages the join acts on (not the brain's commit, which moves with every member). */
+const pagesOf = (seen: string | undefined) =>
+  seen === undefined ? undefined : seen.slice(seen.indexOf(':') + 1);
 
 const NOT_FETCHABLE =
   'Shellie fetches a repository only from an https or ssh address.';
@@ -795,7 +832,8 @@ export async function joinBrain(
     staged = p ? await joinClone(d, p, link, i, o.project?.joinKey) : null;
     read = p && staged ? await projectPagesIn(d.git, staged, origin) : null;
     if (p && read) {
-      if (o.project?.seen !== read.seen) throw new Error(PROJECT_CHANGED);
+      if (!o.project || pagesOf(o.project.seen) !== pagesOf(read.seen))
+        throw new Error(PROJECT_CHANGED);
       if (!read.facts) throw new Error(pageProblems(read.problems));
       const c = await projectConnection(
         p,

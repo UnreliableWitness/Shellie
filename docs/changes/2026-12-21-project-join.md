@@ -86,6 +86,24 @@ Telemetry (`docs/telemetry.md`, checked against the code on 2026-12-21): `projec
 - Each task was reviewed by a second agent, and Task 4 was reviewed again. Every Critical and Important finding was fixed.
 - Not verified: Windows beyond CI (long paths, in-use folders, ssh agents); a real fetch of a large repository; the 960 × 600 view and light and dark of the join screen and the Project view's fetch cards.
 
+## What the app walk found, and what was fixed
+
+The tester walked the app on 7377d416. Each fix came with a test:
+
+- The join did not notice a project that changed between the preview and Set up. It took the waiting clone without fetching, so `seen` always matched. Now Set up fetches the waiting clone first, with the clone's sign-in and a 30-second limit. A fetch that fails goes on with what was shown and says nothing. Only the pages part of `seen` is compared, so a member's unrelated commit does not refuse the join. Pages that differ refuse with "The project changed since you looked. Look again.", and the screen shows a Look again button beside it.
+- Sharing a brain to an Azure DevOps project failed with 400 ("project ID in the URI does not match"). `AdoClient.createRepository` sent the project name as `project.id`. It now looks up the project's id first and uses it in the address and the body.
+- A repository left out at the join showed in the Project view as "Not on this computer" with Fetch. Now a page in the brain that is not on this computer has "Leave out on this computer" beside Fetch. A left-out one reads "Left out on this computer" with "Fetch after all", which also takes it off the list. One list in main serves proposed and existing pages.
+- "Let Shellie keep it" counted an untracked `.env` without naming it. It now names untracked settings-like files. The kept record also keeps the repository's name (a managed record keeps the name it was given).
+- Wording:
+  - The join screen's title for a brain with a project page is "Join your team's project".
+  - The GitHub sign-in line says GitHub once.
+  - The lines shown after sharing no longer ask to add the project first.
+  - A refused token at the join names Code (Read) and Work Items (Read).
+  - A reopened join screen of the brain joined there shows no unfinished "has a brain already" step.
+  - Get started's repository card says Shellie is fetching while it fetches, instead of proposing a `.shellie.yml`.
+- From the re-review: `fetchableAddress` also refuses a user part that starts with `-`. Try again on a failed keep whose card can no longer be kept shows a plain sentence and asks main nothing.
+- An empty `<name>.worktrees` beside Shellie's copy is removed when the last task worktree in it goes (Finish and Discard, through `removeWorkspace`).
+
 ## Rulings made without the owner
 
 Each with what it costs if wrong.
@@ -110,6 +128,11 @@ Each with what it costs if wrong.
 18. The queue keeps one folder name per identity and decides it again at every ask. A name taken by a repository that arrived meanwhile is not reused.
 
 ## Known gaps
+
+- The join's fetch of the waiting clone resets it to its upstream. A waiting clone has no local work, so nothing is lost, but a fetch that takes more than 30 seconds is cut and the join goes on with what was shown.
+- Sharing to Azure DevOps makes one more request (the project's id) before it creates the repository.
+- The empty worktrees folder is removed only on the paths that go through `removeWorkspace` (Finish and Discard). A background retry of a held folder, cancelling a setup and a dream's worktrees leave it.
+- The Get started text for a fetched repository shows only while a fetch waits or runs.
 
 - Closing the window or quitting leaves a waiting clone of the brain until the next start, which removes it.
 - A quit between saving the connection and recording the brain leaves the connection, with its token, saved.

@@ -5,8 +5,10 @@ import type {
   Task,
 } from '../../shared/types';
 import { taskWorkspaces } from '../../shared/workspaces';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { pathExists } from '../fsRetry';
-import { sameFolder, samePath } from '../paths';
+import { sameFolder, samePath, worktreeRoot } from '../paths';
 import { FOLDER_IN_USE, GitError, type GitClient } from './GitClient';
 
 /**
@@ -60,13 +62,28 @@ type Target = Pick<
 >;
 
 /**
+ * Removes `<repo>.worktrees` beside Shellie's copy when the worktree just removed was its last: only that folder,
+ * only when it is empty (`rmdir` refuses anything else).
+ */
+async function removeEmptyBeside(t: Target): Promise<void> {
+  const beside = worktreeRoot(t.repoPath);
+  if (!samePath(path.dirname(path.resolve(t.worktreePath)), beside)) return;
+  await fs.rmdir(beside).catch(() => undefined);
+}
+
+/**
  * Removes a worktree folder (forced), then its branch when `branch` is set. Never throws: what could not be
  * done comes back as a PendingCleanup to retry, null when everything is gone.
  */
 export async function removeWorkspace(
   git: CleanupGit,
   t: Target,
-  d: { exists?: (p: string) => Promise<boolean>; now: () => number },
+  d: {
+    exists?: (p: string) => Promise<boolean>;
+    now: () => number;
+    /** The repository is Shellie's copy: its `<folder>.worktrees` goes too once it is empty. */
+    managed?: (repoPath: string) => boolean;
+  },
 ): Promise<PendingCleanup | null> {
   const exists = d.exists ?? pathExists;
   const left = (e: unknown): PendingCleanup => ({
@@ -84,6 +101,7 @@ export async function removeWorkspace(
       // The branch waits too: git will not delete a branch a registered worktree has checked out.
       if (await exists(t.worktreePath)) return left(e);
     }
+    if (d.managed?.(t.repoPath)) await removeEmptyBeside(t);
   }
   if (t.branch === null) return null;
   const branch = t.branch;

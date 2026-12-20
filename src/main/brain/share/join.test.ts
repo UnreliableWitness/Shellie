@@ -939,6 +939,58 @@ describe('a brain with a project page', () => {
     expect(await brainFolders()).toEqual([]);
   });
 
+  it('brings the preview’s clone up to date at Set up: refuses changed pages, joins an unrelated commit', async () => {
+    await keeperDescribes();
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    // The keeper points the page at another organization after the preview; the waiting clone is the preview's.
+    await keeperDescribes({
+      tracker: {
+        kind: 'azure-devops',
+        organization: 'other',
+        project: 'Webshop',
+      },
+    });
+    await expect(
+      joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
+    ).rejects.toThrow('The project changed since you looked. Look again.');
+    expect(savedConnections).toEqual([]);
+    expect(brains.list()).toEqual([]);
+
+    // The keeper puts it back, the screen looks again; then a member's commit that leaves the pages as they were:
+    // the join goes on with it.
+    await keeperDescribes();
+    const again = await previewJoin(d, customerLink, { pat: PAT });
+    const keeper = path.join(root, 'keeper');
+    await fs.writeFile(path.join(keeper, 'wiki', 'later.md'), '# Later\n');
+    await git.run(keeper, ['add', '-A']);
+    await git.run(keeper, ['commit', '-q', '-m', 'Brain: a later page']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+    const b = await joinBrain(d, customerLink, {
+      pat: PAT,
+      project: choose(again),
+    });
+    await fs.access(path.join(b.path, 'wiki', 'later.md'));
+  });
+
+  it('goes on with what was shown when the waiting clone cannot be fetched', async () => {
+    await keeperDescribes();
+    const d = projectDeps();
+    const p = await previewJoin(d, customerLink, { pat: PAT });
+    // The brain's server cannot be reached at Set up.
+    await git.run(path.join(userData, 'brains-joining', p.joinKey!), [
+      'remote',
+      'set-url',
+      'origin',
+      path.join(root, 'nowhere.git'),
+    ]);
+    const b = await joinBrain(d, customerLink, {
+      pat: PAT,
+      project: choose(p),
+    });
+    expect(brains.list().map((x) => x.id)).toEqual([b.id]);
+  });
+
   it("says so when the preview's clone is gone mid-read, never reading it as an older brain", async () => {
     await keeperDescribes();
     const d = projectDeps();

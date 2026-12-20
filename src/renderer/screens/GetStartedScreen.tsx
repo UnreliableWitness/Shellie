@@ -188,6 +188,9 @@ export function StepCards({ band }: { band?: boolean }) {
           : 'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
     repository: repos.length ? (
       `Added ${list(repos.map((r) => r.name))}.`
+    ) : fetching ? (
+      // Shellie fetches them as the project's brain says: nothing to propose, nothing written into them.
+      'Shellie is fetching your project’s repositories into its own folder.'
     ) : (
       <>
         Pick a folder. Shellie reads its remote and stack and proposes a{' '}

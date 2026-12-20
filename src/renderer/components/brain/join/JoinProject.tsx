@@ -198,7 +198,7 @@ export function ConnectionStep({
       ) : (
         <p>
           {tracker.kind === 'github'
-            ? `Sign in to GitHub for ${conn.where} to add the project.`
+            ? `Sign in for ${conn.where} to add the project.`
             : `Shellie needs a token for ${conn.where} to add the project.`}
         </p>
       )}

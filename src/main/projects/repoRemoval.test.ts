@@ -210,6 +210,19 @@ describe('workAtRisk', () => {
     ).toEqual([]);
   });
 
+  it('names an untracked settings file such as .env, which a copy never has', async () => {
+    const { folder } = fetched();
+    writeFileSync(path.join(folder, '.env'), 'SECRET=1\n');
+    writeFileSync(path.join(folder, 'notes.txt'), 'x');
+    const w = await workAtRisk(g, folder, { worktrees: false });
+    expect(w).toMatchObject({ uncommitted: 2, settingsNames: ['.env'] });
+    expect(workWords(w, 'keep')).toContain(
+      '2 files have changes that are not committed, such as .env, which git does not track.',
+    );
+    expect(JSON.stringify(w)).not.toContain('SECRET');
+    expect(moreThan(w, { ...w, settingsNames: [] })).toBe(true);
+  });
+
   it('is empty for a folder that is gone', async () => {
     const { folder } = fetched();
     rmSync(folder, { recursive: true, force: true });

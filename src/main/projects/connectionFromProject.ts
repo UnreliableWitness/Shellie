@@ -195,7 +195,13 @@ async function azureDevOps(
         e.status === 404 &&
         e.path.includes('/_apis/projects/')
           ? `This sign-in has no access to the project ${project} in ${organization}.`
-          : null,
+          : // A refused token: the join needs more than the tracker's read, so all of it is named.
+            e instanceof AdoError &&
+              (e.status === 401 ||
+                e.status === 403 ||
+                e.kind === 'unauthorized')
+            ? `Azure DevOps refused this token for ${organization}. The join needs a token with Code (Read), for the brain and the repositories, and Work Items (Read), for the project's work.`
+            : null,
     },
     dry,
   );

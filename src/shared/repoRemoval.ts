@@ -9,6 +9,11 @@ export type WorkAtRisk = {
   uncommitted: number;
   /** Shellie's settings file (`.shellie.yml`) is among them: changed and not committed, or never committed. */
   settingsFile: boolean;
+  /**
+   * The first few of them that look like settings (`.env`, `.env.*`, the `copy:` sources) and git does not track:
+   * named, since a copy never has them. Absent: none.
+   */
+  settingsNames?: string[];
   /** Local branches with commits that are on no remote, by name. */
   unpushed: string[];
   /** Commits on a detached HEAD that no branch and no remote holds. */
@@ -90,7 +95,11 @@ export function workWords(
   const others = w.uncommitted - (w.settingsFile ? 1 : 0);
   if (others > 0)
     out.push(
-      `${plural(others, w.settingsFile ? 'other file has' : 'file has', w.settingsFile ? 'other files have' : 'files have')} changes that are not committed.`,
+      `${plural(others, w.settingsFile ? 'other file has' : 'file has', w.settingsFile ? 'other files have' : 'files have')} changes that are not committed${
+        w.settingsNames?.length
+          ? `, such as ${w.settingsNames.join(', ')}, which git does not track`
+          : ''
+      }.`,
     );
   if (w.unpushed.length > 0)
     out.push(
@@ -136,6 +145,12 @@ export function moreThan(now: WorkAtRisk, shown: WorkAtRisk): boolean {
     return true;
   if (now.unpushed.some((b) => !shown.unpushed.includes(b))) return true;
   if (now.ignored.names.some((n) => !shown.ignored.names.includes(n)))
+    return true;
+  if (
+    (now.settingsNames ?? []).some(
+      (n) => !(shown.settingsNames ?? []).includes(n),
+    )
+  )
     return true;
   return now.worktrees.some((t) => {
     const was = shown.worktrees.find((x) => x.name === t.name);

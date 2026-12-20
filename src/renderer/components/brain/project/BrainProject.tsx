@@ -479,7 +479,10 @@ export function BrainProject({
     trackBrain('project-open-page');
     onOpenPage(path);
   };
-  /** Leave out (or propose again) a proposed repository on this computer; the header's offer follows. */
+  /**
+   * Leave out (or propose or fetch again) a repository on this computer: a proposed one, or a page in the brain not
+   * fetched here; the header's offer follows.
+   */
   const leave = (r: ProjectViewRepository, out: boolean) => {
     const id = identityOf(r);
     if (!id) return;
@@ -555,7 +558,11 @@ export function BrainProject({
    * A card's fetch, for a page that fits its form: Fetch when it is not here; "Let Shellie keep it" for the person's
    * own repository with no open task (main checks again, and refuses a folder that is Shellie's already).
    */
-  const fetchFor = (r: ProjectViewRepository, name: string) => {
+  const fetchFor = (
+    r: ProjectViewRepository,
+    name: string,
+    leftOutHere: boolean,
+  ) => {
     const identity = identityIn(r);
     if (!connectionId || r.state !== 'there' || !identity) return undefined;
     const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
@@ -575,6 +582,8 @@ export function BrainProject({
         kept={
           own?.keptFrom ? { repoId: own.id, folder: own.keptFrom } : undefined
         }
+        leftOut={leftOutHere}
+        onLeaveOut={(out) => leave(r, out)}
       />
     );
   };
@@ -587,7 +596,10 @@ export function BrainProject({
   }));
   // A relation can name only a repository whose page Shellie reads.
   const inBrain = repositories.filter((r) => r.state === 'there');
-  const outHere = repositories.filter((r) => isLeftOut(r, leftOut));
+  // Proposed repositories left out fold away; a page in the brain left out here stays, with Fetch after all.
+  const outHere = repositories.filter(
+    (r) => r.state === 'proposed' && isLeftOut(r, leftOut),
+  );
   const original = new Map(view.repositories.map((r) => [r.path, r]));
 
   return (
@@ -728,7 +740,7 @@ export function BrainProject({
       )}
       {repositories.map((r) => {
         const out = isLeftOut(r, leftOut);
-        if (out && !showLeftOut) return null;
+        if (out && r.state === 'proposed' && !showLeftOut) return null;
         const edit = edits[r.path];
         const draft = edit?.draft ?? draftOf(r);
         const others = inBrain
@@ -800,7 +812,7 @@ export function BrainProject({
                 />
               )
             }
-            fetch={fetchFor(raw, r.name)}
+            fetch={fetchFor(raw, r.name, out)}
             leftOut={r.state === 'proposed' ? out : undefined}
             onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}

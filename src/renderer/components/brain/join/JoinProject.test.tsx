@@ -184,6 +184,9 @@ describe('joining a brain with a project page', () => {
   it('shows the project, the connection that will be added and every repository before Set up', async () => {
     const { a, container } = open();
     await setUp();
+    expect(
+      await screen.findByRole('heading', { name: "Join your team's project" }),
+    ).toBeVisible();
     expect(state('The Webshop project')).toContain('Done');
     expect(screen.getByText('Azure DevOps: contoso / Webshop')).toBeVisible();
     expect(state('Connection to Azure DevOps')).toContain('Done');
@@ -406,7 +409,11 @@ describe('joining a brain with a project page', () => {
           githubPage(
             signIn
               ? { state: 'would-be-made', note: 'The board 3 is gone.' }
-              : { state: 'needs-sign-in', for: 'github', where: 'acme' },
+              : {
+                  state: 'needs-sign-in',
+                  for: 'github',
+                  where: 'acme on GitHub',
+                },
           ),
         ),
       'github:connect:start': () => ({
@@ -415,7 +422,7 @@ describe('joining a brain with a project page', () => {
       }),
     });
     expect(
-      await screen.findByText('Sign in to GitHub for acme to add the project.'),
+      await screen.findByText('Sign in for acme on GitHub to add the project.'),
     ).toBeVisible();
     expect(screen.getByText('GitHub: acme, board 3')).toBeVisible();
     await userEvent.click(
@@ -711,6 +718,18 @@ describe('leaving, coming back and looking again', () => {
     );
     expect(await rows.findByRole('checkbox', { name: /admin/ })).toBeChecked();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    // A real button to look again, which asks main again and takes the sentence away.
+    const looks = calls(a, 'brain:previewJoin').length;
+    await userEvent.click(screen.getByRole('button', { name: 'Look again' }));
+    await waitFor(() =>
+      expect(calls(a, 'brain:previewJoin').length).toBeGreaterThan(looks),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The project changed since you looked. Look again.'),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole('button', { name: 'Look again' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Set up' }));
     await waitFor(() => expect(calls(a, 'brain:join')).toHaveLength(2));
     expect(calls(a, 'brain:join')[1].args[3]).toMatchObject({
@@ -727,7 +746,11 @@ describe('leaving, coming back and looking again', () => {
           githubPage(
             signIn
               ? { state: 'would-be-made', note: null }
-              : { state: 'needs-sign-in', for: 'github', where: 'acme' },
+              : {
+                  state: 'needs-sign-in',
+                  for: 'github',
+                  where: 'acme on GitHub',
+                },
           ),
         ),
       'github:connect:start': () => ({

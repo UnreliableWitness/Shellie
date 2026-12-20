@@ -655,8 +655,8 @@ export function BrainScreen({
             <CopyField label="Join link" value={joinLink} />
             <p className="small muted">
               {brain.sharing.home === 'repo'
-                ? 'They need access to the repo, and the project added in Shellie. If the link does not open Shellie, they paste it under Settings, the project, Brains, "Join a shared brain".'
-                : 'They need access to the project in Azure DevOps, and the project added in Shellie.'}
+                ? 'They need access to the repo. When the brain describes its project, the join sets the project up in Shellie too. If the link does not open Shellie, they paste it under Get started, "Join your team\'s project".'
+                : 'They need access to the project in Azure DevOps. When the brain describes its project, the join sets the project up in Shellie too.'}
             </p>
             <div className="actions">
               <button

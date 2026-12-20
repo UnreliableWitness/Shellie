@@ -534,6 +534,9 @@ describe('fetchRepository', () => {
       'ssh://-oProxyCommand=touch%20x/a/b',
       'ssh://git@-oProxyCommand=x/a/b',
       'git@-oProxyCommand=x:a/b',
+      // A user ssh would read as an option.
+      'ssh://-oProxyCommand=x@github.com/a/b',
+      '-oProxyCommand=x@github.com:a/b',
     ];
     for (const address of refused) {
       const r = await fetchRepository(deps({ git: fake }), {

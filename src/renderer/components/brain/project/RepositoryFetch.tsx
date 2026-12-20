@@ -25,6 +25,8 @@ export function RepositoryFetch({
   notHere,
   keepRepoId,
   kept,
+  leftOut = false,
+  onLeaveOut,
 }: {
   /** The repository's own name. */
   name: string;
@@ -38,6 +40,10 @@ export function RepositoryFetch({
   keepRepoId?: string;
   /** After a keep: the record and where the person's old folder is, named until they dismiss it. */
   kept?: { repoId: string; folder: string };
+  /** It is on this computer's left-out list (left out at the join, or here). */
+  leftOut?: boolean;
+  /** Leaves it out on this computer (`true`), or takes it off the list (`false`); absent: not offered. */
+  onLeaveOut?: (out: boolean) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
@@ -106,23 +112,62 @@ export function RepositoryFetch({
       className="btn btn-sm"
       disabled={busy}
       aria-label={`Try again to fetch ${name}`}
-      onClick={() => (notHere ? fetchIt(true) : askKeep(true))}
+      onClick={() => {
+        if (notHere) fetchIt(true);
+        else if (keepRepoId) askKeep(true);
+        // The card can no longer be kept (an open task, a removal, Shellie's copy already): said, never asked.
+        else
+          setError(
+            `Shellie cannot keep its own copy of ${name} now. Finish its open tasks first, or look at the repository in Settings.`,
+          );
+      }}
     >
       Try again
     </button>
   );
   const first = () => {
+    if (notHere && leftOut && onLeaveOut)
+      return (
+        <>
+          <span className="muted small">Left out on this computer</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            aria-label={`Fetch ${name} after all`}
+            onClick={() => {
+              onLeaveOut(false);
+              fetchIt(false);
+            }}
+          >
+            Fetch after all
+          </button>
+        </>
+      );
     if (notHere)
       return (
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={busy}
-          aria-label={`Fetch ${name}`}
-          onClick={() => fetchIt(false)}
-        >
-          Fetch
-        </button>
+        <>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            aria-label={`Fetch ${name}`}
+            onClick={() => fetchIt(false)}
+          >
+            Fetch
+          </button>
+          {onLeaveOut && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              aria-label={`Leave ${name} out on this computer`}
+              onClick={() => onLeaveOut(true)}
+            >
+              Leave out on this computer
+            </button>
+          )}
+        </>
       );
     if (keepRepoId && asking === null)
       return (
