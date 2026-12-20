@@ -38,7 +38,7 @@ export const isShellieTarget = (
   isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
 
 /** A path's text in the last commit; null when the commit does not have it (or there is no commit). */
-async function headText(
+export async function headText(
   git: Git,
   dir: string,
   p: string,

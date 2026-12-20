@@ -2,6 +2,7 @@
  * A folder's git remote as a repository page may hold it: read through git, given up on when it takes too long, a few
  * at a time. Used by the Project view, the fetch queue, the join and "Let Shellie keep it".
  */
+import { mapLimit, withTimeout } from '../async';
 import { pathExists } from '../fsRetry';
 import {
   checkAddress,
@@ -48,40 +49,6 @@ export const REMOTE_READS_AT_ONCE = 8;
 
 const TIMED_OUT = Symbol('timed out');
 
-/** The read, or TIMED_OUT when it takes longer than `ms` (and `abort` is called, so the read can stop). */
-function withTimeout<T>(
-  read: Promise<T>,
-  ms: number,
-  abort: () => void,
-): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => {
-      abort();
-      resolve(TIMED_OUT);
-    }, ms);
-  });
-  return Promise.race([read, late]).finally(() => clearTimeout(timer));
-}
-
-/** `f` over `items`, at most `n` at once, results in the order of `items`. */
-export async function mapLimited<T, R>(
-  items: readonly T[],
-  n: number,
-  f: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const out: R[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await f(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
-  return out;
-}
-
 export type RemoteRead =
   | { ok: true; address: string; identity: string }
   | { ok: false; reason: string };
@@ -97,10 +64,14 @@ export async function readRemote(
   const stop = new AbortController();
   let url: string | null | typeof TIMED_OUT;
   try {
-    url = await withTimeout(
+    // Given up on: the read is aborted, so its git is killed.
+    url = await withTimeout<string | null | typeof TIMED_OUT>(
       d.remoteUrl(folder, stop.signal),
       d.timeoutMs ?? 10_000,
-      () => stop.abort(),
+      () => {
+        stop.abort();
+        return TIMED_OUT;
+      },
     );
   } catch {
     return { ok: false, reason: 'Its remote could not be read.' };
@@ -131,7 +102,7 @@ export function remotesOf<R extends { path: string }>(
   d: RemoteReader,
   gone: 'skip' | 'read' = 'skip',
 ): Promise<{ repo: R; remote: RemoteRead | null }[]> {
-  return mapLimited(repos, REMOTE_READS_AT_ONCE, async (repo) => ({
+  return mapLimit(repos, REMOTE_READS_AT_ONCE, async (repo) => ({
     repo,
     remote:
       gone === 'read' || (await pathExists(repo.path))

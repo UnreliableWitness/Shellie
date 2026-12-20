@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage } from '../../../shared/errors';
+import { serial } from '../../async';
 import { pathExists as exists, removeTree } from '../../fsRetry';
 
 /** The folder under the data folder where the clones wait. */
@@ -21,7 +22,7 @@ export class WaitingClones {
   /** Each waiting clone by its key: what it is a clone of (the link and the brain's address) and its folder. */
   private readonly clones = new Map<string, { of: string; dir: string }>();
   /** One step at a time: a join never takes a clone being made, two asks never clone one key twice. */
-  private lock: Promise<unknown> = Promise.resolve();
+  private readonly locked = serial();
 
   /** `root`: `<userData>/brains-joining`. */
   constructor(private readonly root: string) {}
@@ -104,11 +105,5 @@ export class WaitingClones {
           errorMessage(e),
         ),
       );
-  }
-
-  private locked<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.lock.then(f, f);
-    this.lock = run.catch(() => undefined);
-    return run;
   }
 }

@@ -299,7 +299,7 @@ const FRONT = /^---\n([\s\S]*?)\n---(?:\n|$)/;
 const BOM = '\uFEFF';
 
 /** The page in LF without a byte-order mark, its front matter text and its body (leading blank lines dropped). */
-function split(page: string): { front: string; body: string } | null {
+export function split(page: string): { front: string; body: string } | null {
   const lf = page.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
   const m = FRONT.exec(lf);
   if (!m) return null;

@@ -21,8 +21,8 @@ import {
 import { isBranchName } from '../../shared/projectPages';
 import { checkAddress } from '../../shared/remoteIdentity';
 import type { Repo } from '../../shared/types';
+import { mapLimit, serial } from '../async';
 import {
-  mapLimited,
   readRemote,
   REMOTE_READS_AT_ONCE,
   remotesOf,
@@ -159,7 +159,7 @@ export class FetchQueue {
   private projects: Record<string, string> = {};
   private readonly running = new Set<Promise<void>>();
   /** Asks and the start are taken one at a time, so two never choose the same folder. */
-  private lock: Promise<unknown> = Promise.resolve();
+  private readonly locked = serial();
   private writes: Promise<void> = Promise.resolve();
   private stopping = false;
 
@@ -294,12 +294,6 @@ export class FetchQueue {
         );
       }
     }
-  }
-
-  private locked<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.lock.then(f, f);
-    this.lock = run.catch(() => undefined);
-    return run;
   }
 
   private async read(): Promise<QueueFile> {
@@ -476,7 +470,7 @@ export class FetchQueue {
           !held.has(f.toLowerCase()) &&
           !registered.some((r) => samePath(r.path, f)),
       );
-    const remotes = await mapLimited(unclaimed, REMOTE_READS_AT_ONCE, (f) =>
+    const remotes = await mapLimit(unclaimed, REMOTE_READS_AT_ONCE, (f) =>
       readRemote(this.d, f),
     );
     const adopt = unclaimed.find((_f, i) => {

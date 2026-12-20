@@ -10,6 +10,7 @@ import { isGitAuthFailure, remoteHost } from '../../shared/gitAuth';
 import { checkAddress, remoteParts } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
+import { redact } from '../brain/scrub';
 import { secretValues } from '../brain/secrets';
 import { pathExists, removeTree, renameWithRetry } from '../fsRetry';
 import {
@@ -76,12 +77,11 @@ function progressOf(line: string): FetchProgress | null {
 
 /** Git's text without anything that could be a secret: an address's user and password, and every token the secret scan knows. */
 function withoutSecrets(text: string): string {
-  let out = text.replace(
+  const out = text.replace(
     /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi,
     (_m, scheme: string) => scheme,
   );
-  for (const v of secretValues(out)) out = out.split(v).join('REDACTED');
-  return out;
+  return redact(out, secretValues(out));
 }
 
 /** The line of git's text that says what went wrong: its last `fatal:` or `error:`, else its last line. */

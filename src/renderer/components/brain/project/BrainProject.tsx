@@ -21,6 +21,7 @@ import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
+import { lastPart } from '../guide/TeamsParts';
 import {
   draftOf,
   ProjectRepository,
@@ -52,10 +53,6 @@ export const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 const PROJECT = 'project';
-
-/** The last part of a folder path, either slash. */
-const folderName = (folder: string) =>
-  folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 
 /**
  * A person's edit of one repository card: what they made of it (`draft`), what the card showed when they started
@@ -830,7 +827,7 @@ export function BrainProject({
           <ul className="brain-project-not small">
             {view.notProposed.map((n) => (
               <li key={n.folder}>
-                <span>{folderName(n.folder)}</span>
+                <span>{lastPart(n.folder)}</span>
                 <span className="muted">{n.reason}</span>
               </li>
             ))}

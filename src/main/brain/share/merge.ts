@@ -17,6 +17,7 @@ import {
   isShelliePagePath,
   PROJECT_PAGE,
   repositoryPageName,
+  split,
 } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { pageIdentities, readShelliePages } from '../project/pages';
@@ -620,15 +621,14 @@ async function resolvePage(p: string, c: Conflict): Promise<void> {
 function pageParts(
   text: string,
 ): { doc: Document; data: Record<string, unknown>; body: string } | null {
-  const lf = text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
-  const m = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(lf);
-  if (!m) return null;
-  const doc = parseDocument(m[1]);
+  const parts = split(text);
+  if (!parts) return null;
+  const doc = parseDocument(parts.front);
   if (doc.errors.length || !isMap(doc.contents)) return null;
   return {
     doc,
     data: doc.toJS() as Record<string, unknown>,
-    body: lf.slice(m[0].length).replace(/^\n+/, ''),
+    body: parts.body,
   };
 }
 

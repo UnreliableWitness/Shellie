@@ -9,6 +9,8 @@ import type {
   ConnectionForProject,
   SignInForProject,
 } from '../../shared/projectConnection';
+import { errorMessage } from '../../shared/errors';
+import { andList } from '../../shared/text';
 import type { ProjectFacts } from '../../shared/projectPages';
 import type {
   Connection,
@@ -54,11 +56,6 @@ const BOARDS_UNSEEN =
   "This sign-in cannot see the owner's boards. It needs the project and read:org permissions, and for a company organization it must be authorised for single sign-on.";
 
 /** `a`, `a and b`, `a, b and c`. */
-const listWords = (xs: string[]) =>
-  xs.length < 2
-    ? xs.join('')
-    : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
-
 /**
  * The connections on this computer that are the page's tracker (`isTrackerOf`, the Health check's comparison):
  * null for none, `there` for one, `several` for more. `only` narrows the list further.
@@ -127,8 +124,6 @@ function refusal(message: string, token: string): ConnectionForProject {
   };
 }
 
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /**
  * Looks again under the values it would save, then checks, or checks and saves, a connection built from the page.
  * `explain` gives an error a sentence about the page, or null to keep the error's own.
@@ -156,7 +151,7 @@ async function finish(
     );
     return { state: 'made', connectionId: saved.id, note: made.note };
   } catch (e) {
-    return refusal(made.explain?.(e) ?? messageOf(e), made.token.pat);
+    return refusal(made.explain?.(e) ?? errorMessage(e), made.token.pat);
   }
 }
 
@@ -251,7 +246,7 @@ async function gitHub(
       );
       if (lacking.length > 0)
         return refusal(
-          `This sign-in cannot see the boards of ${owner}. It lacks the ${listWords(lacking)} permission${lacking.length > 1 ? 's' : ''}.`,
+          `This sign-in cannot see the boards of ${owner}. It lacks the ${andList(lacking)} permission${lacking.length > 1 ? 's' : ''}.`,
           token.pat,
         );
       const read = await probe.boards(owner);
@@ -267,7 +262,7 @@ async function gitHub(
         note = `GitHub has no open board ${tracker.board} for ${owner}, so the project is connected without a board.`;
     }
   } catch (e) {
-    return refusal(messageOf(e), token.pat);
+    return refusal(errorMessage(e), token.pat);
   }
   const number = board?.number ?? null;
   return finish(

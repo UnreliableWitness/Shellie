@@ -535,16 +535,28 @@ const REFRESH_TIMEOUT_MS = 30_000;
  * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
  * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
  */
+/**
+ * git's environment for a brain's repo: an Azure DevOps token in a header (never on the command line), else no
+ * prompt and, for a repo of the keeper's own, the sign-in found for it (`own`).
+ */
+async function signInEnv(
+  remoteUrl: string,
+  token: () => Promise<string>,
+  own: Record<string, string> | undefined,
+): Promise<Record<string, string>> {
+  const scope = own ? null : azureHeaderScope(remoteUrl);
+  return scope
+    ? extraHeaderEnv(scope, await token())
+    : { ...NO_PROMPT, ...own };
+}
+
 async function refreshClone(
   git: GitClient,
   dir: string,
   i: Opened,
 ): Promise<void> {
   try {
-    const scope = i.own ? null : azureHeaderScope(i.repo.remoteUrl);
-    const env = scope
-      ? extraHeaderEnv(scope, await i.token())
-      : { ...NO_PROMPT, ...i.own?.env };
+    const env = await signInEnv(i.repo.remoteUrl, i.token, i.own?.env);
     await git.run(dir, ['fetch', '--quiet', 'origin'], {
       env,
       timeoutMs: REFRESH_TIMEOUT_MS,
@@ -1003,13 +1015,12 @@ async function clone(
   /** A repo of the keeper's own: the sign-in found for it, instead of an Azure DevOps token. */
   own?: Record<string, string>,
 ): Promise<void> {
-  const scope = own ? null : azureHeaderScope(remoteUrl);
-  const env = scope ? extraHeaderEnv(scope, await token()) : {};
+  const env = await signInEnv(remoteUrl, token, own);
   try {
     // The same line endings on every machine: git for Windows would check a brain out with CRLF otherwise.
     const args = ['clone', '--quiet', '-c', 'core.autocrlf=false'];
     await git.run(cwd, [...args, '--', remoteUrl, dir], {
-      env: scope ? env : { ...NO_PROMPT, ...own },
+      env,
       timeoutMs: CLONE_TIMEOUT_MS,
     });
   } catch (e) {

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { moreThan, NO_WORK, type WorkAtRisk } from '../../shared/workAtRisk';
+import { pathExists } from '../fsRetry';
 import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
 import { loadShellieConfig } from '../services/ShellieConfig';
@@ -27,12 +28,6 @@ const read = (git: Pick<GitClient, 'run'>, cwd: string, args: string[]) =>
 const SETTINGS = '.shellie.yml';
 /** How many settings-like ignored names are named. */
 const NAMES_SHOWN = 5;
-
-const exists = (p: string) =>
-  fs.access(p).then(
-    () => true,
-    () => false,
-  );
 
 const norm = (p: string) =>
   p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
@@ -79,7 +74,7 @@ export async function workAtRisk(
   folder: string,
   o: { worktrees: boolean },
 ): Promise<WorkAtRisk> {
-  if (!(await exists(folder))) return NO_WORK;
+  if (!(await pathExists(folder))) return NO_WORK;
   const git = d.git;
   const copy = (await (d.copySources ?? defaultCopySources)(folder)).map(norm);
   const own = await changes(git, folder, copy);
@@ -154,7 +149,7 @@ export async function workAtRisk(
     for (const name of dirs.sort()) {
       const dir = path.join(beside, name);
       // A folder without its own `.git` (half removed) is not read: git would walk up into the clone.
-      if (!(await exists(path.join(dir, '.git')))) continue;
+      if (!(await pathExists(path.join(dir, '.git')))) continue;
       const c = await changes(git, dir).catch(() => null);
       if (c && c.count > 0) worktrees.push({ name, uncommitted: c.count });
     }
@@ -165,7 +160,7 @@ export async function workAtRisk(
     const mine = [beside, folder, await real(beside), await real(folder)];
     for (const b of blocks.slice(1)) {
       const dir = b.find((l) => l.startsWith('worktree '))?.slice(9);
-      if (!dir || !(await exists(path.join(dir, '.git')))) continue;
+      if (!dir || !(await pathExists(path.join(dir, '.git')))) continue;
       const at = [dir, await real(dir)];
       if (mine.some((m) => at.some((d) => isInside(m, d)))) continue;
       const c = await changes(git, dir).catch(() => null);

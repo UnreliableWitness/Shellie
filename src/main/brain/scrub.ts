@@ -115,8 +115,8 @@ export function scrubValues(values: string[]): {
   return { names, texts: longestFirst(names.flatMap(scrubVariants)) };
 }
 
-/** Each value (longest first, so one holding another goes whole) replaced by the token. */
-function redact(text: string, values: string[]): string {
+/** Each value replaced by the token, in the order given (longest first, so one holding another goes whole). */
+export function redact(text: string, values: string[]): string {
   let out = text;
   for (const v of values) out = out.split(v).join(REDACTED);
   return out;

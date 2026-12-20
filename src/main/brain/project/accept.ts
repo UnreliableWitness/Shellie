@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
+import { dayKey } from '../../../shared/time';
 import {
   fieldWords,
   PageNotWritten,
@@ -12,6 +13,7 @@ import {
   readRepositoryPage,
   RELATIONS,
   repositoryDisplayName,
+  split,
   writeProjectPage,
   writeRepositoryPage,
   type ProjectFacts,
@@ -106,11 +108,7 @@ export type SaveResult = {
 };
 
 /** The page's body below its front matter, in LF, or '' when it has none to keep. */
-function bodyOf(page: string): string {
-  const lf = page.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
-  const m = /^---\n[\s\S]*?\n---(?:\n|$)/.exec(lf);
-  return m ? lf.slice(m[0].length).replace(/^\n+/, '') : '';
-}
+const bodyOf = (page: string): string => split(page)?.body ?? '';
 
 const summaryOf = (page: string): string | null => {
   const v = splitFrontmatter(page).data?.summary;
@@ -202,9 +200,6 @@ function mergeSummary(
   return next;
 }
 
-const yyyymmdd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
 /**
  * Writes the project page (when given) and each repository's page, then commits exactly those pages and index.md in
  * one commit (`Brain: project pages`). Each page is read as it is now and only Shellie's keys are written, so a
@@ -226,7 +221,7 @@ export function saveProjectPages(
     return Promise.reject(new Error('The pages to save could not be read.'));
   const save: ProjectSave = parsed.data;
   return withBrainGit(dir, async () => {
-    const today = yyyymmdd(now);
+    const today = dayKey(now);
     const pages = await readShelliePages(dir);
     const taken = pageIdentities(pages.repositories);
 
