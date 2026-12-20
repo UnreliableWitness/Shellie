@@ -41,6 +41,7 @@ import type {
 } from '../components/brain/sources/sourcesModel';
 import { useBrainConflicts } from '../components/brain/settle/useBrainConflicts';
 import { BrainOntology } from '../components/brain/ontology/BrainOntology';
+import { BrainProject } from '../components/brain/project/BrainProject';
 import { useOntologyMap } from '../components/brain/ontology/useOntologyMap';
 import { useOntologyStatus } from '../components/brain/ontology/useOntologyStatus';
 import { badgeCount } from '../components/brain/waiting';
@@ -63,8 +64,16 @@ type View =
   | 'explore'
   | 'history'
   | 'sources'
-  | 'ontology';
-type Focus = 'ask' | 'wiki' | 'drop' | 'explore' | 'sources' | 'ontology';
+  | 'ontology'
+  | 'project';
+type Focus =
+  | 'ask'
+  | 'wiki'
+  | 'drop'
+  | 'explore'
+  | 'sources'
+  | 'ontology'
+  | 'project';
 
 // The sky and three.js load when Explore is first chosen, not with the brain page.
 const BrainSky = lazy(() =>
@@ -99,6 +108,7 @@ function initialView(brainId: string, focus?: Focus): View {
   if (focus === 'explore') return 'explore';
   if (focus === 'sources') return 'sources';
   if (focus === 'ontology') return 'ontology';
+  if (focus === 'project') return 'project';
   if (focus === 'ask') return 'ask';
   if (focus === 'wiki') return 'read';
   if (focus === 'drop') return 'add';
@@ -168,6 +178,10 @@ export function BrainScreen({
   const [ontologyOpened, setOntologyOpened] = useState<string | null>(null);
   if (view === 'ontology' && ontologyOpened !== brainId)
     setOntologyOpened(brainId);
+  // Like Ontology, the Project view stays (hidden) once opened, so a card being edited survives a look elsewhere.
+  const [projectOpened, setProjectOpened] = useState<string | null>(null);
+  if (view === 'project' && projectOpened !== brainId)
+    setProjectOpened(brainId);
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),
@@ -244,8 +258,14 @@ export function BrainScreen({
       activity.markSeen();
       return;
     }
-    // Like Explore, Sources and Ontology are never the remembered view.
-    if (next === 'explore' || next === 'sources' || next === 'ontology') return;
+    // Like Explore, Sources, Ontology and Project are never the remembered view.
+    if (
+      next === 'explore' ||
+      next === 'sources' ||
+      next === 'ontology' ||
+      next === 'project'
+    )
+      return;
     try {
       local()?.setItem(VIEW(brain.id), next);
     } catch {
@@ -489,6 +509,18 @@ export function BrainScreen({
                 Ontology
                 {proposalWaits && <span className="brain-switch-badge">1</span>}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === 'project'}
+                className={view === 'project' ? 'is-on' : undefined}
+                onClick={() => {
+                  setSettle(null);
+                  choose('project');
+                }}
+              >
+                Project
+              </button>
             </div>
           </>
         }
@@ -728,6 +760,20 @@ export function BrainScreen({
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
               page={ontologyPage}
+            />
+          </div>
+        )}
+        {(view === 'project' || projectOpened === brain.id) && (
+          <div
+            className="brain-view brain-view-project"
+            hidden={view !== 'project'}
+          >
+            <BrainProject
+              key={brain.id}
+              brainId={brain.id}
+              templatesVersion={brain.templatesVersion}
+              onOpenPage={openPage}
+              onUpdateSkills={openBrainSettings}
             />
           </div>
         )}
