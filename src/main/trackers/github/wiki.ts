@@ -53,8 +53,18 @@ const REMOTE_TIMEOUT_MS = 120_000;
 
 /** A page's file in the clone. */
 type PageFile = { path: string; file: string; blob: string };
-/** The wiki as the remote had it at the last fetch: its pages by `keyOf` their path. */
-type Fetched = { at: number; head: string; pages: Map<string, PageFile> };
+/**
+ * The wiki as the remote had it at the last fetch: its pages by `keyOf` their path, and their texts by blob once a
+ * read asked for one.
+ */
+type Fetched = {
+  at: number;
+  head: string;
+  pages: Map<string, PageFile>;
+  texts: Map<string, string>;
+  /** The wiki's text is too much for one git answer: `texts` holds only the pages read on their own. */
+  big?: boolean;
+};
 
 const EXT = /\.(?:md|markdown)$/i;
 
@@ -318,6 +328,7 @@ export function githubWiki(
           at,
           head,
           pages: await readPages(dir, head),
+          texts: new Map(),
         });
       } catch (e) {
         if (!(e instanceof GitError) || isOutside(e))
@@ -347,15 +358,69 @@ export function githubWiki(
     // A remote without a single commit can be cloned; it has no pages either.
     const head = await headOf(dir).catch(() => null);
     if (head === null) throw await missing(repo);
-    return (clone.fetched = { at, head, pages: await readPages(dir, head) });
+    return (clone.fetched = {
+      at,
+      head,
+      pages: await readPages(dir, head),
+      texts: new Map(),
+    });
+  };
+
+  /**
+   * Every page's text in the fetch, read with one git process the first time a page is asked for: a run's pages then
+   * come out of memory, all from the same fetch. A blob is its text, so they hold until the next fetch replaces them.
+   */
+  const textsOf = async (dir: string, f: Fetched) => {
+    if (f.texts.size > 0) return f.texts;
+    const blobs = [...new Set([...f.pages.values()].map((p) => p.blob))];
+    let batch: string;
+    try {
+      batch = await inClone(dir, ['cat-file', '--batch'], {
+        input: `${blobs.join('\n')}\n`,
+        encoding: 'latin1',
+      });
+    } catch {
+      // More text than one git answer may hold: the pages are read one by one as they are asked for.
+      f.big = true;
+      return f.texts;
+    }
+    const out = Buffer.from(batch, 'latin1');
+    const texts = new Map<string, string>();
+    let at = 0;
+    for (const blob of blobs) {
+      const end = out.indexOf(0x0a, at);
+      const m = /^([0-9a-f]+) blob (\d+)$/.exec(
+        out.toString('latin1', at, end < 0 ? out.length : end),
+      );
+      // `<blob> missing`: the text is not in the clone though its tree is.
+      if (end < 0 || !m || m[1] !== blob)
+        throw new Error(`The wiki's clone has no text for ${blob}.`);
+      const start = end + 1;
+      at = start + Number(m[2]) + 1;
+      texts.set(blob, out.toString('utf8', start, at - 1));
+    }
+    f.texts = texts;
+    return texts;
+  };
+
+  /** One page's text: from the fetch's texts, else (a wiki too big for one git answer) read on its own. */
+  const textOf = async (dir: string, f: Fetched, blob: string) => {
+    if (!f.big) {
+      const all = await textsOf(dir, f);
+      if (!f.big) return all.get(blob)!;
+    }
+    const own = f.texts.get(blob);
+    if (own !== undefined) return own;
+    const text = await inClone(dir, ['cat-file', 'blob', blob]);
+    f.texts.set(blob, text);
+    return text;
   };
 
   /** The wiki for a read: as the last fetch left it when that was just now, else fetched. */
-  const pagesNow = async (clone: Clone, repo: string, dir: string) => {
+  const fetchedNow = async (clone: Clone, repo: string, dir: string) => {
     const f = clone.fetched;
     const age = f ? now() - f.at : Infinity;
-    return (f && age >= 0 && age < FRESH_MS ? f : await sync(clone, repo, dir))
-      .pages;
+    return f && age >= 0 && age < FRESH_MS ? f : sync(clone, repo, dir);
   };
 
   /** A repository's wiki; null when it has none. */
@@ -403,7 +468,7 @@ export function githubWiki(
 
     async wikiPages(_place, repo) {
       const dir = dirOf(repo);
-      const pages = await inTurn(dir, (c) => pagesNow(c, repo, dir));
+      const { pages } = await inTurn(dir, (c) => fetchedNow(c, repo, dir));
       // GitHub also takes AsciiDoc, MediaWiki and others. Without this, such a wiki would look empty to a bot.
       if (pages.size === 0)
         throw new TrackerNoWikiPages(
@@ -419,27 +484,25 @@ export function githubWiki(
     async wikiPage(_place, repo, pagePath, o): Promise<BotWikiPage | null> {
       const dir = dirOf(repo);
       return inTurn(dir, async (clone) => {
-        const read = async (
-          pages: Fetched['pages'],
-        ): Promise<BotWikiPage | null> => {
-          const page = pages.get(keyOf(pagePath));
+        const read = async (f: Fetched): Promise<BotWikiPage | null> => {
+          const page = f.pages.get(keyOf(pagePath));
           if (!page) return null;
           return {
             path: page.path,
-            content: await inClone(dir, ['cat-file', 'blob', page.blob]),
+            content: await textOf(dir, f, page.blob),
             etag: page.blob,
             url: pageUrl(repo, page.file),
           };
         };
-        const pages = o?.fresh
-          ? (await sync(clone, repo, dir)).pages
-          : await pagesNow(clone, repo, dir);
+        const f = o?.fresh
+          ? await sync(clone, repo, dir)
+          : await fetchedNow(clone, repo, dir);
         try {
-          return await read(pages);
+          return await read(f);
         } catch {
           // The text is not in the clone though its tree is: a damaged clone, which a fetch does not mend.
           await removeTree(dir);
-          const again = (await sync(clone, repo, dir)).pages;
+          const again = await sync(clone, repo, dir);
           return read(again).catch(async (e: unknown) => {
             throw await explain(repo, e);
           });
