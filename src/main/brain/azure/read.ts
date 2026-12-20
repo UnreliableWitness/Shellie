@@ -29,6 +29,7 @@ import {
 } from './az';
 import { redact, stripVolatile } from './clean';
 import { identityLines } from './identity';
+import { describeChanges } from './changes';
 import { readerFor } from './readers';
 import {
   fileNames,
@@ -53,8 +54,11 @@ type Previous = {
   byId: Map<string, string>;
 };
 
-/** What one read gathers before anything is written: file contents by path under the brain, and paths to remove. */
-type Plan = { writes: Map<string, string>; removes: string[] };
+/**
+ * What one read gathers before anything is written: file contents by path under the brain, paths to remove, and what
+ * changed in plain words (the commit body, for History).
+ */
+type Plan = { writes: Map<string, string>; removes: string[]; lines: string[] };
 
 /** Shared across the environments of one read: once `az` says signed out, no more calls are made. */
 type ReadState = { signedOut: boolean };
@@ -134,7 +138,7 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
     return failed(problemOf(e));
   }
 
-  const plan: Plan = { writes: new Map(), removes: [] };
+  const plan: Plan = { writes: new Map(), removes: [], lines: [] };
   const state: ReadState = { signedOut: false };
   const environments: AzureEnvironmentResult[] = [];
   for (const env of d.config.environments) {
@@ -209,7 +213,16 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
     await fs.writeFile(list, paths.map((p) => `${p}\0`).join(''));
     const from = [`--pathspec-from-file=${list}`, '--pathspec-file-nul'];
     await d.git.run(d.brainDir, ['add', '-A', ...from]);
-    await d.git.run(d.brainDir, ['commit', '-q', '-m', AZURE_MESSAGE, ...from]);
+    // The subject stays fixed (History knows a read by it); the body says what changed.
+    const body = plan.lines.length ? ['-m', plan.lines.join('\n')] : [];
+    await d.git.run(d.brainDir, [
+      'commit',
+      '-q',
+      '-m',
+      AZURE_MESSAGE,
+      ...body,
+      ...from,
+    ]);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
@@ -461,6 +474,14 @@ async function readEnvironment(
   const overview = (when: string) =>
     renderOverview({ environment: env, at: when, resources: written, result });
   if (!quietDay(previous, rel, plan, at, overview)) put(OVERVIEW, overview(at));
+
+  // This environment's files after the read: the plan holds every environment's.
+  const after = new Map(previous.files);
+  for (const [p, text] of plan.writes)
+    if (p.startsWith(`${rel}/`)) after.set(p.slice(rel.length + 1), text);
+  for (const p of plan.removes)
+    if (p.startsWith(`${rel}/`)) after.delete(p.slice(rel.length + 1));
+  plan.lines.push(...describeChanges(env.name, previous.files, after));
   return result;
 }
 
