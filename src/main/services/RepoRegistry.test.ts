@@ -394,6 +394,48 @@ describe('RepoRegistry.add options', () => {
   });
 });
 
+/** An open task, for refusals. */
+const openTask = {
+  id: 't1',
+  repoId: 'set-by-test',
+  name: 'x',
+  workItem: null,
+  slug: 'x',
+  branch: 'b',
+  worktreePath: '/w',
+  baseRef: 'main',
+  baseSha: null,
+  openPeriods: [],
+  time: null,
+  status: 'ready',
+  setup: {
+    copy: false,
+    commands: [],
+    startClaude: false,
+    openShell: false,
+    openCopilot: false,
+    summary: null,
+  },
+  terminals: [],
+  createdAt: 'now',
+  finishedAt: null,
+  usageSyncedAt: null,
+  usageSyncError: null,
+  usageCommentId: null,
+  summary: null,
+  pullRequest: null,
+  closedTerminals: [],
+  reopen: null,
+  extraWorkspaces: [],
+  detachedPaths: [],
+  homeDropped: false,
+  connectionId: null,
+  mainCheckoutEdits: [],
+  environment: 'development',
+  environmentUntil: null,
+  pendingCleanup: [],
+};
+
 describe('RepoRegistry managed repositories', () => {
   /** A data folder with a repository fetched into its workspaces folder. */
   function fetched(): { root: string; folder: string } {
@@ -509,5 +551,64 @@ describe('RepoRegistry managed repositories', () => {
     rmSync(gone.folder, { recursive: true, force: true });
     await reg.remove(record.id, { deleteFolder: true, root: gone.root });
     expect(reg.find(record.id)).toBeUndefined();
+  });
+
+  it('keep: points the old record at Shellie’s copy with its settings, in one step, and leaves the old folder alone', async () => {
+    const reg = await registry();
+    const own = makeRepo('mine');
+    const old = await reg.add(own, { connectionId: 'c1' });
+    await reg.setOverride(old.id, 'base', 'develop');
+    await reg.setAgentCommands(old.id, { claude: 'claude --x' });
+    await reg.setWorkItemOnStart(old.id, {
+      moveToInProgress: false,
+      assignToMe: false,
+      stateOverrides: {},
+    });
+    const { folder } = fetched();
+    const out = await reg.switchToManaged(old.id, folder);
+    expect(out.oldPath).toBe(own);
+    const now = reg.get(old.id);
+    expect(now).toMatchObject({
+      id: old.id,
+      path: realpathSync.native(folder),
+      name: 'api',
+      managed: true,
+      connectionId: 'c1',
+      overrides: { base: 'develop' },
+      agentCommands: { claude: 'claude --x' },
+      workItemOnStart: {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      },
+    });
+    expect(reg.list()).toHaveLength(1);
+    expect(existsSync(path.join(own, 'README.md'))).toBe(true);
+  });
+
+  it('keep: refuses a managed record, an open task, and a folder already registered, changing nothing', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const managed = await reg.addManaged(folder, null);
+    const second = fetched();
+    await expect(
+      reg.switchToManaged(managed.id, second.folder),
+    ).rejects.toThrow(/already Shellie/);
+
+    const own = makeRepo('mine');
+    const old = await reg.add(own);
+    await expect(reg.switchToManaged(old.id, folder)).rejects.toThrow(
+      /already registered/,
+    );
+    await (reg as unknown as { store: TaskStore }).store.update((s) => {
+      s.tasks.push({
+        ...openTask,
+        repoId: old.id,
+      } as (typeof s.tasks)[number]);
+    });
+    await expect(reg.switchToManaged(old.id, second.folder)).rejects.toThrow(
+      /open task/,
+    );
+    expect(reg.get(old.id)).toMatchObject({ path: own, managed: false });
   });
 });

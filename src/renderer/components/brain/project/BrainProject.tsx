@@ -29,6 +29,9 @@ import {
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
+import { RepositoryFetch } from './RepositoryFetch';
+import { fetchingCount, useProjectFetches } from './useProjectFetches';
+import { useStore } from '../../../store';
 import {
   identityOf,
   isLeftOut,
@@ -244,8 +247,11 @@ export function BrainProject({
   onUpdateSkills,
   onView,
   jobs = [],
+  connectionId = null,
 }: {
   brainId: string;
+  /** The brain's connection: its project's repositories are fetched through it. Null: Fetch is not offered. */
+  connectionId?: string | null;
   templatesVersion: number;
   onOpenPage: (path: string) => void;
   onUpdateSkills: () => void;
@@ -304,6 +310,21 @@ export function BrainProject({
     brainId,
   );
   const [asking, setAsking] = useState(false);
+  const fetches = useProjectFetches(ready ? connectionId : null);
+  const repos = useStore((s) => s.repos);
+  const tasks = useStore((s) => s.tasks);
+  // A fetch that ends done adds or switches a repository: the view is read again so its card says it is here.
+  const doneSeen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const done = new Set(
+      Object.entries(fetches)
+        .filter(([, s]) => s.state === 'done')
+        .map(([id]) => id),
+    );
+    const before = doneSeen.current;
+    doneSeen.current = done;
+    if (before && [...done].some((id) => !before.has(id))) reload();
+  }, [fetches, reload]);
   const [relateError, setRelateError] = useState<string | null>(null);
   // When the view shown was read, for the window-focus read (a ref: no render of its own).
   const lastRead = useRef(Date.now());
@@ -526,6 +547,30 @@ export function BrainProject({
     reloadRelate();
   };
 
+  /**
+   * A card's fetch, for a page that fits its form: Fetch when it is not here; "Let Shellie keep it" for the person's
+   * own repository with no open task (main checks again, and refuses a folder that is Shellie's already).
+   */
+  const fetchFor = (r: ProjectViewRepository, name: string) => {
+    const identity = identityIn(r);
+    if (!connectionId || r.state !== 'there' || !identity) return undefined;
+    const own = r.repoId ? repos.find((x) => x.id === r.repoId) : undefined;
+    const keepable =
+      !!own &&
+      !own.managed &&
+      !tasks.some((t) => t.repoId === own.id && t.status !== 'done');
+    return (
+      <RepositoryFetch
+        name={name}
+        identity={identity}
+        connectionId={connectionId}
+        state={fetches[identity]}
+        notHere={r.here === 'not-here'}
+        keepRepoId={keepable ? own.id : undefined}
+      />
+    );
+  };
+
   const project = view.project;
   const names = repositoryNames(view.repositories);
   const repositories = view.repositories.map((r) => ({
@@ -642,6 +687,14 @@ export function BrainProject({
         )}
       </section>
 
+      {fetchingCount(fetches) > 0 && (
+        <p className="brain-project-note muted small" role="status">
+          {fetchingCount(fetches) === 1
+            ? 'Fetching 1 repository'
+            : `Fetching ${fetchingCount(fetches)} repositories`}
+        </p>
+      )}
+
       {repositories.some((r) => r.facts) && (
         <RelatePass
           status={relate}
@@ -739,6 +792,7 @@ export function BrainProject({
                 />
               )
             }
+            fetch={fetchFor(raw, r.name)}
             leftOut={r.state === 'proposed' ? out : undefined}
             onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}

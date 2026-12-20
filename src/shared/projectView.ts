@@ -24,6 +24,8 @@ export type ProjectViewRepository = {
   facts: RepositoryFacts | null;
   summary: string;
   here: RepositoryHere;
+  /** The repository on this computer the card stands for (an added one before a discovered one); absent when not here. */
+  repoId?: string;
   problems: FormProblem[];
 };
 

@@ -1,0 +1,215 @@
+import { useState } from 'react';
+import { errorMessage, plainRemoteMessage } from '../../../../shared/errors';
+import type { FetchState, FetchStep } from '../../../../shared/projectFetch';
+import { workWords, type KeepCheck } from '../../../../shared/repoRemoval';
+import { api } from '../../../api';
+import { ConfirmBar } from '../../ui/ConfirmBar';
+import { trackBrain } from '../brainActions';
+
+const STEP_WORDS: Record<FetchStep, string> = {
+  connecting: 'Connecting',
+  receiving: 'Downloading',
+  'checking-out': 'Writing the files',
+};
+
+/**
+ * A repository card's fetch: for one that is not on this computer, Fetch, then its step and percentage with Cancel,
+ * or why it failed with Try again; for the person's own folder (`keep`), "Let Shellie keep it", which asks in place
+ * first and names the work Shellie's copy will not have. What a finished fetch said (`note`) shows as one quiet line.
+ */
+export function RepositoryFetch({
+  name,
+  identity,
+  connectionId,
+  state,
+  notHere,
+  keepRepoId,
+}: {
+  /** The repository's own name. */
+  name: string;
+  identity: string;
+  connectionId: string;
+  /** What the fetch queue says of it; undefined when it was never asked for since the app started. */
+  state: FetchState | undefined;
+  /** It is not on this computer: Fetch is offered. */
+  notHere: boolean;
+  /** The person's own repository Shellie may keep a copy of; absent when that is not offered. */
+  keepRepoId?: string;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const call = async (run: () => Promise<void>) => {
+    setError(null);
+    setBusy(true);
+    try {
+      await run();
+    } catch (e) {
+      setError(plainRemoteMessage(errorMessage(e)));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fetchIt = (again: boolean) => {
+    trackBrain(again ? 'project-fetch-again' : 'project-fetch');
+    void call(() => api().invoke('project:fetch', connectionId, [identity]));
+  };
+  const keepIt = (again: boolean) => {
+    trackBrain(again ? 'project-fetch-again' : 'project-keep-confirm');
+    setAsking(null);
+    void call(() => api().invoke('project:keep', connectionId, keepRepoId!));
+  };
+  const askKeep = () => {
+    trackBrain('project-keep');
+    setError(null);
+    setAsking('reading');
+    void api()
+      .invoke('project:keepCheck', connectionId, keepRepoId!)
+      .then(
+        (check) => {
+          if (check.refusal) {
+            setAsking(null);
+            setError(check.refusal);
+          } else setAsking(check);
+        },
+        (e: unknown) => {
+          setAsking(null);
+          setError(plainRemoteMessage(errorMessage(e)));
+        },
+      );
+  };
+  const cancel = (
+    <button
+      type="button"
+      className="btn btn-ghost btn-sm"
+      aria-label={`Cancel fetching ${name}`}
+      onClick={() => {
+        trackBrain('project-fetch-cancel');
+        void call(async () =>
+          api().invoke('project:fetchCancel', connectionId, identity),
+        );
+      }}
+    >
+      Cancel
+    </button>
+  );
+  // A keep that failed is tried again as a keep: a plain fetch would find the person's folder and stop there.
+  const tryAgain = (
+    <button
+      type="button"
+      className="btn btn-sm"
+      disabled={busy}
+      aria-label={`Try again to fetch ${name}`}
+      onClick={() => (notHere ? fetchIt(true) : keepIt(true))}
+    >
+      Try again
+    </button>
+  );
+  const first = () => {
+    if (notHere)
+      return (
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          aria-label={`Fetch ${name}`}
+          onClick={() => fetchIt(false)}
+        >
+          Fetch
+        </button>
+      );
+    if (keepRepoId && asking === null)
+      return (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={busy}
+          onClick={askKeep}
+        >
+          Let Shellie keep it
+        </button>
+      );
+    return null;
+  };
+  const body = () => {
+    switch (state?.state) {
+      case 'waiting':
+        return (
+          <>
+            <span className="muted small">Waiting to fetch</span>
+            {cancel}
+          </>
+        );
+      case 'fetching':
+        return (
+          <>
+            <span className="muted small">
+              {STEP_WORDS[state.step]}
+              {state.percent === null ? '' : ` ${state.percent}%`}
+            </span>
+            {cancel}
+          </>
+        );
+      case 'failed':
+        return (
+          <>
+            <span className="brain-error small">{state.message}</span>
+            {tryAgain}
+          </>
+        );
+      case 'done':
+        return notHere ? <span className="muted small">Fetched</span> : null;
+      default:
+        return first();
+    }
+  };
+  const shown = body();
+  const note = state?.state === 'done' ? state.note : undefined;
+  if (!shown && !note && !error && asking === null) return null;
+  return (
+    <div className="brain-project-fetch">
+      {shown && <div className="actions actions-start">{shown}</div>}
+      {asking !== null && (
+        <ConfirmBar
+          message={`Let Shellie keep its own copy of ${name}?`}
+          details={
+            asking === 'reading' ? (
+              'Shellie fetches a copy into the project’s folder and uses it from then on. Your folder stays as it is.'
+            ) : (
+              <>
+                Shellie fetches a copy into the project’s folder and uses it
+                from then on. Your folder stays as it is.
+                {workWords(asking.work).length > 0 && (
+                  <>
+                    {' '}
+                    Shellie’s copy will not have what is only in your folder:
+                    <ul className="brain-project-list">
+                      {workWords(asking.work).map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            )
+          }
+          confirmLabel="Let Shellie keep it"
+          confirmDisabled={asking === 'reading'}
+          busy={busy}
+          onConfirm={() => keepIt(false)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+      {note && (
+        <p className="brain-project-note muted small" role="status">
+          {note}
+        </p>
+      )}
+      {error && (
+        <p className="brain-error small" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

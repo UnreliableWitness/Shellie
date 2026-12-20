@@ -580,12 +580,14 @@ describe('saveProjectPages', () => {
         connection: null,
         repos: [
           {
+            id: 'gh',
             name: 'api',
             path: '/code/gh',
             baseBranch: 'main',
             discovered: false,
           },
           {
+            id: 'gl',
             name: 'api',
             path: '/code/gl',
             baseBranch: 'main',

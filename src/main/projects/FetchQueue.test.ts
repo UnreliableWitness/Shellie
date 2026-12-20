@@ -595,4 +595,114 @@ describe('FetchQueue', () => {
       state: 'failed',
     });
   });
+
+  describe('keep (Let Shellie keep it)', () => {
+    /** The person's own clone of acme/api, registered as `old` on connection `a`. */
+    function own(t: ReturnType<typeof setup>) {
+      const folder = path.join(t.root, 'own', 'api');
+      mkdirSync(folder, { recursive: true });
+      t.repos.push({ id: 'old', path: folder, connectionId: 'a' });
+      t.remotes.set(folder, 'https://github.com/acme/api.git');
+      return folder;
+    }
+
+    it('fetches a copy although the repository is here, then switches the record to it and names the old folder', async () => {
+      const switched: [string, string][] = [];
+      const t = setup({
+        switchToManaged: async (id, folder) => {
+          switched.push([id, folder]);
+          return { id, oldPath: path.join('/somewhere', 'api') };
+        },
+      });
+      own(t);
+      await t.queue.start();
+      await t.queue.keep('a', item('api'), 'old');
+      await until(() => expect(t.calls).toHaveLength(1));
+      expect(t.calls[0].folder).toBe(
+        path.join(t.root, 'workspaces', 'project-a', 'repos', 'api'),
+      );
+      expect(pendingIn(t.root)).toEqual(['github.com/acme/api']);
+      t.calls[0].finish({ ok: true });
+      await until(() =>
+        expect(t.queue.states('a')['github.com/acme/api']).toMatchObject({
+          state: 'done',
+        }),
+      );
+      expect(switched).toEqual([['old', t.calls[0].folder]]);
+      expect(t.registered).toEqual([]);
+      expect(t.queue.states('a')['github.com/acme/api']).toEqual({
+        state: 'done',
+        repoId: 'old',
+        note: `Shellie now uses its own copy of api. Your folder ${path.join('/somewhere', 'api')} is left as it was; delete it when you no longer need it.`,
+      });
+      // A plain fetch of it afterwards is already here.
+      await t.queue.fetch('a', [item('api')]);
+      expect(t.calls).toHaveLength(1);
+    });
+
+    it('a switch that is refused ends failed, registers nothing, and the copy is adopted when asked again', async () => {
+      let refuse = true;
+      const t = setup({
+        switchToManaged: async (id) => {
+          if (refuse) throw new Error('api has 1 open task. Finish it first.');
+          return { id, oldPath: '/x/api' };
+        },
+      });
+      const folder = own(t);
+      await t.queue.start();
+      await t.queue.keep('a', item('api'), 'old');
+      await until(() => expect(t.calls).toHaveLength(1));
+      const copy = t.calls[0].folder;
+      t.calls[0].finish({ ok: true });
+      await until(() =>
+        expect(t.queue.states('a')['github.com/acme/api']).toEqual({
+          state: 'failed',
+          reason: 'failed',
+          message: 'api has 1 open task. Finish it first.',
+        }),
+      );
+      expect(t.events.at(-1)).toEqual([
+        'project.fetch',
+        expect.objectContaining({ outcome: 'not-registered' }),
+      ]);
+      // The copy is on disk now (the fake fetch makes no folder, so the test does).
+      mkdirSync(copy, { recursive: true });
+      t.remotes.set(copy, 'https://github.com/acme/api.git');
+      refuse = false;
+      await t.queue.keep('a', item('api'), 'old');
+      await until(() =>
+        expect(t.queue.states('a')['github.com/acme/api']).toMatchObject({
+          state: 'done',
+          repoId: 'old',
+        }),
+      );
+      expect(t.calls).toHaveLength(1);
+      expect(folder).toBeTruthy();
+    });
+
+    it('survives a restart as a keep', async () => {
+      const root = tempDir();
+      const first = setup({}, root);
+      own(first);
+      await first.queue.start();
+      await first.queue.keep('a', item('api'), 'old');
+      await until(() => expect(first.calls).toHaveLength(1));
+      await first.queue.stop();
+      const switched: string[] = [];
+      const second = setup(
+        {
+          switchToManaged: async (id) => {
+            switched.push(id);
+            return { id, oldPath: '/x/api' };
+          },
+        },
+        root,
+      );
+      own(second);
+      await second.queue.start();
+      await until(() => expect(second.calls).toHaveLength(1));
+      second.calls[0].finish({ ok: true });
+      await until(() => expect(switched).toEqual(['old']));
+    });
+  });
 });

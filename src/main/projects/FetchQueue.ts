@@ -55,6 +55,14 @@ export type FetchQueueDeps = {
   ) => Promise<FetchResult>;
   /** `RepoRegistry.addManaged`. */
   addManaged: (folder: string, connectionId: string) => Promise<{ id: string }>;
+  /**
+   * `RepoRegistry.switchToManaged`: a kept repository's record now uses the copy in `folder`; returns where its old
+   * folder is. Absent: a keep ends failed.
+   */
+  switchToManaged?: (
+    repoId: string,
+    folder: string,
+  ) => Promise<{ id: string; oldPath: string }>;
   /** The registered repositories. */
   repos: () => Pick<Repo, 'id' | 'path' | 'connectionId'>[];
   /** A folder's `origin` URL (`gitRemoteUrl`), read as the Project view reads it. */
@@ -75,6 +83,8 @@ const PendingSchema = z.object({
   address: z.string().min(1),
   defaultBranch: z.string(),
   folder: z.string().min(1),
+  /** "Let Shellie keep it": the person's own repository whose record switches to this copy when it is in. */
+  keeps: z.string().min(1).optional(),
 });
 type Pending = z.infer<typeof PendingSchema>;
 
@@ -95,6 +105,10 @@ type Entry = Pending & {
 /** The note of a repository used where it is, linked to no or another project. */
 export const ALREADY_HERE = 'It is already on this computer.';
 const GONE = 'The project is no longer connected on this computer.';
+
+/** The note of a kept repository: the one sentence that names the person's old folder. */
+const keptWords = (copy: string, oldPath: string) =>
+  `Shellie now uses its own copy of ${path.basename(copy)}. Your folder ${oldPath} is left as it was; delete it when you no longer need it.`;
 
 /** A default branch git takes as a branch name: no option, no space or character a ref refuses. */
 const isBranchName = (b: string): boolean =>
@@ -184,6 +198,19 @@ export class FetchQueue {
     });
   }
 
+  /**
+   * "Let Shellie keep it": fetches a copy of the person's own repository `repoId` into the project's folder although it
+   * is on this computer, and when it is in, switches that repository's record to the copy (`switchToManaged`) instead
+   * of registering a new one. The old folder is never touched; the `done` note says where it is.
+   */
+  keep(connectionId: string, it: FetchItem, repoId: string): Promise<void> {
+    return this.locked(async () => {
+      await this.add(connectionId, [{ ...it, keeps: repoId }]);
+      this.save();
+      this.pump();
+    });
+  }
+
   /** Stops a fetch that waits or runs; it ends `cancelled` and leaves no folder. */
   cancel(connectionId: string, identity: string): void {
     const e = this.entries.get(keyOf(connectionId, identity));
@@ -263,13 +290,23 @@ export class FetchQueue {
         .filter(
           (e) => e.state.state === 'waiting' || e.state.state === 'fetching',
         )
-        .map(({ connectionId, identity, address, defaultBranch, folder }) => ({
-          connectionId,
-          identity,
-          address,
-          defaultBranch,
-          folder,
-        })),
+        .map(
+          ({
+            connectionId,
+            identity,
+            address,
+            defaultBranch,
+            folder,
+            keeps,
+          }) => ({
+            connectionId,
+            identity,
+            address,
+            defaultBranch,
+            folder,
+            ...(keeps && { keeps }),
+          }),
+        ),
     };
     this.writes = this.writes
       .then(() => writeJsonAtomic(this.d.file, value))
@@ -324,7 +361,7 @@ export class FetchQueue {
 
   private async add(
     connectionId: string,
-    items: (FetchItem & { folder?: string })[],
+    items: (FetchItem & { folder?: string; keeps?: string })[],
   ): Promise<void> {
     const here = await this.here(connectionId);
     const project = await this.projectOf(connectionId);
@@ -342,9 +379,11 @@ export class FetchQueue {
         address: it.address,
         defaultBranch: it.defaultBranch,
         folder: '',
+        ...(it.keeps && { keeps: it.keeps }),
         state: { state: 'waiting' },
       };
-      const found = here.get(it.identity);
+      // A keep fetches a copy of a repository that is here, on purpose.
+      const found = it.keeps ? undefined : here.get(it.identity);
       const checked = checkItem(it, project);
       if (found)
         // One linked to no or another project is used where it is, and not linked to this one.
@@ -527,6 +566,18 @@ export class FetchQueue {
       return;
     }
     try {
+      if (e.keeps) {
+        if (!this.d.switchToManaged)
+          throw new Error('Shellie cannot switch to its copy here.');
+        const { id, oldPath } = await this.d.switchToManaged(e.keeps, e.folder);
+        e.state = {
+          state: 'done',
+          repoId: id,
+          note: keptWords(e.folder, oldPath),
+        };
+        end('ok');
+        return;
+      }
       const repo = await this.d.addManaged(e.folder, e.connectionId);
       e.state = note
         ? { state: 'done', repoId: repo.id, note }

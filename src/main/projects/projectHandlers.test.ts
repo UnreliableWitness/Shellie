@@ -10,12 +10,19 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import { writeRepositoryPage } from '../../shared/projectPages';
-import { createProjectHandlers } from './projectHandlers';
+import type { Repo, Task } from '../../shared/types';
+import { GitClient } from '../services/GitClient';
+import { addOrigin, cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';
+import {
+  createProjectHandlers,
+  type ProjectHandlerDeps,
+} from './projectHandlers';
 
 const scratch: string[] = [];
 afterAll(() => {
   for (const dir of scratch.splice(0))
     rmSync(dir, { recursive: true, force: true });
+  cleanupTempRepos();
 });
 
 const page = (address: string, defaultBranch: string) =>
@@ -46,13 +53,18 @@ function brain(pages: Record<string, string>): string {
   return dir;
 }
 
-function setup(dir: string | null) {
+function setup(dir: string | null, keep?: ProjectHandlerDeps['keep']) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
+  const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
   const handlers = createProjectHandlers({
+    keep,
     queue: {
       fetch: async (connectionId, items) => {
         asked.push({ connectionId, items });
+      },
+      keep: async (connectionId, item, repoId) => {
+        kept.push({ connectionId, item, repoId });
       },
       cancel: (c, i) => {
         cancelled.push([c, i]);
@@ -61,7 +73,7 @@ function setup(dir: string | null) {
     },
     brainDirOf: () => dir,
   });
-  return { handlers, asked, cancelled };
+  return { handlers, asked, cancelled, kept };
 }
 
 describe('project handlers', () => {
@@ -121,5 +133,113 @@ describe('project handlers', () => {
     ).rejects.toThrow();
     expect(t.asked).toEqual([]);
     expect(t.cancelled).toEqual([]);
+  });
+
+  describe('Let Shellie keep it', () => {
+    const pages = () =>
+      brain({
+        'shellie-repo-api.md': page('https://github.com/acme/api.git', 'main'),
+      });
+    function keepDeps(
+      over: { repo?: Partial<Repo>; tasks?: Task[]; address?: string } = {},
+    ) {
+      const folder = makeRepo('api');
+      addOrigin(folder);
+      const root = path.dirname(path.dirname(folder));
+      const repo = {
+        id: 'r1',
+        name: 'api',
+        path: folder,
+        connectionId: 'a',
+        managed: false,
+        ...over.repo,
+      } as Repo;
+      const deps: ProjectHandlerDeps['keep'] = {
+        root,
+        git: new GitClient(),
+        repo: (id) => (id === repo.id ? repo : undefined),
+        tasks: () => over.tasks ?? [],
+        remoteUrl: async () =>
+          over.address ?? 'https://github.com/acme/api.git',
+      };
+      return { deps, folder, root };
+    }
+
+    it('says where the folder is and what Shellie’s copy will not have, then asks the queue with the page’s facts', async () => {
+      const k = keepDeps();
+      writeFileSync(path.join(k.folder, 'new.txt'), 'x');
+      const t = setup(pages(), k.deps);
+      expect(await t.handlers['project:keepCheck']('a', 'r1')).toEqual({
+        refusal: null,
+        folder: k.folder,
+        work: { uncommitted: 1, unpushed: [], stashes: 0 },
+      });
+      await t.handlers['project:keep']('a', 'r1');
+      expect(t.kept).toEqual([
+        {
+          connectionId: 'a',
+          repoId: 'r1',
+          item: {
+            identity: 'github.com/acme/api',
+            address: 'https://github.com/acme/api.git',
+            defaultBranch: 'main',
+          },
+        },
+      ]);
+    });
+
+    it('refuses Shellie’s copy, an open task, another project, a folder no page names, and asks nothing', async () => {
+      const cases: [Parameters<typeof keepDeps>[0], RegExp][] = [
+        [{ repo: { managed: true } }, /already Shellie/],
+        [
+          {
+            tasks: [
+              { id: 't', repoId: 'r1', status: 'ready' } as unknown as Task,
+            ],
+          },
+          /1 open task/,
+        ],
+        [{ repo: { connectionId: 'b' } }, /another project/],
+        [{ address: 'https://github.com/acme/other.git' }, /no page/],
+      ];
+      for (const [over, refusal] of cases) {
+        const k = keepDeps(over);
+        const t = setup(pages(), k.deps);
+        expect(
+          (await t.handlers['project:keepCheck']('a', 'r1')).refusal,
+        ).toMatch(refusal);
+        await expect(t.handlers['project:keep']('a', 'r1')).rejects.toThrow(
+          refusal,
+        );
+        expect(t.kept).toEqual([]);
+      }
+    });
+
+    it('refuses a folder inside Shellie’s workspaces folder', async () => {
+      const k = keepDeps();
+      const t = setup(pages(), {
+        ...k.deps!,
+        root: path.join(k.folder, '..', '..'),
+        repo: () =>
+          ({
+            id: 'r1',
+            name: 'api',
+            connectionId: 'a',
+            managed: false,
+            path: path.join(
+              k.folder,
+              '..',
+              '..',
+              'workspaces',
+              'p',
+              'repos',
+              'api',
+            ),
+          }) as Repo,
+      });
+      await expect(t.handlers['project:keep']('a', 'r1')).rejects.toThrow(
+        /workspaces/,
+      );
+    });
   });
 });

@@ -475,6 +475,13 @@ export class TerminalManager extends EventEmitter<{
     return [...this.entries.keys()];
   }
 
+  /** The folders the terminals that still run were started in. */
+  cwds(): string[] {
+    return [...this.entries.values()]
+      .filter((e) => !e.exited)
+      .map((e) => e.options.cwd);
+  }
+
   private get(id: string): Entry {
     const e = this.entries.get(id);
     if (!e) throw new Error(`Unknown terminal ${id}`);

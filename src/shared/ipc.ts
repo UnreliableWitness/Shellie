@@ -25,6 +25,7 @@ import type {
 } from './brain';
 import type { BrainUse } from './brainUse';
 import type { FetchState } from './projectFetch';
+import type { KeepCheck, RemovalCheck } from './repoRemoval';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
   AzureConfig,
@@ -212,7 +213,18 @@ export type Channels = {
     ];
     result: Repo;
   };
-  'repos:remove': { args: [id: string]; result: void };
+  /**
+   * Forgets a repository. One Shellie fetched (`managed`, inside the workspaces folder) also has its folder deleted,
+   * with the worktrees of finished tasks beside it, only with `deleteFolder` (the person confirmed what
+   * `repos:removeCheck` showed); without it such a removal is refused. Open tasks, or a terminal or unfinished task in
+   * the folder, refuse it.
+   */
+  'repos:remove': {
+    args: [id: string, options?: { deleteFolder?: boolean }];
+    result: void;
+  };
+  /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
+  'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
   'repos:pickFolder': { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
   'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
@@ -1188,6 +1200,25 @@ export type Channels = {
     args: [connectionId: string, identity: string];
     result: void;
   };
+  /**
+   * What "Let Shellie keep it" would do with the person's own repository `repoId` of the connection's project: why it
+   * cannot now (Shellie's copy already, an open task, no page in the brain names it), where the folder is, and what is
+   * in it that Shellie's copy will not have. Reads only.
+   */
+  'project:keepCheck': {
+    args: [connectionId: string, repoId: string];
+    result: KeepCheck;
+  };
+  /**
+   * "Let Shellie keep it": fetches a copy of the person's own repository `repoId` into the project's folder (the page's
+   * address and default branch), as `project:fetch` does, and when it is in, points the repository's record at the
+   * copy, keeping every setting; the old folder is left alone, and the fetch's `note` says where it is. Refused as
+   * `project:keepCheck` refuses.
+   */
+  'project:keep': {
+    args: [connectionId: string, repoId: string];
+    result: void;
+  };
   /** Where each repository asked for since the app started is, by identity. */
   'project:fetchStates': {
     args: [connectionId: string];
@@ -1376,6 +1407,14 @@ export type Channels = {
   };
   /** The join link opened before the renderer was listening (a cold start), cleared once returned; null when none. */
   'brain:pendingJoin': { args: []; result: string | null };
+  /**
+   * Whether main is joining the brain of this link now (a join screen opened again while it runs); `project`: the join
+   * sets up a project page's project. Null when no join of it runs.
+   */
+  'brain:joinRunning': {
+    args: [link: string];
+    result: { project: boolean } | null;
+  };
   /** The shared brains in a connection's project (the Join card), kept for the app session; `refresh` looks again. */
   'brain:discover': {
     args: [connectionId: string, refresh?: boolean];
@@ -1407,14 +1446,6 @@ export type Channels = {
       resumeSession?: string | null,
       prompt?: string,
       agent?: BrainAgent,
-  /**
-   * Whether main is joining the brain of this link now (a join screen opened again while it runs); `project`: the join
-   * sets up a project page's project. Null when no join of it runs.
-   */
-  'brain:joinRunning': {
-    args: [link: string];
-    result: { project: boolean } | null;
-  };
     ];
     result: TerminalDef;
   };

@@ -38,7 +38,7 @@ export type { ProjectView } from '../../../shared/projectView';
 /** A repository of the brain's connection on this computer. */
 export type LocalRepo = Pick<
   Repo,
-  'name' | 'path' | 'baseBranch' | 'discovered'
+  'id' | 'name' | 'path' | 'baseBranch' | 'discovered'
 >;
 
 export type ProposeDeps = {
@@ -388,7 +388,7 @@ export async function projectViewWithFolders(
   // What this computer has of each identity: added when any clone of it was added by the person.
   const here = new Map<
     string,
-    { name: string; here: RepositoryHere; folder: string }
+    { name: string; here: RepositoryHere; folder: string; repoId: string }
   >();
   const notProposed: ProjectView['notProposed'] = [];
   for (const { repo, remote } of remotes) {
@@ -402,6 +402,7 @@ export async function projectViewWithFolders(
         name: repo.name,
         here: repo.discovered ? 'discovered' : 'added',
         folder: repo.path,
+        repoId: repo.id,
       });
   }
 
@@ -434,6 +435,7 @@ export async function projectViewWithFolders(
       facts: read.ok ? read.facts : null,
       summary: fieldOf(text, 'summary'),
       here: local?.here ?? 'not-here',
+      ...(local && { repoId: local.repoId }),
       problems: [
         ...(twice ? [{ field: 'address', message: TWO_PAGES }] : []),
         ...(read.ok ? [] : read.problems),
@@ -467,6 +469,7 @@ export async function projectViewWithFolders(
       },
       summary: '',
       here: repo.discovered ? 'discovered' : 'added',
+      repoId: repo.id,
       problems: [],
     });
   }

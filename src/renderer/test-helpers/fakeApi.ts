@@ -244,6 +244,17 @@ const defaults: FakeHandlers = {
   'project:fetchStates': () => ({}),
   'project:fetch': () => undefined,
   'project:fetchCancel': () => undefined,
+  'project:keepCheck': () => ({
+    refusal: null,
+    folder: '/code/api',
+    work: null,
+  }),
+  'project:keep': () => undefined,
+  'repos:removeCheck': () => ({
+    deletesFolder: false,
+    refusal: null,
+    work: null,
+  }),
   'brain:activity': () => [],
   'brain:stopSharing': () => undefined,
   'brain:leave': () => undefined,

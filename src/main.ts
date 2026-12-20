@@ -1900,6 +1900,11 @@ async function boot(): Promise<void> {
         broadcast('repos:changed', repos.list());
         return repo;
       },
+      switchToManaged: async (repoId, folder) => {
+        const { repo, oldPath } = await repos.switchToManaged(repoId, folder);
+        broadcast('repos:changed', repos.list());
+        return { id: repo.id, oldPath };
+      },
       repos: () => repos.list(),
       remoteUrl: gitRemoteUrl(git),
       projectName: (id) =>
@@ -1920,8 +1925,16 @@ async function boot(): Promise<void> {
       markUpdateRestart: (on) => (updateRestart = on),
       dreams: dreamApi,
       bots: botApi.handlers,
+      dataRoot: userData,
       projects: createProjectHandlers({
         queue: fetchQueue,
+        keep: {
+          root: userData,
+          git,
+          repo: (id) => repos.find(id),
+          tasks: () => store.state.tasks,
+          remoteUrl: gitRemoteUrl(git),
+        },
         brainDirOf: (connectionId) =>
           taskBrainOf(brains, connectionId, null, (id) =>
             connectionProject(connections, id),

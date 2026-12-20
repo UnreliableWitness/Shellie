@@ -148,6 +148,54 @@ export class RepoRegistry {
     return repo;
   }
 
+  /**
+   * "Let Shellie keep it": the person's own repository `id` from now on uses Shellie's copy in `folder` (fetched into
+   * the project folder). The record keeps its id, so everything tied to it (overrides, start settings, agent commands,
+   * the link to the connection, secrets, dreams, finished tasks) carries over; its path becomes the copy and it is
+   * `managed`. One store update: it completes or changes nothing. Refused for a managed record, a record with an open
+   * task, or a copy another record already has. The old folder is never touched. Returns where the old folder is.
+   */
+  async switchToManaged(
+    id: string,
+    folder: string,
+  ): Promise<{ repo: Repo; oldPath: string }> {
+    const real = await fs.realpath(folder);
+    const top = await this.git.toplevel(real);
+    if (!top || !samePath(top, real))
+      throw new Error(`${folder} is not a git repository`);
+    const old = this.get(id);
+    const next = await this.describe({ ...old, path: top, managed: true });
+    let oldPath = old.path;
+    await this.store.update((s) => {
+      const i = s.repos.findIndex((r) => r.id === id);
+      if (i < 0) throw new Error(`Unknown repo ${id}`);
+      const now = s.repos[i];
+      if (now.managed)
+        throw new Error(`${now.name} is already Shellie's own copy`);
+      const open = s.tasks.filter(
+        (t) => t.repoId === id && t.status !== 'done',
+      ).length;
+      if (open > 0)
+        throw new Error(
+          `${now.name} has ${open} open task${open === 1 ? '' : 's'}. Finish ${open === 1 ? 'it' : 'them'} first.`,
+        );
+      if (s.repos.some((r) => samePath(r.path, top)))
+        throw new Error(`${path.basename(top)} is already registered`);
+      oldPath = now.path;
+      // The settings as they are now (one may have changed while the copy was fetched), on the copy's facts.
+      const { agentCommands: _drop, ...facts } = next;
+      s.repos[i] = {
+        ...facts,
+        connectionId: now.connectionId,
+        discovered: now.discovered,
+        workItemOnStart: now.workItemOnStart,
+        overrides: now.overrides,
+        ...(now.agentCommands && { agentCommands: now.agentCommands }),
+      };
+    });
+    return { repo: this.get(id), oldPath };
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {

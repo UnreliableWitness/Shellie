@@ -382,6 +382,64 @@ describe('RepoScope categories', () => {
     );
   });
 
+  it('Remove of Shellie’s copy names the work that is lost and deletes it only on confirm', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => configResult(),
+      'repos:remove': () => undefined,
+      'repos:removeCheck': () => ({
+        deletesFolder: true,
+        refusal: null,
+        work: { uncommitted: 1, unpushed: ['fix', 'feature/y'], stashes: 2 },
+      }),
+    });
+    render(<RepoScope repo={{ ...webshop, managed: true }} active />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove repository' }),
+    );
+    const bar = await screen.findByRole('alertdialog');
+    expect(bar).toHaveTextContent(
+      'Remove webshop and delete Shellie’s copy of it?',
+    );
+    expect(bar).toHaveTextContent('Your work that is not pushed is lost.');
+    await waitFor(() =>
+      expect(bar).toHaveTextContent(
+        '1 file has changes that are not committed.',
+      ),
+    );
+    expect(bar).toHaveTextContent(
+      'Branches fix, feature/y have commits that are not pushed.',
+    );
+    expect(bar).toHaveTextContent('2 stashes are kept in it.');
+    expect(calls.some((c) => c.channel === 'repos:remove')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'repos:remove')?.args).toEqual([
+        'r1',
+        { deleteFolder: true },
+      ]),
+    );
+  });
+
+  it('Remove says in place why it is refused, and asks nothing', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => configResult(),
+      'repos:removeCheck': () => ({
+        deletesFolder: true,
+        refusal: 'A terminal is open in the folder of webshop. Close it first.',
+        work: null,
+      }),
+    });
+    render(<RepoScope repo={{ ...webshop, managed: true }} active />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove repository' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A terminal is open in the folder of webshop. Close it first.',
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(calls.some((c) => c.channel === 'repos:remove')).toBe(false);
+  });
+
   it('reloads when repos:changed is broadcast', async () => {
     let base = 'main';
     const { emit } = installFakeApi({

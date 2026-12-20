@@ -40,6 +40,7 @@ const write = async (rel: string, text: string) => {
 };
 
 const repo = (over: Partial<LocalRepo> & { name: string }): LocalRepo => ({
+  id: `id-${over.name}`,
   path: `/code/${over.name}`,
   baseBranch: 'main',
   discovered: false,
@@ -110,6 +111,7 @@ describe('projectView', () => {
         }),
         summary: '',
         here: 'added',
+        repoId: 'id-api',
         problems: [],
       },
       {
@@ -123,6 +125,7 @@ describe('projectView', () => {
         }),
         summary: '',
         here: 'discovered',
+        repoId: 'id-web',
         problems: [],
       },
     ]);
@@ -150,6 +153,7 @@ describe('projectView', () => {
         facts: facts(),
         summary: 'The API.',
         here: 'added',
+        repoId: 'id-api',
         problems: [],
       },
     ]);

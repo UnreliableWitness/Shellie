@@ -347,6 +347,14 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { throttleByKey } from './throttleByKey';
+import {
+  deletesFolder,
+  inUse,
+  openTasksRefusal,
+  removalCheck,
+  removeWorktreeFolder,
+  type RemovalDeps,
+} from '../projects/repoRemoval';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -364,6 +372,11 @@ export type Services = {
    * repository fetches (`FetchQueue.forget`) when it has no brain left.
    */
   projectGone?: (connectionId: string, why: 'connection' | 'brain') => void;
+  /**
+   * The data folder (main: userData), where `<root>/workspaces` holds the repositories Shellie fetched: removing one
+   * of them deletes its folder. Absent in tests that do not care: every removal only forgets.
+   */
+  dataRoot?: string;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -839,6 +852,13 @@ export function createHandlers(s: Services): Handlers {
       now() + s.settings.get().secrets.productionMinutes * 60_000,
     ).toISOString();
   const reposChanged = () => s.broadcast('repos:changed', s.repos.list());
+  /** What a repository's removal reads: its tasks, the open terminals' folders, git. */
+  const removalDeps = (): RemovalDeps => ({
+    root: s.dataRoot ?? '',
+    git: s.git,
+    tasks: () => s.store.state.tasks,
+    terminalCwds: () => s.terminals.cwds(),
+  });
 
   const discoverDeps = {
     git: s.git,
@@ -4378,11 +4398,26 @@ export function createHandlers(s: Services): Handlers {
       });
       return repo;
     },
-    'repos:remove': async (id) => {
+    'repos:removeCheck': async (id) =>
+      removalCheck(removalDeps(), s.repos.get(id)),
+    'repos:remove': async (id, options) => {
       const repo = s.repos.find(id);
-      await s.repos.remove(id);
+      const root = s.dataRoot;
+      const deletes = !!repo && !!root && deletesFolder(root, repo);
+      if (repo && root && deletes) {
+        // Shellie's copy goes only when the person confirmed what it loses, and nothing works in it now.
+        if (options?.deleteFolder !== true)
+          throw new Error(
+            `Removing ${repo.name} deletes Shellie’s copy of it. Confirm it first.`,
+          );
+        const d = removalDeps();
+        const refusal = openTasksRefusal(d, repo) ?? inUse(d, repo);
+        if (refusal) throw new Error(refusal);
+        await removeWorktreeFolder(root, repo);
+        await s.repos.remove(id, { deleteFolder: true, root });
+      } else await s.repos.remove(id);
       reposChanged();
-      tel.event('repo.removed');
+      tel.event('repo.removed', { deletedCopy: deletes });
       // Its dreams go with it: a running dream, an open result, its dream settings and state. Never fails the removal.
       if (repo)
         await dreams

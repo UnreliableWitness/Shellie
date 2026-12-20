@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -374,6 +375,104 @@ describe('handlers: repos', () => {
     expect(repoRemoved).toHaveBeenCalledWith(added);
     expect(await h['repos:list']()).toEqual([]);
     error.mockRestore();
+  });
+
+  it('repos:remove deletes Shellie’s copy and the finished worktrees beside it only when confirmed; an own folder is only forgotten', async () => {
+    const root = realpathSync.native(
+      mkdtempSync(path.join(os.tmpdir(), 'shellie-ipc-data-')),
+    );
+    const { h, added, services, store } = await harness(undefined, {
+      dataRoot: root,
+    });
+    const repos = path.join(root, 'workspaces', 'webshop', 'repos');
+    mkdirSync(repos, { recursive: true });
+    git(repos, 'init', '-q', '-b', 'main', 'api');
+    const folder = path.join(repos, 'api');
+    writeFileSync(path.join(folder, 'new.txt'), 'x');
+    mkdirSync(path.join(`${folder}.worktrees`, 'old'), { recursive: true });
+    const copy = await services.repos.addManaged(folder, null);
+
+    expect(await h['repos:removeCheck'](copy.id)).toEqual({
+      deletesFolder: true,
+      refusal: null,
+      work: { uncommitted: 1, unpushed: [], stashes: 0 },
+    });
+    // Not confirmed: nothing happens.
+    await expect(h['repos:remove'](copy.id)).rejects.toThrow(
+      /Confirm it first/,
+    );
+    expect(existsSync(folder)).toBe(true);
+
+    // An unfinished task of another repository works beside it: refused.
+    await store.update((s) => {
+      s.tasks.push({
+        name: 'x',
+        workItem: null,
+        slug: 'x',
+        branch: 'b',
+
+        baseRef: 'main',
+        baseSha: null,
+        openPeriods: [],
+        time: null,
+
+        setup: {
+          copy: false,
+          commands: [],
+          startClaude: false,
+          openShell: false,
+          openCopilot: false,
+          summary: null,
+        },
+        terminals: [],
+        createdAt: 'now',
+        finishedAt: null,
+        usageSyncedAt: null,
+        usageSyncError: null,
+        usageCommentId: null,
+        summary: null,
+        pullRequest: null,
+        closedTerminals: [],
+        reopen: null,
+        extraWorkspaces: [],
+        detachedPaths: [],
+        homeDropped: false,
+        connectionId: null,
+        mainCheckoutEdits: [],
+        environment: 'development',
+        environmentUntil: null,
+        pendingCleanup: [],
+
+        id: 'beside',
+        repoId: added.id,
+        status: 'ready',
+        worktreePath: path.join(`${folder}.worktrees`, 'old'),
+      } as (typeof s.tasks)[number]);
+    });
+    expect((await h['repos:removeCheck'](copy.id)).refusal).toMatch(
+      /not finished works in the folder of api/,
+    );
+    await expect(
+      h['repos:remove'](copy.id, { deleteFolder: true }),
+    ).rejects.toThrow(/not finished/);
+    await store.update((s) => {
+      s.tasks.find((t) => t.id === 'beside')!.status = 'done';
+    });
+
+    await h['repos:remove'](copy.id, { deleteFolder: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(`${folder}.worktrees`)).toBe(false);
+    expect(services.repos.find(copy.id)).toBeUndefined();
+
+    // The person's own folder: only forgotten.
+    expect(await h['repos:removeCheck'](added.id)).toEqual({
+      deletesFolder: false,
+      refusal: null,
+      work: null,
+    });
+    await h['repos:remove'](added.id);
+    expect(existsSync(added.path)).toBe(true);
+    rmSync(root, { recursive: true, force: true });
   });
 
   it('repos:config gives a repo kept in Shellie only the base branch it was added with', async () => {
