@@ -14,8 +14,8 @@ const known = new Map<string, BrainPageType>([
   ['wiki/digests/2026-w45.md', 'digest'],
   ['wiki/lesson-2026-11-04-retries.md', 'lesson'],
   ['wiki/glossary.md', 'glossary'],
-  ['wiki/project.md', 'shellieProject'],
-  ['wiki/repo-api.md', 'shellieRepository'],
+  ['wiki/shellie-project.md', 'shellieProject'],
+  ['wiki/shellie-repo-api.md', 'shellieRepository'],
 ]);
 
 const book = (chapters: unknown) => JSON.stringify({ chapters });
@@ -213,7 +213,11 @@ describe("Shellie's own pages in the book", () => {
       book([
         {
           title: 'Who',
-          pages: ['wiki/project.md', 'wiki/account.md', 'wiki/repo-api.md'],
+          pages: [
+            'wiki/shellie-project.md',
+            'wiki/account.md',
+            'wiki/shellie-repo-api.md',
+          ],
         },
       ]),
       known,

@@ -47,8 +47,8 @@ beforeEach(async () => {
   );
   dir = path.join(root, 'brain');
   await scaffoldBrain(git, dir, 'Acme');
-  await write('wiki/project.md', projectPage);
-  await write('wiki/repo-api.md', repoPage('api'));
+  await write('wiki/shellie-project.md', projectPage);
+  await write('wiki/shellie-repo-api.md', repoPage('api'));
   await write('wiki/subject-billing.md', ordinary('Billing'));
   await commitAll('Brain: pages');
 });
@@ -78,13 +78,16 @@ describe('refuseShellieEdits', () => {
   });
 
   it('refuses a run that changed a repository page, and puts back everything it wrote', async () => {
-    await write('wiki/repo-api.md', repoPage('api').replace('work', 'sample'));
+    await write(
+      'wiki/shellie-repo-api.md',
+      repoPage('api').replace('work', 'sample'),
+    );
     await write('wiki/subject-billing.md', ordinary('Billing', 'Changed.\n'));
     await write('log.md', '# Log\n\n- a line\n');
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'The job changed wiki/repo-api.md, a repository page, which only a person changes, through Shellie; nothing it wrote was kept.',
+      'The job changed wiki/shellie-repo-api.md, a repository page, which only a person changes, through Shellie; nothing it wrote was kept.',
     );
-    expect(await read('wiki/repo-api.md')).toBe(repoPage('api'));
+    expect(await read('wiki/shellie-repo-api.md')).toBe(repoPage('api'));
     expect(await read('wiki/subject-billing.md')).toBe(ordinary('Billing'));
     expect(await status()).toBe('');
     // Set aside, not thrown away.
@@ -92,23 +95,23 @@ describe('refuseShellieEdits', () => {
   });
 
   it('refuses a run that removed the project page', async () => {
-    await fs.rm(path.join(dir, 'wiki', 'project.md'));
+    await fs.rm(path.join(dir, 'wiki', 'shellie-project.md'));
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
-      'wiki/project.md, the project page',
+      'wiki/shellie-project.md, the project page',
     );
-    expect(await read('wiki/project.md')).toBe(projectPage);
+    expect(await read('wiki/shellie-project.md')).toBe(projectPage);
   });
 
   it('refuses a run that renamed a repository page (both paths judged)', async () => {
     await fs.rename(
-      path.join(dir, 'wiki', 'repo-api.md'),
+      path.join(dir, 'wiki', 'shellie-repo-api.md'),
       path.join(dir, 'wiki', 'subject-api.md'),
     );
     await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
       'a repository page',
     );
     expect(await exists('wiki/subject-api.md')).toBe(false);
-    expect(await read('wiki/repo-api.md')).toBe(repoPage('api'));
+    expect(await read('wiki/shellie-repo-api.md')).toBe(repoPage('api'));
   });
 
   it('refuses a run that created a repository page, under any file name', async () => {

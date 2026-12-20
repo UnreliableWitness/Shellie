@@ -333,16 +333,16 @@ describe("renderIndex with Shellie's own pages", () => {
   it('lists the project and repository pages, by their type, under their own heading and nowhere else', () => {
     const pages = [
       page(
-        'repo-web.md',
+        'shellie-repo-web.md',
         'title: Web\nsummary: The site.\ntype: shellieRepository',
       ),
       page('subject-billing.md', 'title: Billing\nsummary: Money.'),
       page(
-        'repo-api.md',
+        'shellie-repo-api.md',
         'title: API\nsummary: The API.\ntype: shellieRepository',
       ),
       page(
-        'project.md',
+        'shellie-project.md',
         'title: Acme\nsummary: The project.\ntype: shellieProject',
       ),
       // A brain's own page of such a name, without Shellie's type, is an ordinary page.
@@ -357,9 +357,9 @@ describe("renderIndex with Shellie's own pages", () => {
         '',
         '## Project and repositories (changed by a person, through Shellie)',
         '',
-        '- [Acme](wiki/project.md): The project.',
-        '- [API](wiki/repo-api.md): The API.',
-        '- [Web](wiki/repo-web.md): The site.',
+        '- [Acme](wiki/shellie-project.md): The project.',
+        '- [API](wiki/shellie-repo-api.md): The API.',
+        '- [Web](wiki/shellie-repo-web.md): The site.',
         '',
       ].join('\n'),
     );
@@ -370,7 +370,12 @@ describe("renderIndex with Shellie's own pages", () => {
       renderIndex(
         'T',
         [],
-        [page('project.md', 'title: Acme\nsummary: P.\ntype: shellieProject')],
+        [
+          page(
+            'shellie-project.md',
+            'title: Acme\nsummary: P.\ntype: shellieProject',
+          ),
+        ],
       ),
     ).not.toContain('(no pages yet)');
   });

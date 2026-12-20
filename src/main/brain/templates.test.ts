@@ -65,8 +65,8 @@ describe('templates v8', () => {
       'brain/ontology.json',
       'ontology/core.yaml',
       'ontology/shellie-project.yaml',
-      'wiki/project.md',
-      'wiki/repo-*.md',
+      'wiki/shellie-project.md',
+      'wiki/shellie-repo-*.md',
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
@@ -627,7 +627,7 @@ describe("templates v20: Shellie's project module", () => {
       "`ontology/core.yaml` and `ontology/shellie-project.yaml` are Shellie's and nobody edits them",
     );
     expect(schema).toContain(
-      'A job never edits a project page (`wiki/project.md`, `type: shellieProject`) or a repository page (`wiki/repo-*.md`, `type: shellieRepository`)',
+      'A job never edits a project page (`wiki/shellie-project.md`, `type: shellieProject`) or a repository page (`wiki/shellie-repo-*.md`, `type: shellieRepository`)',
     );
   });
 });
@@ -635,8 +635,8 @@ describe("templates v20: Shellie's project module", () => {
 describe("templates v20: agents cannot edit Shellie's project pages", () => {
   const SHELLIE_ONLY = [
     'ontology/shellie-project.yaml',
-    'wiki/project.md',
-    'wiki/repo-*.md',
+    'wiki/shellie-project.md',
+    'wiki/shellie-repo-*.md',
   ];
 
   it('Claude Code denies every editing tool on the module, the project page and the repository pages', () => {
@@ -655,6 +655,21 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
       expect(keys.indexOf(p)).toBeGreaterThan(keys.indexOf('*'));
     }
     expect(JSON.parse(content('opencode.json')).permission.edit).toEqual(edit);
+  });
+
+  it("denies no other page: a brain's own wiki/repo-*.md or wiki/project.md stays editable", () => {
+    const deny: string[] = JSON.parse(content('.claude/settings.json'))
+      .permissions.deny;
+    expect(deny.filter((d) => d.includes('(wiki/'))).toEqual(
+      ['wiki/shellie-project.md', 'wiki/shellie-repo-*.md'].flatMap((p) =>
+        ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
+      ),
+    );
+    expect(
+      Object.keys(brainOpencodePermission().edit).filter((k) =>
+        k.startsWith('wiki/'),
+      ),
+    ).toEqual(['wiki/shellie-project.md', 'wiki/shellie-repo-*.md']);
   });
 
   it('capture, sync, settle and tidy say these pages are changed only by a person, through Shellie', () => {

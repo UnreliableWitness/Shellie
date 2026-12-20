@@ -691,6 +691,8 @@ export type BrainKeeper = {
 /**
  * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name): the project page and the
  * repository pages. Only a person changes them, through Shellie; agents are denied them and refused after a run.
+ * The same values as `PROJECT_TYPE` and `REPOSITORY_TYPE` in projectPages.ts (a test holds them equal): written out
+ * here because projectPages.ts imports bots.ts, which imports this file.
  */
 export const SHELLIE_PAGE_TYPES = [
   'shellieProject',
@@ -700,12 +702,9 @@ export type ShelliePageType = (typeof SHELLIE_PAGE_TYPES)[number];
 export const isShelliePageType = (t: unknown): t is ShelliePageType =>
   (SHELLIE_PAGE_TYPES as readonly unknown[]).includes(t);
 
-/**
- * The pages the agents' permission rules deny by path (`wiki/project.md`, `wiki/repo-*.md`), where Shellie writes its
- * own kinds. A path rule cannot read a page's type, so a brain's own page of such a name is denied too.
- */
-export const isAgentDeniedPage = (p: string): boolean =>
-  p === 'wiki/project.md' || /^wiki\/repo-[^/]*\.md$/.test(p);
+/** What Shellie answers when anything but a person in the Project view would change one of Shellie's pages. */
+export const SHELLIE_PAGES_REFUSAL =
+  "Shellie's project and repository pages are changed in the Project view.";
 
 /** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [

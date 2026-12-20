@@ -7,7 +7,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { BrainFinding } from '../../shared/brain';
+import { SHELLIE_PAGES_REFUSAL, type BrainFinding } from '../../shared/brain';
 import {
   keptOn,
   type DreamProposal,
@@ -25,6 +25,7 @@ import { withBrainGit } from '../brain/gitMutex';
 import { rebuildIndex } from '../brain/indexPage';
 import { parsePage } from '../brain/pages';
 import { absPath, relUnder } from '../brain/paths';
+import { isShellieTarget } from '../brain/projectGuard';
 import { findSecrets } from '../brain/secrets';
 import {
   parseSourceFrontmatter,
@@ -47,6 +48,8 @@ export const TO_BRAIN = {
   gone: 'The brain is not there any more',
   secret: 'The dream note holds a secret',
   failed: 'The dream could not be added to the brain',
+  /** A page proposal that would change one of Shellie's project or repository pages: nothing is added. */
+  shelliePages: SHELLIE_PAGES_REFUSAL,
   /** The line a skipped proposal shows. */
   changed: 'The page changed since; ask for a change or drop it',
 } as const;
@@ -208,6 +211,10 @@ export async function addToBrain(
           console.error('[dreams] the brain could not be read', e);
           throw new ToBrainRefused(TO_BRAIN.failed);
         }
+        // A proposal that reaches one of Shellie's own pages (by path, or by the page's type in the brain or in the
+        // proposal) refuses the whole add, before anything is written: a person drops it, then adds the rest.
+        if (await reachesShelliePage(g, pages))
+          throw new ToBrainRefused(TO_BRAIN.shelliePages);
         const touched = new Set([
           note,
           ...SHELLIE_FILES,
@@ -364,6 +371,32 @@ export async function addToBrain(
       console.error('[dreams] after the brain commit', e);
     }
   return out;
+}
+
+/** Whether a page proposal's change touches one of Shellie's pages; a git failure refuses the add. */
+async function reachesShelliePage(
+  g: (args: string[]) => Promise<string>,
+  pages: DreamProposal[],
+): Promise<boolean> {
+  const textAt = (rev: string, f: string) =>
+    g(['show', `${rev}:${f}`]).catch(() => null);
+  try {
+    for (const p of pages)
+      for (const f of (
+        await g(['diff', '--name-only', '-z', `${p.commit}^`, p.commit])
+      )
+        .split('\0')
+        .filter(Boolean))
+        if (
+          f.startsWith('wiki/') &&
+          isShellieTarget(f, await textAt('HEAD', f), await textAt(p.commit, f))
+        )
+          return true;
+  } catch (e) {
+    console.error('[dreams] the proposals could not be read', e);
+    throw new ToBrainRefused(TO_BRAIN.failed);
+  }
+  return false;
 }
 
 /**

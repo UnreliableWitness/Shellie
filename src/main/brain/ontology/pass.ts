@@ -1,5 +1,4 @@
 import {
-  isAgentDeniedPage,
   isShelliePageType,
   ontologyReady,
   type Brain,
@@ -11,6 +10,7 @@ import {
   proposeGaveUp,
   type OntologyRecord,
 } from '../../../shared/brainOntology';
+import { isShelliePagePath } from '../../../shared/projectPages';
 import type { GitClient } from '../../services/GitClient';
 import {
   ONTOLOGY_PREFIX,
@@ -97,8 +97,8 @@ function since(r: OntologyRecord): string | null {
 }
 
 /**
- * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`), which count as tagged, and not
- * a page the agents' permission rules deny by path (`wiki/project.md`, `wiki/repo-*.md`), which a run could not edit.
+ * The wiki pages the tagging may be given: not Shellie's own pages (by their `type:`, or at Shellie's page paths,
+ * which the agents are denied), which count as tagged.
  */
 export async function taggablePages(dir: string): Promise<string[]> {
   return (await readPages(dir))
@@ -106,7 +106,7 @@ export async function taggablePages(dir: string): Promise<string[]> {
       (p) =>
         p.path !== 'wiki/index.md' &&
         !isShelliePageType(p.type) &&
-        !isAgentDeniedPage(p.path),
+        !isShelliePagePath(p.path),
     )
     .map((p) => p.path);
 }

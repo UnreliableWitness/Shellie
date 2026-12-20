@@ -1,3 +1,8 @@
+import {
+  PROJECT_PAGE,
+  REPOSITORY_PAGE_PREFIX,
+} from '../../shared/projectPages';
+
 /**
  * Bump when SCHEMA.md or a skill changes, so existing brains offer the update.
  * v12-v15 carried the system map (removed 2026-12-12); v16 is the v11 skills again,
@@ -81,7 +86,7 @@ The summary is repeated as the first paragraph under the title. \`title\` and \`
 - When you delete or rename a page, fix the links to it and the front matter relations that point at it: a relation to a deleted page is removed, one to a renamed page takes the new path.
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
 - A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
-- A job never edits a project page (\`wiki/project.md\`, \`type: shellieProject\`) or a repository page (\`wiki/repo-*.md\`, \`type: shellieRepository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
+- A job never edits a project page (\`wiki/shellie-project.md\`, \`type: shellieProject\`) or a repository page (\`wiki/shellie-repo-*.md\`, \`type: shellieRepository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
 
 A page with records and relations:
 
@@ -650,8 +655,8 @@ export const asMovedOwnModule = (text: string, name: string): string =>
  */
 export const SHELLIE_ONLY_PATHS = [
   PROJECT_MODULE_PATH,
-  'wiki/project.md',
-  'wiki/repo-*.md',
+  PROJECT_PAGE,
+  `${REPOSITORY_PAGE_PREFIX}*.md`,
 ];
 
 const SETTINGS = `${JSON.stringify(

@@ -97,6 +97,25 @@ describe('what the keeper hands back, checked', () => {
     expect(isWikiPage('wiki/sub/Order flow v2.md')).toBe(true);
   });
 
+  it("refuses one of Shellie's project or repository pages, by path or by the page's type", () => {
+    const repo =
+      '---\ntype: shellieRepository\n---\ncopies every line of the past order\n';
+    const shellie = (page: string, text: string | null) =>
+      (
+        checkKeeperReport(
+          { ...good, page },
+          { ...world, page: (p) => (p === page ? text : null) },
+        ) as { failed: string }
+      ).failed;
+    const words = "one of Shellie's project or repository pages";
+    expect(shellie('wiki/shellie-repo-api.md', repo)).toBe(words);
+    expect(shellie('wiki/component-api.md', repo)).toBe(words);
+    // A new page that would say it is one.
+    expect(failed({ page: 'wiki/new.md', before: '', after: repo })).toBe(
+      words,
+    );
+  });
+
   it('refuses text that is not in the page, or is there twice', () => {
     expect(failed({ before: 'copies some lines' })).toBe(
       'text that is not in the page',

@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs/promises';
 import { isShelliePageType, type ShelliePageType } from '../../shared/brain';
+import { isShelliePagePath } from '../../shared/projectPages';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { splitFrontmatter } from './pages';
@@ -20,6 +21,16 @@ export function shellieKindOf(text: string | null): ShelliePageType | null {
   const t = splitFrontmatter(text).data?.type;
   return isShelliePageType(t) ? t : null;
 }
+
+/**
+ * Whether a write to the brain path `p` reaches one of Shellie's pages: by its path, or by the type of any of the
+ * page's texts given (as it is now, as the change leaves it). Dreams and bots' proposals are refused on such a page.
+ */
+export const isShellieTarget = (
+  p: string,
+  ...texts: (string | null)[]
+): boolean =>
+  isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
 
 const KIND_WORDS: Record<ShelliePageType, string> = {
   shellieProject: 'the project page',

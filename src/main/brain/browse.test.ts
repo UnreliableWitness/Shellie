@@ -14,17 +14,17 @@ import {
 
 describe("pageType of Shellie's own pages", () => {
   it('goes by the declared type, not the file name', () => {
-    expect(pageType('wiki/project.md', 'shellieProject')).toBe(
+    expect(pageType('wiki/shellie-project.md', 'shellieProject')).toBe(
       'shellieProject',
     );
-    expect(pageType('wiki/repo-api.md', 'shellieRepository')).toBe(
+    expect(pageType('wiki/shellie-repo-api.md', 'shellieRepository')).toBe(
       'shellieRepository',
     );
     expect(pageType('wiki/component-web.md', 'shellieRepository')).toBe(
       'shellieRepository',
     );
-    expect(pageType('wiki/project.md')).toBe('other');
-    expect(pageType('wiki/repo-api.md', 'repository')).toBe('other');
+    expect(pageType('wiki/shellie-project.md')).toBe('other');
+    expect(pageType('wiki/shellie-repo-api.md', 'repository')).toBe('other');
     expect(pageType('wiki/component-api.md', 'component')).toBe('component');
   });
 });
