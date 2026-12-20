@@ -358,47 +358,48 @@ export function githubWiki(
       .pages;
   };
 
+  /** A repository's wiki; null when it has none. */
+  const wikiOfRepo = async (repo: string): Promise<TrackerWiki | null> => {
+    let unusable: string | null = null;
+    try {
+      const r = await repoOf(repo);
+      if (r.has_wiki !== true) return null;
+      if (r.archived === true)
+        unusable = 'This repository is archived, so its wiki cannot change.';
+      else if (r.permissions?.push === false)
+        unusable = "Your GitHub sign-in may not change this repository's wiki.";
+    } catch (e) {
+      // The sign-in, the network or the request limit: the same for every repository.
+      if (
+        !(e instanceof TrackerError) ||
+        e instanceof TrackerRateLimited ||
+        e.kind === 'unauthorized' ||
+        e.kind === 'unreachable'
+      )
+        throw e;
+      // One that is gone, or that GitHub will not show, takes no other's wiki away.
+      if (e.kind === 'not-found') return null;
+      unusable = e.message;
+    }
+    return {
+      id: repo,
+      name: `${repo} wiki`,
+      type: 'codeWiki',
+      repositoryId: repo,
+      version: 'master',
+      mappedPath: '/',
+      gitUrl: remoteUrl(repo),
+      ...(unusable !== null && { unusable }),
+    };
+  };
+
   return {
     async wikis() {
-      const found = await Promise.all(
-        (await scope.repos()).map(async (repo): Promise<TrackerWiki | null> => {
-          let unusable: string | null = null;
-          try {
-            const r = await repoOf(repo);
-            if (r.has_wiki !== true) return null;
-            if (r.archived === true)
-              unusable =
-                'This repository is archived, so its wiki cannot change.';
-            else if (r.permissions?.push === false)
-              unusable =
-                "Your GitHub sign-in may not change this repository's wiki.";
-          } catch (e) {
-            // The sign-in, the network or the request limit: the same for every repository.
-            if (
-              !(e instanceof TrackerError) ||
-              e instanceof TrackerRateLimited ||
-              e.kind === 'unauthorized' ||
-              e.kind === 'unreachable'
-            )
-              throw e;
-            // One that is gone, or that GitHub will not show, takes no other's wiki away.
-            if (e.kind === 'not-found') return null;
-            unusable = e.message;
-          }
-          return {
-            id: repo,
-            name: `${repo} wiki`,
-            type: 'codeWiki',
-            repositoryId: repo,
-            version: 'master',
-            mappedPath: '/',
-            gitUrl: remoteUrl(repo),
-            ...(unusable !== null && { unusable }),
-          };
-        }),
-      );
+      const found = await Promise.all((await scope.repos()).map(wikiOfRepo));
       return found.filter((w) => w !== null);
     },
+
+    wiki: (_place, repo) => wikiOfRepo(repo),
 
     async wikiPages(_place, repo) {
       const dir = dirOf(repo);

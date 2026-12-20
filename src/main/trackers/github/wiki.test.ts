@@ -9,7 +9,7 @@ import {
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient, GitError } from '../../services/GitClient';
-import { fakeGithub } from '../../test-helpers/fakeGithub';
+import { fakeGithub, type FakeAnswer } from '../../test-helpers/fakeGithub';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -126,6 +126,57 @@ describe('githubWiki', () => {
         gitUrl: bare,
       },
     ]);
+  });
+
+  it('gives one repository’s wiki with one request, as the list has it', async () => {
+    const about: Record<string, FakeAnswer> = {
+      on: { body: { has_wiki: true, permissions: { push: true } } },
+      off: { body: { has_wiki: false } },
+      archived: { body: { has_wiki: true, archived: true } },
+      'read-only': { body: { has_wiki: true, permissions: { push: false } } },
+      failing: { status: 500, body: { message: 'Oops' } },
+    };
+    const gh = fakeGithub({}, undefined, (_m, p) => {
+      const repo = /^\/repos\/acme\/([\w-]+)$/.exec(p)?.[1];
+      return repo ? about[repo] : undefined;
+    });
+    const repos = [...Object.keys(about), 'gone'];
+    const wiki = githubWiki(
+      new GitHubClient(async () => 'secret-token', gh.fetch),
+      { owner: 'acme', repos: async () => repos },
+      async () => 'dries',
+      { git: { run }, dir, token: async () => 'secret-token' },
+    );
+    const all = await wiki.wikis('acme');
+    expect(all.map((w) => [w.id, w.unusable])).toEqual([
+      ['on', undefined],
+      ['archived', 'This repository is archived, so its wiki cannot change.'],
+      [
+        'read-only',
+        "Your GitHub sign-in may not change this repository's wiki.",
+      ],
+      ['failing', expect.any(String)],
+    ]);
+    for (const repo of repos) {
+      gh.calls.length = 0;
+      expect(await wiki.wiki!('acme', repo)).toEqual(
+        all.find((w) => w.id === repo) ?? null,
+      );
+      expect(gh.calls.map((c) => c.path)).toEqual([`/repos/acme/${repo}`]);
+    }
+  });
+
+  it('a refused sign-in fails the read of one wiki too', async () => {
+    const gh = fakeGithub({ 'GET /repos/acme/web': { status: 401 } });
+    const wiki = githubWiki(
+      new GitHubClient(async () => 'secret-token', gh.fetch),
+      { owner: 'acme', repos: async () => ['web'] },
+      async () => 'dries',
+      { git: { run }, dir, token: async () => 'secret-token' },
+    );
+    await expect(wiki.wiki!('acme', 'web')).rejects.toThrow(
+      'GitHub rejected the token',
+    );
   });
 
   it('lists the pages and reads them as they are', async () => {
