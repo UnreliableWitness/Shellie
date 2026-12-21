@@ -5,14 +5,19 @@ import { azureOnly } from '../../../../shared/trackers';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { refreshWiki, trackBrain } from '../brainActions';
+import { keeperElsewhere } from '../sharing';
 import { WikiRootPicker } from '../WikiRootPicker';
 
-/** A brain that follows no wiki yet: choose one of the project's, and Shellie reads it at once. */
+/**
+ * A brain that follows no wiki yet: choose one of the project's. The computer that does the brain's work reads it: this
+ * one at once, a colleague's by itself once the choice reaches it, so what follows a first read happens there too.
+ */
 export function WikiChoice({ brain }: { brain: BrainView }) {
   const connection = useStore((s) =>
     s.connections.find((c) => c.id === brain.connectionId),
   );
   const notify = useStore((s) => s.notify);
+  const keeper = keeperElsewhere(brain);
   const [wiki, setWiki] = useState<BrainWiki | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,9 +43,19 @@ export function WikiChoice({ brain }: { brain: BrainView }) {
       setBusy(false);
       return;
     }
-    // From here the panel shows the wiki it follows; the refresh says itself how it went.
+    // Saved: the panel shows the wiki from here and this component goes, so a notice says what comes next.
+    if (keeper) {
+      notify(
+        'info',
+        `This brain follows the wiki now. ${keeper}'s Shellie reads it, the next time it is open.`,
+      );
+      return;
+    }
+    notify(
+      'info',
+      'This brain follows the wiki now. Shellie is copying its pages, which can take a few minutes.',
+    );
     await refreshWiki(brain.id, notify);
-    setBusy(false);
   };
   return (
     <div className="brain-wiki-choice">
@@ -52,8 +67,9 @@ export function WikiChoice({ brain }: { brain: BrainView }) {
         disabled={busy}
       />
       <p className="small muted">
-        Shellie copies the pages once a day. Turning them into pages of the
-        brain uses AI, and happens when you ask for it or switched it on.
+        Shellie copies the wiki once a day, which uses no AI. Writing what
+        changed into the brain does: press Sync under Add, or switch on “Sync
+        after a refresh” there.
       </p>
       {error && (
         <div className="conn-status-bad" role="alert">

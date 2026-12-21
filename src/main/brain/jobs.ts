@@ -238,6 +238,8 @@ export type BrainJobDeps = {
   opencodeModel: (brainId: string) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
+  /** An archived brain, or one that is gone: a queue paused at the cap stays paused on a new day. */
+  asleep?: (brainId: string) => boolean;
   onChange: (brainId: string, jobs: BrainJob[]) => void;
   /** Commits the job's output (wiki/, index.md, log.md, state); a throw fails the job. */
   commit: (brainId: string, message: string, job: BrainJob) => Promise<void>;
@@ -590,11 +592,15 @@ export class BrainJobRunner {
    */
   resumeNewDay(): void {
     for (const [brainId, l] of this.lanes)
-      if (this.pausedEarlier(l)) this.resume(brainId);
+      if (this.pausedEarlier(brainId, l)) this.resume(brainId);
   }
 
-  private pausedEarlier(l: Lane): boolean {
-    return l.pausedOn !== null && l.pausedOn !== dayKey(this.now());
+  private pausedEarlier(brainId: string, l: Lane): boolean {
+    return (
+      l.pausedOn !== null &&
+      l.pausedOn !== dayKey(this.now()) &&
+      !this.deps.asleep?.(brainId)
+    );
   }
 
   private unpause(l: Lane): void {
@@ -612,7 +618,7 @@ export class BrainJobRunner {
 
   private pump(brainId: string): void {
     const l = this.lane(brainId);
-    if (this.pausedEarlier(l)) this.unpause(l);
+    if (this.pausedEarlier(brainId, l)) this.unpause(l);
     if (this.stopped || l.busy || l.pausedOn !== null || l.retry) return;
     // Background jobs wait until nothing else is queued.
     const job =

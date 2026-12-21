@@ -8,8 +8,10 @@ Date: 2026-12-21. Spec: `docs/superpowers/specs/2026-12-21-brain-redesign-design
 - **A brain that reached its daily token cap goes on by itself the next local day.** Until now its queue stayed paused until someone pressed Resume,
   although the share screen said "it resumes tomorrow". The job runner keeps the day a queue paused on (`Lane.pausedOn`, in place of a flag) and lets it go on another day: when
   a job is added, and on every check of the brain scheduler (`newDay`, every 15 minutes). There is no timer set for midnight, so a computer that slept
-  through it goes on too. It holds for every brain with a queue here, also one a colleague keeps.
-- **A brain without a wiki can be given one**, on its Sources page, under Azure DevOps wiki: choose the wiki and the root page, "Follow this wiki", and Shellie reads it at once.
+  through it goes on too. It holds for every brain with a queue here, also one a colleague keeps, but not for an
+  archived one: its queue stays paused until it is restored (`BrainJobDeps.asleep`).
+- **A brain without a wiki can be given one**, on its Sources page, under Azure DevOps wiki: choose the wiki and the root page, "Follow this wiki". The computer that does the brain's
+  work copies it: this one at once (when a job runs in the brain, the scheduler tries again within 15 minutes), a colleague's by itself once the choice has reached it.
   Until now the page said "Choose the wiki this brain follows" and opened a settings page that had no such choice. `brain:update` could do it already.
   A GitHub project says that wikis are for Azure DevOps projects only; a project that is not connected on this computer says so.
 
@@ -17,7 +19,8 @@ Date: 2026-12-21. Spec: `docs/superpowers/specs/2026-12-21-brain-redesign-design
 
 - Resume on the same day stays the person's: only a new day lets go of the pause.
 - When the new day is over the cap already, the queue pauses again and the run log gets one more "waited".
-- On a shared brain any member can choose the first wiki, as `brain:update` allowed already.
+- On a shared brain any member can choose the first wiki, as `brain:update` allowed already. It is then read on the keeper's computer only: read here, the keeper's own refresh
+  would find nothing new and "Sync after a refresh" would never run for the first copy.
 
 ## Known gaps
 

@@ -30,6 +30,11 @@ const daysAgo = (n: number, hour = 9) => {
   return d.toISOString();
 };
 
+// Its own tests hold what it does; here: when the panel offers it.
+vi.mock('./WikiChoice', () => ({
+  WikiChoice: () => <div data-testid="wiki-choice" />,
+}));
+
 let runId = 0;
 const run = (
   channel: BrainRunView['channel'],
@@ -377,5 +382,24 @@ describe('BrainSources', () => {
         name: 'Help: what Agent tokens today counts',
       }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('the wiki of a brain that follows none', () => {
+  const open = async () =>
+    userEvent.click(
+      await screen.findByRole('button', { name: /Azure DevOps wiki/ }),
+    );
+
+  it('is chosen in the panel', async () => {
+    setup({ brain: brainView({ wiki: null }) });
+    await open();
+    expect(screen.getByTestId('wiki-choice')).toBeInTheDocument();
+  });
+
+  it('is not chosen on an archived brain', async () => {
+    setup({ brain: brainView({ wiki: null, archived: true }) });
+    await open();
+    expect(screen.queryByTestId('wiki-choice')).toBeNull();
   });
 });

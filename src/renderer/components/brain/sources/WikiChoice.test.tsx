@@ -90,6 +90,30 @@ describe('WikiChoice', () => {
     });
   });
 
+  it('leaves the reading to the colleague whose computer does the work', async () => {
+    const refresh = vi.fn();
+    const notify = vi.fn();
+    useStore.setState({ notify });
+    setup({ 'brain:refresh': refresh as never });
+    render(
+      <WikiChoice
+        brain={{
+          ...brain,
+          keeper: { installId: 'i2', name: 'Anna', me: false, members: [] },
+        }}
+      />,
+    );
+    await choose();
+    await userEvent.click(follow());
+    await waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        'info',
+        "This brain follows the wiki now. Anna's Shellie reads it, the next time it is open.",
+      ),
+    );
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it('keeps the choice and starts no refresh when saving fails', async () => {
     const refresh = vi.fn();
     setup({

@@ -1578,6 +1578,7 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
+      asleep: (id) => brains.get(id)?.archived ?? true,
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);

@@ -337,6 +337,22 @@ describe('BrainJobRunner', () => {
       );
     });
 
+    it('stays paused while the brain is archived or gone, and goes on once it is back', async () => {
+      let asleep = true;
+      const r = await paused({ asleep: () => asleep });
+      tokens = 0;
+      day = new Date(2026, 11, 22, 8, 0);
+      r.resumeNewDay();
+      r.enqueue('b1', 'lint');
+      expect(r.jobs('b1').map((j) => j.status)).toEqual(['queued', 'paused']);
+      expect(calls).toHaveLength(0);
+      asleep = false;
+      r.resumeNewDay();
+      await vi.waitFor(() =>
+        expect(r.jobs('b1').map((j) => j.status)).toEqual(['done', 'done']),
+      );
+    });
+
     it('a job queued on the same day waits with the rest', async () => {
       const r = await paused();
       tokens = 0;
