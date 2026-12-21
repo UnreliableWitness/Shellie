@@ -426,6 +426,8 @@ describe('handlers: repos', () => {
 
         baseRef: 'main',
         baseSha: null,
+        taskFolder: null,
+        repoCommits: {},
         openPeriods: [],
         time: null,
 

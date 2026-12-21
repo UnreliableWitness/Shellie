@@ -6,7 +6,7 @@ export const HOME_ID = 'home';
 export const UNSAVED_WORK = 'Nothing was removed, since that would lose';
 
 export type WorkspaceView = Omit<Workspace, 'source'> & {
-  source: 'home' | 'detected' | 'manual';
+  source: 'home' | 'detected' | 'manual' | 'use';
 };
 
 /** A task without a repo (#225): a scratch folder with terminals, no branch, no git. */

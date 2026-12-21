@@ -4,6 +4,7 @@ import {
   ConnectionsFileSchema,
   SetupSummarySchema,
   StateSchema,
+  TaskSchema,
   WorkItemRefSchema,
 } from './types';
 
@@ -244,4 +245,51 @@ it('drops writeTimeToAdo from a stored connection', () => {
     writeTimeToAdo: true,
   });
   expect(c).not.toHaveProperty('writeTimeToAdo');
+});
+
+describe('task folders fields', () => {
+  const old = {
+    id: 't',
+    name: 'x',
+    workItem: null,
+    slug: 'x',
+    branch: 'b',
+    worktreePath: '/w',
+    baseRef: 'main',
+    status: 'ready',
+    setup: { copy: false, commands: [], startClaude: false, openShell: false },
+    terminals: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    finishedAt: null,
+  };
+  it('defaults taskFolder and repoCommits on a task from before', () => {
+    const t = TaskSchema.parse(old);
+    expect(t.taskFolder).toBeNull();
+    expect(t.repoCommits).toEqual({});
+  });
+  it('keeps them when set', () => {
+    const t = TaskSchema.parse({
+      ...old,
+      taskFolder: '/d/workspaces/p/tasks/x',
+      repoCommits: { r1: 'abc123' },
+    });
+    expect(t.taskFolder).toBe('/d/workspaces/p/tasks/x');
+    expect(t.repoCommits).toEqual({ r1: 'abc123' });
+  });
+  it('parses a workspace with source use', () => {
+    const t = TaskSchema.parse({
+      ...old,
+      extraWorkspaces: [
+        {
+          id: 'w',
+          repoId: 'r',
+          branch: 'b',
+          worktreePath: '/w2',
+          baseRef: 'main',
+          source: 'use',
+        },
+      ],
+    });
+    expect(t.extraWorkspaces[0].source).toBe('use');
+  });
 });

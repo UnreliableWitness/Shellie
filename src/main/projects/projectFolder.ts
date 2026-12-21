@@ -11,6 +11,8 @@ import { isInside, samePath } from '../paths';
 const WORKSPACES = 'workspaces';
 const PROJECT_MAX = 24;
 const REPOSITORY_MAX = 40;
+const TASK_MAX = 30;
+const TASK_REPOSITORY_MAX = 24;
 
 /** Names Windows refuses for a file or folder, also with an extension (`nul.txt`). */
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
@@ -59,10 +61,45 @@ function unique(base: string, taken: Set<string>, max: number): string {
  * (`<name>.worktrees`).
  */
 function repositorySlug(name: string, fallback: string): string {
-  return slug(name, REPOSITORY_MAX, fallback).replace(
-    /\.(fetching|worktrees)/g,
-    '-$1',
+  return noTemporaryForms(slug(name, REPOSITORY_MAX, fallback));
+}
+
+/** Turns `.fetching` and `.worktrees` in a slug into `-fetching` and `-worktrees`. */
+function noTemporaryForms(s: string): string {
+  return s.replace(/\.(fetching|worktrees)/g, '-$1');
+}
+
+/** A task folder's name from the task's slug: at most 30 characters, not one of `taken` (any casing). */
+export function taskFolderName(slugged: string, taken: Set<string>): string {
+  return unique(
+    noTemporaryForms(slug(slugged, TASK_MAX, 'task')),
+    taken,
+    TASK_MAX,
   );
+}
+
+/** The name of a repository's worktree folder inside a task folder: at most 24 characters, not one of `taken`. */
+export function taskRepositoryFolderName(
+  name: string,
+  taken: Set<string>,
+): string {
+  return unique(
+    noTemporaryForms(slug(name, TASK_REPOSITORY_MAX, 'repository')),
+    taken,
+    TASK_REPOSITORY_MAX,
+  );
+}
+
+/** `<root>/workspaces/<project>/tasks/<name>`; both names must be plain slugs, never a path. */
+export function taskFolderPath(
+  root: string,
+  project: string,
+  name: string,
+): string {
+  for (const part of [project, name])
+    if (!SLUG.test(part) || part.includes('..'))
+      throw new Error(`Not a folder name: ${part}`);
+  return path.join(root, WORKSPACES, project, 'tasks', name);
 }
 
 /** A short, Windows-safe slug for a project's folder, not one of `taken` (the project folders already there). */

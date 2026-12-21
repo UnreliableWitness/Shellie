@@ -144,7 +144,7 @@ const WorkspaceSchema = z.object({
   worktreePath: z.string().min(1),
   baseRef: z.string().min(1),
   baseSha: z.string().nullable().default(null),
-  source: z.enum(['detected', 'manual']),
+  source: z.enum(['detected', 'manual', 'use']),
   summary: TaskSummarySchema.nullable().default(null),
   pullRequest: PullRequestRefSchema.nullable().default(null),
   reopen: z.object({ from: z.string().nullable() }).nullable().default(null),
@@ -246,6 +246,10 @@ export const TaskSchema = z.object({
    * section of `.shellie/task.md`. Absent on every other task.
    */
   dreamBriefing: z.string().optional(),
+  /** The task folder (`<data>/workspaces/<project>/tasks/<name>`); set only for tasks made with task folders. */
+  taskFolder: z.string().nullable().default(null),
+  /** Repository id to the commit first given in the brief; empty on older tasks. */
+  repoCommits: z.record(z.string(), z.string()).default({}),
 });
 export type Task = z.infer<typeof TaskSchema>;
 

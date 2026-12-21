@@ -26,6 +26,8 @@ const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
   worktreePath: `/wt/${over.id}`,
   baseRef: 'main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   status: 'ready',
   setup: {
     copy: false,

@@ -376,6 +376,18 @@ export class FetchQueue {
   }
 
   /**
+   * `<root>/workspaces/<project>`, the folder `repos/` and `tasks/` share, made on disk when missing; null when the
+   * connection is gone.
+   */
+  async projectFolder(connectionId: string): Promise<string | null> {
+    const project = await this.projectOf(connectionId);
+    if (project === null) return null;
+    const folder = path.join(this.d.root, 'workspaces', project);
+    await fs.mkdir(folder, { recursive: true });
+    return folder;
+  }
+
+  /**
    * The identities of every repository on this computer whose folder is there (any connection, or none), so nothing
    * is cloned twice; the connection's own repository first when two have one identity. A record whose folder is gone
    * is not here.

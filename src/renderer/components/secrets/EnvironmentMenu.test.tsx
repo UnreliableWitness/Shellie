@@ -27,6 +27,8 @@ const task = (over: Partial<TaskView> = {}): TaskView => ({
   worktreePath: '/w/51077-refund',
   baseRef: 'origin/main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'ready',

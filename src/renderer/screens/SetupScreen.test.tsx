@@ -24,6 +24,8 @@ const task: TaskView = {
   worktreePath: '/src/webshop.worktrees/48231-show',
   baseRef: 'origin/main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'setting-up',

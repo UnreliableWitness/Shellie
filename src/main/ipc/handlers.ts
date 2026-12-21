@@ -3180,6 +3180,8 @@ export function createHandlers(s: Services): Handlers {
       name: input.name.trim(),
       workItem: input.workItem,
       baseSha: null,
+      taskFolder: null,
+      repoCommits: {},
       status: 'setting-up',
       setup: {
         copy,
