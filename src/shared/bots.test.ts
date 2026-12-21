@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  botModelOf,
+  defaultModelOf,
+  moveAgent,
+  withoutBot,
   BOT_CREATURES,
   BOT_KINDS,
   readyBot,
@@ -174,6 +178,8 @@ describe('bot settings', () => {
       accepted: {},
       acceptedSince: {},
       onFor: null,
+      agents: {},
+      limits: {},
     });
     expect(botsOf({ projects: {} }, 'c1')).toEqual(defaultBots());
   });
@@ -681,3 +687,48 @@ function releasedParse(
   }
   return Object.hasOwn(BOT_KINDS, head.kind) ? 'ok' : 'newer-shellie';
 }
+
+describe('agent and limit per bot', () => {
+  const base = () => defaultBots();
+  it('parses settings without the new keys', () => {
+    const s = base();
+    expect(s.agents).toEqual({});
+    expect(s.limits).toEqual({});
+  });
+  it('botModelOf: own model, tested default, else null', () => {
+    const s = { ...base(), model: 'm', testedModel: 'm' };
+    expect(botModelOf(s, 'a')).toBe('m');
+    expect(botModelOf({ ...s, agents: { a: 'own' } }, 'a')).toBe('own');
+    expect(botModelOf({ ...s, testedModel: null }, 'a')).toBeNull();
+    expect(botModelOf({ ...s, testedModel: 'other' }, 'a')).toBeNull();
+    expect(defaultModelOf({ ...s, testedModel: 'other' })).toBeNull();
+  });
+  it('an own model equal to the default stays when the default changes', () => {
+    const s = { ...base(), agents: { a: 'm' }, model: 'x', testedModel: 'x' };
+    expect(botModelOf(s, 'a')).toBe('m');
+  });
+  it('withoutBot drops only that bot', () => {
+    const s = {
+      ...base(),
+      agents: { a: 'm', b: 'n' },
+      limits: { a: 1, b: 2 },
+      off: ['a', 'b'],
+      accepted: { a: 'g', b: 'h' },
+      acceptedSince: { a: 's', b: 't' },
+    };
+    const r = withoutBot(s, 'a');
+    expect(r.agents).toEqual({ b: 'n' });
+    expect(r.limits).toEqual({ b: 2 });
+    expect(r.off).toEqual(['b']);
+    expect(r.accepted).toEqual({ b: 'h' });
+    expect(r.acceptedSince).toEqual({ b: 't' });
+  });
+  it('moveAgent moves from NEW_BOT and is a no-op without one', () => {
+    const s = { ...base(), agents: { [NEW_BOT]: 'm', b: 'n' } };
+    const r = moveAgent(s, NEW_BOT, 'c');
+    expect(r.agents).toEqual({ b: 'n', c: 'm' });
+    expect(NEW_BOT in r.agents).toBe(false);
+    const none = base();
+    expect(moveAgent(none, NEW_BOT, 'c')).toEqual(none);
+  });
+});
