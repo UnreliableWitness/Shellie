@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Questions only you can answer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#faf9f8}
+a{color:#0063b1}a:hover{color:#004578}
+button,input,select,textarea{font-family:inherit}
+button{cursor:pointer}
+input[type=radio],input[type=checkbox]{accent-color:#0078d4}
+.sub{display:inline}@media(max-width:1300px){.sub{display:none}}
+:focus-visible{outline:2px solid #0078d4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: #faf9f8; color: #1a1a1a; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 20px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 32px; border-bottom: 1px solid #e3e2e1">
+<div style="display: flex; align-items: baseline; gap: 10px"><strong style="font-size: 18px; font-weight: 600">Shop</strong><span class="sub" style="color: #5c5c5c">your project's memory</span></div>
+<nav aria-label="Brain" style="display: flex; flex-wrap: wrap; gap: 4px"><a href="Main.dc.html" aria-current="page" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; background: #e8f1fb; color: #1a1a1a; font-weight: 600">Home <span aria-label="3 questions wait for you" style="display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #0078d4; color: #ffffff; font-size: 12px; line-height: 18px; text-align: center; font-weight: 600">3</span></a><a href="Project.dc.html" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; color: #1a1a1a">Project</a><a href="Pages.dc.html" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; color: #1a1a1a">Pages</a><a href="Structure.dc.html" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; color: #1a1a1a">Structure</a><a href="Sources.dc.html" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; color: #1a1a1a">Sources</a><a href="Settings.dc.html" style="padding: 6px 12px; border-radius: 2px; text-decoration: none; color: #1a1a1a">Settings</a></nav>
+<div style="flex: 1 1 380px; display: flex; justify-content: flex-end; align-items: center; gap: 16px"><a href="Answer.dc.html" style="flex: 0 1 340px; min-width: 150px; height: 32px; box-sizing: border-box; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; border-color: #c8c6c4; padding: 0 12px; display: flex; align-items: center; gap: 8px; text-decoration: none; color: #5c5c5c"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#5c5c5c" stroke-width="1.6" style="flex: 0 0 auto"><circle cx="7.5" cy="7.5" r="5"></circle><path d="m11.5 11.5 4.5 4.5"></path></svg>Search or ask</a><a href="Cost.dc.html" aria-label="AI and cost: 34 cents today, 38 percent of the daily limit" style="display: flex; align-items: center; gap: 8px; height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; text-decoration: none; white-space: nowrap"><span aria-hidden="true" style="width: 36px; height: 6px; border-radius: 3px; background: #e3e2e1; overflow: hidden; display: block"><span style="display: block; width: 38%; height: 100%; background: #0078d4"></span></span>€0.34 today</a><a href="Help.dc.html" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">How this works</a></div>
+</header>
+<main style="flex: 1 0 auto; box-sizing: border-box; width: 100%; padding: 28px 32px 32px; display: flex; flex-direction: column; gap: 24px">
+<div><h1 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 600">{{heading}}</h1><p style="margin: 0; color: #5c5c5c">Pick an answer. Shellie does the rest and shows you what it changed.</p></div>
+<div style="flex: 1 0 auto; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<nav aria-label="Questions" style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; flex: 1 1 300px; max-width: 400px; overflow: hidden">
+<sc-for list="{{list}}" as="q" hint-placeholder-count="3"><button type="button" onClick="{{q.go}}" aria-current="{{q.on}}" style="width: 100%; box-sizing: border-box; padding: 14px 20px; border: 0; border-bottom: 1px solid #ebebeb; background: {{q.bg}}; color: #1a1a1a; font-size: 14px; line-height: 20px; text-align: left; display: block"><span style="display: block; font-weight: 600">{{q.title}}</span><span style="display: block; color: {{q.color}}">{{q.sub}}</span></button></sc-for></nav>
+<section aria-label="The question" style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); box-sizing: border-box; min-width: 0; flex: 3 1 520px; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px">
+<div style="max-width: 720px"><h2 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">{{c.title}}</h2><p style="margin: 4px 0 0; font-size: 16px; line-height: 24px">{{c.why}}</p></div>
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px"><legend style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Your answer</legend>
+<sc-for list="{{options}}" as="o" hint-placeholder-count="4"><label style="display: flex; gap: 12px; padding: 14px 16px; border: 1px solid {{o.line}}; border-radius: 4px; background: {{o.bg}}; cursor: pointer"><input type="radio" name="answer" checked="{{o.on}}" onChange="{{o.pick}}" style="width: 16px; height: 16px; margin: 2px 0 0; flex: 0 0 auto"><span><span style="display: block; font-weight: 600">{{o.label}}</span><span style="display: block; color: #5c5c5c">{{o.detail}}</span></span></label></sc-for></fieldset>
+<sc-if value="{{picked}}" hint-placeholder-val="{{false}}"><div style="background: #f5f4f3; border-radius: 4px; padding: 16px 20px"><h3 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600">What happens then</h3><p style="margin: 2px 0 0">{{then}}</p></div></sc-if>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px">
+<sc-if value="{{ready}}" hint-placeholder-val="{{false}}"><button type="button" onClick="{{save}}" style="height: 32px; box-sizing: border-box; padding: 0 14px; border: 1px solid #0078d4; border-radius: 2px; background: #0078d4; color: #ffffff; font-size: 14px; line-height: 30px; font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-block">Save my answer</button></sc-if>
+<sc-if value="{{blocked}}" hint-placeholder-val="{{true}}"><button type="button" disabled="{{true}}" style="height: 32px; box-sizing: border-box; padding: 0 14px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; line-height: 30px; font-weight: 600; text-decoration: none; white-space: nowrap; display: inline-block; color: #5c5c5c; background: #f3f2f1; border-color: #e3e2e1">Save my answer</button></sc-if>
+<sc-if value="{{saved}}" hint-placeholder-val="{{false}}"><span role="status" style="display: flex; gap: 8px; line-height: 32px"><span style="padding-top: 6px; display: flex"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="#107c10" stroke-width="1.8" style="flex: 0 0 auto; margin-top: 2px"><path d="M2 6.5 4.8 9 10 3"></path></svg></span>Saved</span></sc-if>
+<button type="button" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">Copy the question for a colleague</button><button type="button" onClick="{{next}}" style="height: 32px; padding: 0; border: 0; background: transparent; color: #0063b1; font-size: 14px; line-height: 32px; text-decoration: none; white-space: nowrap; display: inline-block">Not now</button></div>
+</section></div></main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":880}}'>
+class Component extends DCLogic {
+state = { i: 0, picks: {}, saved: {} };
+renderVals() {
+const qs = [
+{ title: 'How long can a customer return an order?', sub: 'Two of your documents disagree', why: 'Shellie found two different answers and does not know which one is right.', o: [
+['30 days', 'From the contract with the customer, March 2026', 'Shellie writes “30 days” on the pages Returns and Customer service, and notes that you decided it today.'],
+['14 days', 'From the notes of the support team, added by Tom in June', 'Shellie writes “14 days” on the pages Returns and Customer service, and notes that you decided it today.'],
+['Both, in different cases', 'You say when each one applies', 'Shellie asks you for one sentence, then writes both cases on the pages.'],
+['Neither is right', 'You give the right answer', 'Shellie asks you for the right answer and corrects both pages.']] },
+{ title: 'Should the brain keep track of suppliers?', sub: 'Six companies come back on 14 pages', why: 'If it does, every supplier gets a page of its own, and you can ask things like “who delivers garden chairs?”.', o: [
+['Yes, keep track of suppliers', 'Van Dijk Transport, Bloom, and 4 more', 'Shellie marks the 14 pages that mention a supplier. The text on them stays as it is, and you can undo it.'],
+['They belong with something we have', 'For example, with customers or partners', 'Shellie asks which one, and adds the six companies there.'],
+['No', 'Leave the pages as they are', 'Nothing changes. Shellie does not ask this again.']] },
+{ title: 'Is the page about payments out of date?', sub: 'A finished task changed how it works', why: 'Task 214 moved payments to a new provider, but the page Payments still describes the old one.', o: [
+['Yes, bring it up to date', 'New text: “Customers pay through the new provider since December 2026.”', 'Shellie changes one sentence on the page Payments and links it to task 214.'],
+['Yes, but I will word it', 'You change the text first', 'You see the sentence in a text box. Shellie saves what you write.'],
+['No, the page is right', 'Leave it as it is', 'Nothing changes. Shellie does not ask this again.']] }];
+const s = this.state, cur = qs[s.i], p = s.picks[s.i], done = !!s.saved[s.i];
+const left = qs.length - Object.keys(s.saved).length;
+return { c: cur, heading: left === 0 ? 'That was everything. Thank you.' : left === 1 ? 'Shellie has 1 question for you' : 'Shellie has ' + left + ' questions for you',
+list: qs.map((q, i) => ({ title: q.title, sub: s.saved[i] ? 'Answered' : q.sub, on: i === s.i ? 'true' : 'false', bg: i === s.i ? '#e8f1fb' : '#ffffff', color: s.saved[i] ? '#107c10' : '#5c5c5c', go: () => this.setState({ i }) })),
+options: cur.o.map((o, k) => ({ label: o[0], detail: o[1], on: p === k, line: p === k ? '#0078d4' : '#c8c6c4', bg: p === k ? '#f3f8fd' : '#ffffff', pick: () => { const saved = { ...s.saved }; delete saved[s.i]; this.setState({ picks: { ...s.picks, [s.i]: k }, saved }); } })),
+picked: p !== undefined, then: p === undefined ? '' : cur.o[p][2], ready: p !== undefined && !done, blocked: p === undefined, saved: done,
+save: () => this.setState({ saved: { ...s.saved, [s.i]: true } }), next: () => this.setState({ i: (s.i + 1) % qs.length }) };
+}
+}
+</script>
+</body>
+</html>

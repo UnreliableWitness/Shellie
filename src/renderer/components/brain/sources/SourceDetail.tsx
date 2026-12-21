@@ -3,6 +3,7 @@ import { BrainAzureSection } from '../../../screens/settings/BrainAzureSection';
 import { HelpTip } from '../../ui';
 import { FolderHelp, LINE } from '../FolderStatus';
 import type { SourceAction, SourceRow } from './sourcesModel';
+import { WikiChoice } from './WikiChoice';
 
 /** A button the model asks for; `none` or no words is no button (the screen shows the step itself). */
 const hasButton = (
@@ -74,6 +75,9 @@ export function SourceDetail({
             />
           )}
         </div>
+      )}
+      {row.id === 'wiki' && !brain.wiki && !brain.archived && (
+        <WikiChoice brain={brain} />
       )}
       {azure ? (
         <BrainAzureSection
