@@ -1,8 +1,6 @@
-import {
-  activityText,
-  type BrainActivityEntry,
-} from '../../../../shared/brainShare';
+import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
+import { homeActivityText } from './homeWords';
 import { questionCount, type HomeWait } from './homeWaiting';
 
 /** Entries in What changed. */
@@ -21,7 +19,7 @@ const tells = (e: BrainActivityEntry) =>
 
 /** An entry's words, with what it is about standing out. */
 function What({ entry }: { entry: BrainActivityEntry }) {
-  const text = activityText(entry);
+  const text = homeActivityText(entry);
   const { subject } = entry;
   const i = subject ? text.indexOf(subject) : -1;
   if (!subject || i < 0) return <>{text}</>;

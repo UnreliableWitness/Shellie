@@ -53,6 +53,7 @@ export function PartCard({
   title,
   style,
   chosen,
+  asked = false,
   lit,
   dim,
   onPick,
@@ -64,6 +65,8 @@ export function PartCard({
   /** Where it stands. */
   style?: CSSProperties;
   chosen: boolean;
+  /** Shellie has a question about it: a ring, as a star has. */
+  asked?: boolean;
   /** Under the pointer or the keyboard. */
   lit: boolean;
   /** Something else is lit that this part does not go with. */
@@ -74,7 +77,7 @@ export function PartCard({
   return (
     <button
       type="button"
-      className={`sky-part${lit ? ' is-lit' : ''}${dim ? ' is-dim' : ''}`}
+      className={`sky-part${lit ? ' is-lit' : ''}${dim ? ' is-dim' : ''}${asked ? ' is-asked' : ''}`}
       aria-label={
         part.role ? `${part.title}, ${ROLE_WORDS[part.role]}` : part.title
       }

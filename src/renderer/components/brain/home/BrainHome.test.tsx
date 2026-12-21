@@ -220,6 +220,26 @@ describe('BrainHome, the box', () => {
     ).toHaveTextContent('first one?');
   });
 
+  it('a follow-up typed under an answer is still there after Back to Home and back', async () => {
+    await show(
+      {},
+      {
+        'brain:ask': () =>
+          ({ ok: false, message: 'no agent', stopped: false }) as never,
+      },
+    );
+    await userEvent.type(box(), 'first one?{Enter}');
+    const followUp = await screen.findByRole('textbox', {
+      name: /follow-up/i,
+    });
+    await userEvent.type(followUp, 'and then');
+    await userEvent.click(card('Back to Home'));
+    await userEvent.click(card('Your earlier questions'));
+    expect(screen.getByRole('textbox', { name: /follow-up/i })).toHaveValue(
+      'and then',
+    );
+  });
+
   it('the arrow keys mark a row, Enter takes it, Escape closes and then clears', async () => {
     await show();
     await userEvent.type(box(), 're{ArrowDown}{ArrowDown}');
@@ -448,6 +468,17 @@ describe('BrainHome, beside the sky', () => {
     expect(fns.onAdd).toHaveBeenCalledTimes(2);
   });
 
+  it('rings a card when the question is about that part', async () => {
+    await show({
+      conflicts: {
+        ...NO_CONFLICTS,
+        open: [{ ...conflict, page: 'wiki/web.md', conflict: null }],
+      },
+    });
+    expect(card('web, we work on it')).toHaveClass('is-asked');
+    expect(card('api, we work on it')).not.toHaveClass('is-asked');
+  });
+
   it('shows the last three changes that say something, and everything', async () => {
     const entries = [
       entry('fix', { kind: 'fixed', subject: null, me: true }),
@@ -464,7 +495,7 @@ describe('BrainHome, beside the sky', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      'You fixed small things in the wikiTake back',
+      'You repaired small mistakesTake back',
       'Anna added one.pdf',
       'Anna added two.pdf',
     ]);
@@ -472,6 +503,7 @@ describe('BrainHome, beside the sky', () => {
     expect(fns.onTakeBack).toHaveBeenCalledWith('fix');
     await userEvent.click(card('See everything'));
     expect(fns.onHistory).toHaveBeenCalled();
+    expect(card('Back to Home')).toHaveFocus();
     expect(screen.getByText(/added three\.pdf/)).toBeVisible();
     await userEvent.click(card('Back to Home'));
     expect(box()).toHaveFocus();

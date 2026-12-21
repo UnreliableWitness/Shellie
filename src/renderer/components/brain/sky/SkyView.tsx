@@ -228,6 +228,7 @@ export function SkyView({
   partMatches,
   candidate: pointed = null,
   ringed: marked,
+  ringedParts,
   active,
   loaded = true,
   onPick,
@@ -248,6 +249,8 @@ export function SkyView({
   candidate?: number | null;
   /** The stars with a ring: Shellie has a question about their page. */
   ringed?: ReadonlySet<number>;
+  /** The parts with a ring. */
+  ringedParts?: ReadonlySet<number>;
   /** Whether the view is in front: the scene runs only then. */
   active: boolean;
   /** Whether the pages are read: the first sky waits for them, so the flight in shows the real brain. */
@@ -480,6 +483,7 @@ export function SkyView({
           title={titles[index]}
           style={place(part.at)}
           chosen={is(selected, index)}
+          asked={ringedParts?.has(index) ?? false}
           lit={is(hovered, index)}
           dim={dim(index)}
           onPick={() => onPick({ kind: 'part', index })}

@@ -132,6 +132,10 @@ button.sky-part:hover,
 .sky-part[aria-pressed='true'] {
   border-color: var(--sky-accent);
 }
+.sky-part.is-asked {
+  outline: 2px solid var(--sky-ring);
+  outline-offset: 3px;
+}
 .sky-part[aria-pressed='true'] {
   box-shadow:
     inset 0 0 0 1px var(--sky-accent),

@@ -4133,6 +4133,16 @@ button.brain-reads-row:hover {
 }
 
 /* The answers and the history inside Home. */
+/* Hidden once opened: the answers stay mounted. */
+.bhome-inner[hidden],
+.bhome-answers[hidden] {
+  display: none;
+}
+.bhome-answers {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
 .bhome-inner {
   flex: 1;
   min-height: 0;

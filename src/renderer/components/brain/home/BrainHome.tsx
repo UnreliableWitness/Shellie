@@ -138,6 +138,9 @@ export function BrainHome({
   const { rows, sources, log, book, loaded } = pages;
   const [inner, setInner] = useState<'sky' | 'ask' | 'history'>('sky');
   const front = active && inner === 'sky';
+  const [askOpened, setAskOpened] = useState(false);
+  if (inner === 'ask' && !askOpened) setAskOpened(true);
+  const backButton = useRef<HTMLButtonElement>(null);
 
   const [today] = useState(() => Date.now());
   const newPaths = useMemo(
@@ -298,6 +301,10 @@ export function BrainHome({
     const doubt = new Set(conflicts.open.flatMap(pagesInDoubt));
     return new Set(sky.stars.flatMap((s, i) => (doubt.has(s.path) ? [i] : [])));
   }, [sky, conflicts.open]);
+  const ringedParts = useMemo(() => {
+    const doubt = new Set(conflicts.open.flatMap(pagesInDoubt));
+    return new Set(sky.parts.flatMap((p, i) => (doubt.has(p.path) ? [i] : [])));
+  }, [sky, conflicts.open]);
   const question =
     chosen !== null
       ? conflicts.open.find((c) => pagesInDoubt(c).includes(chosen))
@@ -325,39 +332,46 @@ export function BrainHome({
       className={`bhome${narrow ? ' is-narrow' : tight ? ' is-tight' : ''}`}
       {...dropProps}
     >
-      {inner !== 'sky' && (
-        <div className="bhome-inner">
-          <div className="bhome-inner-bar">
-            <button type="button" className="btn btn-ghost" onClick={home}>
-              <span aria-hidden="true">‹</span> Back to Home
-            </button>
-          </div>
-          {inner === 'ask' ? (
+      <div className="bhome-inner" hidden={inner === 'sky'}>
+        <div className="bhome-inner-bar">
+          <button
+            ref={backButton}
+            type="button"
+            className="btn btn-ghost"
+            onClick={home}
+          >
+            <span aria-hidden="true">‹</span> Back to Home
+          </button>
+        </div>
+        {/* Kept once opened, like the screen's views: a follow-up being typed survives a look at the sky. */}
+        {askOpened && (
+          <div className="bhome-answers" hidden={inner !== 'ask'}>
             <BrainAsk
               brain={brain}
               rows={rows}
               sources={sources}
-              active={active}
+              active={active && inner === 'ask'}
               focusBox
               onOpen={onOpenPage}
               onTerminal={onTerminal}
             />
-          ) : (
-            <div className="bhome-history">
-              <BrainHistory
-                entries={activity.entries}
-                failed={activity.failed}
-                onRetry={activity.reload}
-                fresh={fresh}
-                titles={titles}
-                shared={brain.sharing !== null}
-                onOpenPage={onOpenPage}
-                onTakeBack={onTakeBack}
-              />
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+        {inner === 'history' && (
+          <div className="bhome-history">
+            <BrainHistory
+              entries={activity.entries}
+              failed={activity.failed}
+              onRetry={activity.reload}
+              fresh={fresh}
+              titles={titles}
+              shared={brain.sharing !== null}
+              onOpenPage={onOpenPage}
+              onTakeBack={onTakeBack}
+            />
+          </div>
+        )}
+      </div>
       <div className="bhome-main" hidden={inner !== 'sky'}>
         <section className="bhome-sky" aria-label="The brain">
           <div className="bhome-top" ref={top}>
@@ -390,6 +404,7 @@ export function BrainHome({
                   matches={found.matches ?? ofKind}
                   partMatches={found.partMatches ?? undefined}
                   ringed={ringed}
+                  ringedParts={ringedParts}
                   active={front}
                   onPick={(p) =>
                     p
@@ -511,7 +526,7 @@ export function BrainHome({
           ) : (
             <HomeSide
               waiting={waiting}
-              ringed={ringed.size > 0}
+              ringed={ringed.size + ringedParts.size > 0}
               activity={activity}
               onAct={act}
               onTakeBack={onTakeBack}
@@ -519,6 +534,8 @@ export function BrainHome({
                 trackBrain('home-history');
                 onHistory();
                 setInner('history');
+                // The column it was in is gone: the keyboard goes to the way back.
+                requestAnimationFrame(() => backButton.current?.focus());
               }}
               onAdd={() => onAdd()}
             />
