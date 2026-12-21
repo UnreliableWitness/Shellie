@@ -82,7 +82,7 @@ The setup page goes away. What linked to it (a joined project, the project repor
 
 **Head:** face, name, what it does in a line, Try it now (not for the Brain keeper), Turn off here or Turn on here.
 
-**State card:** the state in words with what it means, what the bot does right now ("Working on PR 231", "Nothing new, looked 3 minutes ago", "Waits: your agents are working"), and the one next action: Allow, Go live for the team (asks once more, as now), Back to practising.
+**State card:** the state in words with what it means, what the bot does right now ("Working on PR 231", "Nothing new, looked 3 minutes ago", "Waits: your agents are working"), and the one next action: **Stop** while it runs or is tried, Allow, Go live for the team (asks once more, as now), Back to practising.
 
 **Needs your OK** puts a card in the place of the state card: what it may read and write and what it can never do, the agent and model picker, in whose name it posts, the box "I have read what this bot may do in my name", **Allow on this computer** and Not on this computer. The first Allow on a computer is also what switches bots on there (`bot:switchOn` with that one bot): bots never allowed keep needing their own OK. If bots were stopped here and others were allowed earlier, those start again too, and the card names them before the click. It needs a model for that bot, no longer the project's default. The existing rule stays that the OK is for the bot exactly as it was read.
 
@@ -101,6 +101,12 @@ The setup page goes away. What linked to it (a joined project, the project repor
 
 **What the figures count.** Cost and tokens: every run of the bot here that used the agent, also practice, tries and failures, as all cost money. A thrown-away try is no longer counted. A run without a known price makes the sum "€1.76 and 2 runs without a price". Runs a day: the same runs without the tries. The project's run store keeps 200 runs per project and `bot:get` sends 50; the cockpit gets its own `bot:runs` for one bot, and the store keeps 200 per bot so a busy bot does not push out another's week.
 
+**Practising shows whether to trust it:** the state card counts its practice runs here and the answers to "Was this right?" ("8 practice runs, 6 right, 1 wrong, 1 not judged"), with a link to those not judged. It also says a practising bot runs at most 5 times a day on a computer.
+
+**Remove from the project**, at the foot of What it may do. New: today a bot can only be switched off per computer. It is for the whole team and asks once more, naming that. It removes the bot's page from the brain, drops this computer's draft, agent and OK for it, and stops its run; its past runs and their cost stay in the ledger. A ready-made bot is then offered again under Ready to add, and starts with no OK.
+
+**The agent picker's other states:** an agent that is not installed is listed and cannot be picked ("not found"); a failed test says why, with Try again (a signed-out agent, no usage left); OpenCode's list still loading or unreadable; a model OpenCode no longer has stays shown, marked, and the bot says "Choose an agent". **Test again** is always there.
+
 ## 5. New bot
 
 Five questions on one page, a sentence about the bot beside them that follows each answer, and the name and face there.
@@ -114,6 +120,31 @@ Five questions on one page, a sentence about the bot beside them that follows ea
 Buttons: **Add it, practising**, Try it on a real item, Start over. What is still missing is listed above the button. Questions 1 to 4 are today's `BotForm` and `botMenu.ts` rules. Without an agent a bot can still be added; it then says Choose an agent here. Adding a bot does not allow it: its cockpit opens with Needs your OK.
 
 The same page with a bot that exists is titled with its name, has no question 5 (its agent is on the cockpit), and its buttons are Save for the team, Try the draft, Discard. It says when saving will ask every colleague for their OK again.
+
+## Where every setting and action lives
+
+| What | For | Place |
+|---|---|---|
+| Agent and model, Test again | this computer, one bot | Cockpit, step 3; New bot, question 5; the Allow card |
+| Agent for bots without their own | this computer, project | Bots page, How bots run |
+| Allow, Turn off or on here | this computer, one bot | Cockpit |
+| Turn bots on, stop them, pause, carry on | this computer, project | Bots page |
+| Limit a day: tokens, euros or none (asks once more) | this computer, project | Bots page, How bots run |
+| Limit a day over all projects | this computer | Bots page, How bots run |
+| When: my agents idle or always; mains power only | this computer, project | Bots page, How bots run |
+| Practising or live | team, one bot | Cockpit, state card |
+| Pause or resume with a reason | team | Bots page, How bots run; Resume on top of both pages |
+| Name, face, start, reads, writes, tags | team, one bot of blocks | Change on the cockpit (New bot form) |
+| Name of Triage and Brain keeper | team | The job tab, by asking, as now |
+| Job: edit, ask, undo, redo, save, discard, try the draft | team; the draft is this computer's | The job tab |
+| Add, remove | team | Bots page; Cockpit, What it may do |
+| Try on an item | this computer | Cockpit, Try it now |
+| Stop a run or a try | this computer | State card; the Bots page's row |
+| Try again, post a practice result, throw a try away, was this right?, log | this computer, one run | The run's page, as now; Try again also in the run list |
+| Push, open or discard a fix; answer the Brain keeper | this computer; anyone | Needs you; the bot's cockpit |
+| Share the brain, "no computer takes work" | team | The line at the top of the Bots page, as now |
+
+Not offered: a reasoning or effort level (Shellie offers it for no agent), and a schedule by the clock.
 
 ## 6. Full width
 
@@ -135,4 +166,4 @@ Left to the builder: component split, how failures per model are stored, telemet
 
 ## Calls Claude made
 
-For the owner to check while reading; none of these was asked: the choice stays on the computer and is tested before it counts; a broken agent holds only its own bots; the setup page goes and its settings move to the Bots page; the run list moves from the Bots page to each cockpit; "Practising" for shadow; whole-team runs only on request; the first allowed bot switches bots on for that computer; the brief of a new bot is rewritten by the agent, with Undo; three pull requests.
+For the owner to check while reading; none of these was asked: the choice stays on the computer and is tested before it counts; a broken agent holds only its own bots; the setup page goes and its settings move to the Bots page; the run list moves from the Bots page to each cockpit; "Practising" for shadow; whole-team runs only on request; the first allowed bot switches bots on for that computer; the brief of a new bot is rewritten by the agent, with Undo; three pull requests; removing a bot is new.
