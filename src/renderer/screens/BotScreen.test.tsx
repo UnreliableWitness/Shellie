@@ -669,14 +669,51 @@ describe('how it works', () => {
     expect(step(4)).toHaveTextContent(
       'Its tags: scope-in, scope-out, scope-unclear.',
     );
-    await click('ask for it under The job');
-    expect(screen.getByRole('tab', { name: 'The job' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    // Steps 1, 2 and 4 open the bot's form on their question; the agent is chosen here.
+    expect(
+      within(step(3)).queryByRole('button', { name: /^Change: / }),
+    ).toBeNull();
+    for (const [n, at] of [
+      [1, 'starts'],
+      [2, 'reads'],
+      [4, 'writes'],
+    ] as const) {
+      await userEvent.click(
+        within(step(n)).getByRole('button', { name: /^Change: / }),
+      );
+      expect(went()).toEqual({ kind: 'bot-edit', botId: 'scope-guard', at });
+    }
     first.unmount();
     await opened(botCard());
     expect(screen.getByText(/is fixed by Shellie\./)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Change: / })).toBeNull();
+  });
+
+  it('Change with an edit of the job open goes to the edit, not away from it', async () => {
+    await opened(guardCard());
+    await userEvent.click(screen.getByRole('tab', { name: 'The job' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit the job' }));
+    await userEvent.type(screen.getByRole('textbox'), ' And more.');
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    await userEvent.click(
+      within(step(2)).getByRole('button', { name: /^Change: / }),
+    );
+    expect(went()).not.toMatchObject({ kind: 'bot-edit' });
+    expect(
+      screen.getByText('Save or cancel your edit of the job first.'),
+    ).toBeVisible();
+    expect(screen.getByRole('textbox')).toHaveValue(
+      `${guardCard().bot.job} And more.`,
+    );
+  });
+
+  it('says that Change makes a draft only you see', async () => {
+    await opened(guardCard());
+    expect(
+      screen.getByText(
+        /Change makes a draft only you see; saving it changes the bot for everyone\./,
+      ),
+    ).toBeVisible();
   });
 
   it('a GitHub project says issue', async () => {

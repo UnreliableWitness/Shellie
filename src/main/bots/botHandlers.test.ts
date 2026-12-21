@@ -20,6 +20,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { BOT_NAME_MAX } from '../../shared/botAsk';
 import { BOT_REFUSALS } from '../../shared/botView';
 import { PROJECT_PAGE, writeProjectPage } from '../../shared/projectPages';
 import type { RunInput } from '../brain/runRecorder';
@@ -3548,7 +3549,7 @@ describe('making a bot by hand', () => {
     ).rejects.toThrow('What this bot is made of is fixed');
   });
 
-  it('a custom bot of the crew keeps its face when its form is edited', async () => {
+  it('a custom bot’s face is part of its draft, and saving writes it, but only when the draft changed it', async () => {
     const a = await start();
     await a.handlers['bot:draftEdit'](P, NEW_BOT, {
       name: 'Closer',
@@ -3566,8 +3567,107 @@ describe('making a bot by hand', () => {
     )!;
     expect(card.draft?.text).toMatchObject({
       job: 'Say it briefly.',
-      blocks: { creature: 'crab' },
+      blocks: { creature: 'jelly' },
     });
+    // Nothing of it is the team's before it is saved.
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { blocks: { creature: 'crab' } },
+    });
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'Say it briefly.', blocks: { creature: 'jelly' } },
+    });
+    // A face only, and the blocks as they were: the OK of a colleague still stands.
+    const saved = page('closer');
+    if (!saved.ok) throw new Error('No page');
+    expect(botGrant(saved.bot)).toBe(
+      botGrant({ kind: 'custom', blocks: BLOCKS }),
+    );
+
+    // A draft that leaves the face alone keeps the face a colleague gave it meanwhile.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'Say it in a line.',
+      blocks: { ...BLOCKS, creature: 'jelly' },
+    });
+    await saveBot(
+      {
+        git: new GitClient(),
+        person: { installId: 'other', name: 'Anna Peeters' },
+      },
+      brain!,
+      { ...saved.bot, blocks: { ...saved.bot.blocks!, creature: 'snail' } },
+    );
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'Say it in a line.', blocks: { creature: 'snail' } },
+    });
+  });
+
+  it('saving a draft takes of it only what it changed: a colleague’s newer job, name and blocks stay', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'J0',
+      blocks: BLOCKS,
+    });
+    await a.handlers['bot:addMade'](P);
+    const colleague = async (
+      over: (
+        bot: Extract<ReturnType<typeof page>, { ok: true }>['bot'],
+      ) => object,
+    ) => {
+      const now = page('closer');
+      if (!now.ok) throw new Error('No page');
+      await saveBot(
+        {
+          git: new GitClient(),
+          person: { installId: 'other', name: 'Anna Peeters' },
+        },
+        brain!,
+        { ...now.bot, ...over(now.bot) },
+      );
+    };
+    // A unticks a read (the job stays J0), B saves a new job and name, A saves.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'J0',
+      blocks: { ...BLOCKS, reads: ['work-items'] },
+    });
+    await colleague(() => ({ name: 'Closer two', job: 'J1' }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { name: 'Closer two', job: 'J1', blocks: { reads: ['work-items'] } },
+    });
+
+    // A changes the job only, B lets it read the code: both are kept.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer two',
+      job: 'J2',
+      blocks: { ...BLOCKS, reads: ['work-items'] },
+    });
+    await colleague((b) => ({
+      blocks: { ...b.blocks!, reads: ['work-items', 'repos'] },
+    }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'J2', blocks: { reads: ['work-items', 'repos'] } },
+    });
+
+    // Both change the job: the draft's is written.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer two',
+      job: 'Mine',
+      blocks: { ...BLOCKS, reads: ['work-items', 'repos'] },
+    });
+    await colleague(() => ({ job: 'Theirs' }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({ ok: true, bot: { job: 'Mine' } });
   });
 });
 
@@ -3661,6 +3761,128 @@ describe('making a bot by asking', () => {
     expect((await a.handlers['bot:get'](P)).making).toMatchObject({
       bot: { name: '' },
       draft: { text: null },
+    });
+  });
+
+  describe('from a brief', () => {
+    const CHOSEN = {
+      starts: 'closed-work-item' as const,
+      reads: ['work-items' as const, 'brain' as const],
+      writes: ['comment' as const],
+      tags: [],
+      creature: 'crab' as const,
+    };
+    const BRIEF = 'Find duplicates of new items and say which.';
+    const typed = async (name: string) => {
+      tested();
+      const a = api();
+      await a.handlers['bot:add'](P);
+      await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+        name,
+        job: BRIEF,
+        blocks: CHOSEN,
+      });
+      scheduler.s.askCall = async (o) => {
+        fs.writeFileSync(
+          path.join(o.out, 'report.json'),
+          JSON.stringify({ ...REPLY, starts: 'new-work-item' }),
+        );
+      };
+      return a;
+    };
+
+    it('the agent drafts the whole bot though the job holds the brief, and its job replaces the brief', async () => {
+      const a = await typed('');
+      await a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true);
+      await settled(a);
+      const prompt = scheduler.s.asked.at(-1)?.prompt ?? '';
+      expect(prompt).toContain('You help a team make a new bot.');
+      expect(prompt).toContain(BRIEF);
+      expect((await a.handlers['bot:get'](P)).making).toMatchObject({
+        bot: {
+          name: 'Duplicate finder',
+          job: REPLY.job,
+          blocks: {
+            starts: 'new-work-item',
+            reads: ['work-items'],
+            writes: ['comment', 'tags'],
+            tags: ['duplicate'],
+            creature: 'crab',
+          },
+        },
+      });
+    });
+
+    it('keeps a name typed before, starts from the parts chosen by hand, and Undo brings back all that was typed', async () => {
+      const a = await typed('Closer');
+      await a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true);
+      await settled(a);
+      const prompt = scheduler.s.asked.at(-1)?.prompt ?? '';
+      expect(prompt).toContain('"Closer"');
+      expect(prompt).toContain('when a work item is closed');
+      const v = (await a.handlers['bot:get'](P)).making!;
+      expect(v.bot).toMatchObject({ name: 'Closer', job: REPLY.job });
+      expect(v.draft!.asks.at(-1)).toMatchObject({
+        ask: BRIEF,
+        outcome: 'changed',
+        before: { name: 'Closer', job: BRIEF, blocks: CHOSEN },
+        after: { name: 'Closer', job: REPLY.job },
+      });
+      await a.handlers['bot:askUndo'](P, NEW_BOT);
+      expect((await a.handlers['bot:get'](P)).making!.bot).toMatchObject({
+        name: 'Closer',
+        job: BRIEF,
+        blocks: CHOSEN,
+      });
+    });
+
+    it('refuses an empty or too long brief, and a brief for a bot that is not being made', async () => {
+      const a = await typed('');
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, '  ', null, true),
+      ).rejects.toThrow('Type what the bot should do first');
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, 'x'.repeat(2001), null, true),
+      ).rejects.toThrow('The brief is too long');
+      await expect(
+        a.handlers['bot:ask'](P, 'triage', BRIEF, null, true),
+      ).rejects.toThrow('Only a new bot is filled in from a brief');
+      expect(scheduler.s.asked).toHaveLength(0);
+    });
+
+    it('refuses a typed name another bot has, or one that is too long, before any agent runs', async () => {
+      const a = await typed(' triage ');
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true),
+      ).rejects.toThrow(
+        'The project already has a bot called triage. Choose another name first.',
+      );
+      // The form cuts a typed name to fit; a draft kept by an older Shellie may not be.
+      await deps().drafts.update(P, NEW_BOT, (cur) => ({
+        ...cur,
+        text: {
+          name: 'x'.repeat(BOT_NAME_MAX + 1),
+          job: BRIEF,
+          blocks: CHOSEN,
+        },
+      }));
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true),
+      ).rejects.toThrow('The name is too long. Make it shorter first.');
+      expect(scheduler.s.asked).toHaveLength(0);
+      expect((await a.handlers['bot:get'](P)).asking).toBeNull();
+    });
+
+    it('without a brief, an ask about a new bot with a job changes that job', async () => {
+      // A plain ask keeps no typed name: the agent may rename the bot, as it may any bot it is asked about.
+      const a = await typed('Closer');
+      await a.handlers['bot:ask'](P, NEW_BOT, 'Shorter', null);
+      await settled(a);
+      const prompt = scheduler.s.asked.at(-1)?.prompt ?? '';
+      expect(prompt).toContain('You help a team change one of their bots.');
+      expect((await a.handlers['bot:get'](P)).making!.bot.name).toBe(
+        'Duplicate finder',
+      );
     });
   });
 

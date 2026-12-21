@@ -58,6 +58,11 @@ export type AskAbout = {
   custom?: boolean;
   /** There is no bot yet: the ask says what a new one should do, and the agent drafts all of it. */
   make?: boolean;
+  /**
+   * With `make`: the ask is a brief the person typed on the New bot page. A name they typed stays, and the parts they
+   * chose are where the agent starts from.
+   */
+  brief?: boolean;
   /** The names of the project's other bots: a bot's name is how its comments are known, so no two share one. */
   taken?: string[];
   /** The bot as it is now: the draft when there is one, else the page. */
@@ -70,6 +75,17 @@ export type AskAbout = {
   runs: { title: string; outcome: string; said: string | null }[];
   /** Where the project's team lives (`trackerName`); Azure DevOps when not given. */
   trackerName?: string;
+};
+
+/** What a person put on the New bot page besides the brief: a name to keep, and the parts to start from. */
+const briefed = (o: AskAbout): string => {
+  const name = line(o.now.name, BOT_NAME_MAX);
+  const kind = o.now.blocks ?? o.blocks;
+  return `${name ? ` They named it "${name}": keep that name.` : ''}${
+    o.custom
+      ? ` They chose these parts to start from: it starts ${STARTS[kind.starts]}, reads ${kind.reads.map((r) => READS[r]).join(', ')}, and writes ${kind.writes.map((w) => WRITES[w]).join(', ')}${kind.tags.length > 0 ? ` (tags: ${kind.tags.join(', ')})` : ''}. Change them when the brief needs other parts.`
+      : ''
+  }`;
 };
 
 /**
@@ -110,7 +126,7 @@ export function askPrompt(
       : '';
   return `${
     o.make
-      ? `You help a team make a new bot. A bot is a small worker that runs by itself on a colleague's computer; its job is a text in the team's own words. A colleague says what the new bot should do. You draft the whole bot: its name, its job and what it is made of. Or, when what they ask is not something a bot can do or is unclear, you answer instead.`
+      ? `You help a team make a new bot. A bot is a small worker that runs by itself on a colleague's computer; its job is a text in the team's own words. ${o.brief ? 'A colleague wrote a brief of what the new bot should do.' : 'A colleague says what the new bot should do.'} You draft the whole bot: its name, its job and what it is made of. Or, when what they ask is not something a bot can do or is unclear, you answer instead.`
       : `You help a team change one of their bots. A bot is a small worker that runs by itself on a colleague's computer; its job is a text in the team's own words. A colleague asks you for a change to this bot. You rewrite ${o.custom ? 'the bot' : 'its name and job'}, or you answer their question.`
   }
 
@@ -145,7 +161,7 @@ ${
   o.make
     ? `## The bot
 
-There is no bot yet.${taken}`
+There is no bot yet.${o.brief ? briefed(o) : ''}${taken}`
     : `## The bot as it is now
 
 Name: ${line(o.now.name, BOT_NAME_MAX)}${taken}

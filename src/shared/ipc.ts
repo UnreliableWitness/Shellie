@@ -1682,6 +1682,8 @@ export type Channels = {
       botId: string,
       ask: string,
       quote: string | null,
+      /** Only for `NEW_BOT`: the ask is the brief typed on the New bot page, and the agent fills in the whole bot. */
+      brief?: boolean,
     ];
     result: void;
   };

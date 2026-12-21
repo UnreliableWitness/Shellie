@@ -54,6 +54,7 @@ import {
   HAND_EDIT,
   redoAt,
   sameText,
+  savedText,
   spend,
   undoAt,
   type BotAskRow,
@@ -398,12 +399,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
   });
   /** A custom bot's comment is known by the bot's name: two bots with one name would take each other's for their own. */
-  const nameFree = (bots: BotPage[], id: string, name: string): void => {
+  const nameFree = (
+    bots: BotPage[],
+    id: string,
+    name: string,
+    then = 'Ask for another name first.',
+  ): void => {
     const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
     if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
-      throw new Error(
-        `The project already has a bot called ${name}. Ask for another name first.`,
-      );
+      throw new Error(`The project already has a bot called ${name}. ${then}`);
   };
   /** A bot of the project by id, or the one being made here. */
   const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
@@ -1668,12 +1672,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .map(pick);
     },
 
-    'bot:ask': async (project, botId, askText, quoteText) => {
+    'bot:ask': async (project, botId, askText, quoteText, briefed) => {
       const c = connectionOf(project);
+      const brief = briefed === true;
+      if (brief && botId !== NEW_BOT)
+        throw new Error('Only a new bot is filled in from a brief');
       askModel(project, botId);
       const ask = typeof askText === 'string' ? askText.trim() : '';
-      if (ask === '') throw new Error('Type what should change first');
-      if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
+      if (ask === '')
+        throw new Error(
+          brief
+            ? 'Type what the bot should do first'
+            : 'Type what should change first',
+        );
+      if (ask.length > BOT_ASK_MAX)
+        throw new Error(
+          brief ? 'The brief is too long' : 'The ask is too long',
+        );
       const quote =
         (typeof quoteText === 'string'
           ? quoteText.trim().slice(0, BOT_QUOTE_MAX)
@@ -1688,8 +1703,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const b = scheduler();
         const draft = fitted(await d.drafts.get(project, botId), bot);
         const page = textOf(bot);
-        // The ask is about the bot as the person sees it: their draft when there is one.
-        const now = draft.text ?? page;
+        // The ask is about the bot as the person sees it: their draft when there is one. A brief is its job, also
+        // when the last keys were not kept yet, so Undo brings back what was typed.
+        const now = brief
+          ? { ...(draft.text ?? page), job: ask }
+          : (draft.text ?? page);
+        if (brief) {
+          // The agent keeps a typed name as it is, so it must pass the rules a name the agent gives passes.
+          const typed = now.name.replace(/\s+/g, ' ').trim();
+          if (typed.length > BOT_NAME_MAX)
+            throw new Error('The name is too long. Make it shorter first.');
+          if (typed !== '')
+            nameFree(bots, NEW_BOT, typed, 'Choose another name first.');
+        }
         const abort = new AbortController();
         const state: Asking = {
           botId,
@@ -1758,7 +1784,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   id: bot.id === NEW_BOT ? 'new-bot' : bot.id,
                   blocks: now.blocks ?? blocksOf(bot),
                   custom: bot.kind === 'custom',
-                  make: bot.id === NEW_BOT && now.job === '',
+                  make: bot.id === NEW_BOT && (brief || now.job === ''),
+                  brief,
                   taken: bots.filter((o) => o.id !== bot.id).map((o) => o.name),
                   now,
                   ask,
@@ -1835,15 +1862,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         // Triage's and the Brain keeper's parts are Shellie's: only a bot made of blocks has a form.
         if (bot.kind !== 'custom') throw new Error(BOT_REFUSALS.fixed);
         const page = textOf(bot);
-        const face = blocksOf(bot).creature;
+        // The face is the form's too: a person changes it there, and saving writes it.
         const edited: BotText = {
           name: parsed.data.name.replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX),
           job: parsed.data.job.replaceAll('\r\n', '\n'),
-          blocks: {
-            ...(parsed.data.blocks ?? blocksOf(bot)),
-            // A bot in the crew keeps its face; one that is being made has the face its form shows.
-            ...(bot.id === NEW_BOT ? {} : { creature: face }),
-          },
+          blocks: parsed.data.blocks ?? blocksOf(bot),
         };
         await d.drafts.update(project, botId, (cur0) => {
           const cur = fitted(cur0, bot);
@@ -1890,21 +1913,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         await change(project, botId, (bot, bots) => {
           const { text, base } = fitted(draft, bot);
           if (!text) throw new Error(BOT_REFUSALS.noDraft);
-          const name = text.name.replace(/\s+/g, ' ').trim();
-          const job = text.job.trim();
+          // Each part as a colleague made it, unless the draft changed it: what the page marked is what is written.
+          const saved = savedText(base, text, textOf(bot));
+          const name = saved.name.replace(/\s+/g, ' ').trim();
+          const job = saved.job.trim();
           if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
           if (job.length > JOB_MAX) throw new Error('The job is too long');
           nameFree(bots, bot.id, name);
           let blocks = bot.blocks;
-          // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
-          const untouched =
-            base !== null &&
-            sameText({ ...text, ...base, blocks: text.blocks }, base);
-          if (bot.kind === 'custom' && text.blocks && !untouched) {
-            // Checked once more: this is the page every colleague's computer will run.
-            const checked = checkBlocks(bot.id, text.blocks);
-            if (!checked.ok) throw new Error(checked.why);
-            blocks = { ...checked.blocks, creature: blocksOf(bot).creature };
+          if (bot.kind === 'custom' && saved.blocks) {
+            const page = blocksOf(bot);
+            const grant = (b: BotBlocks) =>
+              botGrant({ kind: 'custom', blocks: b });
+            if (grant(saved.blocks) === grant(page))
+              blocks = { ...page, creature: saved.blocks.creature };
+            else {
+              // Checked once more: this is the page every colleague's computer will run.
+              const checked = checkBlocks(bot.id, saved.blocks);
+              if (!checked.ok) throw new Error(checked.why);
+              blocks = { ...checked.blocks, creature: saved.blocks.creature };
+            }
           }
           // Live or practising, and since when it looks, are not the draft's to change.
           return { ...bot, name, job, ...(blocks ? { blocks } : {}) };

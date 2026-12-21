@@ -8,6 +8,7 @@ import {
 import { blocksOf, botModelLabel, type BotPage } from '../../../../shared/bots';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { andList } from '../../../../shared/text';
+import { useStore, type BotQuestion } from '../../../store';
 import { AgentPicker } from '../AgentPicker';
 import { startsWhen } from '../BotTable';
 import { inWords, trackerWords, type TrackerWords } from '../botWords';
@@ -76,10 +77,13 @@ function StepCard({
   n,
   title,
   step,
+  onChange,
 }: {
   n: number;
   title: string;
   step: Step;
+  /** Opens the bot's form on this step; left out for a bot whose steps are Shellie's. */
+  onChange?: () => void;
 }) {
   return (
     <li className="card bot-step">
@@ -88,6 +92,16 @@ function StepCard({
       </span>
       <strong>{step.what}</strong>
       <span className="muted small">{step.more}</span>
+      {onChange && (
+        <button
+          type="button"
+          className="link bot-step-change"
+          aria-label={`Change: ${title.toLowerCase()}`}
+          onClick={onChange}
+        >
+          Change
+        </button>
+      )}
     </li>
   );
 }
@@ -99,7 +113,7 @@ export function HowItWorks({
   card,
   asksOk,
   agentRef,
-  onAsk,
+  onEditOpen,
 }: {
   project: string;
   view: BotsView;
@@ -107,10 +121,19 @@ export function HowItWorks({
   /** The card that asks for the OK has the pickers, so they are not here too. */
   asksOk: boolean;
   agentRef: Ref<HTMLLIElement>;
-  /** Leads to the box to ask for a change. */
-  onAsk: () => void;
+  /** An edit of the job by hand is open: Change goes there, as leaving the page would lose it. */
+  onEditOpen: (() => void) | null;
 }) {
+  const go = useStore((s) => s.go);
   const bot = card.bot;
+  // Only a bot made of blocks is changed on its form, on the question of that step.
+  const change = (at: BotQuestion) =>
+    bot.kind === 'custom'
+      ? () =>
+          onEditOpen
+            ? onEditOpen()
+            : go({ kind: 'bot-edit', botId: bot.id, at })
+      : undefined;
   const steps = stepsOf(bot, trackerWords(view));
   const agent: ReactNode = asksOk ? (
     <>
@@ -126,8 +149,18 @@ export function HowItWorks({
     <section aria-label="How it works" className="bots-section">
       <h2 className="home-band-title">How it works</h2>
       <ol className="bot-steps">
-        <StepCard n={1} title="It starts when" step={steps.starts} />
-        <StepCard n={2} title="It reads" step={steps.reads} />
+        <StepCard
+          n={1}
+          title="It starts when"
+          step={steps.starts}
+          onChange={change('starts')}
+        />
+        <StepCard
+          n={2}
+          title="It reads"
+          step={steps.reads}
+          onChange={change('reads')}
+        />
         <li
           ref={agentRef}
           tabIndex={-1}
@@ -137,22 +170,19 @@ export function HowItWorks({
           <span className="muted small">3. This agent does the job</span>
           {agent}
         </li>
-        <StepCard n={4} title="It writes" step={steps.writes} />
+        <StepCard
+          n={4}
+          title="It writes"
+          step={steps.writes}
+          onChange={change('writes')}
+        />
       </ol>
       <p className="muted small">
         The agent is your choice, for this computer only. The rest is the same
-        for the whole team.{' '}
-        {bot.kind === 'custom' ? (
-          <>
-            To change when it starts, what it reads or what it writes,{' '}
-            <button type="button" className="link" onClick={onAsk}>
-              ask for it under The job
-            </button>
-            .
-          </>
-        ) : (
-          `When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`
-        )}
+        for the whole team
+        {bot.kind === 'custom'
+          ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
+          : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}
       </p>
     </section>
   );
