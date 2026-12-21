@@ -22,7 +22,7 @@ const notFound: Reply = { code: 127, stdout: '', stderr: 'not found' };
 
 function deps(
   replies: Record<string, Reply>,
-  o: { windows?: boolean; git?: string | null; tools?: Command } = {},
+  o: { windows?: boolean; tools?: Command } = {},
 ) {
   const calls: { key: string; timeoutMs: number }[] = [];
   let clock = 1_000_000;
@@ -34,7 +34,6 @@ function deps(
   // xcode-select probe) has them.
   const d: ToolVersionDeps = {
     platform: {
-      gitToolsProbe: o.tools ? () => o.tools as Command : undefined,
       toolCommand,
       pythonVersionArgs: () =>
         o.windows
@@ -50,7 +49,6 @@ function deps(
         ? (name: string) => macAppleStub(toolCommand, name)
         : undefined,
     } as unknown as Platform,
-    findGit: () => (o.git === undefined ? '/opt/bin/git' : o.git),
     now: () => clock,
     run: async (cmd, timeoutMs) => {
       const key = [cmd.command, ...cmd.args].join(' ');
@@ -78,12 +76,24 @@ describe('readToolVersion', () => {
     vi.useRealTimers();
   });
 
-  it('reads Node, past a login shell that prints first', async () => {
+  it('reads Go, past a login shell that prints first', async () => {
     const { d, keys } = deps({
-      'tool node --version': out('Welcome back!\nnvm: using v99\nv22.11.0\n'),
+      'tool go version': out(
+        'Welcome back!\ngo version go1.21.0 (from the profile)\ngo version go1.22.3 darwin/arm64\n',
+      ),
     });
-    expect(await readToolVersion(d, 'node')).toEqual(ok('22.11.0'));
-    expect(keys()).toEqual(['tool node --version']);
+    expect(await readToolVersion(d, 'go')).toEqual(ok('1.22.3'));
+    expect(keys()).toEqual(['tool go version']);
+  });
+
+  it('leaves git and Node to the setup check: it runs nothing for them', async () => {
+    const { d, calls } = deps({
+      'tool node --version': out('v22.11.0\n'),
+      'tool git --version': out('git version 2.45.1\n'),
+    });
+    for (const id of ['git', 'node'])
+      expect(await readToolVersion(d, id)).toEqual({ state: 'unreadable' });
+    expect(calls).toEqual([]);
   });
 
   it('reads every installed .NET SDK, preview included, the newest as its version', async () => {
@@ -245,24 +255,6 @@ describe('readToolVersion', () => {
     expect(calls[0].timeoutMs).toBeGreaterThan(TOOL_TIMEOUT_MS);
   });
 
-  it('reads git the way the setup check does, never the Mac stub', async () => {
-    const found = deps({
-      '/opt/bin/git --version': out('git version 2.45.1.windows.1\n'),
-    });
-    expect(await readToolVersion(found.d, 'git')).toEqual(
-      ok('2.45.1.windows.1'),
-    );
-    const stub = deps(
-      { 'xcode-select -p': { code: 2, stdout: '' } },
-      { git: '/usr/bin/git', tools: { command: 'xcode-select', args: ['-p'] } },
-    );
-    expect(await readToolVersion(stub.d, 'git')).toEqual({ state: 'missing' });
-    expect(stub.keys()).toEqual(['xcode-select -p']);
-    expect(await readToolVersion(deps({}, { git: null }).d, 'git')).toEqual({
-      state: 'missing',
-    });
-  });
-
   describe('Python', () => {
     it('prefers python3 on a Mac', async () => {
       const { d, keys } = deps({
@@ -418,18 +410,18 @@ describe('readToolVersion', () => {
       ),
     ).toEqual({ state: 'unreadable' });
     expect(
-      await readToolVersion(deps({ 'tool node --version': 'throw' }).d, 'node'),
+      await readToolVersion(deps({ 'tool go version': 'throw' }).d, 'go'),
     ).toEqual({ state: 'unreadable' });
   });
 
   it('gives each run five seconds, and a hang cut at the limit is unreadable', async () => {
     // The runner kills a run at its limit and resolves with code -1 and what it printed so far.
     const { d, calls } = deps({
-      'tool node --version': { code: -1, stdout: 'v22.1' },
+      'tool go version': { code: -1, stdout: 'go version go1.2' },
     });
-    expect(await readToolVersion(d, 'node')).toEqual({ state: 'unreadable' });
+    expect(await readToolVersion(d, 'go')).toEqual({ state: 'unreadable' });
     expect(calls).toEqual([
-      { key: 'tool node --version', timeoutMs: TOOL_TIMEOUT_MS },
+      { key: 'tool go version', timeoutMs: TOOL_TIMEOUT_MS },
     ]);
     expect(TOOL_TIMEOUT_MS).toBe(5000);
   });
@@ -456,14 +448,6 @@ describe('readToolVersion', () => {
     expect(keys()).toHaveLength(2);
   });
 
-  it('cuts a hung git the same way', async () => {
-    vi.useFakeTimers();
-    const { d } = deps({ '/opt/bin/git --version': 'hang' });
-    const read = readToolVersion(d, 'git');
-    await vi.advanceTimersByTimeAsync(TOOL_TIMEOUT_MS + TOOL_GRACE_MS);
-    expect(await read).toEqual({ state: 'unreadable' });
-  });
-
   it('keeps an unreadable answer two minutes for a plain read, never for a fresh one', async () => {
     const { d, keys, later } = deps({
       'tool docker --version': out('podman version 4.9.3\n'),
@@ -480,10 +464,12 @@ describe('readToolVersion', () => {
   });
 
   it('forgets a kept answer when told (the setup check found the tool changed)', async () => {
-    const { d, keys } = deps({ 'tool node --version': out('v22.1.0\n') });
-    await readToolVersion(d, 'node');
-    forgetToolVersion(d, 'node');
-    await readToolVersion(d, 'node');
+    const { d, keys } = deps({
+      'tool az version --output json': out('{"azure-cli": "2.61.0"}\n'),
+    });
+    await readToolVersion(d, 'az');
+    forgetToolVersion(d, 'az');
+    await readToolVersion(d, 'az');
     expect(keys()).toHaveLength(2);
   });
 
@@ -496,21 +482,21 @@ describe('readToolVersion', () => {
 
   it('keeps a result for ten minutes per tool, and reads again when asked', async () => {
     const { d, keys, later } = deps({
-      'tool node --version': out('v22.1.0\n'),
+      'tool dotnet --list-sdks': out('8.0.404 [/usr/local/share/dotnet/sdk]\n'),
       'tool go version': out('go version go1.22.3 linux/amd64\n'),
     });
-    await readToolVersion(d, 'node');
+    await readToolVersion(d, 'dotnet');
     await readToolVersion(d, 'go');
     later(9 * 60_000);
-    await readToolVersion(d, 'node');
-    expect(keys()).toEqual(['tool node --version', 'tool go version']);
-    await readToolVersion(d, 'node', { fresh: true });
+    await readToolVersion(d, 'dotnet');
+    expect(keys()).toEqual(['tool dotnet --list-sdks', 'tool go version']);
+    await readToolVersion(d, 'dotnet', { fresh: true });
     expect(keys()).toHaveLength(3);
     later(9 * 60_000); // 9 minutes after the fresh read: still kept
-    await readToolVersion(d, 'node');
+    await readToolVersion(d, 'dotnet');
     expect(keys()).toHaveLength(3);
     later(2 * 60_000);
-    await readToolVersion(d, 'node');
+    await readToolVersion(d, 'dotnet');
     expect(keys()).toHaveLength(4);
     // A missing tool is kept too: a stub is not asked again every time.
     await readToolVersion(d, 'docker');
@@ -519,10 +505,12 @@ describe('readToolVersion', () => {
   });
 
   it('shares one run between reads that arrive together', async () => {
-    const { d, keys } = deps({ 'tool node --version': out('v22.1.0\n') });
+    const { d, keys } = deps({
+      'tool go version': out('go version go1.22.3 linux/amd64\n'),
+    });
     const [a, b] = await Promise.all([
-      readToolVersion(d, 'node'),
-      readToolVersion(d, 'node'),
+      readToolVersion(d, 'go'),
+      readToolVersion(d, 'go'),
     ]);
     expect(a).toEqual(b);
     expect(keys()).toHaveLength(1);

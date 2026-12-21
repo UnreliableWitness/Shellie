@@ -6,6 +6,7 @@ import {
   probeAz,
   probeGit,
   probeGitIdentity,
+  nodeVersion,
   probeNode,
 } from './probes';
 import type { ProbeDeps } from './probes';
@@ -208,6 +209,18 @@ describe('probeNode', () => {
       const { d } = deps({ 'tool node --version': r });
       expect((await probeNode(d)).state).toBe('unknown');
     }
+  });
+});
+
+describe('nodeVersion', () => {
+  it("reads Node's version from the check's detail; null without one", () => {
+    expect(nodeVersion('Node 22.1.0, npm 10')).toBe('22.1.0');
+    expect(nodeVersion('Node v20.0.0')).toBe('20.0.0');
+    expect(nodeVersion('Node 23.0.0-nightly2024, npm 10.2.4')).toBe(
+      '23.0.0-nightly2024',
+    );
+    for (const detail of [null, '', 'npm 10.2.4', 'Node', '22.1.0'])
+      expect(nodeVersion(detail), String(detail)).toBeNull();
   });
 });
 

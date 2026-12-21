@@ -98,6 +98,10 @@ export const nodeMajor = (detail: string | null): number | null => {
   return major === undefined ? null : Number(major);
 };
 
+/** The version in the Node check's detail ("Node 22.1.0, npm 10.0.0" gives 22.1.0); null without one. */
+export const nodeVersion = (detail: string | null): string | null =>
+  /^Node v?(\d+(?:\.\d+)+[^\s,]*)/.exec(detail ?? '')?.[1] ?? null;
+
 export async function probeNode(d: ProbeDeps): Promise<Result> {
   const node = await attempt(d, d.platform.toolCommand('node', ['--version']));
   if (!node) return { id: 'node', state: 'unknown', detail: null };

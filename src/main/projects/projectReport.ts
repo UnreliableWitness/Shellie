@@ -41,10 +41,12 @@ import {
 import {
   isProblem,
   type SetupCheck,
+  type SetupCheckId,
   type SetupReport,
 } from '../../shared/setup';
 import type { Repo } from '../../shared/types';
 import { readShelliePages, type ShelliePages } from '../brain/project/pages';
+import { nodeVersion } from '../setup/probes';
 import { sameName, trackerSentence } from './projectTracker';
 import {
   REMOTE_LATE,
@@ -86,10 +88,10 @@ export type ProjectReportDeps = {
   /** How each of the brain's bots stands on this computer (`botHere`), by id; a bot with no page is absent. */
   bots: (brain: ReportBrain) => Promise<Record<string, BotHere>>;
   /**
-   * "Check again": the setup check probes the connection's sign-in line again (`recheck('ado:<id>')`) and gives its
-   * report. Absent: the cached line is used.
+   * "Check again": the setup check probes one of its lines again (`recheck`) and gives its report: the connection's
+   * sign-in (`ado:<id>`), and Git and Node when a repository here needs them. Absent: the cached lines are used.
    */
-  recheckSignIn?: (connectionId: string) => Promise<SetupReport>;
+  recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
   tools: ToolVersionDeps;
   now: () => number;
@@ -440,20 +442,44 @@ const checkable = (n: Need): { tool: KnownTool; range: string } | null => {
   return tool && parseRange(n.range) ? { tool, range: n.range } : null;
 };
 
+/** The table's tools the repositories need, by id, each once. */
+const toolIds = (repos: PageRepo[]): string[] =>
+  [
+    ...new Set(
+      repos.flatMap((r) => r.needs.flatMap((n) => checkable(n)?.tool.id ?? [])),
+    ),
+  ].sort();
+
 /**
- * The versions of the table's tools the repositories that are here need, each read once, `atOnce` at a time. When the
- * part runs out of time, the tools already read keep their answer; the others are not in the map.
+ * Git and Node: the setup check reads them (`probeGit`, `probeNode`), so their versions come from its lines, by how
+ * each line says its version. They are never read a second time beside it.
+ */
+const FROM_SETUP: Record<string, (detail: string | null) => string | null> = {
+  git: (detail) => detail,
+  node: nodeVersion,
+};
+
+/** A tool's version as the setup check's line says it; no line, or one without a version, could not be checked. */
+function setupVersion(setup: SetupReport | null, id: string): ToolVersion {
+  const c = lineOf(setup, id);
+  const version = c?.state === 'ok' ? FROM_SETUP[id](c.detail) : null;
+  if (version) return { state: 'ok', version };
+  return c?.state === 'missing'
+    ? { state: 'missing' }
+    : { state: 'unreadable' };
+}
+
+/**
+ * The versions of the table's tools the repositories that are here need, each read once, `atOnce` at a time, apart
+ * from Git and Node (`FROM_SETUP`). When the part runs out of time, the tools already read keep their answer; the
+ * others are not in the map.
  */
 async function readTools(
   d: ProjectReportDeps,
   repos: PageRepo[],
   o: { fresh: boolean; atOnce: number },
 ): Promise<Map<string, ToolVersion>> {
-  const ids = [
-    ...new Set(
-      repos.flatMap((r) => r.needs.flatMap((n) => checkable(n)?.tool.id ?? [])),
-    ),
-  ].sort();
+  const ids = toolIds(repos).filter((id) => !Object.hasOwn(FROM_SETUP, id));
   const got = new Map<string, ToolVersion>();
   if (!ids.length) return got;
   await timed(
@@ -504,7 +530,9 @@ function needLines(
     const { tool, range } = can;
     const words = rangeWords(range);
     const needs = `${p.name} needs ${tool.name}${words === 'any version' ? '' : ` ${words}`}.`;
-    const v = versions.get(tool.id);
+    const v = Object.hasOwn(FROM_SETUP, tool.id)
+      ? setupVersion(setup, tool.id)
+      : versions.get(tool.id);
     const link = { kind: 'get-tool' as const, toolId: tool.id };
     if (v?.state === 'ok') {
       // Several side by side (the .NET SDKs): it holds when any does, and names the newest that does; else the newest.
@@ -724,9 +752,9 @@ type Built = {
 
 /**
  * A brain's project report, built now; null when the brain is gone (or archived, or its connection is) or has no
- * project page. Never throws. `fresh`: the person asks again, so the tracker's sign-in is checked again and the
- * tools are read again. `asked`: a build a person asked for, which sends the telemetry event (a rebuild from an event
- * does not).
+ * project page. Never throws. `fresh`: the person asks again, so the setup check probes the tracker's sign-in (and
+ * Git and Node, when needed) again and the other tools are read again. `asked`: a build a person asked for, which
+ * sends the telemetry event (a rebuild from an event does not).
  */
 export async function buildProjectReport(
   d: ProjectReportDeps,
@@ -756,13 +784,23 @@ async function build(
       .then((s) => ({ s: s ?? null, notYet: s == null }))
       .catch(() => ({ s: null, notYet: false }));
   // "Check again": the sign-in is checked anew first (its own time limit); one that cannot be is "could not be checked".
-  const recheck = o.fresh ? d.recheckSignIn : undefined;
+  const rechecked: { last: SetupReport | null } = { last: null };
+  const recheckSetup = d.recheckSetup;
+  const recheck =
+    o.fresh && recheckSetup
+      ? (id: SetupCheckId) =>
+          timed(() => recheckSetup(id), partMs).then((r) => {
+            // Each applies its line to the setup check's newest report: the last one back holds them all.
+            if (r) rechecked.last = r;
+            return r;
+          })
+      : undefined;
   const setupRead: Promise<{
     setup: SetupReport | null;
     signIn: SetupReport | null;
     notYet: boolean;
   }> = recheck
-    ? timed(() => recheck(connectionId), partMs).then(async (r) => {
+    ? recheck(`ado:${connectionId}`).then(async (r) => {
         if (r) return { setup: r, signIn: r, notYet: false };
         const c = await cached();
         return { setup: c.s, signIn: null, notYet: c.notYet };
@@ -866,14 +904,21 @@ async function build(
   const present = repoLines.filter((r) => r.here).map((r) => r.p);
   const withRepo = (l: ReportLine, repoIds: string[] | undefined): ReportLine =>
     repoIds?.length ? { ...l, repoIds } : l;
-  const [versions, { setup, signIn, notYet }, bots] = await Promise.all([
+  // Check again: the setup check probes Git and Node again too when a repository here needs them, beside the sign-in.
+  const fromSetup = toolIds(present).filter((id) =>
+    Object.hasOwn(FROM_SETUP, id),
+  );
+  const [versions, read, bots] = await Promise.all([
     readTools(d, present, {
       fresh: !!o.fresh,
       atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
     }),
     setupRead,
     facts.bots.length ? botStates(d, brain) : null,
+    recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
   ]);
+  const { signIn, notYet } = read;
+  const setup = rechecked.last ?? read.setup;
   const lines: ReportLine[] = [
     pagesFit,
     checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),
@@ -972,7 +1017,7 @@ export function createProjectReports(d: ProjectReportDeps) {
 
   /** Set at quit: no timer starts a build any more. */
   let disposed = false;
-  /** The setup check's report last heard: which of its tool lines changed. */
+  /** The setup check's report last heard: whether its Azure CLI line changed. */
   let setupHeard: SetupReport | null = null;
 
   const apply = (brainId: string, k: Kept, seq: number, b: Built) => {
@@ -1186,16 +1231,16 @@ export function createProjectReports(d: ProjectReportDeps) {
      * of it changed are rebuilt. One a fresh build is making is compared when that build ends (once, plain).
      */
     setupChanged(setup: SetupReport): void {
-      for (const id of SETUP_TOOLS) {
-        const was = setupHeard?.checks.find((c) => c.id === id);
-        const now = setup.checks.find((c) => c.id === id);
-        if (
-          setupHeard &&
-          JSON.stringify([was?.state, was?.detail]) !==
-            JSON.stringify([now?.state, now?.detail])
-        )
-          tried(() => forgetToolVersion(d.tools, id));
-      }
+      // The Azure CLI's line says its account, not its version, which the tool reader keeps: forgotten when the line
+      // changed. Git and Node are read from the lines themselves (`setupPrint` rebuilds for them).
+      const was = lineOf(setupHeard, 'az');
+      const now = lineOf(setup, 'az');
+      if (
+        setupHeard &&
+        JSON.stringify([was?.state, was?.detail]) !==
+          JSON.stringify([now?.state, now?.detail])
+      )
+        tried(() => forgetToolVersion(d.tools, 'az'));
       setupHeard = setup;
       for (const [id, k] of kept) {
         if (k.connectionId === null) continue;

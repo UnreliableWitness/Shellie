@@ -85,7 +85,7 @@ const goodSetup = () =>
     check('claude', 'ok', '1.0.0'),
     check('opencode', 'missing'),
     check('copilot', 'missing'),
-    check('node', 'ok', '22.3.0'),
+    check('node', 'ok', 'Node 22.3.0, npm 10.8.0'),
     check(`ado:${CONN}`, 'ok', 'contoso/Shop'),
   );
 
@@ -131,7 +131,7 @@ type Setup = {
   fetches?: Record<string, FetchState>;
   setup?: SetupReport | null;
   bots?: Record<string, BotHere>;
-  recheck?: () => Promise<SetupReport>;
+  recheck?: (id: string) => Promise<SetupReport>;
   outputs?: Outputs;
   brain?: { id: string; path: string; connectionId: string } | null;
 };
@@ -174,11 +174,10 @@ function deps(s: Setup = {}) {
     fetchStates: () => s.fetches ?? {},
     setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
     bots: vi.fn(async () => s.bots ?? {}),
-    ...(s.recheck && { recheckSignIn: s.recheck }),
+    ...(s.recheck && { recheckSetup: s.recheck }),
     tools: {
       run,
       platform: fakePlatform,
-      findGit: () => '/usr/bin/git',
       now: () => 0,
     },
     now: () => Date.parse('2026-12-21T12:00:00.000Z'),
@@ -222,9 +221,6 @@ describe('buildProjectReport', () => {
       }),
       repos: [repo({ id: 'r1', path: api })],
       remotes: { api: `${API}.git` },
-      outputs: {
-        'node --version': { code: 0, stdout: 'v22.3.0\n', stderr: '' },
-      },
     });
     const r = await buildProjectReport(d, BRAIN, { asked: true });
     expect(r?.lines.map((l) => [l.id, l.state])).toEqual([
@@ -560,15 +556,11 @@ describe('buildProjectReport', () => {
           { tool: 'node', range: '22' },
         ]),
       });
-      const outputs = {
-        'node --version': { code: 0, stdout: 'v22.3.0', stderr: '' },
-      };
       const a = await buildProjectReport(
         deps({
           pages,
           repos: [repo({ id: 'r1', path: api })],
           remotes: { api: fork },
-          outputs,
         }).d,
         CONN,
       );
@@ -590,7 +582,6 @@ describe('buildProjectReport', () => {
             repo({ id: 'r1', path: api, acceptedRemote: 'github.com/me/api' }),
           ],
           remotes: { api: fork },
-          outputs,
         }).d,
         CONN,
       );
@@ -607,7 +598,6 @@ describe('buildProjectReport', () => {
             repo({ id: 'r1', path: api, acceptedRemote: 'github.com/old/api' }),
           ],
           remotes: { api: fork },
-          outputs,
         }).d,
         CONN,
       );
@@ -713,18 +703,22 @@ describe('buildProjectReport', () => {
         pages: pagesOf(projectFacts(), {
           'wiki/shellie-repo-api.md': repoPage(API, [
             { tool: 'go', range: '1.22' },
-            { tool: 'node', range: '22' },
+            { tool: 'docker', range: '27' },
           ]),
         }),
         repos: [repo({ id: 'r1', path: api })],
         remotes: { api: API },
         outputs: {
           'go version': new Promise(() => {}),
-          'node --version': { code: 0, stdout: 'v22.1.0', stderr: '' },
+          'docker --version': {
+            code: 0,
+            stdout: 'Docker version 27.0.3, build 7d4bcd8',
+            stderr: '',
+          },
         },
       });
       const r = await buildProjectReport(d, BRAIN);
-      expect(line(r, `need:${API_ID}:node`).state).toBe('ok');
+      expect(line(r, `need:${API_ID}:docker`).state).toBe('ok');
       expect(line(r, `need:${API_ID}:go`).state).toBe('unknown');
     });
 
@@ -875,6 +869,114 @@ describe('buildProjectReport', () => {
       });
     });
 
+    it('Git and Node come from the setup check’s lines, never run a second time', async () => {
+      const base = await twoRepos(
+        [
+          { tool: 'node', range: '22' },
+          { tool: 'git', range: '2.40' },
+        ],
+        [],
+      );
+      const { d, ran } = deps({
+        ...base,
+        setup: setupWith(
+          check('git', 'ok', '2.45.1.windows.1'),
+          check('claude', 'ok'),
+          check('node', 'ok', 'Node 22.1.0, npm 10.0.0'),
+          check(`ado:${CONN}`, 'ok'),
+        ),
+        // Another answer than the setup check's: never asked.
+        outputs: {
+          'node --version': { code: 0, stdout: 'v20.0.0', stderr: '' },
+          '/usr/bin/git --version': {
+            code: 0,
+            stdout: 'git version 2.30.0',
+            stderr: '',
+          },
+        },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+        state: 'ok',
+        text: 'api needs Node 22 or newer. This computer has 22.1.0.',
+      });
+      expect(line(r, `need:${API_ID}:git`)).toMatchObject({
+        state: 'ok',
+        text: 'api needs Git 2.40 or newer. This computer has 2.45.1.windows.1.',
+      });
+      expect(ran).toEqual([]);
+    });
+
+    it('a missing Git line: its setup fix; a line that could not be checked, or no report: could not be checked', async () => {
+      const base = await twoRepos([{ tool: 'git', range: '2' }], []);
+      const need = async (setup: SetupReport | null) =>
+        line(
+          await buildProjectReport(deps({ ...base, setup }).d, BRAIN),
+          `need:${API_ID}:git`,
+        );
+      expect(
+        await need(setupWith(check('git', 'missing'), check('claude', 'ok'))),
+      ).toMatchObject({
+        state: 'missing',
+        text: 'api needs Git 2 or newer. Git is not on this computer.',
+        fix: { kind: 'setup-fix', checkId: 'git' },
+      });
+      const unknown = {
+        state: 'unknown',
+        text: 'api needs Git 2 or newer. Its version here could not be checked.',
+        fix: null,
+      };
+      expect(
+        await need(setupWith(check('git', 'unknown'), check('claude', 'ok'))),
+      ).toMatchObject(unknown);
+      // Ok without a version says nothing to compare.
+      expect(
+        await need(setupWith(check('git', 'ok'), check('claude', 'ok'))),
+      ).toMatchObject(unknown);
+      expect(await need(null)).toMatchObject(unknown);
+    });
+
+    it('Check again asks the setup check for Git and Node again when a repository here needs them', async () => {
+      const base = await twoRepos(
+        [
+          { tool: 'node', range: '22' },
+          { tool: 'go', range: '1' },
+        ],
+        [{ tool: 'git', range: '2' }],
+      );
+      // As the setup check does: each recheck applies its line to the newest report. Node was updated since the cached one.
+      let newest = goodSetup();
+      const recheck = vi.fn(async (id: string) => {
+        if (id === 'node')
+          newest = setupWith(
+            ...newest.checks.map((c) =>
+              c.id === 'node' ? { ...c, detail: 'Node 23.1.0, npm 10.8.0' } : c,
+            ),
+          );
+        return newest;
+      });
+      const { d } = deps({ ...base, recheck });
+      expect(
+        line(await buildProjectReport(d, BRAIN), `need:${API_ID}:node`).text,
+      ).toMatch(/has 22\.3\.0\.$/);
+      expect(recheck).not.toHaveBeenCalled();
+      const r = await buildProjectReport(d, BRAIN, { fresh: true });
+      expect(recheck.mock.calls.map(([id]) => id).sort()).toEqual([
+        `ado:${CONN}`,
+        'git',
+        'node',
+      ]);
+      expect(line(r, `need:${API_ID}:node`).text).toMatch(/has 23\.1\.0\.$/);
+
+      // No repository here needs them: only the sign-in.
+      const other = await twoRepos([{ tool: 'go', range: '1' }], []);
+      const none = vi.fn(async () => goodSetup());
+      await buildProjectReport(deps({ ...other, recheck: none }).d, BRAIN, {
+        fresh: true,
+      });
+      expect(none.mock.calls).toEqual([[`ado:${CONN}`]]);
+    });
+
     it('a tool outside the table is never run', async () => {
       const base = await twoRepos(
         [
@@ -898,13 +1000,13 @@ describe('buildProjectReport', () => {
     it('each tool is read once for every repository that needs it, a few at a time', async () => {
       const base = await twoRepos(
         [
-          { tool: 'node', range: '22' },
+          { tool: 'docker', range: '22' },
           { tool: 'go', range: '1' },
           { tool: 'java', range: '17' },
-          { tool: 'docker', range: '20' },
+          { tool: 'az', range: '2' },
         ],
         [
-          { tool: 'node', range: '20' },
+          { tool: 'docker', range: '20' },
           { tool: 'dotnet', range: '8' },
         ],
       );
@@ -920,20 +1022,20 @@ describe('buildProjectReport', () => {
       });
       await buildProjectReport(d, BRAIN);
       const commands = run.mock.calls.map(([c]) => c.command);
-      expect(commands.filter((c) => c === 'node')).toHaveLength(1);
+      expect(commands.filter((c) => c === 'docker')).toHaveLength(1);
       expect(most).toBeLessThanOrEqual(3);
     });
 
     it('a tool read that hangs past the part’s limit: could not be checked, the rest still arrives', async () => {
-      const base = await twoRepos([{ tool: 'node', range: '22' }], []);
+      const base = await twoRepos([{ tool: 'go', range: '1.22' }], []);
       const { d } = deps({
         ...base,
-        outputs: { 'node --version': new Promise(() => {}) },
+        outputs: { 'go version': new Promise(() => {}) },
       });
       const r = await buildProjectReport(d, BRAIN);
-      expect(line(r, `need:${API_ID}:node`)).toMatchObject({
+      expect(line(r, `need:${API_ID}:go`)).toMatchObject({
         state: 'unknown',
-        text: 'api needs Node 22 or newer. Its version here could not be checked.',
+        text: 'api needs Go 1.22 or newer. Its version here could not be checked.',
       });
       expect(line(r, 'agent').state).toBe('ok');
     });
@@ -1119,7 +1221,7 @@ describe('buildProjectReport', () => {
     d.bots = () => {
       throw new Error('boom');
     };
-    d.recheckSignIn = undefined;
+    d.recheckSetup = undefined;
     d.fetchStates = () => {
       throw new Error('boom');
     };
@@ -1211,7 +1313,6 @@ describe('createProjectReports', () => {
         repo({ id: 'own', path: own }),
       ],
       remotes: { api: API, 'api-copy': API },
-      outputs: { 'node --version': { code: 0, stdout: 'v18.0.0', stderr: '' } },
     });
     const r = await buildProjectReport(d, BRAIN, { asked: true });
     expect(line(r, `repo:${API_ID}`).repoIds).toEqual(['own', 'managed']);
@@ -1223,12 +1324,14 @@ describe('createProjectReports', () => {
     const { d, run } = deps({
       pages: pagesOf(projectFacts(), {
         'wiki/shellie-repo-api.md': repoPage(API, [
-          { tool: 'node', range: '22' },
+          { tool: 'go', range: '1.22' },
         ]),
       }),
       repos: [repo({ id: 'r1', path: api })],
       remotes: { api: API },
-      outputs: { 'node --version': { code: 0, stdout: 'v22.0.0', stderr: '' } },
+      outputs: {
+        'go version': { code: 0, stdout: 'go version go1.22.3 x', stderr: '' },
+      },
     });
     const reports = createProjectReports(d);
     const [a, b] = await Promise.all([
@@ -1237,7 +1340,7 @@ describe('createProjectReports', () => {
     ]);
     expect(b).toBe(a);
     expect(run).toHaveBeenCalledTimes(1);
-    // Tool versions are kept: a rebuild does not run node again.
+    // Tool versions are kept: a rebuild does not run go again.
     reports.changed(BRAIN);
     await vi.waitFor(() => expect(reports.kept(BRAIN)).not.toBe(a));
     expect(run).toHaveBeenCalledTimes(1);
@@ -1311,7 +1414,7 @@ describe('createProjectReports', () => {
     const { d, changed, events, run } = deps({
       pages: pagesOf(projectFacts({ bots: ['triage'] }), {
         'wiki/shellie-repo-api.md': repoPage(API, [
-          { tool: 'node', range: '22' },
+          { tool: 'go', range: '1.22' },
         ]),
       }),
       repos: [repo({ id: 'r1', path: api })],
@@ -1425,7 +1528,7 @@ describe('createProjectReports', () => {
     expect(line(await reports.report(BRAIN), 'sign-in').state).toBe('refused');
     expect(recheck).not.toHaveBeenCalled();
     const fixed = await reports.report(BRAIN, { fresh: true });
-    expect(recheck).toHaveBeenCalledWith(CONN);
+    expect(recheck).toHaveBeenCalledWith(`ado:${CONN}`);
     expect(line(fixed, 'sign-in').state).toBe('ok');
     recheck.mockImplementation(() => new Promise(() => {}));
     const late = await reports.report(BRAIN, { fresh: true });
@@ -1546,7 +1649,6 @@ describe('process cost', () => {
       repos: [repo({ id: 'r1', path: api }), repo({ id: 'r2', path: web })],
       remotes: { api: API, web: WEB },
       outputs: {
-        'node --version': { code: 0, stdout: 'v22.1.0', stderr: '' },
         // Runs, says nothing like a version: unreadable.
         'az version --output json': { code: 0, stdout: '{}', stderr: '' },
       },
@@ -1632,15 +1734,15 @@ describe('process cost', () => {
   it('repeated Check again: each reads again at once, and only the report asked for', async () => {
     const t = await costly();
     // The sign-in's re-probe tells every report that the setup check changed, as main's broadcast does.
-    t.d.recheckSignIn = async () => {
+    t.d.recheckSetup = async () => {
       const r = goodSetup();
       reportsHear(t.reports, 'setup:changed', r);
       return r;
     };
     for (let i = 0; i < 3; i++) await t.reports.report('b1', { fresh: true });
     await t.quiet();
-    // Three builds of b1 (node and az read each time), none of b2.
-    expect(t.since()).toEqual({ builds: 3, gitRemotes: 6, tools: 6 });
+    // Three builds of b1 (az read each time; Node is the setup check's), none of b2.
+    expect(t.since()).toEqual({ builds: 3, gitRemotes: 6, tools: 3 });
   });
 
   it('the New task screen’s background build waits, then reads one tool at a time', async () => {
@@ -1659,7 +1761,7 @@ describe('process cost', () => {
     const t = deps({
       pages: pagesOf(projectFacts(), {
         'wiki/shellie-repo-api.md': repoPage(API, [
-          { tool: 'node', range: '22' },
+          { tool: 'java', range: '17' },
           { tool: 'go', range: '1' },
           { tool: 'docker', range: '1' },
         ]),
@@ -1668,7 +1770,7 @@ describe('process cost', () => {
       remotes: { api: API },
     });
     const outputs: Record<string, () => Promise<unknown>> = {
-      'node --version': () => slow('v22.1.0'),
+      'java -version': () => slow('openjdk version "17.0.11" 2024-04-16'),
       'go version': () => slow('go version go1.22.0 x'),
       'docker --version': () => slow('Docker version 27.0.0, build x'),
     };
@@ -1688,31 +1790,41 @@ describe('process cost', () => {
 
   it('a tool the setup check found changed is read again, and only reports whose setup lines changed are rebuilt', async () => {
     const t = await costly();
-    const node = () =>
-      t.run.mock.calls.filter((c) => c[0].command === 'node').length;
-    const before = node();
+    const az = () =>
+      t.run.mock.calls.filter((c) => c[0].command === 'az').length;
+    const before = az();
+    // As main's setup check does: its last report is the one it tells.
+    let current = goodSetup();
+    t.d.setup = async () => current;
+    const tell = (s: SetupReport) => {
+      current = s;
+      t.reports.setupChanged(s);
+    };
     // The same lines again (another connection's line moved): nothing is rebuilt.
-    t.reports.setupChanged(
-      setupWith(...goodSetup().checks, check('ado:c9', 'refused')),
-    );
+    tell(setupWith(...goodSetup().checks, check('ado:c9', 'refused')));
     await t.quiet();
     expect(t.since().builds).toBe(0);
-    // Node was installed or updated: read again, and every report that reads Node's line is rebuilt.
-    t.reports.setupChanged(
-      setupWith(
-        ...goodSetup().checks.map((c) =>
-          c.id === 'node' ? { ...c, detail: '23.0.0' } : c,
-        ),
+    // Node was updated: every report that reads Node's line is rebuilt from it, and no tool runs.
+    const nodeNew = setupWith(
+      ...goodSetup().checks.map((c) =>
+        c.id === 'node' ? { ...c, detail: 'Node 23.0.0, npm 10.8.0' } : c,
       ),
     );
+    tell(nodeNew);
     await t.quiet();
-    expect(t.since().builds).toBe(2);
-    expect(node()).toBe(before + 1);
+    expect(t.since()).toMatchObject({ builds: 2, tools: 0 });
+    expect(line(t.reports.kept('b1'), `need:${API_ID}:node`).text).toMatch(
+      /This computer has 23\.0\.0\.$/,
+    );
+    // The Azure CLI was signed in: its line says the account, not the version, so its kept version is read again.
+    tell(setupWith(...nodeNew.checks, check('az', 'ok', 'me@contoso.com')));
+    await t.quiet();
+    expect(t.since().builds).toBe(4);
+    expect(az()).toBe(before + 1);
   });
 
   it('one Check again whose sign-in re-probe tells every report: exactly one fresh build, no loop', async () => {
     const t = await costly();
-    let rechecks = 0;
     // The sign-in was refused before; the re-probe finds it fixed and, as main's broadcast does, tells the reports.
     t.d.setup = async () =>
       setupWith(
@@ -1720,15 +1832,17 @@ describe('process cost', () => {
           c.id === `ado:${CONN}` ? { ...c, state: 'refused' as const } : c,
         ),
       );
-    t.d.recheckSignIn = async () => {
-      rechecks++;
+    const rechecks: string[] = [];
+    t.d.recheckSetup = async (id) => {
+      rechecks.push(id);
       const r = goodSetup();
       reportsHear(t.reports, 'setup:changed', r);
       return r;
     };
     await t.reports.report('b1', { fresh: true });
     await t.quiet();
-    expect(rechecks).toBe(1);
+    // The sign-in, and Node for the repository that needs it.
+    expect(rechecks.sort()).toEqual([`ado:${CONN}`, 'node']);
     // The fresh build read the newest setup itself: no plain rebuild of b1. b2 (another connection) reads the same
     // agent and tool lines, unchanged: nothing.
     expect(t.since().builds).toBe(1);
@@ -1737,8 +1851,8 @@ describe('process cost', () => {
   it('a setup change during a Check again that the build did not read gives one plain rebuild after it', async () => {
     const t = await costly();
     let release: () => void = () => {};
-    t.d.recheckSignIn = async () => {
-      await new Promise<void>((r) => (release = r));
+    t.d.recheckSetup = async (id) => {
+      if (id === `ado:${CONN}`) await new Promise<void>((r) => (release = r));
       return goodSetup();
     };
     const asked = t.reports.report('b1', { fresh: true });
@@ -1747,7 +1861,7 @@ describe('process cost', () => {
     // Node was installed meanwhile: a line the fresh build will not have read.
     const nodeNew = setupWith(
       ...goodSetup().checks.map((c) =>
-        c.id === 'node' ? { ...c, detail: '23.0.0' } : c,
+        c.id === 'node' ? { ...c, detail: 'Node 23.0.0, npm 10.8.0' } : c,
       ),
     );
     t.reports.setupChanged(goodSetup());
