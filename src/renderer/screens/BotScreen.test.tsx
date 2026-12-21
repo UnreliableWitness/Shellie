@@ -25,6 +25,7 @@ import {
 } from '../test-helpers/botFixtures';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
+import { shareWords } from '../components/bots/cockpit/Figures';
 import { BotScreen } from './BotScreen';
 
 const P = PROJECT_ID;
@@ -95,7 +96,9 @@ const practising = (over: Partial<BotCard> = {}) =>
 
 describe('the head and the state', () => {
   it('a live bot: who it is, what it does now, and its three parts', async () => {
-    show(botsView({ lastLook: Date.now() - 3 * 60_000 }));
+    const looked = new Date();
+    looked.setHours(0, 1);
+    show(botsView({ lastLook: looked.getTime() }));
     render(<BotScreen botId="triage" />);
     expect(
       await screen.findByRole('heading', { name: 'Triage' }),
@@ -105,7 +108,7 @@ describe('the head and the state', () => {
     expect(s.getByText('Live.').parentElement).toHaveTextContent(
       'Live. It posts what it finds, for the whole team to see.',
     );
-    expect(s.getByText('Nothing new, looked 3 minutes ago.')).toBeVisible();
+    expect(s.getByText('Nothing new, looked at 00:01.')).toBeVisible();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'Overview',
       'The job',
@@ -195,7 +198,7 @@ describe('the head and the state', () => {
       { 'bot:stop': () => undefined },
     );
     render(<BotScreen botId="triage" />);
-    expect(await screen.findByText(/It is being tried now/)).toBeVisible();
+    expect(await screen.findByText(/It is being tried on #418/)).toBeVisible();
     await click('Stop');
     expect(callsOf(tried.calls, 'bot:stop')).toEqual([[]]);
   });
@@ -349,6 +352,79 @@ describe('the head and the state', () => {
   });
 });
 
+describe('live or practising is the team’s', () => {
+  const live = 'For the team it is live.';
+  const cards: [string, BotsView][] = [
+    ['off here', botsView({ bots: [botCard({ state: 'off-here' })] })],
+    [
+      'bots off',
+      botsOff({ bots: [botCard({ state: 'not-on', allowed: true })] }),
+    ],
+    ['needs an OK', botsView({ bots: [botCard({ state: 'needs-tick' })] })],
+    [
+      'no agent',
+      botsView({
+        bots: [botCard({ hold: { why: 'agent-off', reason: 'x' } })],
+      }),
+    ],
+    ['live here', botsView()],
+  ];
+  it.each(cards)(
+    'a live bot can be put back to practising where it is %s',
+    async (_name, view) => {
+      const api = show(view, { 'bot:shadow': () => undefined });
+      render(<BotScreen botId="triage" tab="may" />);
+      const t = await region('Live or practising');
+      expect(t.getByText(new RegExp(live))).toBeVisible();
+      expect(t.getByText('for the whole team')).toBeVisible();
+      await userEvent.click(
+        t.getByRole('button', { name: 'Back to practising' }),
+      );
+      expect(callsOf(api.calls, 'bot:shadow')).toEqual([['triage', true]]);
+    },
+  );
+  it('says so on top in the states that do not', async () => {
+    for (const [name, view] of cards.slice(0, 4)) {
+      show(view);
+      const r = render(<BotScreen botId="triage" />);
+      expect(await screen.findByText(new RegExp(live)), name).toBeVisible();
+      r.unmount();
+    }
+    show(botsView({ bots: [practising({ state: 'off-here' })] }));
+    render(<BotScreen botId="scope-guard" />);
+    expect(
+      (await stands()).getByText('For the team it is practising.'),
+    ).toBeVisible();
+  });
+  it('going live from there asks once more, and says a refusal there', async () => {
+    const api = show(botsView({ bots: [practising({ state: 'off-here' })] }), {
+      'bot:shadow': refuse('The brain is busy'),
+    });
+    render(<BotScreen botId="scope-guard" tab="may" />);
+    const t = await region('Live or practising');
+    await userEvent.click(
+      t.getByRole('button', { name: 'Go live for the team' }),
+    );
+    expect(callsOf(api.calls, 'bot:shadow')).toEqual([]);
+    await userEvent.click(t.getByRole('button', { name: 'Go live' }));
+    expect(await t.findByRole('alert')).toHaveTextContent('The brain is busy');
+  });
+  it('the question closes when a colleague changed the state meanwhile', async () => {
+    const before = botsView({ bots: [practising()] });
+    const api = show(before);
+    render(<BotScreen botId="scope-guard" />);
+    await screen.findByText('Practising.');
+    await click('Go live for the team');
+    api.update(botsView({ bots: [guardCard()] }));
+    await screen.findByText('Live.');
+    api.update(before);
+    await screen.findByText('Practising.');
+    expect(
+      screen.queryByRole('group', { name: 'Go live for the whole team' }),
+    ).toBeNull();
+  });
+});
+
 describe('allowing a bot on this computer', () => {
   const box = () => screen.getByRole('checkbox', { name: /I have read/ });
   const button = () =>
@@ -403,6 +479,17 @@ describe('allowing a bot on this computer', () => {
       [{ triage: botSeen(botCard().bot) }],
     ]);
     expect(callsOf(api.calls, 'bot:accept')).toEqual([]);
+  });
+
+  it('a run that began before the bot changed is no try', async () => {
+    show(botsView({ running, bots: [botCard({ state: 'needs-tick' })] }));
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByText(
+        /A run that began before is still going, on #418/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/being tried/)).toBeNull();
   });
 
   it('names the bots that start again with it, before the click', async () => {
@@ -665,9 +752,10 @@ describe('figures', () => {
   it('nothing ran, and a cost that is not known', async () => {
     show(botsView({ bots: [botCard({ state: 'needs-tick' })] }));
     const first = render(<BotScreen botId="triage" />);
-    expect(
-      (await region('Cost, last 7 days')).getByText('No runs yet'),
-    ).toBeVisible();
+    const none = await region('Cost, last 7 days');
+    expect(none.getByText('No runs')).toBeVisible();
+    // It may have run before.
+    expect(none.getByText('None in the last 7 days')).toBeVisible();
     expect(screen.getByText('It starts after your OK')).toBeVisible();
     first.unmount();
     show(
@@ -723,6 +811,14 @@ describe('figures', () => {
     expect(
       (await region('Today’s limit, all bots')).getByRole('alert'),
     ).toHaveTextContent('It could not be saved');
+  });
+});
+
+describe('how much of a limit is used', () => {
+  it('is never nothing once something was used, nor all before it is reached', () => {
+    expect(
+      [0, 0.0004, 0.01, 0.42, 0.996, 1, 1.2].map((x) => shareWords(x)),
+    ).toEqual(['0%', 'under 1%', '1%', '42%', '99%', '100%', '120%']);
   });
 });
 
@@ -821,7 +917,13 @@ describe('its runs', () => {
           botRow({ ...build, ...failed }),
           botRow({ id: 'ok', itemId: 415, startedAt: at(8, 0) }),
           // A newer run took care of this one.
-          botRow({ id: 'old', itemId: 415, startedAt: at(7, 0), ...failed }),
+          botRow({
+            id: 'old',
+            itemId: 415,
+            startedAt: at(7, 0),
+            newer: true,
+            ...failed,
+          }),
         ],
         more: false,
       }),
@@ -859,7 +961,7 @@ describe('its runs', () => {
         botTeam({
           triaged: [
             { ...item, itemId: 415, title: 'Retry uploads' },
-            { ...item, itemId: 417, title: 'Rotate' },
+            { ...item, itemId: 417, title: 'Rotate', mine: true },
           ],
         }),
     });
@@ -869,6 +971,9 @@ describe('its runs', () => {
     await waitFor(async () => expect(await rows()).toHaveLength(2));
     const theirs = within((await rows())[1]);
     expect(theirs.getByText('A colleague’s computer')).toBeVisible();
+    expect(
+      screen.getByRole('columnheader', { name: 'Agent, or whose computer' }),
+    ).toBeVisible();
     expect(screen.queryByText(/Anna/)).toBeNull();
     expect(
       screen.getByText(/What a run cost stays on the computer that ran it/),

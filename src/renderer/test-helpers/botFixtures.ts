@@ -30,10 +30,11 @@ const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
 /** The OK a card's older state goes with, and no runs in its figures. */
 const noRuns = (
   over: Partial<BotCard>,
-): Pick<BotCard, 'allowed' | 'figures' | 'judged'> => ({
+): Pick<BotCard, 'allowed' | 'figures' | 'judged' | 'practiceToday'> => ({
   allowed: over.state !== 'needs-tick' && over.state !== 'not-on',
   figures: botFigures([], Date.parse('2026-12-05T10:00:00.000Z')),
   judged: botJudged([]),
+  practiceToday: 0,
 });
 
 export const botCard = (over: Partial<BotCard> = {}): BotCard => ({

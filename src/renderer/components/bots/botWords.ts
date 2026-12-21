@@ -4,6 +4,7 @@ import {
   botDoes,
   botModelLabel,
   READY_BOTS,
+  SHADOW_PER_DAY,
   type BotPage,
 } from '../../../shared/bots';
 import {
@@ -467,14 +468,24 @@ export const pauseLines = (v: BotsView): BotLine[] => [
   ...(!offHere(v) && v.settings.paused ? [pausedLine(v, null)] : []),
 ];
 
-/** How long ago this computer looked for work: "looked 3 minutes ago". */
-function lookedWords(at: number, now: number): string {
-  const min = Math.floor((now - at) / 60_000);
-  if (min < 1) return 'looked just now';
-  return min < 60
-    ? `looked ${plural(min, 'minute')} ago`
-    : `looked ${plural(Math.floor(min / 60), 'hour')} ago`;
+/** When this computer looked for work, by the clock: a look that finds nothing tells no screen, so "ago" would stand still. */
+function lookedWords(at: number, now: Date): string {
+  const when = new Date(at);
+  return when.toDateString() === now.toDateString()
+    ? `looked at ${hhmm(when)}`
+    : `looked ${whenWords(when.toISOString(), now)}`;
 }
+
+/** Whether a bot is live or practising is the team's, whatever it does on this computer. */
+export const forTheTeam = (card: BotCard): string =>
+  card.bot.shadow
+    ? 'For the team it is practising.'
+    : 'For the team it is live.';
+
+/** A practising bot that had its runs of the day here, which is not looked for until tomorrow. */
+export const practisedToday = (card: BotCard): boolean =>
+  card.bot.shadow === true && card.practiceToday >= SHADOW_PER_DAY;
+export const PRACTISED_TODAY = `It had its ${SHADOW_PER_DAY} practice runs for today. It goes on tomorrow.`;
 
 /** What makes every bot on this computer wait, in the words of `nowLine`. */
 const ALL_WAIT: readonly BotsView['wait'][] = [
@@ -491,7 +502,7 @@ const ALL_WAIT: readonly BotsView['wait'][] = [
  * What one bot does on this computer right now, or what it waits for; what holds this bot comes first. Null when its
  * state says it all (it is off, or needs an OK), and while bots are paused, which the page says on top.
  */
-export function nowOf(v: BotsView, card: BotCard, now: number): BotLine | null {
+export function nowOf(v: BotsView, card: BotCard, now: Date): BotLine | null {
   const r = v.running;
   if (r?.botId === card.bot.id)
     return {
@@ -509,6 +520,8 @@ export function nowOf(v: BotsView, card: BotCard, now: number): BotLine | null {
       text: holdWords(card.hold, card),
     };
   if (!runsHere(v, card) || pauseLines(v).length > 0) return null;
+  // Before the look and the waits: it is not looked for at all.
+  if (practisedToday(card)) return { tone: 'calm', text: PRACTISED_TODAY };
   if (card.lookFailed)
     return {
       tone: 'warn',
@@ -544,7 +557,7 @@ export function weekTotal(v: BotsView): string {
     unpriced: sum('unpriced'),
   };
   if (sum('runs') === 0 && cost.eur === null && cost.unpriced === 0)
-    return 'no runs yet';
+    return 'no runs';
   return [
     plural(sum('runs'), 'run'),
     sum('failed') > 0 ? `${sum('failed')} failed` : null,
@@ -687,6 +700,13 @@ export function nowLine(
       };
     default:
   }
+  const here = v.bots.filter((b) => runsHere(v, b));
+  if (here.length > 0 && here.every(practisedToday))
+    return {
+      tone: 'calm',
+      text: 'The practice runs for today are done on this computer.',
+      sub: 'They go on tomorrow.',
+    };
   const claim = team?.claims[0];
   if (claim)
     return {

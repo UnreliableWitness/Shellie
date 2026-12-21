@@ -333,7 +333,7 @@ describe('the facts', () => {
           bots: all.map((x) => botCard({ figures: { ...f, ...x } })),
         }),
       );
-    expect(week({})).toBe('no runs yet');
+    expect(week({})).toBe('no runs');
     expect(
       week({ runs: 4, failed: 1, eur: 0.5 }, { runs: 1, eur: 1.26 }, {}),
     ).toBe('5 runs, 1 failed, €1.76');
@@ -683,7 +683,7 @@ describe('bots that are held', () => {
 });
 
 describe('nowOf: what one bot does right now, on its own page', () => {
-  const now = Date.parse('2026-12-05T10:00:00.000Z');
+  const now = new Date(2026, 11, 5, 14, 35);
   const say = (over: Parameters<typeof botsView>[0], i = 0) => {
     const v = botsView(over);
     return nowOf(v, v.bots[i], now);
@@ -723,11 +723,10 @@ describe('nowOf: what one bot does right now, on its own page', () => {
     ).toBe('It cannot look for work on this computer: needs Build: Read.');
   });
   it('nothing new, and when it looked', () => {
-    const looked = (min: number) => say({ lastLook: now - min * 60_000 })?.text;
-    expect(looked(0)).toBe('Nothing new, looked just now.');
-    expect(looked(1)).toBe('Nothing new, looked 1 minute ago.');
-    expect(looked(3)).toBe('Nothing new, looked 3 minutes ago.');
-    expect(looked(125)).toBe('Nothing new, looked 2 hours ago.');
+    const looked = (d: number, h: number, m: number) =>
+      say({ lastLook: new Date(2026, 11, d, h, m).getTime() })?.text;
+    expect(looked(5, 14, 32)).toBe('Nothing new, looked at 14:32.');
+    expect(looked(4, 9, 5)).toBe('Nothing new, looked yesterday 09:05.');
     expect(say({ lastLook: null })?.text).toBe(
       'It has not looked for work yet.',
     );
@@ -740,5 +739,30 @@ describe('nowOf: what one bot does right now, on its own page', () => {
     ).toBeNull();
     // Why Shellie switched the bots off is more than the state says.
     expect(say({ off: 'It kept failing' })?.text).toContain('It kept failing');
+  });
+  it('a practising bot that had its runs of the day goes on tomorrow, whatever the others wait for', () => {
+    const practice = (practiceToday: number, over: Partial<BotCard> = {}) =>
+      botCard({
+        bot: { ...botCard().bot, shadow: true },
+        practiceToday,
+        ...over,
+      });
+    const done = 'It had its 5 practice runs for today. It goes on tomorrow.';
+    expect(say({ bots: [practice(5)], wait: 'agents-busy' })?.text).toBe(done);
+    expect(say({ bots: [practice(4)] })?.text).not.toBe(done);
+    // Live since: it is looked for again.
+    expect(say({ bots: [botCard({ practiceToday: 5 })] })?.text).not.toBe(done);
+    // What holds it says more.
+    const hold = { why: 'bot-limit' as const, reason: null };
+    expect(say({ bots: [practice(5, { hold })] })?.text).toContain(
+      'daily limit',
+    );
+    // All of them: the top of the Bots page does not say that nothing is new.
+    expect(nowLine(botsView({ bots: [practice(5)] }), null).text).toBe(
+      'The practice runs for today are done on this computer.',
+    );
+    expect(
+      nowLine(botsView({ bots: [practice(5), keeperCard()] }), null).text,
+    ).toBe('Nothing new for the bots.');
   });
 });

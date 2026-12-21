@@ -230,14 +230,13 @@ export function RunList({
     setGiven((g) => ({ ...g, [r.key]: came }));
   };
 
-  const known = knownRuns(view.runs, own?.rows ?? []);
-  const mine = own ? ownRows(view, own.rows, known) : [];
+  const mine = own ? ownRows(view, own.rows) : [];
   const theirs =
     filter !== 'team' || team?.state !== 'ok'
       ? []
       : 'week' in team
-        ? weekRows(team.week, botId, known)
-        : triageRows(team.triage, known);
+        ? weekRows(team.week, botId)
+        : triageRows(team.triage);
   const rows = theirs.length > 0 ? newestFirst([...mine, ...theirs]) : mine;
   const waits = !own && !error;
   return (
@@ -288,7 +287,10 @@ export function RunList({
                 <th scope="col">When</th>
                 <th scope="col">Started by</th>
                 <th scope="col">What came of it</th>
-                <th scope="col">Agent</th>
+                <th scope="col">
+                  {/* Of a colleague's run nothing is known but the computer. */}
+                  {filter === 'team' ? 'Agent, or whose computer' : 'Agent'}
+                </th>
                 <th scope="col" className="num">
                   Tokens{' '}
                   <HelpTip label="Tokens">

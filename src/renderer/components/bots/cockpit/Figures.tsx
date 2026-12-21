@@ -141,6 +141,14 @@ function OwnLimit({ project, card }: { project: string; card: BotCard }) {
   );
 }
 
+const NONE = 'None in the last 7 days';
+
+/** A share of a limit: never nothing when something was used, never all of it before it is. */
+export const shareWords = (share: number): string =>
+  share > 0 && share < 0.01
+    ? 'under 1%'
+    : `${share < 1 ? Math.min(99, Math.round(share * 100)) : Math.floor(share * 100)}%`;
+
 /** How much of today's limit for all bots is used, in the limit's own unit. */
 function today(v: BotsView): { big: string; share: number | null } {
   const l = v.usage.limit;
@@ -148,7 +156,7 @@ function today(v: BotsView): { big: string; share: number | null } {
   const used = l.kind === 'tokens' ? v.usage.tokens : v.usage.eur;
   if (used === null) return { big: 'Not known', share: null };
   const share = used / l.perDay;
-  return { big: `${Math.round(share * 100)}%`, share };
+  return { big: shareWords(share), share };
 }
 
 /** The bot in figures: its cost and its runs of the last seven days, and today's limits. */
@@ -174,11 +182,7 @@ export function Figures({
       <Figure
         title="Cost, last 7 days"
         big={
-          f.eur !== null
-            ? eur(f.eur)
-            : f.unpriced > 0
-              ? 'Not known'
-              : 'No runs yet'
+          f.eur !== null ? eur(f.eur) : f.unpriced > 0 ? 'Not known' : 'No runs'
         }
         tip={
           <>
@@ -195,6 +199,9 @@ export function Figures({
           </>
         }
       >
+        {f.eur === null && f.unpriced === 0 && (
+          <span className="muted small">{NONE}</span>
+        )}
         {f.averageEur !== null && f.averageEur > 0 && (
           <span className="muted small">
             about {f.averageEur < 0.005 ? 'less than €0.01' : eur(f.averageEur)}{' '}
@@ -231,7 +238,7 @@ export function Figures({
               ? 'None failed'
               : botState(view, card) === 'needs-ok'
                 ? 'It starts after your OK'
-                : 'No runs yet'}
+                : NONE}
         </span>
       </Figure>
       <Figure

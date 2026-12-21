@@ -1615,8 +1615,8 @@ export type Channels = {
   };
   /**
    * The only way this computer starts running a project's bots, also after Shellie switched them off here. `seen` is
-   * `botSeen` of every bot the colleague ticks for, each with a model to run with; a bot that no longer matches is
-   * not accepted and keeps waiting. What was accepted earlier stays so: with `{}` those bots run again.
+   * `botSeen` of every bot the colleague allows, each with a model to run with; when one of them changed since or is
+   * gone, all of it is refused and nothing is written. What was accepted earlier stays so: with `{}` those bots run again.
    */
   'bot:switchOn': {
     args: [connectionId: string, seen: Record<string, string>];

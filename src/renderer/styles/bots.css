@@ -1379,6 +1379,19 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-state .bot-line-words {
   gap: 4px;
 }
+.bot-state > .bot-live-back {
+  flex: none;
+}
+.bot-live-back {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.bot-remove > .bot-live-back {
+  flex-direction: row;
+  gap: 8px;
+}
 .bot-state-ask {
   flex: 1 1 100%;
   padding-top: 10px;

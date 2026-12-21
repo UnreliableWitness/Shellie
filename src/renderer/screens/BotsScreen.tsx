@@ -146,7 +146,7 @@ function ProjectBots() {
                   button
                 />
               ))}
-              {some && (week !== 'no runs yet' || !offHere(view)) && (
+              {some && (week !== 'no runs' || !offHere(view)) && (
                 <span className="muted small bots-here-week">
                   Last 7 days: {week}.{' '}
                   <HelpTip label="Last 7 days">{WEEK_COUNTS}</HelpTip>

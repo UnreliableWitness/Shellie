@@ -15,6 +15,8 @@ import {
   chipOf,
   doesWords,
   holdWords,
+  PRACTISED_TODAY,
+  practisedToday,
   runsHere,
   trackerWords,
   type TrackerWords,
@@ -81,6 +83,12 @@ function Under({ view, card }: { view: BotsView; card: BotCard }): ReactNode {
     return (
       <span className="bot-table-why text-warn" title={card.notFor}>
         {card.notFor}
+      </span>
+    );
+  if (runsHere(view, card) && practisedToday(card))
+    return (
+      <span className="bot-table-why muted" title={PRACTISED_TODAY}>
+        {PRACTISED_TODAY}
       </span>
     );
   return (

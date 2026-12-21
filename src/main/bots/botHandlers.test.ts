@@ -491,12 +491,14 @@ describe('switching on', () => {
       'needs Build: Read',
     );
   });
-  it('a tick is for the bots as the page showed them: one that changed since keeps waiting', async () => {
+  it('an OK is for the bots as the page showed them: one that changed or is gone is refused, and nothing starts', async () => {
     await h()['bot:add'](P);
     await h()['bot:add'](P, 'scope-guard');
     tested();
-    const shown = await seenAll();
-    // A brain sync between reading and ticking gives the guard another tag.
+    await h()['bot:switchOn'](P, { triage: seen('triage') });
+    await h()['bot:switchOff'](P);
+    const shown = { 'scope-guard': seen('scope-guard') };
+    // A brain sync between reading and allowing gives the guard another tag.
     const p = page('scope-guard');
     if (!p.ok) throw new Error('unreadable');
     await saveBot(
@@ -504,21 +506,29 @@ describe('switching on', () => {
       brain!,
       { ...p.bot, blocks: { ...p.bot.blocks!, tags: ['scope-wide'] } },
     );
-    const s = await h()['bot:switchOn'](P, shown);
-    expect(s.enabled).toBe(true);
-    expect(Object.keys(s.accepted)).toEqual(['triage']);
-    const v = await h()['bot:get'](P);
-    expect(v.bots.find((b) => b.bot.id === 'scope-guard')?.state).toBe(
-      'needs-tick',
+    const kept = botsOf(all, P);
+    const head = git(brain!, 'rev-parse', 'HEAD');
+    sent = [];
+    scheduler.s.looked = [];
+    await expect(h()['bot:switchOn'](P, shown)).rejects.toThrow(
+      BOT_REFUSALS.changed,
     );
+    await expect(
+      h()['bot:switchOn'](P, { triage: seen('triage'), other: 'x' }),
+    ).rejects.toThrow(BOT_REFUSALS.gone);
+    // Triage, allowed earlier, did not start again beside it.
+    expect(botsOf(all, P)).toEqual(kept);
+    expect(git(brain!, 'rev-parse', 'HEAD')).toBe(head);
+    expect(sent).toEqual([]);
+    expect(scheduler.s.looked).toEqual([]);
     await expect(
       h()['bot:accept'](P, 'scope-guard', shown['scope-guard']),
     ).rejects.toThrow(BOT_REFUSALS.changed);
-    await h()['bot:accept'](P, 'scope-guard', seen('scope-guard'));
-    expect(
-      (await h()['bot:get'](P)).bots.find((b) => b.bot.id === 'scope-guard')
-        ?.state,
-    ).toBe('on');
+    const s = await h()['bot:switchOn'](P, {
+      'scope-guard': seen('scope-guard'),
+    });
+    expect(s.enabled).toBe(true);
+    expect(Object.keys(s.accepted).sort()).toEqual(['scope-guard', 'triage']);
   });
   it('switches off: not enabled, off the list, a run of this project stopped', async () => {
     await h()['bot:add'](P);
@@ -594,6 +604,46 @@ describe('switching on', () => {
 });
 
 describe('what the team’s bots did this week', () => {
+  it('marks what this computer did itself, also what it did after the week was read', async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    const item = (id: number) => ({
+      id,
+      title: `Item ${id}`,
+      tags: ['scope-guard-checked'],
+      changedDate: new Date(NOW - 60_000).toISOString(),
+      repo: null,
+    });
+    const real = deps().tracker(P)!;
+    const handlers = h({
+      tracker: () =>
+        overlay(
+          real,
+          inParts({
+            open: async () => [],
+            closed: async () => [],
+            markedItems: async () => [item(7), item(8)] as never,
+          }),
+        ),
+    });
+    const guard = { kind: 'custom' as const, botId: 'scope-guard' };
+    await store.start(P, run({ id: 'first', itemId: 7, ...guard } as never));
+    for (let i = 0; i < 60; i += 1)
+      await store.start(
+        P,
+        run({ id: `r${i}`, itemId: 100 + i, ...guard } as never),
+      );
+    const mine = async () =>
+      (await handlers['bot:teamWeek'](P)).did.map((d) => [d.what, d.mine]);
+    expect(await mine()).toEqual([
+      ['#7: Item 7', true],
+      ['#8: Item 8', undefined],
+    ]);
+    await store.start(P, run({ id: 'late', itemId: 8, ...guard } as never));
+    expect(await mine()).toEqual([
+      ['#7: Item 7', true],
+      ['#8: Item 8', true],
+    ]);
+  });
   it('is read from Azure DevOps when asked, and kept for five minutes', async () => {
     await h()['bot:add'](P);
     let reads = 0;
@@ -1636,6 +1686,37 @@ describe('a bot’s own page', () => {
   });
 });
 
+describe('what a bot’s runs say of each other', () => {
+  it('a failed run that a newer one took care of says so, wherever it is listed', async () => {
+    await h()['bot:add'](P);
+    const failed = { outcome: 'failed' as const, posted: false };
+    await store.start(P, run({ id: 'old', itemId: 7, ...failed }));
+    await store.start(P, run({ id: 'open', itemId: 9, ...failed }));
+    await store.start(P, run({ id: 'new', itemId: 7 }));
+    for (let i = 0; i < 60; i += 1)
+      await store.start(P, run({ id: `r${i}`, itemId: 100 + i }));
+    const { rows } = await h()['bot:runs'](P, 'triage', {
+      failed: true,
+      skip: 0,
+    });
+    expect(rows.map((r) => [r.id, r.newer])).toEqual([
+      ['open', undefined],
+      ['old', true],
+    ]);
+  });
+  it('the card counts the practice runs of today', async () => {
+    await h()['bot:add'](P);
+    const practice = { shadow: true, outcome: 'tried' as const, posted: false };
+    await store.start(
+      P,
+      run({ id: 'y', ...practice, startedAt: '2026-12-03T09:00:00.000Z' }),
+    );
+    await store.start(P, run({ id: 'a', ...practice }));
+    await store.start(P, run({ id: 'b' }));
+    expect((await h()['bot:get'](P)).bots[0].practiceToday).toBe(1);
+  });
+});
+
 describe('trying a bot', () => {
   beforeEach(async () => {
     await h()['bot:add'](P);
@@ -1833,6 +1914,16 @@ describe('what Azure DevOps knows', () => {
     expect(t.triaged).toMatchObject([
       { itemId: 8, by: 'Anna', size: 'm', risk: 'high' },
     ]);
+  });
+  it('marks what this computer triaged itself, however many runs came after it', async () => {
+    ado.add(11, { 'System.Title': 'Theirs', 'System.Tags': 'triaged' });
+    await store.start(P, run({ id: 'mine', itemId: 8 }));
+    await store.start(P, run({ id: 'lost', itemId: 11, outcome: 'failed' }));
+    for (let i = 0; i < 60; i += 1)
+      await store.start(P, run({ id: `r${i}`, itemId: 100 + i }));
+    const t = await h()['bot:team'](P);
+    expect(t.triaged.find((x) => x.itemId === 8)?.mine).toBe(true);
+    expect(t.triaged.find((x) => x.itemId === 11)?.mine).toBeUndefined();
   });
   it("the item this computer is triaging is not a colleague's", async () => {
     scheduler.s.now = {

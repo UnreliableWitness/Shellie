@@ -1,6 +1,5 @@
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
 import { prSaid } from '../../../shared/botPr';
-import { newerRun } from '../../../shared/botRetry';
 import { botModelLabel } from '../../../shared/bots';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import { jobKey } from '../../../shared/botTracker';
@@ -44,6 +43,9 @@ export type RunRow = {
   state: 'running' | 'posted' | 'failed' | 'other';
 };
 
+const keyOf = (t: { itemId: number; repo?: string | null }) =>
+  jobKey({ itemId: t.itemId, repo: t.repo ?? null });
+
 /** The same runs from several reads as one list, newest first. */
 export const knownRuns = (...lists: BotRunRow[][]): BotRunRow[] =>
   [...new Map(lists.flat().map((r) => [r.id, r])).values()].sort((a, b) =>
@@ -73,21 +75,11 @@ function saidOf(r: BotRunRow): string | null {
   return outcomeWords({ ...r, triage: !r.keeper && !r.custom });
 }
 
-/**
- * This computer's runs of a bot, as rows. `known`: every run this computer knows of, newest first, as a run that
- * failed cannot be given back once a newer one took care of its item.
- */
-export function ownRows(
-  v: BotsView,
-  runs: BotRunRow[],
-  known: BotRunRow[] = runs,
-): RunRow[] {
+/** This computer's runs of a bot, as rows. */
+export function ownRows(v: BotsView, runs: BotRunRow[]): RunRow[] {
   const kind = new Map(v.bots.map((b) => [b.bot.id, b.bot.kind]));
-  // A run that is going has no row of its own in the first moments.
-  const going =
-    v.running?.kind === 'run' && v.running.botId !== null
-      ? [{ ...v.running, botId: v.running.botId, outcome: 'running' }, ...known]
-      : known;
+  // A run that is going has no row of its own in the first moments, so no run says yet that it is newer.
+  const going = v.running?.kind === 'run' ? v.running : null;
   return runs.map((r) => {
     const target = { itemId: r.itemId, repo: r.repo ?? null };
     return {
@@ -115,7 +107,8 @@ export function ownRows(
       retry:
         r.outcome === 'failed' &&
         !isBuildKey(r.itemId) &&
-        newerRun(going, { botId: r.botId, ...target }) === null
+        !r.newer &&
+        !(going?.botId === r.botId && keyOf(going) === keyOf(r))
           ? target
           : null,
       state:
@@ -141,17 +134,10 @@ const UNKNOWN = {
 } as const;
 
 /**
- * What the tracker shows of Triage on colleagues' computers. An item this computer triaged itself is not among them.
- * The tracker only says who changed an item last, which need not be the computer that ran the bot, so nobody is named.
+ * What the tracker shows of Triage on colleagues' computers: what this computer triaged is among its own runs. The
+ * tracker only says who changed an item last, which need not be the computer that ran the bot, so nobody is named.
  */
-export function triageRows(team: BotTeam, known: BotRunRow[]): RunRow[] {
-  const keyOf = (t: { itemId: number; repo?: string | null }) =>
-    jobKey({ itemId: t.itemId, repo: t.repo ?? null });
-  const mine = new Set(
-    known
-      .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
-      .map(keyOf),
-  );
+export function triageRows(team: BotTeam): RunRow[] {
   return [
     ...team.claims.map((c): RunRow => ({
       ...UNKNOWN,
@@ -165,7 +151,7 @@ export function triageRows(team: BotTeam, known: BotRunRow[]): RunRow[] {
       state: 'running',
     })),
     ...team.triaged
-      .filter((t) => !mine.has(keyOf(t)))
+      .filter((t) => !t.mine)
       .map((t): RunRow => ({
         ...UNKNOWN,
         key: `item:${keyOf(t)}`,
@@ -195,29 +181,10 @@ const DID: Record<BotTeamDid['kind'], string> = {
   'item-checked': 'Checked it',
 };
 
-/** Whether a thing the tracker shows is one of this computer's own runs, which has its row already. */
-function isOwn(d: BotTeamDid, known: BotRunRow[]): boolean {
-  const target = d.target;
-  if (!target) return false;
-  // Its mark is there as soon as a run takes it, whatever comes of the run.
-  const marked = d.kind === 'merged-read' || d.kind === 'build-read';
-  return known.some(
-    (r) =>
-      r.botId === d.botId &&
-      jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === jobKey(target) &&
-      (marked ? r.outcome !== 'tried' : r.outcome === 'posted') &&
-      (target.version == null || r.pr?.version === target.version),
-  );
-}
-
 /** What the tracker shows of one bot on colleagues' computers this week; a person is named only where it knows. */
-export const weekRows = (
-  week: BotTeamWeek,
-  botId: string,
-  known: BotRunRow[],
-): RunRow[] =>
+export const weekRows = (week: BotTeamWeek, botId: string): RunRow[] =>
   week.did
-    .filter((d) => d.botId === botId && !isOwn(d, known))
+    .filter((d) => d.botId === botId && !d.mine)
     .map((d, i) => ({
       ...UNKNOWN,
       key: `did:${d.kind}:${d.url ?? ''}:${d.at}:${i}`,

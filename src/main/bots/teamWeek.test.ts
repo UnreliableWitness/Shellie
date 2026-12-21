@@ -3,7 +3,8 @@ import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import type { BotPr, BotPrStatus } from '../../shared/botTracker';
-import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
+import { isOwnDid, PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
+import type { BotRun } from './BotStore';
 import { inParts } from '../test-helpers/trackerParts';
 import { prMarksOf } from '../trackers/azure/prLock';
 
@@ -472,5 +473,36 @@ describe('what the bots did on every computer this week', () => {
     expect(week.did.find((d) => d.kind === 'fix-opened')?.botId).toBe(
       'ci-fixer',
     );
+  });
+});
+
+describe('what of the week this computer did itself', () => {
+  const run = (over: Partial<BotRun>) =>
+    ({ botId: 'pr-reviewer', outcome: 'posted', ...over }) as BotRun;
+  it('a version of a pull request it read, and a mark it made whatever came of the run', () => {
+    const read = {
+      botId: 'pr-reviewer',
+      kind: 'reviewed' as const,
+      target: { itemId: prKey(12), repo: null, version: 2 },
+    };
+    const of = (version: number) =>
+      run({ itemId: prKey(12), pr: { version } as BotRun['pr'] });
+    expect(isOwnDid(read, [of(1)])).toBe(false);
+    expect(isOwnDid(read, [of(1), of(2)])).toBe(true);
+    expect(isOwnDid({ ...read, botId: 'other' }, [of(2)])).toBe(false);
+    // A colleague's check is not hidden by a run that failed here.
+    const checked = { ...read, kind: 'item-checked' as const };
+    const mine = { itemId: prKey(12), outcome: 'failed' as const };
+    expect(isOwnDid(checked, [{ ...of(2), ...mine }])).toBe(false);
+    const build = {
+      botId: 'ci-fixer',
+      kind: 'build-read' as const,
+      target: { itemId: buildKey(31), repo: null },
+    };
+    const broke = { botId: 'ci-fixer', itemId: buildKey(31) };
+    expect(isOwnDid(build, [run({ ...broke, outcome: 'failed' })])).toBe(true);
+    // A try makes no mark, so the mark is a colleague's.
+    expect(isOwnDid(build, [run({ ...broke, outcome: 'tried' })])).toBe(false);
+    expect(isOwnDid({ botId: null, kind: 'fix-opened' }, [of(2)])).toBe(false);
   });
 });

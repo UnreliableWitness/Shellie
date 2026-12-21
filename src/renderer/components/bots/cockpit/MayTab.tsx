@@ -6,8 +6,9 @@ import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { ConfirmBar } from '../../ui';
 import { Refused } from '../BotBits';
-import { trackerWords } from '../botWords';
+import { forTheTeam, trackerWords } from '../botWords';
 import { useBotActions } from '../useBotActions';
+import { LiveOrPractising } from './LiveOrPractising';
 
 const READS = {
   brain: (v: BotsView) => `The ${v.brain?.name ?? 'project'} brain`,
@@ -252,6 +253,30 @@ export function BotMay({
   );
 }
 
+/** Live or practising, which is the team's: said and changed here also where this computer does not run the bot. */
+function TeamState({ project, card }: { project: string; card: BotCard }) {
+  const actions = useBotActions(project);
+  const shadow = card.bot.shadow === true;
+  return (
+    <section aria-label="Live or practising" className="bot-remove">
+      <span>
+        {forTheTeam(card)}{' '}
+        {shadow
+          ? 'It does the real work and posts nothing.'
+          : 'It posts what it finds, on every computer that allowed it.'}
+      </span>
+      <LiveOrPractising
+        key={String(shadow)}
+        project={project}
+        botId={card.bot.id}
+        shadow={shadow}
+        actions={actions}
+      />
+      <Refused why={actions.error} />
+    </section>
+  );
+}
+
 /** Taking the bot out of the project, for the whole team. It asks once more, and leads to the Bots page. */
 function Remove({ project, card }: { project: string; card: BotCard }) {
   const { id, name } = card.bot;
@@ -312,6 +337,7 @@ export function MayTab({
   return (
     <>
       <BotMay view={view} card={card} cards />
+      <TeamState project={project} card={card} />
       <Remove project={project} card={card} />
     </>
   );

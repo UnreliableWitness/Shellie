@@ -1,11 +1,18 @@
 import { useState } from 'react';
 import { botSeen } from '../../../../shared/bots';
+import { itemName } from '../../../../shared/botPr';
 import { needsPerson } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { api } from '../../../api';
 import { AgentPicker } from '../AgentPicker';
 import { Refused } from '../BotBits';
-import { botNames, offHere, startAgain, trackerWords } from '../botWords';
+import {
+  botNames,
+  forTheTeam,
+  offHere,
+  startAgain,
+  trackerWords,
+} from '../botWords';
 import { useBotActions } from '../useBotActions';
 import { BotMay } from './MayTab';
 
@@ -30,7 +37,8 @@ export function AllowCard({
   const again = off ? startAgain(view) : [];
   const ready = card.agent.model !== null && !needsPerson(card.hold);
   const before = view.settings.accepted[bot.id] !== undefined;
-  const trying = view.running?.botId === bot.id;
+  // It can be tried without an OK, and a run may still go that began before it changed.
+  const atWork = view.running?.botId === bot.id ? view.running : null;
   const allow = () =>
     run(() =>
       off
@@ -44,12 +52,16 @@ export function AllowCard({
         {before
           ? 'You allowed it before. Since then it may do something else, or look back at older work, so it needs your OK again.'
           : 'It runs on this computer only after you read what it may do and allow it.'}{' '}
-        {bot.shadow &&
-          'It practises first: it posts nothing until someone lets it go live for the team.'}
+        {bot.shadow
+          ? 'It practises first: it posts nothing until someone lets it go live for the team.'
+          : forTheTeam(card)}
       </p>
-      {trying && (
+      {atWork && (
         <p>
-          It is being tried now.{' '}
+          {atWork.kind === 'try'
+            ? 'It is being tried'
+            : 'A run that began before is still going,'}{' '}
+          on {itemName(atWork.itemId, atWork.itemTitle, atWork.repo)}.{' '}
           <button
             type="button"
             className="link"

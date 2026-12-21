@@ -126,8 +126,14 @@ import {
   setRunner,
   type BotPages,
 } from './pages';
+import { shadowDone } from './scheduler';
 import { readTeamPause, setTeamPause } from './teamPause';
-import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
+import {
+  isOwnDid,
+  readTeamWeek,
+  TEAM_WEEK_KEEP_MS,
+  type ReadWeek,
+} from './teamWeek';
 import { dayWindow } from '../dreams/limit';
 import { botModelPriced } from './limit';
 import { stepOf } from './progress';
@@ -438,7 +444,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   };
 
   /** What the bots did on every computer this week, per project, kept for a few minutes (`bot:teamWeek`). */
-  const weeks = new Map<string, BotTeamWeek>();
+  const weeks = new Map<string, ReadWeek>();
 
   /** Tries asked for here: the scheduler runs them like any run, so this is how a try is told from a run. */
   const tries = new Map<
@@ -640,6 +646,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       },
       figures: botFigures(runs, d.now()),
       judged: botJudged(runs),
+      practiceToday: shadowDone(d.store, project, bot.id, d.now()).today,
       ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -805,7 +812,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         perDay: computerLimitOf(d.settings.get().bots),
       },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
-      runs: d.store.runs(project).slice(0, RUNS_SHOWN).map(rowOf),
+      runs: rowsOf(project, d.store.runs(project).slice(0, RUNS_SHOWN)),
       signedInAs: c.user,
       making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
@@ -1060,6 +1067,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     newerRun(d.store.runs(project), { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
+  /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
+  const rowsOf = (project: string, runs: BotRun[]): BotRunRow[] =>
+    runs.map((r) => ({
+      ...rowOf(r),
+      ...(r.outcome === 'failed' &&
+      newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
+        null
+        ? { newer: true as const }
+        : {}),
+    }));
+
   /** Takes the bot's failed marks off the target and lets this computer look for it again. */
   const giveBack = async (
     project: string,
@@ -1133,6 +1151,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
           ).length
         : 0;
+      const triagedHere = new Set(
+        d.store
+          .runs(project)
+          .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
+          .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
+      );
       return {
         claims: recent
           .filter(
@@ -1165,6 +1189,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             at: i.changedDate,
             size: sizeOf(i.tags),
             risk: riskOf(i.tags),
+            ...(triagedHere.has(jobKey({ itemId: i.id, repo: i.repo ?? null }))
+              ? { mine: true as const }
+              : {}),
           })),
         waiting,
       };
@@ -1172,9 +1199,22 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:teamWeek': async (project) => {
       const c = connectionOf(project);
+      // Marked each time it is asked for: this computer may have run since the week was read.
+      const marked = (w: ReadWeek): BotTeamWeek => {
+        const runs = d.store.runs(project);
+        return {
+          ...w,
+          did: w.did.map(({ target, ...x }) => ({
+            ...x,
+            ...(isOwnDid({ ...x, target }, runs)
+              ? { mine: true as const }
+              : {}),
+          })),
+        };
+      };
       const kept = weeks.get(project);
       if (kept && d.now() - Date.parse(kept.readAt) < TEAM_WEEK_KEEP_MS)
-        return kept;
+        return marked(kept);
       const { bots } = await pagesOf(project);
       const week = await readTeamWeek(trackerOf(project), {
         place: c.project,
@@ -1184,7 +1224,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         itemUrl: (id, repo) => urlOf(c, id, repo),
       });
       weeks.set(project, week);
-      return week;
+      return marked(week);
     },
 
     'bot:add': async (project, which = 'triage') => {
@@ -1429,6 +1469,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const { brain, bots } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
+      // The OK is for each bot as the page showed it: one that changed since (a brain sync between reading and
+      // allowing), or is gone, stops all of it before anything is written, so no other bot starts again unasked.
+      for (const id of Object.keys(seen)) {
+        const bot = bots.find((b) => b.id === id);
+        if (!bot) throw new Error(BOT_REFUSALS.gone);
+        if (seen[id] !== botSeen(bot)) throw new Error(BOT_REFUSALS.changed);
+      }
       const cur = settingsOf(project);
       const shown = bots.filter(
         (b) => !cur.off.includes(b.id) && Object.hasOwn(seen, b.id),
@@ -1443,9 +1490,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       );
       d.afterBrainCommit(brain.id);
       await d.store.clearOff(project);
-      // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
-      // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
-      const ticked = shown.filter((b) => seen[b.id] === botSeen(b));
       const place = botsPlace(c);
       const next = await update(project, (s) => {
         // An earlier OK stays, unless it was given for another project than the connection points at now.
@@ -1457,11 +1501,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           onFor: place,
           accepted: {
             ...(same ? s.accepted : {}),
-            ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
+            ...Object.fromEntries(shown.map((b) => [b.id, botGrant(b)])),
           },
           acceptedSince: {
             ...(same ? s.acceptedSince : {}),
-            ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
+            ...Object.fromEntries(shown.map((b) => [b.id, b.since])),
           },
         };
       });
@@ -2011,7 +2055,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           (o?.failed !== true || (r.outcome === 'failed' && !isTry(r))),
       );
       return {
-        rows: runs.slice(skip, skip + RUNS_SHOWN).map(rowOf),
+        rows: rowsOf(project, runs.slice(skip, skip + RUNS_SHOWN)),
         more: runs.length > skip + RUNS_SHOWN,
       };
     },

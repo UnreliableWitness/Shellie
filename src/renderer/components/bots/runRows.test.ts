@@ -66,10 +66,11 @@ describe('the runs as rows', () => {
           at: at(9, 12),
           size: 'm',
           risk: 'high',
+          mine: true,
         },
       ],
     });
-    const rows = newestFirst([...rowsOf(runs), ...triageRows(team, runs)]);
+    const rows = newestFirst([...rowsOf(runs), ...triageRows(team)]);
     expect(rows.map((r) => [r.itemId, r.ranWith, r.said, r.state])).toEqual([
       [418, 'A colleague’s computer', 'Triaging…', 'running'],
       [417, botModelLabel(MODEL), null, 'posted'],
@@ -92,7 +93,7 @@ describe('the runs as rows', () => {
     });
   });
 
-  it('the week of another bot: only its own, a colleague named where the tracker knows, own runs once', () => {
+  it('the week of another bot: only its own, less what this computer did, a colleague named where the tracker knows', () => {
     const did = (over: Partial<BotTeamDid>): BotTeamDid => ({
       at: at(9, 0),
       botId: 'pr-reviewer',
@@ -100,28 +101,20 @@ describe('the runs as rows', () => {
       what: 'pull request 12, version 2: Retry uploads',
       by: 'Anna Peeters',
       url: 'https://ado.example/pr/12',
-      target: { itemId: prKey(12), repo: null, version: 2 },
       ...over,
     });
     const week = {
       did: [
         did({}),
-        did({
-          target: { itemId: prKey(12), repo: null, version: 1 },
-          url: 'u',
-        }),
+        did({ url: 'u', mine: true }),
         did({ botId: 'ci-fixer', kind: 'build-read' }),
-        did({ botId: null, kind: 'fix-opened', target: undefined }),
+        did({ botId: null, kind: 'fix-opened' }),
+        did({ botId: 'keeper', kind: 'item-checked', by: null }),
       ],
       unread: [],
       readAt: at(10, 0),
     };
-    const mine = botRow({
-      botId: 'pr-reviewer',
-      itemId: prKey(12),
-      pr: { version: 1 } as BotRunRow['pr'],
-    });
-    expect(weekRows(week, 'pr-reviewer', [mine])).toMatchObject([
+    expect(weekRows(week, 'pr-reviewer')).toMatchObject([
       {
         itemId: null,
         title: 'Pull request 12, version 2: Retry uploads',
@@ -132,33 +125,9 @@ describe('the runs as rows', () => {
         open: null,
       },
     ]);
-    const item = did({
-      botId: 'keeper',
-      kind: 'item-checked',
-      by: null,
-      target: { itemId: 5, repo: null },
-    });
-    expect(weekRows({ ...week, did: [item] }, 'keeper', [])).toMatchObject([
+    expect(weekRows(week, 'keeper')).toMatchObject([
       { said: 'Checked it', ranWith: 'A colleague’s computer' },
     ]);
-    // A run that failed here does not hide a colleague's check; a build's mark is the run's whatever came of it.
-    const lost = botRow({ botId: 'keeper', itemId: 5, ...failed });
-    expect(weekRows({ ...week, did: [item] }, 'keeper', [lost])).toHaveLength(
-      1,
-    );
-    const build = did({
-      botId: 'ci-fixer',
-      kind: 'build-read',
-      target: { itemId: buildKey(31), repo: null },
-    });
-    const broke = botRow({
-      botId: 'ci-fixer',
-      itemId: buildKey(31),
-      ...failed,
-    });
-    expect(weekRows({ ...week, did: [build] }, 'ci-fixer', [broke])).toEqual(
-      [],
-    );
   });
 
   it('offers Try again only where no newer run took care of it, and never for a build', () => {
@@ -166,7 +135,7 @@ describe('the runs as rows', () => {
       [
         botRow({ id: 'n', itemId: 413 }),
         botRow({ id: 'w', itemId: 413, repo: 'web', ...failed }),
-        botRow({ id: 'o', itemId: 413, ...failed }),
+        botRow({ id: 'o', itemId: 413, newer: true, ...failed }),
         botRow({ id: 'g', itemId: 414, ...failed }),
         // A build stays marked, so a try is the way.
         botRow({
@@ -196,14 +165,10 @@ describe('the runs as rows', () => {
     });
   });
 
-  it('a newer run that is not in the list takes Try again away too', () => {
-    const old = botRow({ id: 'o', startedAt: at(8, 0), ...failed });
+  it('the same runs from two reads are one list, newest first', () => {
+    const old = botRow({ id: 'o', startedAt: at(8, 0) });
     const newer = botRow({ id: 'n', startedAt: at(9, 0) });
-    const v = botsView();
-    expect(ownRows(v, [old])[0].retry).not.toBeNull();
-    const known = knownRuns([old], [newer, old]);
-    expect(known.map((r) => r.id)).toEqual(['n', 'o']);
-    expect(ownRows(v, [old], known)[0].retry).toBeNull();
+    expect(knownRuns([old], [newer, old]).map((r) => r.id)).toEqual(['n', 'o']);
   });
 
   it('says what a run came to in its bot’s own words', () => {

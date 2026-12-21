@@ -574,6 +574,23 @@ describe('what needs the person, and what holds a bot', () => {
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
+  it('a practising bot that had its runs of the day says so in its row', async () => {
+    show(
+      botsView({
+        bots: [
+          botCard(),
+          guardCard({
+            bot: { ...guardCard().bot, shadow: true },
+            practiceToday: 5,
+          }),
+        ],
+      }),
+    );
+    expect(
+      (await row(/Scope guard/)).getByText(/had its 5 practice runs for today/),
+    ).toBeVisible();
+  });
+
   it('a bot that cannot look for work, and one that is not for some repositories', async () => {
     const notFor = "Not for web: this repository's wiki has no pages yet.";
     show(

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { SHADOW_PER_DAY } from '../../../../shared/bots';
 import {
   botState,
@@ -6,13 +6,13 @@ import {
   type BotState,
 } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
-import { api } from '../../../api';
 import { plural } from '../../../format';
 import { useStore } from '../../../store';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
-import { nowOf, type BotLine } from '../botWords';
+import { forTheTeam, nowOf, type BotLine } from '../botWords';
 import { useBotActions } from '../useBotActions';
+import { LiveOrPractising } from './LiveOrPractising';
 
 const TONES: Record<BotState, BotLine['tone']> = {
   cannot: 'warn',
@@ -65,59 +65,6 @@ function Practice({ card }: { card: BotCard }) {
   );
 }
 
-/** Going live asks once more, as it is for the whole team; going back to practising is one click. */
-function LiveOrPractising({
-  shadow,
-  busy,
-  onSet,
-}: {
-  shadow: boolean;
-  busy: boolean;
-  onSet: (shadow: boolean) => Promise<unknown>;
-}) {
-  const [asking, setAsking] = useState(false);
-  if (!shadow)
-    return (
-      <button
-        type="button"
-        className="btn"
-        disabled={busy}
-        onClick={() => void onSet(true)}
-      >
-        Back to practising
-      </button>
-    );
-  if (!asking)
-    return (
-      <button type="button" className="btn" onClick={() => setAsking(true)}>
-        Go live for the team
-      </button>
-    );
-  return (
-    <div
-      className="bot-confirm bot-state-ask"
-      role="group"
-      aria-label="Go live for the whole team"
-    >
-      <span>
-        Go live for the whole team? It then posts what it finds, on every
-        computer that allowed it. Nobody has to allow it again.
-      </span>
-      <button
-        type="button"
-        className="btn btn-primary"
-        disabled={busy}
-        onClick={() => void onSet(false).then(() => setAsking(false))}
-      >
-        Go live
-      </button>
-      <button type="button" className="btn" onClick={() => setAsking(false)}>
-        Cancel
-      </button>
-    </div>
-  );
-}
-
 /** The bot's state in words, what it does right now, and the one next thing to do about it. */
 export function StateCard({
   project,
@@ -132,11 +79,12 @@ export function StateCard({
   onChooseAgent: () => void;
 }) {
   const go = useStore((s) => s.go);
-  const { act, run, busy, error } = useBotActions(project);
+  const actions = useBotActions(project);
+  const { act, busy, error } = actions;
   const state = botState(view, card);
   const words = STATE_WORDS[state];
   // Said as of the last change on this computer: nothing on the page moves by a clock.
-  const now = useMemo(() => nowOf(view, card, Date.now()), [view, card]);
+  const now = useMemo(() => nowOf(view, card, new Date()), [view, card]);
   const working = now?.action?.kind === 'stop';
   const itsRun = working && view.running?.kind === 'run';
   return (
@@ -147,6 +95,9 @@ export function StateCard({
           <span>
             <strong>{words.name}.</strong> {words.says}
           </span>
+          {state !== 'practising' && state !== 'live' && (
+            <span>{forTheTeam(card)}</span>
+          )}
           {now && (
             <span className={now.tone === 'warn' ? 'text-warn' : undefined}>
               {now.text}
@@ -198,11 +149,11 @@ export function StateCard({
         </button>
       ) : state === 'practising' || state === 'live' ? (
         <LiveOrPractising
+          key={state}
+          project={project}
+          botId={card.bot.id}
           shadow={state === 'practising'}
-          busy={busy}
-          onSet={(shadow) =>
-            run(() => api().invoke('bot:shadow', project, card.bot.id, shadow))
-          }
+          actions={actions}
         />
       ) : null}
     </section>

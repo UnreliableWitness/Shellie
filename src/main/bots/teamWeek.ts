@@ -9,7 +9,8 @@ import { blocksOf, type BotPage } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
 import { parseMergedMark } from '../../shared/botWiki';
-import type { BotPr } from '../../shared/botTracker';
+import { jobKey, type BotPr } from '../../shared/botTracker';
+import type { BotRun } from './BotStore';
 import { mapLimit } from '../async';
 import type {
   BuildsPart,
@@ -50,6 +51,31 @@ type Reads = {
   builds: Pick<BuildsPart, 'buildsByIds'>;
 };
 
+/** One thing as it is read: with what it was about as a run keeps it; not there for an opened fix. */
+type ReadDid = BotTeamDid & {
+  target?: { itemId: number; repo: string | null; version?: number | null };
+};
+export type ReadWeek = Omit<BotTeamWeek, 'did'> & { did: ReadDid[] };
+
+/** Whether one of this computer's runs did it. `runs`: every run it keeps, as a list on a screen has only the newest. */
+export function isOwnDid(
+  d: Pick<ReadDid, 'botId' | 'kind' | 'target'>,
+  runs: readonly BotRun[],
+): boolean {
+  const target = d.target;
+  if (!target) return false;
+  // Its mark is there as soon as a run takes it, whatever comes of the run.
+  const marked = d.kind === 'merged-read' || d.kind === 'build-read';
+  const key = jobKey(target);
+  return runs.some(
+    (r) =>
+      r.botId === d.botId &&
+      (marked ? r.outcome !== 'tried' : r.outcome === 'posted') &&
+      jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === key &&
+      (target.version == null || r.pr?.version === target.version),
+  );
+}
+
 /** A pull request by its number, with its repository where numbers count per repository (GitHub). */
 const prName = (p: BotPr): string =>
   p.keyRepo === null ? String(p.id) : `${p.keyRepo}#${p.id}`;
@@ -76,9 +102,9 @@ export async function readTeamWeek(
     /** An item's address; `repo` is the repository its number counts in (null on Azure DevOps). */
     itemUrl: (id: number, repo: string | null) => string | null;
   },
-): Promise<BotTeamWeek> {
+): Promise<ReadWeek> {
   const since = new Date(o.now - TEAM_WEEK_MS).toISOString();
-  const did: BotTeamDid[] = [];
+  const did: ReadDid[] = [];
   const unread: string[] = [];
   let parts = 0;
   let failedParts = 0;

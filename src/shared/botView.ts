@@ -73,6 +73,8 @@ export type BotCard = {
   figures: BotFigures;
   /** What was said of its practice runs here, as far as runs are kept. */
   judged: BotJudged;
+  /** How many practice runs it began today on this computer: at `SHADOW_PER_DAY` it is not looked for until tomorrow. */
+  practiceToday: number;
   /** The last seven days on this computer. */
   week: {
     posted: number;
@@ -150,6 +152,8 @@ export type BotRunRow = {
   size: BotSize | null;
   risk: BotRisk | null;
   feedback: { right: boolean; note: string } | null;
+  /** There on a failed run whose target a newer run took care of, or is at: it cannot be tried again. */
+  newer?: true;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
   /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
@@ -290,6 +294,8 @@ export type BotTeam = {
     at: string;
     size: BotSize | null;
     risk: BotRisk | null;
+    /** This computer triaged it: a run it keeps says the same. */
+    mine?: true;
   }[];
   /** New items no computer has taken for half an hour. */
   waiting: number;
@@ -313,8 +319,8 @@ export type BotTeamDid = {
   by: string | null;
   /** Where to open it in the browser. */
   url: string | null;
-  /** What it was about as a run keeps it, to know this computer's own runs by; not there for an opened fix. */
-  target?: { itemId: number; repo: string | null; version?: number | null };
+  /** This computer did it: a run it keeps says the same. */
+  mine?: true;
 };
 
 /** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
