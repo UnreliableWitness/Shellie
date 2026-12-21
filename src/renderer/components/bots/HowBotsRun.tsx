@@ -26,18 +26,22 @@ import {
   trackerWords,
   usageWords,
 } from './botWords';
-import { botError, type useBotActions } from './useBotActions';
+import { botError, useBotActions } from './useBotActions';
 
 type Run = ReturnType<typeof useBotActions>['run'];
+type UsedPart = 'limit' | 'when' | 'team' | 'stop';
 
 function Part({
   title,
   at,
+  error = null,
   children,
 }: {
   title: string;
   /** Where the focus goes when a link meant this setting. */
   at?: Ref<HTMLElement>;
+  /** Why what was done in this part was refused. */
+  error?: string | null;
   children: ReactNode;
 }) {
   const id = useId();
@@ -50,6 +54,11 @@ function Part({
     >
       <h3 id={id}>{title}</h3>
       {children}
+      {error && (
+        <p role="alert" className="small text-red">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -221,16 +230,23 @@ export function HowBotsRun({
   project,
   view,
   at,
-  run,
-  busy,
 }: {
   project: string;
   view: BotsView;
   at: Extract<Screen, { kind: 'bots' }> | null;
-  run: Run;
-  busy: boolean;
 }) {
   const go = useStore((s) => s.go);
+  const actions = useBotActions(project);
+  const { busy } = actions;
+  /** The part that was used last: a refusal is said there, not at the top of a page that is scrolled away. */
+  const [used, setUsed] = useState<UsedPart | null>(null);
+  const runIn =
+    (part: UsedPart): Run =>
+    (fn) => {
+      if (!busy) setUsed(part);
+      return actions.run(fn);
+    };
+  const errorIn = (part: UsedPart) => (used === part ? actions.error : null);
   const id = useId();
   const [open, setOpen] = useState(false);
   const [confirmNoLimit, setConfirmNoLimit] = useState(false);
@@ -253,8 +269,8 @@ export function HowBotsRun({
   const words = trackerWords(view);
   const nearer = computerNearer(view);
   const team = theTeam(view);
-  const save = (next: Partial<BotSaved>) =>
-    void run(() =>
+  const save = (part: UsedPart, next: Partial<BotSaved>) =>
+    void runIn(part)(() =>
       api().invoke('bot:save', project, {
         limit: s.limit,
         when: s.when,
@@ -312,7 +328,7 @@ export function HowBotsRun({
             )}
           </Part>
 
-          <Part title="Limit a day" at={limit}>
+          <Part title="Limit a day" at={limit} error={errorIn('limit')}>
             <LimitStep
               limit={s.limit}
               euroLimitOffered={view.euroLimitOffered}
@@ -325,7 +341,7 @@ export function HowBotsRun({
               noPrice="a bot that is on here has no model with a price"
               onLimit={(next) => {
                 setConfirmNoLimit(false);
-                save({ limit: next });
+                save('limit', { limit: next });
               }}
               onNoLimit={() => setConfirmNoLimit(true)}
             />
@@ -340,7 +356,7 @@ export function HowBotsRun({
                   disabled={busy}
                   onClick={() => {
                     setConfirmNoLimit(false);
-                    save({ limit: { kind: 'none' } });
+                    save('limit', { limit: { kind: 'none' } });
                   }}
                 >
                   No limit
@@ -370,19 +386,28 @@ export function HowBotsRun({
                 </p>
               </HelpTip>
               {nearer && (
-                <span className="muted bot-how-line">{nearer.text}</span>
+                <span className="muted bot-how-line">
+                  {nearer.text}{' '}
+                  <HelpTip label="All projects">
+                    <p>
+                      What the bots of all your projects used on this computer
+                      since midnight, tries and failed runs too. It is shown
+                      when this limit is nearer than the project&rsquo;s own.
+                    </p>
+                  </HelpTip>
+                </span>
               )}
             </p>
           </Part>
 
-          <Part title="When" at={when}>
+          <Part title="When" at={when} error={errorIn('when')}>
             <div className="bot-radios" role="radiogroup" aria-label="When">
               <label className="checkbox">
                 <input
                   type="radio"
                   name="bot-when"
                   checked={s.when === 'agents-idle'}
-                  onChange={() => save({ when: 'agents-idle' })}
+                  onChange={() => save('when', { when: 'agents-idle' })}
                 />
                 <span>
                   While Shellie is open and none of my agents is working
@@ -396,7 +421,7 @@ export function HowBotsRun({
                   type="radio"
                   name="bot-when"
                   checked={s.when === 'open'}
-                  onChange={() => save({ when: 'open' })}
+                  onChange={() => save('when', { when: 'open' })}
                 />
                 <span>
                   Whenever Shellie is open
@@ -409,7 +434,9 @@ export function HowBotsRun({
                 <input
                   type="checkbox"
                   checked={s.mainsOnly}
-                  onChange={(e) => save({ mainsOnly: e.target.checked })}
+                  onChange={(e) =>
+                    save('when', { mainsOnly: e.target.checked })
+                  }
                 />
                 <span>Only on mains power</span>
               </label>
@@ -429,9 +456,16 @@ export function HowBotsRun({
             </p>
           </Part>
 
-          <Part title="The whole team">
+          <Part title="The whole team" error={errorIn('team')}>
             <span>
-              {team.text}
+              {team.text}{' '}
+              <HelpTip label="Computers that take work">
+                <p>
+                  The computers whose owner switched bots on for this project,
+                  as the project&rsquo;s brain has it. One that is paused, or
+                  where Shellie is closed, counts too.
+                </p>
+              </HelpTip>
               <span className="muted small bot-how-line">{team.sub}</span>
             </span>
             <button
@@ -441,17 +475,24 @@ export function HowBotsRun({
             >
               The team this week
             </button>
-            <TeamPause project={project} view={view} run={run} busy={busy} />
+            <TeamPause
+              project={project}
+              view={view}
+              run={runIn('team')}
+              busy={busy}
+            />
           </Part>
 
           {s.enabled && (
-            <Part title="Stop">
+            <Part title="Stop" error={errorIn('stop')}>
               <button
                 type="button"
                 className="link"
                 disabled={busy}
                 onClick={() =>
-                  void run(() => api().invoke('bot:switchOff', project))
+                  void runIn('stop')(() =>
+                    api().invoke('bot:switchOff', project),
+                  )
                 }
               >
                 Stop running bots on this computer

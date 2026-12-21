@@ -293,12 +293,15 @@ describe('how the bots are doing now, in the words of the boards', () => {
 });
 
 describe('what waits for you', () => {
-  it('no page that cannot run while bots are off here', () => {
-    expect(
-      waitingForYou(
-        botsOff({ bots: [], broken: [{ id: 'x', reason: 'unreadable' }] }),
-      ),
-    ).toEqual([]);
+  it('a page that cannot run is said where bots are off too, without a mark in the left bar', () => {
+    const v = botsOff({
+      bots: [],
+      broken: [{ id: 'x', reason: 'unreadable' }],
+    });
+    expect(waitingForYou(v).map((l) => l.text)).toEqual([
+      'The bot page bots/x.md cannot be read.',
+    ]);
+    expect(navMark(v)).toBeNull();
   });
   it('a bot without a model and pages that cannot be run', () => {
     const lines = waitingForYou(

@@ -28,7 +28,7 @@ const botsHere = (
   all: BotsAll,
   id: string,
   pages: () => Promise<{ bots: BotPage[] }>,
-) => hereWith(all, id, pages, () => null);
+) => hereWith(all, id, pages, { off: null, holdOf: () => null });
 
 describe('botsHere', () => {
   it('a bot that needs an agent waits for the person; one whose hold goes over by itself is on', async () => {
@@ -40,13 +40,34 @@ describe('botsHere', () => {
     });
     const pages = async () => ({ bots: [TRIAGE, KEEPER] });
     const held = (why: BotHold) =>
-      hereWith(all, 'c1', pages, (b) =>
-        b.id === 'triage' ? { why, reason: null } : null,
-      );
+      hereWith(all, 'c1', pages, {
+        off: null,
+        holdOf: (b) => (b.id === 'triage' ? { why, reason: null } : null),
+      });
     for (const why of ['model-gone', 'agent-off', 'no-price'] as const)
       expect(await held(why)).toEqual({ triage: 'waits', keeper: 'on' });
     for (const why of ['bot-limit', 'agent-waits', 'models-unread'] as const)
       expect(await held(why)).toEqual({ triage: 'on', keeper: 'on' });
+  });
+
+  it('Shellie switched the bots off here: the ones that would run wait for the person, also while paused', async () => {
+    const pages = async () => ({ bots: [TRIAGE, KEEPER] });
+    for (const paused of [false, true])
+      expect(
+        await hereWith(
+          allWith({
+            enabled: true,
+            paused,
+            model: 'm',
+            testedModel: 'm',
+            accepted: { triage: botGrant(TRIAGE), keeper: botGrant(KEEPER) },
+            off: ['keeper'],
+          }),
+          'c1',
+          pages,
+          { off: 'Git is not found', holdOf: () => null },
+        ),
+      ).toEqual({ triage: 'waits', keeper: 'not-on' });
   });
 
   it('reads each bot page as its card shows it: on with a tested model, waiting for a tick or a model, or not on', async () => {

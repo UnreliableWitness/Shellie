@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { NEW_BOT } from '../../shared/bots';
 import type { BotsView } from '../../shared/botView';
 import { api } from '../api';
@@ -21,7 +20,7 @@ import {
   waitingItems,
 } from '../components/bots/WaitingList';
 import { HelpTip, PageHeader } from '../components/ui';
-import { useStore } from '../store';
+import { activeConnection, useStore } from '../store';
 
 /** What a bot is, for a person who never saw one. */
 const WHAT_A_BOT_IS =
@@ -71,19 +70,18 @@ function NoBrain({
   );
 }
 
-/** Bots: what a bot is, how bots stand on this computer, what needs the person, and the project's bots. */
+/** Bots, of the project the shell shows: a switch of project starts the page afresh, whatever was being done on it. */
 export function BotsScreen() {
+  const project = useStore((s) => activeConnection(s)?.id ?? null);
+  return <ProjectBots key={project ?? ''} />;
+}
+
+/** What a bot is, how bots stand on this computer, what needs the person, and the project's bots. */
+function ProjectBots() {
   const go = useStore((s) => s.go);
   const at = useStore((s) => (s.screen.kind === 'bots' ? s.screen : null));
   const { view, failed, retry, project } = useBotsState();
   const { act, run, busy, error } = useBotActions(project);
-  /** A bot that was added here: its page opens once the view has it. */
-  const [added, setAdded] = useState<string | null>(null);
-  const arrived =
-    added !== null && view?.bots.some((b) => b.bot.id === added) === true;
-  useEffect(() => {
-    if (arrived && added) go({ kind: 'bot', botId: added });
-  }, [arrived, added, go]);
   const back = <BotBack to={{ kind: 'project' }} label="Project" />;
   if (project === null || view === null)
     return (
@@ -101,9 +99,6 @@ export function BotsScreen() {
   const week = weekTotal(view);
   const needs = waitingItems(project, view, waitingForYou(view));
   const asks = view.proposals.length + view.questions.length;
-  const add = async (id: string) => {
-    if (await run(() => api().invoke('bot:add', project, id))) setAdded(id);
-  };
   return (
     <div className="page bots">
       <PageHeader
@@ -203,22 +198,12 @@ export function BotsScreen() {
         )}
 
         <ReadyToAdd
+          project={project}
           view={view}
-          busy={busy || added !== null}
-          onAdd={(id) => void add(id)}
-          onOpenDraft={() => go({ kind: 'bot', botId: NEW_BOT })}
+          onOpen={(botId) => go({ kind: 'bot', botId })}
         />
 
-        {view.brain && (
-          <HowBotsRun
-            key={project}
-            project={project}
-            view={view}
-            at={at}
-            run={run}
-            busy={busy}
-          />
-        )}
+        {view.brain && <HowBotsRun project={project} view={view} at={at} />}
       </div>
     </div>
   );

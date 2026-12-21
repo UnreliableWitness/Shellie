@@ -1,20 +1,40 @@
-import { blocksOf, readyBot } from '../../../shared/bots';
+import { useEffect, useState } from 'react';
+import { blocksOf, NEW_BOT, readyBot } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
+import { api } from '../../api';
 import { BotAvatar } from './BotAvatar';
 import { doesWords, trackerWords } from './botWords';
+import { useBotActions } from './useBotActions';
 
-/** The bot that is being made here and waits as a draft, and the ready-made bots the project does not have. */
+/** How long a bot that was added may take to show up before adding is offered again: its view may fail to load. */
+const ARRIVES_MS = 2500;
+
+/**
+ * The bot that is being made here and waits as a draft, and the ready-made bots the project does not have. One that
+ * is added opens once the project's view has it: before that its page would say it is gone.
+ */
 export function ReadyToAdd({
+  project,
   view,
-  busy,
-  onAdd,
-  onOpenDraft,
+  onOpen,
 }: {
+  project: string;
   view: BotsView;
-  busy: boolean;
-  onAdd: (id: string) => void;
-  onOpenDraft: () => void;
+  onOpen: (botId: string) => void;
 }) {
+  const { run, busy, error } = useBotActions(project);
+  const [added, setAdded] = useState<string | null>(null);
+  const arrived = added !== null && view.bots.some((b) => b.bot.id === added);
+  useEffect(() => {
+    if (added === null) return;
+    if (arrived) return onOpen(added);
+    const late = setTimeout(() => setAdded(null), ARRIVES_MS);
+    return () => clearTimeout(late);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- onOpen is new each time the page is drawn
+  }, [added, arrived]);
+  const add = async (id: string) => {
+    if (await run(() => api().invoke('bot:add', project, id))) setAdded(id);
+  };
   const draft = view.making?.draft?.text ? view.making : null;
   const ready = view.addable.flatMap((id) => readyBot(id) ?? []);
   if (!draft && ready.length === 0) return null;
@@ -28,6 +48,11 @@ export function ReadyToAdd({
           It runs on a computer only after its owner allowed it there.
         </p>
       )}
+      {error && (
+        <p role="alert" className="small text-red">
+          {error}
+        </p>
+      )}
       <ul className="bot-ready">
         {draft && (
           <li className="card bot-ready-bot">
@@ -37,7 +62,11 @@ export function ReadyToAdd({
               <span className="muted small">
                 Your draft. Only you see it until you add it.
               </span>
-              <button type="button" className="link" onClick={onOpenDraft}>
+              <button
+                type="button"
+                className="link"
+                onClick={() => onOpen(NEW_BOT)}
+              >
                 Open your draft
               </button>
             </div>
@@ -55,8 +84,8 @@ export function ReadyToAdd({
                 type="button"
                 className="link"
                 aria-label={`Add ${r.name}`}
-                disabled={busy}
-                onClick={() => onAdd(r.id)}
+                disabled={busy || added !== null}
+                onClick={() => void add(r.id)}
               >
                 Add
               </button>

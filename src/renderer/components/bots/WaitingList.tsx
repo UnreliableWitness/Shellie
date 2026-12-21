@@ -152,7 +152,7 @@ export function WaitingList({
               {w.card && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn"
                   aria-expanded={isOpen}
                   aria-controls={isOpen ? panel : undefined}
                   onClick={() => setChosen(isOpen ? null : w.key)}

@@ -8,7 +8,7 @@ import {
 } from '../../../shared/bots';
 import { botState } from '../../../shared/botState';
 import type { BotCard, BotsView } from '../../../shared/botView';
-import { eurWords } from '../../../shared/botFigures';
+import { eur, plural } from '../../format';
 import { HelpTip } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import {
@@ -25,12 +25,13 @@ export function startsWhen(
   bot: Pick<BotPage, 'kind' | 'blocks'>,
   w: TrackerWords,
 ): string {
+  const item = `${/^[aeiou]/.test(w.item) ? 'An' : 'A'} ${w.item}`;
   const says: Record<BotStart, string> = {
-    'new-work-item': `${w.Item} is made`,
-    'closed-work-item': `${w.Item} is closed`,
-    'pull-request': 'Pull request is opened or changed',
-    'merged-pull-request': 'Pull request is merged',
-    'failed-build': 'Build fails',
+    'new-work-item': `${item} is made`,
+    'closed-work-item': `${item} is closed`,
+    'pull-request': 'A pull request is opened or changed',
+    'merged-pull-request': 'A pull request is merged',
+    'failed-build': 'A build fails',
   };
   return says[blocksOf(bot).starts];
 }
@@ -44,8 +45,9 @@ export const WEEK_COUNTS = (
       started to try it are left out.
     </p>
     <p>
-      <strong>Cost</strong> is what all of it used, tries and failed runs too. A
-      run without a known cost is counted apart.
+      <strong>Cost</strong> is what all of it used, tries and failed runs too.
+      Runs whose cost is not known are not in it: &ldquo;2 unknown&rdquo; means
+      2 runs without a known cost.
     </p>
     <p>
       Left out: what you asked for when changing a bot, runs on your
@@ -166,13 +168,27 @@ export function BotTable({
                 <td className="num">
                   {f.runs}
                   {f.failed > 0 && (
-                    <span className="small text-warn bot-table-failed">
+                    <span className="small text-warn bot-table-under">
                       {f.failed} failed
                     </span>
                   )}
                 </td>
                 <td className="num">
-                  {(f.eur !== null || f.unpriced > 0) && eurWords(f)}
+                  {f.eur !== null && eur(f.eur)}
+                  {f.unpriced > 0 && (
+                    <>
+                      <span
+                        className="small muted bot-table-under"
+                        aria-hidden="true"
+                      >
+                        {f.unpriced} unknown
+                      </span>
+                      <span className="visually-hidden">
+                        {f.eur !== null && ' and '}
+                        {plural(f.unpriced, 'run')} without a known cost
+                      </span>
+                    </>
+                  )}
                 </td>
               </tr>
             );

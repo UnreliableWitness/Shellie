@@ -651,12 +651,11 @@ export function nowLine(
 
 /**
  * What needs the person: a line each, most pressing first. Empty when nothing does. That Shellie switched bots off
- * is not among them: it is the line on top. A bot that needs an OK is said where no bots run too, as its OK starts them.
+ * is not among them: it is the line on top. A bot that needs an OK is said where no bots run too, as its OK starts them; so is a page that cannot be run.
  */
 export function waitingForYou(v: BotsView): BotLine[] {
   const out: BotLine[] = needOk(v).map((b) => okLine(v, b));
-  if (!v.settings.enabled) return out;
-  if (v.off === null) out.push(...needsAgentLines(v));
+  if (!offHere(v)) out.push(...needsAgentLines(v));
   for (const b of v.broken)
     out.push({
       tone: 'warn',

@@ -2004,9 +2004,14 @@ async function boot(): Promise<void> {
           settings.get().bots,
           brain.connectionId,
           () => readBotPages(git, brain.path),
-          (b) => {
-            const held = bots?.holdOfBot(brain.connectionId, b);
-            return held?.hold ? { why: held.hold, reason: held.reason } : null;
+          {
+            off: botStore.setup(brain.connectionId).off,
+            holdOf: (b) => {
+              const held = bots?.holdOfBot(brain.connectionId, b);
+              return held?.hold
+                ? { why: held.hold, reason: held.reason }
+                : null;
+            },
           },
         ),
       recheckSetup: (id) => reportSources.recheck(id),

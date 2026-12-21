@@ -177,7 +177,7 @@
   display: inline-block;
   white-space: nowrap;
 }
-.bot-table-failed {
+.bot-table-under {
   display: block;
   white-space: nowrap;
 }
@@ -203,11 +203,12 @@
   align-items: center;
   gap: 12px;
 }
+/* Wide enough to read: a narrow window scrolls the table rather than squeezing this column to a word a line. */
 .bot-table-words {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
+  min-width: 190px;
   overflow-wrap: anywhere;
 }
 .bot-table-now {

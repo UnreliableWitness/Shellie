@@ -41,9 +41,12 @@ const show = (view: BotsView, extra: Extra = {}) => {
   return {
     ...api,
     unmount,
-    update: (next: BotsView) => {
+    update: (
+      next: BotsView,
+      by: () => unknown = () => api.emit('bot:changed', {}),
+    ) => {
       now = next;
-      act(() => api.emit('bot:changed', {}));
+      act(() => void by());
     },
   };
 };
@@ -144,17 +147,23 @@ describe('the Bots page', () => {
         .map((c) => c.textContent);
     const rows = t.getAllByRole('row').slice(1);
     expect(rows.map(cells)).toEqual([
-      ['Work item is made', MODEL, 'Live', '72 failed', '€0.14'],
+      ['A work item is made', MODEL, 'Live', '72 failed', '€0.14'],
       [
-        'Work item is made',
+        'A work item is made',
         'Claude Code · Haiku',
         'Practising',
         '4',
-        '€0.06 and 1 run without a known cost',
+        // The second line, and the whole sentence for who cannot see it.
+        '€0.061 unknown and 1 run without a known cost',
       ],
-      ['Work item is closed', MODEL, 'Live', '0', ''],
+      ['A work item is closed', MODEL, 'Live', '0', ''],
     ]);
     expect(within(rows[0]).getByText('2 failed')).toHaveClass('text-warn');
+    const unknown = within(rows[1]).getByText('1 unknown');
+    expect(unknown).toHaveAttribute('aria-hidden', 'true');
+    expect(
+      within(rows[1]).getByText('and 1 run without a known cost'),
+    ).toHaveClass('visually-hidden');
     // Under the name: what it is for.
     expect(within(rows[0]).getByText(readyBot('triage')!.does)).toBeVisible();
     noOwnWords();
@@ -174,6 +183,9 @@ describe('the Bots page', () => {
       const tip = screen.getByRole('tooltip');
       expect(tip).toHaveTextContent(/last 7 days on this computer/);
       expect(tip).toHaveTextContent(/tries and failed runs too/);
+      expect(tip).toHaveTextContent(
+        /“2 unknown” means 2 runs without a known cost/,
+      );
       expect(tip).toHaveTextContent(/Left out: .*colleagues’ computers/);
       await userEvent.keyboard('{Escape}');
     }
@@ -181,7 +193,7 @@ describe('the Bots page', () => {
 
   it('a GitHub project says issue and GitHub', async () => {
     show(botsView({ provider: 'github' }));
-    expect((await table()).getByText('Issue is made')).toBeVisible();
+    expect((await table()).getByText('An issue is made')).toBeVisible();
     const parts = await how();
     expect(
       parts.getByText(/in GitHub\. It says that a bot wrote it/),
@@ -605,19 +617,50 @@ describe('adding a bot', () => {
     );
   });
 
-  it('a refused add stays here', async () => {
+  it('a refused add says why beside the bots to add, and stays here', async () => {
     show(botsView(), {
       'bot:add': () => {
         throw new Error('The project already has that bot');
       },
     });
+    const ready = within(await region('Ready to add'));
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Add Brain keeper' }),
+      ready.getByRole('button', { name: 'Add Brain keeper' }),
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('already has');
+    expect(await ready.findByRole('alert')).toHaveTextContent('already has');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(went()).toEqual({ kind: 'bots' });
     expect(
       screen.getByRole('button', { name: 'Add Brain keeper' }),
     ).toBeEnabled();
+  });
+
+  it('a bot added in one project is not opened in another', async () => {
+    const view = botsView({ addable: ['scope-guard'] });
+    const api = show(view, { 'bot:add': () => undefined });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add Scope guard' }),
+    );
+    // The project that is switched to has a bot with that id.
+    api.update(
+      { ...view, bots: [...view.bots, guardCard()], addable: [] },
+      () => activateProject('p2'),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Scope guard' })).toBeVisible(),
+    );
+    expect(went()).toEqual({ kind: 'bots' });
+  });
+
+  it('adding comes back when the bot does not show up', async () => {
+    show(botsView({ addable: ['scope-guard'] }), {
+      'bot:add': () => undefined,
+    });
+    const add = await screen.findByRole('button', { name: 'Add Scope guard' });
+    await userEvent.click(add);
+    expect(add).toBeDisabled();
+    await waitFor(() => expect(add).toBeEnabled(), { timeout: 4000 });
+    expect(went()).toEqual({ kind: 'bots' });
   });
 
   it('New bot opens the form, and a draft that waits is shown', async () => {
@@ -823,6 +866,56 @@ describe('how bots run on this computer', () => {
     ).toBeNull();
   });
 
+  it('a refused setting says why in the part that was used', async () => {
+    const no = (message: string) => () => {
+      throw new Error(message);
+    };
+    show(botsView(), {
+      'bot:save': no('Not every bot has a price'),
+      'bot:teamPause': no('The brain is busy'),
+      'bot:switchOff': no('Could not stop'),
+    });
+    const parts = await how();
+    const only = async (part: string, says: string) => {
+      expect(await within(await region(part)).findByText(says)).toHaveAttribute(
+        'role',
+        'alert',
+      );
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+    };
+    const tokens = parts.getByRole('textbox', { name: 'Tokens a day' });
+    await userEvent.clear(tokens);
+    await userEvent.type(tokens, '600000{Enter}');
+    await only('Limit a day', 'Not every bot has a price');
+    await userEvent.click(
+      parts.getByRole('checkbox', { name: 'Only on mains power' }),
+    );
+    await only('When', 'Not every bot has a price');
+    await click('Pause for the whole team…');
+    await click('Pause for everyone');
+    await only('The whole team', 'The brain is busy');
+    // What was asked stays open, to try again.
+    expect(
+      screen.getByRole('textbox', { name: /Why, in a line/ }),
+    ).toBeVisible();
+    await click('Stop running bots on this computer');
+    await only('Stop', 'Could not stop');
+  });
+
+  it('says what counts as a computer that takes work, and what the limit for all projects counts', async () => {
+    show(botsView({ computer: { tokens: 400_000, perDay: 1_000_000 } }));
+    await how();
+    await click('Help: Computers that take work');
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      /switched bots on for this project/,
+    );
+    await userEvent.keyboard('{Escape}');
+    await click('Help: All projects');
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      /all your projects .* since midnight/,
+    );
+  });
+
   it('the team: who runs them, and what they did this week', async () => {
     show(botsView());
     const parts = await how();
@@ -984,6 +1077,9 @@ describe('the Brain keeper’s proposals and questions', () => {
     });
     show(view);
     const needs = within(await region('Needs you'));
+    expect(needs.getByRole('button', { name: 'Show' })).not.toHaveClass(
+      'btn-ghost',
+    );
     // The two bots need an OK here besides.
     expect(needs.getByText(/^3 things wait for you/)).toBeVisible();
     await userEvent.click(needs.getByRole('button', { name: 'Show' }));
