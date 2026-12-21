@@ -4,6 +4,7 @@ import { api, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 import { HelpTip } from '../ui';
 import { openBrainTerminal, refreshWiki, trackBrain } from './brainActions';
+import { AgentSetupLine } from './JobFailure';
 
 const HELP = {
   refresh:
@@ -83,6 +84,7 @@ export function RunNow({
           onClick={() => void openTerminal()}
         />
       </div>
+      <AgentSetupLine agent={brain.options.agent} />
     </section>
   );
 }

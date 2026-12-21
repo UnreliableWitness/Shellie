@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { projectReady, type BrainJob } from '../../../../shared/brain';
+import {
+  projectReady,
+  type BrainAgent,
+  type BrainJob,
+} from '../../../../shared/brain';
 import { errorMessage } from '../../../../shared/errors';
 import {
   RELATIONS,
@@ -7,7 +11,7 @@ import {
   type RepositoryFacts,
 } from '../../../../shared/projectPages';
 import {
-  relateFailureWords,
+  isRelateRefusal,
   suggestsSomething,
   type RelateStatus,
   type RepositorySuggestion,
@@ -237,17 +241,22 @@ const relatePending = (jobs: readonly BrainJob[]) =>
         j.status === 'paused'),
   );
 
-/** Why the last pass ended refused or failed (the job's own sentence), while no other pass is under way; else null. */
-export const relateRefusal = (jobs: readonly BrainJob[]): string | null => {
+/**
+ * How the last pass failed, while no other pass is under way: one of its own fixed refusals (shown as it is), or the
+ * failed job (shown by its reason; its raw error stays in Activity). Null when it did not fail.
+ */
+export const relateFailure = (
+  jobs: readonly BrainJob[],
+): { refusal: string } | { job: BrainJob } | null => {
   if (relatePending(jobs)) return null;
   const last = jobs
     .filter((j) => j.kind === 'relate' && j.endedAt)
     .sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1))
     .at(-1);
-  // Only the pass's own fixed refusals are shown here; any other failure's detail stays in Activity.
-  return last?.status === 'failed' && last.error
-    ? relateFailureWords(last.error)
-    : null;
+  if (last?.status !== 'failed') return null;
+  return last.error && isRelateRefusal(last.error)
+    ? { refusal: last.error }
+    : { job: last };
 };
 
 /**
@@ -264,9 +273,12 @@ export function BrainProject({
   onView,
   jobs = [],
   connectionId = null,
+  agent = 'claude',
   hidden = false,
 }: {
   brainId: string;
+  /** The agent the brain's jobs run on: the line before the pass says when it cannot run here. */
+  agent?: BrainAgent;
   /** The brain's connection: its project's repositories are fetched through it. Null: Fetch is not offered. */
   connectionId?: string | null;
   templatesVersion: number;
@@ -550,6 +562,7 @@ export function BrainProject({
     return (id && file?.repositories.find((x) => x.repository === id)) || null;
   };
   const targets = targetsOf(view);
+  const failure = relateFailure(jobs);
   const ask = async () => {
     trackBrain('project-relate');
     setAsking(true);
@@ -716,7 +729,15 @@ export function BrainProject({
           status={relate}
           running={relatePending(jobs)}
           asking={asking}
-          error={relateError ?? relateRefusal(jobs)}
+          error={
+            relateError ??
+            (failure && 'refusal' in failure ? failure.refusal : null)
+          }
+          failed={
+            !relateError && failure && 'job' in failure ? failure.job : null
+          }
+          agent={agent}
+          connectionId={connectionId}
           waiting={
             view.repositories.filter((r) => {
               const s = suggestionOf(r);

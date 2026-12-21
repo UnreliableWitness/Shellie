@@ -23,6 +23,7 @@ import {
 import { shortDay } from './recent';
 import { useBrainFile } from './useBrainFile';
 import { usePageMedia } from './usePageMedia';
+import { jobReasonWords } from '../../../shared/brainJobReason';
 
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 /** Pages named in the out-of-date line before "and N more". */
@@ -280,7 +281,7 @@ export function BrainLongRead({
                 {read.stale.length > STALE_NAMED &&
                   ` and ${read.stale.length - STALE_NAMED} more`}
                 {update?.job.status === 'failed' &&
-                  '. The last update failed, see Activity in Add.'}
+                  `. The last update failed. ${jobReasonWords(update.job).text} See Activity in Add.`}
               </span>
               {canWrite && (
                 <button

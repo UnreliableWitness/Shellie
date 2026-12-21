@@ -104,6 +104,8 @@ export type BrainAction =
    */
   | 'project-computer-again'
   | 'project-computer-fix'
+  /** A failed job's fix, or the fix on the line before a job: `fix` is `sign-in`, `install` or `brain-settings`. */
+  | 'job-reason-fix'
   | 'project-computer-open'
   /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its

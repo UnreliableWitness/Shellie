@@ -1,3 +1,4 @@
+import { jobReasonWords } from '../../../shared/brainJobReason';
 import type { BrainJob, BrainSourceRow } from '../../../shared/brain';
 import { isAzureFile } from '../../../shared/brainAzure';
 
@@ -46,7 +47,8 @@ export function waitReason(
     case 'paused':
       return { kind: 'paused', text: CAP_TEXT };
     case 'failed':
-      return { kind: 'failed', text: job.error ?? 'failed' };
+      // The plain reason, never the raw error (Activity shows that under Details).
+      return { kind: 'failed', text: jobReasonWords(job).text };
     default:
       return { kind: 'none', text: 'not captured yet' };
   }

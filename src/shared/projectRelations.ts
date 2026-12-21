@@ -11,7 +11,7 @@ export const RELATE_RUN_COUNT = 'relatePasses';
 
 /**
  * Why a relate pass's answer was refused: fixed sentences that never repeat what the agent wrote or name a key or a
- * path. The Project view shows only these; any other failure as `RELATE_DID_NOT_FINISH`.
+ * path. The Project view shows these as they are; any other failure by its reason (`BrainJob.reason`), never its text.
  */
 export const NO_ANSWER = "The agent's answer could not be read. Run it again.";
 export const BRAIN_CHANGED =
@@ -23,15 +23,11 @@ export const secretSentence = (kind: string) =>
   `The agent's answer held something that looks like a ${kind}, so nothing of it was kept or shown. Run it again.`;
 const SECRET_SENTENCE =
   /^The agent's answer held something that looks like an? [A-Za-z0-9 ]+, so nothing of it was kept or shown\. Run it again\.$/;
-/** What the Project view says for a pass that failed in any other way (the detail stays in Activity). */
-export const RELATE_DID_NOT_FINISH = 'The pass did not finish. Run it again.';
 
-/** The sentence the Project view shows for a failed pass's error: one of the fixed refusals, else the generic one. */
-export const relateFailureWords = (error: string): string =>
+/** Whether a failed pass's error is one of the pass's own fixed refusals, shown as it is. */
+export const isRelateRefusal = (error: string): boolean =>
   [NO_ANSWER, BRAIN_CHANGED, FOLDER_CHANGED].includes(error) ||
-  SECRET_SENTENCE.test(error)
-    ? error
-    : RELATE_DID_NOT_FINISH;
+  SECRET_SENTENCE.test(error);
 
 /** The one file the pass may write. */
 export const RELATIONS_FILE = 'brain/project-relations.json';

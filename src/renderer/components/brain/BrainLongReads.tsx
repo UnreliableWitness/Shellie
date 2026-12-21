@@ -28,6 +28,8 @@ import {
   type ReadMarks,
 } from './longReads';
 import { shortDay } from './recent';
+import { jobReasonWords } from '../../../shared/brainJobReason';
+import { JobFixButton } from './JobFailure';
 
 /** One long read or letter in a list: its title (a dot while unread), what it says, and how long it takes. */
 function ReadRow({
@@ -107,14 +109,23 @@ export function BrainLongReads({
   };
   /** A failed long read's row in Activity, on the Add view. */
   const showActivity = () => go({ kind: 'brain', brainId, focus: 'drop' });
-  const failedLine = (
-    <>
-      The last try failed.{' '}
-      <button type="button" className="link small" onClick={showActivity}>
-        Show in Activity
-      </button>
-    </>
-  );
+  /** Why the last try failed in plain words, its fix, and its row in Activity (the details are there). */
+  const failedLine = (job: BrainJob) => {
+    const w = jobReasonWords(job);
+    return (
+      <>
+        The last try failed. <span>{w.text}</span>{' '}
+        {w.fix && (
+          <>
+            <JobFixButton fix={w.fix} />{' '}
+          </>
+        )}
+        <button type="button" className="link small" onClick={showActivity}>
+          Show in Activity
+        </button>
+      </>
+    );
+  };
   // Which long read bears on which work is main's to say; the long reads and marks here are the view's own, fresher.
   const feed = useStore((s) => s.reading.find((b) => b.brainId === brainId));
   const [topic, setTopic] = useState('');
@@ -268,7 +279,7 @@ export function BrainLongReads({
                         {w?.pending
                           ? writeStatus(w.job)
                           : w?.job.status === 'failed'
-                            ? failedLine
+                            ? failedLine(w.job)
                             : w?.job.status === 'stopped'
                               ? writeStatus(w.job)
                               : 'No long read yet'}
@@ -311,7 +322,7 @@ export function BrainLongReads({
                   {j.target?.slice('topic:'.length)}
                 </span>
                 <span className="brain-reads-meta muted small">
-                  {j.status === 'failed' ? failedLine : writeStatus(j)}
+                  {j.status === 'failed' ? failedLine(j) : writeStatus(j)}
                 </span>
                 {(j.status === 'queued' ||
                   j.status === 'running' ||

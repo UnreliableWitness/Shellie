@@ -175,13 +175,16 @@ describe('BrainHealth', () => {
       brainJob({
         kind: 'tidy',
         status: 'failed',
-        error: 'claude was not found',
+        error: 'Claude Code (claude) was not found',
+        failedIn: 'agent',
+        reason: 'not-installed',
       }),
     ];
     render(<BrainHealth brain={b} />);
     expect(health()).toHaveTextContent(
-      'The last tidy did not finish: claude was not found',
+      'The last tidy did not finish. Claude Code is not installed on this computer. Install on This computer',
     );
+    expect(health()).not.toHaveTextContent('(claude)');
     await userEvent.click(
       screen.getByRole('button', { name: 'Try the tidy again' }),
     );

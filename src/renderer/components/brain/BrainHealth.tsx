@@ -21,6 +21,7 @@ import { findingSentence, pageName, tidyCount } from './findingWords';
 import { keeperElsewhere, sharedWarning } from './sharing';
 import { interpreted, picturesJobComing } from './SourcePictures';
 import { plural } from '../../../shared/text';
+import { AgentSetupLine, JobFailure } from './JobFailure';
 
 /** Findings listed on the card; the rest is a count (a brain with thousands of broken links must still render). */
 const MAX_SHOWN = 50;
@@ -608,7 +609,11 @@ function Tidying({
   else if (n > 0 && failed)
     line = (
       <>
-        <span>The last tidy did not finish: {failed.error ?? 'it failed'}</span>
+        <JobFailure
+          job={failed}
+          connectionId={brain.connectionId}
+          lead="The last tidy did not finish."
+        />
         {button('Try again', 'Try the tidy again')}
       </>
     );
@@ -640,6 +645,10 @@ function Tidying({
     <div className="brain-tidy">
       <h3>Tidying</h3>
       {line && <div className="brain-tidy-line small">{line}</div>}
+      {/* Only where a tidy can be asked for here: before one starts, when the agent cannot run on this computer. */}
+      {n > 0 && !job && !failed && (
+        <AgentSetupLine agent={brain.options.agent} />
+      )}
       {tidy.last && (
         <div className="brain-tidy-line small">
           <span>Tidied {when(tidy.last.at)}</span>

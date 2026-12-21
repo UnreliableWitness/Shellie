@@ -1,3 +1,4 @@
+import { jobReasonWords } from '../../../../shared/brainJobReason';
 import {
   SOURCE_JOB_KINDS,
   type BrainJob,
@@ -37,7 +38,8 @@ function jobReason(job: BrainJob, queuePaused: 'cap' | null): WaitReason {
     case 'paused':
       return CAP;
     case 'failed':
-      return { kind: 'failed', text: job.error ?? 'failed' };
+      // The plain reason, never the raw error (Activity shows that under Details).
+      return { kind: 'failed', text: jobReasonWords(job).text };
     case 'stopped':
       return { kind: 'stopped', text: 'stopped' };
     default:

@@ -789,6 +789,7 @@ export function BrainScreen({
               key={brain.id}
               brainId={brain.id}
               connectionId={brain.connectionId}
+              agent={brain.options.agent}
               templatesVersion={brain.templatesVersion}
               onOpenPage={openPage}
               onUpdateSkills={openBrainSettings}
