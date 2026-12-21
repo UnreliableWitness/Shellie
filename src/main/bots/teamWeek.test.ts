@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readyBot, BOT_KINDS, type BotPage } from '../../shared/bots';
+import { buildKey } from '../../shared/botFix';
+import { prKey } from '../../shared/botPr';
 import type { BotPr, BotPrStatus } from '../../shared/botTracker';
 import { PRS_READ, readTeamWeek, REPOS_READ } from './teamWeek';
 import { inParts } from '../test-helpers/trackerParts';
@@ -157,6 +159,7 @@ describe('what the bots did on every computer this week', () => {
         what: 'pull request 12, version 2: Change 12',
         by: 'Anna Peeters',
         url: 'https://ado.example/pr/12',
+        target: { itemId: prKey(12), repo: null, version: 2 },
       },
       {
         at: iso(1),
@@ -165,6 +168,7 @@ describe('what the bots did on every computer this week', () => {
         what: 'CI 20261206.3',
         by: 'Dries Hoebeke',
         url: 'https://ado.example/build/31',
+        target: { itemId: buildKey(31), repo: null },
       },
       {
         at: iso(2),
@@ -181,6 +185,7 @@ describe('what the bots did on every computer this week', () => {
         what: '#412: Reorder a past order',
         by: null,
         url: 'https://ado.example/wi/412',
+        target: { itemId: 412, repo: null },
       },
     ]);
     // One request per list, one per pull request, one per repository, one for the builds, one for the items.
@@ -282,6 +287,7 @@ describe('what the bots did on every computer this week', () => {
           what: 'pull request 9: Change 9',
           by: 'Anna Peeters',
           url: 'https://ado.example/pr/9',
+          target: { itemId: prKey(9), repo: null },
         },
       ]);
       expect(week.unread).toEqual([]);

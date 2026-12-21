@@ -7,17 +7,17 @@ import { AgentPicker } from '../components/bots/AgentPicker';
 import { BotAsk } from '../components/bots/BotAsk';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotForm, useBotForm } from '../components/bots/BotForm';
+import { BotMay } from '../components/bots/cockpit/MayTab';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { limitWords, tryLabel } from '../components/bots/botWords';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
-import { BotMay } from './BotScreen';
 
 /**
- * Make a bot: a form with everything a bot is made of (name, start, reads, writes, job, face), and a box to say it
- * in your own words and have the form filled in. Until "Add to the crew" the bot is a draft on this computer and
+ * New bot: a form with everything a bot is made of (name, start, reads, writes, job, face), and a box to say it
+ * in your own words and have the form filled in. Until "Add it, practising" the bot is a draft on this computer and
  * nothing of it is in the brain.
  */
 export function BotMakeScreen() {
@@ -27,7 +27,7 @@ export function BotMakeScreen() {
     return (
       <BotsLoading
         noProject={project === null}
-        title="Make a bot"
+        title="New bot"
         failed={failed}
         retry={retry}
         before={back}
@@ -37,7 +37,7 @@ export function BotMakeScreen() {
   if (!card)
     return (
       <div className="page">
-        <PageHeader inline title="Make a bot" before={back} />
+        <PageHeader inline title="New bot" before={back} />
         <div className="page-body">
           <p>
             {view.brainOutdated
@@ -80,13 +80,14 @@ function HowItRuns({ project, view }: { project: string; view: BotsView }) {
         </span>
       </div>
       <div className="bot-rail-row">
-        <span className="bot-rail-label">Starts in shadow</span>
+        <span className="bot-rail-label">Starts by practising</span>
         <span>
-          Once added it runs on real work and posts nothing. You read what it
-          would have written, then say Go live.
+          Once added it does the real work and shows the result only here. You
+          read what it would have written, then let it go live for the team.
         </span>
         <span className="muted small">
-          In shadow it runs at most {SHADOW_PER_DAY} times a day on a computer.
+          While it practises it runs at most {SHADOW_PER_DAY} times a day on a
+          computer.
         </span>
       </div>
       <div className="bot-rail-row">
@@ -97,10 +98,11 @@ function HowItRuns({ project, view }: { project: string; view: BotsView }) {
         </span>
       </div>
       <div className="bot-rail-row">
-        <span className="bot-rail-label">Every colleague agrees first</span>
+        <span className="bot-rail-label">Every colleague allows it first</span>
         <span>
           A bot runs on a computer only after its owner read what it may do and
-          ticked. Change what it reads or writes later, and they tick again.
+          allowed it. Change what it reads or writes later, and they are asked
+          again.
         </span>
       </div>
     </aside>
@@ -158,14 +160,14 @@ function Making({
     <div className="page bots">
       <PageHeader
         inline
-        title={name === '' ? 'Make a bot' : name}
+        title={name === '' ? 'New bot' : name}
         before={
           <>
             {back}
             <BotAvatar creature={blocks.creature} size={40} dim />
           </>
         }
-        after={<span className="tag tag-muted">Not in the crew yet</span>}
+        after={<span className="tag tag-muted">Not added yet</span>}
       />
       <div className="page-body">
         {(error ?? form.error) && (
@@ -174,7 +176,7 @@ function Making({
           </p>
         )}
         <div className="bot-cols">
-          <article className="bot-job" aria-label="Make a bot">
+          <article className="bot-job" aria-label="New bot">
             <section className="card bot-form-ask" aria-label="Say it">
               <span className="bot-form-title">
                 {drafted
@@ -215,13 +217,14 @@ function Making({
             <div className="card bot-draft-bar" aria-label="Your new bot">
               {ready ? (
                 <span>
-                  Only you see this bot. It joins the crew when you add it, in
-                  shadow: it posts nothing until someone says Go live. Every
-                  colleague reads what it may do before it runs for them.
+                  Only you see this bot. When you add it, the whole team has it
+                  and it starts by practising: it posts nothing until someone
+                  lets it go live. Every colleague reads what it may do before
+                  it runs for them.
                 </span>
               ) : (
                 <div role="status" aria-label="Still to do">
-                  <span>Before it can join the crew:</span>
+                  <span>Before you can add it:</span>
                   <ul className="bot-form-todo">
                     {problems.map((p) => (
                       <li key={p.why}>{p.why}</li>
@@ -236,7 +239,7 @@ function Making({
                   disabled={busy || asking || !ready}
                   onClick={() => void add()}
                 >
-                  Add to the crew
+                  Add it, practising
                 </button>
                 <button
                   type="button"

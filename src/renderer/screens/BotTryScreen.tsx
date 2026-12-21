@@ -104,7 +104,7 @@ export function BotTryScreen({
       : view.bots.find((b) => b.bot.id === botId);
   if (!card)
     return (
-      <div className="page">
+      <div className="page bots">
         <PageHeader inline title="Try a bot" before={back} />
         <div className="page-body">
           <p>
@@ -297,7 +297,9 @@ function Try({
         <p className="muted bot-intro">
           {draft
             ? `It runs on this computer with your draft of the job, not the team’s. Nothing reaches ${words.tracker}: what a draft says cannot be posted.`
-            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}
+            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}{' '}
+          {card.agent.model !== null &&
+            `It runs with ${botModelLabel(card.agent.model)}.`}
         </p>
         {!ready && (
           <p role="status" className="bot-need">
@@ -525,7 +527,9 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() =>
+                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
+                    }
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -582,7 +586,9 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() =>
+                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
+                    }
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -686,7 +692,9 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() =>
+                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
+                    }
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>

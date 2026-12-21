@@ -75,7 +75,7 @@ If the item raises a question nobody answered and the brain cannot answer either
 Propose little: one passage, in the page's own words and tone. Do not guess: leave out what you cannot point at.`;
 
 /**
- * The crew: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
+ * The bots' faces: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
  * no kind uses yet wait for theirs.
  */
 export const BOT_CREATURES = [

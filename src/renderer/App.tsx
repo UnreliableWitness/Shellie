@@ -83,7 +83,7 @@ function Page() {
       return screen.botId === NEW_BOT ? (
         <BotMakeScreen />
       ) : (
-        <BotScreen key={screen.botId} botId={screen.botId} />
+        <BotScreen key={screen.botId} botId={screen.botId} tab={screen.tab} />
       );
     case 'bot-run':
       return (

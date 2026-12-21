@@ -45,7 +45,7 @@ export function draftIsStale(
   return base !== null && !sameText(base, page);
 }
 
-/** What a draft changes of what the bot is made of: a plain line each, and whether colleagues tick again. */
+/** What a draft changes of what the bot is made of: a plain line each, and that colleagues allow it again. */
 export function BlockChanges({
   page,
   draft,
@@ -69,10 +69,10 @@ export function BlockChanges({
           </li>
         ))}
       </ul>
-      {/* What a colleague ticked is the bot as it was: any change to these parts asks for the tick again. */}
+      {/* What a colleague allowed is the bot as it was: any change to these parts asks for their OK again. */}
       <p className={more ? 'bot-block-more small' : 'muted small'}>
-        {more ? 'This gives the bot more. ' : ''}Every colleague ticks again
-        before it runs for them.
+        {more ? 'This gives the bot more. ' : ''}Every colleague is asked for
+        their OK again before it runs for them.
       </p>
     </div>
   );

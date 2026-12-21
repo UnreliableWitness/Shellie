@@ -559,6 +559,38 @@ describe('switching on', () => {
     expect((await h()['bot:get'](P)).bots[0].state).toBe('off-here');
     expect((await h()['bot:botOff'](P, 'triage', false)).off).toEqual([]);
   });
+  it('switching a bot off here stops its run, not another bot’s and not a try by a person', async () => {
+    set({ enabled: true });
+    await h()['bot:add'](P);
+    await h()['bot:add'](P, 'scope-guard');
+    tested();
+    scheduler.s.now = {
+      project: P,
+      botId: 'triage',
+      itemId: 7,
+      repo: null,
+      runId: null,
+    };
+    await h()['bot:botOff'](P, 'scope-guard', true);
+    await h()['bot:botOff'](P, 'triage', false);
+    expect(scheduler.s.dropped).toEqual([]);
+    await h()['bot:botOff'](P, 'triage', true);
+    expect(scheduler.s.dropped).toEqual([`${P} triage`]);
+
+    scheduler.s.dropped = [];
+    scheduler.s.now = null;
+    const a = api();
+    await a.handlers['bot:try'](P, 'triage', 9);
+    scheduler.s.now = {
+      project: P,
+      botId: 'triage',
+      itemId: 9,
+      repo: null,
+      runId: null,
+    };
+    await a.handlers['bot:botOff'](P, 'triage', true);
+    expect(scheduler.s.dropped).toEqual([]);
+  });
 });
 
 describe('what the team’s bots did this week', () => {
@@ -664,7 +696,6 @@ describe('shadow', () => {
       } as never),
     );
     const v = await h()['bot:get'](P);
-    expect(v.bots.find((b) => b.bot.id === 'ci-fixer')?.shadowRuns).toBe(1);
     expect(v.runs[0]).toMatchObject({ id: 'sh', shadow: true });
     expect(v.fixes).toEqual([]);
   });
@@ -3463,7 +3494,7 @@ describe('making a bot by asking', () => {
   it('refuses a name the crew has, and gives a second bot of a like name its own id', async () => {
     const a = await made({ ...REPLY, name: 'triage' });
     await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
-      'The crew already has a bot called triage. Ask for another name first.',
+      'The project already has a bot called triage. Ask for another name first.',
     );
     await a.handlers['bot:draftDrop'](P, NEW_BOT);
     const b = await made({ ...REPLY, name: 'Scope guard!' }, a);
@@ -3484,7 +3515,7 @@ describe('making a bot by asking', () => {
     await settled(a);
     await expect(
       a.handlers['bot:draftSave'](P, 'duplicate-finder'),
-    ).rejects.toThrow('The crew already has a bot called TRIAGE');
+    ).rejects.toThrow('The project already has a bot called TRIAGE');
   });
 
   it('takes another face when the crew took its own meanwhile, and a run of a bot without a page is nobody’s to retry', async () => {

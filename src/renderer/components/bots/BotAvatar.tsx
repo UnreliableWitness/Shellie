@@ -1,6 +1,6 @@
 import type { BotCreature } from '../../../shared/bots';
 
-// The crew: one sea creature per kind of bot (`assets/ART.md`).
+// The bots' faces: one sea creature per kind of bot (`assets/ART.md`).
 const ART = import.meta.glob<string>('../../../../assets/bots/*.png', {
   eager: true,
   query: '?url',

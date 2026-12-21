@@ -794,7 +794,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         : bot.kind === 'keeper'
           ? d.keeper
           : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
-      if (!run) throw new Error('This bot cannot run in shadow here');
+      if (!run) throw new Error('This bot cannot practise here');
       result = await run({
         project,
         place: info.place,

@@ -222,6 +222,55 @@
   font-weight: 600;
 }
 
+/* A narrow window shows all six columns: what the bot is for goes, and why it waits is one line (whole on hover and on
+   the bot's page). */
+.bot-table-box.is-bots {
+  container: bot-table / inline-size;
+}
+@container bot-table (max-width: 860px) {
+  .bot-table {
+    min-width: 0;
+    table-layout: fixed;
+  }
+  .bot-table th {
+    white-space: normal;
+  }
+  .bot-table th:first-child {
+    width: 27%;
+  }
+  .bot-table th:nth-child(2),
+  .bot-table th:nth-child(3) {
+    width: 18%;
+  }
+  .bot-table th:nth-child(5) {
+    width: 9%;
+  }
+  .bot-table th:last-child {
+    width: 12%;
+  }
+  .bot-table td {
+    overflow-wrap: anywhere;
+  }
+  .bot-table-under {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  .bot-table-words {
+    min-width: 0;
+  }
+  .bot-table-does {
+    display: none;
+  }
+  .bot-table-why,
+  .bot-table-at {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 /* Ready to add. */
 .bot-ready {
   display: grid;
@@ -299,11 +348,6 @@
 }
 
 /* Runs a day as bars. */
-.bot-week {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
 .bot-days {
   flex: 1;
   display: flex;
@@ -318,7 +362,7 @@
   gap: 4px;
 }
 .bot-day-bars {
-  height: 42px;
+  height: 44px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -435,7 +479,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 10px;
 }
 .bot-filter {
   height: 26px;
@@ -578,18 +621,11 @@
   flex-direction: column;
   gap: 10px;
 }
-.bot-job-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
 .bot-side,
 .bot-rail,
 .bot-pick {
   flex: 1 1 300px;
   min-width: 0;
-  max-width: 520px;
 }
 .bot-side,
 .bot-pick {
@@ -599,7 +635,6 @@
 }
 .bot-side > .bot-rail {
   flex: none;
-  max-width: none;
 }
 .bot-job-text {
   font-family: var(--font-read);
@@ -608,8 +643,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.bot-job-field {
+/* As tall as its rows: `.field` alone is one line high. */
+textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   height: auto;
+}
+.bot-job-field {
   padding: 10px 12px;
   font: inherit;
   line-height: 1.5;
@@ -664,46 +702,6 @@
   color: var(--muted);
 }
 .bot-read {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bot-tick {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border-left: 3px solid var(--warn);
-}
-.bot-latest {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.bot-latest-row {
-  display: grid;
-  grid-template-columns: 130px minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: baseline;
-  padding: 10px 16px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.bot-latest-row:first-child {
-  border-top: 0;
-}
-.bot-latest-row:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.bot-latest-row:disabled {
-  cursor: default;
-}
-.bot-latest-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -779,7 +777,6 @@
   border-color: var(--line-strong);
 }
 .bot-note {
-  height: auto;
   padding: 8px 10px;
   font: inherit;
   resize: vertical;
@@ -922,15 +919,7 @@
   max-height: 520px;
 }
 
-/* The Brain keeper: what it proposes and asks, waiting for a person. */
-.keeper-waiting {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.bot-waits + .keeper-waiting {
-  margin-top: 12px;
-}
+/* What the Brain keeper proposes and asks. */
 .keeper-card {
   display: flex;
   flex-direction: column;
@@ -1346,5 +1335,252 @@
 .bot-team-pause {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+/* One bot's own page. */
+.bots-here-pause {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-head-error {
+  padding: 0 32px 8px;
+}
+.bot-head-error p {
+  margin: 0;
+}
+.bot-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.bots-body > .pivots {
+  margin: -8px 0 -4px;
+  border-bottom: 1px solid var(--line);
+}
+.bots-body > .pivots > .pivot:first-child {
+  margin-left: -8px;
+}
+.bot-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+.bot-state > .bot-line {
+  flex: 1 1 380px;
+}
+.bot-state > .btn {
+  flex: none;
+}
+.bot-state .bot-line-words {
+  gap: 4px;
+}
+.bot-state-ask {
+  flex: 1 1 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bot-state-ask > span {
+  flex: 1 1 380px;
+}
+
+/* Needs your OK: what is agreed to, in columns. */
+.bot-allow {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-left: 3px solid var(--warn);
+}
+.bot-allow > h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.bots .bot-allow > .actions {
+  justify-content: flex-start;
+}
+.bot-allow h3,
+.bot-may h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bot-allow-how {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 16px 24px;
+}
+.bot-may {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px 24px;
+}
+.bot-may:has(> .bot-may-card) {
+  gap: 12px;
+}
+.bot-may > section {
+  min-width: 0;
+}
+.bot-may-card {
+  padding: 16px;
+}
+.bot-may ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.bot-may .tag {
+  white-space: nowrap;
+}
+.bot-rail > .bot-may {
+  padding: 12px 16px 16px;
+}
+.bot-remove {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.bot-remove > .confirm-bar {
+  align-self: stretch;
+}
+
+/* How it works, and the figures. */
+.bot-steps,
+.bot-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-step,
+.bot-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.bot-step.is-yours {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.bot-step.is-yours:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bot-figure-big {
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bot-figure > .bot-days {
+  flex: none;
+}
+.bot-share {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-selected);
+  overflow: hidden;
+}
+.bot-share > i {
+  display: block;
+  height: 100%;
+  background: var(--series-1);
+}
+.bot-own-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bot-own-limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bot-own-limit-row > .field {
+  width: 110px;
+}
+.bot-runs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.bot-runs-head > .home-band-title {
+  margin: 0;
+}
+.bot-table-box > .bot-runs {
+  min-width: 860px;
+}
+.bot-table-box > .bot-runs th {
+  white-space: nowrap;
+}
+.bot-table-box > .bot-runs .bot-run-item {
+  width: 34%;
+}
+.bot-table-box > .bot-runs td:nth-child(3) {
+  width: 26%;
+}
+.bot-run-item > .bot-run-open {
+  max-width: 100%;
+}
+
+/* The job: beside the asks where the window has room, under each other elsewhere. */
+.bot-job-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+@media (min-width: 1100px) {
+  .bot-job-cols:not(.is-editing) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+.bot-job-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+}
+.bot-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bot-job-head > .home-band-title {
+  margin: 0;
+}
+.bot-job-card > .bot-ask {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.bot-job-card > .bot-draft-bar {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.bot-team-week .bot-run-line {
   gap: 8px;
 }

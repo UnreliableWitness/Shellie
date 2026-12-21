@@ -189,8 +189,8 @@ export type Screen =
     }
   /** The active project's bots. `panel`: opens how bots run on this computer, at that setting. */
   | { kind: 'bots'; panel?: 'limit' | 'when' }
-  /** One bot: its job and what it may touch. */
-  | { kind: 'bot'; botId: string }
+  /** One bot, or the one being made (`NEW_BOT`). `tab`: the part of its page shown first, the overview when left out. */
+  | { kind: 'bot'; botId: string; tab?: 'job' | 'may' }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
   | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */

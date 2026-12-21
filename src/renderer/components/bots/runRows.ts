@@ -1,144 +1,235 @@
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
 import { prSaid } from '../../../shared/botPr';
 import { newerRun } from '../../../shared/botRetry';
+import { botModelLabel } from '../../../shared/bots';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import { jobKey } from '../../../shared/botTracker';
-import type { BotsView, BotTeam } from '../../../shared/botView';
+import type {
+  BotRunRow,
+  BotsView,
+  BotTeam,
+  BotTeamDid,
+  BotTeamWeek,
+} from '../../../shared/botView';
 import { wikiSaid } from '../../../shared/botWiki';
+import { duration } from '../../format';
 import type { Screen } from '../../store';
 import { computerOf, customSaid, outcomeWords } from './botWords';
 import { KEEPER_SAID } from './KeeperCards';
 
-/** One run in a list: this computer's own, or what the tracker shows of a colleague's. */
+/** One run of a bot in a list: this computer's own, or what the tracker shows of a colleague's. */
 export type RunRow = {
   key: string;
   at: string;
-  itemId: number;
+  /** Null when `title` names what it was about by itself. */
+  itemId: number | null;
   /** The repository the item's number counts in (GitHub); null on Azure DevOps. */
   repo: string | null;
   title: string;
-  ranOn: string;
   said: string | null;
-  failed: boolean;
   size: BotSize | null;
   risk: BotRisk | null;
+  /** The agent and model it ran with; of a colleague's run, whose computer it was, as nothing else is known. */
+  ranWith: string;
   tokens: number | null;
+  eur: number | null;
+  took: string | null;
+  /** The run's page; null while it runs, and where the tracker is all there is. */
   open: Screen | null;
-  retry: boolean;
-  /** The bot that ran; null for a colleague's computer, where the tracker does not say which. */
-  botId: string | null;
-  running: boolean;
-  /** It ended as it should: what it says is a result, not a reason it did not post. */
-  done: boolean;
+  /** Where the tracker has it, for a row without a page. */
+  url: string | null;
+  /** What Try again gives back to the bot; null where it is not offered. */
+  retry: { itemId: number; repo: string | null } | null;
+  /** `other`: it ended without posting and without failing. */
+  state: 'running' | 'posted' | 'failed' | 'other';
 };
 
-/** This computer's runs and what the tracker shows of colleagues' computers, newest first, an item once. */
-export function runRows(v: BotsView, team: BotTeam | null): RunRow[] {
-  const isTriage = (botId: string) =>
-    (v.bots.find((b) => b.bot.id === botId)?.bot.kind ?? 'triage') === 'triage';
+/** The same runs from several reads as one list, newest first. */
+export const knownRuns = (...lists: BotRunRow[][]): BotRunRow[] =>
+  [...new Map(lists.flat().map((r) => [r.id, r])).values()].sort((a, b) =>
+    b.startedAt.localeCompare(a.startedAt),
+  );
+
+/** What a run came to; null for a Triage run that posted, whose tags say it. */
+function saidOf(r: BotRunRow): string | null {
+  const result = r.keeper
+    ? KEEPER_SAID[r.keeper]
+    : !r.custom
+      ? null
+      : r.fix
+        ? fixSaid(r.fix)
+        : r.wiki
+          ? wikiSaid(r.wiki.change)
+          : r.pr
+            ? prSaid({
+                nothing: r.custom.nothing,
+                findings: r.pr.findings.length,
+              })
+            : customSaid(r.custom);
+  if (r.outcome === 'posted') return result;
+  // Practice is there to be judged: the list says what it would have done.
+  if (r.outcome === 'tried' && r.shadow && result !== null)
+    return `Practice run: ${result}`;
+  return outcomeWords({ ...r, triage: !r.keeper && !r.custom });
+}
+
+/**
+ * This computer's runs of a bot, as rows. `known`: every run this computer knows of, newest first, as a run that
+ * failed cannot be given back once a newer one took care of its item.
+ */
+export function ownRows(
+  v: BotsView,
+  runs: BotRunRow[],
+  known: BotRunRow[] = runs,
+): RunRow[] {
+  const kind = new Map(v.bots.map((b) => [b.bot.id, b.bot.kind]));
   // A run that is going has no row of its own in the first moments.
   const going =
     v.running?.kind === 'run' && v.running.botId !== null
-      ? [
-          { ...v.running, botId: v.running.botId, outcome: 'running' },
-          ...v.runs,
-        ]
-      : v.runs;
-  const mine: RunRow[] = v.runs.map((r) => ({
-    key: `run:${r.id}`,
-    at: r.endedAt ?? r.startedAt,
-    itemId: r.itemId,
-    repo: r.repo ?? null,
-    title: r.itemTitle,
-    ranOn: 'This computer',
-    // A keeper's or a custom bot's run says what it came to; a Triage's that posted says it with its tags.
-    said:
-      r.outcome === 'posted'
-        ? r.keeper
-          ? KEEPER_SAID[r.keeper]
-          : r.custom
-            ? r.fix
-              ? fixSaid(r.fix)
-              : r.wiki
-                ? wikiSaid(r.wiki.change)
-                : r.pr
-                  ? prSaid({
-                      nothing: r.custom.nothing,
-                      findings: r.pr.findings.length,
-                    })
-                  : customSaid(r.custom)
-            : null
-        : outcomeWords({ ...r, triage: isTriage(r.botId) }),
-    done: r.outcome === 'posted',
-    failed: r.outcome === 'failed',
-    size: r.size,
-    risk: r.risk,
-    tokens: r.tokens,
-    open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
-    // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
-    // Nor is it offered when a newer run has the target, or had it.
-    retry:
-      r.outcome === 'failed' &&
-      !isBuildKey(r.itemId) &&
-      newerRun(going, {
-        botId: r.botId,
-        itemId: r.itemId,
-        repo: r.repo ?? null,
-      }) === null,
-    botId: r.botId,
-    running: r.outcome === 'running',
-  }));
-  // What colleagues' computers show here is Triage's work: only this computer's own triage of an item replaces it.
+      ? [{ ...v.running, botId: v.running.botId, outcome: 'running' }, ...known]
+      : known;
+  return runs.map((r) => {
+    const target = { itemId: r.itemId, repo: r.repo ?? null };
+    return {
+      key: `run:${r.id}`,
+      at: r.endedAt ?? r.startedAt,
+      ...target,
+      title: r.itemTitle,
+      said:
+        r.outcome === 'running'
+          ? outcomeWords({
+              ...r,
+              triage: (kind.get(r.botId) ?? 'triage') === 'triage',
+            })
+          : saidOf(r),
+      size: r.size,
+      risk: r.risk,
+      ranWith: botModelLabel(r.model),
+      tokens: r.tokens,
+      eur: r.eur,
+      took: r.endedAt ? duration(r.startedAt, r.endedAt) : null,
+      open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
+      url: null,
+      // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
+      // Nor is it offered when a newer run has the target, or had it.
+      retry:
+        r.outcome === 'failed' &&
+        !isBuildKey(r.itemId) &&
+        newerRun(going, { botId: r.botId, ...target }) === null
+          ? target
+          : null,
+      state:
+        r.outcome === 'running' ||
+        r.outcome === 'posted' ||
+        r.outcome === 'failed'
+          ? r.outcome
+          : 'other',
+    };
+  });
+}
+
+/** What a row of the tracker's does not know. */
+const UNKNOWN = {
+  size: null,
+  risk: null,
+  tokens: null,
+  eur: null,
+  took: null,
+  open: null,
+  url: null,
+  retry: null,
+} as const;
+
+/**
+ * What the tracker shows of Triage on colleagues' computers. An item this computer triaged itself is not among them.
+ * The tracker only says who changed an item last, which need not be the computer that ran the bot, so nobody is named.
+ */
+export function triageRows(team: BotTeam, known: BotRunRow[]): RunRow[] {
   const keyOf = (t: { itemId: number; repo?: string | null }) =>
     jobKey({ itemId: t.itemId, repo: t.repo ?? null });
-  const posted = new Set(
-    v.runs
+  const mine = new Set(
+    known
       .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
       .map(keyOf),
   );
-  const theirs: RunRow[] = [
-    ...(team?.claims ?? []).map((c) => ({
+  return [
+    ...team.claims.map((c): RunRow => ({
+      ...UNKNOWN,
       key: `claim:${keyOf(c)}`,
       at: c.since,
       itemId: c.itemId,
       repo: c.repo ?? null,
       title: c.title,
-      ranOn: computerOf(c.by),
       said: 'Triaging…',
-      failed: false,
-      size: null,
-      risk: null,
-      tokens: null,
-      open: null,
-      retry: false,
-      botId: null,
-      running: true,
-      done: false,
+      ranWith: computerOf(null),
+      state: 'running',
     })),
-    ...(team?.triaged ?? [])
-      .filter((t) => !posted.has(keyOf(t)))
-      .map((t) => ({
+    ...team.triaged
+      .filter((t) => !mine.has(keyOf(t)))
+      .map((t): RunRow => ({
+        ...UNKNOWN,
         key: `item:${keyOf(t)}`,
         at: t.at,
         itemId: t.itemId,
         repo: t.repo ?? null,
         title: t.title,
-        ranOn: computerOf(t.by),
         said: null,
-        failed: false,
         size: t.size,
         risk: t.risk,
-        tokens: null,
+        ranWith: computerOf(null),
         open: {
           kind: 'bot-run',
           itemId: t.itemId,
           ...(t.repo ? { repo: t.repo } : {}),
-        } as Screen,
-        retry: false,
-        botId: null,
-        running: false,
-        done: true,
+        },
+        state: 'posted',
       })),
   ];
-  return [...mine, ...theirs].sort((a, b) => b.at.localeCompare(a.at));
 }
+
+const DID: Record<BotTeamDid['kind'], string> = {
+  reviewed: 'Read it',
+  'merged-read': 'Read it',
+  'build-read': 'Read it',
+  'fix-opened': 'Opened a fix as a pull request',
+  'item-checked': 'Checked it',
+};
+
+/** Whether a thing the tracker shows is one of this computer's own runs, which has its row already. */
+function isOwn(d: BotTeamDid, known: BotRunRow[]): boolean {
+  const target = d.target;
+  if (!target) return false;
+  // Its mark is there as soon as a run takes it, whatever comes of the run.
+  const marked = d.kind === 'merged-read' || d.kind === 'build-read';
+  return known.some(
+    (r) =>
+      r.botId === d.botId &&
+      jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === jobKey(target) &&
+      (marked ? r.outcome !== 'tried' : r.outcome === 'posted') &&
+      (target.version == null || r.pr?.version === target.version),
+  );
+}
+
+/** What the tracker shows of one bot on colleagues' computers this week; a person is named only where it knows. */
+export const weekRows = (
+  week: BotTeamWeek,
+  botId: string,
+  known: BotRunRow[],
+): RunRow[] =>
+  week.did
+    .filter((d) => d.botId === botId && !isOwn(d, known))
+    .map((d, i) => ({
+      ...UNKNOWN,
+      key: `did:${d.kind}:${d.url ?? ''}:${d.at}:${i}`,
+      at: d.at,
+      itemId: null,
+      repo: null,
+      title: d.what.charAt(0).toUpperCase() + d.what.slice(1),
+      said: DID[d.kind],
+      ranWith: computerOf(d.by),
+      url: d.url,
+      state: 'posted' as const,
+    }));
+
+export const newestFirst = (rows: RunRow[]): RunRow[] =>
+  [...rows].sort((a, b) => b.at.localeCompare(a.at));

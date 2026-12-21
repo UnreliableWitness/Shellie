@@ -394,7 +394,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
     if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
       throw new Error(
-        `The crew already has a bot called ${name}. Ask for another name first.`,
+        `The project already has a bot called ${name}. Ask for another name first.`,
       );
   };
   /** A bot of the project by id, or the one being made here. */
@@ -638,7 +638,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         perDay: s.limits[bot.id] ?? null,
         used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
       },
-      shadowRuns: runs.filter((r) => r.shadow === true).length,
       figures: botFigures(runs, d.now()),
       judged: botJudged(runs),
       ...lookOf(project, bot.id),
@@ -1554,13 +1553,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:botOff': async (project, botId, off) => {
       connectionOf(project);
-      return update(project, (s) => ({
+      const next = await update(project, (s) => ({
         ...s,
         off:
           off === true
             ? [...new Set([...s.off, botId])]
             : s.off.filter((id) => id !== botId),
       }));
+      // Its run stops too; a try is the person's own and goes on.
+      const now = runningOf(project);
+      if (off === true && now?.kind === 'run' && now.botId === botId)
+        await d.bots()?.dropBot(project, botId);
+      return next;
     },
 
     'bot:items': async (project, query, botId) => {

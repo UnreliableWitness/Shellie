@@ -62,19 +62,31 @@ function Under({ view, card }: { view: BotsView; card: BotCard }): ReactNode {
   if (card.hold && (runsHere(view, card) || state === 'no-agent'))
     return (
       <span
-        className={card.hold.why === 'models-unread' ? 'muted' : 'text-warn'}
+        className={`bot-table-why ${card.hold.why === 'models-unread' ? 'muted' : 'text-warn'}`}
+        title={holdWords(card.hold, card)}
       >
         {holdWords(card.hold, card)}
       </span>
     );
   if (runsHere(view, card) && card.lookFailed)
     return (
-      <span className="text-warn">Cannot look for work: {card.lookFailed}</span>
+      <span
+        className="bot-table-why text-warn"
+        title={`Cannot look for work: ${card.lookFailed}`}
+      >
+        Cannot look for work: {card.lookFailed}
+      </span>
     );
   if (runsHere(view, card) && card.notFor)
-    return <span className="text-warn">{card.notFor}</span>;
+    return (
+      <span className="bot-table-why text-warn" title={card.notFor}>
+        {card.notFor}
+      </span>
+    );
   return (
-    <span className="muted">{doesWords(card.bot, trackerWords(view))}</span>
+    <span className="bot-table-does muted">
+      {doesWords(card.bot, trackerWords(view))}
+    </span>
   );
 }
 
@@ -92,7 +104,7 @@ export function BotTable({
 }) {
   const words = trackerWords(view);
   return (
-    <div className="card bot-table-box">
+    <div className="card bot-table-box is-bots">
       <table className="bot-table" aria-label="This project’s bots">
         <thead>
           <tr>
@@ -134,7 +146,10 @@ export function BotTable({
                         {now ? (
                           <span className="bot-table-now">
                             <span className="bot-pulse" aria-hidden="true" />
-                            <span>
+                            <span
+                              className="bot-table-at"
+                              title={`${now.kind === 'try' ? 'Trying it' : 'Working'} on ${itemName(now.itemId, now.itemTitle, now.repo)}`}
+                            >
                               {now.kind === 'try' ? 'Trying it' : 'Working'} on{' '}
                               {itemName(now.itemId, now.itemTitle, now.repo)}
                               {now.step && (

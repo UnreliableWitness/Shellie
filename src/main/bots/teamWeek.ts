@@ -1,8 +1,10 @@
 import {
   BOT_MARKS_PREFIX,
+  buildKey,
   buildOfFixBranch,
   parseBuildMark,
 } from '../../shared/botFix';
+import { prKey } from '../../shared/botPr';
 import { blocksOf, type BotPage } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
@@ -135,6 +137,11 @@ export async function readTeamWeek(
             what: `pull request ${prName(p)}${x.version !== null ? `, version ${x.version}` : ''}: ${p.title}`,
             by: x.person,
             url: p.url,
+            target: {
+              itemId: prKey(p.id),
+              repo: p.keyRepo,
+              version: x.version,
+            },
           });
   });
 
@@ -175,6 +182,7 @@ export async function readTeamWeek(
                 what: `pull request ${prName(x.p)}: ${x.p.title}`,
                 by: m.creator,
                 url: x.p.url,
+                target: { itemId: prKey(x.p.id), repo: x.p.keyRepo },
               });
           }
         },
@@ -219,6 +227,7 @@ export async function readTeamWeek(
           what: `${b.pipeline} ${b.number}`.trim(),
           by: m.by,
           url: b.url,
+          target: { itemId: buildKey(m.build), repo: null },
         });
       }
       // An opened fix names its build in its branch: the bot is the one whose mark the build has.
@@ -260,6 +269,7 @@ export async function readTeamWeek(
               // Who changed the item last: not always the computer that marked it, so it is not said.
               by: null,
               url: o.itemUrl(i.id, i.repo ?? null),
+              target: { itemId: i.id, repo: i.repo ?? null },
             });
         }
     });

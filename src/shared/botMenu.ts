@@ -123,11 +123,11 @@ export const MENU_WRITES: readonly MenuWrite[] = BOT_WRITES;
 export const START_MENU: Record<BotStart, { name: string; when: string }> = {
   'new-work-item': {
     name: 'A new work item',
-    when: 'Once on every work item made after the bot joined the crew.',
+    when: 'Once on every work item made after the bot was added.',
   },
   'closed-work-item': {
     name: 'A closed work item',
-    when: 'Once on every work item closed after the bot joined the crew.',
+    when: 'Once on every work item closed after the bot was added.',
   },
   'pull-request': {
     name: 'A pull request',
@@ -135,7 +135,7 @@ export const START_MENU: Record<BotStart, { name: string; when: string }> = {
   },
   'merged-pull-request': {
     name: 'A merged pull request',
-    when: 'Once on every pull request completed after the bot joined the crew.',
+    when: 'Once on every pull request completed after the bot was added.',
   },
   'failed-build': {
     name: 'A failed build',
@@ -298,8 +298,8 @@ export type DraftField = 'name' | 'job' | 'writes' | 'tags' | 'blocks';
 export type DraftProblem = { field: DraftField; why: string; empty?: boolean };
 
 /**
- * What still keeps a bot that is being made out of the crew, a line per problem with the field it is about; empty
- * when it can be added. `id`: the id it would get; `taken`: the names of the crew's bots.
+ * What still keeps a bot that is being made from being added, a line per problem with the field it is about; empty
+ * when it can be added. `id`: the id it would get; `taken`: the names of the project's bots.
  */
 export function draftProblems(
   text: BotText,
@@ -316,7 +316,7 @@ export function draftProblems(
   else if (taken.some((t) => plain(t) === name))
     out.push({
       field: 'name',
-      why: `The crew already has a bot called ${text.name.trim()}`,
+      why: `The project already has a bot called ${text.name.trim()}`,
     });
   if (text.job.trim() === '')
     out.push({

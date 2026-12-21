@@ -154,16 +154,25 @@ function ProjectBots() {
               )}
             </div>
             {some && !offHere(view) && !s.paused && !view.teamPause && (
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void run(() => api().invoke('bot:pause', project, true))
-                }
-              >
-                Pause all
-              </button>
+              <span className="bots-here-pause">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() => api().invoke('bot:pause', project, true))
+                  }
+                >
+                  Pause all
+                </button>
+                <HelpTip label="Pause all">
+                  <p>
+                    No bot of this project takes new work on this computer until
+                    you choose Carry on. A run that is going ends first. Your
+                    colleagues&rsquo; computers carry on.
+                  </p>
+                </HelpTip>
+              </span>
             )}
           </section>
         )}

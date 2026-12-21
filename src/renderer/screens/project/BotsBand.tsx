@@ -71,13 +71,15 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   >
                     Open
                   </button>
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => go({ kind: 'bot-try', botId: b.bot.id })}
-                  >
-                    Try it
-                  </button>
+                  {b.bot.kind !== 'keeper' && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => go({ kind: 'bot-try', botId: b.bot.id })}
+                    >
+                      Try it
+                    </button>
+                  )}
                 </span>
               </div>
             ))}

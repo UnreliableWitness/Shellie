@@ -69,8 +69,6 @@ export type BotCard = {
   notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
-  /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
-  shadowRuns: number;
   /** What it did and cost in the last seven days on this computer. */
   figures: BotFigures;
   /** What was said of its practice runs here, as far as runs are kept. */
@@ -315,6 +313,8 @@ export type BotTeamDid = {
   by: string | null;
   /** Where to open it in the browser. */
   url: string | null;
+  /** What it was about as a run keeps it, to know this computer's own runs by; not there for an opened fix. */
+  target?: { itemId: number; repo: string | null; version?: number | null };
 };
 
 /** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
@@ -390,7 +390,7 @@ export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
 
 /** What a handler refuses with; the screens show these words as they are. */
 export const BOT_REFUSALS = {
-  tick: 'Tick the box first',
+  tick: 'Say first that you have read what the bot may do',
   model: 'Test the model first',
   euros:
     'Not every bot that is on here has a model with a price. Keep the limit in tokens.',
@@ -404,5 +404,6 @@ export const BOT_REFUSALS = {
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
   fixed: 'What this bot is made of is fixed; only its name and job can change',
-  changed: 'The bot changed since you read it. Read it again and tick.',
+  changed:
+    'The bot changed since you read it. Read what it may do again before you allow it.',
 } as const;

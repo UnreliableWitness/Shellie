@@ -28,6 +28,14 @@ export function RiskTags({
   );
 }
 
+/** Why what the person did was refused, said where they did it. */
+export const Refused = ({ why }: { why: string | null }) =>
+  why === null ? null : (
+    <p role="alert" className="small text-red">
+      {why}
+    </p>
+  );
+
 /** One state of the bots: a dot, the words of the board, what the person can do about it. */
 export function BotStateLine({
   line,

@@ -26,10 +26,12 @@ import {
   usageWords,
   waitingForYou,
   weekWords,
+  AZURE_WORDS,
   GITHUB_WORDS,
   chipOf,
   holdWords,
-  mayWords,
+  inWords,
+  nowOf,
 } from './botWords';
 import { NO_PRICE, readyBot } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
@@ -496,25 +498,13 @@ describe('words for a GitHub project', () => {
       text: 'Shellie switched bots off here: your GitHub sign-in may not comment in Fenix Logistics.',
     });
     const triage = readyBot('triage')!;
-    expect(mayWords(triage, GITHUB_WORDS)).toEqual({
-      reads: 'May read the brain, the repositories and issues.',
-      writes: 'May write one comment and three tags on a new issue.',
-    });
-    expect(mayWords(readyBot('scope-guard')!)).toEqual({
-      reads: 'May read the brain and work items.',
-      writes:
-        'May write one comment and set its tags (scope-in, scope-out, scope-unclear) on a new work item.',
-    });
-    expect(mayWords(readyBot('keeper')!).writes).toBe(
-      'May keep one proposal or question in the brain, and set one tag on a closed work item.',
-    );
-    expect(mayWords(triage).writes).toBe(
-      'May write one comment and three tags on a new work item.',
-    );
-    expect(mayWords(readyBot('wiki-keeper')!, GITHUB_WORDS).writes).toContain(
-      'wiki in GitHub',
-    );
     expect(doesWords(triage, GITHUB_WORDS)).toMatch(/^Reads each new issue /);
+    expect(
+      inWords('Work items: a work item, the work item.', GITHUB_WORDS),
+    ).toBe('Issues: an issue, the issue.');
+    expect(inWords('Once on every work item.', AZURE_WORDS)).toBe(
+      'Once on every work item.',
+    );
     // What the team wrote itself stays as it is.
     expect(
       doesWords(
@@ -689,5 +679,66 @@ describe('bots that are held', () => {
     expect(nowLine(botsView({ wait: 'held' }), null).text).toBe(
       'Nothing new to triage.',
     );
+  });
+});
+
+describe('nowOf: what one bot does right now, on its own page', () => {
+  const now = Date.parse('2026-12-05T10:00:00.000Z');
+  const say = (over: Parameters<typeof botsView>[0], i = 0) => {
+    const v = botsView(over);
+    return nowOf(v, v.bots[i], now);
+  };
+  it('its own run or try, with the step and Stop; another bot’s run is a wait', () => {
+    expect(say({ running: { ...running, itemId: prKey(231) } })).toEqual({
+      tone: 'work',
+      text: 'Working on pull request 231',
+      sub: 'since 09:41',
+      action: { kind: 'stop', label: 'Stop' },
+    });
+    expect(
+      say({ running: { ...running, kind: 'try', step: 'Reading' } }),
+    ).toMatchObject({ text: 'Being tried on #418', sub: 'Reading' });
+    // A bot that is off here can be tried, and the try stopped.
+    expect(
+      say({ running, bots: [botCard({ state: 'off-here' })] })?.action?.kind,
+    ).toBe('stop');
+    expect(say({ running, bots: [botCard(), keeperCard()] }, 1)).toEqual({
+      tone: 'calm',
+      text: 'Waits: another bot is at work on #418.',
+    });
+  });
+  it('what holds this bot comes before what makes all of them wait', () => {
+    const held = botCard({ hold: { why: 'bot-limit', reason: null } });
+    expect(say({ wait: 'agents-busy', bots: [held] })?.text).toContain(
+      'this bot’s daily limit is used up',
+    );
+    expect(say({ wait: 'agents-busy' })?.text).toBe(
+      'Waiting: one of your agents is working.',
+    );
+    expect(say({ wait: 'limit' })).toMatchObject({
+      action: { kind: 'change-limit' },
+    });
+    expect(
+      say({ bots: [botCard({ lookFailed: 'needs Build: Read' })] })?.text,
+    ).toBe('It cannot look for work on this computer: needs Build: Read.');
+  });
+  it('nothing new, and when it looked', () => {
+    const looked = (min: number) => say({ lastLook: now - min * 60_000 })?.text;
+    expect(looked(0)).toBe('Nothing new, looked just now.');
+    expect(looked(1)).toBe('Nothing new, looked 1 minute ago.');
+    expect(looked(3)).toBe('Nothing new, looked 3 minutes ago.');
+    expect(looked(125)).toBe('Nothing new, looked 2 hours ago.');
+    expect(say({ lastLook: null })?.text).toBe(
+      'It has not looked for work yet.',
+    );
+  });
+  it('nothing where its state says it all, or a pause does', () => {
+    expect(say({ bots: [botCard({ state: 'off-here' })] })).toBeNull();
+    expect(say({ bots: [botCard({ state: 'needs-tick' })] })).toBeNull();
+    expect(
+      say({ settings: { ...botsView().settings, paused: true } }),
+    ).toBeNull();
+    // Why Shellie switched the bots off is more than the state says.
+    expect(say({ off: 'It kept failing' })?.text).toContain('It kept failing');
   });
 });

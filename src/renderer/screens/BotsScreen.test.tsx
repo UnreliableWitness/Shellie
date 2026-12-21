@@ -234,6 +234,17 @@ describe('the Bots page', () => {
     expect(callsOf(api.calls, 'bot:stop')).toEqual([[]]);
   });
 
+  it('says what Pause all does', async () => {
+    show(botsView());
+    await here();
+    await userEvent.hover(
+      screen.getByRole('button', { name: 'Help: Pause all' }),
+    );
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      'A run that is going ends first.',
+    );
+  });
+
   it('pauses all, and carries on', async () => {
     const api = show(botsView(), { 'bot:pause': () => defaultBots() });
     await userEvent.click(
@@ -555,7 +566,11 @@ describe('what needs the person, and what holds a bot', () => {
     );
     const r = await row(/Triage/);
     expect(r.getByText('Live')).toBeVisible();
-    expect(r.getByText(/daily limit is used up/)).toBeVisible();
+    // Cut to one line where the window is narrow, and whole on hover.
+    expect(r.getByText(/daily limit is used up/)).toHaveAttribute(
+      'title',
+      'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
+    );
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 

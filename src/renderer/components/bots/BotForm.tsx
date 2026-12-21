@@ -284,7 +284,7 @@ export function BotForm({
   problems: DraftProblem[];
   /** While an ask is being worked on: its answer would land on another text than the one typed. */
   disabled: boolean;
-  /** The faces the crew's bots have. */
+  /** The faces the project's bots have. */
   facesTaken: readonly BotCreature[];
   jobRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -433,7 +433,7 @@ export function BotForm({
         <Step
           n={5}
           title="Its face"
-          sub="How the crew knows it on the Bots page."
+          sub="How your team knows it on the Bots page."
         />
         <div className="bot-form-faces">
           {BOT_CREATURES.map((c) => {
@@ -442,7 +442,7 @@ export function BotForm({
               <label
                 key={c}
                 className={`bot-face${blocks.creature === c ? ' is-on' : ''}${taken ? ' is-off' : ''}`}
-                title={taken ? 'A bot of the crew has this face' : c}
+                title={taken ? 'Another bot of this project has this face' : c}
               >
                 <input
                   type="radio"
