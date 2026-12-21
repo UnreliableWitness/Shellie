@@ -141,6 +141,10 @@ export function BrainHome({
   const [askOpened, setAskOpened] = useState(false);
   if (inner === 'ask' && !askOpened) setAskOpened(true);
   const backButton = useRef<HTMLButtonElement>(null);
+  // The column "See everything" was in is gone: the keyboard goes to the way back.
+  useEffect(() => {
+    if (inner === 'history') backButton.current?.focus();
+  }, [inner]);
 
   const [today] = useState(() => Date.now());
   const newPaths = useMemo(
@@ -534,8 +538,6 @@ export function BrainHome({
                 trackBrain('home-history');
                 onHistory();
                 setInner('history');
-                // The column it was in is gone: the keyboard goes to the way back.
-                requestAnimationFrame(() => backButton.current?.focus());
               }}
               onAdd={() => onAdd()}
             />

@@ -234,10 +234,12 @@ describe('BrainHome, the box', () => {
     });
     await userEvent.type(followUp, 'and then');
     await userEvent.click(card('Back to Home'));
+    // Hidden, not gone: the same box, so the thread's view and scroll are kept.
+    expect(followUp).toBeInTheDocument();
+    expect(followUp).not.toBeVisible();
     await userEvent.click(card('Your earlier questions'));
-    expect(screen.getByRole('textbox', { name: /follow-up/i })).toHaveValue(
-      'and then',
-    );
+    expect(screen.getByRole('textbox', { name: /follow-up/i })).toBe(followUp);
+    expect(followUp).toHaveValue('and then');
   });
 
   it('the arrow keys mark a row, Enter takes it, Escape closes and then clears', async () => {
