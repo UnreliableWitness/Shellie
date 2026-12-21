@@ -165,20 +165,20 @@ function offLine(v: BotsView, reason: string): BotLine {
       tone: 'bad',
       text: 'Switched off on this computer: another model answered.',
       sub: 'The run was thrown away and nothing was posted.',
-      action: { kind: 'test-model', label: 'Test the model' },
+      action: { kind: 'setup', label: 'Open the setup' },
     };
   if (/sign.?in|token|not allowed|unauthori|permission/i.test(reason))
     return {
       tone: 'warn',
       text: `Your ${trackerWords(v).tracker} sign-in may not comment in ${v.project}.`,
       sub: 'Bots are paused on this computer. Nothing was lost.',
-      action: { kind: 'test-model', label: 'Try again' },
+      action: { kind: 'setup', label: 'Open the setup' },
     };
   return {
     tone: 'bad',
     text: `Switched off on this computer: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}.`,
-    sub: 'Nothing was posted. Test the model to switch them on again.',
-    action: { kind: 'test-model', label: 'Test the model' },
+    sub: 'Nothing was posted. Switch them on again in the setup.',
+    action: { kind: 'setup', label: 'Open the setup' },
   };
 }
 

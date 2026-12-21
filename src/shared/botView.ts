@@ -53,6 +53,12 @@ export type BotCard = {
   asId?: string;
   creature: BotCreature;
   state: BotCardState;
+  /** The model picked for this bot on this computer, null when it follows the default; and the one it runs with. */
+  agent: { own: string | null; model: string | null };
+  /** Why it starts nothing here while the others may, with the reason in a sentence; null when nothing holds it. */
+  hold: { why: BotHold; reason: string | null } | null;
+  /** Its own limit in tokens a day on this computer, null without one, and what its runs and tries used today. */
+  limit: { perDay: number | null; used: number };
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
   /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
@@ -189,7 +195,7 @@ export type BotsView = {
   /** The project has a brain, written by a newer Shellie than this one: `brain` is null and a new brain is no answer. */
   brainOutdated: boolean;
   settings: BotsSettings;
-  /** Whether Shellie has a price for the chosen model, so the limit can be in euros. */
+  /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */
   euroLimitOffered: boolean;
   wait: BotWait;
   /** Why bots switched themselves off on this computer; null when they did not. */
@@ -374,6 +380,8 @@ export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
 export const BOT_REFUSALS = {
   tick: 'Tick the box first',
   model: 'Test the model first',
+  euros:
+    'Not every bot that is on here has a model with a price. Keep the limit in tokens.',
   brain: 'This project has no brain yet',
   none: 'The project has no bots yet',
   exists: 'The project already has that bot',

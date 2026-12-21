@@ -90,6 +90,8 @@ export type BotPages = {
   bots: BotPage[];
   /** Bot pages that cannot be run, and why. */
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];
+  /** Git failed on the way: a bot that is missing here may still be in the brain. */
+  failed?: true;
 };
 
 /** Per brain, the pages as last read and the HEAD they were read at. */
@@ -113,6 +115,7 @@ export async function readBotPages(
   const pages: BotPages = {
     bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
     broken: read.flatMap((p) => (p.ok ? [] : [{ id: p.id, reason: p.reason }])),
+    ...(failed ? { failed } : {}),
   };
   if (sha === '' || failed) readAt.delete(brainDir);
   else readAt.set(brainDir, { sha, pages });

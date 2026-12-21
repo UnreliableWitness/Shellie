@@ -13,6 +13,13 @@ import type {
 
 export const MODEL = 'opencode/glm-5.3';
 
+/** What a card says of its agent when the bot follows this computer's default, and nothing holds or limits it. */
+const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
+  agent: { own: null, model: MODEL },
+  hold: null,
+  limit: { perDay: null, used: 0 },
+};
+
 export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   bot: {
     id: 'triage',
@@ -24,6 +31,7 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   draft: null,
   creature: 'octopus',
   state: 'on',
+  ...onDefault,
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
   shadowRuns: 0,
   week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
@@ -65,6 +73,7 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   draft: null,
   creature: 'snail',
   state: 'on',
+  ...onDefault,
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
   shadowRuns: 0,
   week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
@@ -95,6 +104,7 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     draft: null,
     creature: ready.blocks.creature,
     state: 'on',
+    ...onDefault,
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
     shadowRuns: 0,
     week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },

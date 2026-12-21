@@ -39,6 +39,7 @@ import type { KeeperProposal } from '../../shared/botKeeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
 import { saveBot } from './pages';
+import { NO_PRICE } from './scheduler';
 import { BotCallFailed } from './opencodeBot';
 import type { Bots } from './startBots';
 import type { AskCall } from './ask/askBot';
@@ -46,6 +47,9 @@ import { createDraftStore } from './ask/draftStore';
 import { prMarksOf } from '../trackers/azure/prLock';
 
 const MODEL = 'opencode/glm-5.3';
+const OTHER = 'claude-code:sonnet';
+/** A model Shellie has no price for. */
+const UNPRICED = 'local/unknown-model';
 const P = 'c1';
 const NOW = Date.parse('2026-12-05T10:00:00Z');
 const connection = {
@@ -74,6 +78,8 @@ const fakeScheduler = () => {
     now: null as Running,
     looked: [] as string[],
     waits: false,
+    /** Why a bot is held, by its id; the others are not. */
+    held: {} as Record<string, ReturnType<Bots['holdOfBot']>>,
     forgotten: [] as Parameters<Bots['forget']>[2][],
     stopped: 0,
     tries: [] as {
@@ -97,6 +103,8 @@ const fakeScheduler = () => {
   const bots = {
     status: () => ({ wait: 'nothing-new' as const, broken: [] }),
     running: () => s.now,
+    holdOfBot: (_project: string, bot: { id: string }) =>
+      s.held[bot.id] ?? { hold: null, reason: null },
     stopRun: async () => {
       s.stopped += 1;
       s.now = null;
@@ -318,9 +326,10 @@ describe('switching on', () => {
     await expect(on(true)).rejects.toThrow(BOT_REFUSALS.tick);
     await expect(on({})).rejects.toThrow(BOT_REFUSALS.none);
     await h()['bot:add'](P);
-    await expect(on({})).rejects.toThrow(BOT_REFUSALS.model);
+    const shown = await seenAll();
+    await expect(on(shown)).rejects.toThrow(BOT_REFUSALS.model);
     set({ model: MODEL, testedModel: 'opencode/other' });
-    await expect(on({})).rejects.toThrow(BOT_REFUSALS.model);
+    await expect(on(shown)).rejects.toThrow(BOT_REFUSALS.model);
     expect(botsOf(all, P).enabled).toBe(false);
     const saved = brain;
     brain = null;
@@ -358,6 +367,50 @@ describe('switching on', () => {
       { name: 'Dries Hoebeke', since: '2026-12-05T10:00:00.000Z', me: true },
     ]);
     expect(view.bots[0].state).toBe('on');
+  });
+  it('needs a model only for the bots that are given an OK: a bot’s own will do', async () => {
+    await h()['bot:add'](P);
+    await h()['bot:add'](P, 'scope-guard');
+    set({ agents: { triage: MODEL } });
+    const shown = await seenAll();
+    await expect(h()['bot:switchOn'](P, shown)).rejects.toThrow(
+      BOT_REFUSALS.model,
+    );
+    expect(botsOf(all, P).enabled).toBe(false);
+    const s = await h()['bot:switchOn'](P, { triage: shown.triage });
+    expect(Object.keys(s.accepted)).toEqual(['triage']);
+    expect(s.enabled).toBe(true);
+  });
+  it('on again with no bot named keeps every earlier OK: only a bot that changed since waits', async () => {
+    await h()['bot:add'](P);
+    await h()['bot:add'](P, 'scope-guard');
+    tested();
+    await h()['bot:switchOn'](P, await seenAll());
+    await h()['bot:switchOff'](P);
+    const p = page('scope-guard');
+    if (!p.ok) throw new Error('unreadable');
+    await saveBot(
+      { git: new GitClient(), person: { installId: 'x', name: 'Anna' } },
+      brain!,
+      { ...p.bot, blocks: { ...p.bot.blocks!, tags: ['scope-wide'] } },
+    );
+    // No model is needed either: nothing is given an OK.
+    set({ model: null, testedModel: null });
+    expect((await h()['bot:switchOn'](P, {})).enabled).toBe(true);
+    expect(
+      Object.fromEntries(
+        (await h()['bot:get'](P)).bots.map((b) => [b.bot.id, b.state]),
+      ),
+    ).toEqual({ triage: 'on', 'scope-guard': 'needs-tick' });
+  });
+  it('an OK given for another project does not count when the connection points at this one now', async () => {
+    await h()['bot:add'](P);
+    tested();
+    await h()['bot:switchOn'](P, await seenAll());
+    set({ enabled: false, onFor: 'https://dev.azure.com/acme/other' });
+    const s = await h()['bot:switchOn'](P, {});
+    expect(s.accepted).toEqual({});
+    expect(s.acceptedSince).toEqual({});
   });
   it('a bot switched off here is not accepted by switching on', async () => {
     await h()['bot:add'](P);
@@ -698,11 +751,19 @@ describe('this computer’s limit for all projects', () => {
 });
 
 describe('the model test', () => {
-  it('saves the model as chosen and tested, and clears a switch-off', async () => {
-    await store.switchOff(P, 'another model answered');
+  it('saves the model as chosen and tested, and switches that model on again, not the project', async () => {
+    await store.switchOff(P, 'Azure DevOps refused the token');
+    await store.modelOff(P, MODEL, 'another model answered');
+    await store.modelOff(P, OTHER, 'it kept failing');
     expect(await h()['bot:test'](P, MODEL)).toEqual({ ok: true });
-    expect(botsOf(all, P)).toMatchObject({ model: MODEL, testedModel: MODEL });
-    expect(store.setup(P).off).toBeNull();
+    expect(botsOf(all, P)).toMatchObject({
+      model: MODEL,
+      testedModel: MODEL,
+      agents: {},
+    });
+    expect(store.modelSetup(P, MODEL).off).toBeNull();
+    expect(store.modelSetup(P, OTHER).off).toBe('it kept failing');
+    expect(store.setup(P).off).toBe('Azure DevOps refused the token');
   });
   it('a failed test saves nothing', async () => {
     testAnswer = { message: `${MODEL} did not answer` };
@@ -730,6 +791,9 @@ describe('the model test', () => {
   it('a Claude Code model is tested and kept like an OpenCode one, and its limit can be in euros', async () => {
     const asked = vi.fn(async () => null);
     const handlers = h({ testModel: asked });
+    await handlers['bot:add'](P);
+    set({ enabled: true, accepted: { triage: botGrant('triage') } });
+    // A bot that is on here and has no model yet.
     expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(false);
     expect(await handlers['bot:test'](P, 'claude-code:sonnet')).toEqual({
       ok: true,
@@ -738,9 +802,257 @@ describe('the model test', () => {
     expect(botsOf(all, P)).toMatchObject({
       model: 'claude-code:sonnet',
       testedModel: 'claude-code:sonnet',
-      enabled: false,
+      enabled: true,
     });
     expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(true);
+  });
+});
+
+describe('an agent per bot', () => {
+  beforeEach(async () => {
+    await h()['bot:add'](P);
+  });
+  const agents = () => botsOf(all, P).agents;
+  /** A test that answers when told to, per model. */
+  const slow = () => {
+    const end = new Map<string, (f: { message: string } | null) => void>();
+    const handlers = h({
+      testModel: (model) => new Promise((resolve) => end.set(model, resolve)),
+    });
+    const answer = async (
+      model: string,
+      f: { message: string } | null = null,
+    ) => {
+      await vi.waitFor(() => expect(end.has(model)).toBe(true));
+      end.get(model)!(f);
+    };
+    return { handlers, answer };
+  };
+
+  it('a test for a bot keeps its model, and makes it the default only when there is none', async () => {
+    expect(await h()['bot:test'](P, MODEL, 'triage')).toEqual({ ok: true });
+    expect(botsOf(all, P)).toMatchObject({
+      model: MODEL,
+      testedModel: MODEL,
+      agents: { triage: MODEL },
+    });
+    await h()['bot:test'](P, OTHER, 'triage');
+    expect(botsOf(all, P)).toMatchObject({
+      model: MODEL,
+      testedModel: MODEL,
+      agents: { triage: OTHER },
+    });
+    // The default changes; the bot keeps the one that was picked for it.
+    await h()['bot:test'](P, 'claude-code:haiku');
+    expect(botsOf(all, P)).toMatchObject({
+      model: 'claude-code:haiku',
+      agents: { triage: OTHER },
+    });
+  });
+  it('a default that was never tested gives way to the first model that passes', async () => {
+    set({ model: OTHER, testedModel: null });
+    await h()['bot:test'](P, MODEL, 'triage');
+    expect(botsOf(all, P)).toMatchObject({ model: MODEL, testedModel: MODEL });
+  });
+  it('a failed test leaves the old choice, and the model off', async () => {
+    set({ agents: { triage: MODEL } });
+    await store.modelOff(P, OTHER, 'it kept failing');
+    const before = botsOf(all, P);
+    testAnswer = { message: 'No answer' };
+    expect(await h()['bot:test'](P, OTHER, 'triage')).toEqual({
+      ok: false,
+      message: 'No answer',
+    });
+    expect(botsOf(all, P)).toEqual(before);
+    expect(store.modelSetup(P, OTHER).off).toBe('it kept failing');
+  });
+  it('is only for a bot of the project, or the one being made', async () => {
+    const testModel = vi.fn(async () => null);
+    await expect(
+      h({ testModel })['bot:test'](P, MODEL, 'nope'),
+    ).rejects.toThrow(BOT_REFUSALS.gone);
+    expect(testModel).not.toHaveBeenCalled();
+    await expect(h()['bot:useDefault'](P, 'nope')).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+    await h()['bot:test'](P, MODEL, NEW_BOT);
+    expect(agents()).toEqual({ [NEW_BOT]: MODEL });
+  });
+  it('two tests answered out of order: the one asked for last is kept', async () => {
+    const { handlers, answer } = slow();
+    const first = handlers['bot:test'](P, MODEL, 'triage');
+    const last = handlers['bot:test'](P, OTHER, 'triage');
+    await answer(OTHER);
+    expect(await last).toEqual({ ok: true });
+    await answer(MODEL);
+    await first;
+    expect(agents()).toEqual({ triage: OTHER });
+  });
+  it('two tests for the default answered out of order: the one asked for last is kept', async () => {
+    const { handlers, answer } = slow();
+    const first = handlers['bot:test'](P, MODEL);
+    const last = handlers['bot:test'](P, OTHER);
+    await answer(OTHER);
+    await last;
+    await answer(MODEL);
+    await first;
+    expect(botsOf(all, P)).toMatchObject({ model: OTHER, testedModel: OTHER });
+  });
+  it('the last test failed: an earlier one that passes after it is kept', async () => {
+    const { handlers, answer } = slow();
+    const first = handlers['bot:test'](P, MODEL, 'triage');
+    const last = handlers['bot:test'](P, OTHER, 'triage');
+    await answer(OTHER, { message: 'No answer' });
+    expect((await last).ok).toBe(false);
+    await answer(MODEL);
+    await first;
+    expect(agents()).toEqual({ triage: MODEL });
+  });
+  it('back to the default takes the bot’s own model away, also one still being tested', async () => {
+    set({ model: OTHER, testedModel: OTHER, agents: { triage: MODEL } });
+    const { handlers, answer } = slow();
+    const going = handlers['bot:test'](P, 'claude-code:opus', 'triage');
+    await handlers['bot:useDefault'](P, 'triage');
+    expect(agents()).toEqual({});
+    await answer('claude-code:opus');
+    await going;
+    expect(agents()).toEqual({});
+    expect(botsOf(all, P).model).toBe(OTHER);
+  });
+  it('under a limit in euros a model without a price is refused before it is tested', async () => {
+    set({ limit: { kind: 'eur', perDay: 5 } });
+    const testModel = vi.fn(async () => null);
+    const handlers = h({ testModel });
+    for (const botId of ['triage', undefined])
+      expect(await handlers['bot:test'](P, UNPRICED, botId)).toEqual({
+        ok: false,
+        message: NO_PRICE,
+      });
+    expect(testModel).not.toHaveBeenCalled();
+    expect(await handlers['bot:test'](P, 'claude-code:haiku')).toEqual({
+      ok: true,
+    });
+  });
+  it('a limit in euros needs a priced model for every bot that is on here', async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    const euros = {
+      limit: { kind: 'eur' as const, perDay: 5 },
+      when: 'open' as const,
+      mainsOnly: false,
+    };
+    set({
+      model: 'claude-code:haiku',
+      testedModel: 'claude-code:haiku',
+      agents: { 'scope-guard': UNPRICED },
+    });
+    await h()['bot:switchOn'](P, await seenAll());
+    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(false);
+    await expect(h()['bot:save'](P, euros)).rejects.toThrow(BOT_REFUSALS.euros);
+    expect(botsOf(all, P).limit.kind).toBe('tokens');
+    // Off here, it is not in the way.
+    await h()['bot:botOff'](P, 'scope-guard', true);
+    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(true);
+    await h()['bot:save'](P, euros);
+    // On again it waits by itself; the limit there is can still be lowered.
+    await h()['bot:botOff'](P, 'scope-guard', false);
+    expect(
+      (
+        await h()['bot:save'](P, {
+          ...euros,
+          limit: { kind: 'eur', perDay: 2 },
+        })
+      ).limit,
+    ).toEqual({ kind: 'eur', perDay: 2 });
+  });
+  it('a bot’s own limit is a whole number of tokens, or none', async () => {
+    await h()['bot:limitOf'](P, 'triage', 20_000);
+    expect(botsOf(all, P).limits).toEqual({ triage: 20_000 });
+    for (const bad of [0, -1, 1.5, Number.NaN, '5', undefined])
+      await expect(
+        h()['bot:limitOf'](P, 'triage', bad as never),
+      ).rejects.toThrow('Use a whole number of tokens above zero');
+    for (const id of ['nope', NEW_BOT])
+      await expect(h()['bot:limitOf'](P, id, 5)).rejects.toThrow(
+        BOT_REFUSALS.gone,
+      );
+    expect(botsOf(all, P).limits).toEqual({ triage: 20_000 });
+    await h()['bot:limitOf'](P, 'triage', null);
+    expect(botsOf(all, P).limits).toEqual({});
+  });
+  it('the card says the model, why the bot is held, and its limit with today’s use', async () => {
+    const card = async () => (await h()['bot:get'](P)).bots[0];
+    expect(await card()).toMatchObject({
+      agent: { own: null, model: null },
+      hold: null,
+      limit: { perDay: null, used: 0 },
+    });
+    set({
+      model: OTHER,
+      testedModel: OTHER,
+      agents: { triage: MODEL },
+      limits: { triage: 20_000 },
+    });
+    await store.start(P, run({ endedAt: null, outcome: 'running' }));
+    await store.finish(P, 'r1', {
+      endedAt: new Date(NOW).toISOString(),
+      outcome: 'posted',
+      tokens: 9400,
+    });
+    scheduler.s.held.triage = { hold: 'agent-off', reason: 'It failed' };
+    scheduler.s.held[NEW_BOT] = { hold: 'no-model', reason: 'Choose' };
+    expect(await card()).toMatchObject({
+      agent: { own: MODEL, model: MODEL },
+      hold: { why: 'agent-off', reason: 'It failed' },
+      limit: { perDay: 20_000, used: 9400 },
+    });
+    set({ agents: {} });
+    expect((await card()).agent).toEqual({ own: null, model: OTHER });
+    expect((await h()['bot:get'](P)).making?.hold).toEqual({
+      why: 'no-model',
+      reason: 'Choose',
+    });
+  });
+  it('a bot gone from the brain takes its model and limit with it, a broken page does not', async () => {
+    fs.writeFileSync(path.join(brain!, 'bots/odd.md'), 'no bot');
+    git(brain!, 'add', '-A');
+    git(brain!, 'commit', '-m', 'odd');
+    set({
+      agents: { triage: MODEL, gone: MODEL, odd: MODEL, [NEW_BOT]: OTHER },
+      limits: { gone: 5, odd: 6 },
+      accepted: { gone: 'x' },
+    });
+    const v = await h()['bot:get'](P);
+    expect(v.settings.agents).toEqual({
+      triage: MODEL,
+      odd: MODEL,
+      [NEW_BOT]: OTHER,
+    });
+    expect(botsOf(all, P)).toMatchObject({
+      agents: v.settings.agents,
+      limits: { odd: 6 },
+      accepted: { gone: 'x' },
+    });
+    const before = changed;
+    await h()['bot:get'](P);
+    expect(changed).toBe(before);
+  });
+  it('a brain that cannot be read, or is not there, takes no choice away', async () => {
+    set({ agents: { triage: MODEL }, limits: { triage: 5 } });
+    const kept = botsOf(all, P);
+    // A new HEAD, so the pages are read again and not from the last time.
+    git(brain!, 'commit', '--allow-empty', '-m', 'next');
+    const real = new GitClient();
+    const failing = Object.assign(Object.create(real), {
+      run: (dir: string, args: string[]) =>
+        args.includes('ls-tree')
+          ? Promise.reject(new Error('EBUSY'))
+          : real.run(dir, args),
+    }) as GitClient;
+    expect((await h({ git: failing })['bot:get'](P)).bots).toEqual([]);
+    expect(botsOf(all, P)).toEqual(kept);
+    brain = null;
+    await h()['bot:get'](P);
+    expect(botsOf(all, P)).toEqual(kept);
   });
 });
 
@@ -966,6 +1278,15 @@ describe('trying a bot', () => {
       h({ bots: () => null })['bot:try'](P, 'triage', 7),
     ).rejects.toThrow(BOT_REFUSALS.notStarted);
     expect(scheduler.s.tries).toEqual([]);
+  });
+  it('a bot with a model of its own is tried without a default', async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    set({ agents: { triage: MODEL } });
+    await h()['bot:try'](P, 'triage', 7);
+    expect(scheduler.s.tries).toHaveLength(1);
+    await expect(h()['bot:try'](P, 'scope-guard', 7)).rejects.toThrow(
+      BOT_REFUSALS.model,
+    );
   });
   it('answers at once; the view says queued, then running, then tried', async () => {
     tested();
@@ -1950,6 +2271,28 @@ describe('asking for a change to a bot', () => {
     await settled(a);
   });
 
+  it('an ask runs with that bot’s model, also without a default', async () => {
+    await h()['bot:add'](P);
+    set({ agents: { triage: OTHER } });
+    const a = api();
+    await ask(a, 'Shorter', { answer: 'It is short.' });
+    expect(scheduler.s.asked.at(-1)?.model).toBe(OTHER);
+    await expect(
+      a.handlers['bot:ask'](P, NEW_BOT, 'Find doubles', null),
+    ).rejects.toThrow(BOT_REFUSALS.model);
+  });
+
+  it('an ask with a model without a price is refused under a limit in euros', async () => {
+    await h()['bot:add'](P);
+    set({
+      agents: { triage: UNPRICED },
+      limit: { kind: 'eur', perDay: 5 },
+    });
+    await expect(h()['bot:ask'](P, 'triage', 'Shorter', null)).rejects.toThrow(
+      NO_PRICE,
+    );
+  });
+
   it('an ask may change what a bot made of blocks is made of; saved, every colleague ticks again', async () => {
     tested();
     const a = api();
@@ -2647,6 +2990,44 @@ describe('making a bot by asking', () => {
     await expect(a.handlers['bot:addMade'](P)).rejects.toThrow(
       BOT_REFUSALS.noDraft,
     );
+  });
+
+  it('the model picked while making it goes to the bot, and goes with a dropped draft', async () => {
+    const a = await made();
+    // Left by a bot that had this id before.
+    set({
+      agents: {
+        [NEW_BOT]: OTHER,
+        triage: MODEL,
+        'duplicate-finder': 'claude-code:opus',
+      },
+      limits: { 'duplicate-finder': 5 },
+    });
+    await a.handlers['bot:addMade'](P);
+    expect(botsOf(all, P)).toMatchObject({
+      agents: { triage: MODEL, 'duplicate-finder': OTHER },
+      limits: {},
+    });
+    expect(botsOf(all, P).agents[NEW_BOT]).toBeUndefined();
+    set({ agents: { triage: MODEL, [NEW_BOT]: OTHER } });
+    await a.handlers['bot:draftDrop'](P, 'triage');
+    expect(botsOf(all, P).agents).toEqual({ triage: MODEL, [NEW_BOT]: OTHER });
+    await a.handlers['bot:draftDrop'](P, NEW_BOT);
+    expect(botsOf(all, P).agents).toEqual({ triage: MODEL });
+  });
+
+  it('a test that answers after the draft was dropped leaves nothing for the next new bot', async () => {
+    await made();
+    let answer!: (f: null) => void;
+    const a = api({
+      testModel: () => new Promise((resolve) => (answer = resolve)),
+    });
+    const going = a.handlers['bot:test'](P, OTHER, NEW_BOT);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await a.handlers['bot:draftDrop'](P, NEW_BOT);
+    answer(null);
+    await going;
+    expect(botsOf(all, P).agents).toEqual({});
   });
 
   it('refuses a name the crew has, and gives a second bot of a like name its own id', async () => {

@@ -1579,10 +1579,24 @@ export type Channels = {
     args: [connectionId: string, botId: string, job: string];
     result: void;
   };
-  /** One small call with the model; on success it is saved as chosen and tested. */
+  /**
+   * One small call with the model. When it answers it is kept: with a bot (also the one being made, `NEW_BOT`) as
+   * that bot's own, and as the default too when there is no tested one; without a bot as the default. A test that
+   * fails changes nothing, and of two for the same bot the one asked for last wins.
+   */
   'bot:test': {
-    args: [connectionId: string, model: string];
+    args: [connectionId: string, model: string, botId?: string];
     result: { ok: true } | { ok: false; message: string };
+  };
+  /** The bot follows this computer's default model again. */
+  'bot:useDefault': {
+    args: [connectionId: string, botId: string];
+    result: void;
+  };
+  /** The tokens a day the bot may use on this computer, on top of the other limits; null: no limit of its own. */
+  'bot:limitOf': {
+    args: [connectionId: string, botId: string, perDay: number | null];
+    result: void;
   };
   /** Saves the limit and when to run; never `enabled`, the model or what was accepted. */
   'bot:save': {
@@ -1590,8 +1604,9 @@ export type Channels = {
     result: BotsSettings;
   };
   /**
-   * The only way this computer starts running a project's bots: with a tested model and the colleague's tick. `seen`
-   * is `botSeen` of every bot the page showed; a bot that no longer matches is not accepted and keeps waiting.
+   * The only way this computer starts running a project's bots, also after Shellie switched them off here. `seen` is
+   * `botSeen` of every bot the colleague ticks for, each with a model to run with; a bot that no longer matches is
+   * not accepted and keeps waiting. What was accepted earlier stays so: with `{}` those bots run again.
    */
   'bot:switchOn': {
     args: [connectionId: string, seen: Record<string, string>];

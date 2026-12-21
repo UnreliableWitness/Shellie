@@ -18,6 +18,7 @@ import { marksIn } from './marks';
 import {
   blocksOf,
   botGrant,
+  botModelOf,
   botSeen,
   checkBlocks,
   NEW_BOT,
@@ -25,13 +26,15 @@ import {
   starterBlocks,
   botsOf,
   botsPlace,
-  claudeModelOf,
   computerLimitOf,
+  defaultModelOf,
   isBotModel,
+  moveAgent,
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
   waitingForTick,
+  withoutBot,
   type BotBlocks,
   type BotPage,
   type BotsAll,
@@ -110,7 +113,9 @@ import type { DraftStore } from './ask/draftStore';
 import { readBotPages, readRunners, saveBot, setRunner } from './pages';
 import { readTeamPause, setTeamPause } from './teamPause';
 import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
-import { hasPrice } from '../dreams/limit';
+import { dayWindow } from '../dreams/limit';
+import { botModelPriced } from './limit';
+import { NO_PRICE } from './scheduler';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
 
@@ -257,6 +262,25 @@ export const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
         ? 'needs-tick'
         : 'on';
 
+/** Whether every bot that is on here has a model with a price, so its euros can be counted. */
+const allPriced = (s: BotsSettings, bots: BotPage[]): boolean =>
+  bots
+    .filter((b) => stateOf(s, b) === 'on')
+    .every((b) => {
+      const model = botModelOf(s, b.id);
+      return model !== null && botModelPriced(model);
+    });
+
+const tokensADay = (perDay: unknown): number => {
+  if (
+    typeof perDay !== 'number' ||
+    !Number.isSafeInteger(perDay) ||
+    perDay <= 0
+  )
+    throw new Error('Use a whole number of tokens above zero');
+  return perDay;
+};
+
 /** Runs a model's average is told from: fewer say too little. */
 export const MODEL_COST_RUNS = 3;
 
@@ -322,6 +346,43 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return { brain, ...pages };
   };
   /**
+   * Takes away the model and the limit of bots that are no longer in the brain. `before`: the settings from before
+   * the pages were read, so a bot that was added meanwhile keeps its own.
+   */
+  const dropGone = async (
+    project: string,
+    before: BotsSettings,
+    pages: Awaited<ReturnType<typeof pagesOf>>,
+  ): Promise<void> => {
+    if (!pages.brain || pages.failed) return;
+    const there = new Set([
+      NEW_BOT,
+      ...pages.bots.map((b) => b.id),
+      ...pages.broken.map((b) => b.id),
+    ]);
+    const gone = new Set(
+      [...Object.keys(before.agents), ...Object.keys(before.limits)].filter(
+        (id) => !there.has(id),
+      ),
+    );
+    if (gone.size === 0) return;
+    const left = <T>(of: Record<string, T>): Record<string, T> =>
+      Object.fromEntries(Object.entries(of).filter(([id]) => !gone.has(id)));
+    await update(project, (s) => ({
+      ...s,
+      agents: left(s.agents),
+      limits: left(s.limits),
+    }));
+  };
+  /**
+   * The number of the last choice of a model that was made, per bot (or the default): a test that was asked for
+   * before it and answers after it changes nothing.
+   */
+  const chosen = new Map<string, number>();
+  let choiceN = 0;
+  const choiceKey = (project: string, botId?: string) =>
+    `${project}:${botId ?? ''}`;
+  /**
    * The bot that is being made here, before anyone said what it should do: no name, no job, the least a bot can be.
    * Its draft (kept under `NEW_BOT`) is laid over this as any draft is over a page.
    */
@@ -344,6 +405,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   /** A bot of the project by id, or the one being made here. */
   const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
     botId === NEW_BOT ? blankBot(bots) : bots.find((b) => b.id === botId);
+  /** Refuses a bot that is not in the brain; the one being made counts with `making`. */
+  const botHere = async (
+    project: string,
+    botId: unknown,
+    making: boolean,
+  ): Promise<void> => {
+    const { brain, bots } = await pagesOf(project);
+    if (!brain) throw new Error(BOT_REFUSALS.brain);
+    if (!(making && botId === NEW_BOT) && !bots.some((b) => b.id === botId))
+      throw new Error(BOT_REFUSALS.gone);
+  };
   /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
   const madeBot = async (
     project: string,
@@ -539,6 +611,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       null,
     );
     draft = fitted(draft, bot);
+    const held = d.bots()?.holdOfBot(project, bot);
     return {
       bot,
       draft: draft
@@ -554,6 +627,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
+      hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
+      limit: {
+        perDay: s.limits[bot.id] ?? null,
+        used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
+      },
       shadowRuns: d.store
         .runs(project)
         .filter((r) => r.botId === bot.id && r.shadow === true).length,
@@ -603,8 +682,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   const getView = async (project: string): Promise<BotsView> => {
     const c = connectionOf(project);
+    const before = settingsOf(project);
+    const pages = await pagesOf(project);
+    const { brain, bots, broken } = pages;
+    // Tidying up is no reason to show nothing: what is left goes with the next look.
+    await dropGone(project, before, pages).catch(() => undefined);
     const s = settingsOf(project);
-    const { brain, bots, broken } = await pagesOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
     const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
     // A keeper file a newer Shellie wrote is shown as nothing, and said so.
@@ -670,10 +753,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
-      // Claude's three families are all priced; a run of a model without a price counts as over a euro limit.
-      euroLimitOffered:
-        s.model !== null &&
-        (claudeModelOf(s.model) !== null || hasPrice(s.model)),
+      euroLimitOffered: allPriced(s, bots),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       off: d.store.setup(project).off,
@@ -1201,18 +1281,63 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:test': async (project, model) => {
+    'bot:test': async (project, model, botId) => {
       connectionOf(project);
       if (typeof model !== 'string' || !isBotModel(model))
         return {
           ok: false,
           message: `${String(model)} is not a model a bot can run with`,
         };
+      const n = (choiceN += 1);
+      if (botId !== undefined) await botHere(project, botId, true);
+      if (settingsOf(project).limit.kind === 'eur' && !botModelPriced(model))
+        return { ok: false, message: NO_PRICE };
       const failure = await d.testModel(model, project);
       if (failure) return { ok: false, message: failure.message };
-      await d.store.clearOff(project);
-      await update(project, (s) => ({ ...s, model, testedModel: model }));
+      // It answers: whatever switched this model off here is over, for every bot that uses it.
+      await d.store.clearModel(project, model);
+      const key = choiceKey(project, botId);
+      await update(project, (s) => {
+        // Decided where the writes are in line, so two answers at once cannot pass each other.
+        if ((chosen.get(key) ?? 0) > n) return s;
+        chosen.set(key, n);
+        return {
+          ...s,
+          ...(botId === undefined || defaultModelOf(s) === null
+            ? { model, testedModel: model }
+            : {}),
+          ...(botId === undefined
+            ? {}
+            : { agents: { ...s.agents, [botId]: model } }),
+        };
+      });
       return { ok: true };
+    },
+
+    'bot:useDefault': async (project, botId) => {
+      connectionOf(project);
+      const n = (choiceN += 1);
+      await botHere(project, botId, true);
+      await update(project, (s) => {
+        const key = choiceKey(project, botId);
+        if ((chosen.get(key) ?? 0) > n) return s;
+        chosen.set(key, n);
+        const { [botId]: _own, ...agents } = s.agents;
+        return { ...s, agents };
+      });
+    },
+
+    'bot:limitOf': async (project, botId, perDay) => {
+      connectionOf(project);
+      const tokens = perDay === null ? null : tokensADay(perDay);
+      await botHere(project, botId, false);
+      await update(project, (s) => {
+        const { [botId]: _was, ...limits } = s.limits;
+        return {
+          ...s,
+          limits: tokens === null ? limits : { ...limits, [botId]: tokens },
+        };
+      });
     },
 
     'bot:save': async (project, next) => {
@@ -1222,6 +1347,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         when: true,
         mainsOnly: true,
       }).parse(next);
+      // Only when it turns to euros: a limit that is in euros already can be lowered whatever the bots run with.
+      if (
+        saved.limit.kind === 'eur' &&
+        settingsOf(project).limit.kind !== 'eur'
+      ) {
+        const { bots } = await pagesOf(project);
+        if (!allPriced(settingsOf(project), bots))
+          throw new Error(BOT_REFUSALS.euros);
+      }
       return update(project, (s) => ({
         ...s,
         limit: saved.limit,
@@ -1231,15 +1365,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     },
 
     'bot:computerLimit': async (perDay) => {
-      if (
-        typeof perDay !== 'number' ||
-        !Number.isSafeInteger(perDay) ||
-        perDay <= 0
-      )
-        throw new Error('Use a whole number of tokens above zero');
+      const tokens = tokensADay(perDay);
       if (!d.saveComputerLimit)
         throw new Error('This computer’s limit cannot be saved here');
-      await d.saveComputerLimit(perDay);
+      await d.saveComputerLimit(tokens);
       d.changed();
       return computerLimitOf(d.settings.get().bots);
     },
@@ -1252,7 +1381,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (!brain) throw new Error(BOT_REFUSALS.brain);
       if (bots.length === 0) throw new Error(BOT_REFUSALS.none);
       const cur = settingsOf(project);
-      if (!cur.model || cur.testedModel !== cur.model)
+      const shown = bots.filter(
+        (b) => !cur.off.includes(b.id) && Object.hasOwn(seen, b.id),
+      );
+      if (shown.some((b) => botModelOf(cur, b.id) === null))
         throw new Error(BOT_REFUSALS.model);
       await setRunner(
         writer(c),
@@ -1264,23 +1396,26 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await d.store.clearOff(project);
       // What the colleague read on the page they ticked: every bot that is not switched off here, as it was shown.
       // One that changed since (a brain sync between reading and ticking) keeps waiting for its own tick.
-      const ticked = bots.filter(
-        (b) => !cur.off.includes(b.id) && seen[b.id] === botSeen(b),
-      );
-      const next = await update(project, (s) => ({
-        ...s,
-        enabled: true,
-        paused: false,
-        onFor: botsPlace(c),
-        accepted: {
-          ...s.accepted,
-          ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
-        },
-        acceptedSince: {
-          ...s.acceptedSince,
-          ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
-        },
-      }));
+      const ticked = shown.filter((b) => seen[b.id] === botSeen(b));
+      const place = botsPlace(c);
+      const next = await update(project, (s) => {
+        // An earlier OK stays, unless it was given for another project than the connection points at now.
+        const same = s.onFor === null || s.onFor === place;
+        return {
+          ...s,
+          enabled: true,
+          paused: false,
+          onFor: place,
+          accepted: {
+            ...(same ? s.accepted : {}),
+            ...Object.fromEntries(ticked.map((b) => [b.id, botGrant(b)])),
+          },
+          acceptedSince: {
+            ...(same ? s.acceptedSince : {}),
+            ...Object.fromEntries(ticked.map((b) => [b.id, b.since])),
+          },
+        };
+      });
       void d
         .bots()
         ?.lookNow(project)
@@ -1429,9 +1564,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:ask': async (project, botId, askText, quoteText) => {
       const c = connectionOf(project);
       const s = settingsOf(project);
-      const model = s.model;
-      if (!model || s.testedModel !== model)
-        throw new Error(BOT_REFUSALS.model);
+      const model = botModelOf(s, botId);
+      if (model === null) throw new Error(BOT_REFUSALS.model);
+      if (s.limit.kind === 'eur' && !botModelPriced(model))
+        throw new Error(NO_PRICE);
       const ask = typeof askText === 'string' ? askText.trim() : '';
       if (ask === '') throw new Error('Type what should change first');
       if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
@@ -1716,25 +1852,35 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         });
         d.afterBrainCommit(brain.id);
         await d.drafts.update(project, NEW_BOT, () => null);
-        d.changed();
+        // Nothing of an earlier bot with this id is the new one's; the model picked while making it is.
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, NEW_BOT), (choiceN += 1));
+          return moveAgent(withoutBot(s, bot.id), NEW_BOT, bot.id);
+        });
         return bot.id;
       });
     },
 
-    'bot:draftDrop': (project, botId) =>
-      changeDraft(project, botId, (cur) => {
+    'bot:draftDrop': async (project, botId) => {
+      await changeDraft(project, botId, (cur) => {
         // The asks of the draft go with it; what led to the team's page stays as its history.
         const asked = cur.asks.filter((a) => a.saved);
         return asked.length > 0
           ? { text: null, base: null, asks: asked }
           : null;
-      }),
+      });
+      // The bot that was being made is no more: the next one starts without its model.
+      if (botId === NEW_BOT)
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, NEW_BOT), (choiceN += 1));
+          return withoutBot(s, NEW_BOT);
+        });
+    },
 
     'bot:try': async (project, botId, itemId, withDraft, repoOf) => {
       const c = connectionOf(project);
       const repo = typeof repoOf === 'string' && repoOf !== '' ? repoOf : null;
-      const s = settingsOf(project);
-      if (!s.model || s.testedModel !== s.model)
+      if (botModelOf(settingsOf(project), botId) === null)
         throw new Error(BOT_REFUSALS.model);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
@@ -1946,6 +2092,8 @@ const BOT_CHANNELS = [
   'bot:question',
   'bot:saveJob',
   'bot:test',
+  'bot:useDefault',
+  'bot:limitOf',
   'bot:save',
   'bot:computerLimit',
   'bot:switchOn',

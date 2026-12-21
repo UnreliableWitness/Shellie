@@ -1512,6 +1512,27 @@ describe('switching on', () => {
     ]);
   });
 
+  it('switched off by Shellie: switches on again for the bots that were allowed before', async () => {
+    const api = setup(botsView({ off: 'Azure DevOps refused the token' }), {
+      'bot:switchOn': () => defaultBots(),
+    });
+    render(<BotSetupScreen />);
+    await screen.findByRole('button', { name: 'Switch on again' });
+    expect(screen.getByText(/Azure DevOps refused the token/)).toBeVisible();
+    await click('Switch on again');
+    await waitFor(() => expect(went()).toEqual({ kind: 'bots' }));
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[{}]]);
+  });
+
+  it('bots that run here have no Switch on again', async () => {
+    setup(botsView());
+    render(<BotSetupScreen />);
+    await screen.findByRole('button', { name: 'Switch off on this computer' });
+    expect(
+      screen.queryByRole('button', { name: 'Switch on again' }),
+    ).toBeNull();
+  });
+
   it('the keyboard alone gets from the tick to Switch on', async () => {
     const api = setup(
       botsOff({

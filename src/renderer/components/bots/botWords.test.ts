@@ -163,7 +163,7 @@ describe('how the bots are doing now, in the words of the boards', () => {
       tone: 'bad',
       text: 'Switched off on this computer: another model answered.',
       sub: 'The run was thrown away and nothing was posted.',
-      action: { kind: 'test-model', label: 'Test the model' },
+      action: { kind: 'setup', label: 'Open the setup' },
     });
     expect(
       nowLine(

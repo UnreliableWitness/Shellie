@@ -477,11 +477,34 @@ function Setup({
             {s.enabled ? (
               <>
                 {!view.brain && <p className="text-warn small">{missing}</p>}
+                {view.off !== null && (
+                  <p className="text-warn small">
+                    Switched off on this computer: {view.off}
+                  </p>
+                )}
                 <p className="muted small">
                   A bot a colleague adds later, or one that is given more to
                   write, waits for your tick before this computer runs it.
                 </p>
                 <div className="actions">
+                  {view.off !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || view.brain === null}
+                      onClick={async () => {
+                        // The bots that were allowed before; one that is new or changed keeps waiting.
+                        if (
+                          await run(() =>
+                            api().invoke('bot:switchOn', project, {}),
+                          )
+                        )
+                          go({ kind: 'bots' });
+                      }}
+                    >
+                      Switch on again
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn"
