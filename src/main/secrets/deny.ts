@@ -131,17 +131,22 @@ const copyBodies = (entries: CopyEntry[]) =>
 
 /**
  * Claude Code `Read` deny rules for the files `shellie use` copies into a worktree of a task folder, set at a tab's
- * start: `//<taskFolder>/*\/<entry>` (a folder with `/**`), so a worktree made later is covered.
+ * start: `//<taskFolder>/*\/<entry>` (a folder with `/**`), so a worktree made later is covered. A file also gets
+ * the print-command rules.
  */
 export function taskFolderCopyDenyRules(
   taskFolder: string,
   entries: CopyEntry[],
 ): string[] {
-  const folder = gitignoreEscape(posix(bare(taskFolder)));
-  return copyBodies(entries).map(
-    ({ p, dir }) =>
-      `Read(/${folder}/*/${gitignoreEscape(p)}${dir ? '/**' : ''})`,
-  );
+  const shown = posix(bare(taskFolder));
+  const folder = gitignoreEscape(shown);
+  return copyBodies(entries).flatMap(({ p, dir }) => [
+    `Read(/${folder}/*/${gitignoreEscape(p)}${dir ? '/**' : ''})`,
+    // A file also gets the print commands, as `denyRulesFor` gives them.
+    ...(dir
+      ? []
+      : PRINTERS.map((c) => `Bash(${c} ${quoted(`${shown}/*/${p}`)}:*)`)),
+  ]);
 }
 
 /** OpenCode `read` deny patterns for the same files: absolute globs on forward slashes. */

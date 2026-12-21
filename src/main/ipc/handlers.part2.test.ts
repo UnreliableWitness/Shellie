@@ -2262,6 +2262,39 @@ describe('handlers: task folders (project step 3)', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it("does not deny a copy: entry that another of the project's repositories tracks", async () => {
+    const { hx, c, create, settings, envCtx } = await agentSetup();
+    const api = makeRepo('api');
+    mkdirSync(path.join(api, 'config'));
+    writeFileSync(path.join(api, 'config', 'local.json'), '{}');
+    commitFile(api, '.shellie.yml', 'copy: [.env, config/local.json]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    // The home repository tracks config/local.json.
+    mkdirSync(path.join(hx.added.path, 'config'), { recursive: true });
+    commitFile(hx.added.path, 'config/local.json', '{"tracked":true}');
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const deny = settings.at(-1)!.deny!;
+    const tracked = taskFolderCopyDenyRules(t.taskFolder!, [
+      { path: 'config/local.json', dir: false },
+    ]);
+    const env = taskFolderCopyDenyRules(t.taskFolder!, [
+      { path: '.env', dir: false },
+    ]);
+    expect(deny).toEqual(expect.arrayContaining(env));
+    expect(deny.some((r) => tracked.includes(r))).toBe(false);
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1)!;
+    expect(oc.denyPaths).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyTargets(t.taskFolder!, [{ path: '.env', dir: false }]),
+      ),
+    );
+    expect(oc.denyPaths!.some((p) => p.endsWith('/*/config/local.json'))).toBe(
+      false,
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it("denies edits in a managed clone of another connection that the task's workspaces use", async () => {
     const { hx, c, c2, create, settings } = await agentSetup();
     const other = makeRepo('other');

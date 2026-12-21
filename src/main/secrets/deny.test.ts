@@ -172,8 +172,14 @@ describe('taskFolderCopy', () => {
   it('gives Claude a Read rule per entry in any folder of the task folder, a directory as /**', () => {
     expect(taskFolderCopyDenyRules('/w/tasks/t 1', entries)).toEqual([
       'Read(//w/tasks/t 1/*/.env)',
+      'Bash(cat "/w/tasks/t 1/*/.env":*)',
+      'Bash(type "/w/tasks/t 1/*/.env":*)',
+      'Bash(Get-Content "/w/tasks/t 1/*/.env":*)',
       'Read(//w/tasks/t 1/*/config/local/**)',
       'Read(//w/tasks/t 1/*/a\\[1\\].json)',
+      'Bash(cat "/w/tasks/t 1/*/a[1].json":*)',
+      'Bash(type "/w/tasks/t 1/*/a[1].json":*)',
+      'Bash(Get-Content "/w/tasks/t 1/*/a[1].json":*)',
     ]);
     expect(taskFolderCopyDenyRules('C:\\w\\tasks\\t', entries)[0]).toBe(
       'Read(//c/w/tasks/t/*/.env)',

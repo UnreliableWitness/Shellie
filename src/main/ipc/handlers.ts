@@ -1903,7 +1903,8 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
-   * is kept from them in a worktree `shellie use` makes after it started. Empty for a task made before task folders.
+   * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
+   * is left out. Empty for a task made before task folders.
    */
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
@@ -1923,11 +1924,37 @@ export function createHandlers(s: Services): Handlers {
       ),
     );
     const seen = new Set<string>();
-    return lists.flat().filter((e) => {
+    const entries = lists.flat().filter((e) => {
       const key = `${e.dir}:${e.path}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
+    });
+    if (entries.length === 0) return [];
+    // The glob covers every worktree of the folder: an entry one repository tracks (a file, or one inside a folder
+    // entry) would keep agents from that tracked file, so it is not denied. Read once per spawn, never kept.
+    const tracked = await Promise.all(
+      taskFolderRepos(task).map((r) =>
+        s.git
+          .run(r.path, [
+            'ls-files',
+            '-z',
+            '--',
+            ...entries.map((e) => `:(literal)${e.path}`),
+          ])
+          .then((out) => out.split('\0').filter(Boolean))
+          .catch(() => [] as string[]),
+      ),
+    );
+    const files = tracked.flat();
+    const norm = (p: string) =>
+      p
+        .replace(/\\/g, '/')
+        .replace(/^(\.\/)+/, '')
+        .replace(/\/+$/, '');
+    return entries.filter((e) => {
+      const p = norm(e.path);
+      return !files.some((f) => f === p || f.startsWith(`${p}/`));
     });
   };
 
