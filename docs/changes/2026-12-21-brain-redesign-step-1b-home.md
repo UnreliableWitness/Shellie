@@ -263,3 +263,12 @@ The whole-branch review's findings, with the controller's rulings:
     - Side chapters touch the edge at 960 × 600.
   - Task 4's telemetry words sat in the middle of the project words. That is done: they now follow the `view-*` list.
 - **Leftovers**: `skyMatches` still matches type names, which Explore used and Home filters out. Its tests pin this.
+
+### Left after the final review (parked)
+
+- A single long chip (a long project name, or "Held: possible secret in" a long path) can run past the header at 960 px: chips no longer cut, and one chip has no cap.
+- After asking with Enter on the list's `Ask "…"` row, the list stays open; a click closes it.
+- Every titled span in any screen's header is now no-drag, so the window's drag area is a little smaller app-wide.
+- The flat map (no WebGL) still has its own legend in type names ("subject", "scope", "component") and a fixed height that can cut the map at its foot.
+- The Home and Add badges both count open conflicts, so they can read "Home 2" and "Add 3" at once.
+- The Brain keeper's proposals are read on every brain view, throttled, not only while Home is in front: local reads only, no AI.
