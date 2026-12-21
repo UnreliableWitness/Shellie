@@ -2096,7 +2096,11 @@ describe('handlers: task folders (project step 3)', () => {
     const { t } = await create();
     expect(hx.services.repos.get(t.repoId!).managed).toBe(false);
     const before = readdirSync(hx.repo).sort();
-    expect(git(hx.repo, 'worktree', 'list')).toContain(t.worktreePath);
+    // git lists worktrees by their long real path with forward slashes, while the temp folder may be a short 8.3 name
+    // on Windows or a symlink on macOS: compare the part below the data folder, which is the same in both forms.
+    const listed = t.worktreePath.split(/[\\/]/).slice(-3).join('/');
+    const list = () => git(hx.repo, 'worktree', 'list').replace(/\\/g, '/');
+    expect(list()).toContain(listed);
     await hx.h['tasks:finish'](t.id, {
       closeTerminals: true,
       removeWorktree: true,
@@ -2107,7 +2111,7 @@ describe('handlers: task folders (project step 3)', () => {
     expect(existsSync(t.taskFolder!)).toBe(false);
     expect(existsSync(hx.repo)).toBe(true);
     expect(readdirSync(hx.repo).sort()).toEqual(before);
-    expect(git(hx.repo, 'worktree', 'list')).not.toContain(t.worktreePath);
+    expect(list()).not.toContain(listed);
     expect(git(hx.repo, 'branch', '--list', t.branch).trim()).toBe('');
   });
 
