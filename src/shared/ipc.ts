@@ -1,3 +1,4 @@
+import type { ProjectRepository } from './proposedRepository';
 import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
@@ -722,6 +723,14 @@ export type Channels = {
     /** `setupTab`: the run tab its setup commands run in, when they were started. */
     result: { path: string; already: boolean; setupTab?: string };
   };
+  /**
+   * The project's repositories for "Use another repository" on a task: role from the brain's pages, whether it is on
+   * this computer, and whether the task has it. Empty for a task with no project. Reads only.
+   */
+  'tasks:projectRepositories': {
+    args: [taskId: string];
+    result: (ProjectRepository & { inTask: boolean })[];
+  };
   /** Drops an extra workspace from the task; its worktree and branch stay on disk. */
   'tasks:removeWorkspace': {
     args: [taskId: string, workspaceId: string];
@@ -1266,6 +1275,14 @@ export type Channels = {
       o?: { fresh?: boolean; kept?: boolean; brainId?: string },
     ];
     result: ProjectReport | null;
+  };
+  /**
+   * The repositories of the connection's project with their role from its brain's pages, so New task can propose the
+   * one a work item belongs to. Reads only; empty when the connection has none.
+   */
+  'project:repositories': {
+    args: [connectionId: string];
+    result: ProjectRepository[];
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };

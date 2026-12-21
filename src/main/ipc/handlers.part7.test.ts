@@ -444,6 +444,56 @@ describe('handlers: shellie use', () => {
   });
 });
 
+describe('handlers: the project repositories for the window', () => {
+  it('lists them with role, here and inTask for a task, and by connection for New task', async () => {
+    const { hx, c, apiRepo, docsRepo, create } = await useSetup();
+    const t = await create();
+    const rows = await hx.h['tasks:projectRepositories'](t.id);
+    const by = (name: string) => rows.find((r) => r.name === name);
+    expect(by('webshop')).toMatchObject({
+      repoId: hx.added.id,
+      inTask: true,
+      here: true,
+    });
+    expect(by('api')).toMatchObject({
+      repoId: apiRepo.id,
+      inTask: false,
+      here: true,
+    });
+    expect(by('docs')).toMatchObject({
+      repoId: docsRepo.id,
+      role: 'reference',
+      here: true,
+      inTask: false,
+    });
+    expect(by('web')).toMatchObject({
+      role: 'work',
+      here: false,
+      inTask: false,
+    });
+    const byConnection = await hx.h['project:repositories'](c.id);
+    expect(byConnection.map((r) => r.name).sort()).toEqual([
+      'api',
+      'docs',
+      'web',
+      'webshop',
+    ]);
+    expect(byConnection.find((r) => r.name === 'docs')).toEqual({
+      repoId: docsRepo.id,
+      name: 'docs',
+      role: 'reference',
+      here: true,
+    });
+    expect(await hx.h['project:repositories']('nope')).toEqual([]);
+  });
+
+  it('gives a task with no project no repositories', async () => {
+    const { hx, create } = await useSetup({ repoConnection: false });
+    const t = await create();
+    expect(await hx.h['tasks:projectRepositories'](t.id)).toEqual([]);
+  });
+});
+
 describe('handlers: the brief of a task folder', () => {
   const brief = (t: { taskFolder: string | null }) =>
     readFileSync(path.join(t.taskFolder!, '.shellie', 'task.md'), 'utf8');

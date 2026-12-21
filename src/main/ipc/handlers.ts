@@ -146,6 +146,7 @@ import type {
 import { EnvironmentSchema } from '../../shared/types';
 import { appliedStartSettings, startOf } from '../../shared/startSettings';
 import type { StartSettings } from '../../shared/types';
+import type { ProjectRepository } from '../../shared/proposedRepository';
 import {
   buildSetupSummary,
   setupAgents,
@@ -3242,9 +3243,9 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
-  const projectReads = (task: Task) => ({
+  const projectReads = (task: Task | null) => ({
     repos: s.repos.list(),
-    pagesDir: taskBrain(task)?.path ?? null,
+    pagesDir: task ? (taskBrain(task)?.path ?? null) : null,
     remotes: {
       remoteUrl:
         s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
@@ -3334,6 +3335,14 @@ export function createHandlers(s: Services): Handlers {
       prefer: new Set(activeWorkspaces(task).map((w) => w.repoId)),
     });
   };
+
+  /** A repository of the project as the window sees it: no folder path, only whether it is here. */
+  const windowRow = (t: UseTarget): ProjectRepository => ({
+    repoId: t.repoId,
+    name: t.name,
+    role: t.role,
+    here: t.path !== '',
+  });
 
   /** Per task, the `shellie use` running now: uses of one task run one after another. */
   const useQueue = new Map<string, Promise<unknown>>();
@@ -6466,6 +6475,25 @@ export function createHandlers(s: Services): Handlers {
         'button',
         () => {},
       );
+    },
+    'tasks:projectRepositories': async (taskId) => {
+      const task = taskById(z.string().min(1).max(200).parse(taskId));
+      const inTask = new Set(activeWorkspaces(task).map((w) => w.repoId));
+      const { targets } = await useTargetsOf(task);
+      return targets.map((t) => ({
+        ...windowRow(t),
+        inTask: inTask.has(t.repoId),
+      }));
+    },
+    'project:repositories': async (connectionId) => {
+      const id = z.string().min(1).max(200).parse(connectionId);
+      if (!s.connections.find(id)) return [];
+      const { targets } = await projectRepositories({
+        ...projectReads(null),
+        pagesDir: taskBrainOf(brain.store, id, null, projectOf)?.path ?? null,
+        connectionId: id,
+      });
+      return targets.map(windowRow);
     },
     'tasks:removeWorkspace': async (taskId, workspaceId) => {
       if (usingRepository.has(taskId))

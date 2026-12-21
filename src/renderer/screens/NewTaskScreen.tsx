@@ -6,6 +6,7 @@ import {
   setupAgents,
   setupTabLabels,
 } from '../../shared/setupSummary';
+import { proposedRepository } from '../../shared/proposedRepository';
 import { setupTabsFrom } from '../../shared/terminals';
 import type {
   CopyEntry,
@@ -87,6 +88,8 @@ export function NewTaskScreen({
     dream ? 'blank' : connectionOf(repoId) ? 'pick' : 'typed',
   );
   const modeChosen = useRef(dream !== null);
+  // The person chose the repository in the select: a picked item no longer moves it.
+  const repoChosen = useRef(false);
   const lastRepo = useRef(repoId);
   const lastConnection = useRef<string | null>(
     connectionOf(repoId)?.id ?? null,
@@ -160,6 +163,26 @@ export function NewTaskScreen({
       : rawMode === 'typed' && github
         ? 'pick'
         : rawMode;
+
+  // The roles of the connection's repositories (the brain's pages), for the repository a picked item proposes.
+  const [roles, setRoles] = useState<Map<string, string | null>>(
+    () => new Map(),
+  );
+  useEffect(() => {
+    let live = true;
+    setRoles(new Map());
+    if (!connectionId) return;
+    void api()
+      .invoke('project:repositories', connectionId)
+      .then((rows) => {
+        if (live) setRoles(new Map(rows.map((r) => [r.repoId, r.role])));
+      })
+      // Without the pages nothing is proposed: the select stays as it is.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [connectionId]);
 
   useEffect(() => {
     const repoChanged = lastRepo.current !== repoId;
@@ -466,9 +489,17 @@ export function NewTaskScreen({
               onPick={(item, issueRepo, now) => {
                 setPicked(item);
                 setPickedNow(now ?? null);
-                // A GitHub issue starts in its own repository; the repo picker still allows another.
-                if (issueRepo && candidates.some((r) => r.id === issueRepo))
-                  setRepoId(issueRepo);
+                // The repository the item clearly belongs to, unless the person chose one; they can still change it.
+                if (repoChosen.current) return;
+                const proposed = proposedRepository(
+                  item,
+                  connection,
+                  repos,
+                  roles,
+                  issueRepo,
+                );
+                if (proposed && candidates.some((r) => r.id === proposed))
+                  setRepoId(proposed);
               }}
             />
           ) : mode === 'typed' ? (
@@ -551,14 +582,17 @@ export function NewTaskScreen({
                 value={repoId}
                 // A dream's branch is in its own repo.
                 disabled={dream !== null}
-                onChange={(e) => setRepoId(e.target.value)}
+                onChange={(e) => {
+                  repoChosen.current = true;
+                  setRepoId(e.target.value);
+                }}
               >
                 {candidates.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
                   </option>
                 ))}
-                {!dream && <option value="">No repo</option>}
+                {!dream && <option value="">No repository yet</option>}
               </select>
               {noRepo && (
                 <p className="muted small form-grid-full">

@@ -752,6 +752,96 @@ describe('NewTaskScreen', () => {
     await waitFor(() => expect(create).toBeEnabled());
   });
 
+  describe('proposes the repository a picked item belongs to', () => {
+    const item = (id: string, title: string) => ({
+      id,
+      type: 'Issue',
+      title,
+      state: 'To Do',
+      areaPath: 'Shellie',
+      iterationPath: 'p',
+      assignedTo: null,
+      url: `https://dev.azure.com/o/p/_workitems/edit/${id}`,
+      project: 'Shellie',
+      tags: [],
+    });
+    const three = () =>
+      useStore.setState({
+        repos: [
+          { ...webshop, connectionId: 'c1' },
+          { ...webshop, id: 'r2', name: 'api', connectionId: 'c1' },
+          { ...webshop, id: 'r3', name: 'docs', connectionId: 'c1' },
+        ],
+        connections: [conn],
+      });
+    const roles = (r1: string | null, r2: string | null) => () => [
+      { repoId: 'r1', name: 'webshop', role: r1, here: true },
+      { repoId: 'r2', name: 'api', role: r2, here: true },
+      { repoId: 'r3', name: 'docs', role: 'reference', here: true },
+    ];
+
+    it("moves to the project's single work repository", async () => {
+      const { calls } = installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles(null, 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      expect(screen.getByLabelText('Repo')).toHaveValue('r1');
+      await waitFor(() =>
+        expect(calls.some((c) => c.channel === 'project:repositories')).toBe(
+          true,
+        ),
+      );
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText('Repo')).toHaveValue('r2'),
+      );
+    });
+
+    it('changes nothing with two work repositories', async () => {
+      installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles('work', 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Create task' }),
+        ).toBeEnabled(),
+      );
+      expect(screen.getByLabelText('Repo')).toHaveValue('r1');
+    });
+
+    it('keeps a repository the person chose by hand', async () => {
+      installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles(null, 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      await userEvent.selectOptions(screen.getByLabelText('Repo'), 'docs');
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Create task' }),
+        ).toBeEnabled(),
+      );
+      expect(screen.getByLabelText('Repo')).toHaveValue('r3');
+    });
+  });
+
   it('a GitHub project offers no typed mode, and a picked issue moves to its own repository', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => config,
@@ -894,7 +984,7 @@ describe('NewTaskScreen', () => {
       expect(
         await screen.findByLabelText('Search work items'),
       ).toBeInTheDocument();
-      expect(options()).toEqual(['iml-hub', 'No repo']);
+      expect(options()).toEqual(['iml-hub', 'No repository yet']);
       expect(screen.getByLabelText('Repo')).toHaveValue('rB');
       await waitFor(() =>
         expect(
@@ -918,7 +1008,7 @@ describe('NewTaskScreen', () => {
       });
       render(<NewTaskScreen initial={{ repoId: 'rA' }} />);
       expect(screen.getByLabelText('Repo')).toHaveValue('rA');
-      expect(options()).toEqual(['dxp-web', 'iml-hub', 'No repo']);
+      expect(options()).toEqual(['dxp-web', 'iml-hub', 'No repository yet']);
     });
 
     it("keeps a dream's repo of another project, locked on it", async () => {
@@ -953,7 +1043,7 @@ describe('NewTaskScreen', () => {
         connectionId: 'c2',
       });
       render(<NewTaskScreen />);
-      expect(options()).toEqual(['No repo']);
+      expect(options()).toEqual(['No repository yet']);
       expect(screen.getByLabelText('Repo')).toHaveValue('');
       expect(screen.queryByLabelText('Branch')).not.toBeInTheDocument();
       expect(

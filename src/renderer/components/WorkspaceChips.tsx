@@ -1,5 +1,9 @@
-import { ChevronDown12Regular } from '@fluentui/react-icons';
+import { Add12Regular, ChevronDown12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ProjectRepository,
+  useReason,
+} from '../../shared/proposedRepository';
 import type { TaskView } from '../../shared/types';
 import {
   activeWorkspaces,
@@ -20,11 +24,17 @@ function PopMenu({
   label,
   trigger,
   className,
+  disabled = false,
+  busy = false,
+  onOpen,
   children,
 }: {
   label: string;
   trigger: ReactNode;
   className?: string;
+  disabled?: boolean;
+  busy?: boolean;
+  onOpen?: () => void;
   children: (close: () => void) => ReactNode;
 }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
@@ -55,9 +65,12 @@ function PopMenu({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={at !== null}
+        aria-busy={busy || undefined}
+        disabled={disabled}
         onClick={() => {
           if (at) return setAt(null);
           const r = button.current?.getBoundingClientRect();
+          if (r) onOpen?.();
           if (r)
             setAt({
               left: Math.max(4, Math.min(r.left, window.innerWidth - 284)),
@@ -90,9 +103,14 @@ function PopMenu({
 
 function Item({
   onClick,
+  disabled = false,
+  note,
   children,
 }: {
   onClick: () => void;
+  disabled?: boolean;
+  /** A second line under the title: why it is off. */
+  note?: string | null;
   children: ReactNode;
 }) {
   return (
@@ -101,9 +119,11 @@ function Item({
       role="menuitem"
       tabIndex={-1}
       className="menu-item"
+      disabled={disabled}
       onClick={onClick}
     >
       <span className="menu-title">{children}</span>
+      {note && <span className="menu-desc">{note}</span>}
     </button>
   );
 }
@@ -111,6 +131,7 @@ function Item({
 const UP = String.fromCharCode(0x2191);
 const DOWN = String.fromCharCode(0x2193);
 const BULLET = String.fromCharCode(0x2022);
+const ELLIPSIS = String.fromCharCode(0x2026);
 
 /** "↑ahead ↓behind •changes" of one repo's worktree, polled while the repos menu is open. */
 function RepoGit({ task, w }: { task: TaskView; w: WorkspaceView }) {
@@ -218,6 +239,86 @@ export function WorkspaceChips({ task }: { task: TaskView }) {
             </div>
           );
         })
+      }
+    </PopMenu>
+  );
+}
+
+/**
+ * "Use another repository" on a task-folder task: the project's repositories not in the task, reference and sample
+ * ones (and ones not on this computer) shown but off with their reason. A use fetches, makes the worktree and runs
+ * setup, so the button stays busy until it is done. Absent on a task made before task folders.
+ */
+export function UseRepositoryMenu({ task }: { task: TaskView }) {
+  const notify = useStore((s) => s.notify);
+  const [rows, setRows] = useState<ProjectRepository[] | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  if (!task.taskFolder || task.status !== 'ready') return null;
+  const load = () => {
+    setRows(null);
+    void tryInvoke(
+      () => api().invoke('tasks:projectRepositories', task.id),
+      notify,
+    ).then((list) => setRows(list ? list.filter((r) => !r.inTask) : []));
+  };
+  const use = async (r: ProjectRepository) => {
+    setAdding(r.name);
+    const done = await tryInvoke(
+      () => api().invoke('tasks:useRepository', task.id, r.repoId),
+      notify,
+    );
+    setAdding(null);
+    if (done)
+      notify(
+        'info',
+        done.already
+          ? `${r.name} was already in this task.`
+          : `${r.name} is in this task.`,
+      );
+  };
+  return (
+    <PopMenu
+      label="Use another repository"
+      className="btn btn-sm chip ws-chip"
+      disabled={adding !== null}
+      busy={adding !== null}
+      onOpen={load}
+      trigger={
+        adding ? (
+          `Adding ${adding}${ELLIPSIS}`
+        ) : (
+          <>
+            <Add12Regular aria-hidden="true" />
+            Repository
+          </>
+        )
+      }
+    >
+      {(close) =>
+        rows === null ? (
+          <div className="menu-note muted small">{`Reading the project${ELLIPSIS}`}</div>
+        ) : rows.length === 0 ? (
+          <div className="menu-note muted small">
+            No other repositories in this project.
+          </div>
+        ) : (
+          rows.map((r) => {
+            const why = useReason(r);
+            return (
+              <Item
+                key={r.repoId}
+                disabled={why !== null}
+                note={why}
+                onClick={() => {
+                  close();
+                  void use(r);
+                }}
+              >
+                {r.name}
+              </Item>
+            );
+          })
+        )
       }
     </PopMenu>
   );

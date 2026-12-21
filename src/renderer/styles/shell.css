@@ -551,6 +551,50 @@ button.navmark:hover {
 .ws-menu-repo .menu-item {
   padding-left: 26px;
 }
+/* "Use another repository": a repository that cannot be used is shown off, with its reason under its name. */
+.menu-item .menu-desc {
+  color: var(--muted);
+  font-size: 12px;
+}
+.menu-item:disabled {
+  cursor: default;
+}
+.menu-item:disabled:hover {
+  background: none;
+}
+.menu-item:disabled .menu-title {
+  color: var(--muted);
+}
+.menu-note {
+  padding: 6px 12px;
+}
+/* A task with several repositories: its tabs in one group per repository, the name above them. */
+.tab-group {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.tab-group + .tab-group {
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.tab-group-name {
+  padding-left: 8px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 11px;
+  white-space: nowrap;
+}
+.tab-group-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tab-group .pivot {
+  height: 22px;
+}
 .ws-warning {
   display: flex;
   align-items: center;
