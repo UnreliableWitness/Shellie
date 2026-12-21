@@ -14,7 +14,6 @@ import type {
 } from '../../../../shared/brain';
 import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { useStore } from '../../../store';
-import { botsView } from '../../../test-helpers/botFixtures';
 import { brainJob, brainView } from '../../../test-helpers/brainFixture';
 import {
   installFakeApi,
@@ -77,6 +76,7 @@ async function show(props: Props = {}, handlers: FakeHandlers = {}) {
     pages: pagesOf(SHOP),
     conflicts: NO_CONFLICTS,
     ontologyWaits: false,
+    proposals: 0,
     offersProject: false,
     activity: { entries: [], failed: false, reload: vi.fn() },
     fresh: new Set(),
@@ -500,39 +500,28 @@ describe('BrainHome, beside the sky', () => {
   });
 
   it('lists what waits, each opening where it is answered, and rings the pages in doubt', async () => {
-    const keeper = botsView({
-      brain: { id: 'b1', name: 'Shop', shared: false },
-      bots: [{ bot: { kind: 'keeper' } } as never],
-      proposals: [
-        { state: 'open' } as never,
-        { state: 'open' } as never,
-        { state: 'accepted' } as never,
-      ],
+    await show({
+      brain: brainView({
+        name: 'Shop',
+        health: { ...brainView().health!, queuePaused: 'cap' },
+      }),
+      conflicts: { ...NO_CONFLICTS, open: [conflict] },
+      ontologyWaits: true,
+      proposals: 2,
+      pages: pagesOf(SHOP, {
+        sources: [
+          {
+            path: 'sources/a.md',
+            type: 'doc',
+            ingestedAt: '',
+            captured: false,
+            original: null,
+            contents: null,
+            note: null,
+          },
+        ],
+      }),
     });
-    await show(
-      {
-        brain: brainView({
-          name: 'Shop',
-          health: { ...brainView().health!, queuePaused: 'cap' },
-        }),
-        conflicts: { ...NO_CONFLICTS, open: [conflict] },
-        ontologyWaits: true,
-        pages: pagesOf(SHOP, {
-          sources: [
-            {
-              path: 'sources/a.md',
-              type: 'doc',
-              ingestedAt: '',
-              captured: false,
-              original: null,
-              contents: null,
-              note: null,
-            },
-          ],
-        }),
-      },
-      { 'bot:get': () => keeper },
-    );
     expect(
       await screen.findByRole('heading', {
         name: 'Shellie has 4 questions for you',

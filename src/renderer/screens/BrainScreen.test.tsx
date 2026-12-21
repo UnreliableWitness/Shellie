@@ -20,6 +20,7 @@ import { sample as ontologySample } from '../test-helpers/ontologySample';
 import { projectView, viewRepo } from '../test-helpers/projectViewFixture';
 import { forgetShareWaiting } from '../components/brain/share/shareWait';
 import { BrainScreen } from './BrainScreen';
+import { botsView } from '../test-helpers/botFixtures';
 
 vi.mock('../review/loadMonaco', () => ({
   loadMonaco: () => new Promise<never>(() => undefined),
@@ -234,6 +235,43 @@ describe('BrainScreen', () => {
     expect(
       screen.queryByRole('heading', { name: 'Settle conflicts' }),
     ).toBeNull();
+  });
+
+  it('the Home tab says how many questions wait, as the list on Home does', async () => {
+    setup(brainView({ templatesVersion: 9 }), {
+      'brain:conflicts': () => ({
+        open: [
+          {
+            id: 'c1',
+            kind: 'contradiction' as const,
+            page: 'wiki/a.md',
+            detail: 'dates differ',
+            at: '2026-11-10T08:00:00.000Z',
+            conflict: null,
+          },
+        ],
+        parked: [],
+        settled: [],
+        answers: [],
+      }),
+      'bot:get': () =>
+        botsView({
+          brain: { id: 'b1', name: 'Brain', shared: false },
+          bots: [{ bot: { kind: 'keeper' } } as never],
+          proposals: [{ state: 'open' } as never, { state: 'open' } as never],
+        }),
+    });
+    render(<BrainScreen brainId="b1" focus="wiki" />);
+    const home = await screen.findByRole('tab', { name: 'Home, 3 questions' });
+    expect(home).toHaveTextContent('Home3');
+  });
+
+  it('the Home tab is only Home when nothing asks', async () => {
+    setup();
+    render(<BrainScreen brainId="b1" />);
+    expect(await screen.findByRole('tab', { name: 'Home' })).toHaveTextContent(
+      /^Home$/,
+    );
   });
 
   it('Lint button queues a lint', async () => {

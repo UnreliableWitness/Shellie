@@ -80,3 +80,17 @@ export function homeWaiting({
 
 export const questionCount = (rows: HomeWait[]): number =>
   rows.reduce((n, r) => n + r.questions, 0);
+
+/** The questions Home's list holds, for the Home tab: what only tells (files, the limit) is no question. */
+export const homeQuestions = ({
+  conflicts,
+  proposals,
+  ontology,
+}: {
+  conflicts: BrainConflictRow[];
+  proposals: number;
+  ontology: boolean;
+}): number =>
+  questionCount(
+    homeWaiting({ conflicts, proposals, ontology, files: 0, limit: false }),
+  );

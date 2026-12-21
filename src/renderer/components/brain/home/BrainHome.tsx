@@ -37,7 +37,6 @@ import { HomePanel } from './HomePanel';
 import { homeResults } from './homeResults';
 import { HomeSide, type HomeActivity } from './HomeSide';
 import { homeWaiting, type HomeWait } from './homeWaiting';
-import { useKeeperProposals } from './useKeeperProposals';
 
 /** The box lies over the sky's top: its middle is a little higher than Home's, and what is under the box stays free. */
 const SKY_UP = -40;
@@ -81,6 +80,7 @@ export function BrainHome({
   pages,
   conflicts,
   ontologyWaits,
+  proposals,
   offersProject,
   activity,
   fresh,
@@ -107,6 +107,8 @@ export function BrainHome({
   conflicts: BrainConflicts;
   /** An ontology proposal waits. */
   ontologyWaits: boolean;
+  /** Changes the Brain keeper suggests that nobody answered; the screen counts them for the Home tab too. */
+  proposals: number;
   /** Shellie found parts of the project the brain does not describe. */
   offersProject: boolean;
   activity: HomeActivity;
@@ -290,7 +292,6 @@ export function BrainHome({
 
   const { dropping, dropProps } = useFileDrop(onAdd);
 
-  const proposals = useKeeperProposals(brain, active);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
     proposals,

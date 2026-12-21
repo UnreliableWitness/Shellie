@@ -9,12 +9,15 @@ import {
   writeReady,
 } from '../../shared/brain';
 import { isFolderHome } from '../../shared/brainShare';
+import { plural } from '../../shared/text';
 import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
 import { BrainAdd } from '../components/brain/BrainAdd';
 import { BrainRead } from '../components/brain/BrainRead';
 import { CopyField } from '../components/brain/CopyField';
 import { BrainHome } from '../components/brain/home/BrainHome';
+import { homeQuestions } from '../components/brain/home/homeWaiting';
+import { useKeeperProposals } from '../components/brain/home/useKeeperProposals';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog } from '../components/brain/ShareDialog';
@@ -207,6 +210,11 @@ export function BrainScreen({
   const projectOffer = useProjectOffer(
     brainId,
     !!brain && projectReady(brain) && connectionHere,
+  );
+  // Asked here and not in Home: the Home tab counts the questions, also while another view is in front.
+  const proposals = useKeeperProposals(
+    { id: brainId, connectionId: brain?.connectionId ?? '' },
+    !!brain,
   );
   const ontologyStatus = useOntologyStatus(
     brainId,
@@ -433,6 +441,12 @@ export function BrainScreen({
   const proposalWaits =
     ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
+  const questions = homeQuestions({
+    conflicts: conflicts.open,
+    proposals,
+    ontology: proposalWaits,
+  });
+
   const tab = (to: View, label: ReactNode, name?: string) => (
     <button
       type="button"
@@ -472,7 +486,18 @@ export function BrainScreen({
               )}
             </div>
             <div className="brain-switch" role="tablist" aria-label="View">
-              {tab('home', 'Home')}
+              {tab(
+                'home',
+                <>
+                  Home
+                  {questions > 0 && (
+                    <span className="brain-switch-badge">{questions}</span>
+                  )}
+                </>,
+                questions > 0
+                  ? `Home, ${plural(questions, 'question')}`
+                  : 'Home',
+              )}
               {tab('project', 'Project')}
               {tab('read', 'Read')}
               {tab(
@@ -632,6 +657,7 @@ export function BrainScreen({
               pages={pages}
               conflicts={conflicts}
               ontologyWaits={proposalWaits}
+              proposals={proposals}
               offersProject={projectOffer.offer}
               activity={activity}
               fresh={fresh}

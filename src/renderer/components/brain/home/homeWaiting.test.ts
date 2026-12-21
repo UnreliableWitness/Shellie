@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainConflictRow } from '../../../../shared/brain';
-import { homeWaiting, questionCount } from './homeWaiting';
+import { homeQuestions, homeWaiting, questionCount } from './homeWaiting';
 
 const conflict = (id: string, question?: string): BrainConflictRow => ({
   id,
@@ -71,5 +71,20 @@ describe('homeWaiting', () => {
   it('a conflict from before questions were written still says what to do', () => {
     const [row] = homeWaiting({ ...NOTHING, conflicts: [conflict('1')] });
     expect(row.detail).toBe('Say which one is right');
+  });
+});
+
+describe('homeQuestions', () => {
+  it('counts what asks the person something, not what is only told', () => {
+    expect(
+      homeQuestions({
+        conflicts: [conflict('a'), conflict('b')],
+        proposals: 3,
+        ontology: true,
+      }),
+    ).toBe(6);
+    expect(
+      homeQuestions({ conflicts: [], proposals: 0, ontology: false }),
+    ).toBe(0);
   });
 });
