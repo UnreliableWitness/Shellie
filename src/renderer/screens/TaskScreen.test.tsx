@@ -2236,6 +2236,21 @@ describe('TaskScreen workspaces', () => {
     ).toEqual(['setup · api']);
   });
 
+  it('keeps the view tabs out of the scrolling row, so many terminal tabs never push them out of sight', () => {
+    installFakeApi(handlers);
+    render(<Shell />);
+    const tabs = screen.getByRole('tablist', { name: 'Terminals' });
+    const changes = within(tabs).getByRole('tab', { name: /^Changes/ });
+    const scrolling = tabs.querySelector('.tabrow')!;
+    expect(scrolling).not.toBeNull();
+    expect(scrolling).not.toContainElement(changes);
+    expect(changes.closest('.tabrow-views')).not.toBeNull();
+    // The terminals are in the row that scrolls.
+    expect(scrolling.querySelectorAll('[role="tab"]').length).toBeGreaterThan(
+      0,
+    );
+  });
+
   it('shows the tabs as today for a task with one repository', () => {
     installFakeApi(handlers);
     render(<Shell />);

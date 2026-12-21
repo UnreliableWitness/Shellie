@@ -131,7 +131,7 @@ export function RepositoryFetch({
   const leaveOutButton = onLeaveOut && (
     <button
       type="button"
-      className="btn btn-ghost btn-sm"
+      className="btn btn-sm"
       disabled={busy}
       aria-label={`Leave ${name} out on this computer`}
       onClick={() => onLeaveOut(true)}
@@ -177,7 +177,7 @@ export function RepositoryFetch({
       return (
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="btn btn-sm"
           disabled={busy}
           onClick={() => askKeep()}
         >

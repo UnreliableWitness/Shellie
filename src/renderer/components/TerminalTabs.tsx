@@ -645,23 +645,35 @@ export const TerminalTabs = memo(function TerminalTabs({
       {/* First: the tab row is the window's title bar, and only it keeps clear of the window controls. */}
       <div className="taskbar">
         <div className="tabs">
+          {/* The terminals scroll in their own row; the view tabs after it always stay in sight. */}
           <div
-            ref={tabrow}
             role="tablist"
             aria-label="Terminals"
-            className="tabrow"
+            className="tabrow-all"
             onDoubleClick={(e) => {
-              if (ready && e.target === e.currentTarget) toggleFocus();
+              const t = e.target as HTMLElement;
+              if (
+                ready &&
+                (t === e.currentTarget ||
+                  t.classList.contains('tabrow') ||
+                  t.classList.contains('tabrow-views'))
+              )
+                toggleFocus();
             }}
           >
-            {inFocus && (
-              <span className="tabrow-brand">
-                <MindMark size={14} />
-                <span className="mono">{task.workItem?.id ?? task.name}</span>
-              </span>
-            )}
-            {tabGroups(task.taskFolder, task.terminals, inTask, workspaces).map(
-              (g) => {
+            <div ref={tabrow} className="tabrow">
+              {inFocus && (
+                <span className="tabrow-brand">
+                  <MindMark size={14} />
+                  <span className="mono">{task.workItem?.id ?? task.name}</span>
+                </span>
+              )}
+              {tabGroups(
+                task.taskFolder,
+                task.terminals,
+                inTask,
+                workspaces,
+              ).map((g) => {
                 const tabs = g.terminals.map((t) => (
                   <ClosableTab
                     key={t.id}
@@ -698,71 +710,75 @@ export const TerminalTabs = memo(function TerminalTabs({
                     <span className="tab-group-tabs">{tabs}</span>
                   </div>
                 );
-              },
-            )}
-            {views.map((v) => (
-              <ClosableTab
-                key={v.id}
-                selected={active === v.id}
-                label={v.name}
-                title={v.path}
-                onSelect={() => setTab(task.id, v.id)}
-                onClose={() => closeView(task.id, v.id)}
-              >
-                <Globe16Regular aria-hidden="true" />
-                {v.name}
-              </ClosableTab>
-            ))}
-            {brainTerm && (
-              <ClosableTab
-                selected={active === brainTerm.id}
-                label={`${brain?.name ?? 'Brain'} brain terminal`}
-                onSelect={() => setTab(task.id, brainTerm.id)}
-                onClose={closeBrainTerminal}
-              >
-                {`${brain?.name ?? 'Brain'} brain terminal`}
-              </ClosableTab>
-            )}
-            {/* Changes and Usage stay; the other views open on demand (the task menu, the palette, a shortcut) and stay until closed. */}
-            {viewTabs.map((tab) => {
-              const v = VIEW_TABS[tab];
-              const isNew =
-                (tab === USAGE_TAB && unseen) ||
-                (tab === DOCS_TAB && docsUnseen) ||
-                (tab === BRAIN_TAB && answerUnseen);
-              const count = tab === CHANGES_TAB ? changeCount : 0;
-              return (
+              })}
+              {views.map((v) => (
                 <ClosableTab
-                  key={tab}
-                  selected={active === tab}
-                  label={v.label}
-                  pinned={PINNED_TABS.has(tab)}
-                  ariaLabel={
-                    isNew
-                      ? `${v.label}, ${v.newWord}`
-                      : count
-                        ? `${v.label}, ${count} files`
-                        : v.label
-                  }
-                  title={
-                    v.shortcut && shortcutLabel(v.shortcut, modKey)
-                      ? `${v.label} (${shortcutLabel(v.shortcut, modKey)})`
-                      : undefined
-                  }
-                  onSelect={() => {
-                    if (tab === BRAIN_TAB && active !== BRAIN_TAB)
-                      trackBrain('tab');
-                    setTab(task.id, tab);
-                  }}
-                  onClose={() => closeTab(task.id, tab)}
+                  key={v.id}
+                  selected={active === v.id}
+                  label={v.name}
+                  title={v.path}
+                  onSelect={() => setTab(task.id, v.id)}
+                  onClose={() => closeView(task.id, v.id)}
                 >
-                  {v.icon}
-                  {v.label}
-                  {count ? <span className="pivot-count">{count}</span> : null}
-                  {isNew && <span className="tab-new" aria-hidden="true" />}
+                  <Globe16Regular aria-hidden="true" />
+                  {v.name}
                 </ClosableTab>
-              );
-            })}
+              ))}
+              {brainTerm && (
+                <ClosableTab
+                  selected={active === brainTerm.id}
+                  label={`${brain?.name ?? 'Brain'} brain terminal`}
+                  onSelect={() => setTab(task.id, brainTerm.id)}
+                  onClose={closeBrainTerminal}
+                >
+                  {`${brain?.name ?? 'Brain'} brain terminal`}
+                </ClosableTab>
+              )}
+            </div>
+            <div className="tabrow-views">
+              {/* Changes and Usage stay; the other views open on demand (the task menu, the palette, a shortcut) and stay until closed. */}
+              {viewTabs.map((tab) => {
+                const v = VIEW_TABS[tab];
+                const isNew =
+                  (tab === USAGE_TAB && unseen) ||
+                  (tab === DOCS_TAB && docsUnseen) ||
+                  (tab === BRAIN_TAB && answerUnseen);
+                const count = tab === CHANGES_TAB ? changeCount : 0;
+                return (
+                  <ClosableTab
+                    key={tab}
+                    selected={active === tab}
+                    label={v.label}
+                    pinned={PINNED_TABS.has(tab)}
+                    ariaLabel={
+                      isNew
+                        ? `${v.label}, ${v.newWord}`
+                        : count
+                          ? `${v.label}, ${count} files`
+                          : v.label
+                    }
+                    title={
+                      v.shortcut && shortcutLabel(v.shortcut, modKey)
+                        ? `${v.label} (${shortcutLabel(v.shortcut, modKey)})`
+                        : undefined
+                    }
+                    onSelect={() => {
+                      if (tab === BRAIN_TAB && active !== BRAIN_TAB)
+                        trackBrain('tab');
+                      setTab(task.id, tab);
+                    }}
+                    onClose={() => closeTab(task.id, tab)}
+                  >
+                    {v.icon}
+                    {v.label}
+                    {count ? (
+                      <span className="pivot-count">{count}</span>
+                    ) : null}
+                    {isNew && <span className="tab-new" aria-hidden="true" />}
+                  </ClosableTab>
+                );
+              })}
+            </div>
           </div>
           {/* Outside the scrolling row, so it never scrolls out of sight (#215). */}
           <NewTerminalMenu

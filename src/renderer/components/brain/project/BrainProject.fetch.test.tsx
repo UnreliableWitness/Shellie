@@ -179,6 +179,13 @@ describe('BrainProject: fetching', () => {
     });
     const w = await card('web');
     expect(within(w).queryByRole('button', { name: 'Fetch web' })).toBeNull();
+    // Outlined, like Use another folder beside it.
+    expect(
+      within(w).getByRole('button', { name: 'Let Shellie keep it' }),
+    ).toHaveClass('btn btn-sm');
+    expect(
+      within(w).getByRole('button', { name: 'Let Shellie keep it' }),
+    ).not.toHaveClass('btn-ghost');
     await user.click(
       within(w).getByRole('button', { name: 'Let Shellie keep it' }),
     );
@@ -306,12 +313,12 @@ describe('BrainProject: fetching', () => {
       ]),
     );
     expect(callsOf(t.fake, 'project:fetch')).toEqual([['c1', [API]]]);
-    // Off the list: Fetch, and Leave out on this computer beside it.
-    await user.click(
-      await within(api).findByRole('button', {
-        name: 'Leave api out on this computer',
-      }),
-    );
+    // Off the list: Fetch, and Leave out on this computer beside it, outlined like Fetch.
+    const leaveOut = await within(api).findByRole('button', {
+      name: 'Leave api out on this computer',
+    });
+    expect(leaveOut).not.toHaveClass('btn-ghost');
+    await user.click(leaveOut);
     await waitFor(() =>
       expect(callsOf(t.fake, 'brain:project:setLeftOut').at(-1)).toEqual([
         'b1',

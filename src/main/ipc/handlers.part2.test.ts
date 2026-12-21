@@ -2262,6 +2262,41 @@ describe('handlers: task folders (project step 3)', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it('reads what the repositories track with a time limit, and keeps every entry denied when git does not answer', async () => {
+    const { hx, c, create, settings } = await agentSetup();
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [config/local.json]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    mkdirSync(path.join(hx.added.path, 'config'), { recursive: true });
+    commitFile(hx.added.path, 'config/local.json', '{"tracked":true}');
+    const run = hx.services.git.run.bind(hx.services.git);
+    const lsFiles: unknown[] = [];
+    vi.spyOn(hx.services.git, 'run').mockImplementation(
+      async (cwd, args, opts) => {
+        // Only the spawn's read of tracked copy: entries.
+        if (
+          args[0] !== 'ls-files' ||
+          !args.some((a) => a.startsWith(':(literal)'))
+        )
+          return run(cwd, args, opts);
+        lsFiles.push(opts);
+        throw new Error('git ls-files timed out after 10 s');
+      },
+    );
+    const { t } = await create({ startClaude: true });
+    expect(lsFiles.length).toBeGreaterThan(0);
+    for (const o of lsFiles) expect(o).toMatchObject({ timeoutMs: 10_000 });
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [
+          { path: 'config/local.json', dir: false },
+        ]),
+      ),
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it("does not deny a copy: entry that another of the project's repositories tracks", async () => {
     const { hx, c, create, settings, envCtx } = await agentSetup();
     const api = makeRepo('api');

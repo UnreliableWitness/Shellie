@@ -56,6 +56,7 @@
 .taskbar button,
 .taskbar input,
 .taskbar .tabrow,
+.taskbar .tabrow-all,
 .pagehead button,
 .pagehead input,
 .pagehead select,
@@ -788,6 +789,23 @@ button.navmark:hover {
   display: flex;
   align-items: stretch;
   gap: 2px;
+}
+/* The terminal row (shrinks and scrolls) and the view tabs (never shrink), as one tab list. */
+.tabrow-all {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+.tabrow-views {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tabrow-views .pivot svg {
+  color: var(--link);
 }
 .tabrow {
   flex: 0 1 auto;

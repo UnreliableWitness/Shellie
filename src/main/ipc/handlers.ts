@@ -1915,6 +1915,8 @@ export function createHandlers(s: Services): Handlers {
    * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
    * is left out. Empty for a task made before task folders.
    */
+  /** How long a tab's spawn waits for git to say which copy: entries a repository tracks. */
+  const LS_FILES_LIMIT_MS = 10_000;
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
     const lists = await Promise.all(
@@ -1941,16 +1943,21 @@ export function createHandlers(s: Services): Handlers {
     });
     if (entries.length === 0) return [];
     // The glob covers every worktree of the folder: an entry one repository tracks (a file, or one inside a folder
-    // entry) would keep agents from that tracked file, so it is not denied. Read once per spawn, never kept.
+    // entry) would keep agents from that tracked file, so it is not denied. Read once per spawn, never kept, with a
+    // time limit: a repository git cannot read in time keeps every entry denied.
     const tracked = await Promise.all(
       taskFolderRepos(task).map((r) =>
         s.git
-          .run(r.path, [
-            'ls-files',
-            '-z',
-            '--',
-            ...entries.map((e) => `:(literal)${e.path}`),
-          ])
+          .run(
+            r.path,
+            [
+              'ls-files',
+              '-z',
+              '--',
+              ...entries.map((e) => `:(literal)${e.path}`),
+            ],
+            { timeoutMs: LS_FILES_LIMIT_MS },
+          )
           .then((out) => out.split('\0').filter(Boolean))
           .catch(() => [] as string[]),
       ),
