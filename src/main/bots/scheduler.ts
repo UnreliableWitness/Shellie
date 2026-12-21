@@ -16,6 +16,7 @@ import { SHADOW_PER_DAY } from '../../shared/bots';
 import { BOT_TAGS, customTags } from '../../shared/botTags';
 import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
+import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
 import { dayWindow } from '../dreams/limit';
 import type { BotStore, ModelSetup } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
@@ -289,7 +290,8 @@ const dayStart = (now: number): number => {
 
 /**
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
- * Azure DevOps keeps another run off them) and how many runs it had today.
+ * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
+ * but its target is still to be done.
  */
 export function shadowDone(
   store: Pick<BotStore, 'runs'>,
@@ -302,7 +304,7 @@ export function shadowDone(
     .filter((r) => r.shadow === true && r.botId === botId);
   const from = dayStart(now);
   return {
-    targets: [...new Set(mine.map(keyOf))],
+    targets: [...new Set(mine.filter((r) => !r.limited).map(keyOf))],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
@@ -324,6 +326,11 @@ type StartWiring = {
   run: (job: BotJob) => Promise<BotResult>;
   tryRun: (job: BotJob) => Promise<BotResult>;
 };
+
+/** The tracker answers nobody now: its network, or its request limit. */
+const answersNobody = (e: unknown): boolean =>
+  e instanceof TrackerRateLimited ||
+  (e instanceof TrackerError && e.kind === 'unreachable');
 
 /** One item of each list in turn: [[a1, a2], [b1]] gives a1, b1, a2. */
 export function interleave<T>(lists: T[][]): T[] {
@@ -632,16 +639,22 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           ),
       );
       // Each bot looks for its own kind of work. A look that fails is that bot's: it waits with its reason and the
-      // others carry on. Only when every look fails (no network) is it the project's failure.
+      // others carry on. Only when every look fails is it the project's failure. That says something only when every
+      // bot looked: beside one that is held, or had its runs of the day, the failure must be one that meets every bot.
+      // A refused token is not: Azure DevOps answers a token without one right (Build: Read) the same way.
       const lists: Queued[][] = [];
       const lookNotes = new Map<string, LookNote>();
-      let firstError: unknown = null;
+      const errors: unknown[] = [];
+      let allLooked = Object.keys(step.held).length === 0;
       for (const bot of step.run) {
         // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
         const shadow = bot.shadow
           ? shadowDone(d.store, project, bot.id, now)
           : null;
-        if (shadow && shadow.today >= SHADOW_PER_DAY) continue;
+        if (shadow && shadow.today >= SHADOW_PER_DAY) {
+          allLooked = false;
+          continue;
+        }
         const skip = [
           ...new Set([
             ...d.store.skippedItems(project, ITEM_SKIP_MS),
@@ -663,10 +676,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           );
         } catch (e) {
           lookNotes.set(bot.id, { kind: 'lookFailed', reason: reason(e) });
-          firstError ??= e;
+          errors.push(e);
         }
       }
-      if (lists.length === 0 && firstError !== null) throw firstError;
+      const noneWorked = lists.length === 0 && errors.length > 0;
+      if (noneWorked && (allLooked || errors.some(answersNobody)))
+        throw errors.find(answersNobody) ?? errors[0];
       setLookNotes(project, lookNotes);
       // Bots take turns in the line, one item each, and the bot that goes first moves on with every look: a bot
       // with many items, or one late in the brain's order, never keeps the others waiting.
@@ -679,7 +694,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       await d.store.looked(project);
       // A look that failed once (a laptop waking before its network) is over with the next one that works;
       // only failures in a row may hold the project back.
-      if (lookFailed.delete(project)) await d.store.setupOk(project);
+      if (!noneWorked && lookFailed.delete(project))
+        await d.store.setupOk(project);
     }
     // An item of a bot that left the brain, or was switched off here, since the look is dropped; so is one of a bot
     // in shadow that ran on it since, or has no runs left today.

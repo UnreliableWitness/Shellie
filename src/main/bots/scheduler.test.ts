@@ -14,6 +14,7 @@ import {
 } from '../../shared/bots';
 import { placeIds, type BotItem } from '../../shared/botTracker';
 import { BotStore, type BotRun } from './BotStore';
+import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
 import { BOT_USED_UP } from './ceiling';
 
 import {
@@ -23,6 +24,7 @@ import {
   nextStep,
   NO_PRICE,
   SETUP_BACKOFF_MS,
+  shadowDone,
   startBotScheduler,
   TICK_MS,
   type BotFacts,
@@ -500,7 +502,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('a bot in shadow', () => {
   /** What the driver keeps of a shadow run: a try, marked. */
-  const kept = async (job: TriageJob) => {
+  const kept = async (job: TriageJob, over: Partial<BotRun> = {}) => {
     await store.start(job.project, {
       id: `s${job.itemId}-${now}`,
       botId: job.bot.id,
@@ -522,6 +524,7 @@ describe('a bot in shadow', () => {
       posted: false,
       feedback: null,
       shadow: true,
+      ...over,
     });
   };
   const shadowJobs: TriageJob[] = [];
@@ -566,6 +569,46 @@ describe('a bot in shadow', () => {
       await tick();
     }
     expect(shadowJobs.map((j) => j.itemId)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('stopped by its limit it gets the same item again the next day, and the run counts for its day', async () => {
+    settings.c1 = on({ limits: { triage: 1000 } });
+    candidates = [7];
+    let first = true;
+    const s = start({
+      tryItem: async (job) => {
+        shadowJobs.push(job);
+        if (!first) {
+          await kept(job);
+          return { outcome: 'tried', runId: 'try' };
+        }
+        first = false;
+        await kept(job, { outcome: 'running', endedAt: null });
+        await store.finish('c1', `s7-${now}`, {
+          outcome: 'failed',
+          endedAt: new Date(now).toISOString(),
+          tokens: 1000,
+          limited: true,
+        });
+        return { outcome: 'failed', kind: 'limit', runId: 'try' };
+      },
+    });
+    await tick();
+    expect(shadowDone(store, 'c1', 'triage', now)).toEqual({
+      targets: [],
+      today: 1,
+    });
+    now += LOOK_MS;
+    await tick();
+    expect(s.status('c1').wait).toBe('held');
+    expect(shadowJobs).toHaveLength(1);
+    now += 24 * 60 * 60_000;
+    await tick();
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([7, 7]);
+    // Done now, and never again.
+    now += LOOK_MS;
+    await tick();
+    expect(shadowJobs).toHaveLength(2);
   });
 
   it.each([
@@ -2003,6 +2046,102 @@ describe('two bots on two models', () => {
     now += TICK_MS;
     await tick();
     expect(runOrder).toEqual(['triage 7']);
+  });
+
+  describe('beside a bot that is not looked for', () => {
+    const fixer: BotPage = {
+      ...guard,
+      id: 'ci-fixer',
+      blocks: {
+        starts: 'failed-build',
+        reads: ['build-log', 'repos'],
+        writes: ['fix'],
+        tags: [],
+        creature: 'shrimp',
+      },
+    };
+    let fixLooks: number;
+    let fails: Error;
+    const go = () =>
+      start({
+        fixLook: async () => {
+          fixLooks += 1;
+          throw fails;
+        },
+      });
+    beforeEach(async () => {
+      fixLooks = 0;
+      pages = [
+        { ok: true, bot },
+        { ok: true, bot: fixer },
+      ];
+      settings.c1 = both({
+        accepted: { triage: botGrant(bot), 'ci-fixer': botGrant(fixer) },
+        limits: { triage: 10 },
+      });
+    });
+    const held = () => usedNow('triage', 10);
+
+    it.each([
+      ['any error', new Error('no Build read')],
+      // As Azure DevOps answers a token without the right: 401, like a token that is no good.
+      ['a refused token', new TrackerError('unauthorized', 'no Build read')],
+    ])(
+      'a look that fails is that bot’s own, and not repeated every minute: %s',
+      async (_what, error) => {
+        fails = error;
+        const s = go();
+        for (let i = 0; i < 6; i += 1) {
+          await held();
+          await tick();
+          now += 61 * 60_000;
+        }
+        expect(fixLooks).toBe(6);
+        expect(store.setup('c1')).toEqual({
+          failures: 0,
+          lastAt: null,
+          off: null,
+        });
+        expect(s.status('c1')).toMatchObject({
+          wait: 'nothing-new',
+          lookFailed: [{ id: 'ci-fixer', reason: 'no Build read' }],
+        });
+        await held();
+        await tick();
+        now += TICK_MS;
+        await tick();
+        expect(fixLooks).toBe(7);
+      },
+    );
+    it('so it is beside a practising bot that had its five runs today', async () => {
+      pages[0] = { ok: true, bot: { ...bot, shadow: true } };
+      settings.c1 = { ...settings.c1, limits: {} };
+      for (let i = 0; i < 5; i += 1) {
+        const at = new Date(now).toISOString();
+        await usedNow('triage', 1);
+        await store.finish('c1', `utriage${now}`, {
+          startedAt: at,
+          shadow: true,
+        });
+        now += 1;
+      }
+      fails = new Error('no Build read');
+      go();
+      await tick();
+      expect(fixLooks).toBe(1);
+      expect(store.setup('c1').failures).toBe(0);
+    });
+    it.each([
+      new TrackerError('unreachable', 'offline'),
+      new TrackerRateLimited('later'),
+    ])('a network that is down still counts for the project: %s', async (e) => {
+      fails = e;
+      await held();
+      const s = go();
+      await tick();
+      expect(store.setup('c1').failures).toBe(1);
+      expect(s.status('c1').wait).toBe('error');
+    });
   });
 
   it('a target given back to a held bot waits until that bot looks again', async () => {

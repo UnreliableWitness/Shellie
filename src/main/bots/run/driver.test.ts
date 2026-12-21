@@ -397,6 +397,22 @@ describe('one rule when it goes wrong', () => {
     expect(store.itemFailures('c1', 7)).toBeNull();
   });
 
+  it('a run a limit stopped says so on its record, a real one and a shadow one; no other failure does', async () => {
+    agent = () => {
+      throw new BotLimitReached('Today’s limit is used up');
+    };
+    const real = await runBot(deps(), toy(), job());
+    expect(store.run('c1', real.runId!)).toMatchObject({
+      outcome: 'failed',
+      limited: true,
+    });
+    await tryBot(deps(), toy(), job({ shadow: true }));
+    expect(store.runs('c1')[0]).toMatchObject({ shadow: true, limited: true });
+    agent = {};
+    await tryBot(deps(), toy(), job({ shadow: true }));
+    expect(store.runs('c1')[0].limited).toBeUndefined();
+  });
+
   it('a stop by the person comes before the limit', () => {
     stop.abort();
     expect(

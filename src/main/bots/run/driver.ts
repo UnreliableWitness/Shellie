@@ -281,6 +281,13 @@ export async function end(
   });
 }
 
+/** What the run record keeps of what went wrong. */
+const endedAs = (f: ReturnType<typeof failure>): Partial<BotRun> => ({
+  outcome: f.outcome,
+  reason: f.reason,
+  ...(f.outcome === 'failed' && f.kind === 'limit' ? { limited: true } : {}),
+});
+
 /** Prepare, call, report, decide: everything between the claim and the post. Nothing reaches Azure DevOps. */
 async function work<T, F extends Folder, M extends Made>(
   d: RunDeps,
@@ -381,7 +388,7 @@ export async function runBot<T, F extends Folder, M extends Made>(
     if (f.outcome === 'failed' && f.kind === 'item')
       await held.failed(await d.store.itemFailed(job.project, job));
     else await held.release(wrote);
-    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    await end(d, job, run, endedAs(f));
     return f.outcome === 'stopped'
       ? { outcome: 'stopped', runId: run.id }
       : { outcome: 'failed', kind: f.kind, reason: f.reason, runId: run.id };
@@ -417,7 +424,7 @@ export async function tryBot<T, F extends Folder, M extends Made>(
     return { outcome: 'tried', runId: run.id };
   } catch (e) {
     const f = failure(job.signal, e, false);
-    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    await end(d, job, run, endedAs(f));
     // A person's try carries no kind; a shadow run's does, so the scheduler backs off from a setup that fails.
     return {
       outcome: f.outcome,

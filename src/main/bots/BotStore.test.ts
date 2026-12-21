@@ -266,6 +266,15 @@ describe('BotStore', () => {
     expect(s.modelSetup('p1', 'opencode/x').failures).toBe(0);
     expect(s.usedBy('p1', 'triage', '2026-12-05')).toBe(0);
   });
+  it('keeps that a limit stopped a run, and says nothing of a run without it', async () => {
+    const s = await open();
+    await s.start('p1', run('r1'));
+    await s.start('p1', run('r2'));
+    await s.finish('p1', 'r1', { outcome: 'failed', limited: true });
+    const again = await open();
+    expect(again.run('p1', 'r1')?.limited).toBe(true);
+    expect(again.run('p1', 'r2')).toEqual(run('r2'));
+  });
   it('remembers when it last looked', async () => {
     const s = await open();
     expect(s.lastLook('p1')).toBeNull();
