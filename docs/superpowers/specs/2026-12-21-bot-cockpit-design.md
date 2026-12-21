@@ -2,6 +2,8 @@
 
 Owner, 2026-12-21: "bot pages and make a bot should allow a user to select the agent that they want the bot to run on, each shellie should be able to do that. can you also rework and streamline the bot views so that users that have no prior knowledge understand exactly what is expected and how it works? a bot should have its own cockpit with runs triggers model costs, .. you name it. right now the whole feature is quite unfocused."
 
+Approved by the owner on 2026-12-21.
+
 Mockups (clickable): https://claude.ai/artifact/QWJxgKqy3o4GZtYr9hCQrB, snapshot in `design/mockups/bot-cockpit/`. Where this text and a mockup differ, this text wins.
 
 ## Why
@@ -20,7 +22,6 @@ A person who opens Bots today meets our own words ("crew", "shadow", "tick"), a 
 
 - Copilot as a bot's agent (owner, 2026-12-05: Claude Code or OpenCode, as a brain's settings offer).
 - Team-wide costs. The cockpit counts this computer only (owner, 2026-12-21). Nothing new is shared.
-- A daily limit per bot; the limits stay per project and per computer.
 - A try for the Brain keeper, new triggers, new things a bot may read or write.
 - What bots post, their locks, and the safety rules of a run.
 
@@ -46,6 +47,7 @@ It fails if a newcomer still needs our words explained, or if an upgrade silentl
 - **A failing agent holds only the bots that use it.** Today one project-wide counter switches every bot off after five setup failures, and another model answering than the chosen one switches all off at once. Both now count per model: failures of a run are counted, backed off and switched off under the model it ran with. Everything else stays the project's: looking for work, the tracker, git, a claim, posting. The run driver therefore says which of the two a setup failure was (today it is one kind, `setup`). A run stopped by the day's limit is no failure and counts for neither. A new test of that model that passes switches it on again. A switch-off kept from before the upgrade stays the project's until the person turns bots on again (section 3, line 2).
 - **Euro limit:** one run without a price makes the day's euros unknown, which stops every bot. So: euros are offered only when every bot that is on here has a model with a price, and with a euro limit set, a bot whose model has no price waits by itself, whichever way it came to that (turned on later, a changed default). It is not looked for, and a try or an ask with it is refused with the same words. A model without a price cannot be chosen then; the picker says "Your limit is in euros and Shellie has no price for this model. Change the limit to tokens first", with a link.
 - An ask about a bot runs with that bot's model.
+- **A limit for one bot** (owner, 2026-12-21: yes, optional). `limits: Record<botId, tokens a day>` on this computer, empty by default, in tokens. It comes on top of the project's and the computer's limits and never raises them. What counts is every run and try of that bot today on this computer; asks count for the project only. When it is reached that bot takes no new work until midnight and the others carry on; a run that is going ends when the least of the three limits is used, as `withCeiling` does now. A try is refused with the reason. It moves with a draft and goes with a removed bot, like the agent.
 
 ## 2. The words
 
@@ -91,7 +93,7 @@ The setup page goes away. What linked to it (a joined project, the project repor
 *Overview*
 - **How it works**, four steps: It starts when, It reads, This agent does the job, It writes. The third holds the agent and model pickers and the test's result. Below: the agent is this computer's, the rest is the team's.
 - **Change** on steps 1, 2 and 4 of a bot made of blocks opens the New bot form with this bot in it, as a draft (the existing draft and its save). For Triage and the Brain keeper these steps have no Change; a line says Shellie fixes them.
-- **Figures** (7 days, this computer): cost with the average a run; runs a day as bars, with failures; today's limit for all bots with Change the limit. Each has a `HelpTip` that says what it counts.
+- **Figures** (7 days, this computer): cost with the average a run; runs a day as bars, with failures; today's limit for all bots with Change the limit, and under it "Limit for this bot": none, or a number of tokens, with what it used today. Each has a `HelpTip` that says what it counts.
 - **Runs:** when, started by, what came of it, agent and model, tokens, cost, how long; newest first, 50 with Show more. Filters: This computer (first), Whole team, Failed. Whole team reads what the tracker shows (`bot:teamWeek`, and Triage's items) only when chosen, as it can take up to 51 requests; those rows have no cost, and name the colleague only where the tracker really knows (pull requests, builds), else "a colleague's computer". What no bot can be named for (some opened fixes) stays on the team page. Bots do not start recording more for this. A run opens its page as now; Try again stays where it is offered today.
 - The Brain keeper also shows its open proposals and questions, and what the team answered.
 
@@ -130,6 +132,7 @@ The same page with a bot that exists is titled with its name, has no question 5 
 | Allow, Turn off or on here | this computer, one bot | Cockpit |
 | Turn bots on, stop them, pause, carry on | this computer, project | Bots page |
 | Limit a day: tokens, euros or none (asks once more) | this computer, project | Bots page, How bots run |
+| Limit a day for one bot: none or tokens | this computer, one bot | Cockpit, the limit figure |
 | Limit a day over all projects | this computer | Bots page, How bots run |
 | When: my agents idle or always; mains power only | this computer, project | Bots page, How bots run |
 | Practising or live | team, one bot | Cockpit, state card |
@@ -162,7 +165,7 @@ Three pull requests, each leaving the app whole:
 
 Left to the builder: component split, how failures per model are stored, telemetry names (a chosen agent is counted as `claude` or `opencode`, never the model; `docs/telemetry.md` in step).
 
-**Tests.** Scheduler: two bots on two agents, one broken, the other runs on; no model holds one bot; a tracker failure or a limit stop never counts against a model; a bot without a price waits alone under a euro limit; upgrade from a file without `agents`. Settings: a failed test keeps the old model; a draft's choice moves with the bot. Screens: each state's words and action, Allow as the first switch-on, stopping and turning on again, no setup page left to reach. The existing real runs with Haiku once after step 1, and one bot on Claude Code beside one on OpenCode in a dev app.
+**Tests.** Scheduler: two bots on two agents, one broken, the other runs on; no model holds one bot; a tracker failure or a limit stop never counts against a model; a bot without a price waits alone under a euro limit; a bot at its own limit waits alone; upgrade from a file without `agents`. Settings: a failed test keeps the old model; a draft's choice moves with the bot. Screens: each state's words and action, Allow as the first switch-on, stopping and turning on again, no setup page left to reach. The existing real runs with Haiku once after step 1, and one bot on Claude Code beside one on OpenCode in a dev app.
 
 ## Calls Claude made
 
