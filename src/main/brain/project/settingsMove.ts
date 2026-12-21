@@ -13,6 +13,7 @@ import {
   type OverrideKey,
   type PageCommands,
 } from '../../../shared/repoConfig';
+import { keepUntouched } from '../../../shared/settingsEdit';
 import type { Repo, RepoOverrides } from '../../../shared/types';
 import type { GitClient } from '../../services/GitClient';
 import {
@@ -111,15 +112,16 @@ export function acceptedAfterSave(
     changed = true;
   }
   if (!sameExact(base.run, next.run)) {
-    if (next.run === null || Object.keys(next.run).length === 0) {
-      // No runs at all: nothing of a run is left to accept.
-      out.run = next.run;
+    if (next.run === null) {
+      // The field is gone from the page: nothing of a run is left to accept.
+      out.run = null;
       changed = true;
     } else {
       const was = new Map(Object.entries(base.run ?? {}));
       const runs = new Map(Object.entries(before.run ?? {}));
       const now = new Map(Object.entries(next.run));
-      let touched = false;
+      // No runs at all is an answer of its own, also where none was accepted.
+      let touched = now.size === 0;
       for (const [name, command] of now)
         if (was.get(name) !== command) {
           runs.set(name, command);
@@ -280,8 +282,9 @@ export async function saveSettings(
   const empty = (s: PageSettings | null) =>
     s === null || Object.keys(s).length === 0 ? null : s;
   const was = pageCommandsOf(b.data ?? {});
-  const now = pageCommandsOf(n.data);
-  return write(d, t, empty(b.data), empty(n.data), (before) =>
+  const kept = keepUntouched(b.data, n.data);
+  const now = pageCommandsOf(kept);
+  return write(d, t, empty(b.data), empty(kept), (before) =>
     acceptedAfterSave(before, was, now),
   );
 }

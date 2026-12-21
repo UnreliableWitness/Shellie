@@ -4,8 +4,14 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RepoSchema, type Repo } from '../../shared/types';
 import type { PageSettings } from '../../shared/projectPages';
+import type { Commands } from '../../shared/commandsGate';
 import { loadEffectiveConfig } from './effectiveConfig';
-import { commandsFor, refusesAgents, runnableOf } from './commandsFor';
+import {
+  commandsFor,
+  refusesAgents,
+  runnableOf,
+  setupWaits,
+} from './commandsFor';
 
 const tmpDirs: string[] = [];
 const dir = () => {
@@ -156,5 +162,47 @@ describe('commandsFor', () => {
     expect(g.gate.state).toBe('never');
     expect(g.config.setup).toEqual(['my setup']);
     expect(g.config.run).toEqual({});
+  });
+});
+
+describe('setupWaits', () => {
+  const PAGE_COMMANDS = { setup: ['new'], run: null, apm: null };
+  const waits = (over: Partial<Repo>, next = PAGE_COMMANDS as Commands) =>
+    setupWaits(repoAt('/x', over), {
+      state: 'waiting',
+      use: { setup: null, run: null, apm: null },
+      next,
+    });
+  const at = '2026-12-20T10:00:00Z';
+
+  it('waiting with setup never accepted here says so', () => {
+    expect(waits({ acceptedCommands: { run: {}, at } })).toBe(true);
+  });
+
+  it('waiting with an older setup accepted runs that one, so nothing is said', () => {
+    expect(waits({ acceptedCommands: { setup: ['old'], at } })).toBe(false);
+    // Accepted when the page set no setup.
+    expect(waits({ acceptedCommands: { setup: null, at } })).toBe(false);
+  });
+
+  it('no setup on the page, or an override of it here: nothing of setup waits', () => {
+    const acceptedCommands = { run: {}, at };
+    expect(
+      waits({ acceptedCommands }, { setup: null, run: { a: 'b' }, apm: null }),
+    ).toBe(false);
+    expect(waits({ acceptedCommands, overrides: { setup: ['mine'] } })).toBe(
+      false,
+    );
+  });
+
+  it('never says so; accepted and file do not', () => {
+    const repo = repoAt('/x');
+    expect(setupWaits(repo, { state: 'never', next: PAGE_COMMANDS })).toBe(
+      true,
+    );
+    expect(setupWaits(repo, { state: 'file' })).toBe(false);
+    expect(setupWaits(repo, { state: 'accepted', use: PAGE_COMMANDS })).toBe(
+      false,
+    );
   });
 });

@@ -41,6 +41,20 @@ export const agentRefusalOf = (repoName: string): string =>
 export const setupWaitOf = (repoName: string): string =>
   `${repoName}'s commands wait for someone to accept them in Shellie.`;
 
+/**
+ * True when setup runs without the page's setup commands because nobody accepted any here: nothing was accepted, or
+ * only other fields were. An older setup that was accepted runs instead, so then there is nothing to say.
+ */
+export const setupWaits = (
+  repo: Pick<Repo, 'overrides' | 'acceptedCommands'>,
+  gate: Gate,
+): boolean =>
+  gate.state === 'never' ||
+  (gate.state === 'waiting' &&
+    gate.next.setup !== null &&
+    repo.overrides?.setup === undefined &&
+    repo.acceptedCommands?.setup === undefined);
+
 /** True when an agent asking by name must be refused: the page's commands wait for a person's yes. */
 export const refusesAgents = (gate: Gate): boolean =>
   gate.state === 'waiting' || gate.state === 'never';

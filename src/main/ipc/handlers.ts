@@ -165,6 +165,7 @@ import {
   refusesAgents,
   runnableOf,
   setupWaitOf,
+  setupWaits,
 } from '../services/commandsFor';
 import { fieldsWaiting } from '../../shared/commandsGate';
 import {
@@ -2777,7 +2778,7 @@ export function createHandlers(s: Services): Handlers {
       if (w.dropped || w.reopen === null) continue;
       const repo = s.repos.get(w.repoId);
       const { config, gate } = await commandsFor(repo);
-      if (gate.state === 'never') waits.push(setupWaitOf(repo.name));
+      if (setupWaits(repo, gate)) waits.push(setupWaitOf(repo.name));
       out.push({
         workspaceId: w.id,
         repoId: repo.id,
@@ -3159,7 +3160,7 @@ export function createHandlers(s: Services): Handlers {
     const homeRuns = !(reopening && task.reopen === null);
     const commands = runnableOf(config, task.setup.commands);
     const waits =
-      homeRuns && gate.state === 'never' ? [setupWaitOf(repo.name)] : [];
+      homeRuns && setupWaits(repo, gate) ? [setupWaitOf(repo.name)] : [];
     const restores = reopening ? await extraRestores(task, waits) : undefined;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d, repositories);
@@ -3598,10 +3599,9 @@ export function createHandlers(s: Services): Handlers {
       const made = await makeUsed(taskId, target, repos, out, have ?? null);
       outcome('made');
       // The button has no setup page of its own to say it on.
-      const { gate } = await commandsFor(s.repos.get(target.repoId)).catch(
-        () => ({ gate: null }),
-      );
-      if (via === 'button' && gate?.state === 'never')
+      const repo = s.repos.get(target.repoId);
+      const { gate } = await commandsFor(repo).catch(() => ({ gate: null }));
+      if (via === 'button' && gate && setupWaits(repo, gate))
         s.broadcast('notice', {
           level: 'warn',
           message: setupWaitOf(target.name),

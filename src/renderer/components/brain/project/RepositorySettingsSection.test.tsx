@@ -256,6 +256,33 @@ describe('a repository’s settings: the edit', () => {
     expect(screen.queryByText(/Saving also accepts/)).toBeNull();
   });
 
+  it('blank entries on the page are no change of the person', async () => {
+    const page = {
+      copyFiles: ['', '.env'],
+      setupCommands: ['', 'npm ci'],
+      runCommands: { dev: 'npm run dev' },
+      agentPackages: ['claude', ''],
+    };
+    const t = setup(
+      { page, file: { state: 'none' }, differs: [] },
+      { 'project:saveSettings': () => ({ ok: true }) },
+    );
+    await t.section();
+    await userEvent.click(button('Edit settings'));
+    expect(button('Save settings')).toBeDisabled();
+    expect(screen.queryByText(/Saving also accepts/)).toBeNull();
+    await userEvent.click(screen.getByLabelText('Base branch'));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Base branch' }),
+      'develop',
+    );
+    expect(screen.queryByText(/Saving also accepts/)).toBeNull();
+    await userEvent.click(button('Save settings'));
+    expect(t.calls('project:saveSettings')).toEqual([
+      ['c1', 'r1', page, { ...page, baseBranch: 'develop' }],
+    ]);
+  });
+
   it('shows a character that cannot be seen in a run’s name', async () => {
     const t = setup({
       page: { runCommands: { 'dev\u200B': 'x' } },

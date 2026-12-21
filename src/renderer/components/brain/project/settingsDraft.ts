@@ -3,6 +3,7 @@ import {
   SETTINGS_KEYS,
   type PageSettings,
 } from '../../../../shared/projectPages';
+import { filled, written } from '../../../../shared/settingsEdit';
 
 /** The page's settings while a person edits them: run commands as rows, so a name can be typed. */
 export type SettingsDraft = Omit<PageSettings, 'runCommands'> & {
@@ -15,8 +16,6 @@ export const draftOfSettings = (s: PageSettings | null): SettingsDraft => ({
     s?.runCommands &&
     Object.entries(s.runCommands).map(([name, command]) => ({ name, command })),
 });
-
-const filled = (v: string[]) => v.filter((x) => x.trim() !== '');
 
 /**
  * The settings a draft saves: commands exactly as typed, empty rows and empty branch fields left out; or (`problem`)
@@ -50,14 +49,6 @@ export function settingsOfDraft(
   if (d.reviewCollapse) out.reviewCollapse = filled(d.reviewCollapse);
   return { ok: true, settings: out };
 }
-
-/** Compared as saved: the order of commands counts, the order of runs does not. */
-const written = (v: unknown) =>
-  JSON.stringify(
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))
-      : (v ?? null),
-  );
 
 export const sameSettings = (
   a: PageSettings | null,

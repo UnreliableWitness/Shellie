@@ -5,6 +5,7 @@ import {
   SETTINGS_KEYS,
   type PageSettings,
 } from '../../../../shared/projectPages';
+import { keepUntouched } from '../../../../shared/settingsEdit';
 import { api } from '../../../api';
 import { Failed } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
@@ -142,7 +143,11 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
       reload();
     });
 
-  const parsed = edit && settingsOfDraft(edit.draft);
+  const typed = edit && settingsOfDraft(edit.draft);
+  // Blank entries the draft drops are not the person's change.
+  const parsed = typed?.ok
+    ? { ...typed, settings: keepUntouched(edit!.base, typed.settings) }
+    : typed;
   const save = (base: PageSettings | null, next: PageSettings) =>
     run(async () => {
       if (

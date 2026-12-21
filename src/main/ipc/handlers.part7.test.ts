@@ -668,24 +668,31 @@ describe('handlers: shellie use and the commands gate', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
-  it('never: a person adds it without the page commands, and the setup says why', async () => {
-    const { hx, apiRepo, create, task } = await gatedApi();
-    const t = await create();
-    const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
-    expect(r.already).toBe(false);
-    expect(task(t.id).terminals.some((d) => d.label === 'setup · api')).toBe(
-      false,
-    );
-    expect(existsSync(path.join(r.path, 'page.txt'))).toBe(false);
-    expect(hx.broadcasts).toContainEqual({
-      event: 'notice',
-      payload: {
-        level: 'warn',
-        message: "api's commands wait for someone to accept them in Shellie.",
-      },
-    });
-    await hx.terminals.killAllForTask(t.id);
-  });
+  it.each([
+    ['never', false],
+    ['waiting with only runs accepted', true],
+  ])(
+    '%s: a person adds it without the page setup, and is told why',
+    async (_, runs) => {
+      const { hx, apiRepo, create, task } = await gatedApi();
+      if (runs) await hx.services.repos.acceptCommands(apiRepo.id, { run: {} });
+      const t = await create();
+      const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+      expect(r.already).toBe(false);
+      expect(task(t.id).terminals.some((d) => d.label === 'setup · api')).toBe(
+        false,
+      );
+      expect(existsSync(path.join(r.path, 'page.txt'))).toBe(false);
+      expect(hx.broadcasts).toContainEqual({
+        event: 'notice',
+        payload: {
+          level: 'warn',
+          message: "api's commands wait for someone to accept them in Shellie.",
+        },
+      });
+      await hx.terminals.killAllForTask(t.id);
+    },
+  );
 });
 
 describe('handlers: the project repositories for the window', () => {

@@ -354,6 +354,50 @@ describe('saveSettings', () => {
     expect(accepted).toEqual([]);
   });
 
+  it('blank entries the form drops are no change: nothing accepted, and the page keeps them', async () => {
+    const blank: PageSettings = {
+      copyFiles: ['', '.env'],
+      setupCommands: ['', 'pnpm i'],
+      runCommands: { dev: 'npm run dev' },
+      agentPackages: ['claude'],
+      reviewCollapse: ['dist', ''],
+    };
+    await saveSettings(deps(), 'c1', 'r1', start, blank);
+    accepted = [];
+    expect(
+      await saveSettings(deps(), 'c1', 'r1', blank, {
+        ...blank,
+        baseBranch: 'develop',
+        copyFiles: ['.env'],
+        setupCommands: ['pnpm i'],
+        reviewCollapse: ['dist'],
+      }),
+    ).toEqual({ ok: true });
+    expect(accepted).toEqual([]);
+    // Written away, it would ask every colleague again for commands nobody changed.
+    expect((await page()).settings).toEqual({
+      ...blank,
+      baseBranch: 'develop',
+    });
+  });
+
+  it('removing every run on a stale form keeps the newer run accepted here', async () => {
+    const newer = {
+      ...start,
+      runCommands: { ...start.runCommands, test: 'npm test' },
+    };
+    await saveSettings(deps(), 'c1', 'r1', start, newer);
+    before = { setup: ['npm ci'], run: newer.runCommands, apm: null };
+    expect(
+      await saveSettings(deps(), 'c1', 'r1', start, {
+        ...start,
+        runCommands: {},
+      }),
+    ).toEqual({ ok: true });
+    expect((await page()).settings?.runCommands).toEqual({ test: 'npm test' });
+    expect(before?.run).toEqual({ test: 'npm test' });
+  });
+
   it('a real clash refuses with the sentence and accepts nothing', async () => {
     await saveSettings(deps(), 'c1', 'r1', start, {
       ...start,

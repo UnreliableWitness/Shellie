@@ -83,27 +83,37 @@ describe('handlers: the commands gate', () => {
     ).not.toHaveProperty('page');
   });
 
-  it('never: a task starts without the page commands and its setup says why', async () => {
-    const { hx } = await gated();
-    const done = hx.setupDone();
-    // A New task screen still showing the page's command: it does not run.
-    const t = await hx.h['tasks:create'](
-      hx.input({ commands: ['echo from-the-page'] }),
-    );
-    expect((await done).ok).toBe(true);
-    const task = hx.store.state.tasks.find((x) => x.id === t.id)!;
-    expect(task.setup.commands).toEqual([]);
-    expect(task.terminals.some((d) => d.setupCommands)).toBe(false);
-    const state = await hx.h['tasks:setupState'](t.id);
-    const wait = state!.steps.find((s) =>
-      s.def.label.includes('commands wait for someone to accept them'),
-    );
-    expect(wait?.def.label).toBe(
-      "webshop's commands wait for someone to accept them in Shellie.",
-    );
-    expect(wait?.status).toBe('warn');
-    await hx.terminals.killAllForTask(t.id);
-  });
+  it.each([
+    ['never', false],
+    ['waiting with only runs accepted', true],
+  ])(
+    '%s: a task starts without the page setup and its setup says why',
+    async (_, runs) => {
+      const { hx } = await gated();
+      if (runs)
+        await hx.services.repos.acceptCommands(hx.added.id, {
+          run: PAGE.runCommands,
+        });
+      const done = hx.setupDone();
+      // A New task screen still showing the page's command: it does not run.
+      const t = await hx.h['tasks:create'](
+        hx.input({ commands: ['echo from-the-page'] }),
+      );
+      expect((await done).ok).toBe(true);
+      const task = hx.store.state.tasks.find((x) => x.id === t.id)!;
+      expect(task.setup.commands).toEqual([]);
+      expect(task.terminals.some((d) => d.setupCommands)).toBe(false);
+      const state = await hx.h['tasks:setupState'](t.id);
+      const wait = state!.steps.find((s) =>
+        s.def.label.includes('commands wait for someone to accept them'),
+      );
+      expect(wait?.def.label).toBe(
+        "webshop's commands wait for someone to accept them in Shellie.",
+      );
+      expect(wait?.status).toBe('warn');
+      await hx.terminals.killAllForTask(t.id);
+    },
+  );
 
   it('never: shellie run is refused with the sentence', async () => {
     const { hx, backend } = await gated();
