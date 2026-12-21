@@ -38,6 +38,8 @@
 
 ## Pull request 1: the agent per bot
 
+Before Task 1, and before each pull request: bring `main` in (PR #594 touches the same styles).
+
 ### Task 1: Settings and the one rule
 
 **Files:** Modify `src/shared/bots.ts`, `src/shared/bots.test.ts`.
@@ -211,7 +213,8 @@ export const eurWords: (f: BotFigures) => string;   // "€1.76", "€1.76 and 2
 - `AllowCard`: `bot:accept` when bots are on here, else `bot:switchOn` with this bot alone, naming the bots that start again. The button waits for the box and a usable model. "Not on this computer" is `bot:botOff`.
 - `StateCard`: right-now line from `nowLine` narrowed to this bot, `hold` first, "Nothing new, looked 3 minutes ago" from `lastLook`; practice counts from `judged`.
 - `RunList`: filters This computer, Whole team, Failed; Whole team reads `bot:teamWeek` and Triage's `bot:team` on the first click only; a row without a known person says "a colleague's computer".
-- Full width: remove `max-width` from `.bots-body` and every bots rule in `bots.css` that caps a page or a card; grids `repeat(auto-fit, minmax(230px, 1fr))`; job and asks side by side from 1100 px.
+- PR #594 (every screen full width, note `docs/changes/2026-12-21-full-width-screens.md`) already takes most page widths off `bots.css` and `dreams.css`: bring `main` in before this task, keep its rules where the redesign does not replace them.
+- Full width, whatever is left after #594: remove `max-width` from `.bots-body` and every bots rule in `bots.css` that caps a page or a card; grids `repeat(auto-fit, minmax(230px, 1fr))`; job and asks side by side from 1100 px.
 
 - [ ] **Tests:** each state's card and action; the box, then Allow, on a computer that runs none; no `bot:teamWeek` call before Whole team; figures' help texts; the keeper has no Try it now and shows its proposals; Remove asks once more and leads to the Bots page; a bot that is gone; the words check of Task 8 on every bot screen.
 - [ ] Fail, implement, pass, commit `A cockpit per bot`.
