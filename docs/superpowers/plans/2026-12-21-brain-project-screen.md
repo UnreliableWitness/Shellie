@@ -20,6 +20,7 @@ Start only when step 4 (`UnreliableWitness/project-step-4-settings`) is on `main
 - "Part" on this screen only. Settings, the join screen, the New task screen and the pages keep "repository". Page keys do not change.
 - UI text: plain short sentences, no em-dashes, "Shellie" by name, no "you should".
 - The app's tokens only (`src/renderer/styles/tokens.css`), light and dark. A state is always also in words.
+- No max-width on the page body (PR #594, `docs/changes/2026-12-21-full-width-screens.md`): the layout holds from about 720 px to 1600 px of content width; on a wide window the space goes to the chosen part, and lines of prose stay readable.
 - Works from 960 × 600. Two columns down to 680 px of content width (a container query), stacked below.
 - Costs and tokens keep their information icon (owner's rule).
 - Agents never write these pages. Nothing from a page reaches a shell or the browser; install links come from `KNOWN_TOOLS` by id.
@@ -157,7 +158,7 @@ export function questionsOf(s: RepositorySuggestion, d: RepositoryDraft, targets
 **Files:** Modify the sentences main sends to this screen that use a replaced word (`src/main/brain/project/accept.ts`, `src/main/projects/projectReport.ts`; those Settings or New task also show stay true there); `docs/telemetry.md`; create `docs/changes/2026-12-21-brain-project-screen.md`; delete unused CSS and components.
 
 - [ ] Full `npm test`, typecheck, lint, format.
-- [ ] Walk in the dev app on a separate data folder with stand-in tools, at 960 × 600 and full screen, light and dark: the three mocked screens beside the mockups, fifteen parts with long names, a failed download, a broken page, a colleague's change, suggestions answered Yes and No, step 4's Review and missing file. Screenshots looked at, faults fixed.
+- [ ] Walk in the dev app on a separate data folder with stand-in tools, at 960 × 600, about 1600 px of content width and full screen, light and dark: the three mocked screens beside the mockups, fifteen parts with long names, a failed download, a broken page, a colleague's change, suggestions answered Yes and No, step 4's Review and missing file. Screenshots looked at, faults fixed.
 - [ ] Change note: what changed, what was verified, tests dropped and why, known gaps. Commit.
 
 ## After the tasks
