@@ -152,6 +152,43 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('SkyView', () => {
+  it('makes the scene only when the browser is idle after the first paint', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const idles: IdleRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
+      frames.push(cb),
+    );
+    vi.stubGlobal('requestIdleCallback', (cb: IdleRequestCallback) =>
+      idles.push(cb),
+    );
+    const load = vi.fn(loadScene);
+    try {
+      render(
+        <SkyView
+          sky={skyOf()}
+          selected={null}
+          matches={null}
+          active
+          onPick={onPick}
+          theme="dark"
+          loadScene={load}
+        />,
+      );
+      // The cards are there at once; the scene is not even loaded.
+      expect(cards().length).toBeGreaterThan(0);
+      expect(load).not.toHaveBeenCalled();
+      act(() => frames.forEach((f) => f(0)));
+      expect(load).not.toHaveBeenCalled();
+      act(() =>
+        idles.forEach((f) => f({ didTimeout: false, timeRemaining: () => 5 })),
+      );
+      await waitFor(() => expect(scene()?.sky).toBeTruthy());
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows the parts as buttons, column by column, with their role in words', async () => {
     await show();
     expect(cards().map((c) => c.getAttribute('aria-label'))).toEqual([

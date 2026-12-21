@@ -625,6 +625,31 @@ describe('BrainScreen', () => {
       expect(selected()).toBe('Read');
     });
 
+    it('Read is not made until it is first chosen; a page Home opens opens in it and stays open', async () => {
+      withPages();
+      render(<BrainScreen brainId="b1" />);
+      await sky();
+      expect(document.querySelector('.brain-view-read')).toBeNull();
+      expect(screen.queryByLabelText('Search the brain')).toBeNull();
+      // From Home's panel: a chosen star, then Open.
+      await userEvent.type(
+        screen.getByRole('combobox', { name: /What do you want to know/ }),
+        'Page B{ArrowDown}{Enter}',
+      );
+      await userEvent.click(
+        within(screen.getByRole('region', { name: 'Chosen' })).getByRole(
+          'button',
+          { name: /^Open/ },
+        ),
+      );
+      expect(selected()).toBe('Read');
+      expect(await screen.findByText('Text of wiki/b.md')).toBeVisible();
+      await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+      expect(screen.getByText('Text of wiki/b.md')).not.toBeVisible();
+      await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+      expect(screen.getByText('Text of wiki/b.md')).toBeVisible();
+    });
+
     it("the sky on Read's front page opens Home", async () => {
       withPages();
       render(<BrainScreen brainId="b1" focus="wiki" />);

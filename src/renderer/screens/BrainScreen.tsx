@@ -180,6 +180,10 @@ export function BrainScreen({
   // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
   const [homeOpened, setHomeOpened] = useState(view === 'home');
   if (view === 'home' && !homeOpened) setHomeOpened(true);
+  // Read is made the first time it is chosen, not beside Home on every opening of a brain; then it stays, so the
+  // open page survives a look elsewhere. A page asked for (`openRequest`) chooses Read, so it is made with it.
+  const [readOpened, setReadOpened] = useState(view === 'read');
+  if (view === 'read' && !readOpened) setReadOpened(true);
   /** Counts the times Mod+L asked for the cursor in Home's box. */
   const [homeAsk, setHomeAsk] = useState(0);
   /** Home's answers or history, as the route, Mod+L or the arrived chip asks; another `n` again. */
@@ -653,32 +657,34 @@ export function BrainScreen({
             />
           </div>
         )}
-        {/* Both views stay mounted, so the open page and a half-filled form survive a switch. */}
-        <div className="brain-view brain-view-read" hidden={view !== 'read'}>
-          <BrainRead
-            brainId={brain.id}
-            brainName={brain.name}
-            pages={pages}
-            since={since}
-            openRequest={openRequest}
-            active={view === 'read'}
-            jobs={brain.jobs}
-            connectionId={brain.connectionId}
-            skillsReady={picturesReady(brain)}
-            canWrite={writeReady(brain)}
-            sharedWarning={sharedWarning(brain.sharing)}
-            conflicts={conflicts.open}
-            onSettle={(id) => openSettle(id, 'read')}
-            onHome={() => {
-              setSettle(null);
-              choose('home');
-            }}
-            onAdd={() => {
-              setSettle(null);
-              choose('add');
-            }}
-          />
-        </div>
+        {/* Once made, Read and Add stay mounted, so the open page and a half-filled form survive a switch. */}
+        {readOpened && (
+          <div className="brain-view brain-view-read" hidden={view !== 'read'}>
+            <BrainRead
+              brainId={brain.id}
+              brainName={brain.name}
+              pages={pages}
+              since={since}
+              openRequest={openRequest}
+              active={view === 'read'}
+              jobs={brain.jobs}
+              connectionId={brain.connectionId}
+              skillsReady={picturesReady(brain)}
+              canWrite={writeReady(brain)}
+              sharedWarning={sharedWarning(brain.sharing)}
+              conflicts={conflicts.open}
+              onSettle={(id) => openSettle(id, 'read')}
+              onHome={() => {
+                setSettle(null);
+                choose('home');
+              }}
+              onAdd={() => {
+                setSettle(null);
+                choose('add');
+              }}
+            />
+          </div>
+        )}
         {view === 'sources' && (
           <div className="brain-view brain-view-sources">
             <BrainSources

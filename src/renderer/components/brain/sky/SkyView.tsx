@@ -14,6 +14,7 @@ import { plural } from '../../../../shared/text';
 import type { ColorScheme } from '../../../../shared/theme';
 import { BrainGraph } from '../BrainGraph';
 import { GRAPH_MAX_NODES } from '../pageGraph';
+import { whenIdleAfterPaint } from './afterPaint';
 import { cardTitles } from './cardTitles';
 import { PartCard } from './PartCard';
 import type { SkyHandlers, SkyLabel, SkyRoom, SkyScene } from './SkyScene';
@@ -304,38 +305,42 @@ export function SkyView({
   );
 
   // The scene is made the first time the view is in front, and lives until the view goes: another one in front
-  // pauses it (below), so the camera is where it was on the way back.
+  // pauses it (below), so the camera is where it was on the way back. Loading three.js and making the scene wait
+  // until the view has painted and the browser is idle: the cards, and the view around them, come first.
   const wanted = useRef(false);
   const made = useRef<SkyScene | null>(null);
   const gone = useRef(false);
   useEffect(() => {
     if (!active || wanted.current) return;
     wanted.current = true;
-    loadScene().then(
-      ({ SkyScene: Scene }) => {
-        if (gone.current || !host.current) return;
-        try {
-          made.current = new Scene(
-            host.current,
-            {
-              onPick: (index) =>
-                pickRef.current(
-                  index === null ? null : { kind: 'star', index },
-                ),
-              onHover: (index) =>
-                setHovered(index === null ? null : { kind: 'star', index }),
-              onFrame,
-              onLost: () => setFlat(true),
-            },
-            { reducedMotion: reducedMotion(), theme: skyTheme(host.current) },
-          );
-          setScene(made.current);
-        } catch {
-          setFlat(true);
-        }
-      },
-      () => setFlat(true),
-    );
+    whenIdleAfterPaint(() => {
+      if (gone.current) return;
+      loadScene().then(
+        ({ SkyScene: Scene }) => {
+          if (gone.current || !host.current) return;
+          try {
+            made.current = new Scene(
+              host.current,
+              {
+                onPick: (index) =>
+                  pickRef.current(
+                    index === null ? null : { kind: 'star', index },
+                  ),
+                onHover: (index) =>
+                  setHovered(index === null ? null : { kind: 'star', index }),
+                onFrame,
+                onLost: () => setFlat(true),
+              },
+              { reducedMotion: reducedMotion(), theme: skyTheme(host.current) },
+            );
+            setScene(made.current);
+          } catch {
+            setFlat(true);
+          }
+        },
+        () => setFlat(true),
+      );
+    });
   }, [active, loadScene, onFrame, setHovered]);
   useEffect(() => {
     gone.current = false;
