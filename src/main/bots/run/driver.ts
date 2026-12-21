@@ -1,7 +1,7 @@
 import type { BotPage } from '../../../shared/bots';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
+import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
 import type { Lock } from './lock';
 
@@ -14,7 +14,7 @@ import type { Lock } from './lock';
  *   claim    the lock; another computer first is `lost-claim`, and nothing is run or kept
  *   record   a new run in `runs.json`, outcome `running`
  *   prepare  the run folder (or a result without the agent: nothing left to read, the branch moved)
- *   call     the agent; another model than the chosen one is a setup failure
+ *   call     the agent; another model than the chosen one is an agent failure
  *   report   the file the agent wrote, or the report it said instead
  *   decide   what the report comes to; a report that is none is the target's own failure
  *   post     where the result goes; a try stops before it and keeps what it would post, outcome `tried`
@@ -23,8 +23,10 @@ import type { Lock } from './lock';
  * When it goes wrong there is one rule (`failure`):
  *
  *   stopped  by the person, sleep or quit, before anything was written: the claim is given back
- *   setup    this computer's reasons (the agent, the sign-in, Azure DevOps, git), or anything after the bot wrote:
- *            the claim is given back, and nothing is counted against the target
+ *   limit    a limit of the day ended the run or left it no room: the claim is given back, nothing is counted
+ *            against the target
+ *   agent    the agent's (not installed, signed out, gone quiet, another model answered): the same
+ *   setup    this computer's other reasons (the tracker, its sign-in, git), or anything after the bot wrote: the same
  *   target   the target's own (no usable report, commits that cannot be fetched): counted on this computer, which
  *            leaves it for an hour, and the lock leaves what says how often computers may still try it
  *
@@ -40,6 +42,8 @@ const SAID = 'The bot said its report instead of writing the file';
 
 /** A failure that is not the target's: nothing about it is counted against the target. */
 export class SetupFailure extends Error {}
+/** A setup failure of the agent itself: it is the model's the run went with. */
+export class AgentFailure extends SetupFailure {}
 export class ItemFailure extends Error {}
 
 export function setupReason(e: unknown): string | null {
@@ -79,10 +83,15 @@ export type BotJob = {
   shadow?: boolean;
 };
 
+export type FailureKind = 'item' | 'setup' | 'agent' | 'limit';
+
 export type BotResult = {
   outcome: BotRun['outcome'];
-  /** Whose fault a failure is: the target's (counted against it) or the setup's (model, sign-in, Azure DevOps). */
-  kind?: 'item' | 'setup';
+  /**
+   * Whose fault a failure is: the target's (`item`, counted against it), the agent's, the rest of the setup's
+   * (the tracker, git), or nobody's: a limit of the day.
+   */
+  kind?: FailureKind;
   reason?: string;
   runId: string | null;
 };
@@ -190,13 +199,21 @@ export function failure(
   wrote: boolean,
 ):
   | { outcome: 'stopped'; reason: string }
-  | { outcome: 'failed'; kind: 'item' | 'setup'; reason: string } {
+  | { outcome: 'failed'; kind: FailureKind; reason: string } {
   if (
     !wrote &&
     (signal.aborted || (e instanceof BotCallFailed && e.reason === 'stopped'))
   )
     return { outcome: 'stopped', reason: STOPPED };
+  if (e instanceof BotLimitReached)
+    return { outcome: 'failed', kind: 'limit', reason: e.reason };
   const setup = setupReason(e);
+  // A call that ran out of time has no setup reason: that one is the target's.
+  if (
+    setup !== null &&
+    (e instanceof AgentFailure || e instanceof BotCallFailed)
+  )
+    return { outcome: 'failed', kind: 'agent', reason: setup };
   // After the bot wrote, what failed is the rest of the post: not the target's fault, and the next run finds what
   // was written and does not write it twice.
   if (
@@ -297,7 +314,7 @@ async function work<T, F extends Folder, M extends Made>(
     },
   });
   await d.store.finish(job.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
+  if (called.others.length > 0) throw new AgentFailure(WRONG_MODEL);
   const written = await readReport(folder.out);
   const made = await path.decide(written ?? said, folder, target, job, runId);
   return {

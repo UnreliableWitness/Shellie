@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { COMPUTER_USED_UP, roomLeft, withCeiling } from './ceiling';
-import { BotCallFailed } from './opencodeBot';
+import {
+  BOT_USED_UP,
+  COMPUTER_USED_UP,
+  roomLeft,
+  withCeiling,
+  type Room,
+} from './ceiling';
+import { BotCallFailed, BotLimitReached } from './opencodeBot';
 
 const day = (tokens: number, eur: number | null = 0) => ({
   day: '2026-12-05',
@@ -52,7 +58,7 @@ describe('a run held to what is left of the day', () => {
           started = true;
         },
       }),
-    ).rejects.toEqual(new BotCallFailed('Today’s limit is used up'));
+    ).rejects.toEqual(new BotLimitReached('Today’s limit is used up'));
     expect(started).toBe(false);
   });
 
@@ -66,7 +72,7 @@ describe('a run held to what is left of the day', () => {
       run: endless,
     });
     await expect(going).rejects.toEqual(
-      new BotCallFailed(
+      new BotLimitReached(
         'Stopped at today’s limit: 300 000 tokens were left for this run',
       ),
     );
@@ -84,7 +90,7 @@ describe('a run held to what is left of the day', () => {
     await new Promise((r) => setTimeout(r, 30));
     eur = 0.6;
     await expect(going).rejects.toEqual(
-      new BotCallFailed(
+      new BotLimitReached(
         'Stopped at today’s limit: €0.50 was left for this run',
       ),
     );
@@ -135,7 +141,7 @@ describe('a run held to what is left of the day', () => {
           started = true;
         },
       }),
-    ).rejects.toEqual(new BotCallFailed(COMPUTER_USED_UP));
+    ).rejects.toEqual(new BotLimitReached(COMPUTER_USED_UP));
     expect(started).toBe(false);
     // Nearer than the project's own: the run stops there, and says which limit it was.
     let used = 0;
@@ -149,7 +155,7 @@ describe('a run held to what is left of the day', () => {
         run: endless,
       }),
     ).rejects.toEqual(
-      new BotCallFailed(
+      new BotLimitReached(
         'Stopped at this computer’s daily limit for all projects: 150 000 tokens were left for this run',
       ),
     );
@@ -165,4 +171,82 @@ describe('a run held to what is left of the day', () => {
       }),
     ).toBe('held');
   });
+
+  it('a bot’s own limit: no start when it is used up, and a stop that names it', async () => {
+    let started = false;
+    await expect(
+      withCeiling({
+        room: { kind: 'tokens', left: 400_000 },
+        computer: { kind: 'tokens', left: 900_000 },
+        bot: { kind: 'tokens', left: 0 },
+        signal: live(),
+        used: () => ({ tokens: 0, eur: 0 }),
+        run: async () => {
+          started = true;
+        },
+      }),
+    ).rejects.toEqual(new BotLimitReached(BOT_USED_UP));
+    expect(started).toBe(false);
+    // Without any other limit it still holds.
+    let used = 0;
+    await expect(
+      withCeiling({
+        room: null,
+        bot: { kind: 'tokens', left: 150_000 },
+        signal: live(),
+        used: () => ({ tokens: (used += 100_000), eur: 0 }),
+        everyMs: 5,
+        run: endless,
+      }),
+    ).rejects.toEqual(
+      new BotLimitReached(
+        "Stopped at this bot's daily limit: 150 000 tokens were left for this run",
+      ),
+    );
+  });
+
+  const tokens = (left: number): Room => ({ kind: 'tokens', left });
+  it.each([
+    ['project', { room: tokens(100), computer: tokens(300), bot: tokens(200) }],
+    [
+      'computer',
+      { room: tokens(300), computer: tokens(100), bot: tokens(200) },
+    ],
+    ['bot', { room: tokens(300), computer: tokens(200), bot: tokens(100) }],
+    // In euros the project's cannot be compared by its number: the one passed by the most came first.
+    [
+      'bot',
+      {
+        room: { kind: 'eur', left: 4 } as Room,
+        computer: tokens(200),
+        bot: tokens(100),
+      },
+    ],
+    [
+      'project',
+      {
+        room: { kind: 'eur', left: 0.5 } as Room,
+        computer: tokens(400),
+        bot: tokens(300),
+      },
+    ],
+  ])(
+    'a use that passes all three at one look is stopped at the least: the %s’s',
+    async (which, rooms) => {
+      const said = {
+        project: /^Stopped at today’s limit: /,
+        computer: /^Stopped at this computer’s daily limit for all projects: /,
+        bot: /^Stopped at this bot's daily limit: /,
+      }[which] as RegExp;
+      const going = withCeiling({
+        ...rooms,
+        signal: live(),
+        used: () => ({ tokens: 1000, eur: 5 }),
+        everyMs: 5,
+        run: endless,
+      });
+      await expect(going).rejects.toBeInstanceOf(BotLimitReached);
+      await expect(going).rejects.toThrow(said);
+    },
+  );
 });

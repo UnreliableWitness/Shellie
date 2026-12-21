@@ -603,7 +603,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       (bot.shadow === true && result.outcome === 'tried')
     )
       await d.store.setupOk(project);
-    if (result.outcome === 'failed' && result.kind === 'setup') {
+    if (
+      result.outcome === 'failed' &&
+      (result.kind === 'setup' ||
+        result.kind === 'agent' ||
+        result.kind === 'limit')
+    ) {
       // What is wrong is not the item: the others would fail the same way.
       queues.set(project, []);
       // And the item is left for an hour: if it is this one item OpenCode ends badly on, the others still get

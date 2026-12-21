@@ -4,9 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import { BotStore } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
+import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import {
+  failure,
   ItemFailure,
   postTried,
   runBot,
@@ -18,6 +19,7 @@ import {
   type BotPath,
   type RunDeps,
 } from './driver';
+import { withCeiling } from '../ceiling';
 import type { Held, Lock } from './lock';
 
 /** A target as small as one can be: a note on a board. */
@@ -246,7 +248,7 @@ describe('one rule when it goes wrong', () => {
     };
     expect(await runBot(deps(), toy(), job())).toMatchObject({
       outcome: 'failed',
-      kind: 'setup',
+      kind: 'agent',
       reason: 'OpenCode is not installed',
     });
     expect(steps.slice(-1)).toEqual(['release']);
@@ -293,13 +295,117 @@ describe('one rule when it goes wrong', () => {
     expect(store.runs('c1')[0]).not.toHaveProperty('repo');
   });
 
-  it('another model answering is a setup failure', async () => {
+  it('another model answering is the agent’s failure', async () => {
     others = ['opencode/other'];
     expect(await runBot(deps(), toy(), job())).toMatchObject({
       outcome: 'failed',
-      kind: 'setup',
+      kind: 'agent',
       reason: WRONG_MODEL,
     });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('the agent’s sign-in failing is the agent’s; running out of time is the target’s', async () => {
+    agent = () => {
+      throw new BotCallFailed('Claude Code is not signed in');
+    };
+    expect(await runBot(deps(), toy(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'agent',
+      reason: 'Claude Code is not signed in',
+    });
+    expect(await tryBot(deps(), toy(), job({ shadow: true }))).toMatchObject({
+      outcome: 'failed',
+      kind: 'agent',
+    });
+    expect(store.itemFailures('c1', 7)).toBeNull();
+    agent = () => {
+      throw new BotCallFailed('timed out after 10 minutes');
+    };
+    expect(await runBot(deps(), toy(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'item',
+    });
+    expect(store.itemFailures('c1', 7)?.count).toBe(1);
+  });
+
+  it.each([
+    ['before it starts', 0, 'Today’s limit is used up'],
+    [
+      'while it goes',
+      5,
+      'Stopped at today’s limit: 5 tokens were left for this run',
+    ],
+  ])(
+    'the day’s limit, %s, is no failure of the target or the agent',
+    async (_when, left, reason) => {
+      const d = deps();
+      const r = await runBot(
+        {
+          ...d,
+          call: (o) =>
+            withCeiling({
+              room: { kind: 'tokens', left },
+              signal: o.signal,
+              used: () => ({ tokens: 10, eur: 0 }),
+              everyMs: 5,
+              run: (signal) =>
+                new Promise((_resolve, reject) => {
+                  signal.addEventListener('abort', () =>
+                    reject(new BotCallFailed('stopped')),
+                  );
+                }),
+            }),
+        },
+        toy(),
+        job(),
+      );
+      expect(r).toEqual({
+        outcome: 'failed',
+        kind: 'limit',
+        reason,
+        runId: 'run-1',
+      });
+      expect(steps.slice(-1)).toEqual(['release']);
+      expect(store.itemFailures('c1', 7)).toBeNull();
+    },
+  );
+
+  it('the tracker refusing the sign-in is the setup’s: thrown before the claim, and during the post', async () => {
+    const refused = new TrackerError('unauthorized', 'The token was refused');
+    const unfound = toy({
+      find: async () => {
+        throw refused;
+      },
+    });
+    // Before there is a run to end, the scheduler gets the error itself, and counts it as the setup's.
+    await expect(runBot(deps(), unfound, job())).rejects.toBe(refused);
+    expect(steps).toEqual([]);
+    expect(store.runs('c1')).toEqual([]);
+    const unposted = toy({
+      post: async () => {
+        throw refused;
+      },
+    });
+    expect(await runBot(deps(), unposted, job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'setup',
+      reason: 'The token was refused',
+    });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('a stop by the person comes before the limit', () => {
+    stop.abort();
+    expect(
+      failure(
+        stop.signal,
+        new BotLimitReached('Today’s limit is used up'),
+        false,
+      ),
+    ).toEqual({ outcome: 'stopped', reason: STOPPED });
   });
 
   it('the target’s own failure is counted here and handed to the lock; a run that posts forgets it', async () => {

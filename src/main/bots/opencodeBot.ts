@@ -56,6 +56,9 @@ export class BotCallFailed extends Error {
   }
 }
 
+/** A limit of the day ended the run, or left it no room to start (`withCeiling`): nobody's failure. */
+export class BotLimitReached extends BotCallFailed {}
+
 /**
  * One agent process of a bot run, whichever agent: ended when told to stop, when it runs out of time, and when it
  * says nothing for `quietMs`. Gives its output, or throws `BotCallFailed` (`stopped` when it was told to stop).

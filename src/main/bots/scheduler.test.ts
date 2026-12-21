@@ -699,6 +699,19 @@ describe('the bot scheduler', () => {
     expect(s.status('c1').wait).toBe('switched-off');
     expect(jobs).toHaveLength(5);
   });
+  it.each(['agent', 'limit'] as const)(
+    'a failure of kind %s is counted and backed off as a setup failure',
+    async (kind) => {
+      candidates = [7, 8];
+      results = [{ outcome: 'failed', kind, reason: 'x', runId: 'r' }];
+      start();
+      await tick();
+      expect(store.setup('c1').failures).toBe(1);
+      now += LOOK_MS;
+      await tick();
+      expect(looks.at(-1)?.exclude).toEqual([7]);
+    },
+  );
   it('a posted run forgets earlier setup failures', async () => {
     candidates = [7, 8];
     results = [{ outcome: 'failed', kind: 'setup', reason: 'x', runId: 'r' }];

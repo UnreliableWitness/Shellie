@@ -2,9 +2,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { BotReportSchema } from '../../shared/bots';
 import { jobKey, type BotTarget } from '../../shared/botTracker';
+import { dayWindow } from '../dreams/limit';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
-/** How many runs a project keeps. */
+/** How many runs of one bot a project keeps. */
 const KEEP = 200;
 /** Setup failures in a row after which bots switch themselves off for the project. */
 export const SETUP_OFF_AFTER = 5;
@@ -145,6 +146,15 @@ const RunSchema = z.object({
 });
 export type BotRun = z.infer<typeof RunSchema>;
 
+/** Failures in a row that are not a target's, and why they switched something off. */
+const SetupSchema = z.object({
+  failures: z.number().int(),
+  lastAt: z.string().nullable(),
+  off: z.string().nullable(),
+});
+export type ModelSetup = z.infer<typeof SetupSchema>;
+const noFailures = (): ModelSetup => ({ failures: 0, lastAt: null, off: null });
+
 const ProjectSchema = z.object({
   runs: z.array(RunSchema).default([]),
   /** Items that failed on this computer, by their key (`jobKey`: the id on Azure DevOps). */
@@ -154,13 +164,9 @@ const ProjectSchema = z.object({
       z.object({ count: z.number().int(), lastAt: z.string() }),
     )
     .default({}),
-  setup: z
-    .object({
-      failures: z.number().int(),
-      lastAt: z.string().nullable(),
-      off: z.string().nullable(),
-    })
-    .default({ failures: 0, lastAt: null, off: null }),
+  setup: SetupSchema.default(noFailures),
+  /** The same per model, for the failures of the agent a run went with. */
+  models: z.record(z.string(), SetupSchema).default({}),
   lastLook: z.number().nullable().default(null),
   /**
    * The closed items the Brain keeper looked at here and left alone, untouched: everything closed before `mark`,
@@ -184,6 +190,14 @@ const ProjectSchema = z.object({
       tokens: z.number(),
       eur: z.number().nullable(),
     })
+    .nullable()
+    .default(null),
+  /**
+   * The tokens each bot's runs and tries used on one local day, counted as each ends. Apart from the runs for the
+   * same reasons as `reported`.
+   */
+  used: z
+    .object({ day: z.string(), bots: z.record(z.string(), z.number()) })
     .nullable()
     .default(null),
 });
@@ -262,12 +276,27 @@ export class BotStore {
 
   start(project: string, run: BotRun): Promise<void> {
     return this.write(project, (p) => {
-      p.runs = [run, ...p.runs].slice(0, KEEP);
+      // Counted per bot, so a busy one does not push out another's.
+      let kept = 0;
+      p.runs = [run, ...p.runs].filter(
+        (r) => r.botId !== run.botId || ++kept <= KEEP,
+      );
     });
   }
 
+  /** Changes a run. The first change that ends it adds its tokens to its bot's day (`usedBy`). */
   finish(project: string, id: string, patch: Partial<BotRun>): Promise<void> {
     return this.write(project, (p) => {
+      const run = p.runs.find((r) => r.id === id);
+      if (run && run.endedAt === null && patch.endedAt) {
+        const { day } = dayWindow(Date.parse(patch.endedAt));
+        const bots = p.used?.day === day ? p.used.bots : {};
+        const tokens = patch.tokens ?? run.tokens ?? 0;
+        p.used = {
+          day,
+          bots: { ...bots, [run.botId]: (bots[run.botId] ?? 0) + tokens },
+        };
+      }
       p.runs = p.runs.map((r) => (r.id === id ? { ...r, ...patch, id } : r));
     });
   }
@@ -325,9 +354,7 @@ export class BotStore {
   }
 
   setup(project: string): Project['setup'] {
-    return (
-      this.project(project)?.setup ?? { failures: 0, lastAt: null, off: null }
-    );
+    return this.project(project)?.setup ?? noFailures();
   }
 
   /** One more failure that is not an item's fault (model, sign-in, Azure DevOps); the fifth in a row switches bots off. */
@@ -361,6 +388,58 @@ export class BotStore {
     return this.write(project, (p) => {
       p.setup = { failures: 0, lastAt: null, off: null };
     });
+  }
+
+  /** The failures in a row of the agent with this model, and why it is off here. */
+  modelSetup(project: string, model: string): ModelSetup {
+    return this.project(project)?.models[model] ?? noFailures();
+  }
+
+  /** One more failure of the agent with this model; the fifth in a row switches that model off. */
+  modelFailed(project: string, model: string, reason: string): Promise<void> {
+    return this.write(project, (p) => {
+      const was = p.models[model] ?? noFailures();
+      const failures = was.failures + 1;
+      p.models[model] = {
+        failures,
+        lastAt: this.iso(),
+        off: failures >= SETUP_OFF_AFTER ? reason : was.off,
+      };
+    });
+  }
+
+  /** Switches one model off at once, with the reason the person is shown. */
+  modelOff(project: string, model: string, reason: string): Promise<void> {
+    return this.write(project, (p) => {
+      p.models[model] = {
+        ...(p.models[model] ?? noFailures()),
+        lastAt: this.iso(),
+        off: reason,
+      };
+    });
+  }
+
+  /** The model answered: its failures are forgotten; one that is off stays off (`clearModel`). */
+  modelOk(project: string, model: string): Promise<void> {
+    const s = this.modelSetup(project, model);
+    if (s.failures === 0 && s.lastAt === null) return Promise.resolve();
+    return this.write(project, (p) => {
+      p.models[model] = { ...noFailures(), off: p.models[model]?.off ?? null };
+    });
+  }
+
+  /** Forgets everything about the model, also that it is off. */
+  clearModel(project: string, model: string): Promise<void> {
+    if (!this.project(project)?.models[model]) return Promise.resolve();
+    return this.write(project, (p) => {
+      delete p.models[model];
+    });
+  }
+
+  /** The tokens the bot's runs and tries that ended on `day` (a local `YYYY-MM-DD`) used, also of tries thrown away since. */
+  usedBy(project: string, botId: string, day: string): number {
+    const used = this.project(project)?.used;
+    return used?.day === day ? (used.bots[botId] ?? 0) : 0;
   }
 
   /** What runs reported on `day` (a local `YYYY-MM-DD`): nothing when the count is of another day. */
