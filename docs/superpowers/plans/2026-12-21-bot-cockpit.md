@@ -29,7 +29,7 @@
 ## Review Focus
 
 - A model picked while that bot runs: the run ends under the model it began with, its record says so, the next run uses the new one. Test in Task 3.
-- Two pickers clicked in quick succession, or the page left while a test goes: the last answered test that passed is what is kept, and the picker shows what is saved, not what was clicked. Test in Task 4.
+- Two pickers clicked in quick succession, or the page left while a test goes: the model asked for last is kept when it passes, whatever order the answers come in, and the picker shows what is saved, not what was clicked. Test in Task 4.
 - A project with 200 runs of a busy bot: the quiet bot's week is still right. Test in Task 2.
 - Stopping bots on this computer, a colleague changing a bot meanwhile, turning on again: only that bot needs an OK, the others start. Test in Task 3.
 - A bot removed by a colleague while its cockpit is open, or while it runs here: the page says it is gone with a way back, and the run stops without a post. Test in Task 7.
@@ -186,9 +186,9 @@ export const eurWords: (f: BotFigures) => string;   // "€1.76", "€1.76 and 2
 
 **Files:** Modify `src/main/bots/pages.ts` (`Change.files[].text: string | null`, null removes), `botHandlers.ts`, `ipc.ts`, `scheduler.ts`; tests.
 
-**Produces:** `removeBot(d: BrainWriter, brainDir: string, id: string): Promise<void>`; `'bot:remove': { args: [connectionId, botId: string]; result: { expected: boolean } }` (`expected`: the project's page still lists it); scheduler `dropBot(project, botId): Promise<void>` stops its run and empties its queue.
+**Produces:** `removeBot(d: BrainWriter, brainDir: string, id: string): Promise<void>`; `'bot:remove': { args: [connectionId, botId: string]; result: { expected: boolean } }` (`expected`: the project's page still lists it); scheduler `dropBot(project, botId): Promise<void>` stops its run and empties its queue. When a brain sync takes away the page of the bot that is running here, `bot:changed`'s next read of the pages calls it too.
 
-- [ ] **Tests:** one commit removing only that file; a failed commit puts it back; draft, agent, limit and OK gone; its run stopped with no post; other bots' queues kept; removing a bot a colleague already removed is quiet; added again it needs an OK.
+- [ ] **Tests:** one commit removing only that file; a failed commit puts it back; draft, agent, limit and OK gone; its run stopped with no post, also when a colleague's removal arrives by sync; other bots' queues kept; removing a bot a colleague already removed is quiet; added again it needs an OK.
 - [ ] Fail, implement, pass, commit `Bots: remove a bot from the project`.
 
 ### Task 8: The Bots page
