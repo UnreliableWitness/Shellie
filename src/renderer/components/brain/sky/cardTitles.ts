@@ -14,16 +14,20 @@ const graphemes = new Intl.Segmenter();
 const characters = (text: string) =>
   [...graphemes.segment(text)].map((s) => s.segment);
 
-/** How many characters all titles start with, up to and including the last separator among them. */
+/**
+ * How many characters to drop from the start of all titles: up to and including the last separator they share that
+ * leaves each of them enough to read.
+ */
 function sharedStart(titles: string[][]): number {
   if (titles.length < 2) return 0;
   const [first, ...others] = titles;
+  const most = Math.min(...titles.map((title) => title.length)) - LEAST;
   let shared = 0;
-  for (let i = 0; i < first.length; i++) {
+  for (let i = 0; i < most; i++) {
     if (others.some((title) => title[i] !== first[i])) break;
     if (SEPARATORS.has(first[i])) shared = i + 1;
   }
-  return titles.every((title) => title.length - shared >= LEAST) ? shared : 0;
+  return shared;
 }
 
 /** What the cards say: without the start all titles share, as repositories of a project often have one. */

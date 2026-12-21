@@ -39,6 +39,16 @@ describe('cardTitles', () => {
     expect(whole(['same-name', 'same-name'])).toEqual(['name', 'name']);
   });
 
+  it('falls back to an earlier separator that leaves every card two characters', () => {
+    const names = [1, 2, 12].map((n) => `service-with-a-long-name-${n}`);
+    expect(whole(names)).toEqual(['name-1', 'name-2', 'name-12']);
+    expect(whole(['a-b-', 'a-b-c'])).toEqual(['b-', 'b-c']);
+  });
+
+  it('drops nothing when no separator leaves every card two characters', () => {
+    expect(whole(['a-b', 'a-b-c-d'])).toEqual(['a-b', 'a-b-c-d']);
+  });
+
   it('counts and cuts whole characters', () => {
     expect(whole(['käse-🧀', 'käse-brot'])).toEqual(['käse-🧀', 'käse-brot']);
     expect(whole(['käse-👨‍👩‍👧🧀', 'käse-brot'])).toEqual(['👨‍👩‍👧🧀', 'brot']);
