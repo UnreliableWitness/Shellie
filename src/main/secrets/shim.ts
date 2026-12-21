@@ -80,7 +80,15 @@ if [ -z "$status" ]; then
   echo 'Shellie is not running' >&2
   exit 1
 fi
-if [ "$status" = 401 ] || [ "$status" = 403 ]; then
+if [ "$verb" = use ] && [ "$status" = 400 ]; then
+  echo 'Usage: shellie use <repo>' >&2
+  exit 2
+fi
+if [ "$verb" = use ] && { [ "$status" = 401 ] || [ "$status" = 403 ]; }; then
+  echo "This task's link to Shellie expired. Restart the agent tab." >&2
+  exit 1
+fi
+if [ "$status" = 401 ]; then
   echo "This task's run link expired; start the agent tab again from Shellie" >&2
   exit 1
 fi
@@ -124,7 +132,8 @@ $name = ''
 if ($verb -eq 'use') {
   if ($rest.Count -ne 1 -or [string]$rest[0] -eq '') { Fail 'Usage: shellie use <repo>' 2 }
   $repo = [string]$rest[0]
-  $url = $url -replace '/run$', '/use'
+  $url = $url -replace '/run$', ''
+  $url = "$url/use"
 } else {
   if ($rest.Count -gt 0 -and $rest[0] -ne '--') {
     $name = [string]$rest[0]
@@ -177,7 +186,11 @@ try {
   Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 }
 if (-not $status) { Fail 'Shellie is not running' }
-if ($status -eq '401' -or $status -eq '403') { Fail "This task's run link expired; start the agent tab again from Shellie" }
+if ($verb -eq 'use' -and $status -eq '400') { Fail 'Usage: shellie use <repo>' 2 }
+if ($verb -eq 'use' -and ($status -eq '401' -or $status -eq '403')) {
+  Fail "This task's link to Shellie expired. Restart the agent tab."
+}
+if ($status -eq '401') { Fail "This task's run link expired; start the agent tab again from Shellie" }
 if ($status -ne '200') { Fail "Shellie refused the request (HTTP $status)" }
 if ($code -notmatch '^\\d{1,9}$') {
   if ($null -eq $code) { [Console]::Error.WriteLine('Shellie stopped before the command finished') }

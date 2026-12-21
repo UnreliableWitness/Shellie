@@ -639,11 +639,12 @@ describe('RunHub before main attached it', () => {
 describe('RunHub.use', () => {
   const make = (
     use?: NonNullable<Parameters<RunHub['attach']>[0]['useRepository']>,
+    ready = true,
   ) => {
     const hub = new RunHub({ random: () => 'tok', platform: 'darwin' });
     const task: RunTask = {
       id: 'task-1',
-      ready: true,
+      ready,
       environment: 'development',
       setupCommands: [],
       workspaces: [],
@@ -664,7 +665,7 @@ describe('RunHub.use', () => {
     let text = '';
     const run = (asked: string) =>
       hub.use('task-1', asked, (c) => (text += c)).then((code) => ({ code }));
-    return { run, text: () => text };
+    return { hub, run, text: () => text };
   };
 
   it('streams progress, then the path alone as the last line, exit 0', async () => {
@@ -719,5 +720,17 @@ describe('RunHub.use', () => {
     let text = '';
     expect(await hub.use('task-1', 'api', (c) => (text += c))).toBe(1);
     expect(text).toBe('Shellie is still starting; try again\n');
+  });
+
+  it('refuses an unknown or not ready task', async () => {
+    for (const [ready, id] of [
+      [false, 'task-1'],
+      [true, 'nope'],
+    ] as const) {
+      const { hub } = make(async () => ({ path: '/x', already: false }), ready);
+      let text = '';
+      expect(await hub.use(id, 'api', (c) => (text += c))).toBe(1);
+      expect(text).toBe('This task is not ready in Shellie\n');
+    }
   });
 });

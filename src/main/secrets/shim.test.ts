@@ -60,7 +60,11 @@ describe('shim text', () => {
     expect(SHIM_PS1).toContain(
       'Usage: shellie run <name> [-- args...] | shellie use <repo>',
     );
-    expect(SHIM_PS1).toContain("-replace '/run$', '/use'");
+    expect(SHIM_PS1).toContain('$url = "$url/use"');
+    expect(SHIM_PS1).toContain(
+      "This task's link to Shellie expired. Restart the agent tab.",
+    );
+    expect(SHIM_PS1).toContain("$status -eq '400'");
     expect(SHIM_PS1).toContain('"repo@$repoFile"');
     expect(SHIM_PS1).toContain('shellie $verb works in an agent tab');
   });
@@ -333,10 +337,18 @@ describe.skipIf(process.platform === 'win32')('sh shim against Shellie', () => {
     }
   });
 
-  it('use: a wrong token is refused with a plain message', async () => {
+  it('use: a whitespace-only name exits 2 with the usage line', async () => {
+    useCalls.length = 0;
+    const r = await shim(['use', '  ']);
+    expect(r.stderr).toBe('Usage: shellie use <repo>\n');
+    expect(r.code).toBe(2);
+    expect(useCalls).toEqual([]);
+  });
+
+  it('use: a wrong token is refused with a neutral message', async () => {
     const r = await shim(['use', 'api'], { SHELLIE_RUN_TOKEN: 'old' });
     expect(r.stderr).toBe(
-      "This task's run link expired; start the agent tab again from Shellie\n",
+      "This task's link to Shellie expired. Restart the agent tab.\n",
     );
     expect(r.code).toBe(1);
   });
