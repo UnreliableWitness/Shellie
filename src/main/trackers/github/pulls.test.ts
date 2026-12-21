@@ -323,6 +323,27 @@ describe('githubPulls', () => {
       expect((r.mock.calls[2][2] as { body: string }).body).toBe('Body');
     });
 
+    it('rewrites the body of a pull request and keeps its Closes line', async () => {
+      const { rest: r, pulls } = make();
+      r.mockResolvedValueOnce({ body: 'Old\n\nCloses acme/web#12' });
+      r.mockResolvedValueOnce(rest());
+      await pulls.updateDescription(repo, 4, 'New text');
+      expect(r.mock.calls[0]).toEqual(['GET', '/repos/acme/web/pulls/4']);
+      expect(r.mock.calls[1]).toEqual([
+        'PATCH',
+        '/repos/acme/web/pulls/4',
+        { body: 'New text\n\nCloses acme/web#12' },
+      ]);
+    });
+
+    it('rewrites a body that has no Closes line as it is', async () => {
+      const { rest: r, pulls } = make();
+      r.mockResolvedValueOnce({ body: null });
+      r.mockResolvedValueOnce(rest());
+      await pulls.updateDescription(repo, 4, 'New text');
+      expect(r.mock.calls[1][2]).toEqual({ body: 'New text' });
+    });
+
     it('answers "already exists" with the open pull request', async () => {
       const { rest: r, pulls } = make();
       r.mockRejectedValueOnce(

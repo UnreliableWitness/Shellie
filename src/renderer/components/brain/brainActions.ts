@@ -143,7 +143,10 @@ export type BrainAction =
   | 'reads-open'
   | 'read-update'
   | 'read-answer'
-  | 'read-mark';
+  | 'read-mark'
+  /** A repository's "Use another folder": pointed at a folder, or refused. */
+  | 'use-folder'
+  | 'use-folder-refused';
 
 /** One click on the Brain page, counted without names or content. */
 export const trackBrain = (

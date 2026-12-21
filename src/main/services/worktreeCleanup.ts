@@ -9,6 +9,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathExists } from '../fsRetry';
 import { sameFolder, samePath, worktreeRoot } from '../paths';
+import { isInsideWorkspaces } from '../projects/projectFolder';
 import { FOLDER_IN_USE, GitError, type GitClient } from './GitClient';
 
 /**
@@ -72,6 +73,41 @@ async function removeEmptyBeside(t: Target): Promise<void> {
 }
 
 /**
+ * Removes a task folder (`<root>/workspaces/<project>/tasks/<task>`) once nothing but `.shellie` is left in it: the
+ * task's worktrees are gone, and nothing of the person's own is there. Only below `<root>/workspaces`. Never throws;
+ * true when the folder is gone.
+ */
+export async function removeTaskFolder(
+  root: string,
+  folder: string,
+): Promise<boolean> {
+  if (!isInsideWorkspaces(root, folder)) return false;
+  let names: string[];
+  try {
+    names = await fs.readdir(folder);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  if (names.some((n) => n !== '.shellie')) return false;
+  try {
+    await fs.rm(folder, { recursive: true, force: true });
+    return true;
+  } catch (e) {
+    console.warn(`[cleanup] task folder not removed (${cleanupErrorCode(e)})`);
+    return false;
+  }
+}
+
+/** The task folder a worktree is made in (`.../tasks/<task>/<repo>`), else null. */
+function taskFolderOf(root: string, worktreePath: string): string | null {
+  const folder = path.dirname(path.resolve(worktreePath));
+  return path.basename(path.dirname(folder)) === 'tasks' &&
+    isInsideWorkspaces(root, folder)
+    ? folder
+    : null;
+}
+
+/**
  * Removes a worktree folder (forced), then its branch when `branch` is set. Never throws: what could not be
  * done comes back as a PendingCleanup to retry, null when everything is gone.
  */
@@ -83,6 +119,8 @@ export async function removeWorkspace(
     now: () => number;
     /** The repository is Shellie's copy: its `<folder>.worktrees` goes too once it is empty. */
     managed?: (repoPath: string) => boolean;
+    /** The data folder: a task folder below its `workspaces` goes too once its last worktree is gone. */
+    root?: string;
   },
 ): Promise<PendingCleanup | null> {
   const exists = d.exists ?? pathExists;
@@ -102,6 +140,8 @@ export async function removeWorkspace(
       if (await exists(t.worktreePath)) return left(e);
     }
     if (d.managed?.(t.repoPath)) await removeEmptyBeside(t);
+    const folder = d.root ? taskFolderOf(d.root, t.worktreePath) : null;
+    if (folder) await removeTaskFolder(d.root!, folder);
   }
   if (t.branch === null) return null;
   const branch = t.branch;
@@ -168,6 +208,8 @@ type WorktreeCleanupDeps = {
   ) => void;
   now?: () => number;
   exists?: (p: string) => Promise<boolean>;
+  /** The data folder: a retry that removes a task folder's last worktree removes the task folder too. */
+  root?: string;
   /** Leftovers of discarded tasks (#124): the task is gone, so they are kept in a list of their own. */
   discarded?: {
     list: () => DiscardedCleanup[];
@@ -281,6 +323,7 @@ export class WorktreeCleanup {
       const left = await removeWorkspace(this.d.git, p, {
         exists: this.d.exists,
         now: this.now,
+        ...(this.d.root ? { root: this.d.root } : {}),
       });
       if (!left) {
         this.d.event(

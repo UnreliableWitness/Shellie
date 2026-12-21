@@ -15,7 +15,11 @@ import { isInsideWorkspaces } from './projectFolder';
 import { openTasksRefusal } from './repoRemoval';
 import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
 
-type ProjectChannel = Extract<keyof Handlers, `project:${string}`>;
+// `project:repositories` is served beside `shellie use` in handlers.ts: it reads what `projectRepositories` reads.
+type ProjectChannel = Exclude<
+  Extract<keyof Handlers, `project:${string}`>,
+  'project:repositories'
+>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 export type ProjectHandlerDeps = {

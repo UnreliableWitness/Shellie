@@ -40,7 +40,7 @@ describe('shim text', () => {
   });
 
   it('ps1: curl.exe (curl is an alias in PowerShell), a JSON body file and the exit line', () => {
-    expect(SHIM_PS1).toContain('& curl.exe @curl $env:SHELLIE_RUN_URL');
+    expect(SHIM_PS1).toContain('& curl.exe @curl $url');
     expect(SHIM_PS1).not.toMatch(/&\s*curl\s/);
     expect(SHIM_PS1).toContain("'--connect-timeout', '5'");
     expect(SHIM_PS1).toContain("'--noproxy', '*'");
@@ -52,6 +52,31 @@ describe('shim text', () => {
     expect(SHIM_PS1).toContain('Shellie is not running');
     expect(SHIM_PS1).toContain(
       "This task's run link expired; start the agent tab again from Shellie",
+    );
+  });
+
+  it('ps1: the use verb posts repo to the use route with the same token file and exit handling', () => {
+    expect(SHIM_PS1).toContain("'use'");
+    expect(SHIM_PS1).toContain(
+      'Usage: shellie run <name> [-- args...] | shellie use <repo>',
+    );
+    expect(SHIM_PS1).toContain('$url = "$url/use"');
+    expect(SHIM_PS1).toContain(
+      "This task's link to Shellie expired. Restart the agent tab.",
+    );
+    expect(SHIM_PS1).toContain("$status -eq '400'");
+    expect(SHIM_PS1).toContain('"repo@$repoFile"');
+    expect(SHIM_PS1).toContain('shellie $verb works in an agent tab');
+    expect(SHIM_PS1).toContain(
+      "if ($env:SHELLIE_RUN_DOWN -eq '1') { Fail 'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.' }",
+    );
+  });
+
+  it('sh: the use verb posts repo to the use route', () => {
+    expect(SHIM_SH).toContain('--data-urlencode "repo=$repo"');
+    expect(SHIM_SH).toContain('${SHELLIE_RUN_URL%/run}/use');
+    expect(SHIM_SH).toContain(
+      'Usage: shellie run <name> [-- args...] | shellie use <repo>',
     );
   });
 
@@ -98,6 +123,15 @@ describe('agentRunEnv', () => {
         PATH: '/data/bin:/usr/bin',
       });
   });
+  it('gives agent tabs no link and no token while the receiver is not listening, and says so', () => {
+    expect(agentRunEnv('claude', { ...o, listening: false })).toEqual({
+      SHELLIE_RUN_DOWN: '1',
+      PATH: '/data/bin:/usr/bin',
+    });
+    expect(agentRunEnv('claude', { ...o, listening: true })).toMatchObject({
+      SHELLIE_RUN_TOKEN: 'tok',
+    });
+  });
   it('gives other tabs none of it', () => {
     for (const kind of ['shell', 'run'] as const)
       expect(agentRunEnv(kind, o)).toEqual({});
@@ -136,9 +170,20 @@ describe.skipIf(process.platform === 'win32')('sh shim against Shellie', () => {
     workspace?: string;
     terminal?: string;
   }[] = [];
+  const useCalls: { taskId: string; asked: string }[] = [];
   const route: RunRoute = {
     taskFor: (t) => (t === 'tok' ? 'task-1' : null),
     names: async () => ['dev', 'test'],
+    use: async (taskId, asked, out) => {
+      useCalls.push({ taskId, asked });
+      if (asked === 'nope') {
+        out('Fetch it in the Project view\n');
+        return 1;
+      }
+      out('Made the worktree\n');
+      out('/t/task/api\n');
+      return 0;
+    },
     start: async (taskId, name, args, out, o) => {
       calls.push({
         taskId,
@@ -270,7 +315,78 @@ describe.skipIf(process.platform === 'win32')('sh shim against Shellie', () => {
     );
     expect(outside.code).toBe(1);
     const other = await shim(['start', '123']);
-    expect(other.stderr).toBe('Usage: shellie run <name> [-- args...]\n');
+    expect(other.stderr).toBe(
+      'Usage: shellie run <name> [-- args...] | shellie use <repo>\n',
+    );
     expect(other.code).toBe(2);
+  });
+
+  it('use: posts repo to /v1/use, prints the lines and exits with the code', async () => {
+    useCalls.length = 0;
+    const r = await shim(['use', 'api']);
+    expect(r.stdout).toBe('Made the worktree\n/t/task/api\n');
+    expect(r.code).toBe(0);
+    expect(useCalls).toEqual([{ taskId: 'task-1', asked: 'api' }]);
+  });
+
+  it('use: a name is passed as data, never through a shell line', async () => {
+    useCalls.length = 0;
+    await shim(['use', '$(echo hi)&x=1 @f']);
+    expect(useCalls[0]!.asked).toBe('$(echo hi)&x=1 @f');
+  });
+
+  it('use: a refusal gives its sentence and exit 1', async () => {
+    const r = await shim(['use', 'nope']);
+    expect(r.stdout).toBe('Fetch it in the Project view\n');
+    expect(r.code).toBe(1);
+  });
+
+  it('use: exits 2 with the usage line without a name or with more', async () => {
+    for (const args of [['use'], ['use', 'a', 'b']]) {
+      const r = await shim(args);
+      expect(r.stderr).toBe('Usage: shellie use <repo>\n');
+      expect(r.code).toBe(2);
+    }
+  });
+
+  it('use: a whitespace-only name exits 2 with the usage line', async () => {
+    useCalls.length = 0;
+    const r = await shim(['use', '  ']);
+    expect(r.stderr).toBe('Usage: shellie use <repo>\n');
+    expect(r.code).toBe(2);
+    expect(useCalls).toEqual([]);
+  });
+
+  it('use: a wrong token is refused with a neutral message', async () => {
+    const r = await shim(['use', 'api'], { SHELLIE_RUN_TOKEN: 'old' });
+    expect(r.stderr).toBe(
+      "This task's link to Shellie expired. Restart the agent tab.\n",
+    );
+    expect(r.code).toBe(1);
+  });
+
+  it('says the port is taken when Shellie gave the tab no link because its receiver is not listening', async () => {
+    for (const verb of [
+      ['run', 'dev'],
+      ['use', 'api'],
+    ]) {
+      const r = await shim(verb, {
+        SHELLIE_RUN_URL: '',
+        SHELLIE_RUN_TOKEN: '',
+        SHELLIE_RUN_DOWN: '1',
+      });
+      expect(r.stderr).toBe(
+        'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.\n',
+      );
+      expect(r.code).toBe(1);
+    }
+  });
+
+  it('use: explains itself outside an agent tab', async () => {
+    const r = await shim(['use', 'api'], { SHELLIE_RUN_TOKEN: '' });
+    expect(r.stderr).toBe(
+      'shellie use works in an agent tab that Shellie started\n',
+    );
+    expect(r.code).toBe(1);
   });
 });

@@ -17,18 +17,31 @@ export function reposForConnection(
 
 /**
  * The repo a Start for this project begins on: the project's default repository (Settings > Project) while it is
- * still one of its repos, else the first one added.
+ * still one of its repos, else, given `tasks`, the repo of the project's newest task (the last used), else the first
+ * one added.
  */
 export function startRepoFor(
   repos: Repo[],
   connections: Pick<Connection, 'id' | 'defaultRepoId'>[],
   connectionId: string,
+  tasks: Pick<Task, 'repoId' | 'createdAt'>[] = [],
 ): Repo | null {
   const linked = reposForConnection(repos, connectionId);
   const preferred = connections.find(
     (c) => c.id === connectionId,
   )?.defaultRepoId;
-  return linked.find((r) => r.id === preferred) ?? linked[0] ?? null;
+  const lastUsed = tasks
+    .filter((t) => linked.some((r) => r.id === t.repoId))
+    .reduce<Pick<Task, 'repoId' | 'createdAt'> | null>(
+      (a, t) => (!a || t.createdAt > a.createdAt ? t : a),
+      null,
+    )?.repoId;
+  return (
+    linked.find((r) => r.id === preferred) ??
+    linked.find((r) => r.id === lastUsed) ??
+    linked[0] ??
+    null
+  );
 }
 
 /**

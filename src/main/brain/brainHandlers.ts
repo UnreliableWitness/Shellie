@@ -149,6 +149,7 @@ import {
   connectionProject,
   contextBrain,
   taskBrainOf,
+  connectionIsGithub,
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
@@ -208,6 +209,7 @@ import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
 import { oneLine } from '../../shared/text';
+import { taskFileOf } from '../docs/worktreeFiles';
 
 /** After a scrub of a brain in a Teams folder that had sent the value already. */
 const SENT_BEFORE =
@@ -1097,6 +1099,7 @@ export function createBrainHandlers(
     return { ...b, sharing };
   };
   const projectOf = (id: string) => connectionProject(d.connections, id);
+  const isGithub = (id: string) => connectionIsGithub(d.connections, id);
   /** How many commits the server, or the Teams folder, does not have yet. */
   const waitingToSend = async (b: Brain): Promise<number> => {
     if (!isFolderHome(b.sharing)) return unsentCount(d.git, b.path);
@@ -1322,12 +1325,14 @@ export function createBrainHandlers(
         taskConnectionId(task, d.repos()),
         task.workItem?.project,
         projectOf,
+        isGithub,
       );
       return b ? view(b) : null;
     },
     'brain:forNewTask': async (connectionId, project) =>
-      contextBrain(taskBrainOf(d.brains, connectionId, project, projectOf))
-        ?.name ?? null,
+      contextBrain(
+        taskBrainOf(d.brains, connectionId, project, projectOf, isGithub),
+      )?.name ?? null,
     'brain:create': async (input) => {
       const name = input.name.trim();
       if (!name) throw new Error('A brain needs a name');
@@ -2388,7 +2393,7 @@ export function createBrainHandlers(
       const task = d.task(taskId);
       const texts = [task.workItem?.title ?? '', task.name];
       const taskMd = await fs
-        .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
+        .readFile(taskFileOf(task), 'utf8')
         .catch(() => '');
       if (taskMd) texts.push(taskWordsText(taskMd));
       return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));

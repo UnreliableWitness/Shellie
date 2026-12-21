@@ -50,7 +50,10 @@ beforeEach(() =>
 
 describe('NewTaskScreen', () => {
   it('prefills branch and folder from the work item and the repo template', async () => {
-    installFakeApi({ 'repos:config': () => config });
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) => `/src/webshop.worktrees/${slug}`,
+    });
     render(<NewTaskScreen />);
     await userEvent.type(screen.getByLabelText('Work item id'), '48231');
     await userEvent.type(
@@ -407,8 +410,58 @@ describe('NewTaskScreen', () => {
     expect(within(panel).getByText('New task')).toBeInTheDocument();
   });
 
+  it("shows the folder main says the task will be made in: the task folder's home for a project", async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (repoId, _connectionId, slug) =>
+        `/data/workspaces/shop/tasks/${slug}/${repoId === 'r1' ? 'webshop' : '?'}`,
+    });
+    render(<NewTaskScreen />);
+    await userEvent.type(screen.getByLabelText('Work item id'), '7');
+    await userEvent.type(screen.getByLabelText('Title'), 'Fix it');
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix-it/webshop'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('/src/webshop.worktrees/7-fix-it'),
+    ).not.toBeInTheDocument();
+    expect(calls).toContainEqual({
+      channel: 'tasks:folderPreview',
+      args: ['r1', null, '7-fix-it'],
+    });
+  });
+
+  it('keeps the last folder main gave while the next answer is on its way, never the old layout', async () => {
+    let answer: (p: string) => void = () => {};
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) =>
+        slug === '7-fix'
+          ? `/data/workspaces/shop/tasks/${slug}/webshop`
+          : new Promise<string>((r) => (answer = r)),
+    });
+    render(<NewTaskScreen />);
+    await userEvent.type(screen.getByLabelText('Work item id'), '7');
+    await userEvent.type(screen.getByLabelText('Title'), 'Fix');
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix/webshop'),
+    ).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Title'), ' it');
+    expect(
+      screen.getByText('/data/workspaces/shop/tasks/7-fix/webshop'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/webshop\.worktrees/)).not.toBeInTheDocument();
+    act(() => answer('/data/workspaces/shop/tasks/7-fix-it/webshop'));
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix-it/webshop'),
+    ).toBeInTheDocument();
+  });
+
   it('keeps Create outside the part of the panel that scrolls, and the folder whole in its title', async () => {
-    installFakeApi({ 'repos:config': () => config });
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) => `/src/webshop.worktrees/${slug}`,
+    });
     render(<NewTaskScreen />);
     await userEvent.type(screen.getByLabelText('Work item id'), '7');
     await userEvent.type(screen.getByLabelText('Title'), 'Fix it');
@@ -752,6 +805,182 @@ describe('NewTaskScreen', () => {
     await waitFor(() => expect(create).toBeEnabled());
   });
 
+  it('keeps the picked work item on No repository yet and makes the task with it and no repository', async () => {
+    const { calls } = installFakeApi({
+      ...pickerApi,
+      'workItems:search': () => [
+        {
+          id: '12',
+          type: 'Issue',
+          title: 'Save delivery address',
+          state: 'To Do',
+          areaPath: 'Shellie',
+          iterationPath: 'p',
+          assignedTo: null,
+          url: 'https://dev.azure.com/o/p/_workitems/edit/12',
+          project: 'Shellie',
+          tags: [],
+        },
+      ],
+      'tasks:create': () => ({ id: 't8' }) as never,
+    });
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: 'c1' }],
+      connections: [conn],
+      connectionId: 'c1',
+    });
+    render(<NewTaskScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Save delivery address/ }),
+    );
+    await userEvent.selectOptions(screen.getByLabelText('Repo'), '');
+    expect(screen.getByRole('tab', { name: 'Work item' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByLabelText('Task name')).not.toBeInTheDocument();
+    const create = screen.getByRole('button', { name: 'Create task' });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'tasks:create')?.args[0],
+      ).toMatchObject({
+        repoId: null,
+        connectionId: 'c1',
+        name: '',
+        workItem: { id: '12', title: 'Save delivery address' },
+      }),
+    );
+  });
+
+  it("starts on the project's last used repository, and keeps it when a picked item proposes none", async () => {
+    installFakeApi({
+      ...pickerApi,
+      'workItems:search': () => [
+        {
+          id: '12',
+          type: 'Issue',
+          title: 'Save delivery address',
+          state: 'To Do',
+          areaPath: 'Shellie',
+          iterationPath: 'p',
+          assignedTo: null,
+          url: 'https://dev.azure.com/o/p/_workitems/edit/12',
+          project: 'Shellie',
+          tags: [],
+        },
+      ],
+    });
+    useStore.setState({
+      repos: [
+        { ...webshop, id: 'rT', name: 'toolbox', connectionId: 'c1' },
+        { ...webshop, id: 'rS', name: 'shellie', connectionId: 'c1' },
+      ],
+      tasks: [
+        { id: 't1', repoId: 'rS', createdAt: '2026-12-21T09:00:00.000Z' },
+      ] as never,
+      connections: [conn],
+      connectionId: 'c1',
+    });
+    render(<NewTaskScreen />);
+    expect(screen.getByLabelText('Repo')).toHaveValue('rS');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Save delivery address/ }),
+    );
+    expect(screen.getByLabelText('Repo')).toHaveValue('rS');
+  });
+
+  describe('proposes the repository a picked item belongs to', () => {
+    const item = (id: string, title: string) => ({
+      id,
+      type: 'Issue',
+      title,
+      state: 'To Do',
+      areaPath: 'Shellie',
+      iterationPath: 'p',
+      assignedTo: null,
+      url: `https://dev.azure.com/o/p/_workitems/edit/${id}`,
+      project: 'Shellie',
+      tags: [],
+    });
+    const three = () =>
+      useStore.setState({
+        repos: [
+          { ...webshop, connectionId: 'c1' },
+          { ...webshop, id: 'r2', name: 'api', connectionId: 'c1' },
+          { ...webshop, id: 'r3', name: 'docs', connectionId: 'c1' },
+        ],
+        connections: [conn],
+      });
+    const roles = (r1: string | null, r2: string | null) => () => [
+      { repoId: 'r1', name: 'webshop', role: r1, here: true },
+      { repoId: 'r2', name: 'api', role: r2, here: true },
+      { repoId: 'r3', name: 'docs', role: 'reference', here: true },
+    ];
+
+    it("moves to the project's single work repository", async () => {
+      const { calls } = installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles(null, 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      expect(screen.getByLabelText('Repo')).toHaveValue('r1');
+      await waitFor(() =>
+        expect(calls.some((c) => c.channel === 'project:repositories')).toBe(
+          true,
+        ),
+      );
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText('Repo')).toHaveValue('r2'),
+      );
+    });
+
+    it('changes nothing with two work repositories', async () => {
+      installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles('work', 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Create task' }),
+        ).toBeEnabled(),
+      );
+      expect(screen.getByLabelText('Repo')).toHaveValue('r1');
+    });
+
+    it('keeps a repository the person chose by hand', async () => {
+      installFakeApi({
+        ...pickerApi,
+        'workItems:search': () => [item('12', 'Save address')],
+        'project:repositories': roles(null, 'work') as never,
+      });
+      three();
+      render(<NewTaskScreen />);
+      await userEvent.selectOptions(screen.getByLabelText('Repo'), 'docs');
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Save address/ }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Create task' }),
+        ).toBeEnabled(),
+      );
+      expect(screen.getByLabelText('Repo')).toHaveValue('r3');
+    });
+  });
+
   it('a GitHub project offers no typed mode, and a picked issue moves to its own repository', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => config,
@@ -894,7 +1123,7 @@ describe('NewTaskScreen', () => {
       expect(
         await screen.findByLabelText('Search work items'),
       ).toBeInTheDocument();
-      expect(options()).toEqual(['iml-hub', 'No repo']);
+      expect(options()).toEqual(['iml-hub', 'No repository yet']);
       expect(screen.getByLabelText('Repo')).toHaveValue('rB');
       await waitFor(() =>
         expect(
@@ -918,7 +1147,7 @@ describe('NewTaskScreen', () => {
       });
       render(<NewTaskScreen initial={{ repoId: 'rA' }} />);
       expect(screen.getByLabelText('Repo')).toHaveValue('rA');
-      expect(options()).toEqual(['dxp-web', 'iml-hub', 'No repo']);
+      expect(options()).toEqual(['dxp-web', 'iml-hub', 'No repository yet']);
     });
 
     it("keeps a dream's repo of another project, locked on it", async () => {
@@ -953,7 +1182,7 @@ describe('NewTaskScreen', () => {
         connectionId: 'c2',
       });
       render(<NewTaskScreen />);
-      expect(options()).toEqual(['No repo']);
+      expect(options()).toEqual(['No repository yet']);
       expect(screen.getByLabelText('Repo')).toHaveValue('');
       expect(screen.queryByLabelText('Branch')).not.toBeInTheDocument();
       expect(

@@ -424,3 +424,88 @@ describe('opencodeConfigContent and the brain agent', () => {
     ).not.toContain('"agent"');
   });
 });
+
+describe('opencodeConfigContent task folder', () => {
+  const folders = {
+    read: ['/d/p/tasks/t1', '/d/p/repos', '/home/me/api'],
+    denyEdit: ['/d/p/repos', '/home/me/api'],
+  };
+
+  it('lets the tab read the task folder, repos/ and own folders, and edit only the task folder', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        undefined,
+        null,
+        undefined,
+        [],
+        undefined,
+        ['/d/p/tasks/t1/web'],
+        undefined,
+        folders,
+      )!,
+    );
+    expect(c.permission.external_directory).toEqual({
+      '/d/p/tasks/t1/**': 'allow',
+      '/d/p/repos/**': 'allow',
+      '/home/me/api/**': 'allow',
+    });
+    expect(Object.entries(c.permission.edit)).toEqual([
+      ['../../../repos/**', 'deny'],
+      ['../../../../../home/me/api/**', 'deny'],
+      ['/d/p/repos/**', 'deny'],
+      ['/home/me/api/**', 'deny'],
+    ]);
+  });
+
+  it('writes Windows folders with forward slashes', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        undefined,
+        null,
+        undefined,
+        [],
+        undefined,
+        ['C:\\d\\p\\tasks\\t1\\web'],
+        undefined,
+        {
+          read: ['C:\\d\\p\\tasks\\t1', 'C:\\d\\p\\repos'],
+          denyEdit: ['C:\\d\\p\\repos'],
+        },
+      )!,
+    );
+    expect(c.permission.external_directory).toEqual({
+      'C:/d/p/tasks/t1/**': 'allow',
+      'C:/d/p/repos/**': 'allow',
+    });
+    expect(Object.entries(c.permission.edit)).toEqual([
+      ['../../../repos/**', 'deny'],
+      ['C:/d/p/repos/**', 'deny'],
+    ]);
+    expect(JSON.stringify(c.permission)).not.toContain('\\\\');
+  });
+
+  it('keeps the brain and secret denies beside the folders', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        undefined,
+        null,
+        undefined,
+        ['.env'],
+        '/b',
+        ['/d/p/tasks/t1/web'],
+        undefined,
+        folders,
+      )!,
+    );
+    expect(c.permission.read).toEqual({ '.env': 'deny' });
+    expect(c.permission.external_directory['/b/**']).toBe('allow');
+    expect(c.permission.edit['/b/**']).toBe('deny');
+    expect(c.permission.edit['/d/p/repos/**']).toBe('deny');
+  });
+
+  it('names the folders in what a tab loses', () => {
+    expect(lostConfig(0, false, true)).toBe(
+      "not applied: the task folder's read access and edit denies",
+    );
+  });
+});

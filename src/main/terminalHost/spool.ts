@@ -34,7 +34,7 @@ export async function hasSpooled(dir: string): Promise<boolean> {
 /**
  * Serves the usage port while main is away: OTLP logs and metrics, and attention with a known token, are written to
  * `dir` one file per request and answered `200 {}`, so the agents never notice and main replays them at launch.
- * `/v1/run` answers 503 (a run needs main). Binding retries while the port is still main's, for up to `retryMs`;
+ * `/v1/run` and `/v1/use` answer 503 (they need main). Binding retries while the port is still main's, for up to `retryMs`;
  * after that the host gives up (logged) and the requests meanwhile are lost, as without a spool. `listening` settles
  * once the bind did (true when it listens); `close` also ends a bind still retrying.
  */
@@ -59,7 +59,7 @@ export function startSpool(o: {
       res.end(body);
     };
     const p = (req.url ?? '').split('?')[0]!;
-    if (p === '/v1/run') {
+    if (p === '/v1/run' || p === '/v1/use') {
       req.resume();
       return reply(503, RESTARTING, 'text/plain; charset=utf-8');
     }

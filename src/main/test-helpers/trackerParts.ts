@@ -61,6 +61,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'threadTexts',
     'addThread',
     'active',
+    'updateDescription',
   ],
   builds: [
     'failedBuilds',

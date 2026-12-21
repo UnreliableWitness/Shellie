@@ -167,6 +167,62 @@ describe('removeWorkspace', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('removes a task folder once its last worktree is gone and only .shellie is left, never outside workspaces', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'shellie-taskfolder-'));
+    const folder = path.join(root, 'workspaces', 'p', 'tasks', 't');
+    mkdirSync(path.join(folder, 'api'), { recursive: true });
+    mkdirSync(path.join(folder, 'web'), { recursive: true });
+    mkdirSync(path.join(folder, '.shellie'));
+    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task\n');
+    const gitThatRemoves = {
+      worktreeRemove: async (_c: string, p: string) =>
+        rmSync(p, { recursive: true, force: true }),
+      worktreePrune: async () => undefined,
+      deleteBranch: async () => undefined,
+      branchExists: async () => false,
+      worktreeList: async () => [],
+    };
+    const t = (wt: string) => ({
+      workspaceId: 'home',
+      repoPath: '/repo',
+      worktreePath: wt,
+      branch: null,
+    });
+    await removeWorkspace(gitThatRemoves, t(path.join(folder, 'api')), {
+      now: () => T0,
+      root,
+    });
+    // The other worktree is still there.
+    expect(existsSync(folder)).toBe(true);
+    await removeWorkspace(gitThatRemoves, t(path.join(folder, 'web')), {
+      now: () => T0,
+      root,
+    });
+    expect(existsSync(folder)).toBe(false);
+
+    // A file of the person's own keeps the folder.
+    const kept = path.join(root, 'workspaces', 'p', 'tasks', 'k');
+    mkdirSync(path.join(kept, 'api'), { recursive: true });
+    writeFileSync(path.join(kept, 'notes.txt'), 'mine');
+    await removeWorkspace(gitThatRemoves, t(path.join(kept, 'api')), {
+      now: () => T0,
+      root,
+    });
+    expect(existsSync(kept)).toBe(true);
+
+    // Outside the data folder's workspaces nothing is deleted, even when it looks like a task folder.
+    const other = mkdtempSync(path.join(tmpdir(), 'shellie-elsewhere-'));
+    const outside = path.join(other, 'workspaces', 'p', 'tasks', 'x');
+    mkdirSync(path.join(outside, 'api'), { recursive: true });
+    await removeWorkspace(gitThatRemoves, t(path.join(outside, 'api')), {
+      now: () => T0,
+      root,
+    });
+    expect(existsSync(outside)).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  });
+
   it('keeps the branch when asked to', async () => {
     const f = fakeGit();
     f.folders.add('/wt');

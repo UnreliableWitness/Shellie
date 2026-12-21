@@ -4,6 +4,9 @@ import {
   isInsideWorkspaces,
   projectSlug,
   repositoryFolder,
+  taskFolderName,
+  taskFolderPath,
+  taskRepositoryFolderName,
 } from './projectFolder';
 
 const root = path.resolve('/data');
@@ -195,5 +198,84 @@ describe('isInsideWorkspaces', () => {
     expect(isInsideWorkspaces(root, path.resolve('/elsewhere/repo'))).toBe(
       false,
     );
+  });
+});
+
+describe('task folder names', () => {
+  it('cuts a long work item slug to 20 without a dash at the end', () => {
+    const name = taskFolderName(
+      'fix-the-login-page-so-that-it-keeps-the-session-alive-after-a-reload',
+      new Set(),
+    );
+    expect(name.length).toBeLessThanOrEqual(20);
+    expect(name).not.toMatch(/[-._]$/);
+    expect(name.startsWith('fix-the-login-page')).toBe(true);
+    // 50 characters with a dash right at the cut.
+    const dashed = taskFolderName(
+      `${'a'.repeat(19)}-${'b'.repeat(30)}`,
+      new Set(),
+    );
+    expect(dashed).toBe('a'.repeat(19));
+  });
+
+  it('turns a Windows reserved name into con-1', () => {
+    expect(taskFolderName('con', new Set())).toBe('con-1');
+    expect(taskRepositoryFolderName('NUL', new Set())).toBe('nul-1');
+  });
+
+  it('slugs accents', () => {
+    expect(taskFolderName('Café Ünïcode', new Set())).toBe('cafe-unicode');
+  });
+
+  it('adds -2 to a name that slugs like one taken, in any casing', () => {
+    expect(taskFolderName('Same name', new Set(['same-name']))).toBe(
+      'same-name-2',
+    );
+    expect(taskFolderName('same name', new Set(['SAME-Name']))).toBe(
+      'same-name-2',
+    );
+    expect(taskRepositoryFolderName('Web App', new Set(['web-app']))).toBe(
+      'web-app-2',
+    );
+  });
+
+  it('keeps the unique name within its limit', () => {
+    const long = 'x'.repeat(40);
+    const first = taskFolderName(long, new Set());
+    const second = taskFolderName(long, new Set([first]));
+    expect(first).toHaveLength(20);
+    expect(second.length).toBeLessThanOrEqual(20);
+    expect(second.endsWith('-2')).toBe(true);
+    const repo = taskRepositoryFolderName(long, new Set());
+    expect(repo).toHaveLength(24);
+    expect(
+      taskRepositoryFolderName(long, new Set([repo])).length,
+    ).toBeLessThanOrEqual(24);
+  });
+
+  it('never makes a .fetching or .worktrees form', () => {
+    expect(taskRepositoryFolderName('x.worktrees', new Set())).toBe(
+      'x-worktrees',
+    );
+    expect(taskFolderName('x.fetching', new Set())).toBe('x-fetching');
+  });
+
+  it('has a fallback for an empty name', () => {
+    expect(taskFolderName('???', new Set())).toBe('task');
+    expect(taskRepositoryFolderName('???', new Set())).toBe('repository');
+  });
+});
+
+describe('taskFolderPath', () => {
+  it('is <root>/workspaces/<project>/tasks/<name>', () => {
+    expect(taskFolderPath(root, 'webshop', 'fix-login')).toBe(
+      path.join(root, 'workspaces', 'webshop', 'tasks', 'fix-login'),
+    );
+  });
+  it('throws on a project or name that is not a plain slug', () => {
+    expect(() => taskFolderPath(root, '..', 'x')).toThrow();
+    expect(() => taskFolderPath(root, 'a..b', 'x')).toThrow();
+    expect(() => taskFolderPath(root, 'webshop', '../x')).toThrow();
+    expect(() => taskFolderPath(root, 'webshop', 'a/b')).toThrow();
   });
 });

@@ -236,6 +236,7 @@ export function sensitiveValues(src: {
     branch: string;
     slug: string;
     worktreePath: string;
+    taskFolder?: string | null;
     /** `project` is the item's repository on GitHub. */
     workItem: { title: string; project?: string | null } | null;
     pullRequest?: { project: string; repo: string } | null;
@@ -280,6 +281,7 @@ export function sensitiveValues(src: {
   );
   for (const t of src.tasks) {
     out.push(t.name, t.branch, t.slug, t.worktreePath);
+    if (t.taskFolder) out.push(t.taskFolder);
     if (t.workItem) out.push(t.workItem.title);
     // A GitHub issue's repository may be one that is not added to Shellie.
     const conn =

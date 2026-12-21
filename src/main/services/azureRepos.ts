@@ -183,7 +183,27 @@ type PrDescriptionInput = {
   summary?: string | null;
   /** The task's environment when the PR is made; anything but Development adds a "Run against <Environment>" line. */
   environment?: Environment;
+  /** The task's other pull requests, listed under "Also in this task:" (cut with "and N more" when long). */
+  alsoInThisTask?: { repo: string; url: string }[];
 };
+
+/** Room the task list may take of the description: the commits and the summary keep the rest. */
+const ALSO_MAX = 1500;
+
+function alsoSection(also: { repo: string; url: string }[]): string {
+  if (also.length === 0) return '';
+  const lines = also.map((a) => `- ${a.repo}: ${a.url}`);
+  const text = (n: number) => {
+    const shown = lines.slice(0, n);
+    if (n < lines.length) shown.push(`- and ${lines.length - n} more`);
+    return `Also in this task:\n${shown.join('\n')}`;
+  };
+  for (let n = lines.length; n > 0; n--) {
+    const t = text(n);
+    if (t.length <= ALSO_MAX) return t;
+  }
+  return text(0);
+}
 
 export function prDescription(input: PrDescriptionInput): string {
   const footer = 'Recorded by Shellie';
@@ -191,10 +211,13 @@ export function prDescription(input: PrDescriptionInput): string {
     input.environment && input.environment !== 'development'
       ? `\n\nRun against ${ENVIRONMENT_LABEL[input.environment]}`
       : '';
+  const alsoText = alsoSection(input.alsoInThisTask ?? []);
   const top =
     (input.workItemUrl
       ? `${input.heading}\n\nWork item: ${input.workItemUrl}`
-      : input.heading) + ranAgainst;
+      : input.heading) +
+    ranAgainst +
+    (alsoText ? `\n\n${alsoText}` : '');
   const summary = input.summary?.trim() ?? '';
   const build = (n: number, text: string): string => {
     const head = text ? `${top}\n\n${text}` : top;

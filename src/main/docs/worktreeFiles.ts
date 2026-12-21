@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { DocFile } from '../../shared/types';
+import type { DocFile, Task } from '../../shared/types';
 import { isInside, toRel } from '../paths';
 import type { GitClient } from '../services/GitClient';
 
@@ -8,6 +8,12 @@ export const MAX_DOC_BYTES = 2 * 1024 * 1024;
 const MAX_ASSET_BYTES = 10 * 1024 * 1024;
 const MAX_DOCS = 2000;
 export const TASK_FILE = '.shellie/task.md';
+
+/** A task's task.md: `<taskFolder>/.shellie/task.md` in a task folder, else `<worktreePath>/.shellie/task.md`. */
+export const taskFileOf = (
+  task: Pick<Task, 'taskFolder' | 'worktreePath'>,
+): string =>
+  path.join(task.taskFolder ?? task.worktreePath, '.shellie', 'task.md');
 const SPECS = [':(icase)*.md', ':(icase)*.markdown'];
 export const MD = /\.(md|markdown)$/i;
 export const HTML = /\.html?$/i;
@@ -88,10 +94,15 @@ export async function changedDocs(
   return changed;
 }
 
+/**
+ * The Markdown files of a worktree, task.md first when there is one. `taskFile`: where the task's task.md is, listed
+ * as TASK_FILE (a task folder's, outside the worktree); absent: `<worktree>/.shellie/task.md`.
+ */
 export async function listDocs(
   git: GitClient,
   worktree: string,
   baseSha: string | null,
+  taskFile: string = path.join(worktree, TASK_FILE),
 ): Promise<DocFile[]> {
   // Both run at once but are awaited in the old order, so the same failure surfaces first.
   const listedRun = git.run(worktree, [
@@ -104,7 +115,7 @@ export async function listDocs(
   ]);
   const changedRun = changedDocs(git, worktree, baseSha);
   changedRun.catch(() => {});
-  const hasTaskRun = fs.stat(path.join(worktree, TASK_FILE)).then(
+  const hasTaskRun = fs.stat(taskFile).then(
     (s) => s.isFile(),
     () => false,
   );

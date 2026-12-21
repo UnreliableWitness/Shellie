@@ -135,6 +135,41 @@ describe('claudeSettingsFile', () => {
     ).not.toBe(p);
   });
 
+  it('adds permissions.additionalDirectories in a file of its own, the old file name kept without them', () => {
+    const d = dir();
+    const onlyDeny = claudeSettingsFile(d, {
+      theme: 'auto',
+      deny: ['Read(./.env)'],
+    })!;
+    const p = claudeSettingsFile(d, {
+      theme: 'auto',
+      deny: ['Read(./.env)'],
+      additionalDirectories: ['/data/p/tasks/t'],
+    })!;
+    expect(p).not.toBe(onlyDeny);
+    expect(JSON.parse(readFileSync(p, 'utf8'))).toEqual({
+      theme: 'auto',
+      permissions: {
+        deny: ['Read(./.env)'],
+        additionalDirectories: ['/data/p/tasks/t'],
+      },
+    });
+    expect(
+      JSON.parse(
+        readFileSync(
+          claudeSettingsFile(d, {
+            theme: 'auto',
+            additionalDirectories: ['/data/p/tasks/t'],
+          })!,
+          'utf8',
+        ),
+      ),
+    ).toEqual({
+      theme: 'auto',
+      permissions: { additionalDirectories: ['/data/p/tasks/t'] },
+    });
+  });
+
   it('removes deny files older than a week when it writes a new one, and only those', () => {
     const d = dir();
     const old = path.join(d, 'claude-settings-auto-aaaaaaaaaa.json');

@@ -280,6 +280,22 @@ describe('startRepoFor', () => {
       );
   });
 
+  it("is the project's last used repository without a default, given the tasks", () => {
+    const tasks = [
+      { repoId: 'api', createdAt: '2026-12-01T09:00:00.000Z' },
+      { repoId: 'web', createdAt: '2026-12-20T09:00:00.000Z' },
+      { repoId: 'other', createdAt: '2026-12-21T09:00:00.000Z' },
+      { repoId: null, createdAt: '2026-12-21T10:00:00.000Z' },
+    ];
+    expect(startRepoFor(repos, [{ id: 'c1' }], 'c1', tasks)?.id).toBe('web');
+    // The project's default still wins.
+    expect(
+      startRepoFor(repos, [{ id: 'c1', defaultRepoId: 'api' }], 'c1', tasks)
+        ?.id,
+    ).toBe('api');
+    expect(startRepoFor(repos, [{ id: 'c1' }], 'c1', [])?.id).toBe('api');
+  });
+
   it('is null for a project without repos', () => {
     expect(startRepoFor(repos, [{ id: 'c3' }], 'c3')).toBeNull();
   });

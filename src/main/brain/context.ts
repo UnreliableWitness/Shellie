@@ -226,18 +226,33 @@ export function connectionProject(
   }
 }
 
+/** Whether a connection is a GitHub one; a connection that was removed is not. */
+export function connectionIsGithub(
+  connections: { get(id: string): { provider?: string } },
+  id: string,
+): boolean {
+  try {
+    return connections.get(id).provider === 'github';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The brain of a task: of the work item's project, else the connection's (refs from before the project was stored,
- * a task without a work item, an empty stored project; #225 #359 #370).
+ * a task without a work item, an empty stored project; #225 #359 #370). A GitHub work item's place is its
+ * repository, not a project, so a GitHub task always has its connection's brain.
  */
 export function taskBrainOf(
   brains: BrainStore,
   connectionId: string | null,
   project: string | null | undefined,
   projectOf: (connectionId: string) => string | null,
+  isGithub: (connectionId: string) => boolean = () => false,
 ): Brain | null {
   if (!connectionId) return null;
-  return brainForTask(brains, connectionId, project || projectOf(connectionId));
+  const place = isGithub(connectionId) ? null : project;
+  return brainForTask(brains, connectionId, place || projectOf(connectionId));
 }
 
 /** The brain only when its context goes into task.md. */

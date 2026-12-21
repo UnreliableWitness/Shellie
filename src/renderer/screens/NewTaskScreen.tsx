@@ -6,6 +6,7 @@ import {
   setupAgents,
   setupTabLabels,
 } from '../../shared/setupSummary';
+import { proposedRepository } from '../../shared/proposedRepository';
 import { setupTabsFrom } from '../../shared/terminals';
 import type {
   CopyEntry,
@@ -52,6 +53,7 @@ export function NewTaskScreen({
 }) {
   const dream = initial.dream ?? null;
   const repos = useStore((s) => s.repos);
+  const tasks = useStore((s) => s.tasks);
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
   const select = useStore((s) => s.select);
@@ -73,7 +75,9 @@ export function NewTaskScreen({
   // opened with, else the project's default or first repo, and only then on a repo linked to no project.
   const [repoId, setRepoId] = useState(
     candidates.find((r) => r.id === initial.repoId)?.id ??
-      (projectId ? startRepoFor(repos, connections, projectId)?.id : null) ??
+      (projectId
+        ? startRepoFor(repos, connections, projectId, tasks)?.id
+        : null) ??
       candidates[0]?.id ??
       '',
   );
@@ -82,18 +86,27 @@ export function NewTaskScreen({
     const cid = repos.find((x) => x.id === rid)?.connectionId;
     return cid ? (connections.find((c) => c.id === cid) ?? null) : null;
   };
+  // No repository yet belongs to the project New task is for: its work items can still be picked.
+  const connectionFor = (rid: string) =>
+    rid === ''
+      ? (connections.find((c) => c.id === projectId) ?? null)
+      : connectionOf(rid);
   // A dream's task needs no work item: it starts as Blank, with its name (one can still be picked).
   const [rawMode, setMode] = useState<Mode>(() =>
     dream ? 'blank' : connectionOf(repoId) ? 'pick' : 'typed',
   );
   const modeChosen = useRef(dream !== null);
+  // The person chose the repository in the select: a picked item no longer moves it.
+  const repoChosen = useRef(false);
   const lastRepo = useRef(repoId);
   const lastConnection = useRef<string | null>(
-    connectionOf(repoId)?.id ?? null,
+    connectionFor(repoId)?.id ?? null,
   );
   const [picked, setPicked] = useState<WorkItemRef | null>(
     initial.workItem ?? null,
   );
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
   // The picked item's state and assignee as the list showed them; unknown for an item given at the start.
   const [pickedNow, setPickedNow] =
     useState<CreateTaskInput['workItemNow']>(null);
@@ -148,18 +161,40 @@ export function NewTaskScreen({
   const [busy, setBusy] = useState(false);
 
   const repo = repos.find((r) => r.id === repoId) ?? null;
-  const connection = connectionOf(repoId);
+  const connection = connectionFor(repoId);
   const connectionId = connection?.id ?? null;
   // A GitHub issue must be picked, so the task knows its repository: no typed mode.
   const github = connection?.provider === 'github';
-  // A task without a repo has a name only, like Blank.
+  // A task without a repo has a name (Blank) or a picked work item of its project, never a typed one.
   const mode: Mode = noRepo
-    ? 'blank'
+    ? rawMode === 'pick' && connection
+      ? 'pick'
+      : 'blank'
     : rawMode === 'pick' && !connection
       ? 'typed'
       : rawMode === 'typed' && github
         ? 'pick'
         : rawMode;
+
+  // The roles of the connection's repositories (the brain's pages), for the repository a picked item proposes.
+  const [roles, setRoles] = useState<Map<string, string | null>>(
+    () => new Map(),
+  );
+  useEffect(() => {
+    let live = true;
+    setRoles(new Map());
+    if (!connectionId) return;
+    void api()
+      .invoke('project:repositories', connectionId)
+      .then((rows) => {
+        if (live) setRoles(new Map(rows.map((r) => [r.repoId, r.role])));
+      })
+      // Without the pages nothing is proposed: the select stays as it is.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [connectionId]);
 
   useEffect(() => {
     const repoChanged = lastRepo.current !== repoId;
@@ -169,10 +204,15 @@ export function NewTaskScreen({
     if (repoChanged) modeChosen.current = false;
     // A pick belongs to one connection; drop it when that changes, keep it for another repo on the same one.
     if (connectionChanged) setPicked(null);
+    // No repository yet keeps a picked item; without one it starts as Blank.
+    const pick: Mode =
+      repoId === '' && (connectionChanged || !pickedRef.current)
+        ? 'blank'
+        : 'pick';
     setMode((m) =>
       connectionId
         ? repoChanged || !modeChosen.current
-          ? 'pick'
+          ? pick
           : m
         : m === 'pick'
           ? 'typed'
@@ -256,7 +296,26 @@ export function NewTaskScreen({
     label.trim() || workItem?.id
       ? taskSlug(workItem && workItem.id ? workItem : null, label)
       : '...';
-  const folder = config ? `${config.worktreeRoot}/${slug}` : '';
+  // Where main will make the task (a project's task folder, else beside the repository). Its last answer stays while
+  // the next is on its way; nothing is shown before the first, or after the repository changed.
+  const [placed, setPlaced] = useState<string | null>(null);
+  const previewSlug = slug === '...' ? null : slug;
+  useEffect(() => setPlaced(null), [repoId]);
+  useEffect(() => {
+    let live = true;
+    if (!repoId || !previewSlug) return;
+    void api()
+      .invoke('tasks:folderPreview', repoId, null, previewSlug)
+      .then((p) => {
+        if (live) setPlaced(p || null);
+      })
+      // Without an answer the line keeps the layout beside the repository.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [repoId, previewSlug]);
+  const folder = placed ?? '';
   const baseOptions = config
     ? [`origin/${config.config.base}`, config.config.base]
     : [];
@@ -368,10 +427,10 @@ export function NewTaskScreen({
     if (noRepo)
       return submit({
         repoId: null,
-        connectionId: active?.id ?? null,
+        connectionId: connection?.id ?? active?.id ?? null,
         baseRef: '',
-        name,
-        workItem: null,
+        name: mode === 'blank' ? name : '',
+        workItem: mode === 'pick' && picked ? picked : null,
         branch: '',
         copy: false,
         commands: [],
@@ -430,9 +489,7 @@ export function NewTaskScreen({
   };
 
   const pivots: { key: Mode; label: string }[] = [
-    ...(connection && !noRepo
-      ? [{ key: 'pick' as const, label: 'Work item' }]
-      : []),
+    ...(connection ? [{ key: 'pick' as const, label: 'Work item' }] : []),
     ...(noRepo || github
       ? []
       : [{ key: 'typed' as const, label: 'Enter by hand' }]),
@@ -466,9 +523,17 @@ export function NewTaskScreen({
               onPick={(item, issueRepo, now) => {
                 setPicked(item);
                 setPickedNow(now ?? null);
-                // A GitHub issue starts in its own repository; the repo picker still allows another.
-                if (issueRepo && candidates.some((r) => r.id === issueRepo))
-                  setRepoId(issueRepo);
+                // The repository the item clearly belongs to, unless the person chose one; they can still change it.
+                if (repoChosen.current) return;
+                const proposed = proposedRepository(
+                  item,
+                  connection,
+                  repos,
+                  roles,
+                  issueRepo,
+                );
+                if (proposed && candidates.some((r) => r.id === proposed))
+                  setRepoId(proposed);
               }}
             />
           ) : mode === 'typed' ? (
@@ -551,14 +616,17 @@ export function NewTaskScreen({
                 value={repoId}
                 // A dream's branch is in its own repo.
                 disabled={dream !== null}
-                onChange={(e) => setRepoId(e.target.value)}
+                onChange={(e) => {
+                  repoChosen.current = true;
+                  setRepoId(e.target.value);
+                }}
               >
                 {candidates.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
                   </option>
                 ))}
-                {!dream && <option value="">No repo</option>}
+                {!dream && <option value="">No repository yet</option>}
               </select>
               {noRepo && (
                 <p className="muted small form-grid-full">

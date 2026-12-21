@@ -23,12 +23,17 @@ import { claudeProjectFolder } from '../services/claudeSessions';
 
 afterAll(() => cleanupTempRepos());
 
-function setup(status: Task['status'] = 'ready') {
+function setup(
+  status: Task['status'] = 'ready',
+  taskFolder: string | null = null,
+  emit: (target: string, paths: string[]) => void = () => undefined,
+) {
   const repo = makeRepo();
   const task = {
     id: 't1',
     status,
     worktreePath: repo,
+    taskFolder,
     baseSha: null,
     homeDropped: false,
     extraWorkspaces: [],
@@ -42,7 +47,7 @@ function setup(status: Task['status'] = 'ready') {
   );
   const openExternal = vi.fn(async () => undefined);
   const revealFile = vi.fn();
-  const watcher = new DocsWatcher(() => undefined);
+  const watcher = new DocsWatcher(emit, 50);
   const openPath = vi.fn(async (_p: string) => '');
   const grantView = vi.fn(
     (f: string) => `shellie-view://tok/${path.basename(f)}`,
@@ -81,6 +86,32 @@ describe('docs handlers', () => {
       'README.md',
     ]);
     expect((await h['docs:read']('t1', 'README.md')).text).toBe('# test\n');
+  });
+  it('lists and reads task.md from the task folder of a task that has one', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'shellie-taskfolder-'));
+    mkdirSync(path.join(folder, '.shellie'));
+    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: X\n');
+    const { h } = setup('ready', folder);
+    expect((await h['docs:list']('t1')).files.map((f) => f.path)).toEqual([
+      '.shellie/task.md',
+      'README.md',
+    ]);
+    expect((await h['docs:read']('t1', '.shellie/task.md')).text).toBe(
+      '# Task: X\n',
+    );
+    rmSync(folder, { recursive: true, force: true });
+  });
+  it('lists and reads task.md in the worktree of a task without a task folder', async () => {
+    const { h, repo } = setup();
+    mkdirSync(path.join(repo, '.shellie'));
+    writeFileSync(path.join(repo, '.shellie', 'task.md'), '# Old\n');
+    expect((await h['docs:list']('t1')).files.map((f) => f.path)).toEqual([
+      '.shellie/task.md',
+      'README.md',
+    ]);
+    expect((await h['docs:read']('t1', '.shellie/task.md')).text).toBe(
+      '# Old\n',
+    );
   });
   it('refuses a task that is not ready', async () => {
     const { h } = setup('done');
@@ -123,6 +154,28 @@ describe('docs handlers', () => {
     const { h, watcher } = setup();
     expect(await h['docs:watch']('t1', true)).toEqual({ live: true });
     expect(watcher.active('t1')).toBe(true);
+    await h['docs:watch']('t1', false);
+    expect(watcher.active('t1')).toBe(false);
+  });
+  it("watch follows a task folder's task.md, outside the worktree, as .shellie/task.md", async () => {
+    const folder = realpathSync(
+      mkdtempSync(path.join(os.tmpdir(), 'shellie-taskfolder-')),
+    );
+    mkdirSync(path.join(folder, '.shellie'));
+    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: X\n');
+    const events: string[][] = [];
+    const { h, watcher } = setup('ready', folder, (_t, paths) =>
+      events.push(paths),
+    );
+    expect(await h['docs:watch']('t1', true)).toEqual({ live: true });
+    await new Promise((r) => setTimeout(r, 100));
+    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: Y\n');
+    writeFileSync(path.join(folder, '.shellie', 'other.txt'), 'x');
+    const end = Date.now() + 3000;
+    while (!events.flat().includes('.shellie/task.md') && Date.now() < end)
+      await new Promise((r) => setTimeout(r, 25));
+    expect(events.flat()).toContain('.shellie/task.md');
+    expect(events.flat()).not.toContain('.shellie/other.txt');
     await h['docs:watch']('t1', false);
     expect(watcher.active('t1')).toBe(false);
   });

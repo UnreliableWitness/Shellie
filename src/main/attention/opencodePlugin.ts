@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { BRAIN_AGENT } from '../../shared/brainAgent';
 import { isRecord } from '../../shared/guards';
-import { opencodePermission } from '../secrets/deny';
+import { opencodeEditPermission, opencodePermission } from '../secrets/deny';
 
 /**
  * The OpenCode plugin Shellie writes to `<userData>/opencode/shellie-attention.js` and loads through
@@ -130,6 +130,51 @@ function withBrain(
   };
 }
 
+/** A task-folder task's folders: those its agents may read, and those they may not edit. */
+export type OpencodeFolders = { read: string[]; denyEdit: string[] };
+
+/**
+ * `permission` with a task folder's folders readable from outside the project, and edit denied in `denyEdit` as the
+ * brain's is (from each of `worktrees`, and absolute). A worktree inside a denied folder gets no deny for it.
+ */
+function withFolders(
+  permission: Record<string, unknown>,
+  folders: OpencodeFolders,
+  worktrees: readonly string[],
+) {
+  const glob = (d: string) => `${slashes(d).replace(/\/+$/, '')}/**`;
+  const denied = folders.denyEdit.filter((d) => {
+    const p = pathFor(d);
+    return !worktrees.some((w) => {
+      const r = p.relative(d, w);
+      return r === '' || (!r.startsWith('..') && !p.isAbsolute(r));
+    });
+  });
+  const editGlobs = [
+    ...new Set([
+      ...denied.flatMap((d) =>
+        worktrees.map((w) => `${slashes(pathFor(d).relative(w, d))}/**`),
+      ),
+      ...Object.keys(opencodeEditPermission(denied)),
+    ]),
+  ];
+  return {
+    ...permission,
+    external_directory: folders.read.reduce<unknown>(
+      (rules, d) => last(rules, glob(d), 'allow'),
+      permission.external_directory,
+    ),
+    ...(editGlobs.length
+      ? {
+          edit: editGlobs.reduce<unknown>(
+            (rules, g) => last(rules, g, 'deny'),
+            permission.edit,
+          ),
+        }
+      : {}),
+  };
+}
+
 /** The brain agent of a task in OpenCode's config: what it is for, what it is told, and its model (null: the tab's). */
 export type OpencodeBrainAgent = {
   description: string;
@@ -151,6 +196,7 @@ export function opencodeConfigContent(
   brainDir?: string,
   worktrees: readonly string[] = [],
   brainAgent?: OpencodeBrainAgent,
+  folders?: OpencodeFolders,
 ): string | undefined {
   // The developer's own `permission`; a plain action ("allow") applies to every tool.
   const permission = (given: unknown) => {
@@ -160,7 +206,8 @@ export function opencodeConfigContent(
         ? { '*': given }
         : {};
     const denied = denyPaths.length > 0 ? withDeny(own, denyPaths) : own;
-    return brainDir ? withBrain(denied, brainDir, worktrees) : denied;
+    const withB = brainDir ? withBrain(denied, brainDir, worktrees) : denied;
+    return folders ? withFolders(withB, folders, worktrees) : withB;
   };
   const extra = (config: {
     instructions?: unknown;
@@ -193,13 +240,17 @@ export function opencodeConfigContent(
           ],
         }
       : {}),
-    ...(denyPaths.length > 0 || brainDir
+    ...(denyPaths.length > 0 || brainDir || folders
       ? { permission: permission(config.permission) }
       : {}),
   });
   // No plugin and nothing else to add: the developer's own value (if any) is left alone.
   const nothing =
-    !pluginPath && !instructions && denyPaths.length === 0 && !brainDir;
+    !pluginPath &&
+    !instructions &&
+    denyPaths.length === 0 &&
+    !brainDir &&
+    !folders;
   if (nothing) return undefined;
   const plugin = (list: unknown[]) =>
     pluginPath ? { plugin: [...list, pluginPath] } : {};
@@ -227,12 +278,17 @@ export function opencodeConfigContent(
 }
 
 /** What a tab loses when the developer's OPENCODE_CONFIG_CONTENT is not a JSON object, for the warning. */
-export function lostConfig(denied: number, brain: boolean): string {
+export function lostConfig(
+  denied: number,
+  brain: boolean,
+  folders = false,
+): string {
   const lost = [
     ...(denied > 0
       ? [`${denied} secret file ${denied === 1 ? 'deny' : 'denies'}`]
       : []),
     ...(brain ? ["the brain folder's read access and edit deny"] : []),
+    ...(folders ? ["the task folder's read access and edit denies"] : []),
   ];
   return `not applied: ${lost.length ? lost.join(', ') : 'the attention plugin'}`;
 }

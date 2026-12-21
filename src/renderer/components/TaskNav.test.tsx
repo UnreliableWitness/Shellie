@@ -88,6 +88,8 @@ const base = {
   worktreeMissing: false,
   baseRef: 'origin/main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
 };
 const tasks: TaskView[] = [
   {

@@ -7,6 +7,7 @@ import {
   orgKeyOf,
   parseAzureReposRemote,
   prAvailability,
+  PR_DESCRIPTION_MAX,
   prDescription,
   prTitle,
   prWebUrl,
@@ -192,6 +193,29 @@ describe('prDescription', () => {
     expect(
       prDescription({ ...base, environment: 'development' }),
     ).not.toContain('Run against');
+  });
+  it('lists the other pull requests of the task', () => {
+    const text = prDescription({
+      ...base,
+      alsoInThisTask: [
+        { repo: 'api', url: 'https://x/api/1' },
+        { repo: 'web', url: 'https://x/web/2' },
+      ],
+    });
+    expect(text).toContain(
+      'Bug 42: Fix it\n\nAlso in this task:\n- api: https://x/api/1\n- web: https://x/web/2\n\n## Commits',
+    );
+  });
+  it('cuts the task list with "and N more" to stay under the limit', () => {
+    const also = Array.from({ length: 200 }, (_, i) => ({
+      repo: `repo-${i}`,
+      url: `https://dev.azure.com/acme/P/_git/repo-${i}/pullrequest/${i}`,
+    }));
+    const text = prDescription({ ...base, alsoInThisTask: also });
+    expect(text.length).toBeLessThanOrEqual(PR_DESCRIPTION_MAX);
+    expect(text).toMatch(/- and \d+ more\n/);
+    expect(text).toContain('- repo-0: ');
+    expect(text).toContain('## Commits');
   });
   it('never puts AI cost in the PR description', () => {
     const text = prDescription(base);

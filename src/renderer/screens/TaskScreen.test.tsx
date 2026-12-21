@@ -66,6 +66,8 @@ const task: TaskView = {
   worktreePath: '/src/webshop.worktrees/48213-save-delivery-address',
   baseRef: 'origin/main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'ready',
@@ -2029,6 +2031,231 @@ describe('TaskScreen workspaces', () => {
     expect(
       screen.getByText("Changes made in api's main checkout (branch develop)"),
     ).toBeInTheDocument();
+  });
+
+  describe('Use another repository', () => {
+    const rows = [
+      { repoId: 'r1', name: 'webshop', role: 'work', here: true, inTask: true },
+      { repoId: 'r2', name: 'api', role: 'work', here: true, inTask: false },
+      {
+        repoId: 'r3',
+        name: 'docs',
+        role: 'reference',
+        here: true,
+        inTask: false,
+      },
+      {
+        repoId: 'page:github.com/acme/web',
+        name: 'web',
+        role: null,
+        here: false,
+        inTask: false,
+      },
+    ] as const;
+    const folderTask = () =>
+      useStore.setState({
+        tasks: [{ ...task, taskFolder: '/data/workspaces/shop/tasks/a' }],
+      });
+
+    it('lists the repositories not in the task, disables reference ones with their reason, and uses one', async () => {
+      folderTask();
+      let finish: (v: { path: string; already: boolean }) => void = () => {};
+      const { calls } = installFakeApi({
+        ...handlers,
+        'tasks:projectRepositories': () => rows.map((r) => ({ ...r })),
+        'tasks:useRepository': () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      });
+      render(<Shell />);
+      const button = screen.getByRole('button', {
+        name: 'Use another repository',
+      });
+      await userEvent.click(button);
+      const menu = await screen.findByRole('menu', {
+        name: 'Use another repository',
+      });
+      await waitFor(() =>
+        expect(
+          within(menu)
+            .getAllByRole('menuitem')
+            .map((m) => m.querySelector('.menu-title')?.textContent),
+        ).toEqual(['api', 'docs', 'web']),
+      );
+      // The first item that can be used has the focus once the list is in.
+      await waitFor(() =>
+        expect(
+          within(menu).getByRole('menuitem', { name: /api/ }),
+        ).toHaveFocus(),
+      );
+      const docs = within(menu).getByRole('menuitem', { name: /docs/ });
+      expect(docs).toBeDisabled();
+      expect(docs).toHaveTextContent(
+        'A reference repository: read it, do not change it.',
+      );
+      expect(
+        within(menu).getByRole('menuitem', { name: /web/ }),
+      ).toHaveTextContent(
+        'Not on this computer. Fetch it in the Project view.',
+      );
+      await userEvent.click(
+        within(menu).getByRole('menuitem', { name: /api/ }),
+      );
+      await waitFor(() =>
+        expect(
+          calls.find((c) => c.channel === 'tasks:useRepository')?.args,
+        ).toEqual(['a', 'r2']),
+      );
+      // Busy while it fetches, makes the worktree and runs setup.
+      const busy = screen.getByRole('button', { name: /^Adding api/ });
+      expect(busy).toBeDisabled();
+      expect(busy).toHaveAttribute('aria-busy', 'true');
+      act(() => finish({ path: '/data/x/api', already: false }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Use another repository' }),
+        ).toBeEnabled(),
+      );
+    });
+
+    it('says so when the repositories cannot be read', async () => {
+      folderTask();
+      installFakeApi({
+        ...handlers,
+        'tasks:projectRepositories': () => {
+          throw new Error('boom');
+        },
+      });
+      render(<Shell />);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Use another repository' }),
+      );
+      const menu = await screen.findByRole('menu', {
+        name: 'Use another repository',
+      });
+      await waitFor(() =>
+        expect(menu).toHaveTextContent(
+          "Could not read the project's repositories.",
+        ),
+      );
+      expect(menu).not.toHaveTextContent('No other repositories');
+    });
+
+    it('shows a refusal as the chips show errors', async () => {
+      folderTask();
+      installFakeApi({
+        ...handlers,
+        'tasks:projectRepositories': () => rows.map((r) => ({ ...r })),
+        'tasks:useRepository': () => {
+          throw new Error('This task is setting up. Wait until it is ready.');
+        },
+      });
+      render(<Shell />);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Use another repository' }),
+      );
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: /api/ }),
+      );
+      await waitFor(() =>
+        expect(useStore.getState().notices.map((n) => n.message)).toContain(
+          'This task is setting up. Wait until it is ready.',
+        ),
+      );
+    });
+
+    it('is absent on a task made before task folders, which keeps the add by hand', async () => {
+      installFakeApi(handlers);
+      render(<Shell />);
+      expect(
+        screen.queryByRole('button', { name: 'Use another repository' }),
+      ).toBe(null);
+      expect(allCommands().some((c) => c.title === 'Add a worktree')).toBe(
+        true,
+      );
+    });
+  });
+
+  const grouped = [
+    { id: 'c1', kind: 'claude' as const, label: 'Claude Code' },
+    {
+      id: 'r1',
+      kind: 'run' as const,
+      label: 'setup · api',
+      workspaceId: 'w1',
+    },
+    { id: 's1', kind: 'shell' as const, label: 'zsh' },
+  ];
+
+  it('keeps the tabs of a task made before task folders ungrouped, with two repositories', () => {
+    two();
+    useStore.setState({
+      tasks: [{ ...task, extraWorkspaces: [extra], terminals: grouped }],
+    });
+    installFakeApi(handlers);
+    render(<Shell />);
+    const row = screen.getByRole('tablist', { name: 'Terminals' });
+    expect(within(row).queryAllByRole('group')).toEqual([]);
+  });
+
+  it('names the repository above each group of tabs when a task-folder task has two', () => {
+    two();
+    useStore.setState({
+      tasks: [
+        {
+          ...task,
+          taskFolder: '/data/workspaces/shop/tasks/a',
+          extraWorkspaces: [extra],
+          terminals: [
+            { id: 'c1', kind: 'claude', label: 'Claude Code' },
+            { id: 'r1', kind: 'run', label: 'setup · api', workspaceId: 'w1' },
+            { id: 's1', kind: 'shell', label: 'zsh' },
+          ],
+        },
+      ],
+    });
+    installFakeApi(handlers);
+    render(<Shell />);
+    const row = screen.getByRole('tablist', { name: 'Terminals' });
+    const groups = within(row).getAllByRole('group');
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
+      'webshop',
+      'api',
+    ]);
+    expect(groups[0]).toHaveTextContent('webshop');
+    expect(
+      within(groups[0])
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['Claude Code', 'zsh']);
+    expect(
+      within(groups[1])
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['setup · api']);
+  });
+
+  it('keeps the view tabs out of the scrolling row, so many terminal tabs never push them out of sight', () => {
+    installFakeApi(handlers);
+    render(<Shell />);
+    const tabs = screen.getByRole('tablist', { name: 'Terminals' });
+    const changes = within(tabs).getByRole('tab', { name: /^Changes/ });
+    const scrolling = tabs.querySelector('.tabrow')!;
+    expect(scrolling).not.toBeNull();
+    expect(scrolling).not.toContainElement(changes);
+    expect(changes.closest('.tabrow-views')).not.toBeNull();
+    // The terminals are in the row that scrolls.
+    expect(scrolling.querySelectorAll('[role="tab"]').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it('shows the tabs as today for a task with one repository', () => {
+    installFakeApi(handlers);
+    render(<Shell />);
+    const row = screen.getByRole('tablist', { name: 'Terminals' });
+    expect(within(row).queryAllByRole('group')).toEqual([]);
   });
 });
 

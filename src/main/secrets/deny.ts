@@ -88,3 +88,74 @@ export function opencodePermission(paths: string[]): {
       for (const c of PRINTERS) bash[`${c} ${quoted(p)}*`] = 'deny';
   return { read, bash };
 }
+
+/** A folder without trailing separators (`C:\` keeps its root). */
+const bare = (folder: string) => folder.replace(/(?<=[^\\/:])[\\/]+$/, '');
+
+/**
+ * Claude Code `permissions.deny` rules that keep its edit tools out of each folder: `Edit(//<posix>/**)`, escaped as
+ * `denyRulesFor` escapes a Read path (Claude's Edit rule covers Write and NotebookEdit too).
+ */
+export function editDenyRulesFor(folders: string[]): string[] {
+  return folders.map((f) => `Edit(/${gitignoreEscape(posix(bare(f)))}/**)`);
+}
+
+/** OpenCode `permission.edit` entries for the same folders: absolute globs on forward slashes. */
+export function opencodeEditPermission(
+  folders: string[],
+): Record<string, 'deny'> {
+  const edit: Record<string, 'deny'> = {};
+  for (const f of folders) edit[`${bare(f).replace(/\\/g, '/')}/**`] = 'deny';
+  return edit;
+}
+
+/** A `copy:` entry of a repository's `.shellie.yml`; `dir` when it is a folder. */
+export type CopyEntry = { path: string; dir: boolean };
+
+/** An entry inside a worktree on forward slashes, without `./` or a trailing slash; null when it leaves the worktree. */
+const insideEntry = (entry: string): string | null => {
+  const p = entry
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '')
+    .replace(/\/+$/, '');
+  if (!p || isAbsolute(p) || p.split('/').includes('..')) return null;
+  return p;
+};
+
+/** Each usable entry with its glob suffix. */
+const copyBodies = (entries: CopyEntry[]) =>
+  entries.flatMap((e) => {
+    const p = insideEntry(e.path);
+    return p ? [{ p, dir: e.dir }] : [];
+  });
+
+/**
+ * Claude Code `Read` deny rules for the files `shellie use` copies into a worktree of a task folder, set at a tab's
+ * start: `//<taskFolder>/*\/<entry>` (a folder with `/**`), so a worktree made later is covered. A file also gets
+ * the print-command rules.
+ */
+export function taskFolderCopyDenyRules(
+  taskFolder: string,
+  entries: CopyEntry[],
+): string[] {
+  const shown = posix(bare(taskFolder));
+  const folder = gitignoreEscape(shown);
+  return copyBodies(entries).flatMap(({ p, dir }) => [
+    `Read(/${folder}/*/${gitignoreEscape(p)}${dir ? '/**' : ''})`,
+    // A file also gets the print commands, as `denyRulesFor` gives them.
+    ...(dir
+      ? []
+      : PRINTERS.map((c) => `Bash(${c} ${quoted(`${shown}/*/${p}`)}:*)`)),
+  ]);
+}
+
+/** OpenCode `read` deny patterns for the same files: absolute globs on forward slashes. */
+export function taskFolderCopyTargets(
+  taskFolder: string,
+  entries: CopyEntry[],
+): string[] {
+  const folder = bare(taskFolder).replace(/\\/g, '/');
+  return copyBodies(entries).map(
+    ({ p, dir }) => `${folder}/*/${p}${dir ? '/**' : ''}`,
+  );
+}

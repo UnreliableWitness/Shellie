@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -33,6 +34,43 @@ describe('DocsWatcher', () => {
       events.flatMap((e) => e.paths).some((p) => p.startsWith('node_modules')),
     ).toBe(false);
   });
+  it("reports a task folder's task.md outside the worktree as its listed path when it is rewritten", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const home = path.join(folder, 'web');
+    mkdirSync(home);
+    mkdirSync(path.join(folder, '.shellie'));
+    const file = path.join(folder, '.shellie', 'task.md');
+    writeFileSync(file, '# old');
+    const events: string[][] = [];
+    const w = new DocsWatcher((_t, paths) => events.push(paths), 50);
+    expect(w.start('t1', home, { file, as: '.shellie/task.md' })).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    // As writeBrief writes it.
+    await fs.writeFile(file, '# new', 'utf8');
+    await waitFor(() => events.flat().includes('.shellie/task.md'));
+    w.stopAll();
+    expect(events.flat()).toContain('.shellie/task.md');
+  });
+
+  it('follows task.md also when the Changes view started the shared watcher first, without it', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const home = path.join(folder, 'web');
+    mkdirSync(home);
+    mkdirSync(path.join(folder, '.shellie'));
+    const file = path.join(folder, '.shellie', 'task.md');
+    writeFileSync(file, '# old');
+    const events: string[][] = [];
+    const w = new DocsWatcher((_t, paths) => events.push(paths), 50);
+    // review:watch first, then docs:watch on the same target.
+    expect(w.start('t1', home)).toBe(true);
+    expect(w.start('t1', home, { file, as: '.shellie/task.md' })).toBe(true);
+    await new Promise((r) => setTimeout(r, 100));
+    await fs.writeFile(file, '# new', 'utf8');
+    await waitFor(() => events.flat().includes('.shellie/task.md'));
+    w.stopAll();
+    expect(events.flat()).toContain('.shellie/task.md');
+  });
+
   it('stopTask stops every target of the task and no other', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
     const stopped: string[] = [];

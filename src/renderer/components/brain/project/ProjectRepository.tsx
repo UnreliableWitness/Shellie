@@ -66,6 +66,7 @@ export function ProjectRepository({
   onLeaveOut,
   suggestions,
   fetch,
+  folder,
 }: {
   repo: ProjectViewRepository;
   /** What is shown: the person's edit, else the view's facts; null for a broken page. */
@@ -92,6 +93,8 @@ export function ProjectRepository({
   suggestions?: ReactNode;
   /** Its fetch: Fetch, its progress, Let Shellie keep it (`RepositoryFetch`); shown under the card's head. */
   fetch?: ReactNode;
+  /** "Use another folder" (`UseAnotherFolder`), for a repository that is on this computer. */
+  folder?: ReactNode;
 }) {
   const id = useId();
   // Where focus goes after a need row is added (its Tool field) or removed (Add a need).
@@ -154,6 +157,7 @@ export function ProjectRepository({
         )}
       </div>
       {fetch}
+      {folder}
 
       {repo.state !== 'broken' &&
         facts &&

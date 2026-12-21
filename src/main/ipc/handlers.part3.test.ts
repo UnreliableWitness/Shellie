@@ -120,6 +120,8 @@ describe('recoverInterruptedTasks', () => {
       worktreePath: '/w',
       baseRef: 'main',
       baseSha: null,
+      taskFolder: null,
+      repoCommits: {},
       openPeriods: [],
       time: null,
       setup: {

@@ -52,6 +52,7 @@ import { HtmlViewTab } from './HtmlViewTab';
 import {
   activeHome,
   activeWorkspaces,
+  HOME_ID,
   hasNoRepo,
   parseDocsTarget,
   repoColor,
@@ -71,7 +72,11 @@ import { EnvironmentMenu } from './secrets/EnvironmentMenu';
 import { CleanWorktreeCommand } from './secrets/CleanWorktreeCommand';
 import { ENVIRONMENT_LABEL } from '../../shared/secrets';
 import { TaskBarMenu } from './TaskBarMenu';
-import { WorkspaceCommands, WorkspaceChips } from './WorkspaceChips';
+import {
+  UseRepositoryMenu,
+  WorkspaceCommands,
+  WorkspaceChips,
+} from './WorkspaceChips';
 
 const SCAN_MS = 120000;
 const MARKDOWN = /\.(md|markdown)$/i;
@@ -143,6 +148,33 @@ const VIEW_TABS: Record<
     shortcut: { code: 'KeyB', shift: true },
   },
 };
+
+/**
+ * The task's terminals per repository, in the order of its workspaces, for a task-folder task with more than one; a
+ * terminal of no workspace still in the task goes with the first. One workspace, or a task made before task folders:
+ * one group without a name, in the task's order.
+ */
+export function tabGroups(
+  taskFolder: string | null,
+  terminals: TerminalDef[],
+  inTask: WorkspaceView[],
+  named: { id: string; name: string }[],
+): { id: string; name: string | null; terminals: TerminalDef[] }[] {
+  if (!taskFolder || inTask.length < 2)
+    return [{ id: 'all', name: null, terminals }];
+  const first = inTask[0].id;
+  const of = (t: TerminalDef) => {
+    const w = t.workspaceId ?? HOME_ID;
+    return inTask.some((x) => x.id === w) ? w : first;
+  };
+  return inTask
+    .map((w) => ({
+      id: w.id,
+      name: named.find((n) => n.id === w.id)?.name ?? w.branch,
+      terminals: terminals.filter((t) => of(t) === w.id),
+    }))
+    .filter((g) => g.terminals.length > 0);
+}
 
 const folderName = (p: string) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p;
 
@@ -613,102 +645,140 @@ export const TerminalTabs = memo(function TerminalTabs({
       {/* First: the tab row is the window's title bar, and only it keeps clear of the window controls. */}
       <div className="taskbar">
         <div className="tabs">
+          {/* The terminals scroll in their own row; the view tabs after it always stay in sight. */}
           <div
-            ref={tabrow}
             role="tablist"
             aria-label="Terminals"
-            className="tabrow"
+            className="tabrow-all"
             onDoubleClick={(e) => {
-              if (ready && e.target === e.currentTarget) toggleFocus();
+              const t = e.target as HTMLElement;
+              if (
+                ready &&
+                (t === e.currentTarget ||
+                  t.classList.contains('tabrow') ||
+                  t.classList.contains('tabrow-views'))
+              )
+                toggleFocus();
             }}
           >
-            {inFocus && (
-              <span className="tabrow-brand">
-                <MindMark size={14} />
-                <span className="mono">{task.workItem?.id ?? task.name}</span>
-              </span>
-            )}
-            {task.terminals.map((t) => (
-              <ClosableTab
-                key={t.id}
-                selected={active === t.id}
-                label={t.label}
-                onSelect={() => setTab(task.id, t.id)}
-                onClose={() => void closeTerminal(t.id)}
-              >
-                {t.label}
-                {(t.kind === 'shell' || t.kind === 'run') &&
-                  task.environment !== 'development' && (
-                    <span
-                      className={`tab-env tab-env-${task.environment}`}
-                    >{` · ${ENVIRONMENT_LABEL[task.environment]}`}</span>
-                  )}
-                {attention[t.id] && <AttentionDot entry={attention[t.id]} />}
-              </ClosableTab>
-            ))}
-            {views.map((v) => (
-              <ClosableTab
-                key={v.id}
-                selected={active === v.id}
-                label={v.name}
-                title={v.path}
-                onSelect={() => setTab(task.id, v.id)}
-                onClose={() => closeView(task.id, v.id)}
-              >
-                <Globe16Regular aria-hidden="true" />
-                {v.name}
-              </ClosableTab>
-            ))}
-            {brainTerm && (
-              <ClosableTab
-                selected={active === brainTerm.id}
-                label={`${brain?.name ?? 'Brain'} brain terminal`}
-                onSelect={() => setTab(task.id, brainTerm.id)}
-                onClose={closeBrainTerminal}
-              >
-                {`${brain?.name ?? 'Brain'} brain terminal`}
-              </ClosableTab>
-            )}
-            {/* Changes and Usage stay; the other views open on demand (the task menu, the palette, a shortcut) and stay until closed. */}
-            {viewTabs.map((tab) => {
-              const v = VIEW_TABS[tab];
-              const isNew =
-                (tab === USAGE_TAB && unseen) ||
-                (tab === DOCS_TAB && docsUnseen) ||
-                (tab === BRAIN_TAB && answerUnseen);
-              const count = tab === CHANGES_TAB ? changeCount : 0;
-              return (
+            <div ref={tabrow} className="tabrow">
+              {inFocus && (
+                <span className="tabrow-brand">
+                  <MindMark size={14} />
+                  <span className="mono">{task.workItem?.id ?? task.name}</span>
+                </span>
+              )}
+              {tabGroups(
+                task.taskFolder,
+                task.terminals,
+                inTask,
+                workspaces,
+              ).map((g) => {
+                const tabs = g.terminals.map((t) => (
+                  <ClosableTab
+                    key={t.id}
+                    selected={active === t.id}
+                    label={t.label}
+                    onSelect={() => setTab(task.id, t.id)}
+                    onClose={() => void closeTerminal(t.id)}
+                  >
+                    {t.label}
+                    {(t.kind === 'shell' || t.kind === 'run') &&
+                      task.environment !== 'development' && (
+                        <span
+                          className={`tab-env tab-env-${task.environment}`}
+                        >{` · ${ENVIRONMENT_LABEL[task.environment]}`}</span>
+                      )}
+                    {attention[t.id] && (
+                      <AttentionDot entry={attention[t.id]} />
+                    )}
+                  </ClosableTab>
+                ));
+                // One repository: the tabs as they always were. Several: each repository's under its name.
+                return g.name === null ? (
+                  tabs
+                ) : (
+                  <div
+                    key={g.id}
+                    role="group"
+                    aria-label={g.name}
+                    className="tab-group"
+                  >
+                    <span className="tab-group-name" aria-hidden="true">
+                      {g.name}
+                    </span>
+                    <span className="tab-group-tabs">{tabs}</span>
+                  </div>
+                );
+              })}
+              {views.map((v) => (
                 <ClosableTab
-                  key={tab}
-                  selected={active === tab}
-                  label={v.label}
-                  pinned={PINNED_TABS.has(tab)}
-                  ariaLabel={
-                    isNew
-                      ? `${v.label}, ${v.newWord}`
-                      : count
-                        ? `${v.label}, ${count} files`
-                        : v.label
-                  }
-                  title={
-                    v.shortcut && shortcutLabel(v.shortcut, modKey)
-                      ? `${v.label} (${shortcutLabel(v.shortcut, modKey)})`
-                      : undefined
-                  }
-                  onSelect={() => {
-                    if (tab === BRAIN_TAB && active !== BRAIN_TAB)
-                      trackBrain('tab');
-                    setTab(task.id, tab);
-                  }}
-                  onClose={() => closeTab(task.id, tab)}
+                  key={v.id}
+                  selected={active === v.id}
+                  label={v.name}
+                  title={v.path}
+                  onSelect={() => setTab(task.id, v.id)}
+                  onClose={() => closeView(task.id, v.id)}
                 >
-                  {v.icon}
-                  {v.label}
-                  {count ? <span className="pivot-count">{count}</span> : null}
-                  {isNew && <span className="tab-new" aria-hidden="true" />}
+                  <Globe16Regular aria-hidden="true" />
+                  {v.name}
                 </ClosableTab>
-              );
-            })}
+              ))}
+              {brainTerm && (
+                <ClosableTab
+                  selected={active === brainTerm.id}
+                  label={`${brain?.name ?? 'Brain'} brain terminal`}
+                  onSelect={() => setTab(task.id, brainTerm.id)}
+                  onClose={closeBrainTerminal}
+                >
+                  {`${brain?.name ?? 'Brain'} brain terminal`}
+                </ClosableTab>
+              )}
+            </div>
+            <div className="tabrow-views">
+              {/* Changes and Usage stay; the other views open on demand (the task menu, the palette, a shortcut) and stay until closed. */}
+              {viewTabs.map((tab) => {
+                const v = VIEW_TABS[tab];
+                const isNew =
+                  (tab === USAGE_TAB && unseen) ||
+                  (tab === DOCS_TAB && docsUnseen) ||
+                  (tab === BRAIN_TAB && answerUnseen);
+                const count = tab === CHANGES_TAB ? changeCount : 0;
+                return (
+                  <ClosableTab
+                    key={tab}
+                    selected={active === tab}
+                    label={v.label}
+                    pinned={PINNED_TABS.has(tab)}
+                    ariaLabel={
+                      isNew
+                        ? `${v.label}, ${v.newWord}`
+                        : count
+                          ? `${v.label}, ${count} files`
+                          : v.label
+                    }
+                    title={
+                      v.shortcut && shortcutLabel(v.shortcut, modKey)
+                        ? `${v.label} (${shortcutLabel(v.shortcut, modKey)})`
+                        : undefined
+                    }
+                    onSelect={() => {
+                      if (tab === BRAIN_TAB && active !== BRAIN_TAB)
+                        trackBrain('tab');
+                      setTab(task.id, tab);
+                    }}
+                    onClose={() => closeTab(task.id, tab)}
+                  >
+                    {v.icon}
+                    {v.label}
+                    {count ? (
+                      <span className="pivot-count">{count}</span>
+                    ) : null}
+                    {isNew && <span className="tab-new" aria-hidden="true" />}
+                  </ClosableTab>
+                );
+              })}
+            </div>
           </div>
           {/* Outside the scrolling row, so it never scrolls out of sight (#215). */}
           <NewTerminalMenu
@@ -724,6 +794,7 @@ export const TerminalTabs = memo(function TerminalTabs({
         <span className="taskbar-grip" aria-hidden="true" />
         <div className="taskbar-right">
           <WorkspaceChips task={task} />
+          <UseRepositoryMenu task={task} />
           <CostButton taskId={task.id} />
           {/* Its place in the row is where the environment menu opens. */}
           {ready && !noRepo && <EnvironmentMenu task={task} offers={visible} />}

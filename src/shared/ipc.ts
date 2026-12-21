@@ -1,3 +1,4 @@
+import type { ProjectRepository } from './proposedRepository';
 import type { CostExport, CostReport, CostReportQuery } from './costReport';
 import type { GithubSignInState } from './githubApp';
 import type { AskProgress, DreamAskEnded } from './askProgress';
@@ -238,6 +239,18 @@ export type Channels = {
   'repos:acceptRemote': {
     args: [id: string, identity: string | null];
     result: Repo;
+  };
+  /**
+   * "Use another folder": the repository's record (same id) now points at `folder`. Refused, with a sentence, while
+   * an open task has a workspace of it, and when the folder's address is not the repository's. The old folder stays.
+   */
+  'repos:usePath': {
+    args: [repoId: string, folder: string, o?: { acceptFork?: string }];
+    /**
+     * `fork`: the folder's address, when it looks like a fork of the repository; call again with `acceptFork` set to
+     * it to use the folder anyway (main accepts only while the folder still has that address).
+     */
+    result: { ok: true } | { ok: false; reason: string; fork?: string };
   };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
@@ -689,7 +702,8 @@ export type Channels = {
   'tasks:retryCleanup': { args: [taskId: string]; result: boolean };
   'tasks:finish': {
     args: [taskId: string, options: FinishOptions];
-    result: void;
+    /** Finish of several workspaces says what it could not do beyond the Finish itself (no failure). */
+    result: { warnings: string[] } | void;
   };
   /** What Discard would lose (#124): per workspace its commits no remote has and its uncommitted files. */
   'tasks:discardChecks': { args: [taskId: string]; result: DiscardChecks };
@@ -712,6 +726,31 @@ export type Channels = {
   'tasks:addWorkspace': {
     args: [taskId: string, folder: string];
     result: Workspace;
+  };
+  /**
+   * `shellie use` from a button: makes a worktree of the project's repository `repoId` in the task folder, on the
+   * task's branch, with its setup; `already` when the task has it. Refused with one sentence (see useRepository.ts).
+   */
+  'tasks:useRepository': {
+    args: [taskId: string, repoId: string];
+    /** `setupTab`: the run tab its setup commands run in, when they were started. */
+    result: { path: string; already: boolean; setupTab?: string };
+  };
+  /**
+   * Where a new task would be made now, for New task's Folder line: the home worktree in a new task folder for a
+   * task of a project, else beside the repository (or the scratch folder for no repository). Writes and reserves nothing.
+   */
+  'tasks:folderPreview': {
+    args: [repoId: string | null, connectionId: string | null, slug: string];
+    result: string;
+  };
+  /**
+   * The project's repositories for "Use another repository" on a task: role from the brain's pages, whether it is on
+   * this computer, and whether the task has it. Empty for a task with no project. Reads only.
+   */
+  'tasks:projectRepositories': {
+    args: [taskId: string];
+    result: (ProjectRepository & { inTask: boolean })[];
   };
   /** Drops an extra workspace from the task; its worktree and branch stay on disk. */
   'tasks:removeWorkspace': {
@@ -1257,6 +1296,14 @@ export type Channels = {
       o?: { fresh?: boolean; kept?: boolean; brainId?: string },
     ];
     result: ProjectReport | null;
+  };
+  /**
+   * The repositories of the connection's project with their role from its brain's pages, so New task can propose the
+   * one a work item belongs to. Reads only; empty when the connection has none.
+   */
+  'project:repositories': {
+    args: [connectionId: string];
+    result: ProjectRepository[];
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };

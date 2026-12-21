@@ -57,6 +57,8 @@ const isJson = (contentType: string | undefined) =>
 
 /** A `shellie run` request is a name and its arguments. */
 const RUN_LIMIT = 1024 * 1024;
+/** A `shellie use` request is one repository name. */
+const USE_LIMIT = 16 * 1024;
 
 const RunPostSchema = z.object({
   name: z.string().max(200),
@@ -66,9 +68,15 @@ const RunPostSchema = z.object({
 });
 
 /** The run route's side of RunHub. */
-const ROUTES = new Set(['/v1/logs', '/v1/metrics', '/v1/attention', '/v1/run']);
+const ROUTES = new Set([
+  '/v1/logs',
+  '/v1/metrics',
+  '/v1/attention',
+  '/v1/run',
+  '/v1/use',
+]);
 
-export type RunRoute = Pick<RunHub, 'taskFor' | 'names' | 'start'>;
+export type RunRoute = Pick<RunHub, 'taskFor' | 'names' | 'start' | 'use'>;
 type Status = { listening: boolean; port: number; error: string | null };
 
 /**
@@ -146,6 +154,8 @@ export class UsageReceiver {
     });
     if (path === '/v1/run' && this.runs !== undefined)
       return this.handleRun(req, res, this.runs);
+    if (path === '/v1/use' && this.runs !== undefined)
+      return this.handleUse(req, res, this.runs);
     const headers = {
       contentType: header(req.headers['content-type']),
       contentEncoding: header(req.headers['content-encoding']),
@@ -427,6 +437,76 @@ export class UsageReceiver {
           out('Shellie could not run the command\n');
           end(1);
         });
+    });
+  }
+
+  /**
+   * `shellie use <repo>`: a form with `repo`, the bearer token says which task (a wrong one is 403). The answer
+   * streams the progress lines, then the path, and ends with the line `\0exit:<code>`.
+   */
+  private handleUse(
+    req: IncomingMessage,
+    res: ServerResponse,
+    runs: RunRoute,
+  ): void {
+    const fail = (status: number, text: string) => {
+      req.resume();
+      if (res.headersSent) return;
+      res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(text ? `${text}\n` : '');
+    };
+    const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const taskId = auth ? runs.taskFor(auth[1]!) : null;
+    if (taskId === null) return fail(403, '');
+    if (req.method !== 'POST') return fail(405, 'Use POST');
+    const type = (req.headers['content-type'] ?? '').toLowerCase();
+    if (!type.startsWith('application/x-www-form-urlencoded'))
+      return fail(415, 'Send a form');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooBig = false;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > USE_LIMIT) {
+        tooBig = true;
+        fail(413, 'Too large');
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (tooBig) return;
+      const repo = new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
+        .get('repo')
+        ?.trim();
+      if (!repo || repo.length > 200)
+        return fail(400, 'Usage: shellie use <repo>');
+      let ended = false;
+      let last = '\n';
+      res.writeHead(200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      const out = (chunk: string) => {
+        if (ended || chunk === '' || res.destroyed) return;
+        last = chunk;
+        res.write(chunk);
+      };
+      const end = (code: number) => {
+        if (ended || res.destroyed) return;
+        ended = true;
+        res.end(`${last.endsWith('\n') ? '' : '\n'}${RUN_EXIT}${code}\n`);
+      };
+      const ac = new AbortController();
+      res.on('close', () => {
+        if (!ended) ac.abort();
+      });
+      runs.use(taskId, repo, out, ac.signal).then(end, () => {
+        out('Shellie could not use that repository\n');
+        end(1);
+      });
     });
   }
 }

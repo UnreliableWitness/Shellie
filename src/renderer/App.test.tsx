@@ -31,6 +31,8 @@ const task: TaskView = {
   worktreePath: '/w/a',
   baseRef: 'origin/main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'ready',

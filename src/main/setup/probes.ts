@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { AgentId } from '../../shared/agents';
+import { withTimeout } from '../async';
 import type { SetupCheck } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
 import type { ProbeRunner } from '../services/agentDetector';
@@ -10,6 +11,8 @@ export type ProbeDeps = {
   findGit: () => string | null;
   readFile: (p: string) => Promise<string | null>;
   home: string;
+  /** How long an agent's sign-in probe may take; AGENT_SIGN_IN_LIMIT_MS when absent (tests make it short). */
+  signInLimitMs?: number;
 };
 
 type Result = Omit<SetupCheck, 'needed'>;
@@ -204,10 +207,22 @@ function parseAuthStatus(text: string): Record<string, unknown> | null {
   return null;
 }
 
-export async function probeAgentSignIn(
-  d: ProbeDeps,
-  id: AgentId,
-): Promise<SignIn> {
+/**
+ * The most an agent's sign-in probe may take. A CLI that waits for input (or a profile that starts a shell) can keep
+ * its output open after the runner's own time limit killed the process, and the whole check would wait forever.
+ */
+export const AGENT_SIGN_IN_LIMIT_MS = 10_000;
+
+/** An agent's sign-in; "could not be checked" (unknown) when it takes longer than the limit. */
+export function probeAgentSignIn(d: ProbeDeps, id: AgentId): Promise<SignIn> {
+  return withTimeout(
+    readAgentSignIn(d, id),
+    d.signInLimitMs ?? AGENT_SIGN_IN_LIMIT_MS,
+    () => UNKNOWN,
+  );
+}
+
+async function readAgentSignIn(d: ProbeDeps, id: AgentId): Promise<SignIn> {
   if (id === 'claude') {
     const r = await attempt(
       d,

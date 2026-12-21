@@ -2289,6 +2289,21 @@ export class AdoClient {
     return toRawPr(data, path);
   }
 
+  /** Rewrites a pull request's description. */
+  async updatePullRequestDescription(
+    project: string,
+    repositoryId: string,
+    id: number,
+    description: string,
+  ): Promise<void> {
+    await this.send<unknown>(
+      'PATCH',
+      `${prPath(project, repositoryId)}/${id}?${API}`,
+      { description },
+      { write: true, code: true },
+    );
+  }
+
   async pullRequest(
     project: string,
     repositoryId: string,

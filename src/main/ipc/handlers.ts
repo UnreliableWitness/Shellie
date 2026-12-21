@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readRemote } from '../projects/remotes';
+import { repointRepo } from '../projects/repoint';
 import { isInstallPage } from '../setup/installPages';
 import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
@@ -8,6 +9,18 @@ import {
   type ProjectHandlers,
 } from '../projects/projectHandlers';
 import { connectionInUse } from '../projects/connectionInUse';
+import {
+  isInsideWorkspaces,
+  taskFolderName,
+  taskFolderPath,
+  taskRepositoryFolderName,
+} from '../projects/projectFolder';
+import { taskFileOf } from '../docs/worktreeFiles';
+import {
+  type BriefRepository,
+  briefRepositories,
+  newRepoCommits,
+} from '../projects/briefRepositories';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -40,7 +53,15 @@ import {
   storedNames,
   trackedIn,
 } from '../secrets/status';
-import { denyRulesFor, denyTargets, inWorktree } from '../secrets/deny';
+import {
+  denyRulesFor,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
+  type CopyEntry,
+  denyTargets,
+  editDenyRulesFor,
+  inWorktree,
+} from '../secrets/deny';
 import {
   buildImportPlan,
   importSecrets,
@@ -67,7 +88,10 @@ import type {
 } from '../../shared/ipc';
 import {
   claudeContext,
+  NO_REPO_TASK_MD_NOTE,
+  renderBranch,
   renderTaskMd,
+  TASK_MD_NOTE,
   taskSlug,
   withItemState,
 } from '../../shared/naming';
@@ -85,6 +109,18 @@ import {
   claudeSessionFile,
 } from '../services/claudeSessions';
 import { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
+import {
+  matchRepository,
+  notInProject,
+  projectRepositories,
+  rewriteBriefHead,
+  UseFailed,
+  UseRefused,
+  useBaseRef,
+  useRefusal,
+  type ProjectRepositories,
+  type UseTarget,
+} from '../workspaces/useRepository';
 import type {
   Connection,
   ConnectionInput,
@@ -106,6 +142,7 @@ import type {
   SetupSummary,
   TaskView,
   TerminalDef,
+  Workspace,
   WorkItemRef,
   WorkItemTypeMeta,
   WorkspaceAction,
@@ -114,6 +151,7 @@ import type {
 import { EnvironmentSchema } from '../../shared/types';
 import { appliedStartSettings, startOf } from '../../shared/startSettings';
 import type { StartSettings } from '../../shared/types';
+import type { ProjectRepository } from '../../shared/proposedRepository';
 import {
   buildSetupSummary,
   setupAgents,
@@ -136,7 +174,7 @@ import {
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
-import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
+import { folderPaths, isInside, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import {
   CostServerError,
@@ -281,7 +319,11 @@ import type { UsageStore } from '../usage/UsageStore';
 import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
-import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
+import {
+  removeTaskFolder,
+  removeWorkspace,
+  WorktreeCleanup,
+} from '../services/worktreeCleanup';
 import { dayKey } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
@@ -303,6 +345,7 @@ import {
   connectionProject,
   contextBrain,
   taskBrainOf,
+  connectionIsGithub,
   withoutContext,
   closeLine,
 } from '../brain/context';
@@ -383,10 +426,19 @@ export type Services = {
    */
   dataRoot?: string;
   /**
+   * `<dataRoot>/workspaces/<project>`, the connection's project folder, made on disk (main: `FetchQueue.projectFolder`);
+   * null when the connection is gone. Absent: new tasks keep the layout from before task folders.
+   */
+  projectFolder?: (connectionId: string) => Promise<string | null>;
+  /** The path `projectFolder` would give, writing nothing (main: `FetchQueue.projectFolderPath`); for previews. */
+  projectFolderPath?: (connectionId: string) => Promise<string | null>;
+  /**
    * Why something else that runs git in a repository uses it now (main: a bot's run of its project), else null: a
    * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
    */
   repoBusy?: (repo: Repo) => string | null;
+  /** The identity the project's repository page gives a repository ("Use another folder" checks a new folder with it). */
+  repoPageIdentity?: (repo: Repo) => Promise<string | null>;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -444,6 +496,8 @@ export type Services = {
       denyPaths?: string[];
       brainDir?: string;
       worktrees?: string[];
+      /** A task-folder task's folders: those its agents may read, and those they may not edit. */
+      folders?: { read: string[]; denyEdit: string[] };
       context?: string;
       /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
       brainAgent?: OpencodeBrainAgent;
@@ -525,9 +579,14 @@ export type Services = {
   /**
    * The settings file Claude Code tabs pass with --settings to pick a theme that suits the scheme on screen
    * (main: claudeTheme.ts), null to leave the user's theme; absent in tests. `deny`: Claude Code permission rules
-   * for the task's untracked secret files, merged into the same file.
+   * for the task's untracked secret files (and, in a task folder, the folders it may not edit), merged into the
+   * same file. `additionalDirectories`: the folders a task-folder task's agents may read (never on the command
+   * line, for Windows' command line length).
    */
-  claudeThemeSettings?: (deny?: string[]) => string | null;
+  claudeThemeSettings?: (o: {
+    deny?: string[];
+    additionalDirectories?: string[];
+  }) => string | null;
   /**
    * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
    * could not be written. Absent in most tests: the tab then starts without the agent.
@@ -1278,9 +1337,23 @@ export function createHandlers(s: Services): Handlers {
 
   const setupStates = new Map<string, SetupState>();
   const inFlight = new Set<string>();
+  /** Tasks a `shellie use` is adding a repository to now; it holds no claim, so tabs and `shellie run` go on. */
+  const usingRepository = new Set<string>();
+  /** The claims (by action) refused while a `shellie use` runs: they change or remove the task's worktrees. */
+  const WAITS_FOR_USE = new Set([
+    'finish',
+    'discard',
+    'reopen',
+    'retry the setup of',
+    'cancel the setup of',
+  ]);
 
   /** Synchronous guard: call before the first await of an operation that changes a task's status. */
   const claim = (taskId: string, allowed: TaskStatus[], action: string) => {
+    if (usingRepository.has(taskId) && WAITS_FOR_USE.has(action))
+      throw new Error(
+        'A repository is being added to this task. Try again when it is done.',
+      );
     const status = taskById(taskId).status;
     if (!allowed.includes(status))
       throw new Error(`Cannot ${action} a task that is ${status}`);
@@ -1376,8 +1449,11 @@ export function createHandlers(s: Services): Handlers {
         if (t.status === 'done' || !t.workItem) continue;
         const connectionId = taskConnectionId(t, repos);
         if (!connectionId) continue;
+        // A GitHub item's place is its repository: its brain is the connection's project's (as taskBrainOf).
         const project =
-          t.workItem.project || s.connections.find(connectionId)?.project;
+          (!connectionIsGithub(s.connections, connectionId) &&
+            t.workItem.project) ||
+          s.connections.find(connectionId)?.project;
         if (project)
           out.push({
             connectionId,
@@ -1477,12 +1553,19 @@ export function createHandlers(s: Services): Handlers {
    * (no network).
    */
   const projectOf = (id: string) => connectionProject(s.connections, id);
+  const isGithub = (id: string) => connectionIsGithub(s.connections, id);
   const summaryBrain = (
     connectionId: string | null,
     workItem: WorkItemRef | null,
   ): string | null =>
     contextBrain(
-      taskBrainOf(brain.store, connectionId, workItem?.project, projectOf),
+      taskBrainOf(
+        brain.store,
+        connectionId,
+        workItem?.project,
+        projectOf,
+        isGithub,
+      ),
     )?.name ?? null;
   /**
    * The brain of a task's work item project (else its connection's: for refs from before the project was stored,
@@ -1494,11 +1577,13 @@ export function createHandlers(s: Services): Handlers {
       taskConnectionId(task, s.repos.list()),
       task.workItem?.project,
       projectOf,
+      isGithub,
     );
 
   /** Finished tasks' worktree folders a process still held at Finish, retried until they are gone (#115). */
   const cleanup = new WorktreeCleanup({
     git: s.git,
+    ...(s.dataRoot ? { root: s.dataRoot } : {}),
     tasks: () => s.store.state.tasks,
     claim: (id) => {
       if (inFlight.has(id)) return false;
@@ -1541,10 +1626,26 @@ export function createHandlers(s: Services): Handlers {
         now: Date.now,
         managed: (p) =>
           s.repos.list().some((r) => r.managed && samePath(r.path, p)),
+        ...(s.dataRoot ? { root: s.dataRoot } : {}),
       },
     );
     if (left) tel.event('cleanup.deferred', { code: left.code });
     return left;
+  };
+
+  /** Where a task's task.md is: in its task folder, else in its worktree. */
+  const taskFile = (task: Pick<Task, 'taskFolder' | 'worktreePath'>): string =>
+    taskFileOf(task);
+
+  /**
+   * Deletes the folder of a task without a repository: its task folder (only below `<dataRoot>/workspaces`), or its
+   * scratch folder for a task made before task folders. Throws what `fs.rm` throws.
+   */
+  const removeNoRepoFolder = async (task: Task): Promise<void> => {
+    if (task.taskFolder === null)
+      return fs.rm(task.worktreePath, { recursive: true, force: true });
+    if (s.dataRoot && isInsideWorkspaces(s.dataRoot, task.taskFolder))
+      await fs.rm(task.taskFolder, { recursive: true, force: true });
   };
 
   /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
@@ -1797,6 +1898,115 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
+   * The registered repositories of a task folder's project and those its workspaces use (a managed clone of another
+   * connection included).
+   */
+  const taskFolderRepos = (task: Task): Repo[] => {
+    const connectionId =
+      task.connectionId ??
+      (task.repoId ? (s.repos.find(task.repoId)?.connectionId ?? null) : null);
+    const workspaceRepos = new Set(activeWorkspaces(task).map((w) => w.repoId));
+    return s.repos
+      .list()
+      .filter(
+        (r) =>
+          (connectionId && r.connectionId === connectionId) ||
+          workspaceRepos.has(r.id),
+      );
+  };
+
+  /** How long a tab's spawn waits for git to say which copy: entries a repository tracks. */
+  const LS_FILES_LIMIT_MS = 10_000;
+  /**
+   * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
+   * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
+   * is left out. Empty for a task made before task folders.
+   */
+  const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
+    if (!task.taskFolder) return [];
+    const lists = await Promise.all(
+      taskFolderRepos(task).map(async (r) =>
+        Promise.all(
+          (await copyOf(r.path)).map(async (entry) => ({
+            path: entry,
+            dir:
+              /[\\/]$/.test(entry) ||
+              (await fs
+                .stat(path.join(r.path, entry))
+                .then((st) => st.isDirectory())
+                .catch(() => false)),
+          })),
+        ),
+      ),
+    );
+    const seen = new Set<string>();
+    const entries = lists.flat().filter((e) => {
+      const key = `${e.dir}:${e.path}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (entries.length === 0) return [];
+    // The glob covers every worktree of the folder: an entry one repository tracks (a file, or one inside a folder
+    // entry) would keep agents from that tracked file, so it is not denied. Read once per spawn, never kept, with a
+    // time limit: a repository git cannot read in time keeps every entry denied.
+    const tracked = await Promise.all(
+      taskFolderRepos(task).map((r) =>
+        s.git
+          .run(
+            r.path,
+            [
+              'ls-files',
+              '-z',
+              '--',
+              ...entries.map((e) => `:(literal)${e.path}`),
+            ],
+            { timeoutMs: LS_FILES_LIMIT_MS },
+          )
+          .then((out) => out.split('\0').filter(Boolean))
+          .catch(() => [] as string[]),
+      ),
+    );
+    const files = tracked.flat();
+    const norm = (p: string) =>
+      p
+        .replace(/\\/g, '/')
+        .replace(/^(\.\/)+/, '')
+        .replace(/\/+$/, '');
+    return entries.filter((e) => {
+      const p = norm(e.path);
+      return !files.some((f) => f === p || f.startsWith(`${p}/`));
+    });
+  };
+
+  /**
+   * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
+   * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
+   * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
+   * task folder stays readable. A folder that holds the task folder is never denied (a data folder inside a checkout).
+   */
+  const taskFolderAccess = (
+    task: Task,
+  ): { read: string[]; denyEdit: string[] } | null => {
+    const folder = task.taskFolder;
+    if (!folder) return null;
+    const own = taskFolderRepos(task).map((r) => r.path);
+    const unique = (list: string[]) =>
+      list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
+    const denyEdit = unique([
+      path.join(path.dirname(path.dirname(folder)), 'repos'),
+      ...own,
+    ]).filter((d) => !isInside(d, folder));
+    const outside = activeWorkspaces(task)
+      .map((w) => w.worktreePath)
+      .filter((p) => !isInside(folder, p) && existsSync(p));
+    return {
+      read: unique([folder, ...denyEdit.filter(existsSync), ...outside]),
+      denyEdit,
+    };
+  };
+
+  /**
    * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
    * session, starts it again when the user never sent a message (nothing was saved), or continues the latest
    * session in the worktree for tabs from before session ids.
@@ -1807,6 +2017,7 @@ export function createHandlers(s: Services): Handlers {
     resume = false,
     runNames?: string[],
     denyPaths: string[] = [],
+    copyEntries: CopyEntry[] = [],
   ): Command => {
     // The repo's own start command (#191); a repo removed since falls back to the default.
     const own = s.repos.find(
@@ -1814,10 +2025,14 @@ export function createHandlers(s: Services): Handlers {
     )?.agentCommands;
     if (def.kind === 'claude') {
       const cwd = terminalWorkspace(task, def).worktreePath;
-      const dirs = activeWorkspaces(task)
-        // A folder removed by hand would make Claude refuse to start.
-        .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
-        .flatMap((w) => ['--add-dir', w.worktreePath]);
+      // A task folder's folders go in the settings file instead of a flag per workspace.
+      const folders = taskFolderAccess(task);
+      const dirs = folders
+        ? []
+        : activeWorkspaces(task)
+            // A folder removed by hand would make Claude refuse to start.
+            .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
+            .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
       // The brain agent: a question about the project is answered in a conversation of its own.
@@ -1825,8 +2040,20 @@ export function createHandlers(s: Services): Handlers {
       const plugin =
         b && !own?.claude?.trim() ? (s.brainAgentPlugin?.(b) ?? null) : null;
       if (plugin) dirs.push('--plugin-dir', plugin);
+      const deny = denyRulesFor(denyPaths);
       const themeFile =
-        s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
+        s.claudeThemeSettings?.(
+          folders
+            ? {
+                deny: [
+                  ...deny,
+                  ...taskFolderCopyDenyRules(task.taskFolder!, copyEntries),
+                  ...editDenyRulesFor(folders.denyEdit),
+                ],
+                additionalDirectories: folders.read,
+              }
+            : { deny },
+        ) ?? null;
       const theme = themeFile ? ['--settings', themeFile] : [];
       if (resume && !def.sessionId)
         return s.platform.claudeCommand(
@@ -1918,6 +2145,8 @@ export function createHandlers(s: Services): Handlers {
   type TabSecrets = Awaited<ReturnType<typeof tabSecrets>> & {
     runNames?: string[];
     denyPaths?: string[];
+    /** A task folder's `copy:` entries, denied in every worktree of the folder. */
+    copyEntries?: CopyEntry[];
   };
 
   /** A worktree's deny targets, kept briefly so a task opening Claude and OpenCode walks each repo once. */
@@ -1988,12 +2217,16 @@ export function createHandlers(s: Services): Handlers {
     if (isAgentKind(def.kind)) {
       await leakWatch.prepare(task.id).catch(() => undefined);
       const runNames = await agentRunNames(task, def);
-      const denyPaths = await agentDenyPaths(task, def);
+      const [denyPaths, copyEntries] = await Promise.all([
+        agentDenyPaths(task, def),
+        taskFolderCopyEntries(task),
+      ]);
       return {
         env: {},
         def,
         ...(runNames ? { runNames } : {}),
         ...(denyPaths.length > 0 ? { denyPaths } : {}),
+        ...(copyEntries.length > 0 ? { copyEntries } : {}),
       };
     }
     try {
@@ -2046,6 +2279,7 @@ export function createHandlers(s: Services): Handlers {
         resume,
         secrets.runNames,
         secrets.denyPaths,
+        secrets.copyEntries,
       );
       // OpenCode's counterpart of Claude's --add-dir for the brain, given through its config.
       const brain = def.kind === 'opencode' ? brainToRead(task) : undefined;
@@ -2064,6 +2298,13 @@ export function createHandlers(s: Services): Handlers {
             )
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
+      const folders = def.kind === 'opencode' ? taskFolderAccess(task) : null;
+      const denyPaths = [
+        ...(secrets.denyPaths ?? []),
+        ...(folders && secrets.copyEntries
+          ? taskFolderCopyTargets(task.taskFolder!, secrets.copyEntries)
+          : []),
+      ];
       started = s.terminals.spawn({
         id: def.id,
         taskId: task.id,
@@ -2080,8 +2321,10 @@ export function createHandlers(s: Services): Handlers {
           ...s.terminalEnv?.(def, {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
-            ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
-            ...(brainDir ? { brainDir, worktrees: folderPaths(cwd) } : {}),
+            ...(denyPaths.length > 0 ? { denyPaths } : {}),
+            ...(brainDir || folders ? { worktrees: folderPaths(cwd) } : {}),
+            ...(brainDir ? { brainDir } : {}),
+            ...(folders ? { folders } : {}),
             ...(brain
               ? {
                   brainAgent: {
@@ -2220,6 +2463,8 @@ export function createHandlers(s: Services): Handlers {
           kind: spec.given,
           environment: spec.environment,
         }),
+      useRepository: (taskId, asked, out, signal) =>
+        useRepository(taskId, asked, out, signal),
     });
     s.terminals.on('data', (id, data) => runs.data(id, data));
     s.terminals.on('exit', (id, code) => runs.exit(id, code));
@@ -2610,6 +2855,7 @@ export function createHandlers(s: Services): Handlers {
         connectionId,
         (typeof learned === 'string' && learned) || task.workItem?.project,
         projectOf,
+        isGithub,
       ),
     );
     return b ? { id: b.id, name: b.name, path: b.path } : undefined;
@@ -2686,7 +2932,7 @@ export function createHandlers(s: Services): Handlers {
     } catch (e) {
       console.error('[brain] brain use not counted at finish', e);
     }
-    const taskMd = path.join(task.worktreePath, '.shellie', 'task.md');
+    const taskMd = taskFile(task);
     if (options.captureLessons) {
       // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.
       try {
@@ -2733,7 +2979,7 @@ export function createHandlers(s: Services): Handlers {
   const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
   const brainContext = async (
     b: NonNullable<SetupPlan['brain']>,
-    worktreePath: string,
+    taskFilePath: string,
   ): Promise<{ detail: string; warn: boolean }> => {
     let detail: string | null = null;
     let warn = false;
@@ -2752,17 +2998,15 @@ export function createHandlers(s: Services): Handlers {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    detail = await appendBrainContext(
-      b,
-      path.join(worktreePath, '.shellie', 'task.md'),
-      indexMd,
-      detail,
-    );
+    detail = await appendBrainContext(b, taskFilePath, indexMd, detail);
     return { detail, warn };
   };
 
   /** A task without a repo (#225): its scratch folder, task.md with the project's brain, and its tabs. */
-  const noRepoPlan = (task: Task): SetupPlan => {
+  const noRepoPlan = (
+    task: Task,
+    repositories?: BriefRepository[],
+  ): SetupPlan => {
     const defs = initialTerminals(task);
     const b = taskBrain(task);
     return {
@@ -2773,7 +3017,8 @@ export function createHandlers(s: Services): Handlers {
       baseRef: '',
       copy: [],
       commands: [],
-      taskMd: renderTaskMd(task),
+      taskMd: renderTaskMd(task, {}, undefined, repositories),
+      taskFilePath: taskFile(task),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
       updateWorkItem: false,
@@ -2840,15 +3085,19 @@ export function createHandlers(s: Services): Handlers {
   const buildPlan = async (
     task: Task,
   ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
-    if (task.repoId === null) return { plan: noRepoPlan(task) };
+    // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
+    // Read beside the work item and the config: a slow remote must not hold Start up twice.
+    const listing = briefListOf(task.id).catch(() => undefined);
+    if (task.repoId === null) return { plan: noRepoPlan(task, await listing) };
     const repo = s.repos.get(task.repoId);
-    const config = await s.loadConfig(repo.path);
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
-    // Side by side, so Start waits for the slower read and not for both.
-    const [details, read] = await Promise.all([
+    // Side by side, so Start waits for the slowest read and not for all of them.
+    const [config, details, read, repositories] = await Promise.all([
+      s.loadConfig(repo.path),
       workItemDetails(task, repo),
       reopening ? undefined : startRead(task, repo, startSettings),
+      listing,
     ]);
     const brainOfTask = await setupBrain(task, repo, details);
     const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
@@ -2866,7 +3115,7 @@ export function createHandlers(s: Services): Handlers {
     );
     const updateDetail = read?.detail;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
-      renderTaskMd(task, repoPaths, d);
+      renderTaskMd(task, repoPaths, d, repositories);
     const plan: SetupPlan = {
       taskId: task.id,
       repoId: repo.id,
@@ -2886,6 +3135,7 @@ export function createHandlers(s: Services): Handlers {
           : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
         : [],
       taskMd: taskMdOf(),
+      taskFilePath: taskFile(task),
       taskMdMovedTo: (state) =>
         taskMdOf(details && withItemState(details, state)),
       startTerminalsLabel:
@@ -3060,7 +3310,7 @@ export function createHandlers(s: Services): Handlers {
         },
         ...(plan.brain
           ? {
-              brainContext: () => brainContext(plan.brain!, plan.worktreePath),
+              brainContext: () => brainContext(plan.brain!, plan.taskFilePath),
             }
           : {}),
       });
@@ -3104,17 +3354,564 @@ export function createHandlers(s: Services): Handlers {
     void runSetup(taskId, fromStep);
   };
 
+  /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
+  const projectReads = (task: Task | null) => ({
+    repos: s.repos.list(),
+    pagesDir: task ? (taskBrain(task)?.path ?? null) : null,
+    remotes: {
+      remoteUrl:
+        s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+          ? s.brain.remoteUrl
+          : (p: string) => s.git.remoteUrl(p, 'origin'),
+    },
+  });
+
   /**
-   * A task without a repo (#225), to work with a project's brain: a scratch folder under userData with task.md and
-   * the tabs. No branch, worktree, .shellie.yml, copies, setup commands or secrets; always on Development.
+   * The project's repositories for a task folder's brief, with the commit each was first given; the commits seen for
+   * the first time are stored in `repoCommits`. Undefined for a task made before task folders and a task with no
+   * project. A failure to read them never stops a brief: it is written without the list.
+   */
+  const briefListOf = async (
+    taskId: string,
+  ): Promise<BriefRepository[] | undefined> => {
+    const task = taskById(taskId);
+    if (!task.taskFolder) return undefined;
+    const connectionId = taskConnectionId(task, s.repos.list());
+    if (!connectionId) return undefined;
+    try {
+      const listed = await briefRepositories(connectionId, task, {
+        ...projectReads(task),
+        head: async (dir) =>
+          (await s.git.run(dir, ['rev-parse', 'HEAD'])).trim(),
+      });
+      // Read again: a use may have stored a commit meanwhile, and the first one stays.
+      await mutateTask(taskId, (t) => {
+        const next = newRepoCommits(t, listed);
+        if (next) t.repoCommits = next;
+      });
+      const kept = taskById(taskId).repoCommits;
+      return listed.map((r) => ({ ...r, commit: kept[r.repoId] ?? r.commit }));
+    } catch (e) {
+      console.warn('[brief] repositories not listed', errorMessage(e));
+      return undefined;
+    }
+  };
+
+  /**
+   * Rewrites a task-folder task's task.md with today's head (its workspaces, the project's repositories, the
+   * instructions), keeping what follows Shellie's note: the work item, the brain's Context, the dream and the person's
+   * notes. Run after each `shellie use` and on Reopen. A task made before task folders, and a file whose note line was
+   * edited away, are left as they are.
+   */
+  const writeBrief = async (taskId: string): Promise<void> => {
+    if (!taskById(taskId).taskFolder) return;
+    const repositories = await briefListOf(taskId);
+    const task = taskById(taskId);
+    const file = taskFile(task);
+    const repoPaths = Object.fromEntries(
+      taskWorkspaces(task).flatMap((w) => {
+        const r = s.repos.find(w.repoId);
+        return r ? [[w.repoId, r.path]] : [];
+      }),
+    );
+    const head = renderTaskMd(
+      { ...task, dreamBriefing: undefined },
+      repoPaths,
+      undefined,
+      repositories,
+    );
+    const old = await fs.readFile(file, 'utf8').catch(() => null);
+    const next =
+      old === null
+        ? renderTaskMd(task, repoPaths, undefined, repositories)
+        : rewriteBriefHead(old, head, [TASK_MD_NOTE, NO_REPO_TASK_MD_NOTE]);
+    if (next === null || next === old) return;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, next, 'utf8');
+  };
+
+  /** The project's repositories for `shellie use` in `task`: its connection's folders and its brain's pages. */
+  const useTargetsOf = async (task: Task): Promise<ProjectRepositories> => {
+    const connectionId = taskConnectionId(task, s.repos.list());
+    if (!connectionId)
+      return {
+        targets: [],
+        pageNames: new Map(),
+        defaultBranch: new Map(),
+        lines: new Map(),
+        relations: new Map(),
+      };
+    return projectRepositories({
+      ...projectReads(task),
+      connectionId,
+      prefer: new Set(activeWorkspaces(task).map((w) => w.repoId)),
+    });
+  };
+
+  /** A repository of the project as the window sees it: no folder path, only whether it is here. */
+  const windowRow = (t: UseTarget): ProjectRepository => ({
+    repoId: t.repoId,
+    name: t.name,
+    role: t.role,
+    here: t.path !== '',
+  });
+
+  /** Per task, the `shellie use` running now: uses of one task run one after another. */
+  const useQueue = new Map<string, Promise<unknown>>();
+
+  /**
+   * `shellie use`: the task's worktree of the repository `pick` chooses from the project's, made in the task folder on
+   * the task's branch when the task has none (fetch, worktree, copies, node_modules, its `setup:` commands in a run
+   * tab `setup · <repo>`), then the brief is rewritten. A task without a repository gets it as its home. The task
+   * stays ready and its claim is not held, so tabs and `shellie run` go on; Finish, Discard, Reopen and the setup's
+   * retry and cancel are refused meanwhile (`usingRepository`). Uses of one task wait for each other, so a second use
+   * of a repository answers `already`; a use that stopped after its worktree was made is finished by the next one.
+   * A refusal rejects with `UseRefused`.
+   */
+  const useBy = (
+    taskId: string,
+    pick: (r: ProjectRepositories) => { repo: UseTarget } | { error: string },
+    via: 'agent' | 'button',
+    out: (line: string) => void,
+    signal?: AbortSignal,
+  ): Promise<UseResult> => {
+    const before = useQueue.get(taskId) ?? Promise.resolve();
+    const run = before
+      .catch(() => {})
+      .then(() => useNow(taskId, pick, via, out, signal));
+    const tail = run.catch(() => {});
+    useQueue.set(taskId, tail);
+    void tail.then(() => {
+      if (useQueue.get(taskId) === tail) useQueue.delete(taskId);
+    });
+    return run;
+  };
+
+  type UseResult = { path: string; already: boolean; setupTab?: string };
+
+  const useNow = async (
+    taskId: string,
+    pick: (r: ProjectRepositories) => { repo: UseTarget } | { error: string },
+    via: 'agent' | 'button',
+    out: (line: string) => void,
+    signal?: AbortSignal,
+  ): Promise<UseResult> => {
+    const outcome = (o: 'made' | 'already' | 'refused' | 'failed') =>
+      tel.event('task.useRepository', { outcome: o, via });
+    const refuse = (sentence: string): never => {
+      outcome('refused');
+      throw new UseRefused(sentence);
+    };
+    if (signal?.aborted) throw new Error('Cancelled');
+    const asTask = useRefusal(taskById(taskId), null);
+    if (asTask) refuse(asTask);
+    const repos = await useTargetsOf(taskById(taskId));
+    const picked = pick(repos);
+    if ('error' in picked) return refuse(picked.error);
+    const target = picked.repo;
+    // Read again after the await: Finish or a switch may have started meanwhile.
+    const task = taskById(taskId);
+    const again = useRefusal(task, null);
+    if (again) refuse(again);
+    const have = activeWorkspaces(task).find((w) => w.repoId === target.repoId);
+    const unfinished =
+      have &&
+      (have.id === HOME_ID
+        ? task.homeUseIncomplete === true
+        : task.extraWorkspaces.some(
+            (w) => w.id === have.id && w.useIncomplete === true,
+          ));
+    if (have && !unfinished) {
+      outcome('already');
+      return { path: have.worktreePath, already: true };
+    }
+    if (!have) {
+      const why = useRefusal(task, target);
+      if (why) refuse(why);
+    }
+    if (signal?.aborted) throw new Error('Cancelled');
+    // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
+    if (inFlight.has(taskId))
+      refuse('This task is busy. Try again when it is done.');
+    usingRepository.add(taskId);
+    try {
+      const made = await makeUsed(taskId, target, repos, out, have ?? null);
+      outcome('made');
+      return made;
+    } catch (e) {
+      outcome('failed');
+      throw e;
+    } finally {
+      usingRepository.delete(taskId);
+    }
+  };
+
+  /**
+   * Makes the used repository's worktree through the setup runner, or finishes one an earlier use left (`resume`).
+   * A task without a repository gets it as its home: its repository, a branch from the repository's branch pattern,
+   * its base and its worktree.
+   */
+  const makeUsed = async (
+    taskId: string,
+    target: UseTarget,
+    repos: ProjectRepositories,
+    out: (line: string) => void,
+    resume: {
+      id: string;
+      worktreePath: string;
+      branch: string;
+      baseRef: string;
+    } | null,
+  ): Promise<UseResult> => {
+    const task = taskById(taskId);
+    const taskFolder = task.taskFolder!;
+    const repo = s.repos.get(target.repoId);
+    const config = await s.loadConfig(repo.path);
+    const promote = !resume && hasNoRepo(task);
+    const isHome = promote || resume?.id === HOME_ID;
+    let worktreePath: string;
+    let baseRef: string;
+    let branch: string;
+    if (resume) {
+      ({ worktreePath, baseRef, branch } = resume);
+    } else {
+      worktreePath = await usedFolder(task, taskFolder, target.name, repo.path);
+      const defaultBranch = repos.defaultBranch.get(repo.id);
+      baseRef = defaultBranch
+        ? useBaseRef(
+            defaultBranch,
+            (await s.git.remoteUrl(repo.path, 'origin')) !== null,
+          )
+        : await s.git.defaultBaseRef(repo.path);
+      branch = promote
+        ? await freshBranch(repo.path, config.branch, task)
+        : task.branch;
+    }
+    let workspaceId: string = resume && !isHome ? resume.id : randomUUID();
+    const commands = config.setup;
+    const copy = promote || task.setup.copy;
+    const plan: SetupPlan = {
+      taskId,
+      repoPath: '',
+      worktreePath: task.worktreePath,
+      branch: task.branch,
+      baseRef: task.baseRef,
+      copy: [],
+      commands: [],
+      taskMd: '',
+      taskFilePath: taskFile(task),
+      startTerminalsLabel: null,
+      updateWorkItem: false,
+      skipHome: true,
+      extraNew: [
+        {
+          workspaceId,
+          repoId: repo.id,
+          repoName: target.name,
+          repoPath: repo.path,
+          branch,
+          baseRef,
+          worktreePath,
+          copy: copy ? config.copy : [],
+          copyAgentConfig: copy && config.copyAgentConfig !== false,
+          cloneNodeModules:
+            Boolean(s.platform.cloneDir) &&
+            commands.some((c) => c.trim() === 'npm ci'),
+          commands,
+        },
+      ],
+    };
+    const steps = planSteps(plan);
+    let failed: { label: string; detail: string } | null = null;
+    let made = resume !== null;
+    let setupTab: string | undefined;
+    const result = await s.runner.run(plan, {
+      onEvent: (e) => {
+        if (e.type === 'log') out(e.line);
+        else if (e.type === 'step' && e.status === 'running')
+          out(`${steps[e.index]?.label ?? 'Step'}...`);
+        else if (e.type === 'step' && e.status === 'failed')
+          failed = {
+            label: steps[e.index]?.label ?? 'a step',
+            detail: e.detail ?? 'it failed',
+          };
+      },
+      startTerminals: async () => {},
+      onNewWorktree: async (_id, baseSha) => {
+        const sha =
+          baseSha ??
+          (await s.git
+            .mergeBase(worktreePath, 'HEAD', baseRef)
+            .catch(() => null));
+        // Stored as soon as the worktree exists, marked unfinished until the use ends well, so a scan never joins
+        // it as found and the next use finishes what this one could not; one a scan joined meanwhile becomes this one.
+        await mutateTask(taskId, (t) => {
+          t.detachedPaths = t.detachedPaths.filter(
+            (p) => !samePath(p, worktreePath),
+          );
+          if (samePath(t.worktreePath, worktreePath) && t.repoId !== null)
+            return;
+          if (t.repoId === null) {
+            t.repoId = repo.id;
+            t.branch = branch;
+            t.baseRef = baseRef;
+            t.baseSha = sha;
+            t.worktreePath = worktreePath;
+            t.setup = { ...t.setup, copy: true, commands };
+            t.homeUseIncomplete = true;
+            return;
+          }
+          const joined = t.extraWorkspaces.find((w) =>
+            samePath(w.worktreePath, worktreePath),
+          );
+          if (joined) {
+            joined.source = 'use';
+            joined.dropped = false;
+            joined.useIncomplete ??= !resume;
+            workspaceId = joined.id;
+            return;
+          }
+          const w: Workspace = {
+            id: workspaceId,
+            repoId: repo.id,
+            branch,
+            worktreePath,
+            baseRef,
+            baseSha: sha,
+            source: 'use',
+            summary: null,
+            pullRequest: null,
+            reopen: null,
+            dropped: false,
+            useIncomplete: true,
+          };
+          t.extraWorkspaces.push(w);
+        });
+        made = true;
+      },
+      startWorkspaceSetup: async (_id, cmds) => {
+        const label = `setup · ${target.name}`;
+        const def: TerminalDef = {
+          id: randomUUID(),
+          kind: 'run',
+          label,
+          setupCommands: cmds,
+          // The home's tab has no workspace: it runs in the task's home.
+          ...(isHome ? {} : { workspaceId }),
+        };
+        const live = taskById(taskId);
+        await spawnTerminal(
+          { ...live, terminals: [...live.terminals, def] },
+          def,
+        );
+        tel.event('terminal.opened', { kind: def.kind, initial: false });
+        await updateTerminals(taskId, (list) => [...list, def]);
+        setupTab = label;
+      },
+    });
+    if (!result.ok) {
+      const f = failed as { label: string; detail: string } | null;
+      const what = f ? `${f.label} failed: ${f.detail}` : 'its setup failed';
+      throw new UseFailed(
+        made
+          ? `The worktree of ${target.name} is at ${worktreePath}, but ${what}. Run shellie use ${target.name} again to finish it.`
+          : `${target.name} could not be added to this task: ${what}`,
+      );
+    }
+    await mutateTask(taskId, (t) => {
+      if (isHome) delete t.homeUseIncomplete;
+      else
+        for (const w of t.extraWorkspaces)
+          if (samePath(w.worktreePath, worktreePath)) delete w.useIncomplete;
+    });
+    try {
+      await writeBrief(taskId);
+    } catch (e) {
+      out(`The brief was not rewritten: ${errorMessage(e)}`);
+    }
+    if (setupTab)
+      out(
+        `${target.name}'s setup runs in the tab ${setupTab}. Wait for it to end before you build or test there.`,
+      );
+    return {
+      path: worktreePath,
+      already: false,
+      ...(setupTab ? { setupTab } : {}),
+    };
+  };
+
+  /**
+   * The folder a used repository's worktree gets in the task folder: its own name when this task once had it there
+   * and it was removed from the task (made again when it is gone, finished when it is this repository's worktree
+   * still), else a name not yet in the task folder.
+   */
+  const usedFolder = async (
+    task: Task,
+    taskFolder: string,
+    name: string,
+    repoPath: string,
+  ): Promise<string> => {
+    const own = path.join(
+      taskFolder,
+      taskRepositoryFolderName(name, new Set()),
+    );
+    if (task.detachedPaths.some((p) => samePath(p, own))) {
+      if (!(await pathExists(own))) return own;
+      const [theirs, ours] = await Promise.all([
+        s.git.commonDir(own).catch(() => null),
+        s.git.commonDir(repoPath).catch(() => null),
+      ]);
+      if (theirs && ours && samePath(theirs, ours)) return own;
+    }
+    const taken = new Set(await fs.readdir(taskFolder).catch(() => []));
+    return path.join(taskFolder, taskRepositoryFolderName(name, taken));
+  };
+
+  /**
+   * The branch a task without a repository gets when its first `shellie use` makes it the home: the repository's
+   * branch pattern filled from the task's work item or name, with `-2`, `-3` … when the repository has that branch.
+   */
+  const freshBranch = async (
+    repoPath: string,
+    template: string,
+    task: Task,
+  ): Promise<string> => {
+    const base = renderBranch(template, {
+      workItem: task.workItem,
+      name: task.name,
+    });
+    if (!(await s.git.validBranchName(repoPath, base)))
+      throw new Error(`"${base}" is not a valid branch name`);
+    let branch = base;
+    for (let n = 2; await s.git.branchExists(repoPath, branch); n++)
+      branch = `${base}-${n}`;
+    return branch;
+  };
+
+  /** `shellie use <asked>` for the run backend: `asked` is a name, matched against the project's repositories only. */
+  const useRepository = (
+    taskId: string,
+    asked: string,
+    out: (line: string) => void,
+    signal?: AbortSignal,
+  ) =>
+    useBy(
+      taskId,
+      (r) => matchRepository(asked, r.targets, r.pageNames),
+      'agent',
+      out,
+      signal,
+    );
+
+  /**
+   * The project a new task belongs to: the work item's connection (the one the task is made for), else its
+   * repository's; null for neither, or one that is gone.
+   */
+  const taskConnectionFor = (
+    input: Pick<CreateTaskInput, 'connectionId'>,
+    repo: Repo | null,
+  ): string | null =>
+    [input.connectionId, repo?.connectionId].find(
+      (id): id is string => !!id && !!s.connections.find(id),
+    ) ?? null;
+
+  /** The `creating` mark of a task folder being made. */
+  const TASK_FOLDER_KEY = 'task-folder:';
+
+  /**
+   * A new task folder for a task of `connectionId`: `<root>/workspaces/<project>/tasks/<name>`, `<name>` from `slug`
+   * and not one of the names already in `tasks/`, of stored tasks (done ones too: Reopen writes into theirs) or of
+   * tasks being made. The name is reserved in
+   * `creating` (`key`) before this returns, so a create running beside it picks another; the caller drops `key` when
+   * it fails, or hands it to `registerTask`. Null when the task has no project (no connection, or main gave no
+   * project folder): it keeps the layout from before task folders.
+   */
+  const newTaskFolder = async (
+    connectionId: string | null,
+    slug: string,
+  ): Promise<{ folder: string; key: string } | null> => {
+    const folder = await freeTaskFolder(connectionId, slug, s.projectFolder);
+    if (!folder) return null;
+    // No await since `freeTaskFolder` read what is taken: the reservation is seen by every create that reads it after.
+    const key = `${TASK_FOLDER_KEY}${folder}`;
+    creating.add(key);
+    return { folder, key };
+  };
+
+  /**
+   * The task folder a new task of `connectionId` would get now, reserving nothing; null for no project. `projectOf`
+   * gives the project folder (made on disk for a create, only named for a preview).
+   */
+  const freeTaskFolder = async (
+    connectionId: string | null,
+    slug: string,
+    projectOf: Services['projectFolder'],
+  ): Promise<string | null> => {
+    if (!connectionId || !projectOf) return null;
+    const project = await projectOf(connectionId);
+    if (!project) return null;
+    const tasksDir = path.join(project, 'tasks');
+    const onDisk = await fs.readdir(tasksDir).catch(() => [] as string[]);
+    const inTasks = (folder: string) =>
+      samePath(path.dirname(folder), tasksDir) ? [path.basename(folder)] : [];
+    const taken = new Set([
+      ...onDisk,
+      ...s.store.state.tasks.flatMap((t) =>
+        t.taskFolder ? inTasks(t.taskFolder) : [],
+      ),
+      ...[...creating].flatMap((k) =>
+        k.startsWith(TASK_FOLDER_KEY)
+          ? inTasks(k.slice(TASK_FOLDER_KEY.length))
+          : [],
+      ),
+    ]);
+    return taskFolderPath(
+      path.dirname(path.dirname(project)),
+      path.basename(project),
+      taskFolderName(slug, taken),
+    );
+  };
+
+  /**
+   * A task without a repo (#225), to work with a project's brain: the bare task folder of its project, or for a task
+   * of no project a scratch folder under userData, with task.md and the tabs. No branch, worktree, .shellie.yml,
+   * copies, setup commands or secrets; always on Development.
    */
   const createWithoutRepo = async (input: CreateTaskInput): Promise<Task> => {
     assertTaskNamed(input);
     const connectionId = input.connectionId ?? null;
     if (connectionId && !s.connections.find(connectionId))
       throw new Error(`Unknown connection ${connectionId}`);
-    // A kept folder of an earlier task with the same name gets a short suffix instead of blocking the new one.
     const baseSlug = taskSlug(input.workItem, input.name);
+    const reserved = await newTaskFolder(
+      taskConnectionFor(input, null),
+      baseSlug,
+    );
+    if (reserved) {
+      const { folder: taskFolder, key } = reserved;
+      if (await pathExists(taskFolder)) {
+        creating.delete(key);
+        throw new Error(`Folder ${taskFolder} already exists`);
+      }
+      return registerTask(
+        newTask(input, {
+          repoId: null,
+          slug: baseSlug,
+          branch: '',
+          worktreePath: taskFolder,
+          baseRef: '',
+          copy: false,
+          commands: [],
+          summary: null,
+          connectionId,
+          environment: 'development',
+          environmentUntil: null,
+          taskFolder,
+        }),
+        [key],
+      );
+    }
+    // A kept folder of an earlier task with the same name gets a short suffix instead of blocking the new one.
     let slug = baseSlug;
     let worktreePath = path.join(brain.userData, 'scratch', slug);
     while (
@@ -3172,6 +3969,7 @@ export function createHandlers(s: Services): Handlers {
       | 'environment'
       | 'environmentUntil'
     > &
+      Partial<Pick<Task, 'taskFolder'>> &
       Pick<Task['setup'], 'copy' | 'commands' | 'summary'>,
   ): Task => {
     const createdAt = new Date().toISOString();
@@ -3180,6 +3978,8 @@ export function createHandlers(s: Services): Handlers {
       name: input.name.trim(),
       workItem: input.workItem,
       baseSha: null,
+      taskFolder: null,
+      repoCommits: {},
       status: 'setting-up',
       setup: {
         copy,
@@ -3343,9 +4143,7 @@ export function createHandlers(s: Services): Handlers {
       fs
         .readFile(path.join(w.worktreePath, PR_STYLE_FILE), 'utf8')
         .catch(() => null),
-      fs
-        .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
-        .catch(() => null),
+      fs.readFile(taskFile(task), 'utf8').catch(() => null),
       taskTurns(task),
       existsSync(w.worktreePath)
         ? worktreeDenyTargets(w.worktreePath)
@@ -3378,7 +4176,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const settings =
           deny.length > 0
-            ? (s.claudeThemeSettings?.(denyRulesFor(deny)) ?? null)
+            ? (s.claudeThemeSettings?.({ deny: denyRulesFor(deny) }) ?? null)
             : null;
         const out = await runAgent(
           s.platform.claudeCommand(null, [
@@ -3840,6 +4638,8 @@ export function createHandlers(s: Services): Handlers {
     ref: PullRequestRef;
     existed: boolean;
     summary: TaskSummary | null;
+    /** Rewrites this pull request's description with the task's other pull requests listed. */
+    relink: (also: { repo: string; url: string }[]) => Promise<void>;
   }> => {
     const c = await prContext(task, w);
     if (!c.availability.available || !c.availability.target || !c.connection)
@@ -3859,19 +4659,22 @@ export function createHandlers(s: Services): Handlers {
     if (!COMMON_BASES.has(c.target)) s.rememberSensitive?.([c.target]);
     if (!existing && (await onRemote(c.target)) === false)
       throw new Error(targetGone(c.target));
+    const describe = (also?: { repo: string; url: string }[]) =>
+      prDescription({
+        heading: prHeading(task),
+        commits: summary?.commits ?? [],
+        commitCount: summary?.commitCount ?? 0,
+        workItemUrl: c.linksWorkItem ? null : (task.workItem?.url ?? null),
+        summary: prSummary,
+        environment: task.environment,
+        alsoInThisTask: also,
+      });
     const create = () =>
       pulls.create(repo, {
         source: w.branch,
         target: c.target,
         title: prTitle(task),
-        description: prDescription({
-          heading: prHeading(task),
-          commits: summary?.commits ?? [],
-          commitCount: summary?.commitCount ?? 0,
-          workItemUrl: c.linksWorkItem ? null : (task.workItem?.url ?? null),
-          summary: prSummary,
-          environment: task.environment,
-        }),
+        description: describe(),
         // The item's place is its own (its repository on GitHub), not the pull request target's.
         // An issue typed by hand has no repository: the pull request is made without its Closes line.
         item:
@@ -3902,6 +4705,7 @@ export function createHandlers(s: Services): Handlers {
     return {
       existed: existing !== null,
       summary,
+      relink: (also) => pulls.updateDescription(repo, pr.id, describe(also)),
       ref: {
         id: pr.id,
         url: pr.url,
@@ -4020,15 +4824,13 @@ export function createHandlers(s: Services): Handlers {
     try {
       if (killTerminals) await closeTaskTerminals(taskId);
       if (options.removeWorktree)
-        await fs
-          .rm(task.worktreePath, { recursive: true, force: true })
-          .catch((e: unknown) => {
-            console.warn('[finish] scratch folder not removed', e);
-            s.broadcast('notice', {
-              level: 'warn',
-              message: `${task.worktreePath} could not be deleted; delete it by hand`,
-            });
+        await removeNoRepoFolder(task).catch((e: unknown) => {
+          console.warn('[finish] scratch folder not removed', e);
+          s.broadcast('notice', {
+            level: 'warn',
+            message: `${task.worktreePath} could not be deleted; delete it by hand`,
           });
+        });
     } catch (e) {
       await patchTask(taskId, { status: 'ready' });
       throw e;
@@ -4102,8 +4904,17 @@ export function createHandlers(s: Services): Handlers {
     taskId: string,
     options: FinishOptions,
     wanted: NonNullable<FinishOptions['workspaces']>,
-  ) =>
+  ): Promise<{ warnings: string[] }> =>
     withClaim(taskId, ['ready'], 'finish', async () => {
+      const warnings: string[] = [];
+      // The pull requests of this Finish: the new ones can be rewritten to list the others.
+      const made: {
+        repoName: string;
+        url: string;
+        relink:
+          | ((also: { repo: string; url: string }[]) => Promise<void>)
+          | null;
+      }[] = [];
       // PRs the previous attempt of this Finish made or linked; a retry keeps those instead of looking again.
       const madeBefore = new Map(
         (finishResults.get(taskId) ?? [])
@@ -4237,6 +5048,11 @@ export function createHandlers(s: Services): Handlers {
                   url: stored.url,
                   linked: true,
                 };
+                made.push({
+                  repoName: r.repoName,
+                  url: stored.url,
+                  relink: null,
+                });
               } else {
                 const pr = await openPullRequest(
                   task,
@@ -4253,6 +5069,11 @@ export function createHandlers(s: Services): Handlers {
                   url: pr.ref.url,
                   linked: pr.existed,
                 };
+                made.push({
+                  repoName: r.repoName,
+                  url: pr.ref.url,
+                  relink: pr.existed ? null : pr.relink,
+                });
               }
               result.pushed = true;
             } catch (e) {
@@ -4268,7 +5089,25 @@ export function createHandlers(s: Services): Handlers {
           }
         }
         finishResults.set(taskId, results);
-        if (failures.length > 0) throw new Error(failures.join('; '));
+        // One task, several pull requests: each new one lists the others. A failure here is a warning only.
+        if (made.length >= 2) {
+          for (const [i, m] of made.entries()) {
+            if (!m.relink) continue;
+            const others = made
+              .filter((_, j) => j !== i)
+              .map((o) => ({ repo: o.repoName, url: o.url }));
+            try {
+              await m.relink(others);
+            } catch (e) {
+              warnings.push(
+                `The pull request descriptions could not be linked: ${m.repoName}: ${errorMessage(e)}`,
+              );
+            }
+          }
+        }
+        // The link warnings go with the failures: a failed Finish returns no warnings.
+        if (failures.length > 0)
+          throw new Error([...failures, ...warnings].join('; '));
         const prUrl =
           results.find((r) => r.workspaceId === HOME_ID)?.pullRequest?.url ??
           results.find((r) => r.pullRequest)?.pullRequest?.url ??
@@ -4323,6 +5162,7 @@ export function createHandlers(s: Services): Handlers {
         // A later Finish (after Reopen) is a new one, not a retry of this.
         finishResults.delete(taskId);
         void pulse.refresh().catch(() => undefined);
+        return { warnings };
       } catch (e) {
         if (taskById(taskId).status === 'finishing')
           await patchTask(taskId, { status: 'ready' });
@@ -4519,6 +5359,41 @@ export function createHandlers(s: Services): Handlers {
       reposChanged();
       return repo;
     },
+    'repos:usePath': async (id, folder, o) => {
+      const repoId = z.string().min(1).max(200).parse(id);
+      const picked = z.string().min(1).max(4000).parse(folder);
+      const acceptFork = z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .parse(o?.acceptFork);
+      const result = await repointRepo(
+        {
+          repo: (x) => s.repos.find(x),
+          tasks: () => s.store.state.tasks,
+          remote: (f) =>
+            readRemote(
+              {
+                remoteUrl:
+                  s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+                    ? s.brain.remoteUrl
+                    : (p) => s.git.remoteUrl(p, 'origin'),
+              },
+              f,
+            ),
+          pageIdentity: async (r) => (await s.repoPageIdentity?.(r)) ?? null,
+          repoint: (x, f) => s.repos.repoint(x, f),
+          accept: (x, i) => s.repos.setAcceptedRemote(x, i),
+        },
+        repoId,
+        picked,
+        { acceptFork },
+      );
+      if (result.ok) reposChanged();
+      tel.event('repo.usePath', { ok: result.ok });
+      return result;
+    },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),
     'setup:check': (force) => {
@@ -4562,6 +5437,21 @@ export function createHandlers(s: Services): Handlers {
       };
     },
 
+    'tasks:folderPreview': async (repoId, connectionId, slug) => {
+      const repo = repoId ? s.repos.get(repoId) : null;
+      const folder = await freeTaskFolder(
+        taskConnectionFor({ connectionId }, repo),
+        slug,
+        s.projectFolderPath,
+      );
+      if (folder)
+        return repo
+          ? path.join(folder, taskRepositoryFolderName(repo.name, new Set()))
+          : folder;
+      return repo
+        ? path.join(worktreeRoot(repo.path), slug)
+        : path.join(brain.userData, 'scratch', slug);
+    },
     'tasks:list': listTasks,
     'tasks:create': async (input) => {
       if (input.repoId === null) return createWithoutRepo(input);
@@ -4595,20 +5485,32 @@ export function createHandlers(s: Services): Handlers {
         throw new Error(`Branch ${branch} already exists in ${repo.name}`);
       assertTaskNamed(input);
       const slug = taskSlug(input.workItem, input.name);
-      const worktreePath = path.join(worktreeRoot(repo.path), slug);
-      if (await pathExists(worktreePath))
-        throw new Error(`Folder ${worktreePath} already exists`);
+      const connectionId = taskConnectionFor(input, repo);
+      // A task of a project is made in its task folder, the home worktree inside it; else beside the repository.
+      const reserved = await newTaskFolder(connectionId, slug);
+      const taskFolder = reserved?.folder ?? null;
+      const worktreePath = taskFolder
+        ? path.join(taskFolder, taskRepositoryFolderName(repo.name, new Set()))
+        : path.join(worktreeRoot(repo.path), slug);
       const keys = [`${repo.id}:${branch}`, `${repo.id}:${worktreePath}`];
-      if (
-        keys.some((k) => creating.has(k)) ||
-        s.store.state.tasks.some(
-          (t) =>
-            t.repoId === repo.id &&
-            t.status !== 'done' &&
-            (t.branch === branch || t.worktreePath === worktreePath),
+      try {
+        if (await pathExists(worktreePath))
+          throw new Error(`Folder ${worktreePath} already exists`);
+        if (
+          keys.some((k) => creating.has(k)) ||
+          s.store.state.tasks.some(
+            (t) =>
+              t.repoId === repo.id &&
+              t.status !== 'done' &&
+              (t.branch === branch || t.worktreePath === worktreePath),
+          )
         )
-      )
-        throw new Error(`Branch ${branch} is already being created`);
+          throw new Error(`Branch ${branch} is already being created`);
+      } catch (e) {
+        if (reserved) creating.delete(reserved.key);
+        throw e;
+      }
+      if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
       try {
@@ -4643,10 +5545,11 @@ export function createHandlers(s: Services): Handlers {
         copy: input.copy,
         commands: input.commands,
         summary,
-        connectionId: repo.connectionId,
+        connectionId: taskFolder ? connectionId : repo.connectionId,
         environment,
         environmentUntil:
           environment === 'production' ? productionUntil() : null,
+        taskFolder,
       });
       if (!fromDream) return registerTask(task, keys);
       // The agents of a dream's task are told what the dream proposed (the Dream section of `.shellie/task.md`).
@@ -4690,8 +5593,8 @@ export function createHandlers(s: Services): Handlers {
         const task = taskById(taskId);
         await stopTaskProcesses(taskId);
         if (task.repoId === null) {
-          // A task without a repo has only its scratch folder to remove.
-          await fs.rm(task.worktreePath, { recursive: true, force: true });
+          // A task without a repo has only its folder to remove.
+          await removeNoRepoFolder(task);
           setupStates.delete(taskId);
           await s.store.update((st) => {
             st.tasks = st.tasks.filter((t) => t.id !== taskId);
@@ -4732,6 +5635,9 @@ export function createHandlers(s: Services): Handlers {
         if (await pathExists(task.worktreePath))
           await s.git.worktreeRemove(repo.path, task.worktreePath, true);
         await s.git.worktreePrune(repo.path);
+        // A failed setup made the home worktree only: its task folder goes with it.
+        if (task.taskFolder && s.dataRoot)
+          await removeTaskFolder(s.dataRoot, task.taskFolder);
         // A branch the task did not make (a dream's kept proposals) is never deleted here.
         if (
           !task.existingBranch &&
@@ -4836,6 +5742,20 @@ export function createHandlers(s: Services): Handlers {
         const task = taskById(taskId);
         if (hasNoRepo(task))
           throw new Error('A task without a repo cannot be reopened');
+        // A store from before done tasks kept their folder name may have handed it to another task.
+        if (
+          task.taskFolder &&
+          s.store.state.tasks.some(
+            (t) =>
+              t.id !== task.id &&
+              t.status !== 'done' &&
+              !!t.taskFolder &&
+              samePath(t.taskFolder, task.taskFolder!),
+          )
+        )
+          throw new Error(
+            "Another task uses this task's folder now. Finish that task first, then reopen this one.",
+          );
         const active = activeWorkspaces(task);
         if (active.length === 0)
           throw new Error(
@@ -4902,7 +5822,13 @@ export function createHandlers(s: Services): Handlers {
             closedTerminals: [],
             openPeriods: withOpenPeriod(task),
           });
+          // A task folder's brief lists the repositories as they are now; a setup writes it when one runs. The
+          // terminals do not wait for it: its list reads every repository's remote.
+          const brief = writeBrief(taskId).catch((e: unknown) =>
+            console.warn('[reopen] brief not rewritten', errorMessage(e)),
+          );
           await startRestored(taskById(taskId), defs);
+          await brief;
           tel.event('task.reopened', { from: 'folder' });
           return { setup: false };
         }
@@ -5084,11 +6010,11 @@ export function createHandlers(s: Services): Handlers {
           const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
           if (l) left.push({ ...l, taskId });
         }
-        // A task without a repo has only its scratch folder (#225).
+        // A task without a repo has only its folder (#225).
         if (hasNoRepo(task))
-          await fs
-            .rm(task.worktreePath, { recursive: true, force: true })
-            .catch(() => console.warn('[discard] scratch folder not removed'));
+          await removeNoRepoFolder(task).catch(() =>
+            console.warn('[discard] scratch folder not removed'),
+          );
         await s.store.update((st) => {
           st.tasks = st.tasks.filter((t) => t.id !== taskId);
           st.discardedCleanup.push(...left);
@@ -5762,12 +6688,58 @@ export function createHandlers(s: Services): Handlers {
       return added;
     },
     'tasks:addWorkspace': async (taskId, folder) => {
+      if (usingRepository.has(taskId))
+        throw new Error(
+          'A repository is being added to this task. Try again when it is done.',
+        );
       const added = await workspaces.add(taskId, folder);
       reposChanged();
       await tasksChanged();
       return added;
     },
+    'tasks:useRepository': (taskId, repoId) => {
+      const id = z.string().min(1).max(200).parse(repoId);
+      return useBy(
+        z.string().min(1).max(200).parse(taskId),
+        (r) => {
+          const repo = r.targets.find((t) => t.repoId === id);
+          return repo
+            ? { repo }
+            : {
+                error: notInProject(
+                  s.repos.find(id)?.name ?? 'That repository',
+                  r.targets,
+                ),
+              };
+        },
+        'button',
+        () => {},
+      );
+    },
+    'tasks:projectRepositories': async (taskId) => {
+      const task = taskById(z.string().min(1).max(200).parse(taskId));
+      const inTask = new Set(activeWorkspaces(task).map((w) => w.repoId));
+      const { targets } = await useTargetsOf(task);
+      return targets.map((t) => ({
+        ...windowRow(t),
+        inTask: inTask.has(t.repoId),
+      }));
+    },
+    'project:repositories': async (connectionId) => {
+      const id = z.string().min(1).max(200).parse(connectionId);
+      if (!s.connections.find(id)) return [];
+      const { targets } = await projectRepositories({
+        ...projectReads(null),
+        pagesDir: taskBrainOf(brain.store, id, null, projectOf)?.path ?? null,
+        connectionId: id,
+      });
+      return targets.map(windowRow);
+    },
     'tasks:removeWorkspace': async (taskId, workspaceId) => {
+      if (usingRepository.has(taskId))
+        throw new Error(
+          'A repository is being added to this task. Try again when it is done.',
+        );
       await workspaces.remove(taskId, workspaceId);
       await tasksChanged();
     },

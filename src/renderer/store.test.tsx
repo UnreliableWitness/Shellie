@@ -20,6 +20,8 @@ const task = (id: string, terms: string[]): TaskView => ({
   worktreePath: '/w',
   baseRef: 'main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'ready',

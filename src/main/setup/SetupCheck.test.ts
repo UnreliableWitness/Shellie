@@ -44,6 +44,8 @@ function setup(
       calls.push(key);
       const r = replies[key];
       if (r === 'throw') throw new Error('boom');
+      // A probe whose process never ends, and whose runner never gives up on it.
+      if (r === 'hang') return new Promise(() => {});
       return { code: 0, stdout: r ?? '' };
     },
     findGit: () => '/usr/bin/git',
@@ -80,6 +82,23 @@ const state = (r: SetupReport, id: string) =>
   r.checks.find((c) => c.id === id)?.state;
 
 describe('createSetupCheck', () => {
+  it('gives an agent sign-in probe that never ends a time limit, then could not be checked, and Check again probes anew', async () => {
+    const { svc, calls } = setup(
+      { signInLimitMs: 50 },
+      { 'tool claude auth status': 'hang' },
+    );
+    const r = await svc.check();
+    expect(r.checks.find((c) => c.id === 'claude')).toMatchObject({
+      state: 'unknown',
+      detail: '2.1.0',
+    });
+    const probes = () =>
+      calls.filter((c) => c === 'tool claude auth status').length;
+    expect(probes()).toBe(1);
+    await svc.check(true);
+    expect(probes()).toBe(2);
+  });
+
   it('reuses the shared detection on a plain check and detects again on a forced check or an agent recheck', async () => {
     const forced: boolean[] = [];
     const { svc } = setup({

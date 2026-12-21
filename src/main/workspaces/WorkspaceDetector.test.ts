@@ -523,6 +523,42 @@ describe('WorkspaceDetector.scan', () => {
     expect(env.repos.list()).toHaveLength(1);
   });
 
+  it('joins a worktree on the task branch in the task folder, of a repository Shellie does not know', async () => {
+    const env = await setup({ terminals: [] });
+    const folder = tempDir('shellie-taskfolder-');
+    await env.store.update((s) => {
+      s.tasks[0].taskFolder = folder;
+    });
+    const api = makeRepo('api');
+    const apiWt = path.join(folder, 'api');
+    git(api, 'worktree', 'add', '-q', '-b', BRANCH, apiWt);
+    // A worktree in the task folder on another branch is not the task's.
+    git(api, 'worktree', 'add', '-q', '-b', 'other', path.join(folder, 'x'));
+
+    const { added } = await env.detector.scan('t1');
+
+    expect(added.map((w) => w.worktreePath)).toEqual([apiWt]);
+    expect(added[0]).toMatchObject({ branch: BRANCH, source: 'detected' });
+    expect(env.repos.list().map((r) => realpathSync.native(r.path))).toContain(
+      realpathSync.native(api),
+    );
+  });
+
+  it("records an edit in the project's fetched clone as an edit in a main checkout", async () => {
+    const env = await setup();
+    const clone = repoB('clone');
+    await env.repos.addManaged(clone, null);
+    env.log(
+      toolLine(env.homeWt, 'Edit', {
+        file_path: path.join(clone, 'README.md'),
+      }),
+    );
+    expect((await env.detector.scan('t1')).added).toEqual([]);
+    expect(env.taskNow().mainCheckoutEdits).toEqual([
+      { repoPath: clone, branch: 'main' },
+    ]);
+  });
+
   it('does not attach a worktree owned by another open task, even on the same branch name', async () => {
     const env = await setup({ terminals: [] });
     const c = makeRepo('c');

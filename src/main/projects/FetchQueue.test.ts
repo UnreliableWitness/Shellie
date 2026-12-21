@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -139,6 +140,34 @@ const pendingIn = (root: string) => {
 };
 
 describe('FetchQueue', () => {
+  it('projectFolder is the project folder repos/ uses, made on disk', async () => {
+    const t = setup();
+    await t.queue.start();
+    const folder = await t.queue.projectFolder('a');
+    expect(folder).toBe(path.join(t.root, 'workspaces', 'project-a'));
+    expect(statSync(folder!).isDirectory()).toBe(true);
+    await t.queue.fetch('a', [item('one')]);
+    await until(() => expect(t.calls).toHaveLength(1));
+    expect(t.calls[0].folder).toBe(path.join(folder!, 'repos', 'one'));
+    expect(await t.queue.projectFolder('a')).toBe(folder);
+    expect(await t.queue.projectFolder('gone')).toBeNull();
+  });
+
+  it('projectFolderPath names the folder projectFolder will give, writing nothing and fixing no name', async () => {
+    const t = setup();
+    await t.queue.start();
+    const folder = await t.queue.projectFolderPath('a');
+    expect(folder).toBe(path.join(t.root, 'workspaces', 'project-a'));
+    expect(existsSync(folder!)).toBe(false);
+    // Not kept: a folder of that name made meanwhile gives the project another name.
+    mkdirSync(folder!, { recursive: true });
+    expect(await t.queue.projectFolderPath('a')).not.toBe(folder);
+    expect(await t.queue.projectFolder('a')).toBe(
+      await t.queue.projectFolderPath('a'),
+    );
+    expect(await t.queue.projectFolderPath('gone')).toBeNull();
+  });
+
   it('fetches at most three at once across projects, and starts the next when one ends', async () => {
     const t = setup();
     await t.queue.start();

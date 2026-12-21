@@ -202,6 +202,38 @@ export class RepoRegistry {
     return { repo: this.get(id), oldPath };
   }
 
+  /**
+   * "Use another folder": the repository `id` now lives in `folder` (a folder of the person's own, a clone they moved or
+   * made again). The record keeps its id, so everything tied to it carries over; its path is the folder and it is not
+   * `managed`. One store update: it completes or changes nothing. Refused for a record being removed, a record with an
+   * open task, or a folder another record already has. The old folder is never touched.
+   */
+  async repoint(id: string, folder: string): Promise<Repo> {
+    const real = await fs.realpath(folder);
+    const top = await this.git.toplevel(real);
+    if (!top || !samePath(top, real))
+      throw new Error(`${path.basename(folder)} is not a git repository`);
+    const next = await this.describe({ ...this.get(id), path: top });
+    await this.store.update((s) => {
+      const i = s.repos.findIndex((r) => r.id === id);
+      if (i < 0) throw new Error(`Unknown repo ${id}`);
+      const now = s.repos[i];
+      if (now.removing) throw new Error(`${now.name} is being removed`);
+      const open = openTasksRefusal({ tasks: () => s.tasks }, now);
+      if (open) throw new Error(open);
+      if (s.repos.some((r) => r.id !== id && samePath(r.path, top)))
+        throw new Error(`${path.basename(top)} is already registered`);
+      const { keptFrom: _kept, ...rest } = now;
+      s.repos[i] = {
+        ...rest,
+        path: top,
+        managed: false,
+        configFound: next.configFound,
+      };
+    });
+    return this.get(id);
+  }
+
   /** The person read where their old folder is (after "Let Shellie keep it"): it is no longer named. */
   dismissKept(id: string): Promise<Repo> {
     return this.patch(id, (r) => {

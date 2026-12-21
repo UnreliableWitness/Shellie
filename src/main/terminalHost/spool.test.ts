@@ -98,6 +98,20 @@ describe('usage spool', () => {
     expect(files(dir).map((f) => read(dir, f).path)).toEqual(['/v1/attention']);
   });
 
+  it('answers use with 503 too, and spools nothing', async () => {
+    const { dir, base } = await spool();
+    const use = await fetch(`${base}/v1/use`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'repo=api',
+    });
+    expect(use.status).toBe(503);
+    expect(await use.text()).toBe(
+      'Shellie is restarting; try again in a moment.',
+    );
+    expect(files(dir)).toHaveLength(0);
+  });
+
   it('answers run with 503', async () => {
     const { dir, base } = await spool();
     const run = await fetch(`${base}/v1/run`, {

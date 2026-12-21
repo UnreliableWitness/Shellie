@@ -140,6 +140,12 @@ export interface PullsPart {
       isDraft?: boolean;
     },
   ): Promise<PullInfo>;
+  /** Rewrites a pull request's description (its text, not its title). */
+  updateDescription(
+    repo: RepoRef,
+    id: number,
+    description: string,
+  ): Promise<void>;
   /** Where a known pull request stands now. */
   state(
     repo: RepoRef,

@@ -229,6 +229,8 @@ describe('RepoRegistry', () => {
         worktreePath: '/w',
         baseRef: 'main',
         baseSha: null,
+        taskFolder: null,
+        repoCommits: {},
         openPeriods: [],
         time: null,
         status: 'ready',
@@ -427,6 +429,8 @@ const openTask = {
   worktreePath: '/w',
   baseRef: 'main',
   baseSha: null,
+  taskFolder: null,
+  repoCommits: {},
   openPeriods: [],
   time: null,
   status: 'ready',
@@ -617,6 +621,28 @@ describe('RepoRegistry managed repositories', () => {
       name: 'mine',
     });
     expect((await reg.dismissKept(old.id)).keptFrom).toBeUndefined();
+  });
+
+  it('repoint: the record keeps its id and settings, gets the folder, is no longer managed; a folder another record has is refused', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const managed = await reg.addManaged(folder, 'c1');
+    await reg.setOverride(managed.id, 'base', 'develop');
+    const own = makeRepo('moved');
+    const out = await reg.repoint(managed.id, own);
+    expect(out).toMatchObject({
+      id: managed.id,
+      path: realpathSync.native(own),
+      managed: false,
+      connectionId: 'c1',
+      overrides: { base: 'develop' },
+    });
+    expect(reg.list()).toHaveLength(1);
+    expect(existsSync(folder)).toBe(true);
+    const other = await reg.add(makeRepo('other'));
+    await expect(reg.repoint(managed.id, other.path)).rejects.toThrow(
+      /already registered/,
+    );
   });
 
   it('a delete that stops half way leaves the record marked, and a second remove finishes it', async () => {

@@ -414,6 +414,156 @@ describe('buildProjectReport', () => {
       });
     });
 
+    describe('sign-ins Shellie can check', () => {
+      const signInsOf = (names: string[]) =>
+        pagesOf(projectFacts({ signIns: names }), {});
+      const lines = (r: ProjectReport | null) =>
+        r?.lines
+          .filter((l) => l.about === 'sign-in' && l.id !== 'sign-in')
+          .map((l) => [l.id, l.state, l.text]);
+
+      it('GitHub: signed in by gh auth status, not signed in, and not run at all', async () => {
+        const ok = deps({
+          pages: signInsOf(['github']),
+          outputs: { 'gh auth status': { code: 0, stdout: '', stderr: '' } },
+        });
+        expect(lines(await buildProjectReport(ok.d, BRAIN))).toEqual([
+          ['sign-in:github', 'ok', 'Signed in to GitHub.'],
+        ]);
+        const out = deps({
+          pages: signInsOf(['GitHub']),
+          outputs: { 'gh auth status': { code: 1, stdout: '', stderr: 'x' } },
+        });
+        expect(
+          (await buildProjectReport(out.d, BRAIN))?.lines.at(-2),
+        ).toMatchObject({
+          state: 'signed-out',
+        });
+        const none = deps({ pages: signInsOf(['GitHub']) });
+        none.run.mockRejectedValue(new Error('spawn gh ENOENT'));
+        expect(lines(await buildProjectReport(none.d, BRAIN))).toEqual([
+          [
+            'sign-in:github',
+            'unknown',
+            'The sign-in to GitHub could not be checked.',
+          ],
+        ]);
+      });
+
+      it('GitHub: a working GitHub connection is enough, gh is not run', async () => {
+        const t = deps({
+          pages: signInsOf(['GitHub']),
+          setup: setupWith(check(`ado:${CONN}`, 'ok'), check('ado:g1', 'ok')),
+        });
+        t.d.connections = () => [
+          { id: 'g1', tracker: { kind: 'github', owner: 'acme', board: null } },
+        ];
+        expect(lines(await buildProjectReport(t.d, BRAIN))?.[0][1]).toBe('ok');
+        expect(t.ran).not.toContain('gh auth status');
+      });
+
+      it('Azure DevOps: with a working token for the organization, without one, and a token that fails', async () => {
+        const conn = (id: string, organization: string) => ({
+          id,
+          tracker: {
+            kind: 'azure-devops' as const,
+            organization,
+            project: 'Shop',
+          },
+        });
+        const ok = deps({
+          pages: signInsOf(['azure devops']),
+          setup: setupWith(check('ado:a1', 'ok'), check('ado:a2', 'refused')),
+        });
+        ok.d.connections = () => [conn('a1', 'Contoso'), conn('a2', 'other')];
+        expect(lines(await buildProjectReport(ok.d, BRAIN))?.[0][1]).toBe('ok');
+        const none = deps({
+          pages: signInsOf(['Azure DevOps']),
+          setup: setupWith(check('ado:a2', 'ok')),
+        });
+        none.d.connections = () => [conn('a2', 'other')];
+        expect(lines(await buildProjectReport(none.d, BRAIN))?.[0]).toEqual([
+          'sign-in:azure devops',
+          'missing',
+          'No Azure DevOps connection for contoso on this computer.',
+        ]);
+        const bad = deps({
+          pages: signInsOf(['Azure DevOps']),
+          setup: setupWith(check('ado:a1', 'refused')),
+        });
+        bad.d.connections = () => [conn('a1', 'contoso')];
+        expect(lines(await buildProjectReport(bad.d, BRAIN))?.[0][1]).toBe(
+          'signed-out',
+        );
+      });
+
+      it('Azure and Azure CLI: az account show; az missing is "could not be checked"; results are kept, fresh reads again', async () => {
+        const azv = {
+          'az version --output json': {
+            code: 0,
+            stdout: '{"azure-cli": "2.61.0"}',
+            stderr: '',
+          },
+          'az account show --output none': { code: 0, stdout: '', stderr: '' },
+        };
+        const t = deps({
+          pages: signInsOf(['Azure CLI', 'azure']),
+          outputs: azv,
+        });
+        const r = await buildProjectReport(t.d, BRAIN);
+        expect(lines(r)).toEqual([
+          ['sign-in:azure cli', 'ok', 'Signed in to the Azure CLI.'],
+          ['sign-in:azure', 'ok', 'Signed in to the Azure CLI.'],
+        ]);
+        await buildProjectReport(t.d, BRAIN);
+        const shows = () =>
+          t.ran.filter((k) => k === 'az account show --output none').length;
+        expect(shows()).toBe(1);
+        await buildProjectReport(t.d, BRAIN, { fresh: true });
+        expect(shows()).toBe(2);
+        const gone = deps({ pages: signInsOf(['Azure']) });
+        gone.run.mockRejectedValue(new Error('spawn az ENOENT'));
+        expect(lines(await buildProjectReport(gone.d, BRAIN))).toEqual([
+          [
+            'sign-in:azure',
+            'unknown',
+            'The sign-in to the Azure CLI could not be checked.',
+          ],
+        ]);
+      });
+
+      it('before the setup check has run, a connection-fed sign-in says Checking…', async () => {
+        const t = deps({ pages: signInsOf(['Azure DevOps']), setup: null });
+        t.d.connections = () => [
+          {
+            id: 'a1',
+            tracker: {
+              kind: 'azure-devops',
+              organization: 'contoso',
+              project: 'Shop',
+            },
+          },
+        ];
+        expect(lines(await buildProjectReport(t.d, BRAIN))?.[0]).toEqual([
+          'sign-in:azure devops',
+          'checking',
+          'Checking…',
+        ]);
+      });
+
+      it('another name stays "Check this yourself", and no page text reaches a command', async () => {
+        const t = deps({
+          pages: signInsOf(['GitHub Enterprise', 'Azure; rm -rf x']),
+        });
+        const r = await buildProjectReport(t.d, BRAIN);
+        expect(lines(r)?.map((l) => l[1])).toEqual([
+          'self-check',
+          'self-check',
+        ]);
+        expect(t.ran.join('|')).not.toMatch(/rm -rf|Enterprise/);
+      });
+    });
+
     it('unreachable; and right after launch, before the setup check has run, Checking…', async () => {
       const a = await buildProjectReport(
         deps({ setup: setupWith(check(`ado:${CONN}`, 'unreachable')) }).d,

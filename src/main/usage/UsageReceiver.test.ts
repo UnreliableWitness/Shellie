@@ -310,6 +310,7 @@ describe('/v1/run', () => {
         token === 'tok-a' ? 'task-a' : token === 'tok-b' ? 'task-b' : null,
       names: async (taskId, folder) =>
         taskId === 'task-a' ? ['dev', 'test', folder ?? '-'] : ['other'],
+      use: async () => 0,
       start: async (taskId, name, args, out, o) => {
         calls.push({ taskId, name, args, ...o });
         if (name === 'hang') {
@@ -587,5 +588,99 @@ describe('replay and process', () => {
       statuses.push(res.status);
     }
     expect(statuses).toEqual([415, 400, 413, 413, 200]);
+  });
+});
+
+describe('/v1/use', () => {
+  const calls: { taskId: string; asked: string; signal?: AbortSignal }[] = [];
+  let base: string;
+  beforeEach(async () => {
+    calls.length = 0;
+    const r = new UsageReceiver(() => undefined, undefined, undefined, {
+      taskFor: (token) => (token === 'held' ? 'task-a' : null),
+      names: async () => [],
+      start: async () => 0,
+      use: async (taskId, asked, out, signal) => {
+        calls.push({ taskId, asked, signal });
+        if (asked === 'nope') {
+          out('Fetch it in the Project view\n');
+          return 1;
+        }
+        out('Made the worktree\n');
+        out('/t/task/api\n');
+        return 0;
+      },
+    });
+    receivers.push(r);
+    const port = await freePort();
+    expect((await r.start(port)).listening).toBe(true);
+    base = `http://127.0.0.1:${port}`;
+  });
+  const post = (body: string, token = 'held') =>
+    fetch(`${base}/v1/use`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: `Bearer ${token}`,
+      },
+      body,
+    });
+
+  it('accepts a held token, streams the lines and ends with the exit line', async () => {
+    const res = await post('repo=api');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(
+      'Made the worktree\n/t/task/api\n\u0000exit:0\n',
+    );
+    expect(calls).toEqual([
+      { taskId: 'task-a', asked: 'api', signal: expect.any(AbortSignal) },
+    ]);
+  });
+
+  it('gives a refusal with exit 1', async () => {
+    const res = await post('repo=nope');
+    expect(await res.text()).toBe(
+      'Fetch it in the Project view\n\u0000exit:1\n',
+    );
+  });
+
+  it('answers 403 to a wrong or missing token and uses nothing', async () => {
+    expect((await post('repo=api', 'wrong')).status).toBe(403);
+    const bare = await fetch(`${base}/v1/use`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'repo=api',
+    });
+    expect(bare.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it('answers 400 with the usage line when repo is missing or empty', async () => {
+    for (const body of ['', 'repo=', 'repo=%20%20', 'other=1']) {
+      const res = await post(body);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe('Usage: shellie use <repo>\n');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('takes only POST and a form', async () => {
+    expect(
+      (
+        await fetch(`${base}/v1/use`, {
+          headers: { authorization: 'Bearer held' },
+        })
+      ).status,
+    ).toBe(405);
+    expect((await post('repo=api')).status).toBe(200);
+    const json = await fetch(`${base}/v1/use`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer held',
+      },
+      body: '{"repo":"api"}',
+    });
+    expect(json.status).toBe(415);
   });
 });

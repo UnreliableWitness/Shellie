@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -19,7 +20,7 @@ import {
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
-import { folderPaths } from '../paths';
+import { folderPaths, worktreeRoot } from '../paths';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
@@ -31,6 +32,11 @@ import {
   testPlatform,
   writeLineCmd,
 } from '../test-helpers/shell';
+import {
+  editDenyRulesFor,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
+} from '../secrets/deny';
 import { createHandlers, type Services } from './handlers';
 import {
   allTerminals,
@@ -133,7 +139,7 @@ describe('handlers: Claude Code sessions', () => {
     const envCtx: { kind: string; denyPaths?: string[] }[] = [];
     const hx = await harness(fakeCrypto(), {
       platform,
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -626,7 +632,7 @@ describe('handlers: reopen a finished task', () => {
     const hx = await finished(
       { removeWorktree: false, deleteBranch: false },
       {
-        claudeThemeSettings: (deny) => {
+        claudeThemeSettings: ({ deny }) => {
           denies.push(deny ?? []);
           return null;
         },
@@ -678,7 +684,7 @@ describe('handlers: reopen a finished task', () => {
           throw new Error('boom');
         },
       },
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -719,7 +725,7 @@ describe('handlers: reopen a finished task', () => {
           return '/nonexistent/none';
         },
       },
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -1912,5 +1918,466 @@ describe('handlers: a task without a repo (#225)', () => {
     await hx.h['tasks:discard'](gone.t.id);
     expect(existsSync(gone.t.worktreePath)).toBe(false);
     expect(hx.store.state.tasks.map((x) => x.id)).toEqual([kept.t.id]);
+  });
+});
+
+describe('handlers: task folders (project step 3)', () => {
+  /** A data folder whose projects are `workspaces/shellie` and `workspaces/other`, two connections, the repo on the first. */
+  async function folderSetup(
+    o: { repoConnection?: boolean; over?: Partial<Services> } = {},
+  ) {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-root-'));
+    const projectOf = new Map<string, string>();
+    const hx = await harness(fakeCrypto(), {
+      ...o.over,
+      dataRoot: root,
+      projectFolder: async (connectionId) => {
+        const name = projectOf.get(connectionId);
+        if (!name) return null;
+        const folder = path.join(root, 'workspaces', name);
+        mkdirSync(folder, { recursive: true });
+        return folder;
+      },
+    });
+    routeHealthyOrg(hx.server);
+    hx.server.route('GET', '/unreliablewitness/_apis/projects/Other', {
+      body: { name: 'Other' },
+    });
+    const c = await hx.h['connections:save']({
+      organizationUrl: `${hx.server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    const c2 = await hx.h['connections:save']({
+      organizationUrl: `${hx.server.url}/unreliablewitness`,
+      project: 'Other',
+      pat: 'p',
+    });
+    projectOf.set(c.id, 'shellie');
+    projectOf.set(c2.id, 'other');
+    if (o.repoConnection !== false) {
+      await hx.h['repos:setConnection'](hx.added.id, c.id);
+      await hx.services.repos.setWorkItemOnStart(hx.added.id, {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      });
+    }
+    const create = async (over: Partial<CreateTaskInput> = {}) => {
+      const done = hx.setupDone();
+      const t = await hx.h['tasks:create'](
+        hx.input({ openShell: false, ...over }),
+      );
+      const finished = await done;
+      return { t, finished };
+    };
+    const tasksDir = (project: string) =>
+      path.join(root, 'workspaces', project, 'tasks');
+    return { hx, c, c2, root, create, tasksDir };
+  }
+
+  it('makes a task of a project in its task folder, with task.md beside the worktree and no git exclude', async () => {
+    const { hx, create, tasksDir } = await folderSetup();
+    const { t, finished } = await create();
+    expect(finished.ok).toBe(true);
+    const folder = path.join(tasksDir('shellie'), '48231-show-estimated');
+    expect(t.taskFolder).toBe(folder);
+    expect(t.worktreePath).toBe(path.join(folder, 'webshop'));
+    expect(git(t.worktreePath, 'branch', '--show-current').trim()).toBe(
+      t.branch,
+    );
+    expect(
+      readFileSync(path.join(folder, '.shellie', 'task.md'), 'utf8'),
+    ).toContain('48231');
+    expect(existsSync(path.join(t.worktreePath, '.shellie'))).toBe(false);
+    const exclude = path.join(hx.repo, '.git', 'info', 'exclude');
+    expect(
+      existsSync(exclude) ? readFileSync(exclude, 'utf8') : '',
+    ).not.toContain('.shellie/');
+    // The copied .env still lands in the worktree.
+    expect(existsSync(path.join(t.worktreePath, '.env'))).toBe(true);
+  });
+
+  it("gives the work item's connection the task folder when it differs from the repository's", async () => {
+    const { c2, create, tasksDir } = await folderSetup();
+    const { t } = await create({ connectionId: c2.id });
+    expect(path.dirname(t.taskFolder!)).toBe(tasksDir('other'));
+    expect(path.dirname(t.worktreePath)).toBe(t.taskFolder);
+  });
+
+  it('gives a second task with the same slug its own task folder', async () => {
+    const { create, tasksDir } = await folderSetup();
+    const first = await create();
+    const second = await create({ branch: 'feature/48231-again' });
+    expect(second.finished.ok).toBe(true);
+    expect(path.basename(first.t.taskFolder!)).toBe('48231-show-estimated');
+    expect(second.t.taskFolder).toBe(
+      path.join(tasksDir('shellie'), '48231-show-estimat-2'),
+    );
+  });
+
+  it('gives two tasks of one title made at the same time their own task folders', async () => {
+    const { hx, c, tasksDir } = await folderSetup();
+    const both = hx.setupDone().then(() => hx.setupDone());
+    const made = await Promise.all(
+      [1, 2].map(() =>
+        hx.h['tasks:create'](
+          hx.input({
+            repoId: null,
+            connectionId: c.id,
+            name: 'Ask the brain',
+            workItem: null,
+            branch: '',
+            baseRef: '',
+            copy: false,
+            openShell: false,
+          }),
+        ),
+      ),
+    );
+    await both;
+    expect(made.map((t) => t.taskFolder).sort()).toEqual([
+      path.join(tasksDir('shellie'), 'ask-the-brain'),
+      path.join(tasksDir('shellie'), 'ask-the-brain-2'),
+    ]);
+  });
+
+  it('keeps the old layout for a repository without a connection', async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t, finished } = await create();
+    expect(finished.ok).toBe(true);
+    expect(t.taskFolder).toBeNull();
+    expect(t.worktreePath).toBe(path.join(worktreeRoot(hx.repo), t.slug));
+    expect(existsSync(path.join(t.worktreePath, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+    expect(
+      readFileSync(path.join(hx.repo, '.git', 'info', 'exclude'), 'utf8'),
+    ).toContain('.shellie/');
+  });
+
+  it('puts a task without a repository of a project in the bare task folder', async () => {
+    const { c, create, tasksDir } = await folderSetup();
+    const { t, finished } = await create({
+      repoId: null,
+      connectionId: c.id,
+      name: 'Ask the brain',
+      workItem: null,
+      branch: '',
+      baseRef: '',
+      copy: false,
+    });
+    expect(finished.ok).toBe(true);
+    const folder = path.join(tasksDir('shellie'), 'ask-the-brain');
+    expect(t.taskFolder).toBe(folder);
+    expect(t.worktreePath).toBe(folder);
+    expect(
+      readFileSync(path.join(folder, '.shellie', 'task.md'), 'utf8'),
+    ).toContain('# Task: Ask the brain');
+  });
+
+  it('removes the task folder at Finish once its worktree is gone', async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    expect(hx.store.state.tasks[0].pendingCleanup).toEqual([]);
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it("removes the home worktree with its own folder's git and leaves that folder alone", async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    expect(hx.services.repos.get(t.repoId!).managed).toBe(false);
+    const before = readdirSync(hx.repo).sort();
+    // git lists worktrees by their long real path with forward slashes, while the temp folder may be a short 8.3 name
+    // on Windows or a symlink on macOS: compare the part below the data folder, which is the same in both forms.
+    const listed = t.worktreePath.split(/[\\/]/).slice(-3).join('/');
+    const list = () => git(hx.repo, 'worktree', 'list').replace(/\\/g, '/');
+    expect(list()).toContain(listed);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+    expect(existsSync(hx.repo)).toBe(true);
+    expect(readdirSync(hx.repo).sort()).toEqual(before);
+    expect(list()).not.toContain(listed);
+    expect(git(hx.repo, 'branch', '--list', t.branch).trim()).toBe('');
+  });
+
+  it('keeps the task folder when Finish keeps the worktree', async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: false,
+      deleteBranch: false,
+    });
+    expect(existsSync(t.worktreePath)).toBe(true);
+    expect(existsSync(path.join(t.taskFolder!, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+  });
+
+  it('removes the task folder when its setup is cancelled or the task is discarded', async () => {
+    const { hx, create } = await folderSetup();
+    hx.failSetup();
+    const failed = await create();
+    expect(failed.finished.ok).toBe(false);
+    await hx.h['tasks:cancelSetup'](failed.t.id);
+    expect(existsSync(failed.t.taskFolder!)).toBe(false);
+    hx.fixSetup();
+    const { t } = await create({ branch: 'feature/48231-other' });
+    await hx.h['tasks:discard'](t.id, true);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it('leaves <repo>.worktrees as today when an old task finishes', async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(worktreeRoot(hx.repo))).toBe(true);
+  });
+
+  it("writes an old task's task.md in its worktree when it is reopened", async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t } = await create();
+    commitFile(t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+    });
+    const done = hx.setupDone();
+    await hx.h['tasks:reopen'](t.id);
+    expect((await done).ok).toBe(true);
+    expect(existsSync(path.join(t.worktreePath, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+  /** A task-folder setup whose Claude and OpenCode tabs are recorded: flags, settings asked for and OpenCode's env. */
+  async function agentSetup(o: { repoConnection?: boolean } = {}) {
+    const base = testPlatform();
+    const calls: { flags: string[] }[] = [];
+    const settings: { deny?: string[]; additionalDirectories?: string[] }[] =
+      [];
+    const envCtx: {
+      kind: string;
+      folders?: { read: string[]; denyEdit: string[] };
+      denyPaths?: string[];
+    }[] = [];
+    const setup = await folderSetup({
+      ...o,
+      over: {
+        platform: {
+          ...base,
+          claudeCommand: (_prompt: string | null, flags: string[] = []) => {
+            calls.push({ flags });
+            return base.runCommand(echoCmd('claude'));
+          },
+        },
+        claudeThemeSettings: (x) => {
+          settings.push(x);
+          return '/cfg/claude-settings.json';
+        },
+        terminalEnv: (def, ctx) => {
+          envCtx.push({ kind: def.kind, ...ctx });
+          return {};
+        },
+      },
+    });
+    return { ...setup, calls, settings, envCtx };
+  }
+
+  it("lets a task folder's agents read the task folder, repos/ and own folders, and edit only the task folder", async () => {
+    const { hx, root, create, calls, settings, envCtx } = await agentSetup();
+    const repos = path.join(root, 'workspaces', 'shellie', 'repos');
+    mkdirSync(repos, { recursive: true });
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const claude = hx.store.state.tasks[0].terminals.find(
+      (x) => x.kind === 'claude',
+    )!;
+    await hx.h['terminals:restart'](claude.id);
+    const asked = settings.at(-1)!;
+    const own = hx.added.path;
+    expect(asked.additionalDirectories).toEqual([t.taskFolder, repos, own]);
+    expect(asked.deny).toEqual(
+      expect.arrayContaining(editDenyRulesFor([repos, own])),
+    );
+    expect(
+      asked.deny!.some(
+        (r) => r.startsWith('Edit(') && r.includes(t.taskFolder!),
+      ),
+    ).toBe(false);
+    expect(calls.at(-1)!.flags).toContain('--settings');
+    expect(calls.at(-1)!.flags).not.toContain('--add-dir');
+    // OpenCode gets the same folders through its config.
+    const oc = envCtx.filter((c) => c.kind === 'opencode').at(-1);
+    expect(oc?.folders).toEqual({
+      read: [t.taskFolder, repos, own],
+      denyEdit: [repos, own],
+    });
+    expect(envCtx.find((c) => c.kind === 'shell')?.folders).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("keeps a tab that started before a use from the project's copy: entries in any worktree of the task folder", async () => {
+    const { hx, c, create, settings, envCtx } = await agentSetup();
+    const api = makeRepo('api');
+    mkdirSync(path.join(api, 'conf'));
+    writeFileSync(path.join(api, 'conf', 'local.json'), '{}');
+    commitFile(api, '.shellie.yml', 'copy: [.env, conf]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const entries = [
+      { path: '.env', dir: false },
+      { path: 'conf', dir: true },
+    ];
+    // The worktree a later `shellie use api` makes: <taskFolder>/api, matched by the folder glob.
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(taskFolderCopyDenyRules(t.taskFolder!, entries)),
+    );
+    expect(taskFolderCopyDenyRules(t.taskFolder!, entries)[0]).toMatch(
+      /^Read\(\/\/.*\/\*\/\.env\)$/,
+    );
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1);
+    expect(oc?.denyPaths).toEqual(
+      expect.arrayContaining(taskFolderCopyTargets(t.taskFolder!, entries)),
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('reads what the repositories track with a time limit, and keeps every entry denied when git does not answer', async () => {
+    const { hx, c, create, settings } = await agentSetup();
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [config/local.json]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    mkdirSync(path.join(hx.added.path, 'config'), { recursive: true });
+    commitFile(hx.added.path, 'config/local.json', '{"tracked":true}');
+    const run = hx.services.git.run.bind(hx.services.git);
+    const lsFiles: unknown[] = [];
+    vi.spyOn(hx.services.git, 'run').mockImplementation(
+      async (cwd, args, opts) => {
+        // Only the spawn's read of tracked copy: entries.
+        if (
+          args[0] !== 'ls-files' ||
+          !args.some((a) => a.startsWith(':(literal)'))
+        )
+          return run(cwd, args, opts);
+        lsFiles.push(opts);
+        throw new Error('git ls-files timed out after 10 s');
+      },
+    );
+    const { t } = await create({ startClaude: true });
+    expect(lsFiles.length).toBeGreaterThan(0);
+    for (const o of lsFiles) expect(o).toMatchObject({ timeoutMs: 10_000 });
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [
+          { path: 'config/local.json', dir: false },
+        ]),
+      ),
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("does not deny a copy: entry that another of the project's repositories tracks", async () => {
+    const { hx, c, create, settings, envCtx } = await agentSetup();
+    const api = makeRepo('api');
+    mkdirSync(path.join(api, 'config'));
+    writeFileSync(path.join(api, 'config', 'local.json'), '{}');
+    commitFile(api, '.shellie.yml', 'copy: [.env, config/local.json]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    // The home repository tracks config/local.json.
+    mkdirSync(path.join(hx.added.path, 'config'), { recursive: true });
+    commitFile(hx.added.path, 'config/local.json', '{"tracked":true}');
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const deny = settings.at(-1)!.deny!;
+    const tracked = taskFolderCopyDenyRules(t.taskFolder!, [
+      { path: 'config/local.json', dir: false },
+    ]);
+    const env = taskFolderCopyDenyRules(t.taskFolder!, [
+      { path: '.env', dir: false },
+    ]);
+    expect(deny).toEqual(expect.arrayContaining(env));
+    expect(deny.some((r) => tracked.includes(r))).toBe(false);
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1)!;
+    expect(oc.denyPaths).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyTargets(t.taskFolder!, [{ path: '.env', dir: false }]),
+      ),
+    );
+    expect(oc.denyPaths!.some((p) => p.endsWith('/*/config/local.json'))).toBe(
+      false,
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("denies edits in a managed clone of another connection that the task's workspaces use", async () => {
+    const { hx, c, c2, create, settings } = await agentSetup();
+    const other = makeRepo('other');
+    const managed = await hx.services.repos.addManaged(other, c2.id);
+    const { t } = await create({
+      repoId: managed.id,
+      connectionId: c.id,
+      startClaude: true,
+    });
+    expect(t.taskFolder).not.toBeNull();
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(editDenyRulesFor([managed.path])),
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a worktree made in the task folder after the tab started is inside a folder Claude may read', async () => {
+    const { hx, create, settings } = await agentSetup();
+    const { t } = await create({ startClaude: true });
+    const later = path.join(t.taskFolder!, 'api');
+    const api = makeRepo('api');
+    git(api, 'worktree', 'add', '-q', '-b', t.branch, later);
+    expect(
+      settings
+        .at(-1)!
+        .additionalDirectories!.some((d) => later.startsWith(d + path.sep)),
+    ).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("gives an old task's tab today's flags and settings, without folders", async () => {
+    const { hx, create, calls, settings, envCtx } = await agentSetup({
+      repoConnection: false,
+    });
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    expect(t.taskFolder).toBeNull();
+    expect(settings.every((x) => !('additionalDirectories' in x))).toBe(true);
+    expect(calls.at(-1)!.flags).toEqual([
+      '--session-id',
+      expect.any(String),
+      '--settings',
+      '/cfg/claude-settings.json',
+    ]);
+    expect(envCtx.every((c) => c.folders === undefined)).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
   });
 });

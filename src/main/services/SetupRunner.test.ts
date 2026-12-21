@@ -40,7 +40,7 @@ const runner = new SetupRunner(git, testPlatform(), undefined, {
 });
 
 function plan(repo: string, over: Partial<SetupPlan> = {}): SetupPlan {
-  return {
+  const p = {
     taskId: 'task1',
     repoPath: repo,
     worktreePath: path.join(path.dirname(repo), 'repo.worktrees', 'x'),
@@ -52,6 +52,10 @@ function plan(repo: string, over: Partial<SetupPlan> = {}): SetupPlan {
     startTerminalsLabel: null,
     updateWorkItem: false,
     ...over,
+  };
+  return {
+    taskFilePath: path.join(p.worktreePath, '.shellie', 'task.md'),
+    ...p,
   };
 }
 
@@ -356,6 +360,28 @@ describe('SetupRunner: brain step', () => {
 });
 
 describe('SetupRunner', () => {
+  it('writes task.md to a task folder outside the worktree without a git exclude', async () => {
+    const repo = makeRepo();
+    const taskFolder = path.join(path.dirname(repo), 'tasks', 't');
+    const p = plan(repo, {
+      worktreePath: path.join(taskFolder, 'repo'),
+      taskFilePath: path.join(taskFolder, '.shellie', 'task.md'),
+    });
+    const result = await runner.run(p, {
+      onEvent: () => {},
+      startTerminals: async () => {},
+    });
+    expect(result).toEqual({ ok: true });
+    expect(
+      readFileSync(path.join(taskFolder, '.shellie', 'task.md'), 'utf8'),
+    ).toBe('# Task\n');
+    expect(existsSync(path.join(p.worktreePath, '.shellie'))).toBe(false);
+    const exclude = path.join(repo, '.git', 'info', 'exclude');
+    expect(
+      existsSync(exclude) ? readFileSync(exclude, 'utf8') : '',
+    ).not.toContain('.shellie/');
+  });
+
   it('creates the worktree, copies files, writes the task file and starts terminals with the setup commands', async () => {
     const repo = makeRepo();
     addOrigin(repo);
@@ -368,6 +394,8 @@ describe('SetupRunner', () => {
     });
     const { events, onEvent } = collect();
     let started: string[] | null = null;
+    const logged = () =>
+      events.flatMap((e) => (e.type === 'log' ? [e.line] : []));
     const result = await runner.run(p, {
       onEvent,
       startTerminals: async (commands) => {
@@ -376,6 +404,8 @@ describe('SetupRunner', () => {
     });
 
     expect(result).toEqual({ ok: true });
+    // The fetch is logged as the command git runs.
+    expect(logged()).toContain('$ git fetch origin main');
     // No node_modules in the worktree: npm ci stays.
     expect(started).toEqual(['npm ci', 'npm run build']);
     expect(readFileSync(path.join(p.worktreePath, '.env'), 'utf8')).toBe(
@@ -1277,6 +1307,121 @@ describe('SetupRunner: reopen with more repos', () => {
     expect(
       events.some((e) => e.type === 'log' && e.line.includes('reusing it')),
     ).toBe(false);
+  });
+});
+
+describe('SetupRunner: a repository a task uses (shellie use)', () => {
+  const extraNew = (
+    over: Partial<NonNullable<SetupPlan['extraNew']>[number]> = {},
+  ): NonNullable<SetupPlan['extraNew']>[number] => ({
+    workspaceId: 'w2',
+    repoName: 'api',
+    repoPath: '/api',
+    branch: 'feature/x',
+    baseRef: 'origin/main',
+    worktreePath: '/t/api',
+    copy: [],
+    cloneNodeModules: false,
+    commands: [],
+    ...over,
+  });
+
+  it('lists fetch, worktree, copy, clone and its setup tab, and no home step', () => {
+    const steps = planSteps(
+      plan('/r', {
+        skipHome: true,
+        commands: ['npm ci'],
+        startTerminalsLabel: null,
+        extraNew: [
+          extraNew({
+            copy: ['.env'],
+            cloneNodeModules: true,
+            commands: ['npm ci', 'make'],
+          }),
+        ],
+      }),
+    );
+    expect(
+      steps.map((s) => [s.kind, s.label, s.detail, s.workspaceId]),
+    ).toEqual([
+      ['fetch', 'Fetch api', 'origin/main', 'w2'],
+      ['worktree', 'Create api worktree', 'feature/x', 'w2'],
+      ['copy', 'Copy local files (api)', '.env', 'w2'],
+      ['node-modules', 'Clone node_modules (api)', 'from api', 'w2'],
+      ['terminals', 'Open setup · api', 'npm ci, make', 'w2'],
+    ]);
+  });
+
+  it('makes the worktree on the branch from the base, copies, tells the hook, and opens its setup tab', async () => {
+    const api = makeRepo('api');
+    addOrigin(api);
+    commitFile(api, 'later.txt', 'l\n');
+    gitCli(api, 'push', '-q', 'origin', 'main');
+    gitCli(api, 'reset', '-q', '--hard', 'HEAD~1');
+    gitCli(api, 'update-ref', '-d', 'refs/remotes/origin/main');
+    writeFileSync(path.join(api, '.env'), 'API=1');
+    const wt = path.join(path.dirname(api), 'task', 'api');
+    const made: [string, string | null][] = [];
+    const setupTabs: [string, string[]][] = [];
+    let homeStarted = false;
+    const result = await runner.run(
+      plan('/unused', {
+        skipHome: true,
+        extraNew: [
+          extraNew({
+            repoPath: api,
+            worktreePath: wt,
+            copy: ['.env'],
+            commands: ['make'],
+          }),
+        ],
+      }),
+      {
+        onEvent: () => {},
+        startTerminals: async () => {
+          homeStarted = true;
+        },
+        onNewWorktree: async (id, sha) => {
+          made.push([id, sha]);
+        },
+        startWorkspaceSetup: async (id, commands) => {
+          setupTabs.push([id, commands]);
+        },
+      },
+    );
+    expect(result).toEqual({ ok: true });
+    expect(homeStarted).toBe(false);
+    expect(gitCli(wt, 'branch', '--show-current').trim()).toBe('feature/x');
+    // Fetched first: the commit only origin had is the base.
+    expect(readFileSync(path.join(wt, 'later.txt'), 'utf8')).toBe('l\n');
+    expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
+    expect(made).toEqual([['w2', gitCli(wt, 'rev-parse', 'HEAD').trim()]]);
+    expect(setupTabs).toEqual([['w2', ['make']]]);
+  });
+
+  it('checks out the branch when the repository has it already', async () => {
+    const api = makeRepo('api');
+    gitCli(api, 'branch', 'feature/x');
+    const wt = path.join(path.dirname(api), 'task', 'api');
+    const made: (string | null)[] = [];
+    const result = await runner.run(
+      plan('/unused', {
+        skipHome: true,
+        extraNew: [
+          extraNew({ repoPath: api, worktreePath: wt, baseRef: 'main' }),
+        ],
+      }),
+      {
+        onEvent: () => {},
+        startTerminals: async () => {},
+        onNewWorktree: async (_id, sha) => {
+          made.push(sha);
+        },
+      },
+    );
+    expect(result).toEqual({ ok: true });
+    expect(gitCli(wt, 'branch', '--show-current').trim()).toBe('feature/x');
+    expect(made).toEqual([null]);
   });
 });
 

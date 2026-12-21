@@ -62,6 +62,8 @@ import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
+import { pageIdentityOf } from './main/projects/repoint';
+import { readShelliePages } from './main/brain/project/pages';
 import {
   createProjectReports,
   reportsHear,
@@ -1690,11 +1692,13 @@ async function boot(): Promise<void> {
         })
         .catch(() => undefined);
     }, 5_000);
-    const claudeSettings = (deny?: string[]): string | null => {
+    const claudeSettings = (
+      o: { deny?: string[]; additionalDirectories?: string[] } = {},
+    ): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
           theme: claudeThemeFor(readClaudeTheme(), scheme()),
-          deny,
+          ...o,
         });
       } catch (e) {
         console.error('[terminals] could not write the Claude theme file', e);
@@ -1983,6 +1987,11 @@ async function boot(): Promise<void> {
           return null;
         }
       },
+      connections: () =>
+        connections.list().flatMap((c) => {
+          const tracker = connectionTracker(c)?.tracker;
+          return tracker ? [{ id: c.id, tracker }] : [];
+        }),
       repos: () => repos.list(),
       remotes: { remoteUrl: registeredRemoteUrl },
       leftOut: (brainId) => reportSources.leftOut(brainId),
@@ -2024,7 +2033,19 @@ async function boot(): Promise<void> {
       dreams: dreamApi,
       bots: botApi.handlers,
       dataRoot: userData,
+      projectFolder: (connectionId) =>
+        fetchQueue?.projectFolder(connectionId) ?? Promise.resolve(null),
+      projectFolderPath: (connectionId) =>
+        fetchQueue?.projectFolderPath(connectionId) ?? Promise.resolve(null),
       repoBusy: (repo) => repoBusy(repo),
+      repoPageIdentity: async (repo) => {
+        const brain = repo.connectionId
+          ? brainOfConnection(repo.connectionId)
+          : null;
+        if (!brain) return null;
+        const pages = await readShelliePages(brain.path);
+        return pageIdentityOf(pages.repositories.values(), repo.name);
+      },
       projects: createProjectHandlers({
         queue: fetchQueue,
         keep: {
@@ -2305,6 +2326,9 @@ async function boot(): Promise<void> {
           ...(shimsReady
             ? agentRunEnv(def.kind, {
                 url: `http://127.0.0.1:${port}/v1/run`,
+                // Down only once a bind failed: before the first start the receiver is about to listen.
+                listening:
+                  receiver.status.listening || receiver.status.error === null,
                 token: runs.tokenFor(ctx.taskId),
                 shimDir,
                 env: process.env,
@@ -2323,14 +2347,18 @@ async function boot(): Promise<void> {
             ctx.brainDir,
             ctx.worktrees,
             ctx.brainAgent,
+            ctx.folders,
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (
             process.env.OPENCODE_CONFIG_CONTENT &&
-            (ctx.denyPaths?.length || ctx.brainDir || opencodePluginReady)
+            (ctx.denyPaths?.length ||
+              ctx.brainDir ||
+              ctx.folders ||
+              opencodePluginReady)
           )
             console.warn(
-              `[terminals] OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode starts without Shellie's config (${lostConfig(ctx.denyPaths?.length ?? 0, Boolean(ctx.brainDir))})`,
+              `[terminals] OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode starts without Shellie's config (${lostConfig(ctx.denyPaths?.length ?? 0, Boolean(ctx.brainDir), Boolean(ctx.folders))})`,
             );
         }
         return env;
