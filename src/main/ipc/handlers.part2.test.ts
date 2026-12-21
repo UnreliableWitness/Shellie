@@ -1381,6 +1381,36 @@ describe('handlers: reopen a finished task', () => {
     await hx.terminals.killAllForTask(hx.t.id);
   });
 
+  it('a second repository whose page commands nobody accepted is reopened without them', async () => {
+    const hx = await finishedMulti();
+    hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => hx.services.repos.list(),
+          tasks: () => hx.store.state.tasks,
+          pageSettings: (r) =>
+            r.id === extraOf(hx).repoId
+              ? { setupCommands: [writeLineCmd('page', 'page.txt')] }
+              : null,
+        },
+        opts,
+      );
+    const done = hx.setupDone();
+    await hx.h['tasks:reopen'](hx.t.id);
+    expect((await done).ok).toBe(true);
+    const state = await hx.h['tasks:setupState'](hx.t.id);
+    expect(state!.steps.some((x) => x.def.kind === 'command')).toBe(false);
+    expect(state!.steps.at(-1)).toMatchObject({
+      status: 'warn',
+      def: {
+        label: "api's commands wait for someone to accept them in Shellie.",
+      },
+    });
+    expect(existsSync(path.join(hx.wt, 'page.txt'))).toBe(false);
+    await hx.terminals.killAllForTask(hx.t.id);
+  });
+
   it('cancelling a failed reopen removes every remade worktree and the task goes back to done', async () => {
     const hx = await finishedMulti({ apiSetup: [failCmd(3)] });
     const failed = hx.setupDone();

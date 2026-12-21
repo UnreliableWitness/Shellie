@@ -136,6 +136,7 @@ import type {
   RepoOverrides,
   SetupEvent,
   SetupState,
+  SetupStepDef,
   Task,
   TaskStatus,
   TaskSummary,
@@ -295,6 +296,7 @@ import type { RepoRegistry } from '../services/RepoRegistry';
 import { inspectRepo } from '../services/repoInspect';
 import {
   planSteps,
+  resumeSteps,
   type ExtraRestore,
   type SetupPlan,
   type SetupRunner,
@@ -2132,11 +2134,14 @@ export function createHandlers(s: Services): Handlers {
       return { env: {}, def };
     const command =
       def.kind === 'run' && !def.setupCommands ? def.command : undefined;
-    const repoPath = s.repos.find(ws.repoId)?.path ?? ws.worktreePath;
+    const repo = s.repos.find(ws.repoId);
     // An unreadable .shellie.yml only means the tab is not known as the tests tab.
     const testCommand = command
-      ? await s
-          .loadConfig(repoPath)
+      ? await (
+          repo
+            ? commandsFor(repo).then((g) => g.config)
+            : s.loadConfig(ws.worktreePath)
+        )
           .then((c) => testCommandFor(ws.worktreePath, c))
           .catch(() => null)
       : null;
@@ -2224,7 +2229,10 @@ export function createHandlers(s: Services): Handlers {
     const ws = terminalWorkspace(task, def);
     if (!s.runs || tabRepoSecrets(task, def).length === 0) return undefined;
     // An unreadable .shellie.yml only means the agent is not told the names.
-    return s.runs.names(task.id, ws.worktreePath).catch(() => undefined);
+    return s.runs.names(task.id, ws.worktreePath).then(
+      (r) => r.names,
+      () => undefined,
+    );
   };
 
   /** The tab's secrets; a failure to read them is the tab's start failure. */
@@ -3148,7 +3156,7 @@ export function createHandlers(s: Services): Handlers {
     const updateDetail = read?.detail;
     // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
     const homeRuns = !(reopening && task.reopen === null);
-    const commands = runnableOf(gate, config, task.setup.commands);
+    const commands = runnableOf(config, task.setup.commands);
     const waits =
       homeRuns && gate.state === 'never' ? [setupWaitOf(repo.name)] : [];
     const restores = reopening ? await extraRestores(task, waits) : undefined;
@@ -3206,7 +3214,10 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /** Runs the setup. The caller must hold the in-flight claim; it is released before the final 'finished' event. */
-  const runSetup = async (taskId: string, fromStep?: number): Promise<void> => {
+  const runSetup = async (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ): Promise<void> => {
     let state: SetupState | undefined;
     let finishedEvent: SetupEvent | null = null;
     const t0 = Date.now();
@@ -3216,7 +3227,7 @@ export function createHandlers(s: Services): Handlers {
         'setup.finished',
         {
           ok,
-          retry: fromStep !== undefined,
+          retry: finished !== undefined,
           failedStep:
             failedStep === null
               ? 'none'
@@ -3229,7 +3240,7 @@ export function createHandlers(s: Services): Handlers {
       const built = await buildPlan(task);
       const { plan } = built;
       // A retry reads the item again: its state may have changed since.
-      let preread = fromStep === undefined ? built.read : undefined;
+      let preread = finished === undefined ? built.read : undefined;
       steps = planSteps(plan);
       const current: SetupState = {
         steps: steps.map((def) => ({ def, status: 'todo' })),
@@ -3241,7 +3252,7 @@ export function createHandlers(s: Services): Handlers {
       state = current;
       setupStates.set(taskId, current);
       const result = await s.runner.run(plan, {
-        fromStep,
+        ...(finished ? resumeSteps(steps, finished) : {}),
         onEvent: (e) => {
           applySetupEvent(current, e);
           if (e.type === 'step' && e.ms !== undefined)
@@ -3389,8 +3400,11 @@ export function createHandlers(s: Services): Handlers {
     if (finishedEvent) s.broadcast('setup', finishedEvent);
   };
 
-  const startSetupInBackground = (taskId: string, fromStep?: number) => {
-    void runSetup(taskId, fromStep);
+  const startSetupInBackground = (
+    taskId: string,
+    finished?: SetupStepDef[],
+  ) => {
+    void runSetup(taskId, finished);
   };
 
   /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
@@ -5567,13 +5581,11 @@ export function createHandlers(s: Services): Handlers {
       if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
-      // A config that cannot be read keeps what New task sent: the setup plan goes through the gate again.
-      let commands = input.commands;
+      // None when the config cannot be read: nothing says they may run here.
+      let commands: string[] = [];
       try {
-        const { config, gate } = await commandsFor(repo, { lenient: true });
-        // From the page: only commands that may run here, whatever a stale screen sent.
-        if (gate.state !== 'file')
-          commands = commands.filter((c) => config.setup.includes(c));
+        const { config } = await commandsFor(repo, { lenient: true });
+        commands = runnableOf(config, input.commands);
         summary = buildSetupSummary({
           repoId: repo.id,
           branch,
@@ -5637,14 +5649,17 @@ export function createHandlers(s: Services): Handlers {
     'tasks:setupState': async (taskId) => setupStates.get(taskId) ?? null,
     'tasks:retrySetup': async (taskId) => {
       claim(taskId, ['setup-failed'], 'retry the setup of');
-      const from = setupStates.get(taskId)?.failedStep ?? 0;
+      const before = setupStates.get(taskId);
+      const finished = (before?.steps ?? [])
+        .slice(0, before?.failedStep ?? 0)
+        .map((x) => x.def);
       try {
         await patchTask(taskId, { status: 'setting-up' });
       } catch (e) {
         release(taskId);
         throw e;
       }
-      startSetupInBackground(taskId, from);
+      startSetupInBackground(taskId, finished);
       tel.event('setup.retried');
     },
     'tasks:cancelSetup': (taskId) =>

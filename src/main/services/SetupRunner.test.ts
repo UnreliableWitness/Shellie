@@ -27,6 +27,7 @@ import { GitAuthError, GitClient } from './GitClient';
 import {
   ensureExcluded,
   planSteps,
+  resumeSteps,
   SetupRunner,
   type SetupPlan,
 } from './SetupRunner';
@@ -1098,6 +1099,34 @@ describe('SetupRunner: reopen with more repos', () => {
     copy: [],
     commands: [],
     ...over,
+  });
+
+  it('a retry goes on at the right steps when an accept brought commands to an earlier repository', () => {
+    const steps = (api: string[], docs: string[]) =>
+      planSteps(
+        plan('/r', {
+          skipHome: true,
+          startTerminalsLabel: 'Claude Code',
+          extraRestores: [
+            extra({ commands: api }),
+            extra({ workspaceId: 'w3', repoName: 'docs', commands: docs }),
+          ],
+        }),
+      );
+    // Before: worktree api, worktree docs, `make` (failed).
+    const before = steps([], ['make']);
+    const after = steps(['one', 'two'], ['make']);
+    const r = resumeSteps(after, before.slice(0, 2));
+    expect(r.fromStep).toBe(1);
+    expect(after.filter((_, i) => !r.done.has(i)).map((d) => d.label)).toEqual([
+      'one',
+      'two',
+      'make',
+      'Restore terminals',
+    ]);
+    // Commands taken away: nothing left is skipped by mistake.
+    const fewer = resumeSteps(steps([], ['make']), after.slice(0, 4));
+    expect(fewer.fromStep).toBe(2);
   });
 
   it('lists each extra repo after the home and before the terminals', () => {

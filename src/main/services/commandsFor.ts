@@ -43,18 +43,15 @@ export const setupWaitOf = (repoName: string): string =>
 export const refusesAgents = (gate: Gate): boolean =>
   gate.state === 'waiting' || gate.state === 'never';
 
-/** `commands` a task stored, without the page's setup commands that wait for a yes (`config` is the gated one). */
+/**
+ * The setup commands a task holds that may run here, given its repository's gated config. A repository whose settings
+ * come from the page runs only what that config gives now; one with `.shellie.yml` runs what New task sent, as before.
+ */
 export const runnableOf = (
-  gate: Gate,
-  config: Pick<ShellieConfig, 'setup'>,
+  config: Pick<ShellieConfig, 'setup'> & { fromPage?: boolean },
   commands: string[],
-): string[] => {
-  if (gate.state !== 'waiting' && gate.state !== 'never') return commands;
-  const waiting = gate.next.setup ?? [];
-  return commands.filter(
-    (c) => config.setup.includes(c) || !waiting.includes(c),
-  );
-};
+): string[] =>
+  config.fromPage ? commands.filter((c) => config.setup.includes(c)) : commands;
 
 /** The command fields `.shellie.yml` sets in `repoPath` right now; null when absent or unparsable. */
 async function fileNowOf(

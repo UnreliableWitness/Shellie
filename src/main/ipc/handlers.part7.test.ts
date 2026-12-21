@@ -70,7 +70,7 @@ async function useSetup(
     attach: (x) => {
       backend = x;
     },
-    names: async () => [],
+    names: async () => ({ names: [], refusal: null, fromPage: false }),
     data: () => {},
     exit: () => {},
     tabGone: () => {},

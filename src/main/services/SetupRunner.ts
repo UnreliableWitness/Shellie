@@ -128,7 +128,32 @@ type SetupHooks = {
   /** Appends the brain's context to task.md; a thrown error becomes a warning. */
   brainContext?: () => Promise<{ detail: string; warn?: boolean }>;
   fromStep?: number;
+  /** Steps at or after `fromStep` that are done already (a retry of a plan that changed): not run again. */
+  done?: ReadonlySet<number>;
 };
+
+/**
+ * Where a retry goes on in `steps`, after `finished` steps of the run before. The plan may have changed since (an
+ * accept brings or takes away commands), so steps are matched by what they do, not by their number: `fromStep` is
+ * the first step not done yet, `done` the ones that are.
+ */
+export function resumeSteps(
+  steps: SetupStepDef[],
+  finished: SetupStepDef[],
+): { fromStep: number; done: Set<number> } {
+  const key = (d: SetupStepDef) =>
+    JSON.stringify([d.kind, d.label, d.workspaceId ?? null]);
+  const left = finished.map(key);
+  const done = new Set<number>();
+  steps.forEach((d, i) => {
+    const at = left.indexOf(key(d));
+    if (at < 0) return;
+    left.splice(at, 1);
+    done.add(i);
+  });
+  const first = steps.findIndex((_, i) => !done.has(i));
+  return { fromStep: first < 0 ? steps.length : first, done };
+}
 
 export function planSteps(plan: SetupPlan): SetupStepDef[] {
   if (plan.noRepo) return noRepoSteps(plan);
@@ -426,7 +451,11 @@ export class SetupRunner {
     const movedTo = this.movedTo;
     const steps = planSteps(plan);
     const from = hooks.fromStep ?? 0;
-    if (from < 0 || from >= steps.length) {
+    // Equal: every step left in the plan is done, nothing to run.
+    if (
+      from < 0 ||
+      (from >= steps.length && !(hooks.done && from === steps.length))
+    ) {
       throw new Error(
         `Cannot retry from step ${from}: the plan has ${steps.length} steps`,
       );
@@ -447,7 +476,7 @@ export class SetupRunner {
       },
     };
     for (let index = 0; index < steps.length; index++) {
-      if (index < from) {
+      if (index < from || hooks.done?.has(index)) {
         emit({ type: 'step', index, status: 'done' });
         continue;
       }

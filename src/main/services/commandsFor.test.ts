@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RepoSchema, type Repo } from '../../shared/types';
 import type { PageSettings } from '../../shared/projectPages';
 import { loadEffectiveConfig } from './effectiveConfig';
-import { commandsFor, refusesAgents } from './commandsFor';
+import { commandsFor, refusesAgents, runnableOf } from './commandsFor';
 
 const tmpDirs: string[] = [];
 const dir = () => {
@@ -53,6 +53,17 @@ function setUp(page: PageSettings | null, over: Partial<Repo> = {}) {
   };
   return { r, repo, deps, accept };
 }
+
+describe('runnableOf', () => {
+  it('a page repository runs only what its gated config gives', () => {
+    expect(
+      runnableOf({ setup: ['b', 'c'], fromPage: true }, ['a', 'b']),
+    ).toEqual(['b']);
+  });
+  it('a repository with .shellie.yml runs what the task holds', () => {
+    expect(runnableOf({ setup: [], fromPage: false }, ['a'])).toEqual(['a']);
+  });
+});
 
 describe('commandsFor', () => {
   it('a repository without page settings reads .shellie.yml as today', async () => {

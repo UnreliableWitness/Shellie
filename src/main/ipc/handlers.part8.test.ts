@@ -1,10 +1,11 @@
 // handlers tests, part 8: every reader of setup, run and apm goes through the commands gate (project step 4).
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PageSettings } from '../../shared/projectPages';
 import type { RunBackend } from '../secrets/RunHub';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
+import { commitFile } from '../test-helpers/gitRepo';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import type { Services } from './handlers';
 import { harness } from './handlersHarness';
@@ -21,7 +22,7 @@ async function gated(page: PageSettings | null = PAGE) {
     attach: (x) => {
       backend = x;
     },
-    names: async () => [],
+    names: async () => ({ names: [], refusal: null, fromPage: false }),
     data: () => {},
     exit: () => {},
     tabGone: () => {},
@@ -109,9 +110,8 @@ describe('handlers: the commands gate', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
-  it('never: page commands already stored on a task do not run', async () => {
+  it('a config that cannot be read keeps none of the given commands', async () => {
     const { hx } = await gated();
-    // The gate cannot be read while the task is made, so what the screen sent is stored; setup can read it.
     const load = hx.services.loadConfig;
     hx.services.loadConfig = (p, opts) =>
       opts?.lenient ? Promise.reject(new Error('busy')) : load(p, opts);
@@ -121,9 +121,85 @@ describe('handlers: the commands gate', () => {
     );
     expect((await done).ok).toBe(true);
     const task = hx.store.state.tasks.find((x) => x.id === t.id)!;
-    expect(task.terminals.find((d) => d.setupCommands)?.setupCommands).toEqual([
-      'echo mine',
-    ]);
+    expect(task.setup.commands).toEqual([]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a stored command nobody accepted does not run after the person accepted different ones', async () => {
+    const { hx } = await gated();
+    hx.failSetup();
+    // The failing apm step stands in for any failure before the Setup tab.
+    await hx.services.repos.setOverride(hx.added.id, 'apm', ['claude']);
+    const failed = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ commands: [] }));
+    expect((await failed).ok).toBe(false);
+    await hx.store.update((st) => {
+      st.tasks[0].setup.commands = ['echo unaccepted', 'echo from-the-page'];
+    });
+    await hx.services.repos.acceptCommands(hx.added.id, {
+      setup: PAGE.setupCommands!,
+      run: PAGE.runCommands!,
+      apm: null,
+    });
+    hx.fixSetup();
+    const done = hx.setupDone();
+    await hx.h['tasks:retrySetup'](t.id);
+    expect((await done).ok).toBe(true);
+    expect(
+      hx.store.state.tasks[0].terminals.find((d) => d.setupCommands)
+        ?.setupCommands,
+    ).toEqual(['echo from-the-page']);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("apm: the page's agent packages reach the setup only after an accept", async () => {
+    const page: PageSettings = { agentPackages: ['copilot'] };
+    for (const accepted of [false, true]) {
+      const { hx } = await gated(page);
+      commitFile(hx.repo, 'apm.yml', 'name: webshop\n');
+      if (accepted)
+        await hx.services.repos.acceptCommands(hx.added.id, {
+          setup: null,
+          run: null,
+          apm: ['copilot'],
+        });
+      const run = vi.spyOn(hx.services.runner, 'run');
+      const done = hx.setupDone();
+      const t = await hx.h['tasks:create'](hx.input());
+      await done;
+      const targets = run.mock.calls[0][0].apmTargets ?? [];
+      expect(targets.includes('copilot')).toBe(accepted);
+      await hx.terminals.killAllForTask(t.id);
+    }
+  });
+
+  it("never: the page's test command gets no tests secrets", async () => {
+    const { hx } = await gated({ runCommands: { test: 'echo page-test' } });
+    await hx.services.secrets.save({
+      scope: { repoId: hx.added.id },
+      name: 'TEST_ONLY',
+      givenTo: ['tests'],
+      values: { development: { value: 't' } },
+    });
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    expect((await done).ok).toBe(true);
+    const spawn = vi.spyOn(hx.terminals, 'spawn');
+    const open = async () => {
+      await hx.h['terminals:open'](t.id, {
+        kind: 'run',
+        label: 'x',
+        command: 'echo page-test',
+      });
+      return JSON.stringify(spawn.mock.calls.at(-1)).includes('TEST_ONLY');
+    };
+    expect(await open()).toBe(false);
+    await hx.services.repos.acceptCommands(hx.added.id, {
+      setup: null,
+      run: { test: 'echo page-test' },
+      apm: null,
+    });
+    expect(await open()).toBe(true);
     await hx.terminals.killAllForTask(t.id);
   });
 
