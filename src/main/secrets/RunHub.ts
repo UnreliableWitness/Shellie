@@ -8,6 +8,7 @@ import {
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
 import { sameToken } from '../tokens';
+import { UseRefused } from '../workspaces/useRepository';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
 /** The name agents may not `shellie run`: tests run in their own shell (#319). */
@@ -344,6 +345,56 @@ export class RunHub {
     const code = await result;
     o.signal?.removeEventListener('abort', onAbort);
     return code;
+  }
+
+  /**
+   * `shellie use <repo>`: streams the progress lines, then the path alone as the last line, all leak-filtered;
+   * resolves with the exit code (1 for a refusal, with its sentence in the output).
+   */
+  async use(
+    taskId: string,
+    asked: string,
+    out: (chunk: string) => void,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    const backend = this.backend;
+    const task = backend?.task(taskId);
+    const say = (text: string) => {
+      const line = text.replaceAll('\0', '').replace(/\r?\n$/, '');
+      if (line === '') return;
+      const r = backend?.filter(
+        { id: task?.agentTabs[0] ?? '', taskId },
+        `${line}\n`,
+        '',
+        true,
+      );
+      out(r ? r.text : `${line}\n`);
+    };
+    if (!backend?.useRepository) {
+      say('Shellie is still starting; try again');
+      return 1;
+    }
+    if (!task?.ready) {
+      say('This task is not ready in Shellie');
+      return 1;
+    }
+    try {
+      const r = await backend.useRepository(
+        taskId,
+        asked,
+        (line) => say(line),
+        signal,
+      );
+      say(r.path);
+      return 0;
+    } catch (e) {
+      say(
+        e instanceof UseRefused
+          ? e.message
+          : 'Shellie could not use that repository',
+      );
+      return 1;
+    }
   }
 
   /** Output of a terminal: passed on, leak filtered, when a run owns it. */

@@ -8,6 +8,7 @@ import { TerminalManager } from '../services/TerminalManager';
 import type { PtyListeners } from '../terminalHost/client';
 import { LeakMatcher } from './LeakMatcher';
 import { RUN_EXIT, RunHub, type RunSpec, type RunTask } from './RunHub';
+import { UseRefused } from '../workspaces/useRepository';
 
 const HOME = path.join(path.sep, 'w', 'app.worktrees', 'fix');
 const OTHER = path.join(path.sep, 'w', 'api.worktrees', 'fix');
@@ -632,5 +633,91 @@ describe('RunHub before main attached it', () => {
     expect(await hub.start('t', 'dev', [], (c) => (text += c))).toBe(1);
     expect(text).toBe('Shellie is still starting; try again\n');
     expect(await hub.names('t')).toEqual([]);
+  });
+});
+
+describe('RunHub.use', () => {
+  const make = (
+    use?: NonNullable<Parameters<RunHub['attach']>[0]['useRepository']>,
+  ) => {
+    const hub = new RunHub({ random: () => 'tok', platform: 'darwin' });
+    const task: RunTask = {
+      id: 'task-1',
+      ready: true,
+      environment: 'development',
+      setupCommands: [],
+      workspaces: [],
+      agentTabs: ['claude-1'],
+    };
+    hub.attach({
+      task: (id) => (id === task.id ? task : null),
+      config: async () => config({}),
+      openTab: async () => undefined,
+      kill: () => undefined,
+      filter: (_o, data) => ({
+        text: data.replaceAll(SECRET, '[STRIPE_KEY]'),
+        carry: '',
+      }),
+      pending: () => undefined,
+      ...(use ? { useRepository: use } : {}),
+    });
+    let text = '';
+    const run = (asked: string) =>
+      hub.use('task-1', asked, (c) => (text += c)).then((code) => ({ code }));
+    return { run, text: () => text };
+  };
+
+  it('streams progress, then the path alone as the last line, exit 0', async () => {
+    const asked: string[] = [];
+    const { run, text } = make(async (_t, a, out) => {
+      asked.push(a);
+      out('Made the worktree');
+      return { path: '/t/task/api', already: false };
+    });
+    expect((await run('api')).code).toBe(0);
+    expect(asked).toEqual(['api']);
+    expect(text()).toBe('Made the worktree\n/t/task/api\n');
+  });
+
+  it('prints only the path when the repository is already in the task', async () => {
+    const { run, text } = make(async () => ({
+      path: '/t/task/api',
+      already: true,
+    }));
+    expect((await run('api')).code).toBe(0);
+    expect(text()).toBe('/t/task/api\n');
+  });
+
+  it('gives a refusal as its sentence with exit 1', async () => {
+    const { run, text } = make(async () => {
+      throw new UseRefused('Fetch it in the Project view');
+    });
+    expect((await run('api')).code).toBe(1);
+    expect(text()).toBe('Fetch it in the Project view\n');
+  });
+
+  it('gives any other failure as a short plain sentence with exit 1', async () => {
+    const { run, text } = make(async () => {
+      throw new Error(`boom ${SECRET}`);
+    });
+    expect((await run('api')).code).toBe(1);
+    expect(text()).toBe('Shellie could not use that repository\n');
+  });
+
+  it('passes output through the leak filter', async () => {
+    const { run, text } = make(async (_t, _a, out) => {
+      out(`key=${SECRET}`);
+      return { path: '/t/x', already: false };
+    });
+    await run('api');
+    expect(text()).not.toContain(SECRET);
+    expect(text()).toContain('key=[STRIPE_KEY]');
+  });
+
+  it('refuses before Shellie is attached, and for an unknown task', async () => {
+    const hub = new RunHub({ random: () => 't', platform: 'darwin' });
+    let text = '';
+    expect(await hub.use('task-1', 'api', (c) => (text += c))).toBe(1);
+    expect(text).toBe('Shellie is still starting; try again\n');
   });
 });

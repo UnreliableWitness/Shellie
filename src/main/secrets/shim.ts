@@ -16,22 +16,36 @@ export const SHIM_SH = `#!/bin/sh
 # Written by Shellie on every start; edits are overwritten.
 # shellie run <name> [-- args...]: runs one of this task's named commands in Shellie, with the task's secrets, and
 # prints its output with stored values hidden. Plain commands in this shell run without secrets.
-if [ "\${1-}" != run ]; then
-  echo 'Usage: shellie run <name> [-- args...]' >&2
+# shellie use <repo>: makes this task's worktree of one of the project's repositories and prints its path.
+verb=\${1-}
+if [ "$verb" != run ] && [ "$verb" != use ]; then
+  echo 'Usage: shellie run <name> [-- args...] | shellie use <repo>' >&2
   exit 2
 fi
 shift
 if [ -z "\${SHELLIE_RUN_URL-}" ] || [ -z "\${SHELLIE_RUN_TOKEN-}" ]; then
-  echo 'shellie run works in an agent tab that Shellie started' >&2
+  echo "shellie $verb works in an agent tab that Shellie started" >&2
   exit 1
 fi
-name=
-if [ $# -gt 0 ] && [ "$1" != -- ]; then
-  name=$1
-  shift
+url=$SHELLIE_RUN_URL
+repo=
+if [ "$verb" = use ]; then
+  if [ $# -ne 1 ] || [ -z "$1" ]; then
+    echo 'Usage: shellie use <repo>' >&2
+    exit 2
+  fi
+  repo=$1
+  url=\${SHELLIE_RUN_URL%/run}/use
 fi
-if [ "\${1-}" = -- ]; then
-  shift
+name=
+if [ "$verb" = run ]; then
+  if [ $# -gt 0 ] && [ "$1" != -- ]; then
+    name=$1
+    shift
+  fi
+  if [ "\${1-}" = -- ]; then
+    shift
+  fi
 fi
 # Git Bash on Windows: the folder as Windows writes it.
 here=$(pwd -W 2>/dev/null || pwd)
@@ -41,7 +55,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The token goes to curl in a file: on its command line other users could list it.
 (umask 077 && printf 'Authorization: Bearer %s\\n' "$SHELLIE_RUN_TOKEN" >"$dir/auth") || exit 1
-if [ -z "$name" ]; then
+if [ "$verb" = use ]; then
+  # The name is one form field, never part of a shell line.
+  set -- --data-urlencode "repo=$repo"
+elif [ -z "$name" ]; then
   set -- --get --data-urlencode "workspace=$here"
 else
   # Each argument is its own form field, never part of a shell line.
@@ -56,14 +73,14 @@ fi
 # The answer ends with the line NUL exit:<code>; sed keeps it out of the output (unbuffered, NUL safe). sed
 # cannot name NUL, so the line starts with a control character that is none of the others (output holds no NUL).
 others=$(printf '[\\001-\\037\\177]')
-curl -q -s -N --noproxy '*' --connect-timeout 5 -D "$dir/head" -H "@$dir/auth" "$@" "$SHELLIE_RUN_URL" |
+curl -q -s -N --noproxy '*' --connect-timeout 5 -D "$dir/head" -H "@$dir/auth" "$@" "$url" |
   LC_ALL=C sed -u -n -e '/^[[:cntrl:]]exit:-\\{0,1\\}[0-9]\\{1,\\}$/{' -e "/^$others/!{" -e "w $dir/exit" -e 'd' -e '}' -e '}' -e 'p'
 status=$(sed -n 's/^HTTP\\/[0-9.]* \\([0-9][0-9]*\\).*/\\1/p' "$dir/head" 2>/dev/null | tail -n 1)
 if [ -z "$status" ]; then
   echo 'Shellie is not running' >&2
   exit 1
 fi
-if [ "$status" = 401 ]; then
+if [ "$status" = 401 ] || [ "$status" = 403 ]; then
   echo "This task's run link expired; start the agent tab again from Shellie" >&2
   exit 1
 fi
@@ -87,24 +104,34 @@ export const SHIM_PS1 =
   `# Written by Shellie on every start; edits are overwritten.
 # shellie run <name> [-- args...]: runs one of this task's named commands in Shellie, with the task's secrets, and
 # prints its output with stored values hidden. Plain commands in this shell run without secrets.
+# shellie use <repo>: makes this task's worktree of one of the project's repositories and prints its path.
 $ErrorActionPreference = 'Stop'
 function Fail([string]$message, [int]$code = 1) {
   [Console]::Error.WriteLine($message)
   exit $code
 }
-if ($args.Count -lt 1 -or $args[0] -ne 'run') { Fail 'Usage: shellie run <name> [-- args...]' 2 }
+$verb = if ($args.Count -ge 1) { [string]$args[0] } else { '' }
+if ($verb -ne 'run' -and $verb -ne 'use') { Fail 'Usage: shellie run <name> [-- args...] | shellie use <repo>' 2 }
 if (-not $env:SHELLIE_RUN_URL -or -not $env:SHELLIE_RUN_TOKEN) {
-  Fail 'shellie run works in an agent tab that Shellie started'
+  Fail "shellie $verb works in an agent tab that Shellie started"
 }
+$url = $env:SHELLIE_RUN_URL
+$repo = ''
 # curl is an alias of Invoke-WebRequest in Windows PowerShell: always curl.exe (Windows 10 and later ship it).
-if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { Fail 'shellie run needs curl.exe (Windows 10 or later)' }
+if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { Fail "shellie $verb needs curl.exe (Windows 10 or later)" }
 $rest = @($args | Select-Object -Skip 1)
 $name = ''
-if ($rest.Count -gt 0 -and $rest[0] -ne '--') {
-  $name = [string]$rest[0]
-  $rest = @($rest | Select-Object -Skip 1)
+if ($verb -eq 'use') {
+  if ($rest.Count -ne 1 -or [string]$rest[0] -eq '') { Fail 'Usage: shellie use <repo>' 2 }
+  $repo = [string]$rest[0]
+  $url = $url -replace '/run$', '/use'
+} else {
+  if ($rest.Count -gt 0 -and $rest[0] -ne '--') {
+    $name = [string]$rest[0]
+    $rest = @($rest | Select-Object -Skip 1)
+  }
+  if ($rest.Count -gt 0 -and $rest[0] -eq '--') { $rest = @($rest | Select-Object -Skip 1) }
 }
-if ($rest.Count -gt 0 -and $rest[0] -eq '--') { $rest = @($rest | Select-Object -Skip 1) }
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('shellie-run-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $code = $null
@@ -118,7 +145,12 @@ try {
   # No time limit (tests and dev servers run long), but a connect timeout, so a stuck Shellie never hangs the agent.
   $curl = @('-q', '-s', '-N', '--noproxy', '*', '--connect-timeout', '5', '-D', $head, '-H', "@$auth")
   $here = $PWD.ProviderPath
-  if ($name -eq '') {
+  if ($verb -eq 'use') {
+    # The name travels in a file: never part of a shell line, and out of PowerShell's native quoting.
+    $repoFile = Join-Path $dir 'repo'
+    [IO.File]::WriteAllText($repoFile, $repo, $utf8)
+    $curl += @('--data-urlencode', "repo@$repoFile")
+  } elseif ($name -eq '') {
     $curl += @('--get', '--data-urlencode', "workspace=$here")
   } else {
     # The arguments travel as JSON in a file: never part of a shell line, and out of PowerShell's native quoting.
@@ -135,7 +167,7 @@ try {
   try { [Console]::OutputEncoding = $utf8 } catch {}
   # The answer ends with the line NUL exit:<code>; it becomes the exit code, not output.
   $mark = "$([char]0)exit:"
-  & curl.exe @curl $env:SHELLIE_RUN_URL | ForEach-Object {
+  & curl.exe @curl $url | ForEach-Object {
     if ($_.StartsWith($mark)) { $code = $_.Substring($mark.Length) } else { [Console]::Out.WriteLine($_) }
   }
   if (Test-Path $head) {
@@ -145,7 +177,7 @@ try {
   Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
 }
 if (-not $status) { Fail 'Shellie is not running' }
-if ($status -eq '401') { Fail "This task's run link expired; start the agent tab again from Shellie" }
+if ($status -eq '401' -or $status -eq '403') { Fail "This task's run link expired; start the agent tab again from Shellie" }
 if ($status -ne '200') { Fail "Shellie refused the request (HTTP $status)" }
 if ($code -notmatch '^\\d{1,9}$') {
   if ($null -eq $code) { [Console]::Error.WriteLine('Shellie stopped before the command finished') }
