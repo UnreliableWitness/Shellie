@@ -611,13 +611,18 @@ describe('BrainScreen', () => {
 
     it('Home chosen is remembered, and so is Read; the sky waits until Home shows', async () => {
       withPages();
-      localStorage.setItem('shellie.brain.view.b1', 'read');
-      render(<BrainScreen brainId="b1" />);
+      render(<BrainScreen brainId="b1" focus="wiki" />);
       await screen.findByRole('button', { name: /Page A/ });
       expect(screen.queryByRole('region', { name: 'The brain' })).toBeNull();
       await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
       expect(await sky()).toBeVisible();
       expect(localStorage.getItem('shellie.brain.view.b1')).toBe('home');
+      await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+      expect(localStorage.getItem('shellie.brain.view.b1')).toBe('read');
+      cleanup();
+      render(<BrainScreen brainId="b1" />);
+      await screen.findByRole('tab', { name: 'Home' });
+      expect(selected()).toBe('Read');
     });
 
     it("the sky on Read's front page opens Home", async () => {
@@ -642,6 +647,46 @@ describe('BrainScreen', () => {
           screen.getByRole('textbox', { name: 'Question for the brain' }),
         ).toHaveFocus(),
       );
+    });
+
+    it("Health's What changed after a tidy opens Home's history", async () => {
+      const healthy = brainView();
+      const tidied = brainView({
+        health: {
+          ...healthy.health!,
+          tidy: {
+            ...healthy.health!.tidy,
+            last: { commit: 'abc', at: '2026-12-10T10:00:00.000Z' },
+          },
+        },
+      });
+      setup(tidied, {
+        'brain:activity': () => [
+          {
+            id: 'c1',
+            at: new Date().toISOString(),
+            who: 'Me',
+            me: true,
+            kind: 'fixed',
+            subject: null,
+            pages: [],
+            morePages: 0,
+          },
+        ],
+      });
+      render(<BrainScreen brainId="b1" focus="drop" />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'What changed' }),
+      );
+      expect(selected()).toBe('Home');
+      expect(
+        screen.getByRole('button', { name: /Back to Home/ }),
+      ).toBeVisible();
+      // The whole history, in Home's words; the side column with the same entry is hidden.
+      const history = document.querySelector<HTMLElement>('.bhome-history')!;
+      expect(
+        await within(history).findByText(/repaired small mistakes/),
+      ).toBeVisible();
     });
 
     it('sends no view words for Ask, Explore or History any more', async () => {
@@ -1094,7 +1139,7 @@ describe('BrainScreen sharing', () => {
       await screen.findByRole('button', { name: 'Anna added 2 pages' }),
     );
     expect(
-      await screen.findByText('turned plan.md into pages'),
+      await screen.findByText('read plan.md and updated 2 pages'),
     ).toBeInTheDocument();
     expect(screen.getByText('New')).toBeInTheDocument();
     expect(screen.getByText('added notes.md')).toBeInTheDocument();

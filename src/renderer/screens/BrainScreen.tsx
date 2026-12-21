@@ -447,20 +447,26 @@ export function BrainScreen({
 
   return (
     <div className="page brain-page">
-      <PageHeader
-        title={brain.name}
-        after={
-          <>
-            {/* A brain named after its project (the default) does not say the name twice. */}
-            {brain.project.trim().toLowerCase() !==
-              brain.name.trim().toLowerCase() && (
-              <span className="muted">{brain.project}</span>
-            )}
-            <SharedStatus brain={brain} />
-            <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
-            {view !== 'project' && projectOffer.offer && (
-              <ProjectOfferChip onOpen={() => choose('project')} />
-            )}
+      {/* The brain's own header: the name and its chips on one line, the tabs beside them or, when they do not fit,
+          on a line of their own under them; Share and ⋯ at the right of the first line. */}
+      <header className="pagehead pagehead-inline brain-head">
+        <div className="pagehead-title">
+          <div className="brain-head-main">
+            <div className="brain-head-line">
+              <h1>{brain.name}</h1>
+              {/* A brain named after its project (the default) does not say the name twice. */}
+              {brain.project.trim().toLowerCase() !==
+                brain.name.trim().toLowerCase() && (
+                <span className="muted" title={brain.project}>
+                  {brain.project}
+                </span>
+              )}
+              <SharedStatus brain={brain} />
+              <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
+              {view !== 'project' && projectOffer.offer && (
+                <ProjectOfferChip onOpen={() => choose('project')} />
+              )}
+            </div>
             <div className="brain-switch" role="tablist" aria-label="View">
               {tab('home', 'Home')}
               {tab('project', 'Project')}
@@ -487,11 +493,8 @@ export function BrainScreen({
                 proposalWaits ? 'Ontology, a proposal waits' : 'Ontology',
               )}
             </div>
-          </>
-        }
-        inline
-        commands={
-          <>
+          </div>
+          <div className="commandbar">
             {brain.sharing &&
             isFolderHome(brain.sharing) ? null : brain.sharing ? (
               <button
@@ -565,9 +568,9 @@ export function BrainScreen({
                 Brain settings
               </button>
             </PopupMenu>
-          </>
-        }
-      />
+          </div>
+        </div>
+      </header>
       {brainFailed && (
         <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
       )}

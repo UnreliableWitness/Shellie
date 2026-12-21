@@ -365,7 +365,6 @@ export function BrainHome({
               rows={rows}
               sources={sources}
               active={active && inner === 'ask'}
-              focusBox
               onOpen={onOpenPage}
               onTerminal={onTerminal}
             />

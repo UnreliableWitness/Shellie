@@ -537,10 +537,20 @@ describe('brains', () => {
       kind: 'brain',
       brainId: 'b2',
     });
-    // Explore is Home now, where a brain opens: one place per brain.
-    expect(
-      allCommands().filter((c) => c.id.startsWith('goto.brain.explore.')),
-    ).toEqual([]);
+    // Each brain can also be opened on Home (Explore's place since 2026-12-21), whichever view was last chosen.
+    const explore = allCommands().filter((c) =>
+      c.id.startsWith('goto.brain.explore.'),
+    );
+    expect(explore.map((c) => c.title)).toEqual([
+      'Explore Acme',
+      'Explore Globex',
+    ]);
+    act(() => explore[0].run());
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'explore',
+    });
   });
 
   it('marks a brain with something for the work or a change to read, unless the nudges are off', async () => {

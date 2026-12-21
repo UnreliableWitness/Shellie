@@ -61,6 +61,8 @@ export function SharedStatus({ brain }: { brain: BrainView }) {
       <span
         role="status"
         className={`small ${s.status !== 'ok' ? 'brain-shared-warn' : 'muted'}`}
+        // The header may cut it short.
+        title={text}
       >
         {text}
         {ranAgain && ' · Ran a capture again'}

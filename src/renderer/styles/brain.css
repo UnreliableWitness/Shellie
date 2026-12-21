@@ -48,62 +48,77 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-/* The header wraps rather than cut the name or push the buttons out: with the header's chips (shared, arrived,
-   the project offer) beside the tabs, the commands (Share with colleagues, the ⋯ menu) go to a second row, on the
-   right. Below 1280 px the six tabs are tighter. */
-.page.brain-page > .pagehead-inline .pagehead-title {
+/* The brain's header (BrainScreen): the name whole, the header's chips (shared, arrived, the project offer; each at
+   most 180 px, cut with an ellipsis, the whole text in its tooltip), then the tabs. Share and ⋯ stand at the right of
+   the first line. When the name, the chips and the tabs do not fit on one line, the tabs go to a line of their own
+   under the name and the chips; the chips shorten only when the name and they alone do not fit. */
+.page.brain-page > .brain-head .pagehead-title {
+  align-items: flex-start;
+}
+.page.brain-page > .brain-head .brain-head-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
   flex-wrap: wrap;
-  row-gap: 8px;
+  align-items: center;
+  gap: 8px 12px;
+  white-space: normal;
+}
+.page.brain-page > .brain-head .brain-head-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.page.brain-page > .brain-head .brain-head-line > * {
+  flex: none;
+  white-space: nowrap;
+}
+.page.brain-page
+  > .brain-head
+  .brain-head-line
+  > :is(.muted, .brain-shared-warn, .brain-arrived, .brain-offer) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page.brain-page > .brain-head .brain-head-line > .brain-arrived > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page.brain-page > .brain-head .brain-switch {
+  flex: none;
+  margin-left: 0;
+}
+.page.brain-page > .brain-head .commandbar {
+  flex: none;
+  min-height: 32px;
 }
 @media (max-width: 1279px) {
   .brain-switch > button {
     padding: 4px 10px;
   }
 }
-/* Below 1100 px (a 960 px window) the tabs, the name and the commands stay on one row: the tabs are tighter still,
-   the name, the project and the chips shorten with an ellipsis, and "Share with colleagues" says "Share" (its name
-   stays whole). */
+/* Below 1100 px (a 960 px window) the tabs are tighter still and "Share with colleagues" says "Share" (its name
+   stays whole), which leaves the first line more room. */
 @media (max-width: 1099px) {
-  .brain-switch {
-    margin-left: 4px;
-  }
   .brain-switch > button {
     padding: 4px 7px;
     font-size: 13px;
-  }
-  .page.brain-page > .pagehead-inline .pagehead-title {
-    flex-wrap: nowrap;
-  }
-  .page.brain-page > .pagehead-inline .pagehead-title > .muted,
-  .page.brain-page > .pagehead-inline .pagehead-title > .brain-arrived,
-  .page.brain-page > .pagehead-inline .pagehead-title > .brain-offer {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .page.brain-page > .pagehead-inline .commandbar {
-    flex: none;
-  }
-  .page.brain-page > .pagehead-inline .pagehead-title > .brain-arrived > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .brain-share-more {
     display: none;
   }
 }
-/* A brain in a Teams folder: in the header a line that shortens before it moves the tabs, under it what is wrong. */
-.page.brain-page
-  > .pagehead-inline
-  .pagehead-title:has(> .folder-line:not(:empty))
-  > h1 {
-  flex-shrink: 0;
-  max-width: 30%;
-}
-.page.brain-page > .pagehead-inline .pagehead-title > .folder-line {
-  /* before the commands, which would push the ⋯ menu into the margin */
+/* A brain in a Teams folder: its line beside the name shortens first, up to 260 px wide (380 from 1280 px); under the
+   header what is wrong. */
+.page.brain-page > .brain-head .brain-head-line > .folder-line {
   flex: 0 1000 auto;
   min-width: 0;
   max-width: 260px;
@@ -111,25 +126,18 @@
   text-overflow: ellipsis;
 }
 @media (min-width: 1280px) {
-  .page.brain-page > .pagehead-inline .pagehead-title > .folder-line {
+  .page.brain-page > .brain-head .brain-head-line > .folder-line {
     max-width: 380px;
   }
 }
 /* In a 960 px window the arrival chip takes the line's place; the line stays for a screen reader. */
 @media (max-width: 1099px) {
   .page.brain-page
-    > .pagehead-inline
-    .pagehead-title:has(> .brain-arrived)
+    > .brain-head
+    .brain-head-line:has(> .brain-arrived)
     > .folder-line {
     position: absolute;
     clip-path: inset(50%);
-  }
-  .page.brain-page
-    > .pagehead-inline
-    .pagehead-title:has(> .folder-line):has(> .brain-arrived)
-    > h1 {
-    flex-shrink: 1;
-    max-width: none;
   }
 }
 .folder-strip {
@@ -1666,7 +1674,7 @@ button.brain-front-chapter:hover {
   max-width: 95vw;
   max-height: 95vh;
 }
-/* The Ask view: what was asked on the left, the thread on the right. */
+/* Home's answers: what was asked on the left, the thread on the right. */
 .brain-ask-view {
   flex: 1;
   min-height: 0;

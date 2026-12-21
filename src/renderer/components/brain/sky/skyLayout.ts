@@ -453,19 +453,11 @@ export function skyLayout(
   return { stars, links, clusters, ...middle };
 }
 
-/** The brain at a glance, for the panel when no page is open: every page and link in page text, parts included. */
-export function skyFacts(sky: Sky): {
-  pages: number;
-  links: number;
-  changed14: number;
-  untouched120: number;
-} {
-  const ages = [...sky.stars.map((s) => s.ageDays), ...(sky.apart?.ages ?? [])];
+/** The brain in two figures, for Read's sky preview: every page and link in page text, parts included. */
+export function skyFacts(sky: Sky): { pages: number; links: number } {
   return {
     pages: sky.total,
     links: sky.links.length + (sky.apart?.links ?? 0),
-    changed14: ages.filter((days) => days <= 14).length,
-    untouched120: ages.filter((days) => days > 120).length,
   };
 }
 

@@ -12,7 +12,7 @@ const pagesOf = (e: BrainActivityEntry, none = 'pages') => {
 
 /**
  * What an entry says after the person's name, in the words of the brain's screens: repair, question, what it keeps
- * track of. The History tab keeps `activityText` until it moves (step 1b, task 5).
+ * track of. Home's last changes and the whole history both say it this way, so an entry never reads two ways.
  */
 export function homeActivityText(e: BrainActivityEntry): string {
   switch (e.kind) {

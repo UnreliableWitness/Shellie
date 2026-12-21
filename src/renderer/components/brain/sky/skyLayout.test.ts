@@ -166,12 +166,10 @@ describe('skyLayout', () => {
     expect(skyFacts(s)).toEqual({
       pages: 0,
       links: 0,
-      changed14: 0,
-      untouched120: 0,
     });
   });
 
-  it('counts what changed lately and what was left alone', () => {
+  it('counts the pages and the links, a link once', () => {
     const s = sky([
       row('today', { linkedFrom: [p('old')] }),
       row('recent', { lastUpdated: '2026-11-14' }),
@@ -181,8 +179,6 @@ describe('skyLayout', () => {
     expect(skyFacts(s)).toEqual({
       pages: 4,
       links: 1,
-      changed14: 2,
-      untouched120: 2,
     });
   });
 });
@@ -526,8 +522,6 @@ describe('skyLayout with repository pages', () => {
     expect(skyFacts(s)).toEqual({
       pages: 4,
       links: 5,
-      changed14: 2,
-      untouched120: 2,
     });
   });
 });

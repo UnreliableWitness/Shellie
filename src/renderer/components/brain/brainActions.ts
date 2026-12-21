@@ -8,7 +8,7 @@ export type BrainAction =
   | 'lint'
   | 'digest'
   | 'ask'
-  /** A new question started, an earlier thread got back, the Ask view chosen on the brain's page. */
+  /** In Home's answers: a new question started, an earlier thread got back. */
   | 'ask-new'
   | 'ask-earlier'
   /** An answer put into Add as a note (not sent). */
