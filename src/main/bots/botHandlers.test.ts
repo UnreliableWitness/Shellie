@@ -20,6 +20,7 @@ import {
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
+import { BOT_NAME_MAX } from '../../shared/botAsk';
 import { BOT_REFUSALS } from '../../shared/botView';
 import { PROJECT_PAGE, writeProjectPage } from '../../shared/projectPages';
 import type { RunInput } from '../brain/runRecorder';
@@ -3750,7 +3751,31 @@ describe('making a bot by asking', () => {
       expect(scheduler.s.asked).toHaveLength(0);
     });
 
+    it('refuses a typed name another bot has, or one that is too long, before any agent runs', async () => {
+      const a = await typed(' triage ');
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true),
+      ).rejects.toThrow(
+        'The project already has a bot called triage. Choose another name first.',
+      );
+      // The form cuts a typed name to fit; a draft kept by an older Shellie may not be.
+      await deps().drafts.update(P, NEW_BOT, (cur) => ({
+        ...cur,
+        text: {
+          name: 'x'.repeat(BOT_NAME_MAX + 1),
+          job: BRIEF,
+          blocks: CHOSEN,
+        },
+      }));
+      await expect(
+        a.handlers['bot:ask'](P, NEW_BOT, BRIEF, null, true),
+      ).rejects.toThrow('The name is too long. Make it shorter first.');
+      expect(scheduler.s.asked).toHaveLength(0);
+      expect((await a.handlers['bot:get'](P)).asking).toBeNull();
+    });
+
     it('without a brief, an ask about a new bot with a job changes that job', async () => {
+      // A plain ask keeps no typed name: the agent may rename the bot, as it may any bot it is asked about.
       const a = await typed('Closer');
       await a.handlers['bot:ask'](P, NEW_BOT, 'Shorter', null);
       await settled(a);

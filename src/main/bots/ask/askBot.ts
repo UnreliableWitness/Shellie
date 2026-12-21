@@ -83,5 +83,10 @@ export async function askBot(
   // As for a run: what another model wrote is not what the person chose to trust.
   if (called && called.others.length > 0)
     return { ok: false, reason: WRONG_MODEL };
-  return checkAskReply((await readReport(out)) ?? said, o.now, o.id);
+  const reply = checkAskReply((await readReport(out)) ?? said, o.now, o.id);
+  // A name typed before a brief stays as it was typed (checked before the ask), whatever the agent named the bot.
+  const typed = o.brief ? o.now.name.replace(/\s+/g, ' ').trim() : '';
+  return typed && reply.ok && reply.kind === 'changed'
+    ? { ...reply, text: { ...reply.text, name: typed } }
+    : reply;
 }

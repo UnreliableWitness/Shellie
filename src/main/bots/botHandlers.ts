@@ -398,12 +398,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     blocks: starterBlocks(bots.map((b) => blocksOf(b).creature)),
   });
   /** A custom bot's comment is known by the bot's name: two bots with one name would take each other's for their own. */
-  const nameFree = (bots: BotPage[], id: string, name: string): void => {
+  const nameFree = (
+    bots: BotPage[],
+    id: string,
+    name: string,
+    then = 'Ask for another name first.',
+  ): void => {
     const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
     if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
-      throw new Error(
-        `The project already has a bot called ${name}. Ask for another name first.`,
-      );
+      throw new Error(`The project already has a bot called ${name}. ${then}`);
   };
   /** A bot of the project by id, or the one being made here. */
   const botOf = (bots: BotPage[], botId: unknown): BotPage | undefined =>
@@ -1704,6 +1707,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const now = brief
           ? { ...(draft.text ?? page), job: ask }
           : (draft.text ?? page);
+        if (brief) {
+          // The agent keeps a typed name as it is, so it must pass the rules a name the agent gives passes.
+          const typed = now.name.replace(/\s+/g, ' ').trim();
+          if (typed.length > BOT_NAME_MAX)
+            throw new Error('The name is too long. Make it shorter first.');
+          if (typed !== '')
+            nameFree(bots, NEW_BOT, typed, 'Choose another name first.');
+        }
         const abort = new AbortController();
         const state: Asking = {
           botId,
@@ -1717,12 +1728,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             if (asks.get(project) !== state) return;
             asks.delete(project);
             const stopped = 'stopped' in end;
-            const made = end.ok && end.kind === 'changed' ? end.text : null;
-            // A name typed before a brief stays as it was typed.
-            const changed =
-              made && brief && now.name.trim() !== ''
-                ? { ...made, name: now.name }
-                : made;
+            const changed = end.ok && end.kind === 'changed' ? end.text : null;
             const row: BotAskRow = {
               id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
               at: new Date(d.now()).toISOString(),
