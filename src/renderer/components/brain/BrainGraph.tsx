@@ -31,6 +31,7 @@ export function BrainGraph({
   onOpen,
   focus = null,
   matches = null,
+  ringed,
   height = HEIGHT,
 }: {
   rows: GraphRow[];
@@ -38,6 +39,8 @@ export function BrainGraph({
   onOpen: (path: string) => void;
   focus?: string | null;
   matches?: ReadonlySet<string> | null;
+  /** Pages there is a question about. */
+  ringed?: ReadonlySet<string>;
   height?: number;
 }) {
   const graph = useMemo(() => pageGraph(rows), [rows]);
@@ -247,6 +250,9 @@ export function BrainGraph({
                 <title>{n.title}</title>
                 {newPaths.has(n.path) && (
                   <circle r={r + 5} className="brain-graph-new" />
+                )}
+                {ringed?.has(n.path) && (
+                  <circle r={r + 8} className="brain-graph-ringed" />
                 )}
                 <circle r={r} className="brain-graph-dot" />
                 {(labelled.has(i) || (lit?.has(i) ?? false)) && (

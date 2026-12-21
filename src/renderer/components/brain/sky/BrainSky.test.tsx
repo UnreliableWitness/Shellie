@@ -37,6 +37,7 @@ class FakeScene {
     this.calls.push('overview');
   }
   setRoom() {}
+  setRinged() {}
   theme: unknown = null;
   setTheme(theme: unknown) {
     this.theme = theme;

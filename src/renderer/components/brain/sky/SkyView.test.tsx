@@ -39,6 +39,10 @@ class FakeScene {
   setRoom(room: SkyRoom) {
     this.room = room;
   }
+  ringed: ReadonlySet<number> | null = null;
+  setRinged(ringed: ReadonlySet<number>) {
+    this.ringed = ringed;
+  }
   zoomTo(by: number) {
     this.calls.push(`zoom ${by}`);
   }
@@ -235,6 +239,24 @@ describe('SkyView', () => {
       card('kit, we look things up in it'),
     ]);
     expect([...scene().focus!.matches!]).toEqual([1]);
+  });
+
+  it('rings the stars the caller names, never one the sky does not have', async () => {
+    const { rerender } = await show({ ringed: new Set([1, 99]) });
+    expect([...scene().ringed!]).toEqual([1]);
+    rerender({ ringed: new Set() });
+    expect([...scene().ringed!]).toEqual([]);
+  });
+
+  it('rings them on the flat map too', async () => {
+    FakeScene.fail = true;
+    const sky = skyOf();
+    await show({ sky, ringed: new Set([1]) });
+    const node = await screen.findByRole('button', {
+      name: sky.stars[1].title,
+    });
+    expect(node.querySelector('.brain-graph-ringed')).not.toBeNull();
+    expect(document.querySelectorAll('.brain-graph-ringed')).toHaveLength(1);
   });
 
   it('counts the parts there is no room for', async () => {

@@ -131,6 +131,29 @@ void main() {
   }
 }`;
 
+/** A circle of a fixed width around a star, at the size the star is drawn. `aLit` as on the star. */
+const RING_VERTEX = `
+attribute float aSize; attribute float aLit;
+uniform float uTime; uniform float uScale; uniform float uMin; uniform float uMax; uniform float uRatio;
+varying float vRadius; varying float vA;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  float star = clamp(aSize * uScale / -mv.z, uMin, max(uMax, aSize * uMax / 12.0));
+  vRadius = max(11.0 * uRatio, star * 0.31) + 1.5 * uRatio * sin(uTime * 2.0);
+  gl_PointSize = 2.0 * (vRadius + 2.0 * uRatio);
+  vA = aLit < 1.0 ? 0.3 : 1.0;
+  gl_Position = projectionMatrix * mv;
+}`;
+const RING_FRAGMENT = `
+uniform vec3 uColor; uniform float uRatio;
+varying float vRadius; varying float vA;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0 * (vRadius + 2.0 * uRatio);
+  float a = 1.0 - smoothstep(uRatio - 0.5, uRatio + 0.5, abs(d - vRadius));
+  if (a <= 0.0) discard;
+  gl_FragColor = vec4(uColor, a * vA);
+}`;
+
 /** `#rrggbb` as three 0..1 numbers, as written: the shader draws them without a colour space step. */
 function rgb(hex: string): [number, number, number] {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -176,6 +199,10 @@ export class SkyScene {
   private readonly resizer: ResizeObserver;
   private readonly canvas: HTMLCanvasElement;
   private stars: THREE.Points | null = null;
+  private readonly ringMaterial: THREE.ShaderMaterial;
+  /** The stars with a ring, and the rings in that order. */
+  private ringed: number[] = [];
+  private rings: THREE.Points | null = null;
   private haze: THREE.Points | null = null;
   private baseLines: THREE.LineSegments | null = null;
   private hotLines: THREE.LineSegments | null = null;
@@ -260,6 +287,23 @@ export class SkyScene {
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+      transparent: true,
+    });
+    // The size of a star, its time and its limits are the stars' own.
+    const { uTime, uScale, uMin, uMax } = this.starMaterial.uniforms;
+    this.ringMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime,
+        uScale,
+        uMin,
+        uMax,
+        uRatio: { value: 1 },
+        uColor: { value: new THREE.Vector3() },
+      },
+      vertexShader: RING_VERTEX,
+      fragmentShader: RING_FRAGMENT,
       depthWrite: false,
       depthTest: false,
       transparent: true,
@@ -381,7 +425,8 @@ export class SkyScene {
     if (
       theme.light === this.theme.light &&
       theme.background === this.theme.background &&
-      theme.accent === this.theme.accent
+      theme.accent === this.theme.accent &&
+      theme.ring === this.theme.ring
     )
       return;
     this.theme = theme;
@@ -396,8 +441,11 @@ export class SkyScene {
   }
 
   private applyTheme(): void {
-    const { light, background } = this.theme;
+    const { light, background, ring } = this.theme;
     this.renderer.setClearColor(background, 1);
+    this.ringMaterial.uniforms.uColor.value.set(
+      ...rgb(`#${ring.toString(16).padStart(6, '0')}`),
+    );
     this.starMaterial.uniforms.uLight.value = light ? 1 : 0;
     this.starMaterial.blending = this.blending;
     this.starMaterial.needsUpdate = true;
@@ -406,6 +454,13 @@ export class SkyScene {
     dust.opacity = light ? 0.4 : 0.45;
     this.dirty = true;
     this.schedule();
+  }
+
+  /** The stars to draw a ring around, by their index in the sky shown now. */
+  setRinged(stars: ReadonlySet<number>): void {
+    this.ringed = [...stars];
+    this.buildRings();
+    this.applyFocus();
   }
 
   setFocus(focus: SkyFocus): void {
@@ -475,6 +530,7 @@ export class SkyScene {
       }
     });
     this.starMaterial.dispose();
+    this.ringMaterial.dispose();
     this.renderer.dispose();
     this.canvas.remove();
   }
@@ -513,6 +569,7 @@ export class SkyScene {
   private clear(): void {
     for (const o of [
       this.stars,
+      this.rings,
       this.haze,
       this.baseLines,
       this.hotLines,
@@ -523,10 +580,10 @@ export class SkyScene {
       if (!o) continue;
       this.world.remove(o);
       o.geometry.dispose();
-      if (o.material !== this.starMaterial)
+      if (o.material !== this.starMaterial && o.material !== this.ringMaterial)
         (o.material as THREE.Material).dispose();
     }
-    this.stars = this.haze = this.dots = null;
+    this.stars = this.rings = this.haze = this.dots = null;
     this.baseLines = this.hotLines = null;
     this.partLines = this.heartLines = null;
   }
@@ -652,7 +709,46 @@ export class SkyScene {
     );
     this.dots.frustumCulled = false;
     this.world.add(this.dots);
+    this.buildRings();
     this.dirty = true;
+  }
+
+  private buildRings(): void {
+    if (this.rings) {
+      this.world.remove(this.rings);
+      this.rings.geometry.dispose();
+      this.rings = null;
+    }
+    // A sky that shrank keeps no ring of a star it lost.
+    this.ringed = this.ringed.filter((i) => this.sky.stars[i]);
+    if (this.ringed.length === 0) return;
+    const stars = this.ringed.map((i) => this.sky.stars[i]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute(
+      'position',
+      floats(
+        stars.flatMap((s) => [s.x, s.y, s.z]),
+        3,
+      ),
+    );
+    g.setAttribute(
+      'aSize',
+      floats(
+        stars.map((s) => s.size),
+        1,
+      ),
+    );
+    g.setAttribute(
+      'aLit',
+      floats(
+        stars.map(() => 1),
+        1,
+      ),
+    );
+    this.rings = new THREE.Points(g, this.ringMaterial);
+    this.rings.frustumCulled = false;
+    this.rings.renderOrder = 1;
+    this.world.add(this.rings);
   }
 
   /** Lines between these ends, two by two. */
@@ -744,6 +840,13 @@ export class SkyScene {
       lit.setX(i, v);
     }
     lit.needsUpdate = true;
+    const rings = this.rings?.geometry.getAttribute('aLit') as
+      | THREE.BufferAttribute
+      | undefined;
+    if (rings) {
+      this.ringed.forEach((star, i) => rings.setX(i, lit.getX(star)));
+      rings.needsUpdate = true;
+    }
     this.hotEnds =
       at === null || matches ? [] : links.flatMap((end) => [at, end]);
     this.hotLines.geometry.dispose();
@@ -835,6 +938,7 @@ export class SkyScene {
     const ratio = this.renderer.getPixelRatio();
     this.starMaterial.uniforms.uMin.value = 3 * ratio;
     this.starMaterial.uniforms.uMax.value = 90 * ratio;
+    this.ringMaterial.uniforms.uRatio.value = ratio;
     this.dirty = true;
     this.schedule();
   }

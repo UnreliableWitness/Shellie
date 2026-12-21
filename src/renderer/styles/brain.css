@@ -1968,6 +1968,11 @@ button.brain-front-chapter:hover {
   stroke-width: 1.5;
   opacity: 0.7;
 }
+.brain-graph-ringed {
+  fill: none;
+  stroke: var(--sky-ring);
+  stroke-width: 2;
+}
 .brain-graph-node text {
   font: 11px var(--font-ui);
   fill: var(--muted);

@@ -160,12 +160,14 @@ function SkyFlat({
   sky,
   selected,
   matches,
+  ringed,
   onPick,
   parts,
 }: {
   sky: Sky;
   selected: SkyPick | null;
   matches: ReadonlySet<number> | null;
+  ringed: ReadonlySet<number>;
   onPick(pick: SkyPick): void;
   parts: ReactNode;
 }) {
@@ -206,6 +208,7 @@ function SkyFlat({
           selected?.kind === 'star' ? sky.stars[selected.index].path : null
         }
         matches={lit && new Set([...lit].map((i) => sky.stars[i].path))}
+        ringed={new Set([...ringed].map((i) => sky.stars[i].path))}
         height={520}
       />
     </div>
@@ -224,6 +227,7 @@ export function SkyView({
   matches: found,
   partMatches,
   candidate: pointed = null,
+  ringed: marked,
   active,
   loaded = true,
   onPick,
@@ -242,6 +246,8 @@ export function SkyView({
   partMatches?: ReadonlySet<number>;
   /** A star the keys point at. */
   candidate?: number | null;
+  /** The stars with a ring: Shellie has a question about their page. */
+  ringed?: ReadonlySet<number>;
   /** Whether the view is in front: the scene runs only then. */
   active: boolean;
   /** Whether the pages are read: the first sky waits for them, so the flight in shows the real brain. */
@@ -265,6 +271,10 @@ export function SkyView({
   const matches = useMemo(
     () => found && new Set([...found].filter((i) => sky.stars[i])),
     [sky, found],
+  );
+  const ringed = useMemo(
+    () => new Set([...(marked ?? [])].filter((i) => sky.stars[i])),
+    [sky, marked],
   );
   // With the sky it was hovered on: its number means nothing on another one.
   const [hover, setHover] = useState<{ sky: Sky; pick: SkyPick } | null>(null);
@@ -357,6 +367,10 @@ export function SkyView({
     scene.setSky(sky, first.current ? undefined : { camera: true });
     first.current = false;
   }, [scene, sky, loaded]);
+  // After the sky: a number means a star of that one.
+  useEffect(() => {
+    if (loaded) scene?.setRinged(ringed);
+  }, [scene, ringed, loaded]);
 
   useEffect(() => {
     const of = (pick: SkyPick | null, kind: SkyPick['kind']) =>
@@ -490,6 +504,7 @@ export function SkyView({
         sky={sky}
         selected={selected}
         matches={matches}
+        ringed={ringed}
         onPick={onPick}
         parts={
           hasParts && (
