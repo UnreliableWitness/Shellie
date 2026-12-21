@@ -127,6 +127,10 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
   }
   if (s === TIDY_TAKEN_BACK_MESSAGE) return { kind: 'tookback', subject: null };
   if (s === BOT_RUNNERS_MESSAGE || s === BOT_KEEPER_MESSAGE) return null;
+  const gone = /^(\S+) removed$/.exec(
+    s.startsWith(BOT_COMMIT_PREFIX) ? s.slice(BOT_COMMIT_PREFIX.length) : '',
+  );
+  if (gone) return { kind: 'botRemoved', subject: gone[1] };
   if (s.startsWith(BOT_COMMIT_PREFIX))
     return { kind: 'bot', subject: s.slice(BOT_COMMIT_PREFIX.length) };
   const ontology = ontologyKind(s);

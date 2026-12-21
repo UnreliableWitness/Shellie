@@ -1566,6 +1566,15 @@ export type Channels = {
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
+  /**
+   * Takes a bot out of the project for the whole team: its page leaves the brain, and this computer drops its draft,
+   * agent, limit and OK and stops its run. Its past runs, their cost, the fixes it left waiting and the marks on
+   * items stay. `expected`: the project's page in the brain still lists it, which a person changes there.
+   */
+  'bot:remove': {
+    args: [connectionId: string, botId: string];
+    result: { expected: boolean };
+  };
   /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
   'bot:proposal': {
     args: [connectionId: string, id: string, answer: KeeperAnswer];

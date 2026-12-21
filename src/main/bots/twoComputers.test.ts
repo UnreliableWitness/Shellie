@@ -248,6 +248,7 @@ describe('two computers, one Azure DevOps', () => {
           return () => undefined;
         },
         changed: () => undefined,
+        forgetBots: async () => undefined,
         noteSince: async () => undefined,
         notePlace: async () => undefined,
         forgetSwitchOn: async () => undefined,

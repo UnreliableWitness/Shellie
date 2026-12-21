@@ -7,6 +7,7 @@ import {
   isPageNameOf,
   isShelliePagePath,
   PROJECT_PAGE,
+  readProjectPage,
   repositoryPageName,
 } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
@@ -33,6 +34,13 @@ export async function readShelliePages(dir: string): Promise<ShelliePages> {
     else repositories.set(rel, text);
   }
   return { project, repositories };
+}
+
+/** The ids of the bots the project page lists; none when there is no page or it cannot be read. */
+export async function expectedBots(dir: string): Promise<string[]> {
+  const { project } = await readShelliePages(dir);
+  const read = project === null ? null : readProjectPage(project);
+  return read?.ok ? read.facts.bots : [];
 }
 
 /** A page's front matter field as text, or '' when it has none. */

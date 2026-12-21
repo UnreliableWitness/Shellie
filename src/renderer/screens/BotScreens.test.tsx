@@ -3680,6 +3680,33 @@ describe('a bot that starts on a failed build', () => {
     expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'push']]);
   });
 
+  it('a fix and the keeper’s asks still wait when their bots were removed', async () => {
+    const { calls } = open(
+      botsView({
+        bots: [],
+        fixes: [fixCard()],
+        proposals: [keeperProposal()],
+        questions: [keeperQuestion()],
+      }),
+      botTeam(),
+      { 'bot:fix': () => ({ ok: true }) },
+    );
+    render(<BotsScreen />);
+    const waiting = within(
+      await screen.findByRole('region', { name: 'Waiting for you' }),
+    );
+    expect(waiting.getByText(/^3 things wait for you/)).toBeVisible();
+    expect(
+      waiting.getByText(
+        'A bot · CI 20261206.3 failed at Run tests · a fix is ready',
+      ),
+    ).toBeVisible();
+    expect(waiting.getAllByText(/^Brain keeper · /)).toHaveLength(2);
+    await userEvent.click(waiting.getAllByRole('button', { name: 'Show' })[0]);
+    await userEvent.click(waiting.getByRole('button', { name: 'Discard' }));
+    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'discard']]);
+  });
+
   it('a main branch’s fix is opened as a pull request, a refusal is said, and a stale one can only go', async () => {
     const { calls } = open(
       withFixer({

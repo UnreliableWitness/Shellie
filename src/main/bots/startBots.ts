@@ -9,6 +9,7 @@ import {
   botsPlace,
   claudeModelOf,
   computerLimitOf,
+  withoutBot,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
@@ -504,6 +505,9 @@ export async function startBots(d: StartBotsDeps): Promise<
         ...s,
         acceptedSince: { ...since, ...s.acceptedSince },
       }));
+    },
+    forgetBots: async (project, ids) => {
+      await d.settings.updateBotsOf(project, (s) => ids.reduce(withoutBot, s));
     },
     notePlace: async (project, onFor) => {
       await d.settings.updateBotsOf(project, (s) => ({

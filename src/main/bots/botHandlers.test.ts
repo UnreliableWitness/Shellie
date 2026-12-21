@@ -21,6 +21,7 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { BOT_REFUSALS } from '../../shared/botView';
+import { PROJECT_PAGE, writeProjectPage } from '../../shared/projectPages';
 import type { RunInput } from '../brain/runRecorder';
 import type { Connection } from '../../shared/types';
 import { AdoClient } from '../services/AdoClient';
@@ -81,6 +82,7 @@ const fakeScheduler = () => {
     /** Why a bot is held, by its id; the others are not. */
     held: {} as Record<string, ReturnType<Bots['holdOfBot']>>,
     forgotten: [] as Parameters<Bots['forget']>[2][],
+    dropped: [] as string[],
     stopped: 0,
     tries: [] as {
       project: string;
@@ -111,6 +113,9 @@ const fakeScheduler = () => {
     },
     lookNow: async (project: string) => {
       s.looked.push(project);
+    },
+    dropBot: async (project: string, botId: string) => {
+      s.dropped.push(`${project} ${botId}`);
     },
     waits: () => s.waits,
     forget: (
@@ -1089,6 +1094,209 @@ describe('an agent per bot', () => {
     brain = null;
     await h()['bot:get'](P);
     expect(botsOf(all, P)).toEqual(kept);
+  });
+});
+
+describe('removing a bot from the project', () => {
+  const head = () => git(brain!, 'rev-parse', 'HEAD').trim();
+  const remove = (over: Partial<BotHandlerDeps> = {}) =>
+    h(over)['bot:remove'](P, 'triage');
+  /** The project page in the brain, which lists these bots. */
+  const expects = (bots: string[]) => {
+    const file = path.join(brain!, PROJECT_PAGE);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      writeProjectPage(
+        {
+          name: 'Fenix',
+          tracker: {
+            kind: 'azure-devops',
+            organization: 'acme',
+            project: 'Shellie',
+          },
+          signIns: [],
+          bots,
+        },
+        { summary: 'Fenix.', body: '# Fenix\n', today: '2026-12-05' },
+      ),
+    );
+    git(brain!, 'add', '-A');
+    git(brain!, 'commit', '-q', '-m', 'project');
+  };
+  beforeEach(async () => {
+    await h()['bot:add'](P);
+    await h()['bot:add'](P, 'scope-guard');
+    tested();
+    await h()['bot:switchOn'](P, await seenAll());
+    set({
+      agents: { triage: OTHER, 'scope-guard': OTHER },
+      limits: { triage: 5, 'scope-guard': 6 },
+      off: ['triage'],
+    });
+    sent = [];
+  });
+
+  it('takes its page, draft, agent, limit and OK, stops it, and keeps its runs', async () => {
+    await store.start(P, run({}));
+    const drafts = deps().drafts;
+    for (const id of ['triage', 'scope-guard'])
+      await drafts.update(P, id, () => ({
+        text: { name: 'New', job: 'New.' },
+        base: null,
+        asks: [],
+      }));
+    expect(await remove()).toEqual({ expected: false });
+    expect(sent).toEqual(['b1']);
+    expect(scheduler.s.dropped).toEqual([`${P} triage`]);
+    expect(Object.keys(await drafts.all(P))).toEqual(['scope-guard']);
+    const s = botsOf(all, P);
+    expect(s).toMatchObject({
+      enabled: true,
+      agents: { 'scope-guard': OTHER },
+      limits: { 'scope-guard': 6 },
+      off: [],
+    });
+    expect(Object.keys(s.accepted)).toEqual(['scope-guard']);
+    expect(Object.keys(s.acceptedSince)).toEqual(['scope-guard']);
+    const v = await h()['bot:get'](P);
+    expect(v.bots.map((b) => b.bot.id)).toEqual(['scope-guard']);
+    expect(v.addable).toContain('triage');
+    expect(v.runs.map((r) => r.id)).toEqual(['r1']);
+  });
+  it('added again it needs an OK', async () => {
+    await remove();
+    await h()['bot:add'](P);
+    const v = await h()['bot:get'](P);
+    expect(v.bots.find((b) => b.bot.id === 'triage')?.state).toBe('needs-tick');
+  });
+  it('says when the project’s page still lists it; a page that cannot be read lists nothing', async () => {
+    expects(['triage']);
+    const before = fs.readFileSync(path.join(brain!, PROJECT_PAGE), 'utf8');
+    expect(await remove()).toEqual({ expected: true });
+    expect(fs.readFileSync(path.join(brain!, PROJECT_PAGE), 'utf8')).toBe(
+      before,
+    );
+    expects(['scope-guard']);
+    expect(await remove()).toEqual({ expected: false });
+    fs.writeFileSync(path.join(brain!, PROJECT_PAGE), 'bots: [triage]');
+    expect(await remove()).toEqual({ expected: false });
+  });
+  it('a bot a colleague already removed goes quietly: no commit, and what was kept here is dropped', async () => {
+    git(brain!, 'rm', '-q', 'bots/triage.md');
+    git(brain!, 'commit', '-q', '-m', 'removed');
+    const at = head();
+    expect(await remove()).toEqual({ expected: false });
+    expect(head()).toBe(at);
+    expect(sent).toEqual([]);
+    expect(Object.keys(botsOf(all, P).accepted)).toEqual(['scope-guard']);
+  });
+  it('a page that cannot be removed leaves everything, the run too', async () => {
+    const kept = botsOf(all, P);
+    const real = new GitClient();
+    const failing = Object.assign(Object.create(real), {
+      run: (dir: string, args: string[]) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('no commit'))
+          : real.run(dir, args),
+    }) as GitClient;
+    await expect(remove({ git: failing })).rejects.toThrow('no commit');
+    expect(botsOf(all, P)).toEqual(kept);
+    expect(scheduler.s.dropped).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+  it('refuses the bot that is being made, and a project without a brain', async () => {
+    await expect(h()['bot:remove'](P, NEW_BOT)).rejects.toThrow(
+      BOT_REFUSALS.gone,
+    );
+    brain = null;
+    await expect(remove()).rejects.toThrow(BOT_REFUSALS.brain);
+  });
+  it('an ask about it is stopped and leaves no draft; one about another bot goes on', async () => {
+    const signals: AbortSignal[] = [];
+    scheduler.s.askCall = (o) =>
+      new Promise((_, reject) => {
+        signals.push(o.signal);
+        o.signal.addEventListener('abort', () =>
+          reject(new BotCallFailed('stopped')),
+        );
+      });
+    const a = api();
+    await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    await a.handlers['bot:remove'](P, 'scope-guard');
+    expect(signals[0].aborted).toBe(false);
+    await a.handlers['bot:remove'](P, 'triage');
+    expect(signals[0].aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await a.handlers['bot:get'](P)).asking).toBeNull();
+    expect(await deps().drafts.all(P)).toEqual({});
+  });
+  it('a model test that answers after the removal keeps nothing for it', async () => {
+    let answer!: () => void;
+    const a = api({
+      testModel: () => new Promise((resolve) => (answer = () => resolve(null))),
+    });
+    const testing = a.handlers['bot:test'](P, MODEL, 'triage');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await a.handlers['bot:remove'](P, 'triage');
+    answer();
+    await testing;
+    expect(botsOf(all, P).agents).toEqual({ 'scope-guard': OTHER });
+  });
+  it('a colleague’s removal that came with a sync stops its run at the next read of the pages', async () => {
+    scheduler.s.now = {
+      project: P,
+      botId: 'triage',
+      itemId: 7,
+      repo: null,
+      runId: null,
+    };
+    await h()['bot:get'](P);
+    expect(scheduler.s.dropped).toEqual([]);
+    git(brain!, 'rm', '-q', 'bots/triage.md');
+    git(brain!, 'commit', '-q', '-m', 'removed');
+    await h()['bot:get'](P);
+    expect(scheduler.s.dropped).toEqual([`${P} triage`]);
+  });
+  it('a fix it made still waits, and can be discarded', async () => {
+    await h()['bot:add'](P, 'ci-fixer');
+    const fix = {
+      buildId: 31,
+      buildNumber: '20261206.31',
+      pipeline: 'CI',
+      repo: 'api',
+      repoId: 'r1',
+      branch: 'main',
+      prId: null,
+      url: 'https://ado.example/build/31',
+      step: 'Run tests',
+      why: 'It tried twice.',
+      base: 'a'.repeat(40),
+      commit: 'b'.repeat(40),
+      files: ['upload.ts'],
+      left: [],
+      diff: '+x',
+      state: 'waiting' as const,
+    };
+    await store.start(
+      P,
+      run({ id: 'fx', kind: 'custom', botId: 'ci-fixer', fix } as never),
+    );
+    await h()['bot:remove'](P, 'ci-fixer');
+    expect((await h()['bot:get'](P)).fixes).toMatchObject([
+      { runId: 'fx', botId: 'ci-fixer', state: 'waiting' },
+    ]);
+    expect((await h()['bot:run'](P, 'fx'))?.bot).toBeNull();
+    const acts: string[] = [];
+    Object.assign(scheduler.bots, {
+      fixAct: async (_p: string, runId: string, what: string) => {
+        acts.push(`${what} ${runId}`);
+        return { ok: true };
+      },
+    });
+    expect(await h()['bot:fix'](P, 'fx', 'discard')).toEqual({ ok: true });
+    expect(acts).toEqual(['discard fx']);
   });
 });
 
@@ -2162,6 +2370,16 @@ describe('the Brain keeper on the screens', () => {
     expect((await h()['bot:get'](P)).proposals[0].fits).toBe(false);
   });
 
+  it('what a removed keeper left open stays, and the view still shows it', async () => {
+    await h()['bot:add'](P, 'keeper');
+    await note(proposal(), true);
+    await h()['bot:remove'](P, 'keeper');
+    const v = await h()['bot:get'](P);
+    expect(v.bots).toEqual([]);
+    expect(v.proposals.map((p) => p.id)).toEqual(['p1']);
+    expect(v.questions.map((q) => q.id)).toEqual(['q1']);
+    expect(await h()['bot:proposal'](P, 'p1', { accept: false })).toBe('ok');
+  });
   it('a connection without a tracker gives no link, and the view still shows', async () => {
     await note(proposal(), true);
     for (const tracker of [

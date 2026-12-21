@@ -801,6 +801,15 @@ export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
     acceptedSince: without(s.acceptedSince, botId),
   };
 }
+/** The ids of the bots (and `NEW_BOT`) something is kept for in the settings. */
+export const keptBots = (s: BotsSettings): string[] => [
+  ...new Set([
+    ...[s.agents, s.limits, s.accepted, s.acceptedSince].flatMap((kept) =>
+      Object.keys(kept),
+    ),
+    ...s.off,
+  ]),
+];
 /** Moves a bot's own model to another id (the new bot got its id); no-op without one. */
 export function moveAgent(
   s: BotsSettings,

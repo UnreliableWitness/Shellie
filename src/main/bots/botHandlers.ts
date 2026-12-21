@@ -19,6 +19,7 @@ import { botFigures, botJudged, isTry } from '../../shared/botFigures';
 import {
   allowedHere,
   blocksOf,
+  BOT_ID,
   botGrant,
   botModelOf,
   botSeen,
@@ -90,6 +91,7 @@ import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import path from 'node:path';
+import { expectedBots } from '../brain/project/pages';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
 import {
   jobKey,
@@ -114,7 +116,16 @@ import {
 } from './keeper/store';
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
-import { readBotPages, readRunners, saveBot, setRunner } from './pages';
+import {
+  goneBots,
+  isGone,
+  readBotPages,
+  readRunners,
+  removeBot,
+  saveBot,
+  setRunner,
+  type BotPages,
+} from './pages';
 import { readTeamPause, setTeamPause } from './teamPause';
 import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
 import { dayWindow } from '../dreams/limit';
@@ -348,30 +359,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       : { bots: [], broken: [] };
     return { brain, ...pages };
   };
-  /**
-   * Drops everything kept for bots that are no longer in the brain, the OK too: a bot that gets the same id later is
-   * another one. `before`: the settings from before the pages were read, so a bot added meanwhile keeps its own.
-   */
+  /** Drops everything kept for bots that are no longer in the brain (`goneBots`). */
   const dropGone = async (
     project: string,
     before: BotsSettings,
-    pages: Awaited<ReturnType<typeof pagesOf>>,
+    pages: BotPages | null,
   ): Promise<void> => {
-    if (!pages.brain || pages.failed) return;
-    const there = new Set([
-      NEW_BOT,
-      ...pages.bots.map((b) => b.id),
-      ...pages.broken.map((b) => b.id),
-    ]);
-    const gone = [
-      before.agents,
-      before.limits,
-      before.accepted,
-      before.acceptedSince,
-    ]
-      .flatMap((kept) => Object.keys(kept))
-      .concat(before.off)
-      .filter((id) => !there.has(id));
+    const gone = goneBots(before, pages);
     if (gone.length === 0) return;
     await update(project, (s) => gone.reduce(withoutBot, s));
   };
@@ -694,10 +688,18 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const getView = async (project: string): Promise<BotsView> => {
     const c = connectionOf(project);
     const before = settingsOf(project);
+    const going = d.bots()?.running() ?? null;
     const pages = await pagesOf(project);
     const { brain, bots, broken } = pages;
+    const read = brain ? pages : null;
     // Tidying up is no reason to show nothing: what is left goes with the next look.
-    await dropGone(project, before, pages).catch(() => undefined);
+    await dropGone(project, before, read).catch(() => undefined);
+    // A colleague removed the bot that is at work here. The view does not wait for its end.
+    if (going?.project === project && isGone(read, going.botId))
+      void d
+        .bots()
+        ?.dropBot(project, going.botId)
+        .catch(() => undefined);
     const s = settingsOf(project);
     const runners = brain ? (await readRunners(brain.dir)).runners : [];
     const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
@@ -1216,6 +1218,42 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       });
       d.afterBrainCommit(brain.id);
       d.changed();
+    },
+
+    'bot:remove': async (project, botId) => {
+      const c = connectionOf(project);
+      if (typeof botId !== 'string' || !BOT_ID.test(botId))
+        throw new Error(BOT_REFUSALS.gone);
+      // Held: no ask about it starts and no draft of it is saved while its page goes.
+      const dir = await hold(project, async () => {
+        const pages = await pagesOf(project);
+        const { brain } = pages;
+        if (!brain) throw new Error(BOT_REFUSALS.brain);
+        await removeBot(writer(c), brain.dir, botId);
+        // A colleague may have removed it already: then there is nothing to send.
+        if (!isGone(pages, botId)) d.afterBrainCommit(brain.id);
+        // The OK first: a look that is going cannot start the bot any more. A model test still out changes nothing.
+        await update(project, (s) => {
+          chosen.set(choiceKey(project, botId), (choiceN += 1));
+          return withoutBot(s, botId);
+        });
+        const a = asks.get(project);
+        if (a?.botId === botId) {
+          a.abort.abort();
+          await a.end({ ok: false, reason: 'stopped', stopped: true });
+        }
+        await d.drafts
+          .update(project, botId, () => null)
+          .catch(() => undefined);
+        return brain.dir;
+      });
+      await d.bots()?.dropBot(project, botId);
+      d.changed();
+      return {
+        expected: (await expectedBots(dir).catch((): string[] => [])).includes(
+          botId,
+        ),
+      };
     },
 
     'bot:proposal': async (project, id, answer) => {
@@ -2118,6 +2156,7 @@ const BOT_CHANNELS = [
   'bot:team',
   'bot:teamWeek',
   'bot:add',
+  'bot:remove',
   'bot:proposal',
   'bot:question',
   'bot:saveJob',

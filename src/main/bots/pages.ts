@@ -3,12 +3,19 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   BOT_ID,
+  keptBots,
+  NEW_BOT,
   parseBotPage,
   renderBotPage,
   type BotPage,
   type BotPageRead,
+  type BotsSettings,
 } from '../../shared/bots';
-import { BOT_COMMIT_PREFIX, BOT_RUNNERS_MESSAGE } from '../brain/brainCommits';
+import {
+  BOT_COMMIT_PREFIX,
+  BOT_RUNNERS_MESSAGE,
+  botRemovedMessage,
+} from '../brain/brainCommits';
 import { withBrainGit } from '../brain/gitMutex';
 import { setCommitIdentity } from '../brain/share/keeper';
 import type { GitClient } from '../services/GitClient';
@@ -122,12 +129,36 @@ export async function readBotPages(
   return pages;
 }
 
-type Change = { files: { rel: string; text: string }[]; message: string };
+/**
+ * Whether the bot is no longer in the brain. Only pages that were read say so: null (no brain) and a read in which
+ * git failed do not, a page that is there and cannot be run is there, and the bot being made has no page yet.
+ */
+export const isGone = (pages: BotPages | null, id: string): boolean =>
+  pages !== null &&
+  !pages.failed &&
+  id !== NEW_BOT &&
+  ![...pages.bots, ...pages.broken].some((b) => b.id === id);
+/**
+ * The bots something is kept for here that are no longer in the brain: all of it is to go, the OK too, as a bot that
+ * gets the same id later is another one. `before`: the settings from before the pages were read, so a bot added
+ * meanwhile keeps its own.
+ */
+export const goneBots = (
+  before: BotsSettings,
+  pages: BotPages | null,
+): string[] => keptBots(before).filter((id) => isGone(pages, id));
+
+/** `text` null: the file is removed. */
+type Change = {
+  files: { rel: string; text: string | null }[];
+  message: string;
+};
 
 /**
  * Inside the brain's git queue: asks `make` what to write (so it reads the folder as it is then, after any sync that
- * was waiting), writes the files and commits them alone, in one commit, as the person. No commit when `make` gives
- * null or nothing changed. When the commit fails the files are put back as they were, so nothing half-done stays.
+ * was waiting), writes or removes the files and commits them alone, in one commit, as the person. No commit when
+ * `make` gives null or nothing changed. When the commit fails the files are put back as they were, so nothing
+ * half-done stays.
  */
 export async function commitMade<T>(
   d: Writer,
@@ -137,7 +168,9 @@ export async function commitMade<T>(
   return withBrainGit(brainDir, async () => {
     const { change, result } = await make();
     if (!change) return result;
-    const rels = change.files.map((f) => f.rel);
+    const relsOf = (which: (f: Change['files'][number]) => boolean) =>
+      change.files.filter(which).map((f) => f.rel);
+    const rels = relsOf(() => true);
     const was = new Map<string, string | null>();
     for (const rel of rels)
       was.set(
@@ -147,10 +180,27 @@ export async function commitMade<T>(
     try {
       for (const f of change.files) {
         const file = path.join(brainDir, f.rel);
+        if (f.text === null) {
+          await fs.rm(file, { force: true });
+          continue;
+        }
         await fs.mkdir(path.dirname(file), { recursive: true });
         await fs.writeFile(file, f.text, 'utf8');
       }
-      await d.git.run(brainDir, [...LITERAL, 'add', '--', ...rels]);
+      const written = relsOf((f) => f.text !== null);
+      if (written.length > 0)
+        await d.git.run(brainDir, [...LITERAL, 'add', '--', ...written]);
+      const removed = relsOf((f) => f.text === null);
+      if (removed.length > 0)
+        await d.git.run(brainDir, [
+          ...LITERAL,
+          'rm',
+          '-q',
+          '--cached',
+          '--ignore-unmatch',
+          '--',
+          ...removed,
+        ]);
       const staged = await d.git.run(brainDir, [
         ...LITERAL,
         'diff',
@@ -195,7 +245,7 @@ export async function commitMade<T>(
 export function commitFiles(
   d: Writer,
   brainDir: string,
-  files: { rel: string; text: string }[],
+  files: Change['files'],
   message: string,
 ): Promise<void> {
   return commitMade(d, brainDir, async () => ({
@@ -224,6 +274,33 @@ export async function saveBot(
     renderBotPage(bot),
     `${BOT_COMMIT_PREFIX}${bot.id}`,
   );
+}
+
+/** Takes the bot's page out of the brain, in a commit of its own; nothing when it is not there any more. */
+export async function removeBot(
+  d: BrainWriter,
+  brainDir: string,
+  id: string,
+): Promise<void> {
+  if (!BOT_ID.test(id)) throw new Error('Not a bot id');
+  const rel = `${BOTS_DIR}/${id}.md`;
+  await commitMade(d, brainDir, async () => {
+    // As committed, like every read of a page: a file an agent left in the folder is no bot.
+    const there = await d.git.run(brainDir, [
+      ...LITERAL,
+      'ls-tree',
+      '--name-only',
+      'HEAD',
+      rel,
+    ]);
+    return {
+      change:
+        there.trim() === ''
+          ? null
+          : { files: [{ rel, text: null }], message: botRemovedMessage(id) },
+      result: undefined,
+    };
+  });
 }
 
 export async function readRunners(brainDir: string): Promise<BotRunners> {

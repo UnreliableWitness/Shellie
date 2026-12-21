@@ -11,6 +11,7 @@ import {
   NEW_BOT,
   type BotPage,
   type BotPageRead,
+  withoutBot,
   type BotsSettings,
 } from '../../shared/bots';
 import { placeIds, type BotItem } from '../../shared/botTracker';
@@ -310,6 +311,7 @@ let flags: {
 };
 let lookFails: Error | null;
 let runOrder: string[];
+let readFails: boolean;
 let noted: { project: string; since: Record<string, string> }[];
 let tick: () => Promise<void>;
 let tickMs: number;
@@ -323,6 +325,7 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
     store,
     project: () => ({ place: 'Shellie', brainDir: '/brain', onFor }),
     readPages: async () => ({
+      ...(readFails ? { failed: true as const } : {}),
       bots: pages.flatMap((p) => (p.ok ? [p.bot] : [])),
       broken: pages.flatMap((p) =>
         p.ok ? [] : [{ id: p.id, reason: p.reason }],
@@ -448,6 +451,9 @@ const start = (over: Partial<BotSchedulerDeps> = {}) =>
         onFor: null,
       };
     },
+    forgetBots: async (project, ids) => {
+      settings[project] = ids.reduce(withoutBot, settings[project]);
+    },
     noteSince: async (project, since) => {
       noted.push({ project, since });
       settings[project] = {
@@ -498,6 +504,7 @@ beforeEach(async () => {
   lookFails = null;
   onFor = 'https://dev.azure.com/org/shellie';
   noted = [];
+  readFails = false;
   runOrder = [];
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1730,6 +1737,193 @@ describe('the bot scheduler', () => {
     await s.quit();
     await tick();
     expect(jobs).toEqual([]);
+  });
+});
+
+describe('a bot that is removed', () => {
+  const other: BotPage = {
+    ...bot,
+    id: 'other',
+    name: 'Other',
+    kind: 'custom',
+    blocks: {
+      starts: 'new-work-item',
+      reads: ['work-items'],
+      writes: ['comment'],
+      tags: [],
+      creature: 'puffer',
+    },
+  };
+  /** The next Triage run goes until it is stopped. */
+  const untilStopped = () =>
+    results.push(
+      () =>
+        new Promise<TriageResult>((resolve) =>
+          jobs
+            .at(-1)!
+            .signal.addEventListener('abort', () =>
+              resolve({ outcome: 'stopped', runId: 'r' }),
+            ),
+        ),
+    );
+  const started = () =>
+    vi.waitFor(() => expect(jobs).toHaveLength(1), { timeout: 15_000 });
+  beforeEach(() => {
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: other },
+    ];
+    settings.c1 = on({
+      accepted: { triage: botGrant(bot), other: botGrant(other) },
+    });
+  });
+
+  it('its run stops and its line is emptied; the other bot’s line is kept', async () => {
+    candidates = [7, 8];
+    customNew = [21, 22];
+    untilStopped();
+    const s = start();
+    const running = tick();
+    await started();
+    await s.dropBot('c1', 'triage');
+    await running;
+    expect(jobs[0].signal.aborted).toBe(true);
+    expect(s.running()).toBeNull();
+    const waits = (botId: string, itemId: number) =>
+      s.waits('c1', botId, { itemId, repo: null });
+    expect(waits('triage', 8)).toBe(false);
+    expect(waits('other', 21) && waits('other', 22)).toBe(true);
+    pages = [{ ok: true, bot: other }];
+    for (let i = 0; i < 2; i += 1) {
+      now += TICK_MS;
+      await tick();
+    }
+    // Item 7 is left for nobody but the bot that is gone.
+    expect(runOrder).toEqual(['triage 7', 'other 21', 'other 22']);
+  });
+  it('another bot’s run goes on', async () => {
+    candidates = [7];
+    untilStopped();
+    const s = start();
+    const running = tick();
+    await started();
+    await s.dropBot('c1', 'other');
+    await s.dropBot('c2', 'triage');
+    expect(jobs[0].signal.aborted).toBe(false);
+    await s.stopRun();
+    await running;
+  });
+  it('a try of it stops, and one that waits its turn does not start', async () => {
+    const tryItem = async (job: TriageJob): Promise<TriageResult> => {
+      jobs.push(job);
+      return new Promise((resolve) =>
+        job.signal.addEventListener('abort', () =>
+          resolve({ outcome: 'stopped', runId: 'try' }),
+        ),
+      );
+    };
+    const s = start({ tryItem });
+    const first = s.tryItem('c1', 'triage', 9);
+    await started();
+    const second = s.tryItem('c1', 'triage', 10);
+    const refused = expect(second).rejects.toThrow(
+      'That bot is not in the brain',
+    );
+    pages = [{ ok: true, bot: other }];
+    await s.dropBot('c1', 'triage');
+    expect((await first).outcome).toBe('stopped');
+    await refused;
+    expect(jobs).toHaveLength(1);
+  });
+  it('a removal that comes with a sync stops the run at the next minute, and drops what was kept', async () => {
+    candidates = [7];
+    untilStopped();
+    start();
+    const running = tick();
+    await started();
+    void tick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(jobs[0].signal.aborted).toBe(false);
+    pages = [{ ok: true, bot: other }];
+    void tick();
+    await running;
+    expect(jobs[0].signal.aborted).toBe(true);
+    expect(settings.c1.accepted).toEqual({ other: botGrant(other) });
+  });
+  it('a try of a bot that is being made is no removed bot’s', async () => {
+    const made: BotPage = { ...bot, id: 'made' };
+    let end!: (r: TriageResult) => void;
+    const s = start({
+      tryItem: (job) => {
+        jobs.push(job);
+        return new Promise((resolve) => (end = resolve));
+      },
+    });
+    const tried = s.tryItem('c1', 'made', 9, undefined, made);
+    await started();
+    void tick();
+    await new Promise((r) => setTimeout(r, 20));
+    await s.dropBot('c1', 'made');
+    expect(jobs[0].signal.aborted).toBe(false);
+    end({ outcome: 'tried', runId: 'try' });
+    await tried;
+  });
+  it('gone and added again by a colleague, it needs an OK again with no screen opened', async () => {
+    settings.c1 = {
+      ...settings.c1,
+      agents: { triage: MODEL, other: MODEL, [NEW_BOT]: MODEL },
+      limits: { triage: 5 },
+    };
+    start();
+    pages = [{ ok: true, bot: other }];
+    await tick();
+    expect(settings.c1).toMatchObject({
+      accepted: { other: botGrant(other) },
+      agents: { other: MODEL, [NEW_BOT]: MODEL },
+      limits: {},
+    });
+    pages = [
+      { ok: true, bot },
+      { ok: true, bot: other },
+    ];
+    candidates = [7];
+    now += LOOK_MS;
+    await tick();
+    expect(jobs).toEqual([]);
+  });
+  it.each([
+    ['git failed', () => ((readFails = true), (pages = []))],
+    [
+      'the page cannot be read',
+      () => {
+        pages = [
+          { ok: false, id: 'triage', reason: 'unreadable' },
+          { ok: true, bot: other },
+        ];
+      },
+    ],
+  ] as const)('keeps everything, and the run, when %s', async (_why, go) => {
+    candidates = [7];
+    untilStopped();
+    const s = start();
+    const running = tick();
+    await started();
+    const kept = settings.c1;
+    go();
+    void tick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(jobs[0].signal.aborted).toBe(false);
+    await s.stopRun();
+    await running;
+    now += TICK_MS;
+    await tick();
+    expect(settings.c1.accepted).toEqual(kept.accepted);
+  });
+  it('keeps everything when the project has no brain', async () => {
+    const kept = settings.c1.accepted;
+    start({ project: () => ({ place: 'Shellie', brainDir: null, onFor }) });
+    await tick();
+    expect(settings.c1.accepted).toEqual(kept);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   mergeRunners,
   readBotPages,
   readRunners,
+  removeBot,
   saveBot,
   setRunner,
 } from './pages';
@@ -164,6 +165,64 @@ describe('bot pages in a brain', () => {
     await expect(
       saveBot({ git, person }, brain, { ...bot, id: '../x' }),
     ).rejects.toThrow();
+  });
+});
+
+describe('removing a bot', () => {
+  const files = () =>
+    rawGit(brain, 'ls-tree', '-r', '--name-only', 'HEAD').trim().split('\n');
+  const file = () => path.join(brain, 'bots', 'triage.md');
+  const other = { ...bot, id: 'other', name: 'Other' };
+  beforeEach(async () => {
+    await saveBot({ git, person }, brain, bot);
+    await saveBot({ git, person }, brain, other);
+  });
+  it('is one commit of that page alone, in the person’s name', async () => {
+    await fs.writeFile(path.join(brain, 'stray.txt'), 'not mine');
+    rawGit(brain, 'add', 'stray.txt');
+    const before = count();
+    await removeBot({ git, person }, brain, 'triage');
+    expect(count()).toBe(before + 1);
+    expect(subject()).toBe('Brain: bot triage removed');
+    expect(
+      rawGit(brain, 'show', '--name-status', '--format=%an', 'HEAD')
+        .trim()
+        .split(/\s+/),
+    ).toEqual(['Dries', 'D', 'bots/triage.md']);
+    expect(files()).toContain('bots/other.md');
+    expect(await listBots(git, brain)).toEqual([{ ok: true, bot: other }]);
+    await expect(fs.access(file())).rejects.toThrow();
+  });
+  it('a commit that fails puts the page back', async () => {
+    const text = await fs.readFile(file(), 'utf8');
+    const failing = Object.assign(Object.create(git), {
+      run: (dir: string, args: string[]) =>
+        args.includes('commit')
+          ? Promise.reject(new Error('no commit'))
+          : git.run(dir, args),
+    }) as GitClient;
+    await expect(
+      removeBot({ git: failing, person }, brain, 'triage'),
+    ).rejects.toThrow('no commit');
+    expect(await fs.readFile(file(), 'utf8')).toBe(text);
+    expect(rawGit(brain, 'status', '--porcelain').trim()).toBe('');
+    expect(await listBots(git, brain)).toHaveLength(2);
+  });
+  it('a page that is not there any more makes no commit', async () => {
+    await removeBot({ git, person }, brain, 'triage');
+    const before = count();
+    await removeBot({ git, person }, brain, 'triage');
+    expect(count()).toBe(before);
+  });
+  it('removes a page that is gone from the folder only', async () => {
+    await fs.rm(file());
+    await removeBot({ git, person }, brain, 'triage');
+    expect(files()).not.toContain('bots/triage.md');
+  });
+  it('refuses an id that could leave the folder', async () => {
+    await expect(
+      removeBot({ git, person }, brain, '../README'),
+    ).rejects.toThrow('Not a bot id');
   });
 });
 
