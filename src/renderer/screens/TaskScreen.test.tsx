@@ -109,8 +109,6 @@ const extra = {
   worktreePath: '/src/api.worktrees/x',
   baseRef: 'origin/main',
   baseSha: null,
-  taskFolder: null,
-  repoCommits: {},
   source: 'detected',
   summary: null,
   pullRequest: null,

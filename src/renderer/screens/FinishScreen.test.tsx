@@ -1446,8 +1446,6 @@ describe('FinishScreen with several repos', () => {
     worktreePath: `/w/${id}`,
     baseRef: 'origin/main',
     baseSha: null,
-    taskFolder: null,
-    repoCommits: {},
     source: 'detected' as const,
     summary: null,
     pullRequest: null,

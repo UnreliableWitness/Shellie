@@ -163,8 +163,6 @@ const extra = (repoId: string) => ({
   worktreePath: `/w/${repoId}`,
   baseRef: 'origin/main',
   baseSha: null,
-  taskFolder: null,
-  repoCommits: {},
   source: 'detected' as const,
   summary: null,
   pullRequest: null,
