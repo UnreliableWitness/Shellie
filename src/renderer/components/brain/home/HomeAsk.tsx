@@ -1,15 +1,15 @@
 import { Search20Regular } from '@fluentui/react-icons';
 import { useId, useState, type RefObject } from 'react';
 import type { HomeResults } from './homeResults';
-import { opensFirst } from './homeResults';
+import { enterTakes } from './homeResults';
 import { SEARCH_MIN } from '../useBrainSearch';
 
 /** The row that asks, among the rows that are pages by their path. */
 const ASK = 'ask';
 
 /**
- * Home's one box: typing finds pages and sources under it without AI, and the last row, the button, or Enter on what is
- * no page's name asks the brain. What is typed is the caller's, so it lives as long as Home does.
+ * Home's one box: typing finds pages and sources under it without AI. Enter on one word takes the first of them; the
+ * last row, the button, or Enter on a text with a space or a "?" asks the brain. What is typed is the caller's, so it lives as long as Home does.
  */
 export function HomeAsk({
   name,
@@ -98,7 +98,7 @@ export function HomeAsk({
             role="combobox"
             autoComplete="off"
             aria-expanded={showing}
-            aria-controls={`${id}-list`}
+            aria-controls={showing ? `${id}-list` : undefined}
             aria-activedescendant={marked === null ? undefined : rowId(marked)}
             placeholder="Type a word to find a page, or ask a question"
             value={query}
@@ -117,9 +117,10 @@ export function HomeAsk({
                 step(e.key === 'ArrowDown' ? 1 : -1);
               } else if (e.key === 'Enter') {
                 e.preventDefault();
-                const row = marked ?? opensFirst(query, found);
-                if (row !== null) take(row);
-                else ask();
+                // One word never asks: only a space or a "?", the button or the Ask row do.
+                const row = marked ?? enterTakes(query, found);
+                if (row === 'ask') ask();
+                else if (row !== null) take(row);
               } else if (e.key === 'Escape') {
                 e.stopPropagation();
                 if (showing) setOpen(false);

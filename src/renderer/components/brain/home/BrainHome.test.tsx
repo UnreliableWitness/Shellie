@@ -169,6 +169,31 @@ describe('BrainHome, the box', () => {
     expect(api.calls.some((c) => c.channel === 'brain:ask')).toBe(false);
   });
 
+  it('the box points at its list only while the list is there', async () => {
+    await show();
+    expect(box()).not.toHaveAttribute('aria-controls');
+    await userEvent.type(box(), 'ret');
+    expect(box()).toHaveAttribute(
+      'aria-controls',
+      screen.getByRole('listbox').id,
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(box()).not.toHaveAttribute('aria-controls');
+  });
+
+  it('Enter on one word that found nothing does nothing: one word never asks', async () => {
+    const { api } = await show();
+    await userEvent.type(box(), 'zebra{Enter}');
+    expect(box()).toHaveValue('zebra');
+    expect(screen.queryByRole('region', { name: 'Chosen' })).toBeNull();
+    expect(api.calls.some((c) => c.channel === 'brain:ask')).toBe(false);
+    // The Ask row still asks it.
+    await userEvent.click(screen.getByRole('option', { name: /Ask “zebra”/ }));
+    await waitFor(() =>
+      expect(api.calls.some((c) => c.channel === 'brain:ask')).toBe(true),
+    );
+  });
+
   it('Enter on a question asks it, and Home shows the answer view with a way back', async () => {
     const { api } = await show(
       {},

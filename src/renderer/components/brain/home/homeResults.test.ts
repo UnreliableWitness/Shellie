@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainPageRow, BrainSearchHit } from '../../../../shared/brain';
 import { skyLayout } from '../sky/skyLayout';
-import { homeResults, opensFirst } from './homeResults';
+import { enterTakes, homeResults } from './homeResults';
 
 const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
   path: `wiki/${name}.md`,
@@ -123,20 +123,32 @@ describe('homeResults', () => {
   });
 });
 
-describe('opensFirst', () => {
-  it('is one word that a page title starts with', () => {
-    expect(opensFirst('retu', find('retu').results)).toBe('wiki/Returns.md');
-  });
-
-  it('is not a sentence, a question, or a word only in the text', () => {
-    expect(opensFirst('returns?', find('returns').results)).toBeNull();
-    expect(opensFirst('returns api', find('returns').results)).toBeNull();
-    expect(opensFirst('brings', find('brings').results)).toBeNull();
+describe('enterTakes', () => {
+  it('takes the first result for one word', () => {
+    expect(enterTakes('retu', find('retu').results)).toBe('wiki/Returns.md');
+    // Found in the text only, or a source: still the first result, never a question.
+    expect(enterTakes('brings', find('brings').results)).toBe(
+      'wiki/Shipping.md',
+    );
     const source = hit({
       path: 'sources/zebra.md',
       kind: 'source',
       title: 'zebra',
     });
-    expect(opensFirst('zebra', find('zebra', [source]).results)).toBeNull();
+    expect(enterTakes('zebra', find('zebra', [source]).results)).toBe(
+      'sources/zebra.md',
+    );
+  });
+
+  it('does nothing for one word that found nothing: one word never asks', () => {
+    expect(enterTakes('zebra', find('zebra').results)).toBeNull();
+    expect(enterTakes('  zebra ', [])).toBeNull();
+    expect(enterTakes('', [])).toBeNull();
+  });
+
+  it('asks a text with a space or a question mark', () => {
+    expect(enterTakes('returns?', find('returns').results)).toBe('ask');
+    expect(enterTakes('returns api', find('returns').results)).toBe('ask');
+    expect(enterTakes('why?', [])).toBe('ask');
   });
 });

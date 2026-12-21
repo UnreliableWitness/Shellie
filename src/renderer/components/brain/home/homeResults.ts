@@ -86,17 +86,15 @@ export function homeResults(
   };
 }
 
-/** The page Enter goes to: one word that the first page's title starts with. Anything else is a question. */
-export function opensFirst(
+/**
+ * What Enter takes when no row is marked: a text with a space or a question mark is a question; one word is never
+ * asked, since an answer costs money: it takes the first result, or nothing when there is none.
+ */
+export function enterTakes(
   query: string,
   results: HomeResult[],
-): string | null {
-  const q = query.trim().toLowerCase();
-  const first = results[0];
-  return q &&
-    !/[\s?]/.test(q) &&
-    first?.kind === 'page' &&
-    first.title.toLowerCase().startsWith(q)
-    ? first.path
-    : null;
+): string | 'ask' | null {
+  const q = query.trim();
+  if (/[\s?]/.test(q)) return 'ask';
+  return (q && results[0]?.path) || null;
 }
