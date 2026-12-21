@@ -1526,12 +1526,29 @@ describe('BrainScreen Sources', () => {
   });
 
   it('Brain settings in the panel goes to the brain settings of its project', async () => {
-    setup(brainView({ templatesVersion: 6 }));
+    setup(
+      brainView({
+        templatesVersion: 6,
+        sharing: {
+          home: 'company',
+          remoteUrl: 'https://dev.azure.com/acme/Brains/_git/acme',
+          repositoryId: 'repo',
+          homeOrganizationUrl: 'https://dev.azure.com/acme',
+          homeProject: 'Brains',
+          joinedAt: '2026-12-01T09:00:00Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'unauthorized',
+          heldFile: null,
+          heldReason: null,
+        },
+      }),
+    );
     render(<BrainScreen brainId="b1" />);
     await openSources();
-    await userEvent.click(row('Azure DevOps wiki'));
+    await userEvent.click(row('Colleagues'));
     const panel = within(
-      screen.getByRole('region', { name: 'Source: Azure DevOps wiki' }),
+      screen.getByRole('region', { name: 'Source: Colleagues' }),
     );
     await userEvent.click(panel.getByRole('button', { name: 'Open settings' }));
     expect(useStore.getState().screen).toEqual({

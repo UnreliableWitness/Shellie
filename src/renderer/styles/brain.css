@@ -3777,6 +3777,15 @@ button.brain-reads-row:hover {
 .brain-sources-needs-title {
   font-weight: 600;
 }
+.brain-wiki-choice,
+.brain-wiki-choice .wiki-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brain-wiki-choice .field {
+  width: 100%;
+}
 .brain-sources-lines {
   display: flex;
   flex-direction: column;

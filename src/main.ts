@@ -1578,6 +1578,7 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
+      asleep: (id) => brains.get(id)?.archived ?? true,
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
@@ -2576,6 +2577,7 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
+        newDay: () => brainRunner.resumeNewDay(),
         passes: brainPasses({
           running: (id) => brainRunner.running(id),
           picture: {

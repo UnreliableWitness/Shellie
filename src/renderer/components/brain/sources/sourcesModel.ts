@@ -190,11 +190,6 @@ function wikiRow(input: SourcesInput, log: Log): SourceRow {
         sub: "Keeps a copy of your team's wiki in the brain",
         tone: 'off',
         state: 'Not set up',
-        needs: {
-          text: 'Choose the wiki this brain follows.',
-          button: 'Open settings',
-          action: 'open-settings',
-        },
       },
       brain,
     );
