@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Change a repository</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#faf9f8}
+a{color:#0063b1}a:hover{color:#004578}
+button,input,select{font-family:inherit}
+button{cursor:pointer}
+input[type=radio],input[type=checkbox]{accent-color:#0078d4}
+:focus-visible{outline:2px solid #0078d4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: #faf9f8; color: #1a1a1a; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 20px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 32px; border-bottom: 1px solid #e3e2e1"><strong style="font-size: 18px; font-weight: 600">Shop</strong><nav aria-label="View" style="display: flex; flex-wrap: wrap; gap: 4px; color: #5c5c5c"><span style="padding: 4px 10px">Read</span><span style="padding: 4px 10px">Ask</span><span style="padding: 4px 10px">Add</span><span style="padding: 4px 10px">Explore</span><span style="padding: 4px 10px">History</span><span style="padding: 4px 10px">Sources</span><span style="padding: 4px 10px">Ontology</span><span aria-current="page" style="padding: 4px 10px; border-radius: 2px; background: #e8f1fb; color: #1a1a1a; font-weight: 600">Project</span></nav></header>
+<main style="flex: 1 0 auto; box-sizing: border-box; width: 100%; padding: 24px 32px 28px; display: flex; flex-direction: column; gap: 20px">
+<h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Change web</h1>
+<div style="flex: 1 0 auto; display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch">
+<section aria-label="Parts of this project" style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); flex: 1 1 340px; max-width: 460px; min-width: 0; display: flex; flex-direction: column">
+<div style="padding: 16px 20px 12px"><div style="display: flex; align-items: center; gap: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; flex: 1">Parts of this project</h2><a href="FirstTime.dc.html" style="font-weight: 600; text-decoration: none">Add a part</a></div><p style="margin: 2px 0 0; color: #5c5c5c">Each part is a repository: a folder of code with its own history.</p></div><div style="padding: 12px 20px; border-top: 1px solid #ebebeb; background: #ffffff"><strong style="font-weight: 600">api</strong><div style="color: #5c5c5c">The shop’s backend: orders, prices and stock.</div></div><div style="padding: 12px 20px; border-top: 1px solid #ebebeb; background: #e8f1fb"><strong style="font-weight: 600">web</strong><div style="color: #5c5c5c">The website customers see.</div></div><div style="padding: 12px 20px; border-top: 1px solid #ebebeb; background: #ffffff"><strong style="font-weight: 600">design-kit</strong><div style="color: #5c5c5c">Buttons, colours and other building blocks.</div></div>
+<div style="margin-top: auto; padding: 16px 20px; border-top: 1px solid #ebebeb; display: flex; flex-direction: column; align-items: flex-start; gap: 8px"><div><strong style="font-weight: 600">Not sure how they fit together?</strong><div style="color: #5c5c5c">An agent can read the parts and suggest it. You decide what is kept, and see the cost before it starts.</div></div><button type="button" style="height: 32px; padding: 0 12px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; font-weight: 600">Suggest it for me</button></div>
+</section>
+<section aria-label="Change web" style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); flex: 3 1 520px; min-width: 0; box-sizing: border-box; padding: 24px 28px; display: flex; flex-direction: column; gap: 28px">
+<div><h2 style="margin: 0; font-size: 22px; line-height: 30px; font-weight: 600">Change web</h2><p style="margin: 0; color: #5c5c5c">Your team sees these answers too. Nothing changes until you save.</p></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 28px 40px">
+<div style="display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 8px"><label for="what" style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600">What is web for?</label><input id="what" value="The website customers see." style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; width: 100%"><span style="color: #5c5c5c">One line, in your own words. Agents read it too.</span></div>
+<fieldset style="margin: 0; padding: 0; border: 0"><legend style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; padding: 0 0 10px">What do you do with it?</legend><div style="display: flex; flex-direction: column; gap: 10px"><label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="role" checked style="margin: 3px 0 0"><span><strong style="font-weight: 600">We work on it</strong><br><span style="color: #5c5c5c">Tasks can change this code.</span></span></label><label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="role" style="margin: 3px 0 0"><span><strong style="font-weight: 600">We only look things up in it</strong><br><span style="color: #5c5c5c">Agents read it to understand the work, and never change it.</span></span></label><label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="role" style="margin: 3px 0 0"><span><strong style="font-weight: 600">It is an example</strong><br><span style="color: #5c5c5c">It shows how to use something. Agents never change it.</span></span></label></div></fieldset>
+</div>
+<div style="display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600">How does it fit with the other parts?</h3>
+<sc-for list="{{links}}" as="l" hint-placeholder-count="1">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><span>web</span>
+<select aria-label="How web uses the other part" style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; flex: 2 1 150px"><option>{{l.how}}</option><option>gets its data from</option><option>cannot work without</option><option>looks things up in</option><option>is an example of how to use</option></select>
+<select aria-label="The other part" style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; flex: 1 1 100px"><option>{{l.to}}</option><option>api</option><option>design-kit</option></select>
+<button type="button" onClick="{{l.remove}}" aria-label="Remove the line about {{l.to}}" style="height: 32px; padding: 0 8px; border: 0; background: transparent; color: #0063b1; font-size: 14px">Remove</button></div>
+</sc-for>
+<sc-if value="{{suggested}}" hint-placeholder-val="{{true}}">
+<div style="padding: 14px 16px; border-radius: 4px; background: #e8f1fb; display: flex; flex-direction: column; gap: 10px"><div><strong style="font-weight: 600">Is this right? web looks things up in design-kit.</strong><div style="color: #4a4a4a">An agent suggests this because web’s README points to design-kit for its buttons and colours.</div></div><div style="display: flex; gap: 8px"><button type="button" onClick="{{yes}}" style="height: 32px; padding: 0 12px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; font-weight: 600">Yes, add it</button><button type="button" onClick="{{no}}" style="height: 32px; padding: 0 8px; border: 0; background: transparent; color: #0063b1; font-size: 14px">No</button></div></div>
+</sc-if>
+<div><button type="button" onClick="{{add}}" style="height: 32px; padding: 0 12px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; font-weight: 600">Add a line</button></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div><h3 style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 600">What must be installed to run it?</h3><span style="color: #5c5c5c">Shellie checks this on each colleague’s computer.</span></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><select aria-label="Program" style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; flex: 1 1 90px"><option>Node</option><option>.NET</option><option>Python</option><option>Java</option><option>Go</option><option>Docker</option><option>Something else…</option></select><input aria-label="Version" value="20" style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; width: 64px"><select aria-label="Which versions are fine" style="height: 32px; box-sizing: border-box; padding: 0 8px; border: 1px solid #8a8886; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; min-width: 0; flex: 1 1 110px"><option>or newer</option><option>exactly</option><option>any version</option></select><button type="button" aria-label="Remove Node" style="height: 32px; padding: 0 8px; border: 0; background: transparent; color: #0063b1; font-size: 14px">Remove</button></div>
+<div><button type="button" style="height: 32px; padding: 0 12px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; font-weight: 600">Add a program</button></div>
+</div>
+</div>
+</div>
+<div style="margin-top: auto; padding-top: 16px; border-top: 1px solid #ebebeb; display: flex; gap: 8px"><button type="button" style="height: 32px; padding: 0 14px; border: 1px solid #0078d4; border-radius: 2px; background: #0078d4; color: #ffffff; font-size: 14px; font-weight: 600">Save</button><a href="Main.dc.html" style="height: 32px; padding: 0 12px; border: 1px solid #c8c6c4; border-radius: 2px; background: #ffffff; color: #1a1a1a; font-size: 14px; font-weight: 600; box-sizing: border-box; line-height: 30px; text-decoration: none">Cancel</a></div>
+</section>
+</div>
+<section aria-label="Good to know" style="display: flex; flex-wrap: wrap; gap: 8px 48px; align-items: center; padding-top: 16px; border-top: 1px solid #e3e2e1">
+<div><span style="color: #5c5c5c">Work items come from</span> Azure DevOps, project Shop</div>
+<div><span style="color: #5c5c5c">Accounts you need</span> Azure DevOps (acme)</div>
+<div><span style="color: #5c5c5c">Bots that help out</span> Scope guard</div>
+<button type="button" style="height: 32px; padding: 0 8px; border: 0; background: transparent; color: #0063b1; font-size: 14px; margin-left: auto">Change these</button>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { links: [{ id: 1, how: 'gets its data from', to: 'api' }], suggested: true, next: 2 };
+}
+renderVals() {
+const s = this.state;
+const push = (how, to, more) => this.setState({ links: [...s.links, { id: s.next, how, to }], next: s.next + 1, ...more });
+return {
+links: s.links.map((l) => ({ ...l, remove: () => this.setState({ links: s.links.filter((x) => x.id !== l.id) }) })),
+suggested: s.suggested,
+yes: () => push('looks things up in', 'design-kit', { suggested: false }),
+no: () => this.setState({ suggested: false }),
+add: () => push('Choose…', 'Choose…', {})
+};
+}
+}
+</script>
+</body>
+</html>

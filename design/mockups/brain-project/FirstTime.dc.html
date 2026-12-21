@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Describe the project</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#faf9f8}
+a{color:#0063b1}a:hover{color:#004578}
+button,input,select{font-family:inherit}
+button{cursor:pointer}
+input[type=radio],input[type=checkbox]{accent-color:#0078d4}
+:focus-visible{outline:2px solid #0078d4;outline-offset:2px}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; background: #faf9f8; color: #1a1a1a; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 20px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 32px; border-bottom: 1px solid #e3e2e1"><strong style="font-size: 18px; font-weight: 600">Shop</strong><nav aria-label="View" style="display: flex; flex-wrap: wrap; gap: 4px; color: #5c5c5c"><span style="padding: 4px 10px">Read</span><span style="padding: 4px 10px">Ask</span><span style="padding: 4px 10px">Add</span><span style="padding: 4px 10px">Explore</span><span style="padding: 4px 10px">History</span><span style="padding: 4px 10px">Sources</span><span style="padding: 4px 10px">Ontology</span><span aria-current="page" style="padding: 4px 10px; border-radius: 2px; background: #e8f1fb; color: #1a1a1a; font-weight: 600">Project</span></nav></header>
+<main style="flex: 1 0 auto; box-sizing: border-box; width: 100%; padding: 24px 32px 28px; display: flex; flex-direction: column; gap: 20px">
+<div><h1 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 600">Which code belongs to Shop?</h1><p style="margin: 0; color: #5c5c5c">Shellie found these repositories (folders of code) on your computer. Tick the ones that belong, and say what you do with each. Colleagues who join get the same set.</p></div>
+<div style="background: #ffffff; border-radius: 4px; box-shadow: 0 1.6px 3.6px rgba(0,0,0,.13), 0 .3px .9px rgba(0,0,0,.11); flex: 1 0 auto">
+<sc-for list="{{repos}}" as="r" hint-placeholder-count="4">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 20px 24px; border-bottom: 1px solid #ebebeb">
+<label style="flex: 1 1 320px; min-width: 0; display: flex; gap: 12px; align-items: flex-start"><input type="checkbox" checked="{{r.on}}" onChange="{{r.toggle}}" style="width: 16px; height: 16px; margin: 3px 0 0"><span style="min-width: 0"><strong style="font-size: 16px; line-height: 22px; font-weight: 600">{{r.name}}</strong><br><span style="color: #5c5c5c">{{r.what}}</span></span></label>
+<sc-if value="{{r.on}}" hint-placeholder-val="{{true}}"><div role="radiogroup" aria-label="What do you do with {{r.name}}?" style="flex: 2 1 560px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px"><sc-for list="{{r.roles}}" as="o" hint-placeholder-count="3"><label style="display: flex; gap: 8px; align-items: center; padding: 10px 12px; border: 1px solid {{o.line}}; border-radius: 4px; background: {{o.bg}}"><input type="radio" name="{{r.name}}" checked="{{o.on}}" onChange="{{o.pick}}" style="margin: 0"><span>{{o.words}}</span></label></sc-for></div></sc-if>
+<sc-if value="{{r.off}}" hint-placeholder-val="{{false}}"><span style="flex: 2 1 560px; color: #5c5c5c">Not part of this project</span></sc-if>
+</div>
+</sc-for>
+<div style="padding: 18px 24px; color: #5c5c5c">Something missing? <a href="#top">Add a repository from your computer or the web</a></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px">
+<button type="button" disabled="{{blocked}}" style="height: 32px; padding: 0 14px; border: 1px solid {{btnBg}}; border-radius: 2px; background: {{btnBg}}; color: {{btnInk}}; font-size: 14px; font-weight: 600">{{label}}</button>
+<span role="status">{{hint}}</span>
+<span style="margin-left: auto; color: #5c5c5c">Work items come from Azure DevOps, project Shop. That is already set up.</span>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { repos: [
+{ name: 'api', what: 'The shop’s backend: orders, prices and stock.', role: 'work', on: true },
+{ name: 'web', what: 'The website customers see.', role: 'work', on: true },
+{ name: 'design-kit', what: 'Buttons, colours and other building blocks.', role: '', on: true },
+{ name: 'old-shop', what: 'Shellie found no description.', role: '', on: false }
+] };
+}
+renderVals() {
+const rs = this.state.repos;
+const set = (i, over) => this.setState({ repos: rs.map((r, j) => (j === i ? { ...r, ...over } : r)) });
+const on = rs.filter((r) => r.on);
+const ask = on.find((r) => !r.role);
+const blocked = !on.length || !!ask;
+return {
+repos: rs.map((r, i) => ({ ...r, off: !r.on, roles: [['work', 'We work on it'], ['reference', 'We only look things up'], ['sample', 'It is an example']].map(([id, words]) => ({ words, on: r.role === id, line: r.role === id ? '#0078d4' : '#c8c6c4', bg: r.role === id ? '#e8f1fb' : '#ffffff', pick: () => set(i, { role: id }) })), toggle: () => set(i, { on: !r.on }) })),
+blocked,
+btnBg: blocked ? '#e6e5e4' : '#0078d4',
+btnInk: blocked ? '#5c5c5c' : '#ffffff',
+label: on.length === 1 ? 'Add 1 repository to the project' : 'Add ' + on.length + ' repositories to the project',
+hint: !on.length ? 'Tick at least one.' : ask ? 'First say what you do with ' + ask.name + '.' : 'You can change all of this later.'
+};
+}
+}
+</script>
+</body>
+</html>

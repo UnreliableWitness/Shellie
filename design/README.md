@@ -56,3 +56,12 @@ spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
 |---|---|
 | `brain-ontology/Main.dc.html` | 1. The Ontology tab: the brain's kinds as cards in three frames, relations as arrows, the questions row, look inside, the details bar |
 | `brain-ontology/Proposal.dc.html` | 2. Shellie's proposal, waiting for review: dashed candidate cards, Keep, Drop or Same as, Dismiss and Accept |
+
+**The brain's Project screen in plain words** (2026-12-21), canvas "Shellie brain project screen": https://claude.ai/artifact/MhRCKLVKtWA5tBkhoBFyiu.
+Snapshot in `mockups/brain-project/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-21-brain-project-screen-design.md`.
+
+| File | Screen |
+|---|---|
+| `brain-project/Main.dc.html` | 1. Every day: what is left to set up on this computer, the parts of the project, the chosen part with its picture |
+| `brain-project/Edit.dc.html` | 2. Change a part: the form in the same place, a suggestion as a yes/no question |
+| `brain-project/FirstTime.dc.html` | 3. First time: tick the repositories that belong, say what you do with each, one button |
