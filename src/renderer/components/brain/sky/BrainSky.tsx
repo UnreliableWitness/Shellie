@@ -11,6 +11,7 @@ import { plural } from '../../../../shared/text';
 import { BrainPage } from '../BrainPage';
 import type { BrainPages } from '../BrainWiki';
 import { newPathsSince } from '../newPaths';
+import { busy, wantsSearch } from '../keys';
 import { useBrainNav } from '../useBrainNav';
 import { useColorScheme } from '../../../colorScheme';
 import {
@@ -27,26 +28,6 @@ import { SkyView, type SkyControls, type SkyPick } from './SkyView';
 const PANEL_PX = 460;
 /** Pages kept in the trail. */
 const TRAIL = 7;
-
-/** Whether a key went to a terminal, a field, or a menu or dialog laid over the view: there it is not ours. */
-function typing(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    target.closest(
-      '.brain-terminal, input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]',
-    ) !== null
-  );
-}
-
-/** Whether a key press belongs to something the user is typing in, reading or operating. */
-function busy(target: EventTarget | null, also = ''): boolean {
-  if (typing(target)) return true;
-  return (
-    (target instanceof Element &&
-      target.closest(`.brain-page-body${also}`) !== null) ||
-    document.querySelector('.brain-lightbox') !== null
-  );
-}
 
 function StarRow({ star, onOpen }: { star: Star; onOpen(path: string): void }) {
   // The dot sits on the panel, which follows the theme as the sky does.
@@ -214,10 +195,7 @@ export function BrainSky({
       // A key something else already took (a menu closing on Escape) is not ours.
       if (e.altKey || e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
-      if (
-        (e.key === '/' && !mod && !busy(e.target)) ||
-        (e.key.toLowerCase() === 'k' && mod && !e.shiftKey && !typing(e.target))
-      ) {
+      if (wantsSearch(e)) {
         e.preventDefault();
         searchBox.current?.focus();
         return;

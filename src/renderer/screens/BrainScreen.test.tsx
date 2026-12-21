@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainSourceRow } from '../../shared/brain';
 import type { BrainActivityEntry } from '../../shared/brainShare';
 import type { TaskView } from '../../shared/types';
+import { shortcutCommands } from '../commands/registry';
 import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
 import { brainJob, brainView } from '../test-helpers/brainFixture';
@@ -1719,5 +1720,148 @@ describe('BrainScreen Ontology', () => {
     expect(
       await screen.findByText('Update skills to get the ontology'),
     ).toBeInTheDocument();
+  });
+});
+
+describe('BrainScreen, Home', () => {
+  const PAGES = [
+    page('wiki/returns.md', 'Returns'),
+    {
+      ...page('wiki/shipping.md', 'Shipping'),
+      linkedFrom: ['wiki/returns.md'],
+    },
+  ];
+  const home = async (over: FakeHandlers = {}, brain = brainView()) => {
+    const a = setup(brain, {
+      'brain:pages': () => PAGES,
+      'brain:search': () => [],
+      ...over,
+    });
+    render(<BrainScreen brainId="b1" focus="home" />);
+    await screen.findByRole('region', { name: 'The brain' });
+    return a;
+  };
+  const box = () => screen.getByRole('combobox', { name: /want to know/ });
+
+  it('opens on Home for its link, without a tab, and is not remembered', async () => {
+    await home();
+    expect(box()).toBeVisible();
+    expect(screen.queryByRole('tab', { name: 'Home' })).toBeNull();
+    expect(screen.queryByRole('tab', { selected: true })).toBeNull();
+    expect(localStorage.getItem('shellie.brain.view.b1')).toBeNull();
+  });
+
+  it('reads nothing twice', async () => {
+    const a = await home();
+    await screen.findByRole('button', { name: 'Read as a book' });
+    for (const channel of [
+      'brain:pages',
+      'brain:conflicts',
+      'brain:activity',
+      'brain:project:get',
+    ])
+      expect(
+        names(a).filter((c) => c === channel).length,
+        channel,
+      ).toBeLessThanOrEqual(1);
+  });
+
+  it('a chosen page opens in Read, and Home is as it was on the way back', async () => {
+    await home();
+    await userEvent.type(box(), 'retu{Enter}');
+    await userEvent.type(box(), 'how l');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open this page' }),
+    );
+    expect(screen.getByRole('tab', { name: 'Read' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(box).toThrow();
+    // Kept, not shown.
+    expect(
+      screen.getByRole('combobox', { name: /want to know/, hidden: true }),
+    ).toHaveValue('how l');
+  });
+
+  it('a file dropped on Home waits in the box of Add', async () => {
+    await home();
+    const file = new File(['x'], 'returns.pdf');
+    fireEvent.drop(screen.getByRole('region', { name: 'The brain' }), {
+      dataTransfer: { types: ['Files'], files: [file] },
+    });
+    expect(screen.getByRole('tab', { name: /^Add/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await screen.findByText('returns.pdf')).toBeVisible();
+  });
+
+  it('a file without a path is said on Add, not lost', async () => {
+    await home();
+    const mail = Object.assign(new File(['x'], 'mail'), { path: '' });
+    fireEvent.drop(screen.getByRole('region', { name: 'The brain' }), {
+      dataTransfer: { types: ['Files'], files: [mail] },
+    });
+    expect(await screen.findByText(/mail: not a file on disk/)).toBeVisible();
+  });
+
+  it('See everything marks what colleagues brought as seen, like History', async () => {
+    const entry = (id: string): BrainActivityEntry => ({
+      id,
+      at: '2026-12-20T10:00:00.000Z',
+      who: 'Anna',
+      me: false,
+      kind: 'source',
+      subject: `${id}.pdf`,
+      pages: [],
+      morePages: 0,
+    });
+    localStorage.setItem('shellie.brain.seen.b1', JSON.stringify(['old']));
+    await home({ 'brain:activity': () => [entry('new'), entry('old')] });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'See everything' }),
+    );
+    expect(screen.getByText('New')).toBeVisible();
+    expect(
+      JSON.parse(localStorage.getItem('shellie.brain.seen.b1')!),
+    ).toContain('new');
+  });
+
+  it('what waits opens Settle', async () => {
+    await home({
+      'brain:conflicts': () => ({
+        open: [
+          {
+            id: 'k1',
+            kind: 'contradiction',
+            page: 'wiki/returns.md',
+            detail: 'x',
+            at: '2026-12-01T10:00:00.000Z',
+            conflict: null,
+          },
+        ],
+        parked: [],
+        settled: [],
+        answers: [],
+      }),
+    });
+    await userEvent.click(
+      await screen.findByText('Two of your documents disagree'),
+    );
+    expect(screen.getByRole('tab', { name: /^Add/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Settle, over Add.
+    expect(screen.getByLabelText('Note for the agent')).not.toBeVisible();
+  });
+
+  it('Mod+L puts the cursor in the box of Home', async () => {
+    await home();
+    const command = shortcutCommands().find((c) => c.id === 'ask.focus')!;
+    act(() => command.run());
+    expect(box()).toHaveFocus();
+    expect(screen.queryByRole('tab', { selected: true })).toBeNull();
   });
 });

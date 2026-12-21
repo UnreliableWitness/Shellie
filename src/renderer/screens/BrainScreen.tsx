@@ -15,6 +15,7 @@ import { BrainAsk } from '../components/brain/BrainAsk';
 import { BrainAdd } from '../components/brain/BrainAdd';
 import { BrainRead } from '../components/brain/BrainRead';
 import { CopyField } from '../components/brain/CopyField';
+import { BrainHome } from '../components/brain/home/BrainHome';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
@@ -70,7 +71,8 @@ type View =
   | 'history'
   | 'sources'
   | 'ontology'
-  | 'project';
+  | 'project'
+  | 'home';
 type Focus =
   | 'ask'
   | 'wiki'
@@ -78,7 +80,8 @@ type Focus =
   | 'explore'
   | 'sources'
   | 'ontology'
-  | 'project';
+  | 'project'
+  | 'home';
 
 // The sky and three.js load when Explore is first chosen, not with the brain page.
 const BrainSky = lazy(() =>
@@ -114,6 +117,7 @@ function initialView(brainId: string, focus?: Focus): View {
   if (focus === 'sources') return 'sources';
   if (focus === 'ontology') return 'ontology';
   if (focus === 'project') return 'project';
+  if (focus === 'home') return 'home';
   if (focus === 'ask') return 'ask';
   if (focus === 'wiki') return 'read';
   if (focus === 'drop') return 'add';
@@ -187,6 +191,15 @@ export function BrainScreen({
   const [projectOpened, setProjectOpened] = useState<string | null>(null);
   if (view === 'project' && projectOpened !== brainId)
     setProjectOpened(brainId);
+  // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
+  const [homeOpened, setHomeOpened] = useState(view === 'home');
+  if (view === 'home' && !homeOpened) setHomeOpened(true);
+  /** Counts the times Mod+L asked for the cursor in Home's box. */
+  const [homeAsk, setHomeAsk] = useState(0);
+  /** The files dropped on Home, for Add's composer. */
+  const [handed, setHanded] = useState<{ files: File[]; n: number } | null>(
+    null,
+  );
   // The header's offer to describe the project: asked once per opening of this brain, only for a ready brain whose
   // connection is on this computer, and again after a save in the Project view.
   const connectionHere = useStore((s) =>
@@ -234,16 +247,17 @@ export function BrainScreen({
         .catch(() => undefined);
   }, [brainId, isShared]);
 
-  // Mod+L: the Ask view, with the cursor in its box.
+  // Mod+L: the Ask view, with the cursor in its box; on Home its own box.
   const askCommands = useMemo<Command[]>(
     () => [
       askFocusCommand(() => {
+        if (view === 'home') return setHomeAsk((n) => n + 1);
         setSettle(null);
         setView('ask');
         useStore.getState().focusAsk(brainAskKey(askOwner(null, brainId)));
       }),
     ],
-    [brainId],
+    [brainId, view],
   );
   useContributeCommands('brain-ask', askCommands);
   if (!brain)
@@ -263,17 +277,29 @@ export function BrainScreen({
       </div>
     );
 
+  /** The history is looked at: what was new in it stays marked while it is, and counts as seen. */
+  const seeHistory = () => {
+    setFresh(new Set(activity.unseen.map((e) => e.id)));
+    activity.markSeen();
+  };
+  const takeBack = (commit: string) => {
+    trackBrain('tidy-take-back');
+    void tryInvoke(
+      () => api().invoke('brain:tidyTakeBack', brain.id, commit),
+      notify,
+    );
+  };
   const choose = (next: View) => {
     if (next === view) return;
     trackBrain(`view-${next}`);
     setView(next);
     if (next === 'history') {
-      setFresh(new Set(activity.unseen.map((e) => e.id)));
-      activity.markSeen();
+      seeHistory();
       return;
     }
-    // Like Explore, Sources, Ontology and Project are never the remembered view.
+    // Like Explore, Sources, Ontology, Project and Home are never the remembered view.
     if (
+      next === 'home' ||
       next === 'explore' ||
       next === 'sources' ||
       next === 'ontology' ||
@@ -297,7 +323,7 @@ export function BrainScreen({
   };
   const openSettle = (
     target: string | null,
-    from: 'add' | 'health' | 'read' | 'sources',
+    from: 'add' | 'health' | 'read' | 'sources' | 'home',
   ) => {
     trackSettleOpen(from);
     setSettle({ target });
@@ -669,6 +695,38 @@ export function BrainScreen({
             </div>
           </section>
         )}
+        {homeOpened && (
+          <div className="brain-view brain-view-home" hidden={view !== 'home'}>
+            <BrainHome
+              key={brain.id}
+              brain={brain}
+              pages={pages}
+              conflicts={conflicts}
+              ontologyWaits={proposalWaits}
+              offersProject={projectOffer.offer}
+              activity={activity}
+              fresh={fresh}
+              titles={titles}
+              since={since}
+              active={view === 'home'}
+              askFocus={homeAsk}
+              onOpenPage={openPage}
+              onRead={() => choose('read')}
+              onProject={() => choose('project')}
+              onOntology={() => choose('ontology')}
+              onBots={() => openForProject({ kind: 'bots' })}
+              onSettle={(id) => openSettle(id, 'home')}
+              onAdd={(files) => {
+                setSettle(null);
+                if (files) setHanded((h) => ({ files, n: (h?.n ?? 0) + 1 }));
+                choose('add');
+              }}
+              onHistory={seeHistory}
+              onTakeBack={takeBack}
+              onTerminal={setTerminal}
+            />
+          </div>
+        )}
         {/* Both views stay mounted, so the open page and a half-filled form survive a switch. */}
         <div className="brain-view brain-view-read" hidden={view !== 'read'}>
           <BrainRead
@@ -737,13 +795,7 @@ export function BrainScreen({
               titles={titles}
               shared={brain.sharing !== null}
               onOpenPage={openPage}
-              onTakeBack={(commit) => {
-                trackBrain('tidy-take-back');
-                void tryInvoke(
-                  () => api().invoke('brain:tidyTakeBack', brain.id, commit),
-                  notify,
-                );
-              }}
+              onTakeBack={takeBack}
             />
           </div>
         )}
@@ -832,6 +884,7 @@ export function BrainScreen({
               ontology={ontologyStatus.status}
               onOntologyChanged={ontologyStatus.reload}
               scrubAsk={scrubAsk}
+              handed={handed}
             />
           </div>
         </div>

@@ -62,7 +62,7 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Read, Add, Explore, History, Sources, Ontology or Project view chosen. */
+  /** The Home, Read, Add, Explore, History, Sources, Ontology or Project view chosen. */
   | 'view-read'
   | 'view-add'
   | 'view-explore'
@@ -70,6 +70,15 @@ export type BrainAction =
   | 'view-sources'
   | 'view-ontology'
   | 'view-project'
+  | 'view-home'
+  /**
+   * Home: a star or a part chosen (with `what` and `from`: `sky`, `box`, `link`), a kind lit in the legend, a line of
+   * what waits opened (with `row`, a fixed id), See everything. Never a title or what was typed.
+   */
+  | 'home-choose'
+  | 'home-kind'
+  | 'home-waiting'
+  | 'home-history'
   /**
    * The Project view: a project or repository page saved (Add to the brain, Save changes), one opened, a proposed
    * repository left out on this computer or proposed again.
@@ -229,8 +238,9 @@ export const trackSettle = (p: {
 }) => track('brain.screen.action', { action: 'settle', ...p });
 
 /** Where the Settle view was opened from. */
-export const trackSettleOpen = (from: 'add' | 'health' | 'read' | 'sources') =>
-  track('brain.screen.action', { action: 'settle-open', from });
+export const trackSettleOpen = (
+  from: 'add' | 'health' | 'read' | 'sources' | 'home',
+) => track('brain.screen.action', { action: 'settle-open', from });
 
 /** A long read or a letter opened in the reader. */
 export const trackReadOpen = (kind: 'read' | 'letter') =>

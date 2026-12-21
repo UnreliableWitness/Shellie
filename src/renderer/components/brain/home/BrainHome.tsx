@@ -1,0 +1,517 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type RefObject,
+  type WheelEvent,
+} from 'react';
+import type {
+  BrainConflictRow,
+  BrainConflicts,
+  BrainPageType,
+  BrainView,
+} from '../../../../shared/brain';
+import { brainAskKey } from '../../../../shared/askProgress';
+import { askOwner } from '../../../../shared/brainAsk';
+import type { TerminalDef } from '../../../../shared/types';
+import { useColorScheme } from '../../../colorScheme';
+import { useStore } from '../../../store';
+import { Failed } from '../../ui/LoadState';
+import { BrainAsk } from '../BrainAsk';
+import { trackBrain } from '../brainActions';
+import type { BrainPages } from '../BrainWiki';
+import { BrainHistory } from '../history/BrainHistory';
+import { busy, wantsSearch } from '../keys';
+import { newPathsSince } from '../newPaths';
+import { skyLayout } from '../sky/skyLayout';
+import { SkyView, type SkyControls, type SkyPick } from '../sky/SkyView';
+import { useBrainSearch } from '../useBrainSearch';
+import { useFileDrop } from '../useFileDrop';
+import { badgeCount } from '../waiting';
+import { HomeAsk } from './HomeAsk';
+import { HomeLegend } from './HomeLegend';
+import { HomePanel } from './HomePanel';
+import { homeResults } from './homeResults';
+import { HomeSide, type HomeActivity } from './HomeSide';
+import { homeWaiting, type HomeWait } from './homeWaiting';
+import { useKeeperProposals } from './useKeeperProposals';
+
+/** The box lies over the sky's top: its middle is a little higher than Home's, and what is under the box stays free. */
+const SKY_UP = -40;
+const BOX_ROOM = 110;
+/** One press of Closer. */
+const ZOOM_STEP = 1.2;
+
+/** The pages a conflict is about. */
+const pagesInDoubt = ({ page, conflict }: BrainConflictRow): string[] =>
+  conflict ? [conflict.claims.a.page, conflict.claims.b.page] : [page];
+
+/** The height of an element, followed as it changes. */
+function useHeight(el: RefObject<HTMLElement | null>): number {
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!el.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([e]) =>
+      setHeight(Math.round(e.contentRect.height)),
+    );
+    observer.observe(el.current);
+    return () => observer.disconnect();
+  }, [el]);
+  return height;
+}
+
+/**
+ * Home: the brain as a sky with the project's parts in its middle, one box to find a page or ask, and beside it what
+ * waits, what changed, and Add. A chosen star or part takes that column's place. Asking and "See everything" show the
+ * answers and the history inside Home; the sky, what is typed and what is chosen stay as they were.
+ */
+export function BrainHome({
+  brain,
+  pages,
+  conflicts,
+  ontologyWaits,
+  offersProject,
+  activity,
+  fresh,
+  titles,
+  since,
+  active,
+  askFocus,
+  onOpenPage,
+  onRead,
+  onProject,
+  onOntology,
+  onBots,
+  onSettle,
+  onAdd,
+  onHistory,
+  onTakeBack,
+  onTerminal,
+  loadScene,
+}: {
+  brain: BrainView;
+  /** Loaded once by the screen, like all that follows. */
+  pages: BrainPages;
+  conflicts: BrainConflicts;
+  /** An ontology proposal waits. */
+  ontologyWaits: boolean;
+  /** Shellie found parts of the project the brain does not describe. */
+  offersProject: boolean;
+  activity: HomeActivity;
+  /** The history's entries that were new when it was opened, and the titles of its pages. */
+  fresh: ReadonlySet<string>;
+  titles: ReadonlyMap<string, string>;
+  /** When the brain was last opened: newer pages pulse. */
+  since: string | null;
+  /** Whether Home is the view in front. */
+  active: boolean;
+  /** Another number asks for the cursor in the box (Mod+L). */
+  askFocus: number;
+  onOpenPage(path: string, anchor?: string): void;
+  /** The pages as a book. */
+  onRead(): void;
+  onProject(): void;
+  onOntology(): void;
+  onBots(): void;
+  /** At one conflict, or their list. */
+  onSettle(id: string | null): void;
+  /** Add, with the files that were dropped. */
+  onAdd(files?: File[]): void;
+  /** The whole history is being looked at. */
+  onHistory(): void;
+  onTakeBack(commit: string): void;
+  onTerminal(def: TerminalDef): void;
+  /** How the scene is made; a test gives one that draws nothing. */
+  loadScene?: ComponentProps<typeof SkyView>['loadScene'];
+}) {
+  const { rows, sources, log, book, loaded } = pages;
+  const [inner, setInner] = useState<'sky' | 'ask' | 'history'>('sky');
+  const front = active && inner === 'sky';
+
+  const [today] = useState(() => Date.now());
+  const newPaths = useMemo(
+    () => newPathsSince(log, rows, since),
+    [log, rows, since],
+  );
+  const sky = useMemo(
+    () => skyLayout(rows, book, newPaths, today),
+    [rows, book, newPaths, today],
+  );
+  const pickOf = useMemo(
+    () =>
+      new Map<string, SkyPick>([
+        ...sky.stars.map(
+          (s, index) => [s.path, { kind: 'star', index }] as const,
+        ),
+        ...sky.parts.map(
+          (p, index) => [p.path, { kind: 'part', index }] as const,
+        ),
+      ]),
+    [sky],
+  );
+  const scheme = useColorScheme();
+  const [scene, setScene] = useState<SkyControls | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const bottomHeight = useHeight(bottom);
+
+  // By path: a change of the brain gives every star another number.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const pick = chosen === null ? null : (pickOf.get(chosen) ?? null);
+  const page =
+    pick === null ? null : (rows.find((r) => r.path === chosen) ?? null);
+  // A page that left the brain is not chosen again should it come back.
+  if (chosen !== null && loaded && !page) setChosen(null);
+  /** Where the keyboard was when the panel opened. */
+  const back = useRef<Element | null>(null);
+
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<BrainPageType | null>(null);
+  const search = useBrainSearch(brain.id, query);
+  const found = useMemo(
+    () => homeResults(rows, sky, query, search.hits),
+    [rows, sky, query, search.hits],
+  );
+  const ofKind = useMemo(
+    () =>
+      kind &&
+      new Set(sky.stars.flatMap((s, i) => (s.type === kind ? [i] : []))),
+    [sky, kind],
+  );
+
+  const box = useRef<HTMLInputElement>(null);
+  /** Counts the times the cursor is wanted in the box; it can only go there once the sky is back. */
+  const [wanted, setWanted] = useState(0);
+  useEffect(() => {
+    if (wanted > 0) box.current?.focus();
+  }, [wanted]);
+  const home = () => {
+    setInner('sky');
+    setWanted((n) => n + 1);
+  };
+
+  const owner = askOwner(null, brain.id);
+  const asking = useStore(
+    (s) =>
+      s.brainAsksByTask[owner]?.some((e) => e.status === 'running') ?? false,
+  );
+  const hasEarlier = useStore(
+    (s) =>
+      (s.brainAsksByTask[owner]?.length ?? 0) > 0 ||
+      s.brainAskEarlier.some((t) => t.brainId === brain.id),
+  );
+  const askBrain = useStore((s) => s.askBrain);
+  const newBrainQuestion = useStore((s) => s.newBrainQuestion);
+  const focusAsk = useStore((s) => s.focusAsk);
+  const ask = () => {
+    if (asking) return;
+    // A question from Home is a new one; more about an answer is asked under that answer.
+    newBrainQuestion(owner);
+    void askBrain(owner, brain.id, query, 'typed');
+    setQuery('');
+    setInner('ask');
+  };
+  const askedFor = useRef(askFocus);
+  useEffect(() => {
+    if (askedFor.current === askFocus) return;
+    askedFor.current = askFocus;
+    if (inner === 'ask') focusAsk(brainAskKey(owner));
+    else home();
+  });
+
+  const close = () => {
+    setChosen(null);
+    const was = back.current;
+    back.current = null;
+    if (was instanceof HTMLElement && was.isConnected)
+      was.focus({ preventScroll: true });
+  };
+  const choose = (path: string, from: 'sky' | 'box' | 'link') => {
+    const next = pickOf.get(path);
+    setQuery('');
+    setKind(null);
+    // A source, or a page the sky has no room for.
+    if (!next) return onOpenPage(path);
+    trackBrain('home-choose', { what: next.kind, from });
+    if (chosen === null) back.current = document.activeElement;
+    setChosen(path);
+  };
+
+  useEffect(() => {
+    if (!front) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (wantsSearch(e)) {
+        e.preventDefault();
+        box.current?.focus();
+      } else if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        chosen !== null &&
+        !busy(e.target)
+      )
+        close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
+
+  const { dropping, dropProps } = useFileDrop(onAdd);
+
+  const proposals = useKeeperProposals(brain, active);
+  const waiting = homeWaiting({
+    conflicts: conflicts.open,
+    proposals,
+    ontology: ontologyWaits,
+    files: badgeCount(sources, brain.jobs, conflicts.answers),
+    limit: brain.health?.queuePaused === 'cap',
+  });
+  const act = (row: HomeWait) => {
+    trackBrain('home-waiting', { row: row.id });
+    switch (row.action) {
+      case 'settle':
+        return onSettle(null);
+      case 'bots':
+        return onBots();
+      case 'ontology':
+        return onOntology();
+      case 'add':
+        return onAdd();
+    }
+  };
+  const ringed = useMemo(() => {
+    const doubt = new Set(conflicts.open.flatMap(pagesInDoubt));
+    return new Set(sky.stars.flatMap((s, i) => (doubt.has(s.path) ? [i] : [])));
+  }, [sky, conflicts.open]);
+  const question =
+    chosen !== null
+      ? conflicts.open.find((c) => pagesInDoubt(c).includes(chosen))
+      : undefined;
+
+  const unread = pages.failed === true && rows.length === 0;
+  const empty = loaded && !unread && sky.stars.length === 0;
+  const reading = brain.jobs.some(
+    (j) =>
+      j.kind === 'capture' && (j.status === 'queued' || j.status === 'running'),
+  );
+  const undescribed =
+    loaded &&
+    sky.stars.length > 0 &&
+    sky.parts.length === 0 &&
+    (offersProject || !rows.some((r) => r.type === 'shellieProject'));
+  // Where the column lies under the sky the page scrolls; the wheel is then the page's, and with Ctrl the sky's.
+  const letScroll = (e: WheelEvent<HTMLElement>) => {
+    const view = e.currentTarget.closest('.brain-home');
+    if (view && view.scrollHeight > view.clientHeight && !e.ctrlKey)
+      e.stopPropagation();
+  };
+
+  return (
+    <div className="brain-home" {...dropProps}>
+      {inner !== 'sky' && (
+        <div className="home-inner">
+          <div className="home-inner-bar">
+            <button type="button" className="btn btn-ghost" onClick={home}>
+              <span aria-hidden="true">‹</span> Back to Home
+            </button>
+          </div>
+          {inner === 'ask' ? (
+            <BrainAsk
+              brain={brain}
+              rows={rows}
+              sources={sources}
+              active={active}
+              focusBox
+              onOpen={onOpenPage}
+              onTerminal={onTerminal}
+            />
+          ) : (
+            <div className="home-history">
+              <BrainHistory
+                entries={activity.entries}
+                failed={activity.failed}
+                onRetry={activity.reload}
+                fresh={fresh}
+                titles={titles}
+                shared={brain.sharing !== null}
+                onOpenPage={onOpenPage}
+                onTakeBack={onTakeBack}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      <div className="home-main" hidden={inner !== 'sky'}>
+        <section
+          className="home-sky"
+          aria-label="The brain"
+          onWheelCapture={letScroll}
+        >
+          {loaded && sky.stars.length + sky.parts.length > 0 && (
+            <div className="home-scene">
+              <SkyView
+                ref={setScene}
+                sky={sky}
+                selected={pick}
+                matches={found.matches ?? ofKind}
+                partMatches={found.partMatches ?? undefined}
+                ringed={ringed}
+                active={front}
+                onPick={(p) =>
+                  p
+                    ? choose(
+                        (p.kind === 'star' ? sky.stars : sky.parts)[p.index]
+                          .path,
+                        'sky',
+                      )
+                    : close()
+                }
+                onMore={onProject}
+                theme={scheme}
+                offsetY={SKY_UP}
+                room={{ top: BOX_ROOM, bottom: bottomHeight + 24 }}
+                loadScene={loadScene}
+              />
+            </div>
+          )}
+          <div className="home-top">
+            <HomeAsk
+              name={brain.name}
+              query={query}
+              onQuery={(text) => {
+                setQuery(text);
+                setKind(null);
+              }}
+              found={found.results}
+              pending={search.pending}
+              failed={search.failed}
+              asking={asking}
+              hasEarlier={hasEarlier}
+              boxRef={box}
+              onChoose={(path) => choose(path, 'box')}
+              onAsk={ask}
+              onQuestions={() => setInner('ask')}
+              onLeave={close}
+            />
+          </div>
+          {unread && (
+            <div className="home-middle">
+              <Failed
+                what="The pages could not be read."
+                onRetry={pages.reload}
+              />
+            </div>
+          )}
+          {empty && (
+            <div
+              className={`home-middle${sky.parts.length > 0 ? ' is-low' : ''}`}
+            >
+              {reading ? (
+                <p role="status">Shellie is reading what you added.</p>
+              ) : (
+                <>
+                  <p>
+                    There is nothing in here yet. Give it a document, and
+                    Shellie writes the first pages from it.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => onAdd()}
+                  >
+                    Add a first document
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {undescribed && (
+            <div className="home-middle">
+              <button type="button" className="sky-part" onClick={onProject}>
+                Add the parts of this project
+              </button>
+            </div>
+          )}
+          <div className="home-bottom" ref={bottom}>
+            {sky.stars.length > 0 && (
+              <>
+                <HomeLegend
+                  name={brain.name}
+                  sky={sky}
+                  kind={kind}
+                  onKind={(next) => {
+                    if (next) trackBrain('home-kind');
+                    setKind(next);
+                    setQuery('');
+                    setChosen(null);
+                  }}
+                />
+                <div className="home-buttons">
+                  {/* The flat map has nothing to zoom. */}
+                  {scene && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn home-zoom"
+                        aria-label="Closer"
+                        onClick={() => scene.zoom(ZOOM_STEP)}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="btn home-zoom"
+                        aria-label="Further away"
+                        onClick={() => scene.zoom(1 / ZOOM_STEP)}
+                      >
+                        −
+                      </button>
+                    </>
+                  )}
+                  <button type="button" className="btn" onClick={onRead}>
+                    Read as a book
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+        <aside className="home-side" aria-label="Beside the brain">
+          {pick && page ? (
+            <HomePanel
+              sky={sky}
+              pick={pick}
+              page={page}
+              onAnswer={question ? () => onSettle(question.id) : null}
+              onChoose={(path) => choose(path, 'link')}
+              onOpen={() =>
+                pick.kind === 'part' ? onProject() : onOpenPage(page.path)
+              }
+              onClose={close}
+            />
+          ) : (
+            <HomeSide
+              waiting={waiting}
+              ringed={ringed.size > 0}
+              activity={activity}
+              onAct={act}
+              onTakeBack={onTakeBack}
+              onSeeAll={() => {
+                trackBrain('home-history');
+                onHistory();
+                setInner('history');
+              }}
+              onAdd={() => onAdd()}
+            />
+          )}
+        </aside>
+      </div>
+      {dropping && (
+        <div className="home-drop" aria-hidden="true">
+          Drop to add it to {brain.name}
+        </div>
+      )}
+    </div>
+  );
+}
