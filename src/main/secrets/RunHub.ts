@@ -8,7 +8,7 @@ import {
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
 import { sameToken } from '../tokens';
-import { runnableOf } from '../services/commandsFor';
+import { setupOf } from '../services/commandsFor';
 import { UseFailed, UseRefused } from '../workspaces/useRepository';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
@@ -26,6 +26,8 @@ export type RunTask = {
   environment: Environment;
   /** The task's setup commands (`setup` in the home; another workspace runs its repo's own `setup:`). */
   setupCommands: string[];
+  /** Its setup commands from the project waited for a yes when it was set up: `setup` is what is accepted now. */
+  setupWaited?: boolean;
   /** The task's active workspaces, home first. `repoPath` is the repo's main checkout. */
   workspaces: { id: string; repoPath: string; worktreePath: string }[];
   /** The task's agent tabs (Claude Code, Copilot, OpenCode). */
@@ -541,7 +543,9 @@ export class RunHub {
     const { [TESTS_NAME]: _tests, ...run } = config.run;
     // The home runs the task's own setup commands; another workspace its repo's `setup:`.
     const setupCommands =
-      ws === home ? runnableOf(config, task.setupCommands) : config.setup;
+      ws === home
+        ? setupOf(config, task.setupCommands, !!task.setupWaited)
+        : config.setup;
     const names = Object.keys(run);
     if (setupCommands.length > 0 && !names.includes('setup'))
       names.push('setup');

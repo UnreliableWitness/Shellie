@@ -23,6 +23,7 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { BotStore } from '../BotStore';
+import { PageSettingsUnread } from '../../services/effectiveConfig';
 import { discardFix, openFix, pushFix, type ActDeps } from './act';
 import {
   fixItem,
@@ -253,6 +254,19 @@ describe('looking for failed builds', () => {
       buildKey(31),
       buildKey(32),
     ]);
+  });
+
+  it('leaves the builds of a repository whose main branch is not known, and says why', async () => {
+    const why = "Shellie could not read api's settings in the project. X.";
+    builds = [build({ id: 32, branch: 'main', prId: null }), build()];
+    expect(
+      await lookBuilds(
+        deps('Ada', {
+          mainBranch: () => Promise.reject(new PageSettingsUnread(why)),
+        }),
+        { project: 'c1', place: 'Shellie', bot: fixer, skip: [] },
+      ),
+    ).toEqual({ found: [], note: why });
   });
 
   it('only a pull request by a member of the project’s team, by identity id, not by name', async () => {

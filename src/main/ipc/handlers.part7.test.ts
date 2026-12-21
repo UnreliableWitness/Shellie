@@ -21,7 +21,7 @@ import { GitClient } from '../services/GitClient';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
-import { UseFailed } from '../workspaces/useRepository';
+import { UseFailed, UseRefused } from '../workspaces/useRepository';
 import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import {
@@ -649,6 +649,32 @@ describe('handlers: shellie use and the commands gate', () => {
       outcome: 'refused',
       via: 'agent',
     });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('settings that cannot be read: an agent and a person are refused with the reason', async () => {
+    const { hx, apiRepo, create, use, task } = await gatedApi();
+    const t = await create();
+    const load = hx.services.loadConfig;
+    const why = "Shellie could not read api's settings in the project. X.";
+    hx.services.loadConfig = (p, opts) =>
+      p === apiRepo.path
+        ? loadEffectiveConfig(
+            p,
+            {
+              repos: () => [apiRepo],
+              tasks: () => [],
+              pageSettings: () => ({ unreadable: why }),
+            },
+            opts,
+          )
+        : load(p, opts);
+    // The agent's run ends with this sentence (`RunHub.use` says a refusal's own words).
+    await expect(use(t.id, 'api').run).rejects.toEqual(new UseRefused(why));
+    await expect(hx.h['tasks:useRepository'](t.id, apiRepo.id)).rejects.toThrow(
+      why,
+    );
+    expect(task(t.id).extraWorkspaces).toEqual([]);
     await hx.terminals.killAllForTask(t.id);
   });
 

@@ -345,6 +345,25 @@ describe('RepoScope categories', () => {
     ).toBeNull();
   });
 
+  it('settings in the project that cannot be read: the reason, and no file to create', async () => {
+    installFakeApi({
+      'repos:config': () =>
+        configResult({
+          config: { found: false },
+          fileError: 'It broke.',
+          pageUnread: true,
+        }),
+    });
+    render(<RepoScope repo={webshop} active />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('It broke. Settings below');
+    expect(alert).not.toHaveTextContent('.shellie.yml');
+    expect(screen.getByText('Settings could not be read')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Create .shellie.yml' }),
+    ).toBeNull();
+  });
+
   it('broken file shows the banner and still renders rows', async () => {
     installFakeApi({
       'repos:config': () =>

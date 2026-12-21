@@ -173,3 +173,28 @@ describe('acceptReviewed', () => {
     expect(w.stored).toEqual([]);
   });
 });
+
+describe('tasks that are open already', () => {
+  const accept = async (accepted?: Partial<PageCommands>, page = NEW) => {
+    const w = world({ page, accepted });
+    return acceptReviewed(
+      { ...w.d, waited: (id) => (id === 'r1' ? ['Fix it', 'Ship it'] : []) },
+      'r1',
+      page,
+    );
+  };
+
+  it('after the first yes, names the ones whose setup did not run', async () => {
+    expect(await accept()).toEqual({
+      ok: true,
+      note: 'Setup did not run in tasks that are already open: Fix it, Ship it. Run it there by hand: restart the Setup tab, or ask the agent to run shellie run setup.',
+    });
+  });
+
+  it('says nothing when setup ran with the old commands, or the page has none', async () => {
+    expect(await accept(OLD)).toEqual({ ok: true });
+    expect(await accept(undefined, { ...NEW, setup: null })).toEqual({
+      ok: true,
+    });
+  });
+});

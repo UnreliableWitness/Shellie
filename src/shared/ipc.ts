@@ -96,6 +96,7 @@ import type { TerminalFailure } from './terminalFailure';
 import type {
   CommandsReview,
   RepositorySettings,
+  AcceptResult,
   ShownCommands,
 } from './commandsReview';
 import type { ConfigSource, OverrideKey, PageCommands } from './repoConfig';
@@ -201,10 +202,26 @@ export type GithubConnectState = {
   message: string | null;
 };
 
+/** Where a repository's settings are: on its page in the project (with the base branch it sets), or not. */
+export type PageState =
+  | { state: 'none' }
+  | { state: 'settings'; base: string | null }
+  | { state: 'unreadable'; reason: string };
+
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
   'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  /**
+   * Whether the settings of the repository in `folder` would come from its page in the project of `connectionId`;
+   * `unreadable`: that could not be read, with a sentence that says why. For Add a repository, before it is added.
+   */
+  'repos:pageState': {
+    args: [folder: string, connectionId: string | null];
+    result: PageState;
+  };
+  /** The added repositories whose settings are in their project, or may be there and cannot be read, by id. */
+  'repos:pageStates': { args: []; result: Record<string, PageState> };
   /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
   'repos:githubNames': {
     args: [connectionId: string];
@@ -311,8 +328,10 @@ export type Channels = {
       worktreeRoot: string;
       sources: Record<OverrideKey, ConfigSource>;
       file: Partial<RepoOverrides>;
-      /** Why `.shellie.yml` could not be read; null when it was fine or there is none. */
+      /** Why `.shellie.yml` or the project's page could not be read; null when it was fine or there is none. */
       fileError: string | null;
+      /** `fileError` is about the settings in the project, not about `.shellie.yml`. */
+      pageUnread?: true;
       /**
        * Present when the settings come from the repository's page in the project. `config` then holds the commands
        * that may run here; `commands` are the page's own (null: the page does not set it), `defaults` what Shellie does
@@ -1337,11 +1356,11 @@ export type Channels = {
   };
   /**
    * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown.
-   * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`.
+   * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`. `note`: what is left to do.
    */
   'project:acceptCommands': {
     args: [repoId: string, seen: ShownCommands];
-    result: { ok: true } | { ok: false; reason: string };
+    result: AcceptResult;
   };
   /**
    * Asks the person for the file or folder of a `copy` entry a repository Shellie keeps still needs, and keeps a copy of

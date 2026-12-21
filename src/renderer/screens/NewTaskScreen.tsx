@@ -118,6 +118,7 @@ export function NewTaskScreen({
     config: ShellieConfig;
     worktreeRoot: string;
     fileError: string | null;
+    pageUnread?: true;
   } | null>(null);
   const [id, setId] = useState('');
   const [type, setType] = useState<WorkItemType>('User Story');
@@ -414,7 +415,10 @@ export function NewTaskScreen({
             : 'Give the task a name';
     if (noRepo) return missing;
     if (!repo) return 'Pick a repo';
-    if (config && config.fileError !== null) return 'Fix .shellie.yml first';
+    if (config && config.fileError !== null)
+      return config.pageUnread
+        ? "The project's settings cannot be read"
+        : 'Fix .shellie.yml first';
     if (missing) return missing;
     if (!config) return "Reading the repo's settings";
     if (!baseRef) return 'Pick a branch to start from';

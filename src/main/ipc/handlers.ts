@@ -159,12 +159,20 @@ import {
   setupAgents,
   setupTabLabels,
 } from '../../shared/setupSummary';
-import type { EffectiveConfig } from '../services/effectiveConfig';
+import type { PageState } from '../../shared/ipc';
+import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
+import {
+  configBaseOf,
+  CopyLists,
+  PageSettingsUnread,
+  type EffectiveConfig,
+} from '../services/effectiveConfig';
 import {
   agentRefusalOf,
   commandsFor as gatedCommands,
   refusesAgents,
   runnableOf,
+  setupOf,
   setupWaitOf,
   setupWaits,
 } from '../services/commandsFor';
@@ -555,6 +563,10 @@ export type Services = {
     repoPath: string,
     opts?: { lenient?: boolean },
   ) => Promise<EffectiveConfig>;
+  /** The settings on a repository's page in its project (`pageSettingsOf`); absent: none has any. */
+  pageSettings?: (repo: Repo) => Promise<PageSettingsRead>;
+  /** The repositories' `copy:` lists with the last known ones; handlers make their own when absent (tests). */
+  copyLists?: CopyLists;
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
@@ -920,6 +932,7 @@ export function createHandlers(s: Services): Handlers {
     s.broadcast('connections:changed', s.connections.list());
   const discovery = new DiscoveryHold();
   const statusRuns = new Map<string, Promise<SecretsStatus>>();
+  const copyLists = s.copyLists ?? new CopyLists((p, o) => s.loadConfig(p, o));
   /**
    * The repository's config with setup, run and apm as they may run on this computer (the commands gate): every
    * reader that runs them takes them from here, never from `loadConfig` alone.
@@ -928,17 +941,48 @@ export function createHandlers(s: Services): Handlers {
     gatedCommands(
       repo,
       {
-        loadConfig: (p, o) => s.loadConfig(p, o),
-        accept: (id, commands) => s.repos.acceptCommands(id, commands),
+        loadConfig: async (p, o) => {
+          const c = await s.loadConfig(p, o);
+          copyLists.note(p, c);
+          return c;
+        },
+        accept: (id, commands) => s.repos.acceptUnchanged(id, commands),
         autoAccepted: () => tel.event('commands.accepted', { source: 'auto' }),
       },
       opts,
     );
-  const copyOf = (repoPath: string) =>
-    s
-      .loadConfig(repoPath)
-      .then((c) => c.copy)
-      .catch(() => [] as string[]);
+  /**
+   * A repository's `copy:` list; rejects with a sentence when its settings in the project cannot be read and no
+   * earlier list is known.
+   */
+  const copyOf = copyLists.of;
+  /** The same for what is only shown: none when they cannot be read (the settings themselves say why). */
+  const shownCopyOf = (repoPath: string) =>
+    copyOf(repoPath).catch(() => [] as string[]);
+  /** Whether a repository's settings are in its project; `folder` for one that is not added yet. */
+  const pageStateOf = async (
+    of: { repo: Repo } | { folder: string; connectionId: string | null },
+  ): Promise<PageState> => {
+    const repo: Repo =
+      'repo' in of
+        ? of.repo
+        : {
+            id: `folder:${of.folder}`,
+            name: path.basename(of.folder),
+            path: of.folder,
+            baseBranch: '',
+            connectionId: of.connectionId,
+            configFound: false,
+            discovered: false,
+            managed: false,
+            overrides: {},
+          };
+    const read = (await s.pageSettings?.(repo)) ?? null;
+    if (read === null) return { state: 'none' };
+    return isPageUnread(read)
+      ? { state: 'unreadable', reason: read.unreadable }
+      : { state: 'settings', base: read.baseBranch ?? null };
+  };
   /** Open (not done) tasks' worktrees of a repo that still exist, with the task id. */
   const openWorktrees = (repoId: string) =>
     s.store.state.tasks
@@ -1760,7 +1804,7 @@ export function createHandlers(s: Services): Handlers {
           source: ready.branch,
           // The repo's PR target, as a dream branches from it.
           target: targetBranch(
-            (await s.loadConfig(ready.repoPath, { lenient: true })).base,
+            await configBaseOf(s.loadConfig, ready.repoPath),
             remotes,
           ),
           title: dreamPrTitle(ready.kept.map((p) => p.title)),
@@ -1772,6 +1816,7 @@ export function createHandlers(s: Services): Handlers {
       tel.event(existing ? 'pr.linked' : 'pr.created');
       return { as: 'pr', pr: { id: pr.id, url: pr.url } };
     } catch (e) {
+      if (e instanceof PageSettingsUnread) throw dreamRefusal(e.message);
       console.error('[dreams] the pull request was not created', e);
       throw dreamRefusal('Could not create the pull request');
     }
@@ -2279,10 +2324,14 @@ export function createHandlers(s: Services): Handlers {
     if (isAgentKind(def.kind)) {
       await leakWatch.prepare(task.id).catch(() => undefined);
       const runNames = await agentRunNames(task, def);
+      // Copied files that cannot be told: the tab does not start, rather than with fewer files kept from its agent.
       const [denyPaths, copyEntries] = await Promise.all([
         agentDenyPaths(task, def),
         taskFolderCopyEntries(task),
-      ]);
+      ]).catch((e: unknown) => {
+        s.terminalFailures?.spawnFailed(def.id, def.kind, e);
+        throw e;
+      });
       return {
         env: {},
         def,
@@ -2505,6 +2554,7 @@ export function createHandlers(s: Services): Handlers {
           ready: t.status === 'ready',
           environment: t.environment,
           setupCommands: t.setup.commands,
+          setupWaited: homeWaited(t),
           workspaces: [
             home,
             ...activeWorkspaces(t).filter((w) => w.id !== home.id),
@@ -2522,10 +2572,18 @@ export function createHandlers(s: Services): Handlers {
         const repo = s.repos.list().find((r) => samePath(r.path, repoPath));
         if (!repo) return s.loadConfig(repoPath);
         // An agent asking by name never acts on commands a person has not accepted, old ones included.
-        const { config, gate } = await commandsFor(repo);
-        return refusesAgents(gate)
-          ? { ...config, refusal: agentRefusalOf(repo.name) }
-          : config;
+        try {
+          const { config, gate } = await commandsFor(repo);
+          return refusesAgents(gate)
+            ? { ...config, refusal: agentRefusalOf(repo.name) }
+            : config;
+        } catch (e) {
+          if (!(e instanceof PageSettingsUnread)) throw e;
+          return {
+            ...(await s.loadConfig(repoPath, { lenient: true })),
+            refusal: e.message,
+          };
+        }
       },
       openTab: openRunTab,
       kill: (id) => void stopTab(id),
@@ -2723,6 +2781,26 @@ export function createHandlers(s: Services): Handlers {
     setupCommands: commands,
   });
 
+  /**
+   * The commands a Setup tab runs now when they are others than it was opened with: only for a repository whose
+   * commands from the project waited for a yes when the task set it up. Null: run it as it is.
+   */
+  const acceptedSetupOf = async (
+    task: Task,
+    def: TerminalDef,
+  ): Promise<string[] | null> => {
+    if (!def.setupCommands || runArgs.has(def.id)) return null;
+    const { repoId } = terminalWorkspace(task, def);
+    const repo = s.repos.find(repoId);
+    if (!repo || !(task.setup.waitedRepos ?? []).includes(repoId)) return null;
+    const { config, gate } = await commandsFor(repo);
+    if (!config.fromPage || refusesAgents(gate) || config.setup.length === 0)
+      return null;
+    return JSON.stringify(config.setup) === JSON.stringify(def.setupCommands)
+      ? null
+      : config.setup;
+  };
+
   /** A task's tabs without its Setup tab: setup commands never run again by themselves. */
   const withoutSetupTab = (defs: TerminalDef[]) =>
     defs.filter((d) => !d.setupCommands);
@@ -2808,13 +2886,17 @@ export function createHandlers(s: Services): Handlers {
   const extraRestores = async (
     task: Task,
     waits: string[],
+    waitedRepos: string[],
   ): Promise<ExtraRestore[]> => {
     const out: ExtraRestore[] = [];
     for (const w of task.extraWorkspaces) {
       if (w.dropped || w.reopen === null) continue;
       const repo = s.repos.get(w.repoId);
       const { config, gate } = await commandsFor(repo);
-      if (setupWaits(repo, gate)) waits.push(setupWaitOf(repo.name));
+      if (setupWaits(repo, gate)) {
+        waits.push(setupWaitOf(repo.name));
+        waitedRepos.push(repo.id);
+      }
       out.push({
         workspaceId: w.id,
         repoId: repo.id,
@@ -3160,9 +3242,29 @@ export function createHandlers(s: Services): Handlers {
     }
   };
 
-  /** The setup plan, with the work item read behind its label for the update step to reuse. */
+  /** The home's setup commands from the project waited for a yes when the task was set up. */
+  const homeWaited = (task: Task): boolean =>
+    task.repoId !== null &&
+    (task.setup.waitedRepos ?? []).includes(task.repoId);
+
+  /** Remembers that these repositories' setup waited for a yes in the task: a setup by hand then runs what is accepted. */
+  const setupWaited = async (taskId: string, repoIds: string[]) => {
+    const known = taskById(taskId).setup.waitedRepos ?? [];
+    if (repoIds.every((id) => known.includes(id))) return;
+    await mutateTask(taskId, (t) => {
+      t.setup.waitedRepos = [
+        ...new Set([...(t.setup.waitedRepos ?? []), ...repoIds]),
+      ];
+    });
+  };
+
+  /**
+   * The setup plan, with the work item read behind its label for the update step to reuse. `first`: the task's first
+   * setup, not a retry.
+   */
   const buildPlan = async (
     task: Task,
+    first: boolean,
   ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
     // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
     // Read beside the work item and the config: a slow remote must not hold Start up twice.
@@ -3195,18 +3297,23 @@ export function createHandlers(s: Services): Handlers {
     const updateDetail = read?.detail;
     // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
     const homeRuns = !(reopening && task.reopen === null);
-    const commands = runnableOf(config, task.setup.commands);
+    const waitedRepos: string[] = [];
+    if (homeRuns && setupWaits(repo, gate)) waitedRepos.push(repo.id);
+    const commands = setupOf(config, task.setup.commands, homeWaited(task));
     const waits =
       homeRuns && setupWaits(repo, gate) ? [setupWaitOf(repo.name)] : [];
-    // Counts per state only: no repository, command or name.
-    if (homeRuns)
+    // Once per task, when it first starts. Counts per state only: no repository, command or name.
+    if (first && !reopening)
       tel.event('commands.gate', undefined, {
         file: gate.state === 'file' ? 1 : 0,
         accepted: gate.state === 'accepted' ? 1 : 0,
         waiting: gate.state === 'waiting' ? 1 : 0,
         never: gate.state === 'never' ? 1 : 0,
       });
-    const restores = reopening ? await extraRestores(task, waits) : undefined;
+    const restores = reopening
+      ? await extraRestores(task, waits, waitedRepos)
+      : undefined;
+    await setupWaited(task.id, waitedRepos);
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d, repositories);
     const plan: SetupPlan = {
@@ -3285,13 +3392,18 @@ export function createHandlers(s: Services): Handlers {
       );
     try {
       const task = taskById(taskId);
-      const built = await buildPlan(task);
+      const built = await buildPlan(task, finished === undefined);
       const { plan } = built;
       // A retry reads the item again: its state may have changed since.
       let preread = finished === undefined ? built.read : undefined;
       steps = planSteps(plan);
+      const resume = finished ? resumeSteps(steps, finished) : null;
       const current: SetupState = {
-        steps: steps.map((def) => ({ def, status: 'todo' })),
+        // Done before stays done, also behind a step that fails again: the next retry does not run it twice.
+        steps: steps.map((def, i) => ({
+          def,
+          status: resume?.done.has(i) ? 'done' : 'todo',
+        })),
         log: [],
         finished: false,
         ok: null,
@@ -3300,7 +3412,7 @@ export function createHandlers(s: Services): Handlers {
       state = current;
       setupStates.set(taskId, current);
       const result = await s.runner.run(plan, {
-        ...(finished ? resumeSteps(steps, finished) : {}),
+        ...resume,
         onEvent: (e) => {
           applySetupEvent(current, e);
           if (e.type === 'step' && e.ms !== undefined)
@@ -3630,11 +3742,14 @@ export function createHandlers(s: Services): Handlers {
       const why = useRefusal(task, target);
       if (why) refuse(why);
     }
+    const { gate: now } = await commandsFor(s.repos.get(target.repoId)).catch(
+      (e: unknown) => {
+        if (e instanceof PageSettingsUnread) return refuse(e.message);
+        throw e;
+      },
+    );
     // An agent never sets up a repository whose commands wait for a person's yes, not even with the old ones.
-    if (
-      via === 'agent' &&
-      refusesAgents((await commandsFor(s.repos.get(target.repoId))).gate)
-    )
+    if (via === 'agent' && refusesAgents(now))
       refuse(agentRefusalOf(target.name));
     if (signal?.aborted) throw new Error('Cancelled');
     // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
@@ -3647,11 +3762,13 @@ export function createHandlers(s: Services): Handlers {
       // The button has no setup page of its own to say it on.
       const repo = s.repos.get(target.repoId);
       const { gate } = await commandsFor(repo).catch(() => ({ gate: null }));
-      if (via === 'button' && gate && setupWaits(repo, gate))
+      if (via === 'button' && gate && setupWaits(repo, gate)) {
+        await setupWaited(taskId, [repo.id]);
         s.broadcast('notice', {
           level: 'warn',
           message: setupWaitOf(target.name),
         });
+      }
       return made;
     } catch (e) {
       outcome('failed');
@@ -5389,7 +5506,31 @@ export function createHandlers(s: Services): Handlers {
       });
       return { ...r, secretsFound };
     },
+    'repos:pageState': (folder, connectionId) =>
+      pageStateOf({ folder, connectionId }),
+    'repos:pageStates': async () => {
+      const states = await Promise.all(
+        s.repos
+          .list()
+          .map(async (r) => [r.id, await pageStateOf({ repo: r })] as const),
+      );
+      return Object.fromEntries(
+        states.filter(([, now]) => now.state !== 'none'),
+      );
+    },
     'repos:add': async (folder, options) => {
+      // Shellie does not read the file of a repository whose settings are in the project: it writes none either.
+      if (options?.writeConfig !== undefined) {
+        const now = await pageStateOf({
+          folder,
+          connectionId: options.connectionId ?? null,
+        });
+        if (now.state === 'unreadable') throw new Error(now.reason);
+        if (now.state === 'settings')
+          throw new Error(
+            `${path.basename(folder)}'s settings come from the project. Shellie does not write a .shellie.yml for it.`,
+          );
+      }
       // A new repo inherits its project's on-start options until it gets its own.
       const repo = await s.repos.add(folder, options);
       reposChanged();
@@ -5559,14 +5700,22 @@ export function createHandlers(s: Services): Handlers {
       } = await commandsFor(repo, {
         lenient: true,
       });
-      const { sources, file, fileError, fromPage, pageCommands, ...config } =
-        gated;
+      const {
+        sources,
+        file,
+        fileError,
+        pageUnread,
+        fromPage,
+        pageCommands,
+        ...config
+      } = gated;
       return {
         config,
         worktreeRoot: worktreeRoot(repo.path),
         sources,
         file,
         fileError,
+        ...(pageUnread && { pageUnread }),
         ...(fromPage &&
           pageCommands &&
           defaults && {
@@ -5655,10 +5804,12 @@ export function createHandlers(s: Services): Handlers {
       if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
+      let unread: string | null = null;
       // None when the config cannot be read: nothing says they may run here.
       let commands: string[] = [];
       try {
         const { config } = await commandsFor(repo, { lenient: true });
+        if (config.pageUnread) unread = config.fileError;
         commands = runnableOf(config, input.commands);
         summary = buildSetupSummary({
           repoId: repo.id,
@@ -5680,6 +5831,10 @@ export function createHandlers(s: Services): Handlers {
         });
       } catch {
         // The summary is for display; a config that cannot be read now shows up in setup itself.
+      }
+      if (unread !== null) {
+        for (const k of keys) creating.delete(k);
+        throw new Error(unread);
       }
       const task = newTask(input, {
         repoId: repo.id,
@@ -5724,8 +5879,13 @@ export function createHandlers(s: Services): Handlers {
     'tasks:retrySetup': async (taskId) => {
       claim(taskId, ['setup-failed'], 'retry the setup of');
       const before = setupStates.get(taskId);
+      // Every step that is done, also after the one that failed: a retry before this one may have left it out.
       const finished = (before?.steps ?? [])
-        .slice(0, before?.failedStep ?? 0)
+        .filter(
+          (x, i) =>
+            x.status === 'done' ||
+            (x.status === 'warn' && i < (before?.failedStep ?? 0)),
+        )
         .map((x) => x.def);
       try {
         await patchTask(taskId, { status: 'setting-up' });
@@ -6354,7 +6514,12 @@ export function createHandlers(s: Services): Handlers {
       const owner = s.store.state.tasks.find((t) =>
         t.terminals.some((x) => x.id === id),
       );
-      const def = owner?.terminals.find((x) => x.id === id);
+      const listed = owner?.terminals.find((x) => x.id === id);
+      // A Setup tab of a repository whose commands waited for a yes runs what is accepted by now.
+      const accepted =
+        owner && listed ? await acceptedSetupOf(owner, listed) : null;
+      const def =
+        listed && accepted ? { ...listed, setupCommands: accepted } : listed;
       const known = s.terminals.has(id);
       // Claude Code resumes its conversation instead of starting a new one. OpenCode gets its env built again, so
       // a start without the project config (#109) lasts until the next Restart only.
@@ -6365,6 +6530,7 @@ export function createHandlers(s: Services): Handlers {
       if (
         known &&
         !stale &&
+        !accepted &&
         def?.kind !== 'claude' &&
         def?.kind !== 'opencode'
       ) {
@@ -6373,6 +6539,10 @@ export function createHandlers(s: Services): Handlers {
         return;
       }
       if (!owner || !def) throw new Error(`Unknown terminal ${id}`);
+      if (accepted)
+        await updateTerminals(owner.id, (list) =>
+          list.map((x) => (x.id === id ? def : x)),
+        );
       // After an app relaunch the manager is empty while the task still lists its terminals.
       if (!known && owner.status !== 'ready')
         throw new Error(
@@ -6442,10 +6612,7 @@ export function createHandlers(s: Services): Handlers {
           git: s.git,
           repoPath: repo.path,
           worktrees: async () => {
-            const copy = await s
-              .loadConfig(repo.path)
-              .then((c) => c.copy)
-              .catch(() => [] as string[]);
+            const copy = await shownCopyOf(repo.path);
             return s.store.state.tasks
               .filter((t) => t.status !== 'done')
               .flatMap((t) => activeWorkspaces(t))
@@ -6485,7 +6652,7 @@ export function createHandlers(s: Services): Handlers {
           repoId,
           repoPath: repo.path,
           rootOf: (entry) => rootOf(repo, entry),
-          copy: await copyOf(repo.path),
+          copy: await shownCopyOf(repo.path),
           store: s.secrets,
           git: s.git,
           userSecretsDir: discoverDeps.userSecretsDir,
@@ -6739,7 +6906,7 @@ export function createHandlers(s: Services): Handlers {
       // Read-only, like secrets:status: a removed repo answers empty.
       const repo = s.repos.find(repoId);
       if (!repo) return { entries: [], suggestions: [] };
-      const copy = await copyOf(repo.path);
+      const copy = await shownCopyOf(repo.path);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,
         rootOf: (entry) => rootOf(repo, entry),
@@ -6803,6 +6970,7 @@ export function createHandlers(s: Services): Handlers {
     'repos:createConfigFile': async (repoId) => {
       const repo = await s.repos.refresh(repoId);
       const effective = await s.loadConfig(repo.path, { lenient: true });
+      if (effective.pageUnread) throw new Error(effective.fileError ?? '');
       // Written to the file, the page's commands would count as this computer's own and be accepted unseen.
       if (effective.fromPage)
         throw new Error(

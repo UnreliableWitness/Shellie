@@ -18,6 +18,7 @@ import {
   type DreamToSend,
 } from '../dreams/dreamHandlers';
 import { TrackerRegistry } from '../trackers/TrackerRegistry';
+import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { createHandlers } from './handlers';
 import {
   telemetryEvents,
@@ -966,6 +967,24 @@ describe('handlers: dreams', () => {
         workItemId: null,
         isDraft: false,
       });
+    });
+
+    it('makes none when the settings in the project cannot be read, and says why', async () => {
+      const { hx, create } = await withPublish();
+      const why =
+        "Shellie could not read webshop's settings in the project. X.";
+      hx.services.loadConfig = (p, opts) =>
+        loadEffectiveConfig(
+          p,
+          {
+            repos: () => hx.services.repos.list(),
+            tasks: () => [],
+            pageSettings: () => ({ unreadable: why }),
+          },
+          opts,
+        );
+      await expect(hx.h['dream:pr'](hx.added.id)).rejects.toThrow(why);
+      expect(create).not.toHaveBeenCalled();
     });
 
     it('links the pull request that is already there instead of making a second one', async () => {

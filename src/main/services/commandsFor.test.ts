@@ -10,6 +10,7 @@ import {
   commandsFor,
   refusesAgents,
   runnableOf,
+  setupOf,
   setupWaits,
 } from './commandsFor';
 
@@ -47,7 +48,7 @@ const PAGE: PageSettings = {
 function setUp(page: PageSettings | null, over: Partial<Repo> = {}) {
   const r = dir();
   const repo = repoAt(r, over);
-  const accept = vi.fn(async () => undefined);
+  const accept = vi.fn(async () => true);
   const deps = {
     loadConfig: (p: string, opts?: { lenient?: boolean }) =>
       loadEffectiveConfig(
@@ -68,6 +69,17 @@ describe('runnableOf', () => {
   });
   it('a repository with .shellie.yml runs what the task holds', () => {
     expect(runnableOf({ setup: [], fromPage: false }, ['a'])).toEqual(['a']);
+  });
+});
+
+describe('setupOf', () => {
+  it('a task whose setup waited runs what is accepted now; any other only what it was given', () => {
+    const now = { setup: ['b', 'c'], fromPage: true };
+    expect(setupOf(now, [], true)).toEqual(['b', 'c']);
+    expect(setupOf(now, ['a', 'b'], false)).toEqual(['b']);
+    expect(setupOf({ setup: ['x'], fromPage: false }, ['a'], true)).toEqual([
+      'a',
+    ]);
   });
 });
 
@@ -163,6 +175,14 @@ describe('commandsFor', () => {
     const told = vi.fn();
     await commandsFor(repo, { ...deps, autoAccepted: told });
     expect(told).toHaveBeenCalledTimes(1);
+    // Another read of the same moment stored it: not told again.
+    const second = vi.fn();
+    await commandsFor(repo, {
+      ...deps,
+      accept: async () => false,
+      autoAccepted: second,
+    });
+    expect(second).not.toHaveBeenCalled();
     const failing = vi.fn();
     await commandsFor(repo, {
       ...deps,

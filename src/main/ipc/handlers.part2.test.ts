@@ -22,6 +22,7 @@ import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
 import { folderPaths, worktreeRoot } from '../paths';
+import type { PageSettingsRead } from '../projects/pageSettings';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
@@ -2328,6 +2329,61 @@ describe('handlers: task folders (project step 3)', () => {
         );
       }
     expect(oc.denyPaths!.some((p) => p.includes('tracked.txt'))).toBe(false);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('an agent tab keeps the last known copied files out of reach, and does not start when there are none', async () => {
+    const { hx, c, create, settings } = await agentSetup();
+    const api = makeRepo('api');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    const why = "Shellie could not read api's settings in the project. X.";
+    let page: PageSettingsRead = { copyFiles: ['app.local'] };
+    const load = hx.services.loadConfig;
+    hx.services.loadConfig = (p, opts) =>
+      p === api
+        ? loadEffectiveConfig(
+            p,
+            {
+              repos: () => [apiRepo],
+              tasks: () => [],
+              pageSettings: () => page,
+            },
+            opts,
+          )
+        : load(p, opts);
+    const { t } = await create({ startClaude: true });
+    const rules = taskFolderCopyDenyRules(t.taskFolder!, [
+      { path: 'app.local', dir: false },
+    ]);
+    expect(settings.at(-1)!.deny).toEqual(expect.arrayContaining(rules));
+    page = { unreadable: why };
+    const open = () =>
+      hx.h['terminals:open'](t.id, { kind: 'claude', label: 'Claude Code' });
+    const before = settings.length;
+    await open();
+    expect(settings.length).toBeGreaterThan(before);
+    expect(settings.at(-1)!.deny).toEqual(expect.arrayContaining(rules));
+    // Never read since the app started: the repository is another folder now, with nothing known of it.
+    const moved = makeRepo('api');
+    await hx.store.update((st) => {
+      st.repos.find((r) => r.id === apiRepo.id)!.path = moved;
+    });
+    hx.services.loadConfig = (p, opts) =>
+      p === moved
+        ? loadEffectiveConfig(
+            p,
+            {
+              repos: () => [{ ...apiRepo, path: moved }],
+              tasks: () => [],
+              pageSettings: () => page,
+            },
+            opts,
+          )
+        : load(p, opts);
+    const started = settings.length;
+    await expect(open()).rejects.toThrow(why);
+    expect(settings).toHaveLength(started);
     await hx.terminals.killAllForTask(t.id);
   });
 

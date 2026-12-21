@@ -26,8 +26,8 @@ export type CommandsForDeps = {
     repoPath: string,
     opts?: { lenient?: boolean },
   ) => Promise<EffectiveConfig>;
-  /** `RepoRegistry.acceptCommands`: the "nothing changed" accept is stored the first time it is met. */
-  accept: (repoId: string, commands: Commands) => Promise<unknown>;
+  /** `RepoRegistry.acceptUnchanged`: the "nothing changed" accept is stored the first time it is met; false: it was. */
+  accept: (repoId: string, commands: Commands) => Promise<boolean>;
   loadFile?: typeof loadShellieFile;
   /** Called once when a "nothing changed" accept was stored (`commands.accepted`, source `auto`). */
   autoAccepted?: () => void;
@@ -70,6 +70,17 @@ export const runnableOf = (
   commands: string[],
 ): string[] =>
   config.fromPage ? commands.filter((c) => config.setup.includes(c)) : commands;
+
+/**
+ * The setup commands of a task's home that may run here. When its commands waited for a yes as it was set up
+ * (`waited`), the ones it was given do not name them: it runs what the gated config gives now.
+ */
+export const setupOf = (
+  config: Pick<ShellieConfig, 'setup'> & { fromPage?: boolean },
+  given: string[],
+  waited: boolean,
+): string[] =>
+  waited && config.fromPage ? config.setup : runnableOf(config, given);
 
 /** The command fields `.shellie.yml` sets in `repoPath` right now; null when absent or unparsable. */
 async function fileNowOf(
@@ -123,7 +134,8 @@ export async function commandsFor(
     // A store that cannot be written now is tried again on the next read; the commands are accepted either way.
     await d
       .accept(repo.id, gate.autoAccept)
-      .then(() => {
+      .then((stored) => {
+        if (!stored) return;
         try {
           d.autoAccepted?.();
         } catch {

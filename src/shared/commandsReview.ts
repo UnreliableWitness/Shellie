@@ -22,6 +22,11 @@ export type CommandsReview = {
   next: ShownCommands;
 };
 
+/** What an accept answers; `note`: what is left to do by hand in tasks that are already open. */
+export type AcceptResult =
+  | { ok: true; note?: string }
+  | { ok: false; reason: string };
+
 /** Why an accept was refused: the page no longer says what the person saw. */
 export const CHANGED_AGAIN =
   "The project's commands changed again. Look again.";
@@ -47,4 +52,16 @@ export type RepositorySettings = {
     | { state: 'found'; settings: PageSettings };
   /** The fields that differ between the file and a page with settings. */
   differs: (keyof PageSettings)[];
+};
+
+/** After an accept: the open tasks that were set up without the commands, and what to do there. */
+export const setupByHandSentence = (
+  tasks: readonly string[],
+): string | null => {
+  if (tasks.length === 0) return null;
+  const names =
+    tasks.length <= 3
+      ? tasks.join(', ')
+      : `${tasks.slice(0, 3).join(', ')} and ${tasks.length - 3} more`;
+  return `Setup did not run in ${tasks.length === 1 ? 'a task that is' : 'tasks that are'} already open: ${names}. Run it there by hand: restart the Setup tab, or ask the agent to run shellie run setup.`;
 };

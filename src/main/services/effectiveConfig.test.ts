@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RepoSchema, type Repo, type Task } from '../../shared/types';
-import { loadEffectiveConfig } from './effectiveConfig';
+import {
+  configBaseOf,
+  CopyLists,
+  PageSettingsUnread,
+  loadEffectiveConfig,
+} from './effectiveConfig';
+import type { PageSettingsRead } from '../projects/pageSettings';
 import { ShellieConfigError } from './ShellieConfig';
 
 const tmpDirs: string[] = [];
@@ -291,6 +297,70 @@ describe('loadEffectiveConfig', () => {
           r.id === 'r1' ? { setupCommands: ['make'] } : null,
       });
       expect(c.setup).toEqual(['make']);
+    });
+
+    describe('a page that cannot be read', () => {
+      const WHY =
+        "Shellie could not read webshop's settings in the project. X.";
+      const at = (over: Partial<Repo> = {}, file = 'setup: [make]\n') => {
+        const r = dir();
+        writeFileSync(path.join(r, '.shellie.yml'), file);
+        const repo = repoAt(r, over);
+        let page: PageSettingsRead = { unreadable: WHY };
+        const load = (p: string, o?: { lenient?: boolean }) =>
+          loadEffectiveConfig(
+            p,
+            { repos: () => [repo], tasks: () => [], pageSettings: () => page },
+            o,
+          );
+        return { r, load, now: (x: PageSettingsRead) => (page = x) };
+      };
+
+      it('strict: throws the sentence, and never runs the file', async () => {
+        const { r, load } = at();
+        await expect(load(r)).rejects.toEqual(new PageSettingsUnread(WHY));
+      });
+
+      it('lenient: the reason, the defaults and the overrides, never the file', async () => {
+        const { r, load } = at({ overrides: { base: 'mine' } });
+        expect(await load(r, { lenient: true })).toMatchObject({
+          fileError: WHY,
+          pageUnread: true,
+          setup: [],
+          base: 'mine',
+          fromPage: false,
+        });
+      });
+
+      it('the base branch: a failure with the sentence, unless this computer sets it', async () => {
+        const a = at();
+        await expect(configBaseOf(a.load, a.r)).rejects.toThrow(WHY);
+        const b = at({ overrides: { base: 'mine' } });
+        expect(await configBaseOf(b.load, b.r)).toBe('mine');
+        // A broken .shellie.yml gives the default, as before.
+        const c = at({ baseBranch: 'master' }, 'setup: 5\n');
+        c.now(null);
+        expect(typeof (await configBaseOf(c.load, c.r))).toBe('string');
+      });
+
+      it('the copy list: the last known one stands in, without one it fails', async () => {
+        const { r, load, now } = at({}, 'copy: [.env]\n');
+        const lists = new CopyLists(load);
+        await expect(lists.of(r)).rejects.toThrow(WHY);
+        now({ copyFiles: ['app.local'] });
+        expect(await lists.of(r)).toEqual(['app.local']);
+        now({ unreadable: WHY });
+        expect(await lists.of(r)).toEqual(['app.local']);
+        // A list noted by another read counts too.
+        const noted = new CopyLists(load);
+        now({ copyFiles: ['b'] });
+        noted.note(r, await load(r));
+        now({ unreadable: WHY });
+        expect(await noted.of(r)).toEqual(['b']);
+        // This computer's own list needs no page.
+        const own = at({ overrides: { copy: ['mine'] } });
+        expect(await new CopyLists(own.load).of(own.r)).toEqual(['mine']);
+      });
     });
   });
 });

@@ -787,4 +787,18 @@ describe('RepoRegistry managed repositories', () => {
     expect(existsSync(folder)).toBe(true);
     expect(reg.find(managed.id)).toBeDefined();
   });
+
+  it('the "nothing changed" accept is stored once, and never over what a person accepted', async () => {
+    const reg = await registry();
+    const repo = await reg.add(makeRepo());
+    const commands = { setup: ['make'], run: null, apm: null };
+    const stored = await Promise.all([
+      reg.acceptUnchanged(repo.id, commands),
+      reg.acceptUnchanged(repo.id, commands),
+    ]);
+    expect(stored.filter(Boolean)).toHaveLength(1);
+    await reg.acceptCommands(repo.id, { setup: ['newer'] });
+    expect(await reg.acceptUnchanged(repo.id, commands)).toBe(false);
+    expect(reg.get(repo.id).acceptedCommands?.setup).toEqual(['newer']);
+  });
 });

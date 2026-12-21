@@ -270,6 +270,26 @@ export class RepoRegistry {
     });
   }
 
+  /**
+   * The "nothing changed" accept, met by several reads at once: stored by the first, and never over what was accepted
+   * meanwhile. True when this call stored it.
+   */
+  async acceptUnchanged(
+    repoId: string,
+    commands: Partial<PageCommands>,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    if (this.get(repoId).acceptedCommands) return false;
+    let stored = false;
+    await this.store.update((s) => {
+      const r = s.repos.find((x) => x.id === repoId);
+      stored = !!r && !r.acceptedCommands;
+      if (r && stored)
+        r.acceptedCommands = { ...commands, at: now.toISOString() };
+    });
+    return stored;
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {

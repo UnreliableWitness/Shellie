@@ -12,11 +12,11 @@ export function RepoHeader({
   settings: RepoSettings;
 }) {
   const notify = useStore((s) => s.notify);
-  const { config, fileError, fromProject } = settings;
+  const { config, fileError, pageUnread, fromProject } = settings;
   // A broken file is still a file: it can be opened, not created.
   // With the settings in the project, the file is only what is still in the repository.
   const hasFile =
-    config && !fromProject
+    config && !fromProject && !pageUnread
       ? config.found || fileError !== null
       : repo.configFound;
   const run = (fn: () => Promise<unknown>) => void tryInvoke(fn, notify);
@@ -27,6 +27,8 @@ export function RepoHeader({
         <span className="mono small muted">{repo.path}</span>{' '}
         {fromProject ? (
           <span className="tag tag-green">Settings from the project</span>
+        ) : pageUnread ? (
+          <span className="tag tag-warn">Settings could not be read</span>
         ) : hasFile ? (
           <span className="tag tag-green">.shellie.yml found</span>
         ) : (
@@ -44,7 +46,7 @@ export function RepoHeader({
           >
             Open .shellie.yml
           </button>
-        ) : fromProject ? null : (
+        ) : fromProject || pageUnread ? null : (
           <button
             type="button"
             className="link"
@@ -68,9 +70,9 @@ export function RepoHeader({
       </div>
       {fileError !== null && (
         <div role="alert" className="settings-file-error">
-          .shellie.yml could not be read: {fileError}. Settings below show the
-          defaults with your changes; starting a task fails until the file is
-          fixed.
+          {pageUnread
+            ? `${fileError} Settings below show the defaults with your changes; no task starts until they can be read.`
+            : `.shellie.yml could not be read: ${fileError}. Settings below show the defaults with your changes; starting a task fails until the file is fixed.`}
         </div>
       )}
     </div>

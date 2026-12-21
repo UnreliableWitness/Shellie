@@ -4,13 +4,15 @@
  */
 import {
   CHANGED_AGAIN,
+  setupByHandSentence,
+  type AcceptResult,
   type CommandsReview,
   type ShownCommands,
 } from '../../shared/commandsReview';
 import type { PageCommands } from '../../shared/repoConfig';
 import type { Repo } from '../../shared/types';
 import { sameExact } from '../brain/project/accept';
-import type { GatedConfig } from '../services/commandsFor';
+import { setupWaits, type GatedConfig } from '../services/commandsFor';
 
 export type CommandsReviewDeps = {
   repo: (id: string) => Repo | undefined;
@@ -20,6 +22,8 @@ export type CommandsReviewDeps = {
   shown?: (repo: Repo) => Promise<GatedConfig>;
   /** `RepoRegistry.acceptCommands`. */
   accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
+  /** The names of the open tasks set up while the repository's setup waited (`Task.setup.waitedRepos`). */
+  waited?: (repoId: string) => string[];
   /** Accepted: every screen that shows or runs the commands reads them again (`repos:changed`). */
   changed: () => void;
   /** Telemetry (`commands.accepted`); a failing call never fails the accept. */
@@ -64,11 +68,13 @@ export async function acceptReviewed(
   d: CommandsReviewDeps,
   repoId: unknown,
   seen: unknown,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<AcceptResult> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo)
     return { ok: false, reason: 'This repository is no longer in Shellie.' };
-  const page = (await d.gated(repo)).config.pageCommands;
+  const { config, gate } = await d.gated(repo);
+  const page = config.pageCommands;
+  const waited = setupWaits(repo, gate) && !!page?.setup?.length;
   if (
     !page ||
     !seen ||
@@ -85,5 +91,6 @@ export async function acceptReviewed(
     // Telemetry never fails the accept.
   }
   d.changed();
-  return { ok: true };
+  const note = waited ? setupByHandSentence(d.waited?.(repo.id) ?? []) : null;
+  return { ok: true, ...(note && { note }) };
 }

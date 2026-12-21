@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { toItemDetails } from '../trackers/azure/details';
 import type { BotItem } from '../../shared/botTracker';
+import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitClient } from '../services/GitClient';
 import {
   addOrigin,
@@ -190,6 +191,22 @@ relations:
     const f = await prep({ repos: [{ name: 'local', path: local }] });
     expect(read(f.work, 'repos', 'local', 'a.ts')).toBe('a\n');
     expect(f.notes).toEqual(['local could not be fetched; read as it was']);
+  });
+  it('a repo whose base branch is not known is left out with the reason, never read at another branch', async () => {
+    const why = "Shellie could not read x's settings in the project. X.";
+    const f = await prepareRun(
+      { ...d(), baseBranch: () => Promise.reject(new PageSettingsUnread(why)) },
+      {
+        root,
+        item,
+        itemId: 7,
+        brainDir: brain,
+        repos: [{ name: 'fenix-export', path: repo }],
+        recent,
+      },
+    );
+    expect(f.repos).toEqual([]);
+    expect(f.notes).toEqual([why]);
   });
   it('a repo that is gone is left out with a note', async () => {
     const f = await prep({

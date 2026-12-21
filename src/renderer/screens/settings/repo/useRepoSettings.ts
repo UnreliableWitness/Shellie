@@ -13,6 +13,8 @@ export type RepoSettings = {
   sources: Record<OverrideKey, ConfigSource> | null;
   file: Partial<RepoOverrides>;
   fileError: string | null;
+  /** `fileError` is about the settings in the project: whether the file is read is not known. */
+  pageUnread: boolean;
   /** The settings come from the repository's page in the project; `.shellie.yml` is not read. */
   fromProject: boolean;
   /** The command fields whose page value waits for a yes on this computer. */
@@ -61,6 +63,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     sources: Record<OverrideKey, ConfigSource> | null;
     file: Partial<RepoOverrides>;
     fileError: string | null;
+    pageUnread: boolean;
     fromProject: boolean;
     commandsWait: OverrideKey[];
   }>({
@@ -68,6 +71,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     sources: null,
     file: {},
     fileError: null,
+    pageUnread: false,
     fromProject: false,
     commandsWait: [],
   });
@@ -91,6 +95,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
         sources: result.sources,
         file: result.file,
         fileError: result.fileError,
+        pageUnread: !!result.pageUnread,
         fromProject: !!result.page,
         commandsWait: result.page?.waits ?? [],
       });

@@ -3,12 +3,13 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { PageSettings } from '../../shared/projectPages';
+import type { PageSettingsRead } from '../projects/pageSettings';
 import type { RunBackend } from '../secrets/RunHub';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { commitFile } from '../test-helpers/gitRepo';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import type { Services } from './handlers';
-import { harness } from './handlersHarness';
+import { harness, telemetryEvents } from './handlersHarness';
 
 const PAGE: PageSettings = {
   setupCommands: ['echo from-the-page'],
@@ -16,7 +17,9 @@ const PAGE: PageSettings = {
 };
 
 /** The harness, with `page` as the webshop repository's page settings in the project; the run hub's backend kept. */
-async function gated(page: PageSettings | null = PAGE) {
+async function gated(first: PageSettingsRead = PAGE) {
+  let page = first;
+  const tel = telemetryEvents();
   let backend: RunBackend | null = null;
   const runs: NonNullable<Services['runs']> = {
     attach: (x) => {
@@ -29,7 +32,11 @@ async function gated(page: PageSettings | null = PAGE) {
     pendingRuns: () => [],
     approve: () => {},
   };
-  const hx = await harness(fakeCrypto(), { runs });
+  const hx = await harness(fakeCrypto(), {
+    runs,
+    telemetry: tel.telemetry,
+    pageSettings: async () => page,
+  });
   hx.services.loadConfig = (p, opts) =>
     loadEffectiveConfig(
       p,
@@ -40,7 +47,12 @@ async function gated(page: PageSettings | null = PAGE) {
       },
       opts,
     );
-  return { hx, backend: () => backend! };
+  return {
+    hx,
+    tel,
+    backend: () => backend!,
+    now: (p: PageSettingsRead) => (page = p),
+  };
 }
 
 describe('handlers: the commands gate', () => {
@@ -260,8 +272,16 @@ describe('handlers: the commands gate', () => {
       'copy: [.env]\nsetup: [echo a]\nrun:\n  dev: echo b\n',
     );
     const raw = await hx.services.loadConfig(hx.repo, { lenient: true });
-    const { sources, file, fileError, fromPage, pageCommands, ...config } = raw;
-    expect([fromPage, pageCommands]).toEqual([false, null]);
+    const {
+      sources,
+      file,
+      fileError,
+      pageUnread,
+      fromPage,
+      pageCommands,
+      ...config
+    } = raw;
+    expect([fromPage, pageCommands, pageUnread]).toEqual([false, null, false]);
     expect(await hx.h['repos:config'](hx.added.id)).toEqual({
       config,
       worktreeRoot: expect.any(String),
@@ -282,5 +302,179 @@ describe('handlers: the commands gate', () => {
       hx.store.state.tasks.find((x) => x.id === t.id)!.setup.commands,
     ).toEqual(['echo a', 'echo typed']);
     await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('commands.gate is told once, at the first start: not on a retry, not on a reopen', async () => {
+    const { hx, tel } = await gated();
+    hx.failSetup();
+    await hx.services.repos.setOverride(hx.added.id, 'apm', ['claude']);
+    const failed = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input());
+    expect((await failed).ok).toBe(false);
+    hx.fixSetup();
+    const retried = hx.setupDone();
+    await hx.h['tasks:retrySetup'](t.id);
+    expect((await retried).ok).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+    });
+    const reopened = hx.setupDone();
+    await hx.h['tasks:reopen'](t.id);
+    expect((await reopened).ok).toBe(true);
+    expect(tel.named('commands.gate')).toEqual([
+      [
+        'commands.gate',
+        undefined,
+        { file: 0, accepted: 0, waiting: 0, never: 1 },
+      ],
+    ]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('two reads at once store and tell the "nothing changed" accept once', async () => {
+    const { hx, tel } = await gated();
+    writeFileSync(
+      path.join(hx.repo, '.shellie.yml'),
+      'setup: [echo from-the-page]\nrun:\n  dev: echo dev-from-the-page\n',
+    );
+    await Promise.all([
+      hx.h['repos:config'](hx.added.id),
+      hx.h['repos:config'](hx.added.id),
+    ]);
+    expect(tel.named('commands.accepted')).toHaveLength(1);
+  });
+
+  it('a second retry keeps what an earlier try did after the step that fails again', async () => {
+    const { hx } = await gated(null);
+    hx.failSetup();
+    const steps = async (id: string) =>
+      (await hx.h['tasks:setupState'](id))!.steps;
+    const failed = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input());
+    const { failedStep } = await failed;
+    // As after an accept that brought a command before steps that are done: the last step is done already.
+    const now = await steps(t.id);
+    now.at(-1)!.status = 'done';
+    const run = vi.spyOn(hx.services.runner, 'run');
+    for (const _ of [1, 2]) {
+      const again = hx.setupDone();
+      await hx.h['tasks:retrySetup'](t.id);
+      expect((await again).failedStep).toBe(failedStep);
+      expect((await steps(t.id)).at(-1)!.status).toBe('done');
+    }
+    for (const [, hooks] of run.mock.calls)
+      expect(hooks.done?.has(now.length - 1)).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('after an accept, shellie run setup and a restarted Setup tab run the accepted commands in a task that started without them', async () => {
+    const { hx, backend } = await gated();
+    // Shellie's own default is all a task gets while the page's commands wait.
+    writeFileSync(path.join(hx.repo, 'package-lock.json'), '{}');
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ commands: ['npm ci'] }));
+    expect((await done).ok).toBe(true);
+    const task = () => hx.store.state.tasks.find((x) => x.id === t.id)!;
+    expect(task().setup.waitedRepos).toEqual([hx.added.id]);
+    expect(backend().task(t.id)?.setupWaited).toBe(true);
+    const tab = () => task().terminals.find((d) => d.setupCommands)!;
+    expect(tab().setupCommands).toEqual(['npm ci']);
+    await hx.services.repos.acceptCommands(hx.added.id, {
+      setup: PAGE.setupCommands!,
+      run: PAGE.runCommands!,
+      apm: null,
+    });
+    await hx.h['terminals:restart'](tab().id);
+    expect(tab().setupCommands).toEqual(['echo from-the-page']);
+    await hx.terminals.killAllForTask(t.id);
+  });
+});
+
+describe('handlers: settings in the project that cannot be read', () => {
+  const WHY =
+    "Shellie could not read webshop's settings in the project. Its remote could not be read.";
+  const broken = async () => {
+    const g = await gated({ unreadable: WHY });
+    writeFileSync(
+      path.join(g.hx.repo, '.shellie.yml'),
+      'setup: [echo old]\nrun:\n  dev: echo old\n',
+    );
+    return g;
+  };
+
+  it('no task starts, and the branch can be tried again', async () => {
+    const { hx } = await broken();
+    for (const _ of [1, 2])
+      await expect(
+        hx.h['tasks:create'](hx.input({ commands: ['echo old'] })),
+      ).rejects.toThrow(WHY);
+    expect(hx.store.state.tasks).toEqual([]);
+  });
+
+  it('a setup that meets it fails with the sentence and runs nothing', async () => {
+    const { hx, now } = await gated();
+    hx.failSetup();
+    await hx.services.repos.setOverride(hx.added.id, 'apm', ['claude']);
+    const failed = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input());
+    await failed;
+    hx.fixSetup();
+    now({ unreadable: WHY });
+    const run = vi.spyOn(hx.services.runner, 'run');
+    const again = hx.setupDone();
+    await hx.h['tasks:retrySetup'](t.id);
+    expect((await again).ok).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(hx.broadcasts).toContainEqual({
+      event: 'notice',
+      payload: expect.objectContaining({ message: `Setup failed: ${WHY}` }),
+    });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('Settings shows the reason, shellie run gets it as a refusal, and no .shellie.yml is written', async () => {
+    const { hx, backend } = await broken();
+    expect(await hx.h['repos:config'](hx.added.id)).toMatchObject({
+      fileError: WHY,
+      pageUnread: true,
+      config: { setup: [], run: {} },
+    });
+    expect((await backend().config(hx.repo)).refusal).toBe(WHY);
+    rmSync(path.join(hx.repo, '.shellie.yml'));
+    await expect(hx.h['repos:createConfigFile'](hx.added.id)).rejects.toThrow(
+      WHY,
+    );
+    expect(existsSync(path.join(hx.repo, '.shellie.yml'))).toBe(false);
+  });
+
+  it('Add a repository writes no .shellie.yml when the settings are, or may be, in the project', async () => {
+    const { hx, now } = await gated({ baseBranch: 'develop' });
+    await hx.h['repos:remove'](hx.added.id);
+    rmSync(path.join(hx.repo, '.shellie.yml'));
+    expect(await hx.h['repos:pageState'](hx.repo, 'c1')).toEqual({
+      state: 'settings',
+      base: 'develop',
+    });
+    const add = () => hx.h['repos:add'](hx.repo, { writeConfig: 'base: x\n' });
+    await expect(add()).rejects.toThrow(
+      "webshop's settings come from the project. Shellie does not write a .shellie.yml for it.",
+    );
+    now({ unreadable: WHY });
+    await expect(add()).rejects.toThrow(WHY);
+    expect(existsSync(path.join(hx.repo, '.shellie.yml'))).toBe(false);
+    expect(hx.services.repos.list()).toEqual([]);
+    // Without the file it is added; a repository with no settings there gets its file as before.
+    const added = await hx.h['repos:add'](hx.repo);
+    expect(await hx.h['repos:pageStates']()).toEqual({
+      [added.id]: { state: 'unreadable', reason: WHY },
+    });
+    await hx.h['repos:remove'](added.id);
+    now(null);
+    await add();
+    expect(existsSync(path.join(hx.repo, '.shellie.yml'))).toBe(true);
   });
 });

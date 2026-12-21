@@ -408,6 +408,8 @@ const defaults: FakeHandlers = {
   'usage:costs': () => ({}),
   'repos:list': () => [],
   'repos:githubNames': () => [],
+  'repos:pageState': () => ({ state: 'none' }),
+  'repos:pageStates': () => ({}),
   'repos:inspect': (folder) => ({
     folder,
     remote: null,

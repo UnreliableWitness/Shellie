@@ -541,6 +541,21 @@ export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
   };
 }
 
+/**
+ * Whether a repository page that does not fit its form may still hold settings: it names one of the fields, or its
+ * front matter cannot be told apart from the text (an empty page too, which may have lost them).
+ */
+export function mayHaveSettings(page: string): boolean {
+  const parts = split(page);
+  if (!parts) return true;
+  const front = readFront(page);
+  if (!Array.isArray(front))
+    return SETTINGS_KEYS.some((k) => Object.hasOwn(front.data, k));
+  return new RegExp(`\\b(${SETTINGS_KEYS.join('|')})\\b["']?\\s*:`).test(
+    parts.front,
+  );
+}
+
 // --- Writing --------------------------------------------------------------------------------------------------
 
 /** The front matter keys this module owns, in the order a new page gets them, as plain values. */

@@ -263,7 +263,7 @@ export function planSteps(plan: SetupPlan): SetupStepDef[] {
         plan.restore || plan.skipHome ? 'Restore terminals' : 'Start terminals',
       detail: terminalsDetail(plan.startTerminalsLabel, commands),
     });
-  // Last: it goes away after an accept, and a retry counts the steps before it.
+  // Last, after everything that runs: nothing waits for it, and it goes away after an accept.
   for (const sentence of plan.commandsWait ?? [])
     steps.push({
       kind: 'commands-wait',

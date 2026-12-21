@@ -4,14 +4,29 @@
  * cache (no git while the folder's git settings file is unchanged), the pages are plain file reads.
  */
 import {
+  isPageNameOf,
+  mayHaveSettings,
+  PROJECT_PAGE,
   readRepositoryPage,
+  repositoryDisplayName,
+  repositoryPageStem,
   type PageSettings,
   type RepositoryFacts,
 } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
 import type { Repo } from '../../shared/types';
-import { readShelliePages, type ShelliePages } from '../brain/project/pages';
-import { readRemote, type RemoteUrl } from './remotes';
+import {
+  identityOfPageText,
+  readShelliePages,
+  type ShelliePages,
+} from '../brain/project/pages';
+import { sameName } from './projectTracker';
+import {
+  readRemote,
+  REMOTE_LATE,
+  REMOTE_UNREAD,
+  type RemoteUrl,
+} from './remotes';
 import { pageIdentityOf } from './repoint';
 
 /** How a brain folder's pages are read: `readShelliePages`, or a read several repositories share. */
@@ -87,21 +102,146 @@ export async function repositoryPageOf(
   return named ? (byIdentity.get(named) ?? null) : null;
 }
 
+/** The settings may be on a page Shellie could not read: a plain sentence that names the repository and says why. */
+export type PageUnread = { unreadable: string };
+
+/** What the project says of a repository's settings: the settings, none (null), or that they could not be read. */
+export type PageSettingsRead = PageSettings | null | PageUnread;
+
+export const isPageUnread = (r: PageSettingsRead): r is PageUnread =>
+  r !== null && 'unreadable' in r;
+
+/** A page that has settings, or that may have them and could not be read (`why`, a sentence). */
+type Candidate = {
+  rel: string;
+  /** Null when the page's address cannot be read. */
+  identity: string | null;
+  settings: PageSettings | null;
+  why: string | null;
+};
+
+/** The identity of a page's address, also from the text of a page whose front matter is broken. */
+function identityOfBroken(text: string): string | null {
+  const read = identityOfPageText(text);
+  if (read) return read;
+  const line = /^address:[ \t]*["']?([^\s"']+)/m.exec(text)?.[1];
+  return line ? remoteIdentity(line) : null;
+}
+
+/** Every repository page, in path order, with its settings or why they cannot be read. */
+function candidatesOf(pages: ShelliePages): Candidate[] {
+  const out: Candidate[] = [];
+  for (const [rel, text] of pages.repositories) {
+    const read = readRepositoryPage(text);
+    if (read.ok)
+      out.push({
+        rel,
+        identity: remoteIdentity(read.facts.address),
+        settings: read.facts.settings,
+        why: null,
+      });
+    else
+      out.push({
+        rel,
+        identity: identityOfBroken(text),
+        settings: null,
+        why: mayHaveSettings(text)
+          ? (read.problems[0]?.message ?? 'Its page cannot be read.')
+          : null,
+      });
+  }
+  for (const rel of pages.unread ?? [])
+    if (rel !== PROJECT_PAGE)
+      out.push({
+        rel,
+        identity: null,
+        settings: null,
+        why: 'Its page could not be opened.',
+      });
+  return out.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+}
+
 /**
  * `EffectiveConfigDeps.pageSettings`: the settings on the repository's page in the brain of its connection; null for
- * a repository with no project, a project with no brain here, or no page.
+ * a repository with no project, a project with no brain here, or no page with settings. When a page that could be the
+ * repository's cannot be read, or its remote cannot while some page has settings, that is said (`PageUnread`): the
+ * repository's `.shellie.yml` must not take over then. The pages are read first: without settings on any of them no
+ * git runs.
  */
 export function pageSettingsOf(d: {
   brainDirOf: (connectionId: string) => string | null;
   remoteUrl: RemoteUrl;
   pages?: ReadPages;
-}): (repo: Repo) => Promise<PageSettings | null> {
+  /** How long a remote may take (`readRemote`). */
+  timeoutMs?: number;
+  /** What earlier reads found; shared by the readers of one app, so what one learned helps the others. */
+  known?: KnownPages;
+}): (repo: Repo) => Promise<PageSettingsRead> {
+  const known = d.known ?? new KnownPages();
   return async (repo) => {
     const dir = repo.connectionId ? d.brainDirOf(repo.connectionId) : null;
     if (!dir) return null;
-    return (
-      (await repositoryPageOf(repo, dir, d.remoteUrl, d.pages))?.facts
-        .settings ?? null
+    const unread = (why: string): PageUnread => ({
+      unreadable: `Shellie could not read ${repo.name}'s settings in the project. ${why}`,
+    });
+    const pages = await (d.pages ?? readShelliePages)(dir).catch(() => null);
+    if (!pages || pages.folderUnread)
+      return unread("The brain's pages could not be opened.");
+    const all = candidatesOf(pages);
+    if (!all.some((c) => c.settings || c.why)) return null;
+
+    const remote = await readRemote(
+      { remoteUrl: d.remoteUrl, timeoutMs: d.timeoutMs },
+      repo.path,
     );
+    if (remote.ok) known.identities.set(keyOf(repo), remote.identity);
+    // The folder has no remote, or one no page can have: no page is its. Only a read that failed leaves it open.
+    else if (remote.reason !== REMOTE_UNREAD && remote.reason !== REMOTE_LATE)
+      return null;
+    const identity = remote.ok
+      ? remote.identity
+      : (known.identities.get(keyOf(repo)) ?? repo.acceptedRemote ?? null);
+    if (identity === null) return unread(remote.ok ? '' : remote.reason);
+
+    const answer = (c: Candidate): PageSettingsRead => {
+      if (c.why) return unread(c.why);
+      if (c.settings) known.pages.set(keyOf(repo), c.rel);
+      else known.pages.delete(keyOf(repo));
+      return c.settings;
+    };
+    const own = all.find((c) => c.identity === identity);
+    if (own) return answer(own);
+    if (repo.acceptedRemote === identity) {
+      const named = all.filter(
+        (c) =>
+          c.identity !== null &&
+          sameName(repositoryDisplayName(c.identity), repo.name),
+      );
+      if (new Set(named.map((c) => c.identity)).size === 1)
+        return answer(named[0]);
+    }
+    // A page whose address cannot be read: this repository's when it has its name, or was its page before.
+    const lost = all.find(
+      (c) =>
+        c.why !== null &&
+        c.identity === null &&
+        (isPageNameOf(identity, c.rel) ||
+          known.pages.get(keyOf(repo)) === c.rel ||
+          (repo.acceptedRemote === identity &&
+            endsWithName(repositoryPageStem(c.rel), repo.name))),
+    );
+    return lost?.why ? unread(lost.why) : null;
   };
+}
+
+/** `acme-my-api` ends with the repository name `my-api`. */
+const endsWithName = (stem: string, name: string) =>
+  `-${stem}`.toLowerCase().endsWith(`-${name}`.toLowerCase());
+
+const keyOf = (repo: Repo) => `${repo.id}\0${repo.path}`;
+
+/** The last good remote of each repository, and the page its settings came from, kept in memory. */
+export class KnownPages {
+  readonly identities = new Map<string, string>();
+  readonly pages = new Map<string, string>();
 }

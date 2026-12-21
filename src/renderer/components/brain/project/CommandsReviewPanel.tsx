@@ -8,6 +8,7 @@ import { errorMessage } from '../../../../shared/errors';
 import type { PageSettings } from '../../../../shared/projectPages';
 import { PAGE_FIELD } from '../../../../shared/repoConfig';
 import { api } from '../../../api';
+import { useStore } from '../../../store';
 import { Loading } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { SettingsBeside, type SettingKey } from './SettingValue';
@@ -42,6 +43,7 @@ export function CommandsReviewPanel({
 }) {
   // Undefined while it is read; null when nothing waits.
   const [review, setReview] = useState<CommandsReview | null | undefined>();
+  const notify = useStore((s) => s.notify);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const live = useRef(true);
@@ -70,6 +72,8 @@ export function CommandsReviewPanel({
       trackBrain('project-commands-accept', {
         outcome: r.ok ? 'done' : 'refused',
       });
+      // The panel goes away with the line it is in: what is left to do is said where it stays.
+      if (r.ok && r.note) notify('info', r.note);
       if (!live.current) return;
       if (r.ok) onClose();
       else setRefused(r.reason);

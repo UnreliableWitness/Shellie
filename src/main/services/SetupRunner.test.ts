@@ -1269,6 +1269,19 @@ describe('SetupRunner: reopen with more repos', () => {
     expect(fewer.fromStep).toBe(2);
   });
 
+  it('a command listed twice is left out of a retry only as often as it ran', () => {
+    const steps = planSteps(
+      plan('/r', {
+        skipHome: true,
+        extraRestores: [extra({ commands: ['make', 'make'] })],
+      }),
+    );
+    // The worktree and the first `make` ran; the second failed.
+    expect([...resumeSteps(steps, steps.slice(0, 2)).done]).toEqual([0, 1]);
+    expect(resumeSteps(steps, steps.slice(0, 2)).fromStep).toBe(2);
+    expect(resumeSteps(steps, steps).fromStep).toBe(3);
+  });
+
   it('lists each extra repo after the home and before the terminals', () => {
     const steps = planSteps(
       plan('/r', {

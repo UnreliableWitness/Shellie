@@ -101,6 +101,11 @@ const TaskSetupSchema = z.object({
   openOpencode: z.boolean().optional(),
   /** What the task was given at creation; null on tasks from before it was recorded. */
   summary: SetupSummarySchema.nullable().default(null),
+  /**
+   * The repositories (ids) whose setup commands from the project nobody had accepted here when the task set them up:
+   * they did not run, and a setup run by hand takes what is accepted by then, not `commands`.
+   */
+  waitedRepos: z.array(z.string()).optional(),
 });
 
 /** What a finished task did, captured from git just before its worktree is removed. */

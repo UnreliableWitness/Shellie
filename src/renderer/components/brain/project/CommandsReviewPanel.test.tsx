@@ -6,6 +6,7 @@ import {
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
+import { useStore } from '../../../store';
 import { CommandsWaitLine } from './CommandsReviewPanel';
 
 const waiting: CommandsReview = {
@@ -66,6 +67,22 @@ describe('Review', () => {
     act(() => t.fake.emit('repos:changed', []));
     await waitFor(() =>
       expect(screen.queryByTestId('commands-wait')).toBeNull(),
+    );
+  });
+
+  it('says what is left to do in tasks that are open, where it stays after the panel is gone', async () => {
+    useStore.setState({ notices: [] });
+    const t = setup(waiting, {
+      'project:acceptCommands': () => ({ ok: true, note: 'Run it by hand.' }),
+    });
+    await t.open();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Accept' }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices).toMatchObject([
+        { level: 'info', message: 'Run it by hand.' },
+      ]),
     );
   });
 

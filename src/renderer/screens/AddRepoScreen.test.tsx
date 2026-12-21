@@ -60,6 +60,42 @@ describe('AddRepoScreen', () => {
     expect(screen.queryByText('Get started')).toBeNull();
   });
 
+  it('hides the .shellie.yml choice when the settings come from the project, and writes none', async () => {
+    const { calls } = installFakeApi({
+      'repos:inspect': () => inspection,
+      'repos:pageState': () => ({ state: 'settings', base: null }),
+      'repos:add': () => ({ id: 'r9' }) as never,
+    });
+    render(<AddRepoScreen folder="/src/webshop" />);
+    expect(
+      await screen.findByText('The settings come from the project.'),
+    ).toBeTruthy();
+    expect(calls.find((c) => c.channel === 'repos:pageState')?.args).toEqual([
+      '/src/webshop',
+      'c1',
+    ]);
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByText('Proposed .shellie.yml')).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add repository' }),
+    );
+    await waitFor(() => expect(addCall(calls)).toBeTruthy());
+    expect(addCall(calls)?.args[1]).toEqual({
+      baseBranch: 'develop',
+      connectionId: 'c1',
+    });
+  });
+
+  it('says why when the settings in the project cannot be read, and offers no file', async () => {
+    installFakeApi({
+      'repos:inspect': () => inspection,
+      'repos:pageState': () => ({ state: 'unreadable', reason: 'It broke.' }),
+    });
+    render(<AddRepoScreen folder="/src/webshop" />);
+    expect(await screen.findByText('It broke.')).toBeTruthy();
+    expect(screen.queryByRole('radio')).toBeNull();
+  });
+
   it('says how many secrets it found and adds, then opens the Import page', async () => {
     const { calls } = installFakeApi({
       'repos:inspect': () => ({ ...inspection, secretsFound: 3 }),
