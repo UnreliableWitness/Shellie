@@ -236,3 +236,49 @@ describe('the prompt that makes a bot', () => {
     );
   });
 });
+
+describe('the prompt that makes a bot from a brief', () => {
+  const blocks = {
+    starts: 'closed-work-item' as const,
+    reads: ['work-items' as const, 'brain' as const],
+    writes: ['comment' as const],
+    tags: [],
+    creature: 'angler' as const,
+  };
+  const about = {
+    id: 'new-bot',
+    blocks,
+    custom: true,
+    make: true,
+    brief: true,
+    now: { name: 'Closer', job: 'Say what was learned.', blocks },
+    ask: 'Say what was learned.',
+    quote: null,
+    earlier: [],
+    runs: [],
+    out: '/o',
+    mark: 'm1',
+  };
+  it('gives the brief as what the bot should do, the name to keep, and the parts chosen as a start', () => {
+    const p = askPrompt(about);
+    expect(p).toContain('You help a team make a new bot.');
+    expect(p).toContain('wrote a brief');
+    expect(p).toContain('They named it "Closer": keep that name.');
+    expect(p).toContain(
+      'They chose these parts to start from: it starts when a work item is closed',
+    );
+    expect(p).toContain('<ask-m1>\nSay what was learned.\n</ask-m1>');
+    expect(p).not.toContain('<job-m1>');
+  });
+  it('without a name or a brief, says nothing of either', () => {
+    const p = askPrompt({ ...about, now: { name: '', job: '' } });
+    expect(p).not.toContain('They named it');
+    const plain = askPrompt({
+      ...about,
+      brief: false,
+      now: { name: '', job: '' },
+    });
+    expect(plain).not.toContain('wrote a brief');
+    expect(plain).not.toContain('They chose these parts');
+  });
+});

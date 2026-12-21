@@ -1668,12 +1668,23 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .map(pick);
     },
 
-    'bot:ask': async (project, botId, askText, quoteText) => {
+    'bot:ask': async (project, botId, askText, quoteText, briefed) => {
       const c = connectionOf(project);
+      const brief = briefed === true;
+      if (brief && botId !== NEW_BOT)
+        throw new Error('Only a new bot is filled in from a brief');
       askModel(project, botId);
       const ask = typeof askText === 'string' ? askText.trim() : '';
-      if (ask === '') throw new Error('Type what should change first');
-      if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
+      if (ask === '')
+        throw new Error(
+          brief
+            ? 'Type what the bot should do first'
+            : 'Type what should change first',
+        );
+      if (ask.length > BOT_ASK_MAX)
+        throw new Error(
+          brief ? 'The brief is too long' : 'The ask is too long',
+        );
       const quote =
         (typeof quoteText === 'string'
           ? quoteText.trim().slice(0, BOT_QUOTE_MAX)
@@ -1688,8 +1699,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         const b = scheduler();
         const draft = fitted(await d.drafts.get(project, botId), bot);
         const page = textOf(bot);
-        // The ask is about the bot as the person sees it: their draft when there is one.
-        const now = draft.text ?? page;
+        // The ask is about the bot as the person sees it: their draft when there is one. A brief is its job, also
+        // when the last keys were not kept yet, so Undo brings back what was typed.
+        const now = brief
+          ? { ...(draft.text ?? page), job: ask }
+          : (draft.text ?? page);
         const abort = new AbortController();
         const state: Asking = {
           botId,
@@ -1703,7 +1717,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             if (asks.get(project) !== state) return;
             asks.delete(project);
             const stopped = 'stopped' in end;
-            const changed = end.ok && end.kind === 'changed' ? end.text : null;
+            const made = end.ok && end.kind === 'changed' ? end.text : null;
+            // A name typed before a brief stays as it was typed.
+            const changed =
+              made && brief && now.name.trim() !== ''
+                ? { ...made, name: now.name }
+                : made;
             const row: BotAskRow = {
               id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
               at: new Date(d.now()).toISOString(),
@@ -1758,7 +1777,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   id: bot.id === NEW_BOT ? 'new-bot' : bot.id,
                   blocks: now.blocks ?? blocksOf(bot),
                   custom: bot.kind === 'custom',
-                  make: bot.id === NEW_BOT && now.job === '',
+                  make: bot.id === NEW_BOT && (brief || now.job === ''),
+                  brief,
                   taken: bots.filter((o) => o.id !== bot.id).map((o) => o.name),
                   now,
                   ask,
