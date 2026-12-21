@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { sameText, savedText, type BotText } from '../../shared/botAsk';
+import {
+  BOT_JOB_MAX,
+  sameText,
+  savedText,
+  type BotText,
+} from '../../shared/botAsk';
 import { draftProblems } from '../../shared/botMenu';
 import {
   blockChanges,
@@ -210,6 +215,12 @@ function Editing({
     run(async () => {
       await form.flush();
       await then();
+    });
+  /** Throwing the draft away goes on when what was typed cannot be kept (too long, the bot gone): it is dropped too. */
+  const dropped = (botId: string) =>
+    run(async () => {
+      await form.flush().catch(() => undefined);
+      await api().invoke('bot:draftDrop', project, botId);
     });
   const add = async () => {
     let id: string | null = null;
@@ -457,11 +468,7 @@ function Editing({
                       asking ||
                       (draft === null && !changed && !card.draft?.asks.length)
                     }
-                    onClick={() =>
-                      void flushed(() =>
-                        api().invoke('bot:draftDrop', project, NEW_BOT),
-                      )
-                    }
+                    onClick={() => void dropped(NEW_BOT)}
                   >
                     Start over
                   </button>
@@ -503,11 +510,7 @@ function Editing({
                     type="button"
                     className="btn"
                     disabled={busy || asking || !changed}
-                    onClick={() =>
-                      void flushed(() =>
-                        api().invoke('bot:draftDrop', project, card.bot.id),
-                      )
-                    }
+                    onClick={() => void dropped(card.bot.id)}
                   >
                     Discard
                   </button>
@@ -541,6 +544,7 @@ function JobBox({
         rows={8}
         placeholder="Point out work items that have no acceptance criteria."
         value={text.job}
+        maxLength={BOT_JOB_MAX}
         disabled={disabled}
         onChange={(e) => onChange({ ...text, job: e.target.value })}
       />

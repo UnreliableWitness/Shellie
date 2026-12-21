@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { BotAskRow, BotText } from '../../shared/botAsk';
+import { BOT_JOB_MAX, type BotAskRow, type BotText } from '../../shared/botAsk';
 import { NEW_BOT, type BotBlocks, type BotStart } from '../../shared/bots';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { useStore } from '../store';
@@ -666,6 +666,79 @@ describe('changing a bot that exists', () => {
     );
     expect(callsOf(api.calls, 'bot:draftSave')).toEqual([]);
     expect(went()).toEqual({ kind: 'bot-edit', botId: NEW_BOT });
+  });
+
+  it('Discard and Start over go on when what was typed cannot be kept', async () => {
+    const refuse = () => {
+      throw new Error('That bot is not in the brain');
+    };
+    const api = show(botsView({ bots: [guard] }), {
+      'bot:draftEdit': refuse,
+      'bot:draftDrop': () => undefined,
+    });
+    const first = render(<BotEditScreen botId="scope-guard" />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Name' }),
+      '!',
+    );
+    await click('Discard');
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:draftDrop')).toEqual([['scope-guard']]),
+    );
+    first.unmount();
+
+    const made = show(botsView({ making: drafted() }), {
+      'bot:draftEdit': refuse,
+      'bot:draftDrop': () => undefined,
+    });
+    render(<BotEditScreen botId={NEW_BOT} />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Name' }),
+      '!',
+    );
+    await click('Start over');
+    await waitFor(() =>
+      expect(callsOf(made.calls, 'bot:draftDrop')).toEqual([[NEW_BOT]]),
+    );
+  });
+
+  it('the job box takes no more than a job may hold', async () => {
+    show(botsView({ bots: [guard] }));
+    render(<BotEditScreen botId="scope-guard" />);
+    expect(
+      await screen.findByRole('textbox', { name: '1. What should it do?' }),
+    ).toHaveAttribute('maxLength', String(BOT_JOB_MAX));
+  });
+
+  it('Undo right after typing keeps what was typed first', async () => {
+    const text: BotText = { ...page, job: `${page.job} Shorter.` };
+    const api = show(
+      botsView({
+        bots: [
+          guardCard({
+            draft: {
+              text,
+              base: page,
+              asks: [row({ before: page, after: text })],
+            },
+          }),
+        ],
+      }),
+      { 'bot:draftEdit': () => undefined, 'bot:askUndo': () => undefined },
+    );
+    render(<BotEditScreen botId="scope-guard" />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Name' }),
+      '!',
+    );
+    await click('Undo');
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:askUndo')).toHaveLength(1),
+    );
+    const order = api.calls
+      .map((c) => c.channel)
+      .filter((c) => c === 'bot:draftEdit' || c === 'bot:askUndo');
+    expect(order).toEqual(['bot:draftEdit', 'bot:askUndo']);
   });
 
   it('an ask sent right after typing is about the bot as typed', async () => {

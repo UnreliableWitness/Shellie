@@ -203,7 +203,7 @@ export function BotAsk({
   sendLabel?: string;
   /** Asks to start from: each fills the box, while it is empty and nothing was asked. */
   examples?: string[];
-  /** Keeps what is being typed on a form beside it: the ask is about the bot as it is typed now. */
+  /** Keeps what is being typed on a form beside it: an ask, Undo and Redo are about the bot as it is typed now. */
   flush?: () => Promise<void>;
 }) {
   const bot = card.bot;
@@ -257,7 +257,11 @@ export function BotAsk({
     setError(null);
     try {
       if (channel === 'bot:askStop') await api().invoke(channel, project);
-      else await api().invoke(channel, project, bot.id);
+      else {
+        // What was typed is kept first, or it would come back over what Undo or Redo made.
+        await flush?.();
+        await api().invoke(channel, project, bot.id);
+      }
     } catch (e) {
       setError(botError(e));
     } finally {
