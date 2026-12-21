@@ -20,6 +20,8 @@ import { GitClient } from '../services/GitClient';
 import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
 import { UseFailed } from '../workspaces/useRepository';
+import { TrackerRegistry } from '../trackers/TrackerRegistry';
+import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import {
   brainServices,
   harness,
@@ -50,6 +52,8 @@ const page = (address: string, role: 'work' | 'reference' | 'sample') =>
 async function useSetup(
   o: {
     repoConnection?: boolean;
+    /** A GitHub project (board "Shellie board", offline) in place of the Azure DevOps one. */
+    github?: boolean;
     /** Awaited once a used worktree is stored, before its copies: a use that is running. */
     afterWorktree?: () => Promise<void>;
   } = {},
@@ -99,11 +103,39 @@ async function useSetup(
     },
   });
   routeHealthyOrg(hx.server);
-  const c = await hx.h['connections:save']({
-    organizationUrl: `${hx.server.url}/unreliablewitness`,
-    project: 'Shellie',
-    pat: 'p',
-  });
+  if (o.github)
+    hx.services.trackers = new TrackerRegistry(
+      hx.connections,
+      async () =>
+        new Response('{"message":"Not Found"}', {
+          status: 404,
+        }),
+      async () => ['webshop'],
+      NO_WIKI_CLONES,
+    );
+  const c = o.github
+    ? await hx.connections.save({
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: '',
+        pat: 'gh-token',
+        github: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: {
+            number: 3,
+            id: 'PVT_1',
+            title: 'Shellie board',
+            statusFieldId: null,
+            iterationFieldId: null,
+          },
+        },
+      })
+    : await hx.h['connections:save']({
+        organizationUrl: `${hx.server.url}/unreliablewitness`,
+        project: 'Shellie',
+        pat: 'p',
+      });
   const api = makeRepo('api');
   addOrigin(api);
   writeFileSync(path.join(api, '.env'), 'API=1');
@@ -126,7 +158,7 @@ async function useSetup(
         stateOverrides: {},
       });
     }
-  const brain = await b.add({ connectionId: c.id, project: 'Shellie' });
+  const brain = await b.add({ connectionId: c.id, project: c.project });
   mkdirSync(path.join(brain.path, 'wiki'), { recursive: true });
   writeFileSync(
     path.join(brain.path, 'wiki', 'shellie-repo-acme-docs.md'),
@@ -150,7 +182,19 @@ async function useSetup(
     return { run, lines };
   };
   const task = (id: string) => hx.store.state.tasks.find((t) => t.id === id)!;
-  return { hx, c, api, apiRepo, docs, docsRepo, create, use, task, tel };
+  return {
+    hx,
+    c,
+    api,
+    apiRepo,
+    docs,
+    docsRepo,
+    create,
+    use,
+    task,
+    tel,
+    root,
+  };
 }
 
 describe('handlers: shellie use', () => {
@@ -251,6 +295,32 @@ describe('handlers: shellie use', () => {
       '../api is not a repository of this project. Repositories: api, docs, web, webshop.',
     );
     expect(task(t.id).extraWorkspaces).toEqual([]);
+  });
+
+  it("finds a GitHub task's brain by its connection, not by the issue's repository, and refuses a reference repository", async () => {
+    const { hx, c, docsRepo, create, use } = await useSetup({ github: true });
+    const t = await create({
+      connectionId: c.id,
+      workItem: {
+        id: '4',
+        type: 'Issue',
+        title: 'Login fails',
+        url: null,
+        project: 'webshop',
+      },
+      branch: 'feature/4-login-fails',
+    });
+    expect(t.taskFolder).not.toBeNull();
+    const rows = await hx.h['tasks:projectRepositories'](t.id);
+    expect(rows.find((r) => r.name === 'docs')).toMatchObject({
+      repoId: docsRepo.id,
+      role: 'reference',
+    });
+    expect(rows.find((r) => r.name === 'web')).toMatchObject({ role: 'work' });
+    await expect(use(t.id, 'docs').run).rejects.toThrow(
+      'docs is a reference repository',
+    );
+    await hx.terminals.killAllForTask(t.id);
   });
 
   it('refuses a task made before task folders, and one with no project', async () => {
@@ -517,6 +587,31 @@ describe('handlers: the project repositories for the window', () => {
       here: true,
     });
     expect(await hx.h['project:repositories']('nope')).toEqual([]);
+  });
+
+  it("previews New task's folder: the home in a new task folder for a project, else beside the repository", async () => {
+    const { hx, c, create, task, root } = await useSetup();
+    const project = path.join(root, 'workspaces', 'shellie');
+    expect(await hx.h['tasks:folderPreview'](hx.added.id, null, '14-lcp')).toBe(
+      path.join(project, 'tasks', '14-lcp', 'webshop'),
+    );
+    expect(await hx.h['tasks:folderPreview'](null, c.id, '14-lcp')).toBe(
+      path.join(project, 'tasks', '14-lcp'),
+    );
+    // A name already taken gets the name the task will get.
+    const t = await create();
+    const taken = path.basename(task(t.id).taskFolder!);
+    const next = await hx.h['tasks:folderPreview'](hx.added.id, null, taken);
+    expect(next).not.toBe(path.join(project, 'tasks', taken, 'webshop'));
+    expect(path.dirname(path.dirname(next))).toBe(path.join(project, 'tasks'));
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('previews the folder beside the repository for a repository with no project', async () => {
+    const { hx } = await useSetup({ repoConnection: false });
+    expect(await hx.h['tasks:folderPreview'](hx.added.id, null, 'x')).toBe(
+      path.join(`${hx.added.path}.worktrees`, 'x'),
+    );
   });
 
   it('gives a task with no project no repositories', async () => {

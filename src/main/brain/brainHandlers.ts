@@ -149,6 +149,7 @@ import {
   connectionProject,
   contextBrain,
   taskBrainOf,
+  connectionIsGithub,
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
@@ -1098,6 +1099,7 @@ export function createBrainHandlers(
     return { ...b, sharing };
   };
   const projectOf = (id: string) => connectionProject(d.connections, id);
+  const isGithub = (id: string) => connectionIsGithub(d.connections, id);
   /** How many commits the server, or the Teams folder, does not have yet. */
   const waitingToSend = async (b: Brain): Promise<number> => {
     if (!isFolderHome(b.sharing)) return unsentCount(d.git, b.path);
@@ -1323,12 +1325,14 @@ export function createBrainHandlers(
         taskConnectionId(task, d.repos()),
         task.workItem?.project,
         projectOf,
+        isGithub,
       );
       return b ? view(b) : null;
     },
     'brain:forNewTask': async (connectionId, project) =>
-      contextBrain(taskBrainOf(d.brains, connectionId, project, projectOf))
-        ?.name ?? null,
+      contextBrain(
+        taskBrainOf(d.brains, connectionId, project, projectOf, isGithub),
+      )?.name ?? null,
     'brain:create': async (input) => {
       const name = input.name.trim();
       if (!name) throw new Error('A brain needs a name');

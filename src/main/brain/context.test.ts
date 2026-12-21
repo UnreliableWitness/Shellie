@@ -15,6 +15,7 @@ import {
   contextBrain,
   contextSection,
   taskBrainOf,
+  connectionIsGithub,
   withoutContext,
 } from './context';
 import type { BrainStore } from './BrainStore';
@@ -90,7 +91,7 @@ describe('brain context', () => {
     const connections = {
       get: (id: string) => {
         if (id !== 'c1') throw new Error('No connection');
-        return { project: 'Hub' };
+        return { project: 'Hub' as string, provider: 'azure-devops' };
       },
     };
     const projectOf = (id: string) => connectionProject(connections, id);
@@ -103,6 +104,17 @@ describe('brain context', () => {
       expect(taskBrainOf(brains, 'c1', '', projectOf)).toBe(hub);
       expect(taskBrainOf(brains, 'c1', null, projectOf)).toBe(hub);
       expect(taskBrainOf(brains, 'c1', undefined, projectOf)).toBe(hub);
+    });
+
+    it("a GitHub task has its connection's brain, whatever repository its work item is in", () => {
+      const github = (id: string) => id === 'c1';
+      expect(taskBrainOf(brains, 'c1', 'Acme', projectOf, github)).toBe(hub);
+      expect(taskBrainOf(brains, 'c1', null, projectOf, github)).toBe(hub);
+      expect(
+        connectionIsGithub({ get: () => ({ provider: 'github' }) }, 'g'),
+      ).toBe(true);
+      expect(connectionIsGithub(connections, 'c1')).toBe(false);
+      expect(connectionIsGithub(connections, 'gone')).toBe(false);
     });
 
     it('a removed connection or no connection gives no brain', () => {

@@ -168,6 +168,7 @@ const defaults: FakeHandlers = {
   'brain:forNewTask': () => null,
   'project:repositories': () => [],
   'tasks:projectRepositories': () => [],
+  'tasks:folderPreview': () => '',
   'brain:pickFolder': () => null,
   'brain:wikis': () => [],
   'brain:wikiPages': () => [],

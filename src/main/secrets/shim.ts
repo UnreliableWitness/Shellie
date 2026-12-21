@@ -24,6 +24,10 @@ if [ "$verb" != run ] && [ "$verb" != use ]; then
 fi
 shift
 if [ -z "\${SHELLIE_RUN_URL-}" ] || [ -z "\${SHELLIE_RUN_TOKEN-}" ]; then
+  if [ "\${SHELLIE_RUN_DOWN-}" = 1 ]; then
+    echo 'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.' >&2
+    exit 1
+  fi
   echo "shellie $verb works in an agent tab that Shellie started" >&2
   exit 1
 fi
@@ -121,6 +125,7 @@ function Fail([string]$message, [int]$code = 1) {
 $verb = if ($args.Count -ge 1) { [string]$args[0] } else { '' }
 if ($verb -ne 'run' -and $verb -ne 'use') { Fail 'Usage: shellie run <name> [-- args...] | shellie use <repo>' 2 }
 if (-not $env:SHELLIE_RUN_URL -or -not $env:SHELLIE_RUN_TOKEN) {
+  if ($env:SHELLIE_RUN_DOWN -eq '1') { Fail 'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.' }
   Fail "shellie $verb works in an agent tab that Shellie started"
 }
 $url = $env:SHELLIE_RUN_URL
@@ -228,7 +233,11 @@ export async function writeShims(dir: string): Promise<void> {
   }
 }
 
-/** Agent tabs only: where `shellie run` goes, the task's token, and the shim first on PATH. Others get nothing. */
+/**
+ * Agent tabs only: where `shellie run` goes, the task's token, and the shim first on PATH. Others get nothing. While
+ * the receiver is not listening (another program holds its port) the tab gets no link and no token, which would go to
+ * that program, but `SHELLIE_RUN_DOWN=1` so the shim can say why.
+ */
 export function agentRunEnv(
   kind: TerminalDef['kind'],
   o: {
@@ -237,9 +246,16 @@ export function agentRunEnv(
     shimDir: string;
     env: Record<string, string | undefined>;
     delimiter?: string;
+    /** Whether the receiver listens on the URL's port now; absent counts as listening. */
+    listening?: boolean;
   },
 ): Record<string, string> {
   if (!isAgentKind(kind)) return {};
+  if (o.listening === false)
+    return {
+      SHELLIE_RUN_DOWN: '1',
+      ...withShimPath(o.env, o.shimDir, o.delimiter),
+    };
   return {
     SHELLIE_RUN_URL: o.url,
     SHELLIE_RUN_TOKEN: o.token,

@@ -345,6 +345,7 @@ import {
   connectionProject,
   contextBrain,
   taskBrainOf,
+  connectionIsGithub,
   withoutContext,
   closeLine,
 } from '../brain/context';
@@ -1547,12 +1548,19 @@ export function createHandlers(s: Services): Handlers {
    * (no network).
    */
   const projectOf = (id: string) => connectionProject(s.connections, id);
+  const isGithub = (id: string) => connectionIsGithub(s.connections, id);
   const summaryBrain = (
     connectionId: string | null,
     workItem: WorkItemRef | null,
   ): string | null =>
     contextBrain(
-      taskBrainOf(brain.store, connectionId, workItem?.project, projectOf),
+      taskBrainOf(
+        brain.store,
+        connectionId,
+        workItem?.project,
+        projectOf,
+        isGithub,
+      ),
     )?.name ?? null;
   /**
    * The brain of a task's work item project (else its connection's: for refs from before the project was stored,
@@ -1564,6 +1572,7 @@ export function createHandlers(s: Services): Handlers {
       taskConnectionId(task, s.repos.list()),
       task.workItem?.project,
       projectOf,
+      isGithub,
     );
 
   /** Finished tasks' worktree folders a process still held at Finish, retried until they are gone (#115). */
@@ -2834,6 +2843,7 @@ export function createHandlers(s: Services): Handlers {
         connectionId,
         (typeof learned === 'string' && learned) || task.workItem?.project,
         projectOf,
+        isGithub,
       ),
     );
     return b ? { id: b.id, name: b.name, path: b.path } : undefined;
@@ -3786,7 +3796,7 @@ export function createHandlers(s: Services): Handlers {
    * repository's; null for neither, or one that is gone.
    */
   const taskConnectionFor = (
-    input: CreateTaskInput,
+    input: Pick<CreateTaskInput, 'connectionId'>,
     repo: Repo | null,
   ): string | null =>
     [input.connectionId, repo?.connectionId].find(
@@ -3808,6 +3818,19 @@ export function createHandlers(s: Services): Handlers {
     connectionId: string | null,
     slug: string,
   ): Promise<{ folder: string; key: string } | null> => {
+    const folder = await freeTaskFolder(connectionId, slug);
+    if (!folder) return null;
+    // No await since `freeTaskFolder` read what is taken: the reservation is seen by every create that reads it after.
+    const key = `${TASK_FOLDER_KEY}${folder}`;
+    creating.add(key);
+    return { folder, key };
+  };
+
+  /** The task folder a new task of `connectionId` would get now, reserving nothing; null for no project. */
+  const freeTaskFolder = async (
+    connectionId: string | null,
+    slug: string,
+  ): Promise<string | null> => {
     if (!connectionId || !s.projectFolder) return null;
     const project = await s.projectFolder(connectionId);
     if (!project) return null;
@@ -3826,15 +3849,11 @@ export function createHandlers(s: Services): Handlers {
           : [],
       ),
     ]);
-    const folder = taskFolderPath(
+    return taskFolderPath(
       path.dirname(path.dirname(project)),
       path.basename(project),
       taskFolderName(slug, taken),
     );
-    // No await since `taken` was read: the reservation is seen by every create that reads it after.
-    const key = `${TASK_FOLDER_KEY}${folder}`;
-    creating.add(key);
-    return { folder, key };
   };
 
   /**
@@ -5402,6 +5421,20 @@ export function createHandlers(s: Services): Handlers {
       };
     },
 
+    'tasks:folderPreview': async (repoId, connectionId, slug) => {
+      const repo = repoId ? s.repos.get(repoId) : null;
+      const folder = await freeTaskFolder(
+        taskConnectionFor({ connectionId }, repo),
+        slug,
+      );
+      if (folder)
+        return repo
+          ? path.join(folder, taskRepositoryFolderName(repo.name, new Set()))
+          : folder;
+      return repo
+        ? path.join(worktreeRoot(repo.path), slug)
+        : path.join(brain.userData, 'scratch', slug);
+    },
     'tasks:list': listTasks,
     'tasks:create': async (input) => {
       if (input.repoId === null) return createWithoutRepo(input);

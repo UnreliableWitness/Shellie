@@ -2324,6 +2324,9 @@ async function boot(): Promise<void> {
           ...(shimsReady
             ? agentRunEnv(def.kind, {
                 url: `http://127.0.0.1:${port}/v1/run`,
+                // Down only once a bind failed: before the first start the receiver is about to listen.
+                listening:
+                  receiver.status.listening || receiver.status.error === null,
                 token: runs.tokenFor(ctx.taskId),
                 shimDir,
                 env: process.env,

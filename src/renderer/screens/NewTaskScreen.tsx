@@ -279,7 +279,25 @@ export function NewTaskScreen({
     label.trim() || workItem?.id
       ? taskSlug(workItem && workItem.id ? workItem : null, label)
       : '...';
-  const folder = config ? `${config.worktreeRoot}/${slug}` : '';
+  // Where main will make the task (a project's task folder, else beside the repository); the old layout until it answers.
+  const [placed, setPlaced] = useState<string | null>(null);
+  const previewSlug = slug === '...' ? null : slug;
+  useEffect(() => {
+    let live = true;
+    setPlaced(null);
+    if (!repoId || !previewSlug) return;
+    void api()
+      .invoke('tasks:folderPreview', repoId, null, previewSlug)
+      .then((p) => {
+        if (live) setPlaced(p || null);
+      })
+      // Without an answer the line keeps the layout beside the repository.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [repoId, previewSlug]);
+  const folder = placed ?? (config ? `${config.worktreeRoot}/${slug}` : '');
   const baseOptions = config
     ? [`origin/${config.config.base}`, config.config.base]
     : [];

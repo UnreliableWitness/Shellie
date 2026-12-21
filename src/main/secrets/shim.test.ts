@@ -67,6 +67,9 @@ describe('shim text', () => {
     expect(SHIM_PS1).toContain("$status -eq '400'");
     expect(SHIM_PS1).toContain('"repo@$repoFile"');
     expect(SHIM_PS1).toContain('shellie $verb works in an agent tab');
+    expect(SHIM_PS1).toContain(
+      "if ($env:SHELLIE_RUN_DOWN -eq '1') { Fail 'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.' }",
+    );
   });
 
   it('sh: the use verb posts repo to the use route', () => {
@@ -119,6 +122,15 @@ describe('agentRunEnv', () => {
         SHELLIE_RUN_TOKEN: 'tok',
         PATH: '/data/bin:/usr/bin',
       });
+  });
+  it('gives agent tabs no link and no token while the receiver is not listening, and says so', () => {
+    expect(agentRunEnv('claude', { ...o, listening: false })).toEqual({
+      SHELLIE_RUN_DOWN: '1',
+      PATH: '/data/bin:/usr/bin',
+    });
+    expect(agentRunEnv('claude', { ...o, listening: true })).toMatchObject({
+      SHELLIE_RUN_TOKEN: 'tok',
+    });
   });
   it('gives other tabs none of it', () => {
     for (const kind of ['shell', 'run'] as const)
@@ -351,6 +363,23 @@ describe.skipIf(process.platform === 'win32')('sh shim against Shellie', () => {
       "This task's link to Shellie expired. Restart the agent tab.\n",
     );
     expect(r.code).toBe(1);
+  });
+
+  it('says the port is taken when Shellie gave the tab no link because its receiver is not listening', async () => {
+    for (const verb of [
+      ['run', 'dev'],
+      ['use', 'api'],
+    ]) {
+      const r = await shim(verb, {
+        SHELLIE_RUN_URL: '',
+        SHELLIE_RUN_TOKEN: '',
+        SHELLIE_RUN_DOWN: '1',
+      });
+      expect(r.stderr).toBe(
+        'Shellie cannot take commands from this tab: its local port is used by another program. See Settings.\n',
+      );
+      expect(r.code).toBe(1);
+    }
   });
 
   it('use: explains itself outside an agent tab', async () => {

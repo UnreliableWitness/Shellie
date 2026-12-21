@@ -407,6 +407,27 @@ describe('NewTaskScreen', () => {
     expect(within(panel).getByText('New task')).toBeInTheDocument();
   });
 
+  it("shows the folder main says the task will be made in: the task folder's home for a project", async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (repoId, _connectionId, slug) =>
+        `/data/workspaces/shop/tasks/${slug}/${repoId === 'r1' ? 'webshop' : '?'}`,
+    });
+    render(<NewTaskScreen />);
+    await userEvent.type(screen.getByLabelText('Work item id'), '7');
+    await userEvent.type(screen.getByLabelText('Title'), 'Fix it');
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix-it/webshop'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('/src/webshop.worktrees/7-fix-it'),
+    ).not.toBeInTheDocument();
+    expect(calls).toContainEqual({
+      channel: 'tasks:folderPreview',
+      args: ['r1', null, '7-fix-it'],
+    });
+  });
+
   it('keeps Create outside the part of the panel that scrolls, and the folder whole in its title', async () => {
     installFakeApi({ 'repos:config': () => config });
     render(<NewTaskScreen />);
