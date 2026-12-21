@@ -88,3 +88,23 @@ export function opencodePermission(paths: string[]): {
       for (const c of PRINTERS) bash[`${c} ${quoted(p)}*`] = 'deny';
   return { read, bash };
 }
+
+/** A folder without trailing separators (`C:\` keeps its root). */
+const bare = (folder: string) => folder.replace(/(?<=[^\\/:])[\\/]+$/, '');
+
+/**
+ * Claude Code `permissions.deny` rules that keep its edit tools out of each folder: `Edit(//<posix>/**)`, escaped as
+ * `denyRulesFor` escapes a Read path (Claude's Edit rule covers Write and NotebookEdit too).
+ */
+export function editDenyRulesFor(folders: string[]): string[] {
+  return folders.map((f) => `Edit(/${gitignoreEscape(posix(bare(f)))}/**)`);
+}
+
+/** OpenCode `permission.edit` entries for the same folders: absolute globs on forward slashes. */
+export function opencodeEditPermission(
+  folders: string[],
+): Record<string, 'deny'> {
+  const edit: Record<string, 'deny'> = {};
+  for (const f of folders) edit[`${bare(f).replace(/\\/g, '/')}/**`] = 'deny';
+  return edit;
+}

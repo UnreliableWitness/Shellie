@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Connection, Task, Workspace } from '../../shared/types';
 import { hasNoRepo, HOME_ID } from '../../shared/workspaces';
 import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
-import { isFile } from '../fsRetry';
+import { isFile, pathExists } from '../fsRetry';
 import { isInside, samePath } from '../paths';
 import { connectionForRemote } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
@@ -240,11 +240,27 @@ export class WorkspaceDetector {
     }
   }
 
-  /** Worktrees on the task branch in registered repos and their sibling repos. */
+  /**
+   * Worktrees on the task branch in registered repos and their sibling repos, and in the task's task folder (a
+   * worktree there is no sibling of its repository, which Shellie may not know).
+   */
   private async fromBranch(task: Task): Promise<Candidate[]> {
     const registered = this.d.repos.list().map((r) => r.path);
     const siblings = await siblingRepos(registered);
-    return scanBranch(this.d.git, [...registered, ...siblings], task.branch);
+    const scanned = await scanBranch(
+      this.d.git,
+      [...registered, ...siblings],
+      task.branch,
+    );
+    const inFolder = task.taskFolder
+      ? await inTaskFolder(this.d.git, task.taskFolder, task.branch)
+      : [];
+    return [
+      ...scanned,
+      ...inFolder.filter(
+        (c) => !scanned.some((o) => samePath(o.worktreePath, c.worktreePath)),
+      ),
+    ];
   }
 
   private async noteMainCheckout(taskId: string, c: Candidate): Promise<void> {
@@ -319,4 +335,32 @@ async function sessionFiles(
   const files = folders.map((f) => path.join(f, `${sessionId}.jsonl`));
   const present = await Promise.all(files.map(isFile));
   return files.filter((_, i) => present[i]);
+}
+
+/** The worktrees on `branch` directly inside a task folder; none when it cannot be read. */
+async function inTaskFolder(
+  git: GitClient,
+  folder: string,
+  branch: string,
+): Promise<Candidate[]> {
+  let names: string[];
+  try {
+    names = (await fs.readdir(folder, { withFileTypes: true }))
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+  const out: Candidate[] = [];
+  for (const name of names) {
+    const dir = path.join(folder, name);
+    if (!(await pathExists(path.join(dir, '.git')))) continue;
+    try {
+      const c = await resolveCandidate(git, dir);
+      if (c?.branch === branch) out.push(c);
+    } catch {
+      // an odd folder costs only itself
+    }
+  }
+  return out;
 }

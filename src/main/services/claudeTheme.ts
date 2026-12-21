@@ -138,23 +138,36 @@ function pruneDenyFiles(dir: string, keep: string): void {
 /**
  * The one settings file a Claude Code tab passes with --settings: the theme (null for a custom one) and, when the
  * task has untracked secret files, `permissions.deny` rules for them (secrets feature). Without rules it is the
- * theme file as before, byte for byte; null when there is neither. The file name carries a hash of the rules, so
- * tasks with different files never share one.
+ * theme file as before, byte for byte; null when there is neither. A task in a task folder also gets
+ * `permissions.additionalDirectories` (the folders its agents may read). The file name carries a hash of the rules
+ * and folders, so tasks with different ones never share one.
  */
 export function claudeSettingsFile(
   dir: string,
-  opts: { theme?: string | null; deny?: string[] },
+  opts: {
+    theme?: string | null;
+    deny?: string[];
+    additionalDirectories?: string[];
+  },
 ): string | null {
   const deny = opts.deny ?? [];
-  if (deny.length === 0)
+  const dirs = opts.additionalDirectories ?? [];
+  if (deny.length === 0 && dirs.length === 0)
     return opts.theme ? claudeThemeSettingsFile(dir, opts.theme) : null;
+  // Without extra folders the hash is of the rules alone, as before they existed.
   const hash = createHash('sha256')
-    .update(JSON.stringify(deny))
+    .update(JSON.stringify(dirs.length > 0 ? { deny, dirs } : deny))
     .digest('hex')
     .slice(0, 10);
   return writeSettings(
     path.join(dir, `claude-settings-${opts.theme ?? 'custom'}-${hash}.json`),
-    { ...(opts.theme ? { theme: opts.theme } : {}), permissions: { deny } },
+    {
+      ...(opts.theme ? { theme: opts.theme } : {}),
+      permissions: {
+        ...(deny.length > 0 ? { deny } : {}),
+        ...(dirs.length > 0 ? { additionalDirectories: dirs } : {}),
+      },
+    },
     dir,
   );
 }

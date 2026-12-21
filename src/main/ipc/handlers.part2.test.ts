@@ -31,6 +31,7 @@ import {
   testPlatform,
   writeLineCmd,
 } from '../test-helpers/shell';
+import { editDenyRulesFor } from '../secrets/deny';
 import { createHandlers, type Services } from './handlers';
 import {
   allTerminals,
@@ -133,7 +134,7 @@ describe('handlers: Claude Code sessions', () => {
     const envCtx: { kind: string; denyPaths?: string[] }[] = [];
     const hx = await harness(fakeCrypto(), {
       platform,
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -626,7 +627,7 @@ describe('handlers: reopen a finished task', () => {
     const hx = await finished(
       { removeWorktree: false, deleteBranch: false },
       {
-        claudeThemeSettings: (deny) => {
+        claudeThemeSettings: ({ deny }) => {
           denies.push(deny ?? []);
           return null;
         },
@@ -678,7 +679,7 @@ describe('handlers: reopen a finished task', () => {
           throw new Error('boom');
         },
       },
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -719,7 +720,7 @@ describe('handlers: reopen a finished task', () => {
           return '/nonexistent/none';
         },
       },
-      claudeThemeSettings: (deny) => {
+      claudeThemeSettings: ({ deny }) => {
         denies.push(deny ?? []);
         return null;
       },
@@ -1917,10 +1918,13 @@ describe('handlers: a task without a repo (#225)', () => {
 
 describe('handlers: task folders (project step 3)', () => {
   /** A data folder whose projects are `workspaces/shellie` and `workspaces/other`, two connections, the repo on the first. */
-  async function folderSetup(o: { repoConnection?: boolean } = {}) {
+  async function folderSetup(
+    o: { repoConnection?: boolean; over?: Partial<Services> } = {},
+  ) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-root-'));
     const projectOf = new Map<string, string>();
     const hx = await harness(fakeCrypto(), {
+      ...o.over,
       dataRoot: root,
       projectFolder: async (connectionId) => {
         const name = projectOf.get(connectionId);
@@ -2143,6 +2147,97 @@ describe('handlers: task folders (project step 3)', () => {
     expect(existsSync(path.join(t.worktreePath, '.shellie', 'task.md'))).toBe(
       true,
     );
+    await hx.terminals.killAllForTask(t.id);
+  });
+  /** A task-folder setup whose Claude and OpenCode tabs are recorded: flags, settings asked for and OpenCode's env. */
+  async function agentSetup(o: { repoConnection?: boolean } = {}) {
+    const base = testPlatform();
+    const calls: { flags: string[] }[] = [];
+    const settings: { deny?: string[]; additionalDirectories?: string[] }[] =
+      [];
+    const envCtx: {
+      kind: string;
+      folders?: { read: string[]; denyEdit: string[] };
+    }[] = [];
+    const setup = await folderSetup({
+      ...o,
+      over: {
+        platform: {
+          ...base,
+          claudeCommand: (_prompt: string | null, flags: string[] = []) => {
+            calls.push({ flags });
+            return base.runCommand(echoCmd('claude'));
+          },
+        },
+        claudeThemeSettings: (x) => {
+          settings.push(x);
+          return '/cfg/claude-settings.json';
+        },
+        terminalEnv: (def, ctx) => {
+          envCtx.push({ kind: def.kind, ...ctx });
+          return {};
+        },
+      },
+    });
+    return { ...setup, calls, settings, envCtx };
+  }
+
+  it("lets a task folder's agents read the task folder, repos/ and own folders, and edit only the task folder", async () => {
+    const { hx, root, create, calls, settings, envCtx } = await agentSetup();
+    const repos = path.join(root, 'workspaces', 'shellie', 'repos');
+    mkdirSync(repos, { recursive: true });
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const claude = hx.store.state.tasks[0].terminals.find(
+      (x) => x.kind === 'claude',
+    )!;
+    await hx.h['terminals:restart'](claude.id);
+    const asked = settings.at(-1)!;
+    const own = hx.added.path;
+    expect(asked.additionalDirectories).toEqual([t.taskFolder, repos, own]);
+    expect(asked.deny).toEqual(
+      expect.arrayContaining(editDenyRulesFor([repos, own])),
+    );
+    expect(asked.deny!.some((r) => r.includes(t.taskFolder!))).toBe(false);
+    expect(calls.at(-1)!.flags).toContain('--settings');
+    expect(calls.at(-1)!.flags).not.toContain('--add-dir');
+    // OpenCode gets the same folders through its config.
+    const oc = envCtx.filter((c) => c.kind === 'opencode').at(-1);
+    expect(oc?.folders).toEqual({
+      read: [t.taskFolder, repos, own],
+      denyEdit: [repos, own],
+    });
+    expect(envCtx.find((c) => c.kind === 'shell')?.folders).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a worktree made in the task folder after the tab started is inside a folder Claude may read', async () => {
+    const { hx, create, settings } = await agentSetup();
+    const { t } = await create({ startClaude: true });
+    const later = path.join(t.taskFolder!, 'api');
+    const api = makeRepo('api');
+    git(api, 'worktree', 'add', '-q', '-b', t.branch, later);
+    expect(
+      settings
+        .at(-1)!
+        .additionalDirectories!.some((d) => later.startsWith(d + path.sep)),
+    ).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("gives an old task's tab today's flags and settings, without folders", async () => {
+    const { hx, create, calls, settings, envCtx } = await agentSetup({
+      repoConnection: false,
+    });
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    expect(t.taskFolder).toBeNull();
+    expect(settings.every((x) => !('additionalDirectories' in x))).toBe(true);
+    expect(calls.at(-1)!.flags).toEqual([
+      '--session-id',
+      expect.any(String),
+      '--settings',
+      '/cfg/claude-settings.json',
+    ]);
+    expect(envCtx.every((c) => c.folders === undefined)).toBe(true);
     await hx.terminals.killAllForTask(t.id);
   });
 });

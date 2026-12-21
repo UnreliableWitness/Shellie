@@ -47,7 +47,12 @@ import {
   storedNames,
   trackedIn,
 } from '../secrets/status';
-import { denyRulesFor, denyTargets, inWorktree } from '../secrets/deny';
+import {
+  denyRulesFor,
+  denyTargets,
+  editDenyRulesFor,
+  inWorktree,
+} from '../secrets/deny';
 import {
   buildImportPlan,
   importSecrets,
@@ -143,7 +148,7 @@ import {
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
-import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
+import { folderPaths, isInside, samePath, toRel, worktreeRoot } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import {
   CostServerError,
@@ -460,6 +465,8 @@ export type Services = {
       denyPaths?: string[];
       brainDir?: string;
       worktrees?: string[];
+      /** A task-folder task's folders: those its agents may read, and those they may not edit. */
+      folders?: { read: string[]; denyEdit: string[] };
       context?: string;
       /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
       brainAgent?: OpencodeBrainAgent;
@@ -541,9 +548,14 @@ export type Services = {
   /**
    * The settings file Claude Code tabs pass with --settings to pick a theme that suits the scheme on screen
    * (main: claudeTheme.ts), null to leave the user's theme; absent in tests. `deny`: Claude Code permission rules
-   * for the task's untracked secret files, merged into the same file.
+   * for the task's untracked secret files (and, in a task folder, the folders it may not edit), merged into the
+   * same file. `additionalDirectories`: the folders a task-folder task's agents may read (never on the command
+   * line, for Windows' command line length).
    */
-  claudeThemeSettings?: (deny?: string[]) => string | null;
+  claudeThemeSettings?: (o: {
+    deny?: string[];
+    additionalDirectories?: string[];
+  }) => string | null;
   /**
    * The plugin folder that gives a Claude Code tab the brain agent of this brain (`--plugin-dir`); null when it
    * could not be written. Absent in most tests: the tab then starts without the agent.
@@ -1830,6 +1842,45 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
+   * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
+   * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
+   * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
+   * task folder stays readable. A folder that holds the task folder is never denied (a data folder inside a checkout).
+   */
+  const taskFolderAccess = (
+    task: Task,
+  ): { read: string[]; denyEdit: string[] } | null => {
+    const folder = task.taskFolder;
+    if (!folder) return null;
+    const connectionId =
+      task.connectionId ??
+      (task.repoId ? (s.repos.find(task.repoId)?.connectionId ?? null) : null);
+    const workspaceRepos = new Set(activeWorkspaces(task).map((w) => w.repoId));
+    const own = s.repos
+      .list()
+      .filter(
+        (r) =>
+          !r.managed &&
+          ((connectionId && r.connectionId === connectionId) ||
+            workspaceRepos.has(r.id)),
+      )
+      .map((r) => r.path);
+    const unique = (list: string[]) =>
+      list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
+    const denyEdit = unique([
+      path.join(path.dirname(path.dirname(folder)), 'repos'),
+      ...own,
+    ]).filter((d) => !isInside(d, folder));
+    const outside = activeWorkspaces(task)
+      .map((w) => w.worktreePath)
+      .filter((p) => !isInside(folder, p) && existsSync(p));
+    return {
+      read: unique([folder, ...denyEdit.filter(existsSync), ...outside]),
+      denyEdit,
+    };
+  };
+
+  /**
    * Claude Code starts with the task in its system prompt and waits for the user. Resuming continues the tab's own
    * session, starts it again when the user never sent a message (nothing was saved), or continues the latest
    * session in the worktree for tabs from before session ids.
@@ -1847,10 +1898,14 @@ export function createHandlers(s: Services): Handlers {
     )?.agentCommands;
     if (def.kind === 'claude') {
       const cwd = terminalWorkspace(task, def).worktreePath;
-      const dirs = activeWorkspaces(task)
-        // A folder removed by hand would make Claude refuse to start.
-        .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
-        .flatMap((w) => ['--add-dir', w.worktreePath]);
+      // A task folder's folders go in the settings file instead of a flag per workspace.
+      const folders = taskFolderAccess(task);
+      const dirs = folders
+        ? []
+        : activeWorkspaces(task)
+            // A folder removed by hand would make Claude refuse to start.
+            .filter((w) => w.worktreePath !== cwd && existsSync(w.worktreePath))
+            .flatMap((w) => ['--add-dir', w.worktreePath]);
       const b = brainToRead(task);
       if (b) dirs.push('--add-dir', b.path);
       // The brain agent: a question about the project is answered in a conversation of its own.
@@ -1858,8 +1913,16 @@ export function createHandlers(s: Services): Handlers {
       const plugin =
         b && !own?.claude?.trim() ? (s.brainAgentPlugin?.(b) ?? null) : null;
       if (plugin) dirs.push('--plugin-dir', plugin);
+      const deny = denyRulesFor(denyPaths);
       const themeFile =
-        s.claudeThemeSettings?.(denyRulesFor(denyPaths)) ?? null;
+        s.claudeThemeSettings?.(
+          folders
+            ? {
+                deny: [...deny, ...editDenyRulesFor(folders.denyEdit)],
+                additionalDirectories: folders.read,
+              }
+            : { deny },
+        ) ?? null;
       const theme = themeFile ? ['--settings', themeFile] : [];
       if (resume && !def.sessionId)
         return s.platform.claudeCommand(
@@ -2097,6 +2160,7 @@ export function createHandlers(s: Services): Handlers {
             )
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
+      const folders = def.kind === 'opencode' ? taskFolderAccess(task) : null;
       started = s.terminals.spawn({
         id: def.id,
         taskId: task.id,
@@ -2114,7 +2178,9 @@ export function createHandlers(s: Services): Handlers {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
-            ...(brainDir ? { brainDir, worktrees: folderPaths(cwd) } : {}),
+            ...(brainDir || folders ? { worktrees: folderPaths(cwd) } : {}),
+            ...(brainDir ? { brainDir } : {}),
+            ...(folders ? { folders } : {}),
             ...(brain
               ? {
                   brainAgent: {
@@ -3493,7 +3559,7 @@ export function createHandlers(s: Services): Handlers {
       try {
         const settings =
           deny.length > 0
-            ? (s.claudeThemeSettings?.(denyRulesFor(deny)) ?? null)
+            ? (s.claudeThemeSettings?.({ deny: denyRulesFor(deny) }) ?? null)
             : null;
         const out = await runAgent(
           s.platform.claudeCommand(null, [

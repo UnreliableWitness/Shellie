@@ -1690,11 +1690,13 @@ async function boot(): Promise<void> {
         })
         .catch(() => undefined);
     }, 5_000);
-    const claudeSettings = (deny?: string[]): string | null => {
+    const claudeSettings = (
+      o: { deny?: string[]; additionalDirectories?: string[] } = {},
+    ): string | null => {
       try {
         return claudeSettingsFile(path.join(userData, 'claude'), {
           theme: claudeThemeFor(readClaudeTheme(), scheme()),
-          deny,
+          ...o,
         });
       } catch (e) {
         console.error('[terminals] could not write the Claude theme file', e);
@@ -2325,14 +2327,18 @@ async function boot(): Promise<void> {
             ctx.brainDir,
             ctx.worktrees,
             ctx.brainAgent,
+            ctx.folders,
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (
             process.env.OPENCODE_CONFIG_CONTENT &&
-            (ctx.denyPaths?.length || ctx.brainDir || opencodePluginReady)
+            (ctx.denyPaths?.length ||
+              ctx.brainDir ||
+              ctx.folders ||
+              opencodePluginReady)
           )
             console.warn(
-              `[terminals] OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode starts without Shellie's config (${lostConfig(ctx.denyPaths?.length ?? 0, Boolean(ctx.brainDir))})`,
+              `[terminals] OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode starts without Shellie's config (${lostConfig(ctx.denyPaths?.length ?? 0, Boolean(ctx.brainDir), Boolean(ctx.folders))})`,
             );
         }
         return env;

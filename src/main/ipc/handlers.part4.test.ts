@@ -397,7 +397,7 @@ describe('handlers: finish with a pull request', () => {
     it('denies Claude the secret files and masks stored values in the prompt and the text', async () => {
       const deny: string[][] = [];
       const hx = await prHarness(undefined, undefined, {
-        claudeThemeSettings: (d) => {
+        claudeThemeSettings: ({ deny: d }) => {
           deny.push(d ?? []);
           return '/settings/claude-deny.json';
         },

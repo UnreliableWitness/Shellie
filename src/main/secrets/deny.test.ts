@@ -3,7 +3,9 @@ import path from 'node:path';
 import {
   denyRulesFor,
   denyTargets,
+  editDenyRulesFor,
   inWorktree,
+  opencodeEditPermission,
   opencodePermission,
 } from './deny';
 
@@ -118,5 +120,42 @@ describe('inWorktree', () => {
     expect(denyRulesFor(['C:\\w\\secrets\\**'])).toEqual([
       'Read(//c/w/secrets/**)',
     ]);
+  });
+});
+
+describe('editDenyRulesFor', () => {
+  it('denies Edit under each folder, a Windows drive as /c', () => {
+    expect(editDenyRulesFor(['C:\\data\\workspaces\\p\\repos'])).toEqual([
+      'Edit(//c/data/workspaces/p/repos/**)',
+    ]);
+    expect(editDenyRulesFor(['/data/w/p/repos', '/home/me/api'])).toEqual([
+      'Edit(//data/w/p/repos/**)',
+      'Edit(//home/me/api/**)',
+    ]);
+  });
+  it('escapes a folder name as denyRulesFor does, and drops a trailing separator', () => {
+    expect(editDenyRulesFor(['/home/me/my api/[old]/'])).toEqual([
+      'Edit(//home/me/my api/\\[old\\]/**)',
+    ]);
+    expect(denyRulesFor(['/home/me/my api/[old]/**'])).toEqual([
+      'Read(//home/me/my api/\\[old\\]/**)',
+    ]);
+  });
+  it('is empty without folders', () => {
+    expect(editDenyRulesFor([])).toEqual([]);
+  });
+});
+
+describe('opencodeEditPermission', () => {
+  it('denies each folder as an absolute glob on forward slashes', () => {
+    expect(
+      opencodeEditPermission([
+        'C:\\data\\workspaces\\p\\repos',
+        '/home/me/api/',
+      ]),
+    ).toEqual({
+      'C:/data/workspaces/p/repos/**': 'deny',
+      '/home/me/api/**': 'deny',
+    });
   });
 });
