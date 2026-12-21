@@ -3,6 +3,7 @@ import {
   BOT_USED_UP,
   COMPUTER_USED_UP,
   roomLeft,
+  tokenRoom,
   withCeiling,
   type Room,
 } from './ceiling';
@@ -58,7 +59,9 @@ describe('a run held to what is left of the day', () => {
           started = true;
         },
       }),
-    ).rejects.toEqual(new BotLimitReached('Today’s limit is used up'));
+    ).rejects.toEqual(
+      new BotLimitReached('Today’s limit is used up', 'nothing'),
+    );
     expect(started).toBe(false);
   });
 
@@ -141,7 +144,7 @@ describe('a run held to what is left of the day', () => {
           started = true;
         },
       }),
-    ).rejects.toEqual(new BotLimitReached(COMPUTER_USED_UP));
+    ).rejects.toEqual(new BotLimitReached(COMPUTER_USED_UP, 'nothing'));
     expect(started).toBe(false);
     // Nearer than the project's own: the run stops there, and says which limit it was.
     let used = 0;
@@ -185,7 +188,7 @@ describe('a run held to what is left of the day', () => {
           started = true;
         },
       }),
-    ).rejects.toEqual(new BotLimitReached(BOT_USED_UP));
+    ).rejects.toEqual(new BotLimitReached(BOT_USED_UP, 'nothing'));
     expect(started).toBe(false);
     // Without any other limit it still holds.
     let used = 0;
@@ -247,6 +250,46 @@ describe('a run held to what is left of the day', () => {
       });
       await expect(going).rejects.toBeInstanceOf(BotLimitReached);
       await expect(going).rejects.toThrow(said);
+    },
+  );
+});
+
+describe('whether a run had a whole day’s limit', () => {
+  it('the room says when nothing was used yet', () => {
+    const limit = { kind: 'tokens', perDay: 500 } as const;
+    expect(roomLeft(limit, day(0))?.whole).toBe(true);
+    expect(roomLeft(limit, day(1))?.whole).toBeUndefined();
+    expect(roomLeft({ kind: 'eur', perDay: 2 }, day(0, 0))?.whole).toBe(true);
+    expect(roomLeft({ kind: 'eur', perDay: 2 }, day(5, null))?.whole).toBe(
+      undefined,
+    );
+    expect(tokenRoom(500, 0)).toEqual({
+      kind: 'tokens',
+      left: 500,
+      whole: true,
+    });
+  });
+  it.each([
+    ['whole', tokenRoom(100, 0), tokenRoom(1000, 500)],
+    ['rest', tokenRoom(1000, 900), tokenRoom(500, 0)],
+  ] as const)(
+    'the limit that stopped it decides: %s',
+    async (had, room, bot) => {
+      await expect(
+        withCeiling({
+          room,
+          bot,
+          signal: new AbortController().signal,
+          used: () => ({ tokens: 200, eur: 0 }),
+          everyMs: 5,
+          run: (signal) =>
+            new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () =>
+                reject(new BotCallFailed('stopped')),
+              );
+            }),
+        }),
+      ).rejects.toMatchObject({ had });
     },
   );
 });

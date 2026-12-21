@@ -204,9 +204,13 @@ describe('one bot’s own agent and limit', () => {
     bots = c1({ model: null, testedModel: null, agents: { a: MODEL } });
     expect(hold('a')).toBeNull();
     expect(hold('b')).toBe('no-model');
-    // OpenCode's list was not read yet.
+    // OpenCode's list was not read yet: nobody knows whether the model is gone.
     bots = c1({ agents: { b: 'opencode/no-such-model' } });
-    expect(hold('b')).toBe('model-gone');
+    expect(hold('b')).toBe('models-unread');
+    const without = await start({
+      models: { known: () => ['opencode/other'], get: async () => null },
+    });
+    expect(without.holdOfBot('c1', { id: 'b' }).hold).toBe('model-gone');
     const listed = await start({
       models: {
         known: () => ['opencode/no-such-model'],
@@ -229,6 +233,25 @@ describe('one bot’s own agent and limit', () => {
       hold: 'agent-off',
       reason: 'why',
     });
+  });
+  it('the screens hear it when OpenCode’s list was read, and not when it could not be', async () => {
+    bots = c1({ agents: { b: 'opencode/x' } });
+    let list: string[] | null = null;
+    let answer: string[] | null = null;
+    let changed = 0;
+    const s = await start({
+      models: { known: () => list, get: async () => (list = answer) },
+      changed: () => (changed += 1),
+    });
+    const hold = () => s.holdOfBot('c1', { id: 'b' }).hold;
+    expect(hold()).toBe('models-unread');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(changed).toBe(0);
+    answer = ['opencode/x'];
+    expect(hold()).toBe('models-unread');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(changed).toBe(1);
+    expect(hold()).toBeNull();
   });
   it('a run is held to what is left of its bot’s own limit when the agent starts', async () => {
     const brain = makeRepo('brain');

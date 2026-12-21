@@ -193,7 +193,8 @@ function Setup({
                 on.
               </p>
               <p className="muted small">
-                Every run is one call with this model, on your{' '}
+                Every run of a bot that follows this default is one call with
+                this model, on your{' '}
                 {s.model ? `${BOT_AGENT_LABELS[botAgentOf(s.model)]} ` : 'own '}
                 licence.
                 {defaultModelOf(s) !== null &&

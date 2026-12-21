@@ -524,6 +524,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       held.delete(project);
     }
   };
+  /** The model an ask about the bot runs with now; throws why there is none it may use. */
+  const askModel = (project: string, botId: string): string => {
+    const s = settingsOf(project);
+    const model = botModelOf(s, botId);
+    if (model === null) throw new Error(BOT_REFUSALS.model);
+    if (s.limit.kind === 'eur' && !botModelPriced(model))
+      throw new Error(NO_PRICE);
+    return model;
+  };
   /** Changes a bot's draft, unless an ask about that bot is going: its result would land on something else. */
   const changeDraft = async (
     project: string,
@@ -1564,11 +1573,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:ask': async (project, botId, askText, quoteText) => {
       const c = connectionOf(project);
-      const s = settingsOf(project);
-      const model = botModelOf(s, botId);
-      if (model === null) throw new Error(BOT_REFUSALS.model);
-      if (s.limit.kind === 'eur' && !botModelPriced(model))
-        throw new Error(NO_PRICE);
+      askModel(project, botId);
       const ask = typeof askText === 'string' ? askText.trim() : '';
       if (ask === '') throw new Error('Type what should change first');
       if (ask.length > BOT_ASK_MAX) throw new Error('The ask is too long');
@@ -1640,6 +1645,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             state.waits = false;
             state.startedAt = d.now();
             d.changed();
+            // As it is now: the ask may have waited for a run, and that run may have switched the model off.
+            const model = askModel(project, botId);
+            const held = b.holdOfBot(project, { id: botId });
+            if (held.hold === 'agent-off' || held.hold === 'model-gone')
+              throw new Error(held.reason ?? BOT_REFUSALS.model);
             await state.end(
               await askBot(
                 {
@@ -1843,6 +1853,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         // Checked once more, under the id it gets: this is the page every colleague's computer will run.
         const checked = checkBlocks(bot.id, blocks);
         if (!checked.ok) throw new Error(checked.why);
+        // Nothing of an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
+        await update(project, (s) => withoutBot(s, bot.id));
         await saveBot(writer(c), brain.dir, {
           ...bot,
           name,
@@ -1853,10 +1865,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         });
         d.afterBrainCommit(brain.id);
         await d.drafts.update(project, NEW_BOT, () => null);
-        // Nothing of an earlier bot with this id is the new one's; the model picked while making it is.
+        // The model picked while making it is the bot's.
         await update(project, (s) => {
           chosen.set(choiceKey(project, NEW_BOT), (choiceN += 1));
-          return moveAgent(withoutBot(s, bot.id), NEW_BOT, bot.id);
+          return moveAgent(s, NEW_BOT, bot.id);
         });
         return bot.id;
       });

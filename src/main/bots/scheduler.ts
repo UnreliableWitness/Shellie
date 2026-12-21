@@ -71,8 +71,8 @@ const backsOff = (setup: ModelSetup, now: number): boolean =>
 /** Why one bot cannot start now, whatever the others do; null when nothing of its own is in the way. */
 export function holdOf(o: {
   model: string | null;
-  /** Claude Code or OpenCode has the model. */
-  known: boolean;
+  /** Claude Code or OpenCode has the model; null while OpenCode's list was not read yet. */
+  known: boolean | null;
   /** The failures of the model on this computer. */
   setup: ModelSetup;
   /** Shellie has a price for the model. */
@@ -85,6 +85,7 @@ export function holdOf(o: {
   now: number;
 }): BotHold | null {
   if (o.model === null) return 'no-model';
+  if (o.known === null) return 'models-unread';
   if (!o.known) return 'model-gone';
   if (o.setup.off !== null) return 'agent-off';
   if (backsOff(o.setup, o.now)) return 'agent-waits';
@@ -98,6 +99,8 @@ const holdReason = (hold: BotHold, setup: ModelSetup): string => {
   switch (hold) {
     case 'no-model':
       return 'Choose a model first';
+    case 'models-unread':
+      return 'Shellie could not read OpenCode’s models yet. Try again in a moment';
     case 'model-gone':
       return 'OpenCode does not list this model now';
     case 'agent-off':
@@ -197,8 +200,8 @@ export type BotSchedulerDeps = {
       | 'staleKeeperClaims'
     >;
   } | null;
-  /** Whether the model is there. False for an OpenCode model while its list was not read yet: the next minute knows. */
-  modelKnown: (model: string) => boolean;
+  /** Whether the model is there; null for an OpenCode model while its list was not read yet. */
+  modelKnown: (model: string) => boolean | null;
   /** Reads OpenCode's list, for a try that cannot wait a minute for it. */
   readModels?: () => Promise<unknown>;
   /** Whether Shellie has a price for the model. */
@@ -288,7 +291,7 @@ const dayStart = (now: number): number => {
 /**
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
  * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
- * but its target is still to be done.
+ * but its target is still to be done, unless it is too big for the limit (`tooBig`).
  */
 export function shadowDone(
   store: Pick<BotStore, 'runs'>,
@@ -301,7 +304,9 @@ export function shadowDone(
     .filter((r) => r.shadow === true && r.botId === botId);
   const from = dayStart(now);
   return {
-    targets: [...new Set(mine.filter((r) => !r.limited).map(keyOf))],
+    targets: [
+      ...new Set(mine.filter((r) => !r.limited || r.tooBig).map(keyOf)),
+    ],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
@@ -442,7 +447,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const now = d.now();
     return {
       model,
-      known: model !== null && d.modelKnown(model),
+      known: model === null ? false : d.modelKnown(model),
       setup: d.store.modelSetup(project, model ?? ''),
       priced: model !== null && d.modelPriced(model),
       limit: s.limit,
@@ -584,24 +589,30 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       await d.noteSince(project, unrecorded);
       s = { ...s, acceptedSince: { ...s.acceptedSince, ...unrecorded } };
     }
-    const step = nextStep({
-      settings: s,
-      setup: d.store.setup(project),
-      teamPaused:
-        info.brainDir !== null && d.teamPaused
-          ? await d.teamPaused(info.brainDir)
-          : false,
-      hasBrain: info.brainDir !== null,
-      bots,
-      hold: (b) => holdOfBot(project, b).hold,
-      hasRoom: d.hasRoom(project),
-      computerHasRoom: d.computerHasRoom?.() ?? true,
-      agentWorking: d.agentWorking(),
-      onBattery: d.onBattery(),
-      dreamRunning: d.dreamRunning(),
-      botRunning: false,
-      now: d.now(),
-    });
+    const teamPaused = async () =>
+      info.brainDir !== null && d.teamPaused
+        ? await d.teamPaused(info.brainDir)
+        : false;
+    /** What may start now, of these bots. */
+    const stepFor = (o: {
+      settings: BotsSettings;
+      teamPaused: boolean;
+      bots: BotPage[];
+    }) =>
+      nextStep({
+        ...o,
+        setup: d.store.setup(project),
+        hasBrain: info.brainDir !== null,
+        hold: (b) => holdOfBot(project, b).hold,
+        hasRoom: d.hasRoom(project),
+        computerHasRoom: d.computerHasRoom?.() ?? true,
+        agentWorking: d.agentWorking(),
+        onBattery: d.onBattery(),
+        dreamRunning: d.dreamRunning(),
+        botRunning: false,
+        now: d.now(),
+      });
+    const step = stepFor({ settings: s, teamPaused: await teamPaused(), bots });
     // The bots this turn is about, as they are held when the status is set: a run may have changed that.
     const about = bots.filter(
       (b) =>
@@ -716,11 +727,26 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       say('nothing-new');
       return false;
     }
-    // Read now, not when the turn began: the look took a while, and the person may have chosen another model.
-    const model = botModelOf(botsOf(d.settings(), project), bot.id);
-    if (model === null || holdOfBot(project, bot).hold !== null) {
+    // Asked again, not as it was when the turn began: the look took a while, and the person may have switched bots
+    // off, paused them, taken back an OK or chosen another model. The team's pause first: from the settings on
+    // nothing waits, so nothing changes any more before the run starts.
+    const pausedNow = await teamPaused();
+    const fresh = botsOf(d.settings(), project);
+    const still = stepFor({
+      settings: fresh,
+      teamPaused: pausedNow,
+      bots: [bot],
+    });
+    const model = botModelOf(fresh, bot.id);
+    if ('wait' in still || model === null) {
       queue.splice(at, 0, next);
-      say('nothing-new');
+      // What stops this one bot is not what stops the project.
+      const own: BotWait[] = ['no-bot', 'needs-tick', 'model-missing', 'held'];
+      say(
+        'wait' in still && !own.includes(still.wait)
+          ? still.wait
+          : 'nothing-new',
+      );
       return false;
     }
     const abort = new AbortController();
@@ -775,11 +801,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       (bot.shadow === true && result.outcome === 'tried')
     ) {
       await d.store.setupOk(project);
-      await d.store.modelOk(project, model);
+      // A run without the agent (a closed item with nothing left to read) says nothing about its model.
+      if (!result.noAgent) await d.store.modelOk(project, model);
     }
     const why = result.reason ?? 'It could not run';
     if (result.outcome === 'failed' && result.kind === 'limit') {
-      // Nobody's failure: the item is next again as soon as the limit has room.
+      // Nobody's failure: the item is next again as soon as the limit has room. (One that is too big for the limit
+      // comes back as the item's own.)
       queues.set(project, [next, ...queue]);
     } else if (result.outcome === 'failed' && result.kind === 'agent') {
       // The agent's, with the model this run went with: every bot that runs with it now would fail the same way.
@@ -999,7 +1027,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     ): Promise<BotResult> {
       // What is chosen here and kept for the bot; the one being made has no id of its own yet.
       const kept = fresh ? NEW_BOT : botId;
-      if (holdOfBot(project, { id: kept }).hold === 'model-gone')
+      const before = holdOfBot(project, { id: kept }).hold;
+      if (before === 'models-unread' || before === 'model-gone')
         await d.readModels?.().catch(() => undefined);
       while (busy) await chain;
       if (closed) throw new Error('Shellie is closing');

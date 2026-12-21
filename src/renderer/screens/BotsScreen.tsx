@@ -17,10 +17,12 @@ import {
   waitingItems,
 } from '../components/bots/WaitingList';
 import {
-  BOT_CHIP,
   botsDo,
+  chipOf,
   computerNearer,
+  holdWords,
   keeperWeekWords,
+  needsAgent,
   nowLine,
   stripLine,
   customSaid,
@@ -606,16 +608,16 @@ export function BotsScreen() {
                         <BotAvatar
                           creature={b.creature}
                           size={64}
-                          dim={b.state !== 'on'}
+                          dim={b.state !== 'on' || needsAgent(b)}
                         />
                       </span>
                       <span className="bot-card-words">
                         <span className="bot-card-name">
                           {b.bot.name}
                           <span
-                            className={`tag ${working || b.state === 'on' ? 'tag-green' : b.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
+                            className={`tag ${working ? 'tag-green' : chipOf(b).tag}`}
                           >
-                            {working ? 'Working' : BOT_CHIP[b.state]}
+                            {working ? 'Working' : chipOf(b).text}
                           </span>
                           {b.bot.shadow && (
                             <span className="tag tag-muted">In shadow</span>
@@ -635,6 +637,16 @@ export function BotsScreen() {
                             view.running.repo,
                           )}
                         </>
+                      ) : b.hold && b.state === 'on' ? (
+                        <span
+                          className={
+                            b.hold.why === 'models-unread'
+                              ? 'muted'
+                              : 'text-warn'
+                          }
+                        >
+                          {holdWords(b.hold, b)}
+                        </span>
                       ) : b.lookFailed && b.state === 'on' ? (
                         <span className="text-warn">
                           Cannot look for work: {b.lookFailed}

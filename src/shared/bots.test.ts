@@ -690,10 +690,31 @@ function releasedParse(
 
 describe('agent and limit per bot', () => {
   const base = () => defaultBots();
-  it('parses settings without the new keys', () => {
-    const s = base();
-    expect(s.agents).toEqual({});
-    expect(s.limits).toEqual({});
+  it('settings from before the new keys parse with nothing else changed', () => {
+    const before = {
+      projects: {
+        c1: {
+          enabled: true,
+          paused: true,
+          off: ['keeper'],
+          model: 'claude-code:haiku',
+          testedModel: 'claude-code:haiku',
+          limit: { kind: 'eur', perDay: 2 },
+          when: 'open',
+          mainsOnly: false,
+          accepted: { triage: 'triage:comment,tags' },
+          acceptedSince: { triage: '2026-12-01T00:00:00.000Z' },
+          onFor: 'https://dev.azure.com/acme/shellie',
+        },
+      },
+      computerLimit: 2_000_000,
+    };
+    const parsed = BotsAllSchema.parse(before);
+    expect(parsed).toEqual({
+      ...before,
+      projects: { c1: { ...before.projects.c1, agents: {}, limits: {} } },
+    });
+    expect(botModelOf(parsed.projects.c1, 'triage')).toBe('claude-code:haiku');
   });
   it('botModelOf: own model, tested default, else null', () => {
     const s = { ...base(), model: 'm', testedModel: 'm' };

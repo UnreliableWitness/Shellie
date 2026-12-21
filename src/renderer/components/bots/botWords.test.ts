@@ -26,6 +26,7 @@ import {
   weekWords,
   botsDo,
   GITHUB_WORDS,
+  chipOf,
   holdWords,
   mayWords,
 } from './botWords';
@@ -241,7 +242,6 @@ describe('how the bots are doing now, in the words of the boards', () => {
       off: 'Another model answered than the one you chose',
     });
     expect(stripLine(off, null)).toBeNull();
-    expect(stripLine(botsView({ wait: 'model-missing' }), null)).toBeNull();
   });
   it('waiting for an agent, mains power or a dream', () => {
     expect(nowLine(botsView({ wait: 'agents-busy' }), null)).toEqual({
@@ -255,13 +255,6 @@ describe('how the bots are doing now, in the words of the boards', () => {
     expect(nowLine(botsView({ wait: 'dream-running' }), null).text).toBe(
       'Waiting: a dream is running.',
     );
-  });
-  it('every bot held for its own reason', () => {
-    expect(nowLine(botsView({ wait: 'held' }), null)).toEqual({
-      tone: 'warn',
-      text: 'No bot can start on this computer now.',
-      sub: 'Each one waits for its own agent, model or limit.',
-    });
   });
   it('alone, or with a brain that is not shared', () => {
     const alone = botsView().runners.slice(0, 1);
@@ -300,23 +293,11 @@ describe('what waits for you', () => {
       waitingForYou(botsOff({ broken: [{ id: 'x', reason: 'unreadable' }] })),
     ).toEqual([]);
   });
-  it('an untested Claude Code model does not blame OpenCode', () => {
-    const v = botsView({ wait: 'model-missing' });
-    const lines = waitingForYou({
-      ...v,
-      settings: {
-        ...v.settings,
-        model: 'claude-code:sonnet',
-        testedModel: null,
-      },
-    });
-    expect(lines.map((l) => l.text)).toEqual(['The model is not tested.']);
-  });
-
-  it('a switch-off, an untested model and pages that cannot be run', () => {
+  it('a bot without a model and pages that cannot be run', () => {
     const lines = waitingForYou(
       botsView({
         wait: 'model-missing',
+        bots: [botCard({ hold: { why: 'no-model', reason: null } })],
         broken: [
           { id: 'prepare', reason: 'newer-shellie' },
           { id: 'odd', reason: 'unreadable' },
@@ -324,7 +305,7 @@ describe('what waits for you', () => {
       }),
     );
     expect(lines.map((l) => l.text)).toEqual([
-      'The model is not tested, or OpenCode no longer has it.',
+      'Triage cannot start on this computer now.',
       'The bot “prepare” needs a newer Shellie.',
       'The bot page bots/odd.md cannot be read.',
     ]);
@@ -537,6 +518,10 @@ describe('holdWords: why a held bot waits', () => {
       'It waits: it has no agent on this computer yet. Choose one here.',
     ],
     [
+      words('models-unread', 'x', MODEL),
+      'It waits: Shellie has not read OpenCode’s models yet. If this stays, check that OpenCode works here.',
+    ],
+    [
       words('model-gone', 'x', MODEL),
       `It waits: OpenCode does not list ${MODEL} now. Choose another model if this stays.`,
     ],
@@ -561,4 +546,104 @@ describe('holdWords: why a held bot waits', () => {
       'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
     ],
   ])('%s', (said, want) => expect(said).toBe(want));
+});
+
+describe('bots that are held', () => {
+  type Why = NonNullable<BotCard['hold']>['why'];
+  const guardBot = readyBot('scope-guard')!;
+  const guard = (why: Why | null, own = 'opencode/gone') =>
+    botCard({
+      bot: { ...botCard().bot, ...guardBot, kind: 'custom' },
+      agent: { own, model: own },
+      hold: why && { why, reason: 'No usage left' },
+    });
+  const line = (sub: string) => ({
+    tone: 'warn',
+    text: `${guardBot.name} cannot start on this computer now.`,
+    sub,
+    action: { kind: 'open-bot', label: 'Open its page', botId: 'scope-guard' },
+  });
+
+  it.each(['agent-off', 'no-price', 'no-model', 'model-gone'] as const)(
+    '%s beside a bot that runs waits for the person, on every place',
+    (why) => {
+      const card = guard(why);
+      const v = botsView({ bots: [botCard(), card] });
+      const said = line(holdWords(card.hold!, card));
+      expect(waitingForYou(v)).toEqual([said]);
+      // The project band has no list beside it; the strip does, and says how the other bot is doing.
+      expect(nowLine(v, null)).toEqual(said);
+      expect(stripLine(v, null)?.text).toBe('Nothing new for the bots.');
+      expect(navMark(v)?.kind).toBe('wait');
+      expect(placeLine(v)).toBe('Choose an agent');
+      expect(chipOf(card)).toEqual({
+        text: 'Choose an agent',
+        tag: 'tag-warn',
+      });
+    },
+  );
+  it.each(['agent-waits', 'bot-limit', 'models-unread'] as const)(
+    '%s goes over by itself: nothing waits for the person',
+    (why) => {
+      const v = botsView({ bots: [botCard(), guard(why)] });
+      expect(waitingForYou(v)).toEqual([]);
+      expect(navMark(v)).toBeNull();
+      expect(chipOf(v.bots[1]).text).toBe('On here');
+    },
+  );
+  it('a bot that is off here, or waits for its OK, is not said to be held', () => {
+    for (const state of ['off-here', 'needs-tick'] as const)
+      expect(chipOf({ ...guard('agent-off'), state }).text).not.toBe(
+        'Choose an agent',
+      );
+  });
+  it('the only bot on a model OpenCode lost: its own reason and page, whatever the default', () => {
+    const card = guard('model-gone');
+    const v = botsView({ wait: 'model-missing', bots: [card] });
+    expect(v.settings.testedModel).toBe(MODEL);
+    expect(nowLine(v, null)).toEqual(line(holdWords(card.hold!, card)));
+    expect(waitingForYou(v)).toEqual([nowLine(v, null)]);
+    expect(stripLine(v, null)).toBeNull();
+  });
+  it('every bot held: says so and leads to one the person can help', () => {
+    const v = botsView({
+      wait: 'held',
+      bots: [
+        botCard({ hold: { why: 'bot-limit', reason: null } }),
+        guard('agent-off'),
+      ],
+    });
+    expect(nowLine(v, null)).toEqual({
+      tone: 'warn',
+      text: 'No bot can start on this computer now.',
+      sub: 'Each one waits for its own agent, model or limit.',
+      action: {
+        kind: 'open-bot',
+        label: `Open ${guardBot.name}`,
+        botId: 'scope-guard',
+      },
+    });
+    expect(waitingForYou(v)).toHaveLength(1);
+    // The list beside the strip has the way on.
+    expect(stripLine(v, null)?.action).toBeUndefined();
+  });
+  it('the only bot at its own limit says that', () => {
+    const v = botsView({
+      wait: 'held',
+      bots: [botCard({ hold: { why: 'bot-limit', reason: null } })],
+    });
+    expect(nowLine(v, null).sub).toContain('daily limit is used up');
+    expect(waitingForYou(v)).toEqual([]);
+  });
+  it('OpenCode’s models not read yet is a plain wait; a hold that is over says nothing any more', () => {
+    expect(
+      nowLine(botsView({ wait: 'held', bots: [guard('models-unread')] }), null),
+    ).toMatchObject({
+      tone: 'calm',
+      text: 'Waiting: reading OpenCode’s models.',
+    });
+    expect(nowLine(botsView({ wait: 'held' }), null).text).toBe(
+      'Nothing new to triage.',
+    );
+  });
 });

@@ -2318,6 +2318,55 @@ describe('asking for a change to a bot', () => {
     ).rejects.toThrow(BOT_REFUSALS.model);
   });
 
+  it('an ask that waited for a run takes the model as it is then', async () => {
+    const a = await ready();
+    scheduler.s.busy = true;
+    await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+    set({ agents: { triage: OTHER } });
+    scheduler.s.turn!();
+    await settled(a);
+    expect(scheduler.s.asked.map((o) => o.model)).toEqual([OTHER]);
+  });
+
+  it.each([
+    [
+      'no model any more',
+      () => set({ model: null, testedModel: null }),
+      BOT_REFUSALS.model,
+    ],
+    [
+      'a model without a price',
+      () =>
+        set({
+          agents: { triage: UNPRICED },
+          limit: { kind: 'eur', perDay: 5 },
+        }),
+      NO_PRICE,
+    ],
+    [
+      'a model switched off by the run',
+      () => {
+        scheduler.s.held.triage = { hold: 'agent-off', reason: 'Signed out' };
+      },
+      'Signed out',
+    ],
+  ])(
+    'an ask that waited and finds %s ends with why',
+    async (_what, change, why) => {
+      const a = await ready();
+      scheduler.s.busy = true;
+      await a.handlers['bot:ask'](P, 'triage', 'Shorter', null);
+      change();
+      scheduler.s.turn!();
+      await settled(a);
+      expect(scheduler.s.asked).toEqual([]);
+      expect((await draftOf(a))?.asks.at(-1)).toMatchObject({
+        outcome: 'failed',
+        note: why,
+      });
+    },
+  );
+
   it('an ask with a model without a price is refused under a limit in euros', async () => {
     await h()['bot:add'](P);
     set({
@@ -3050,6 +3099,34 @@ describe('making a bot by asking', () => {
     expect(botsOf(all, P).agents).toEqual({ triage: MODEL, [NEW_BOT]: OTHER });
     await a.handlers['bot:draftDrop'](P, NEW_BOT);
     expect(botsOf(all, P).agents).toEqual({ triage: MODEL });
+  });
+
+  it('what an earlier bot with its id left is gone before its page is there', async () => {
+    await made();
+    set({
+      accepted: { 'duplicate-finder': 'g' },
+      agents: { [NEW_BOT]: OTHER, 'duplicate-finder': MODEL },
+    });
+    const update = deps().settings.updateBotsOf;
+    const steps: string[] = [];
+    const a = api({
+      settings: {
+        get: () => ({ bots: all }),
+        updateBotsOf: async (id, fn) => {
+          const there = git(brain!, 'ls-files', 'bots/duplicate-finder.md');
+          await update(id, fn);
+          const s = botsOf(all, P);
+          steps.push(
+            `${there.trim() ? 'page' : 'no page'}, ${s.accepted['duplicate-finder'] ? 'OK' : 'no OK'}, ${s.agents['duplicate-finder'] ?? 'no agent'}`,
+          );
+        },
+      },
+    });
+    await a.handlers['bot:addMade'](P);
+    expect(steps).toEqual([
+      'no page, no OK, no agent',
+      `page, no OK, ${OTHER}`,
+    ]);
   });
 
   it('a test that answers after the draft was dropped leaves nothing for the next new bot', async () => {

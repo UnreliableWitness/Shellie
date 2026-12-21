@@ -199,6 +199,7 @@ describe('whether a bot may start', () => {
     ['model-missing', 'no-model', 'no-model'],
     ['model-missing', 'no-model', 'model-gone'],
     ['held', 'no-model', 'bot-limit'],
+    ['held', 'models-unread', 'models-unread'],
     ['held', 'agent-off', 'agent-waits'],
     ['held', 'no-price', 'no-price'],
   ] as const)('all held: %s for %s and %s', (wait, a, b) => {
@@ -260,6 +261,7 @@ describe('why one bot is held', () => {
     expect(holdOf(o)).toBe('no-model');
     o = { ...o, model: MODEL };
     expect(holdOf(o)).toBe('model-gone');
+    expect(holdOf({ ...o, known: null })).toBe('models-unread');
     o = { ...o, known: true };
     expect(holdOf(o)).toBe('agent-off');
     o = { ...o, setup: { failures: 2, lastAt, off: null } };
@@ -609,6 +611,22 @@ describe('a bot in shadow', () => {
     now += LOOK_MS;
     await tick();
     expect(shadowJobs).toHaveLength(2);
+  });
+
+  it('an item that is too big for the limit is not run again, also the next day', async () => {
+    candidates = [7];
+    start({
+      tryItem: async (job) => {
+        shadowJobs.push(job);
+        await kept(job, { outcome: 'failed', limited: true, tooBig: true });
+        return { outcome: 'failed', kind: 'item', runId: 'try' };
+      },
+    });
+    for (let i = 0; i < 3; i += 1) {
+      await tick();
+      now += 24 * 60 * 60_000;
+    }
+    expect(shadowJobs.map((j) => j.itemId)).toEqual([7]);
   });
 
   it.each([
@@ -2020,6 +2038,51 @@ describe('two bots on two models', () => {
     expect(s.holdOfBot('c1', bot).hold).toBe('no-model');
   });
 
+  const same = (now: BotsSettings) => now;
+  it.each<[string, (now: BotsSettings) => BotsSettings, string]>([
+    ['bots switched off', (x) => ({ ...x, enabled: false }), 'off'],
+    ['bots paused', (x) => ({ ...x, paused: true }), 'paused'],
+    ['this bot off', (x) => ({ ...x, off: ['triage'] }), 'nothing-new'],
+    ['the OK gone', (x) => ({ ...x, accepted: {} }), 'nothing-new'],
+    ['the team paused', same, 'team-paused'],
+  ])(
+    '%s while the look goes: nothing runs, and the item keeps its place',
+    async (what, change, wait) => {
+      candidates = [7];
+      const before = settings.c1;
+      const look = store.looked.bind(store);
+      store.looked = async (p) => {
+        settings.c1 = change(settings.c1);
+        flags.teamPaused = what === 'the team paused';
+        await look(p);
+      };
+      const s = start();
+      await tick();
+      expect(runOrder).toEqual([]);
+      expect(s.status('c1').wait).toBe(wait);
+      expect(s.waits('c1', 'triage', { itemId: 7, repo: null })).toBe(true);
+      settings.c1 = before;
+      flags.teamPaused = false;
+      now += TICK_MS;
+      await tick();
+      expect(runOrder).toEqual(['triage 7']);
+      expect(looks).toHaveLength(2);
+    },
+  );
+
+  it('a run without the agent leaves the model’s failures counted', async () => {
+    await store.modelFailed('c1', MODEL, 'x');
+    candidates = [7, 8];
+    results = [{ outcome: 'posted', runId: 'r', noAgent: true }];
+    settings.c1 = both({ off: ['guard'] });
+    start();
+    await tick();
+    expect(store.modelSetup('c1', MODEL).failures).toBe(1);
+    now += TICK_MS;
+    await tick();
+    expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+  });
+
   it('bots stopped and turned on again: only the one a colleague changed meanwhile waits', async () => {
     settings.c1 = both({ enabled: false });
     pages = [
@@ -2194,13 +2257,13 @@ describe('two bots on two models', () => {
     candidates = [7];
     let known = false;
     const s = start({
-      modelKnown: (m) => known || m === OTHER,
+      modelKnown: (m) => known || m === OTHER || null,
       readModels: async () => {
         known = true;
       },
     });
     await tick();
-    expect(s.holdOfBot('c1', bot).hold).toBe('model-gone');
+    expect(s.holdOfBot('c1', bot).hold).toBe('models-unread');
     expect(store.modelSetup('c1', MODEL).failures).toBe(0);
     await s.tryItem('c1', 'triage', 9);
     expect(jobs.map((j) => j.itemId)).toEqual([-9]);

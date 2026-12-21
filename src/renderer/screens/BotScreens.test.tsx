@@ -1018,6 +1018,39 @@ describe('a bot', () => {
     ]);
   });
 
+  it('a bot held for good is not shown as on: the Bots page and the project band lead to it', async () => {
+    const held = botCard({
+      hold: { why: 'agent-off', reason: 'No usage left' },
+    });
+    const view = botsView({ bots: [held, keeperCard()] });
+    open(view);
+    const { unmount } = render(<BotsScreen />);
+    const waits = await screen.findByRole('region', {
+      name: 'Waiting for you',
+    });
+    expect(
+      within(waits).getByText('Triage cannot start on this computer now.'),
+    ).toBeVisible();
+    const crew = screen.getByRole('region', { name: 'The crew' });
+    const card = within(crew).getByRole('button', { name: /Triage/ });
+    expect(within(card).getByText('Choose an agent')).toBeVisible();
+    expect(within(card).queryByText('On here')).toBeNull();
+    expect(
+      within(card).getByText(/was switched off here after failing/),
+    ).toBeVisible();
+    await userEvent.click(
+      within(waits).getByRole('button', { name: 'Open its page' }),
+    );
+    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
+    unmount();
+    open(view);
+    render(<BotsBand connection={activateProject()} />);
+    expect(await screen.findByText('Choose an agent')).toBeVisible();
+    expect(
+      screen.getByText('Triage cannot start on this computer now.'),
+    ).toBeVisible();
+  });
+
   it('a held bot says on its page why it waits; one that is off here does not', async () => {
     const held = botCard({
       hold: { why: 'bot-limit', reason: 'This bot’s daily limit is used up' },
@@ -1700,7 +1733,7 @@ describe('switching on', () => {
     expect(await screen.findByText('Tested, ready')).toBeVisible();
     expect(
       screen.getByText(
-        'Every run is one call with this model, on your Claude Code licence.',
+        'Every run of a bot that follows this default is one call with this model, on your Claude Code licence.',
       ),
     ).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(

@@ -139,8 +139,10 @@ const RunSchema = z.object({
   draft: z.boolean().optional(),
   /** A run of a bot in shadow: on real work, found by its look, posting nothing (outcome `tried`). */
   shadow: z.boolean().optional(),
-  /** A limit of the day ended it, or left it no room: its target is still to be done. */
+  /** A limit of the day ended it, or left it no room: its target is still to be done, unless it is `tooBig`. */
   limited: z.boolean().optional(),
+  /** With `limited`: the target needs more than the limit gives, so it counts as the target's own failure. */
+  tooBig: z.boolean().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */

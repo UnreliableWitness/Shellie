@@ -2,7 +2,12 @@ import { botDoes } from '../../../shared/bots';
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
-import { BOT_CHIP, nowLine, weekWords } from '../../components/bots/botWords';
+import {
+  chipOf,
+  needsAgent,
+  nowLine,
+  weekWords,
+} from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../../components/bots/useBots';
 import { Band } from '../../components/home/Band';
@@ -46,13 +51,11 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   <BotAvatar
                     creature={b.creature}
                     size={32}
-                    dim={b.state !== 'on'}
+                    dim={b.state !== 'on' || needsAgent(b)}
                   />
                   {b.bot.name}
-                  <span
-                    className={`tag ${b.state === 'on' ? 'tag-green' : b.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
-                  >
-                    {BOT_CHIP[b.state]}
+                  <span className={`tag ${chipOf(b).tag}`}>
+                    {chipOf(b).text}
                   </span>
                 </span>
                 <span className="muted small">{botDoes(b.bot)}</span>

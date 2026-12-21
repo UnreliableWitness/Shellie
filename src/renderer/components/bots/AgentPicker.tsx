@@ -25,6 +25,8 @@ const DEFAULT = 'default';
 /** What the picker says of a hold that comes from the agent or model; null for one that does not. */
 const HOLD_SAYS: Record<NonNullable<BotCard['hold']>['why'], string | null> = {
   'no-model': 'No agent chosen yet',
+  // The picker reads the list itself, and says so.
+  'models-unread': null,
   'model-gone': 'OpenCode does not list this model now.',
   'agent-off': 'Switched off here after failing. Test it again.',
   'agent-waits':

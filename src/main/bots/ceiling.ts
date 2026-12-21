@@ -2,18 +2,30 @@ import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import { BotLimitReached } from './opencodeBot';
 
 /** What a run may still use of the day's limit, in the limit's own unit. */
-export type Room = { kind: 'tokens' | 'eur'; left: number };
+export type Room = {
+  kind: 'tokens' | 'eur';
+  left: number;
+  /** Nothing of the limit was used yet today: a run that passes it needs more than a whole day's. */
+  whole?: true;
+};
+
+const roomOf = (kind: Room['kind'], perDay: number, used: number): Room => ({
+  kind,
+  left: Math.max(0, perDay - used),
+  ...(used === 0 ? { whole: true } : {}),
+});
+/** What is left today of a limit in tokens. */
+export const tokenRoom = (perDay: number, used: number): Room =>
+  roomOf('tokens', perDay, used);
 
 /** What a run that starts now may still use; null when there is no limit to hold it to. */
 export function roomLeft(limit: DreamLimit, usage: DreamUsage): Room | null {
   if (limit.kind === 'none') return null;
-  if (limit.kind === 'tokens')
-    return { kind: 'tokens', left: Math.max(0, limit.perDay - usage.tokens) };
+  if (limit.kind === 'tokens') return tokenRoom(limit.perDay, usage.tokens);
   // Euros nobody can count leave no room, as they leave none for a run to start.
-  return {
-    kind: 'eur',
-    left: usage.eur === null ? 0 : Math.max(0, limit.perDay - usage.eur),
-  };
+  return usage.eur === null
+    ? { kind: 'eur', left: 0 }
+    : roomOf('eur', limit.perDay, usage.eur);
 }
 
 const leftWords = (r: Room): string =>
@@ -68,7 +80,7 @@ export async function withCeiling<T>(o: {
   ].filter((h): h is Held => h.room !== null);
   if (rooms.length === 0) return o.run(o.signal);
   const none = rooms.find((h) => h.room.left <= 0);
-  if (none) throw new BotLimitReached(none.usedUp);
+  if (none) throw new BotLimitReached(none.usedUp, 'nothing');
   const over = new AbortController();
   /** The limit that stopped the run. */
   let hit: Held | null = null;
@@ -103,6 +115,7 @@ export async function withCeiling<T>(o: {
     if (by && !o.signal.aborted)
       throw new BotLimitReached(
         `Stopped at ${by.stoppedAt}: ${leftWords(by.room)} for this run`,
+        by.room.whole ? 'whole' : 'rest',
       );
     throw e;
   } finally {

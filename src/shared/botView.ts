@@ -33,11 +33,12 @@ export type BotWait =
 
 /**
  * Why one bot starts nothing on this computer while the others may, in the order they are checked: no model that was
- * tested, a model OpenCode does not list, its model switched off after failing, its model waiting an hour after
+ * tested, OpenCode's list not read yet, a model it does not list, its model switched off after failing, its model waiting an hour after
  * failing twice, a model without a price under a limit in euros, and the bot's own limit for the day.
  */
 export type BotHold =
   | 'no-model'
+  | 'models-unread'
   | 'model-gone'
   | 'agent-off'
   | 'agent-waits'
