@@ -94,4 +94,32 @@ describe('brain telemetry', () => {
       ['brain.job', { kind: 'capture', outcome: 'ok', ms: 2000 }],
     ]);
   });
+
+  it('says why a failed job failed: the kind of reason only', () => {
+    const events: unknown[] = [];
+    const observe = jobTelemetry((n, p) => events.push([n, p]));
+    observe([
+      {
+        id: 'j',
+        kind: 'relate',
+        status: 'failed',
+        startedAt: '2026-12-21T09:00:00.000Z',
+        endedAt: '2026-12-21T09:00:01.000Z',
+        error:
+          'Claude Code stopped (success): Not logged in · Please run /login',
+        reason: 'not-signed-in',
+      } as BrainJob,
+    ]);
+    expect(events).toEqual([
+      [
+        'brain.job',
+        {
+          kind: 'relate',
+          outcome: 'failed',
+          ms: 1000,
+          reason: 'not-signed-in',
+        },
+      ],
+    ]);
+  });
 });

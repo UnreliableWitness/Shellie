@@ -27,7 +27,7 @@ export function pagesBucket(n: number): string {
   return '>100';
 }
 
-/** The runner's onChange: one `brain.job` event per job that finished (done or failed), kind and duration only. */
+/** The runner's onChange: one `brain.job` event per job that finished (done or failed): kind, duration, and a failure's reason. */
 export function jobTelemetry(
   event: (name: string, props?: TelemetryProps) => void,
 ): (jobs: BrainJob[]) => void {
@@ -45,6 +45,8 @@ export function jobTelemetry(
         kind: j.kind,
         outcome: j.status === 'done' ? 'ok' : 'failed',
         ms,
+        // Why a failed job failed: the kind of reason, never its text.
+        ...(j.status === 'failed' ? { reason: j.reason ?? 'other' } : {}),
       });
     }
   };

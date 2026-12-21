@@ -112,6 +112,42 @@ describe('Activity', () => {
     );
   });
 
+  it('a failed job says why in plain words with its fix; the raw error is under Details', async () => {
+    installFakeApi({});
+    show(
+      brainView({
+        connectionId: 'c1',
+        jobs: [
+          brainJob({
+            id: 'r1',
+            kind: 'sync',
+            source: null,
+            status: 'failed',
+            failedIn: 'agent',
+            reason: 'not-signed-in',
+            error:
+              'Claude Code stopped (success): Not logged in · Please run /login',
+            startedAt: '2026-11-02T10:00:00.000Z',
+          }),
+        ],
+      }),
+    );
+    expect(
+      screen.getByText(/Claude Code is not signed in on this computer\./),
+    ).toBeVisible();
+    // The raw error only once Details is opened.
+    expect(screen.getByText(/Not logged in/)).not.toBeVisible();
+    await userEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(/Not logged in/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in on This computer' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'computer',
+      from: 'job',
+    });
+  });
+
   it('names an ontology job by what it does, not by its kind', () => {
     installFakeApi({});
     show(

@@ -167,7 +167,8 @@ export type Screen =
   /** The Agents step as a page (from Get started; Settings shows the same section inline). */
   | { kind: 'agents'; from: 'settings' | 'get-started' }
   /** The first step as a page: what this computer has and is missing (from Get started or Home's setup line). */
-  | { kind: 'computer'; from: 'get-started' | 'home' }
+  /** `job`: from a failed brain job's fix, or the line before a job; Continue goes back there, as Back does. */
+  | { kind: 'computer'; from: 'get-started' | 'home' | 'job' }
   /** The brain step as a page (from Get started); `way: 'join'` opens it on joining, `connectionId` on that project. */
   | {
       kind: 'brain-new';

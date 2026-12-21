@@ -23,6 +23,8 @@ import {
 import { shortDay } from './recent';
 import { useBrainFile } from './useBrainFile';
 import { usePageMedia } from './usePageMedia';
+import { jobReasonWords } from '../../../shared/brainJobReason';
+import { JobFixes } from './JobFailure';
 
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 /** Pages named in the out-of-date line before "and N more". */
@@ -90,6 +92,7 @@ export function BrainLongRead({
   marks,
   onMark,
   jobs,
+  connectionId = null,
   canWrite,
   canBack,
   canForward,
@@ -107,6 +110,8 @@ export function BrainLongRead({
   marks: ReadMarks;
   onMark: (row: { path: string; hash: string }, read: boolean) => void;
   jobs: BrainJob[];
+  /** The brain's project: a failed update's fix can open the brain's settings. */
+  connectionId?: string | null;
   /** False when the brain's skills cannot write long reads (`writeReady`). */
   canWrite: boolean;
   canBack: boolean;
@@ -279,8 +284,15 @@ export function BrainLongRead({
                 ))}
                 {read.stale.length > STALE_NAMED &&
                   ` and ${read.stale.length - STALE_NAMED} more`}
-                {update?.job.status === 'failed' &&
-                  '. The last update failed, see Activity in Add.'}
+                {update?.job.status === 'failed' && (
+                  <>
+                    {`. The last update failed. ${jobReasonWords(update.job).text} See Activity in Add.`}
+                    <JobFixes
+                      fixes={jobReasonWords(update.job).fixes}
+                      connectionId={connectionId}
+                    />
+                  </>
+                )}
               </span>
               {canWrite && (
                 <button

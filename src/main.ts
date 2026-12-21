@@ -1442,6 +1442,7 @@ async function boot(): Promise<void> {
         saveConflicts(git, dir, change, message),
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
+      installId: () => getInstallId(userData),
     });
     // Tidies: the fixable findings as the job's prompt, a run counted for those it left, and the pass that queues one.
     const tidyHooks = createTidyHooks({

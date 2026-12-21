@@ -7,6 +7,8 @@ import type {
 import { compact, eur } from '../../../format';
 import { HelpTip } from '../../ui';
 import type { RepositoryDraft } from './ProjectRepository';
+import { AgentSetupLine, JobFailure } from '../JobFailure';
+import type { BrainAgent, BrainJob } from '../../../../shared/brain';
 
 /** The repositories a relation may name, by identity: those with a page in the brain, to their page path. */
 export type Targets = ReadonlyMap<string, string>;
@@ -215,6 +217,9 @@ export function RelatePass({
   running,
   asking,
   error,
+  failed = null,
+  agent = 'claude',
+  connectionId = null,
   waiting,
   onAsk,
   onDismissAll,
@@ -222,7 +227,13 @@ export function RelatePass({
   status: RelateStatus | null;
   running: boolean;
   asking: boolean;
+  /** A refusal of the pass's own, or why asking failed: shown as it is. */
   error: string | null;
+  /** The last pass's job when it failed otherwise: shown by its reason, with its fix. */
+  failed?: BrainJob | null;
+  /** The brain's agent: a line under the button says when the last setup check found it cannot run here. */
+  agent?: BrainAgent;
+  connectionId?: string | null;
   /** How many repositories have suggestions waiting. */
   waiting: number;
   onAsk: () => void;
@@ -250,6 +261,7 @@ export function RelatePass({
           </span>
         )}
       </div>
+      {!running && <AgentSetupLine agent={agent} />}
       <p className="muted small">{RELATE_READS}</p>
       <p className="muted small">
         {status && `What a pass costs: ${lastPassWords(status.lastPass)} `}
@@ -257,10 +269,16 @@ export function RelatePass({
           {RELATE_COST_HELP}
         </HelpTip>
       </p>
-      {error && (
+      {error ? (
         <p className="brain-error small" role="alert">
           {error}
         </p>
+      ) : (
+        failed && (
+          <p role="alert">
+            <JobFailure job={failed} connectionId={connectionId} />
+          </p>
+        )
       )}
       {waiting > 0 && (
         <div className="actions actions-start">

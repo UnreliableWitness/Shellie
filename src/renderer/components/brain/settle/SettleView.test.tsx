@@ -467,6 +467,48 @@ describe('SettleView: the list', () => {
     expect(calls(a, 'brain:settleRetry')).toEqual([['b1', 's2']]);
   });
 
+  it('a failed settle is worded where it shows: elsewhere it names the computer that ran it, with no fix here', () => {
+    installFakeApi({});
+    const failed = (id: string, elsewhere: boolean) => ({
+      id,
+      question: `Question ${id}?`,
+      choice: 'a' as const,
+      text: null,
+      at: '2026-11-10T10:00:00.000Z',
+      status: 'failed' as const,
+      page: null,
+      error: 'The settle did not finish.',
+      failure: {
+        reason: 'not-signed-in' as const,
+        agent: 'claude' as const,
+        failedIn: 'agent' as const,
+        elsewhere,
+      },
+    });
+    render(
+      <Host
+        conflicts={{
+          open: [],
+          parked: [],
+          settled: [failed('here', false), failed('there', true)],
+          answers: [],
+        }}
+      />,
+    );
+    const settled = screen.getByRole('region', { name: 'Settled' });
+    expect(settled).toHaveTextContent(
+      'Claude Code is not signed in on this computer.',
+    );
+    expect(settled).toHaveTextContent(
+      'Claude Code was not signed in on the computer that ran it.',
+    );
+    expect(
+      within(settled).getAllByRole('button', {
+        name: 'Sign in on This computer',
+      }),
+    ).toHaveLength(1);
+  });
+
   it('Got an answer hands the reply to main, then the conflict opens with the answer it keeps', async () => {
     const a = installFakeApi({
       'brain:answer': () => ({ path: 'sources/2026-11-10-answer.md' }),

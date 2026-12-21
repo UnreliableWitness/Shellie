@@ -42,21 +42,33 @@ describe('waitReason', () => {
       kind: 'paused',
       text: 'paused: daily token cap',
     });
+    // The plain reason, never the raw error.
     expect(reason('failed')).toEqual({
       kind: 'failed',
-      text: 'claude exited 1',
+      text: 'The job did not finish. The details are in Activity.',
     });
     expect(reason('done')).toEqual({ kind: 'none', text: 'not captured yet' });
   });
 
-  it('says failed when the job has no error text', () => {
+  it('says why a capture failed, from its reason', () => {
     expect(
       waitReason(
         'sources/a.md',
-        [job({ status: 'failed', error: null })],
+        [
+          job({
+            status: 'failed',
+            error:
+              'Claude Code stopped (success): Not logged in · Please run /login',
+            failedIn: 'agent',
+            reason: 'not-signed-in',
+          }),
+        ],
         null,
       ),
-    ).toEqual({ kind: 'failed', text: 'failed' });
+    ).toEqual({
+      kind: 'failed',
+      text: 'Claude Code is not signed in on this computer.',
+    });
   });
 
   it('shows a queued job as paused while the cap holds the queue', () => {

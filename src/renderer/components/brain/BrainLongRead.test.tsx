@@ -225,13 +225,18 @@ describe('BrainLongRead', () => {
           source: null,
           target: READ,
           status: 'failed',
+          failedIn: 'agent',
+          reason: 'out-of-usage',
+          error:
+            'Claude Code stopped (success): Claude AI usage limit reached|1765800000',
         }),
       ],
     });
     const box = await screen.findByRole('status', { name: 'Out of date' });
     expect(box).toHaveTextContent(
-      'The last update failed, see Activity in Add.',
+      'The last update failed. Claude Code has reached its usage limit. Try again later. See Activity in Add.',
     );
+    expect(box).not.toHaveTextContent('1765800000');
     expect(within(box).queryByRole('button', { name: 'Update' })).toBeNull();
   });
 

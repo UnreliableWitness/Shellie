@@ -16,6 +16,7 @@ import { stepCount } from '../jobProgress';
 import { writeLabel } from '../longReads';
 import { pagesChangedBy } from '../recent';
 import { activityRows, type ActivityRow } from './activityRows';
+import { JobFailure } from '../JobFailure';
 import { modelLabel } from './ModelPicker';
 import { loadLeftOut } from '../project/leftOut';
 
@@ -336,8 +337,8 @@ function ActivityLine({
           )}
         </span>
         {job?.status === 'running' && <LiveStep jobId={job.id} />}
-        {failed && reason && (
-          <span className="brain-error small">{reason.text}</span>
+        {failed && job && (
+          <JobFailure job={job} connectionId={brain.connectionId} inActivity />
         )}
         {stopped && <span className="muted small">Nothing was changed.</span>}
         {sourceRow?.contents && (

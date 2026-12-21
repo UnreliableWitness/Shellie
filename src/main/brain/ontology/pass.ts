@@ -42,12 +42,16 @@ export { FIRST_AT, ONTOLOGY_RETRY_MS };
 
 /**
  * Whether a failed job failed on its pages: a refusal of its output (the guard) or the agent's own failure on that
- * run. Not when it failed before the agent ran, ran out of time, hit a usage or rate limit, or the agent program is
- * missing: those say nothing about the pages.
+ * run. Not when it failed before the agent ran, ran out of time, hit a usage or rate limit, the agent program is
+ * missing or not signed in, or its model is not offered: those say nothing about the pages.
  */
-export function failedOnItsPages(job: Pick<BrainJob, 'failedIn' | 'error'>) {
+export function failedOnItsPages(
+  job: Pick<BrainJob, 'failedIn' | 'error' | 'reason'>,
+) {
   if (job.failedIn === 'output') return true;
   if (job.failedIn !== 'agent') return false;
+  // A reason that is not the run's own (signed out, missing, out of usage, a model not offered, out of time).
+  if (job.reason && job.reason !== 'other') return false;
   return !/timed out|usage limit|rate limit|limit reached|overloaded|was not found|not recognized as/i.test(
     job.error ?? '',
   );

@@ -1,5 +1,12 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +18,9 @@ import {
   brainJobEnv,
   opencodeJobArgs,
   opencodeJobEnv,
+  sweepSettingsFolders,
   type BrainJobDeps,
+  type JobRights,
 } from './jobs';
 import { acquireLock, readState } from './state';
 
@@ -1065,6 +1074,176 @@ describe('jobs on the brain agent', () => {
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');
     expect(r.jobs('b1')[0].error).toBe('boom');
+  });
+});
+
+describe('a failed job’s reason', () => {
+  /** Claude Code 2.1.352 not signed in (2026-12-21): exit code 1, nothing on stderr, this result line last. */
+  const notLoggedIn = JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    result: 'Not logged in · Please run /login',
+    session_id: 's-x',
+  });
+
+  it('Claude Code not signed in: the reason, and the result line as the raw error for Activity', async () => {
+    run = (async (_cmd, o: { onLine?: (l: string) => void }) => {
+      o.onLine?.(notLoggedIn);
+      throw new ExitError('exited with code 1', 1, `${notLoggedIn}\n`);
+    }) as typeof run;
+    const r = runner();
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    const [job] = r.jobs('b1');
+    expect(job).toMatchObject({
+      status: 'failed',
+      failedIn: 'agent',
+      reason: 'not-signed-in',
+      error: 'Claude Code stopped (success): Not logged in · Please run /login',
+    });
+  });
+
+  it('an OpenCode program that is missing, a run out of time, and any other failure', async () => {
+    let n = 0;
+    run = async () => {
+      n++;
+      if (n === 1)
+        throw Object.assign(new Error('spawn opencode ENOENT'), {
+          code: 'ENOENT',
+          syscall: 'spawn opencode',
+        });
+      if (n === 2) throw new Error('timed out after 600 s');
+      throw new ExitError('boom', 1, '');
+    };
+    const r = runner({ agent: () => 'opencode' });
+    r.enqueue('b1', 'sync');
+    r.enqueue('b1', 'lint');
+    r.enqueue('b1', 'tidy');
+    await idle(r, 'b1');
+    expect(r.jobs('b1').map((j) => j.reason)).toEqual([
+      'other',
+      'timed-out',
+      'not-installed',
+    ]);
+  });
+
+  it('a failure before the agent ran, or of its output, is other', async () => {
+    const r = runner({
+      beforeJob: async () => {
+        throw new Error('Not logged in');
+      },
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0]).toMatchObject({
+      failedIn: 'start',
+      reason: 'other',
+    });
+    const out = runner({
+      commit: async () => {
+        throw new Error('usage limit reached in a page');
+      },
+    });
+    out.enqueue('b2', 'sync');
+    await idle(out, 'b2');
+    expect(out.jobs('b2')[0]).toMatchObject({
+      failedIn: 'output',
+      reason: 'other',
+    });
+  });
+
+  it('a done or stopped job has no reason', async () => {
+    const r = runner();
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0].reason).toBeUndefined();
+  });
+});
+
+describe('a job’s own rights', () => {
+  const rights = (over: Partial<JobRights> = {}): JobRights => ({
+    claudeTools: 'Read,Glob,Grep',
+    claudeFlags: ['--add-dir', '/work/api'],
+    opencodePermission: { edit: 'deny' },
+    ...over,
+  });
+
+  it('runs on the model its rights name on Claude Code, whatever the brain’s', async () => {
+    const r = runner({
+      model: () => 'opus',
+      rights: () => rights({ claudeModel: 'haiku' }),
+    });
+    r.enqueue('b1', 'sync', null, { model: 'sonnet' });
+    await idle(r, 'b1');
+    const args = calls[0].cmd.args;
+    expect(args[args.indexOf('--model') + 1]).toBe('haiku');
+    // Activity names the model it ran on, and the words know the brain's setting cannot change it.
+    expect(r.jobs('b1')[0]).toMatchObject({ model: 'haiku', modelFixed: true });
+  });
+
+  it('OpenCode keeps the brain’s own OpenCode model', async () => {
+    run = async () => oc('DONE');
+    const r = runner({
+      agent: () => 'opencode',
+      opencodeModel: () => 'opencode/big-pickle',
+      rights: () => rights({ claudeModel: 'haiku' }),
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(calls[0].cmd.args).toEqual(
+      opencodeJobArgs('sync', 'opencode/big-pickle'),
+    );
+    expect(r.jobs('b1')[0].model).toBeNull();
+  });
+
+  it('hands Claude Code its settings in a file of its own, gone after the run', async () => {
+    const settings = { permissions: { deny: ['Read(//work/api/**/.env)'] } };
+    let file = '';
+    let seen: unknown = null;
+    run = async (cmd) => {
+      file = cmd.args[cmd.args.indexOf('--settings') + 1];
+      seen = JSON.parse(await readFile(file, 'utf8'));
+      return ok('s1');
+    };
+    const r = runner({ rights: () => rights({ claudeSettings: settings }) });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(seen).toEqual(settings);
+    expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
+    expect(existsSync(path.dirname(file))).toBe(false);
+  });
+
+  it('removes settings folders an earlier run left that are older than a day, and no other', async () => {
+    const base = await mkdtemp(path.join(tmpdir(), 'brain-jobs-sweep-'));
+    try {
+      for (const n of ['shellie-job-old', 'shellie-job-new', 'other-old'])
+        await mkdir(path.join(base, n));
+      const old = new Date(Date.now() - 2 * 86_400_000);
+      await utimes(path.join(base, 'shellie-job-old'), old, old);
+      await utimes(path.join(base, 'other-old'), old, old);
+      await sweepSettingsFolders(base);
+      expect(existsSync(path.join(base, 'shellie-job-old'))).toBe(false);
+      expect(existsSync(path.join(base, 'shellie-job-new'))).toBe(true);
+      expect(existsSync(path.join(base, 'other-old'))).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it('removes the settings file after a failed run too', async () => {
+    let file = '';
+    run = async (cmd) => {
+      file = cmd.args[cmd.args.indexOf('--settings') + 1];
+      throw new ExitError('boom', 1, '');
+    };
+    const r = runner({
+      rights: () => rights({ claudeSettings: { permissions: {} } }),
+    });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(file).not.toBe('');
+    expect(existsSync(path.dirname(file))).toBe(false);
   });
 });
 

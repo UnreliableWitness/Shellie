@@ -242,7 +242,7 @@ export function programMissing(e: unknown): boolean {
   if (!(e instanceof ExitError)) return false;
   return (
     e.exitCode === 127 ||
-    /is not recognized as (the )?name of a cmdlet|CommandNotFoundException/i.test(
+    /is not recognized as (the |a )?name of a cmdlet|CommandNotFoundException/i.test(
       e.message,
     )
   );

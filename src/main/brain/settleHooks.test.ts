@@ -4,8 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainJob, SettleDecision } from '../../shared/brain';
 import { brainJob } from '../../renderer/test-helpers/brainFixture';
-import { readConflicts, updateConflicts } from './conflicts';
-import { createSettleHooks } from './settleHooks';
+import { listConflicts, readConflicts, updateConflicts } from './conflicts';
+import { createSettleHooks, SETTLE_DID_NOT_FINISH } from './settleHooks';
 import { readState } from './state';
 
 let dir: string;
@@ -42,8 +42,9 @@ const pendingRecord = (d: SettleDecision) =>
       },
     },
   }));
-const hooks = () =>
+const hooks = (installId?: string) =>
   createSettleHooks({
+    ...(installId ? { installId: async () => installId } : {}),
     brainDir: () => dir,
     brains: () => brains,
     runner: () => ({
@@ -124,16 +125,74 @@ describe('settle hooks', () => {
 
   it('marks a failed settle with its error and keeps the decision', async () => {
     await pendingRecord(decision({ answer: 'sources/answer.md' }));
-    await hooks().afterJob(
-      settle({ status: 'failed', error: 'agent exited 1' }),
+    await hooks('install-a').afterJob(
+      settle({
+        status: 'failed',
+        error:
+          'Claude Code stopped (success): Not logged in · Please run /login',
+        failedIn: 'agent',
+        reason: 'not-signed-in',
+      }),
     );
-    const rec = (await readConflicts(dir)).conflicts.c1.settled;
+    const file = await readConflicts(dir);
+    const rec = file.conflicts.c1.settled;
+    // The file is shared: no sentence that says "this computer", and never the raw error. The reason is kept as a kind.
     expect(rec).toMatchObject({
       status: 'failed',
-      error: 'agent exited 1',
+      error: SETTLE_DID_NOT_FINISH,
+      failure: {
+        reason: 'not-signed-in',
+        agent: 'claude',
+        failedIn: 'agent',
+        by: 'install-a',
+      },
       decision: decision({ answer: 'sources/answer.md' }),
     });
+    expect(JSON.stringify(file)).not.toContain('this computer');
+    expect(JSON.stringify(file)).not.toContain('/login');
     expect((await readState(dir)).state?.captured).toEqual({});
+    // Worded where it is shown: as this computer's on the one that ran it, as the other's elsewhere.
+    const at = new Date('2026-11-10T11:00:00.000Z');
+    expect(listConflicts([], file, at, 'install-a').settled[0].failure).toEqual(
+      {
+        reason: 'not-signed-in',
+        agent: 'claude',
+        failedIn: 'agent',
+        elsewhere: false,
+      },
+    );
+    expect(
+      listConflicts([], file, at, 'install-b').settled[0].failure?.elsewhere,
+    ).toBe(true);
+  });
+
+  it('an old record with a sentence still reads, as it was', async () => {
+    await writeFile(
+      path.join(dir, 'brain', 'conflicts.json'),
+      JSON.stringify({
+        version: 1,
+        conflicts: {
+          c1: {
+            settled: {
+              at: '2026-11-10T09:00:00.000Z',
+              status: 'failed',
+              decision: decision(),
+              page: null,
+              error: 'Claude Code is not signed in on this computer.',
+            },
+          },
+        },
+      }),
+    );
+    const file = await readConflicts(dir);
+    const row = listConflicts(
+      [],
+      file,
+      new Date('2026-11-10T11:00:00.000Z'),
+      'install-b',
+    ).settled[0];
+    expect(row.error).toBe('Claude Code is not signed in on this computer.');
+    expect(row.failure).toBeUndefined();
   });
 
   it('ends a stopped settle, so it is not taken up again at the next launch', async () => {

@@ -245,6 +245,32 @@ describe('BrainLongReads', () => {
     },
   );
 
+  it('a long read that failed because Claude Code is not signed in says so, with the sign-in', async () => {
+    show({
+      jobs: [
+        {
+          ...write('chapter:Returns', 'failed'),
+          failedIn: 'agent',
+          reason: 'not-signed-in',
+          error:
+            'Claude Code stopped (success): Not logged in · Please run /login',
+        },
+      ],
+    });
+    const box = section('Foundations');
+    expect(box).toHaveTextContent(
+      'The last try failed. Claude Code is not signed in on this computer.',
+    );
+    expect(box).not.toHaveTextContent('/login');
+    await userEvent.click(
+      within(box).getByRole('button', { name: 'Sign in on This computer' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'computer',
+      from: 'job',
+    });
+  });
+
   it('a chapter whose last try failed says so, leads to it in Activity, and can be tried again', async () => {
     show({ jobs: [write('chapter:Returns', 'failed')] });
     expect(

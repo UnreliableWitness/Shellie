@@ -12,6 +12,7 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
+import { useStore } from '../../../store';
 import { BrainProject } from './BrainProject';
 import { ProjectOfferChip, useProjectOffer } from './ProjectOffer';
 
@@ -718,13 +719,18 @@ describe('BrainProject after the app walk', () => {
       model: null,
       ...over,
     }) as BrainJob;
-  const show = (view: ProjectView, jobs: BrainJob[] = []) => {
+  const show = (
+    view: ProjectView,
+    jobs: BrainJob[] = [],
+    over: Parameters<typeof installFakeApi>[0] = {},
+  ) => {
     const fake = installFakeApi({
       'brain:project:get': () => view,
       'brain:project:suggestions': () => ({
         suggestions: null,
         lastPass: null,
       }),
+      ...over,
     });
     const props = {
       brainId: 'b1',
@@ -768,16 +774,79 @@ describe('BrainProject after the app walk', () => {
     expect(within(pass).queryByRole('alert')).toBeNull();
   });
 
-  it('shows any other failure of the pass as one plain sentence; the detail stays in Activity', async () => {
+  it('shows any other failure of the pass by its reason, never its text; the detail stays in Activity', async () => {
     show(projectView({ repositories: [viewRepo()] }), [
-      job({ error: 'spawn claude ENOENT in /Users/dana/brain' }),
+      job({
+        error: 'spawn claude ENOENT in /Users/dana/brain',
+        failedIn: 'agent',
+        reason: 'other',
+      }),
     ]);
     const pass = await screen.findByRole('region', {
       name: 'How these repositories relate',
     });
     expect(within(pass).getByRole('alert').textContent).toBe(
-      'The pass did not finish. Run it again.',
+      'The agent stopped before it answered. The details are in Activity.',
     );
+  });
+
+  it('says before a pass when the last setup check found Claude Code signed out, and still lets it run', async () => {
+    const { fake } = show(projectView({ repositories: [viewRepo()] }), [], {
+      'setup:cached': () => ({
+        checkedAt: '2026-12-21T08:00:00Z',
+        checks: [
+          { id: 'claude', state: 'signed-out', detail: null, needed: true },
+        ],
+      }),
+      'brain:project:relate': () => undefined,
+    });
+    const pass = await screen.findByRole('region', {
+      name: 'How these repositories relate',
+    });
+    expect(
+      await within(pass).findByText(
+        /Claude Code is not signed in on this computer\./,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(pass).getByRole('button', { name: 'Sign in on This computer' }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(pass).getByRole('button', {
+        name: 'Work out how these repositories relate',
+      }),
+    );
+    await waitFor(() =>
+      expect(fake.calls.some((c) => c.channel === 'brain:project:relate')).toBe(
+        true,
+      ),
+    );
+  });
+
+  it('a pass that failed because Claude Code is not signed in says so, with the sign-in', async () => {
+    show(projectView({ repositories: [viewRepo()] }), [
+      job({
+        error:
+          'Claude Code stopped (success): Not logged in · Please run /login',
+        failedIn: 'agent',
+        reason: 'not-signed-in',
+      }),
+    ]);
+    const pass = await screen.findByRole('region', {
+      name: 'How these repositories relate',
+    });
+    const alert = within(pass).getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'Claude Code is not signed in on this computer.',
+    );
+    expect(alert).not.toHaveTextContent('/login');
+    await userEvent.click(
+      within(alert).getByRole('button', { name: 'Sign in on This computer' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'computer',
+      from: 'job',
+    });
   });
 
   it('reads the view again when the window comes back after 30 seconds, so a hand edit shows', async () => {

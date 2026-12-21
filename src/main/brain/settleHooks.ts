@@ -12,6 +12,9 @@ import { writeState } from './state';
 const NO_DECISION = 'The settle wrote no decision page';
 const DECISION_PAGE = /^decision: (wiki\/decision-[^\s]+\.md)\s*$/m;
 
+/** A failed settle's words for a Shellie that does not read its `failure` (older ones): they name no computer. */
+export const SETTLE_DID_NOT_FINISH = 'The settle did not finish.';
+
 /**
  * The settle job's hooks. `promptFor` hands `/settle` the decision kept in brain/conflicts.json; `afterJob` marks
  * the settle done (with the decision page the skill named, and an answer source recorded as captured) or failed
@@ -31,6 +34,8 @@ export function createSettleHooks(d: {
     message: string,
   ) => Promise<ConflictsFile>;
   now?: () => Date;
+  /** This install's id, kept with a failed settle's reason so other computers word it as theirs-not-here. */
+  installId?: () => Promise<string>;
 }) {
   const now = d.now ?? (() => new Date());
   const update = d.update ?? ((dir, change) => updateConflicts(dir, change));
@@ -65,7 +70,17 @@ export function createSettleHooks(d: {
           ? NO_DECISION
           : job.status === 'stopped'
             ? 'Stopped'
-            : (job.error ?? 'failed');
+            : // Never the raw error (it stays on the job, for Activity): the reason is kept as `failure`.
+              SETTLE_DID_NOT_FINISH;
+      const failure =
+        job.status === 'failed'
+          ? {
+              reason: job.reason ?? ('other' as const),
+              agent: job.agent,
+              ...(job.failedIn ? { failedIn: job.failedIn } : {}),
+              ...(d.installId ? { by: await d.installId() } : {}),
+            }
+          : undefined;
       const file = await update(
         dir,
         (f) => {
@@ -82,6 +97,7 @@ export function createSettleHooks(d: {
                   status: done ? 'done' : 'failed',
                   page: done ? page : rec.settled.page,
                   error,
+                  failure,
                 },
               },
             },

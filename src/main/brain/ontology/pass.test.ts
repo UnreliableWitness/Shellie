@@ -159,7 +159,7 @@ async function end(
   j: BrainJob,
   status: BrainJob['status'],
   /** How a failed job failed: by default its output was refused (the guard). */
-  how: Pick<BrainJob, 'failedIn' | 'error'> = {
+  how: Pick<BrainJob, 'failedIn' | 'error' | 'reason'> = {
     failedIn: 'output',
     error: 'The ontology run changed the text of wiki/x.md; nothing was kept.',
   },
@@ -514,6 +514,15 @@ describe('the back-fill', () => {
       {
         failedIn: 'agent' as const,
         error: 'Claude Code (claude) was not found',
+      },
+    ],
+    [
+      'with the agent not signed in',
+      {
+        failedIn: 'agent' as const,
+        error:
+          'Claude Code stopped (success): Not logged in · Please run /login',
+        reason: 'not-signed-in' as const,
       },
     ],
   ])(
