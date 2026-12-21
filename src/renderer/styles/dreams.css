@@ -1,10 +1,4 @@
 /* Dreams: the setup screen. */
-.dream-setup {
-  max-width: 1180px;
-}
-.dream-intro {
-  max-width: 72ch;
-}
 .dream-setup-grid {
   display: flex;
   flex-wrap: wrap;
@@ -12,7 +6,7 @@
   gap: 24px;
 }
 .dream-steps {
-  flex: 999 1 520px;
+  flex: 3 1 520px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -131,7 +125,7 @@
 }
 .dream-panel {
   flex: 1 1 300px;
-  max-width: 380px;
+  max-width: 520px;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -500,7 +494,6 @@
 }
 .dream-detail-why {
   margin: 0;
-  max-width: 68ch;
   white-space: pre-wrap;
 }
 .dream-detail-part {
@@ -643,10 +636,6 @@
 .dream-ask p {
   margin: 0;
 }
-/* The box is as wide as the rows above it. */
-.dream-ask .ask-box {
-  max-width: 80ch;
-}
 /*
  * The ask being worked on: a long one scrolls in its own three lines, so the foot does not grow over the proposal
  * and the time and Stop under it stay in view.
@@ -715,7 +704,6 @@
 }
 /* The Markdown view is a document elsewhere: here it is a line or two in a list. */
 .dream-asked-note .doc-md {
-  max-width: none;
   margin: 0;
   padding: 0;
   font-size: inherit;
@@ -752,7 +740,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-width: 80ch;
   white-space: pre-wrap;
 }
 .dream-proposal-dot {

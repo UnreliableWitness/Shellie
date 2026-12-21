@@ -37,7 +37,6 @@
   display: flex;
   flex-direction: column;
   gap: 32px;
-  max-width: 960px;
   overflow: auto;
 }
 .section {
@@ -89,6 +88,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* A link button in the column would stretch and centre its text. */
+.list-row .grow > .link {
+  align-self: flex-start;
 }
 .placeholder {
   color: var(--muted);
@@ -190,7 +193,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 560px;
 }
 .form-stack label {
   display: flex;
@@ -453,13 +455,24 @@
 
 /* Finish */
 .finish {
-  max-width: 760px;
   gap: 24px;
 }
 .finish-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+/* A wide window: the sections of the Finish form two by two, less to scroll; heading and buttons keep the row. */
+@media (min-width: 1400px) {
+  .finish:has(> .finish-section ~ .finish-section ~ .finish-section) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px 40px;
+    align-content: start;
+  }
+  .finish > :not(.finish-section) {
+    grid-column: 1 / -1;
+  }
 }
 .finish-workspace {
   display: flex;
@@ -1257,9 +1270,6 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-.add-repo {
-  max-width: 1000px;
-}
 /* A link button standing in the column would stretch and centre its text. */
 .add-repo > .link {
   align-self: flex-start;
@@ -1395,9 +1405,6 @@
 }
 
 /* Connect page */
-.connect {
-  max-width: 1000px;
-}
 .connect-form {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
@@ -1486,10 +1493,9 @@
 /* Get started (first run) and its Home band. `.page-body` is a flex column, so the grid needs the extra class. */
 .page-body.get-started {
   display: grid;
-  grid-template-columns: minmax(0, 600px) minmax(0, 360px);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
   gap: 24px;
   align-items: start;
-  max-width: 1000px;
 }
 .get-started h1 {
   font-size: 20px;
@@ -1702,7 +1708,6 @@
   list-style: none;
   margin: 0 0 8px;
   padding: 0;
-  max-width: 640px;
 }
 .settings-copy-list li {
   display: flex;
@@ -1777,7 +1782,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-width: 560px;
 }
 .list-editor-row {
   display: flex;
