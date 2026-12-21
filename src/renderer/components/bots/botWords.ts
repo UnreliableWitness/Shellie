@@ -1,7 +1,12 @@
 import { itemName } from '../../../shared/botPr';
-import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
+import { blocksOf, botModelLabel, type BotPage } from '../../../shared/bots';
 import type { CustomResult } from '../../../shared/botCustom';
-import type { BotsView, BotTeam } from '../../../shared/botView';
+import type {
+  BotCard,
+  BotHold,
+  BotsView,
+  BotTeam,
+} from '../../../shared/botView';
 import { compact, eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
@@ -9,7 +14,7 @@ export type BotAction =
   | 'new-brain'
   | 'add'
   | 'setup'
-  | 'test-model'
+  | 'open-bot'
   | 'change-limit'
   | 'carry-on'
   | 'share-brain'
@@ -165,20 +170,20 @@ function offLine(v: BotsView, reason: string): BotLine {
       tone: 'bad',
       text: 'Switched off on this computer: another model answered.',
       sub: 'The run was thrown away and nothing was posted.',
-      action: { kind: 'test-model', label: 'Test the model' },
+      action: { kind: 'setup', label: 'Open the setup' },
     };
   if (/sign.?in|token|not allowed|unauthori|permission/i.test(reason))
     return {
       tone: 'warn',
       text: `Your ${trackerWords(v).tracker} sign-in may not comment in ${v.project}.`,
       sub: 'Bots are paused on this computer. Nothing was lost.',
-      action: { kind: 'test-model', label: 'Try again' },
+      action: { kind: 'setup', label: 'Open the setup' },
     };
   return {
     tone: 'bad',
     text: `Switched off on this computer: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}.`,
-    sub: 'Nothing was posted. Test the model to switch them on again.',
-    action: { kind: 'test-model', label: 'Test the model' },
+    sub: 'Nothing was posted. Switch them on again in the setup.',
+    action: { kind: 'setup', label: 'Open the setup' },
   };
 }
 
@@ -205,13 +210,66 @@ export const BOT_CHIP = {
   'not-on': 'Not on here',
 } as const;
 
+/** The holds that end only when the person does something about the bot's agent, model or limit. */
+const NEEDS_PERSON: BotHold[] = [
+  'no-model',
+  'model-gone',
+  'agent-off',
+  'no-price',
+];
+/** Whether the bot is on here and still starts nothing until the person does something about its agent. */
+export const needsAgent = (card: BotCard): boolean =>
+  card.state === 'on' &&
+  card.hold !== null &&
+  NEEDS_PERSON.includes(card.hold.why);
+
+/** A bot's chip, wherever a bot is shown: one that is held until the person acts is not said to be plainly on. */
+export const chipOf = (card: BotCard): { text: string; tag: string } =>
+  needsAgent(card)
+    ? { text: 'Choose an agent', tag: 'tag-warn' }
+    : {
+        text: BOT_CHIP[card.state],
+        tag:
+          card.state === 'on'
+            ? 'tag-green'
+            : card.state === 'needs-tick'
+              ? 'tag-warn'
+              : 'tag-muted',
+      };
+
+/** Why a bot waits on this computer while the others may run, on its page. */
+export const holdWords = (
+  h: NonNullable<BotCard['hold']>,
+  card: BotCard,
+): string => {
+  const model = card.agent.model
+    ? botModelLabel(card.agent.model)
+    : 'its model';
+  switch (h.why) {
+    case 'no-model':
+      return 'It waits: it has no agent on this computer yet. Choose one here.';
+    case 'models-unread':
+      return 'It waits: Shellie has not read OpenCode’s models yet. If this stays, check that OpenCode works here.';
+    case 'model-gone':
+      return `It waits: OpenCode does not list ${model} now. Choose another model if this stays.`;
+    case 'agent-off':
+      return `It waits: ${model} was switched off here after failing${h.reason ? ` (${h.reason.replace(/\.$/, '')})` : ''}. Test it again, or choose another.`;
+    case 'agent-waits':
+      return `It waits: ${model} failed the last times. It is tried again within an hour.`;
+    case 'no-price':
+      return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
+    case 'bot-limit':
+      return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+  }
+};
+
 /** The project's bots in the few words a row of Home's places has room for. */
 export function placeLine(v: BotsView): string {
   if (v.running) return nowLine(v, null).text;
   if (v.teamPause) return 'Paused for the whole team';
   if (v.off) return 'Switched off here';
-  const first = v.bots[0];
-  return first ? BOT_CHIP[first.state] : 'None yet';
+  const first = v.bots.find(needsAgent) ?? v.bots[0];
+  return first ? chipOf(first).text : 'None yet';
 }
 
 /** What the Bots line in the left bar shows beside its name; null when all is quiet. `note` finishes "Bots, …". */
@@ -262,6 +320,48 @@ function tickLine(v: BotsView, b: BotsView['bots'][number]): BotLine {
   };
 }
 
+/** A bot that is held, and why, with the way to its page. */
+const holdLine = (b: BotCard, hold: NonNullable<BotCard['hold']>): BotLine => ({
+  tone: 'warn',
+  text: `${b.bot.name} cannot start on this computer now.`,
+  sub: holdWords(hold, b),
+  action: { kind: 'open-bot', label: 'Open its page', botId: b.bot.id },
+});
+/** The bots that start nothing until the person does something about their agent, a line each. */
+const needsAgentLines = (v: BotsView): BotLine[] =>
+  v.bots.flatMap((b) => (needsAgent(b) && b.hold ? [holdLine(b, b.hold)] : []));
+
+/** Every bot that may run here is held: said of the one there is, else of all; null when none is held any more. */
+function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {
+  const held = v.bots.flatMap((b) =>
+    b.state === 'on' && b.hold ? [{ b, hold: b.hold }] : [],
+  );
+  if (held.length === 0) return null;
+  if (held.every((x) => x.hold.why === 'models-unread'))
+    return {
+      tone: 'calm',
+      text: 'Waiting: reading OpenCode’s models.',
+      sub: 'If this stays, check that OpenCode works on this computer.',
+    };
+  if (held.length === 1) return holdLine(held[0].b, held[0].hold);
+  const first = held.find((x) => needsAgent(x.b)) ?? held[0];
+  return {
+    tone: 'warn',
+    text: 'No bot can start on this computer now.',
+    sub: 'Each one waits for its own agent, model or limit.',
+    // Beside the list each bot has its own way on.
+    ...(besideWaiting
+      ? {}
+      : {
+          action: {
+            kind: 'open-bot',
+            label: `Open ${first.b.bot.name}`,
+            botId: first.b.bot.id,
+          },
+        }),
+  };
+}
+
 /**
  * The strip at the top of the Bots page: how the bots are doing now, without repeating what waits for the person
  * (that is listed under "Waiting for you"). Null when, beside that list, it would say nothing of its own.
@@ -278,7 +378,7 @@ export function stripLine(v: BotsView, team: BotTeam | null): BotLine | null {
 export function nowLine(
   v: BotsView,
   team: BotTeam | null,
-  /** `besideWaiting`: the bots waiting for a tick are said elsewhere; say how the others are doing. */
+  /** `besideWaiting`: the bots that wait for the person are said elsewhere; say how the others are doing. */
   o: { besideWaiting?: boolean } = {},
 ): BotLine {
   if (v.running) {
@@ -364,14 +464,13 @@ export function nowLine(
     };
   const tick = v.bots.find((b) => b.state === 'needs-tick');
   if (tick && !o.besideWaiting) return tickLine(v, tick);
+  if (v.wait === 'model-missing' || v.wait === 'held') {
+    const line = allHeldLine(v, o.besideWaiting === true);
+    if (line) return line;
+  }
+  const needs = needsAgentLines(v);
+  if (needs.length > 0 && !o.besideWaiting) return needs[0];
   switch (v.wait) {
-    case 'model-missing':
-      return {
-        tone: 'warn',
-        text: notTested(v),
-        sub: 'Bots wait on this computer until a model is tested.',
-        action: { kind: 'test-model', label: 'Test the model' },
-      };
     case 'computer-limit':
       return {
         tone: 'warn',
@@ -451,12 +550,7 @@ export function waitingForYou(v: BotsView): BotLine[] {
   if (v.off !== null) out.push(offLine(v, v.off));
   for (const b of v.bots.filter((x) => x.state === 'needs-tick'))
     out.push(tickLine(v, b));
-  if (v.off === null && v.wait === 'model-missing')
-    out.push({
-      tone: 'warn',
-      text: notTested(v),
-      action: { kind: 'test-model', label: 'Test the model' },
-    });
+  if (v.off === null) out.push(...needsAgentLines(v));
   for (const b of v.broken)
     out.push({
       tone: 'warn',
@@ -470,13 +564,6 @@ export function waitingForYou(v: BotsView): BotLine[] {
           : 'It runs on no computer until the page is repaired in the brain.',
     });
   return out;
-}
-
-/** Why the chosen model cannot be used: only OpenCode's list can lose one. */
-function notTested(v: BotsView): string {
-  return v.settings.model !== null && botAgentOf(v.settings.model) === 'claude'
-    ? 'The model is not tested.'
-    : 'The model is not tested, or OpenCode no longer has it.';
 }
 
 /** "This computer": when it takes work, in the words of the setup. */

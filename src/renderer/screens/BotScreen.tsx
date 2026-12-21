@@ -7,12 +7,15 @@ import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
 import { BotAsk, draftIsStale, JobDiff } from '../components/bots/BotAsk';
+import { AgentPicker } from '../components/bots/AgentPicker';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
-  BOT_CHIP,
+  chipOf,
+  holdWords,
+  needsAgent,
   SHADOW_SAYS,
   shadowRunsWords,
   customSaid,
@@ -413,16 +416,14 @@ export function BotScreen({ botId }: { botId: string }) {
             <BotAvatar
               creature={card.creature}
               size={40}
-              dim={card.state !== 'on'}
+              dim={card.state !== 'on' || needsAgent(card)}
             />
           </>
         }
         after={
           <>
-            <span
-              className={`tag ${card.state === 'on' ? 'tag-green' : card.state === 'needs-tick' ? 'tag-warn' : 'tag-muted'}`}
-            >
-              {BOT_CHIP[card.state]}
+            <span className={`tag ${chipOf(card).tag}`}>
+              {chipOf(card).text}
             </span>
             {b.shadow && <span className="tag tag-muted">In shadow</span>}
           </>
@@ -504,6 +505,13 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
+        {card.hold && card.state === 'on' && (
+          <p
+            className={`${card.hold.why === 'models-unread' ? 'muted' : 'text-warn'} small`}
+          >
+            {holdWords(card.hold, card)}
+          </p>
+        )}
         {card.notFor && card.state === 'on' && (
           <p className="text-warn small">{card.notFor}</p>
         )}
@@ -688,6 +696,19 @@ export function BotScreen({ botId }: { botId: string }) {
             </article>
           </div>
           <aside className="card bot-rail" aria-label="What it may do">
+            <div className="bot-rail-row">
+              <AgentPicker
+                key={b.id}
+                project={project}
+                view={view}
+                botId={b.id}
+                from="cockpit"
+              />
+              <span className="muted small">
+                Your choice, for this computer only. The rest of this page is
+                the same for the whole team.
+              </span>
+            </div>
             <BotMay view={view} card={card} />
             {/* Shadow or live is the team's, on the bot's page: one place to change it, either way. */}
             <div className="bot-rail-row" aria-label="Shadow">

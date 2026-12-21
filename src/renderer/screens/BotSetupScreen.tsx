@@ -1,18 +1,13 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { AgentsDetected } from '../../shared/agents';
 import {
   BOT_AGENT_LABELS,
-  BOT_AGENTS,
   botAgentOf,
-  botModelLabel,
-  botModelName,
   botSeen,
-  CLAUDE_BOT_MODELS,
-  type BotAgent,
+  defaultModelOf,
 } from '../../shared/bots';
 import type { BotSaved, BotsView } from '../../shared/botView';
 import { api } from '../api';
-import { defaultBrainAgent } from '../brainAgent';
+import { AgentPicker } from '../components/bots/AgentPicker';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { mayWords, trackerWords } from '../components/bots/botWords';
@@ -27,12 +22,10 @@ import { useStore } from '../store';
 function Step({
   n,
   title,
-  aside,
   children,
 }: {
   n: number;
   title: string;
-  aside?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
@@ -45,7 +38,6 @@ function Step({
         <h2 id={id} className="grow">
           {title}
         </h2>
-        {aside && <span className="text-green dream-done">{aside}</span>}
       </div>
       {children}
     </section>
@@ -148,73 +140,6 @@ function Setup({
   const { run, busy, error } = useBotActions(project);
   const [ticked, setTicked] = useState(false);
   const [confirmNoLimit, setConfirmNoLimit] = useState(false);
-  // OpenCode's own list: undefined while reading, null when it could not be read.
-  const [listed, setListed] = useState<string[] | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:opencodeModels')
-      .then(
-        (m) => live && setListed(m),
-        () => live && setListed(null),
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
-  // Which agents are on this computer: a missing one is named as such, as in a brain's settings.
-  const [detected, setDetected] = useState<AgentsDetected | null>(null);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:detect', false)
-      .then(
-        (a) => live && setDetected(a),
-        () => undefined,
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const [pickedAgent, setPickedAgent] = useState<BotAgent | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
-  // Nothing chosen yet: the agent a new brain starts with.
-  const agent: BotAgent =
-    pickedAgent ??
-    (s.model !== null
-      ? botAgentOf(s.model)
-      : defaultBrainAgent(detected).agent);
-  // A pick or a saved model of the other agent is not this agent's.
-  const ofAgent = (m: string | null) =>
-    m !== null && botAgentOf(m) === agent ? m : null;
-  const selected = ofAgent(picked) ?? ofAgent(s.model);
-  const tested =
-    selected !== null && selected === s.model && selected === s.testedModel;
-  const models =
-    agent === 'claude'
-      ? CLAUDE_BOT_MODELS
-      : listed && selected && !listed.includes(selected)
-        ? [selected, ...listed]
-        : listed;
-  const testModel = async (model: string) => {
-    if (testing) return;
-    setPicked(model);
-    setTesting(true);
-    setTest(null);
-    try {
-      const r = await api().invoke('bot:test', project, model);
-      if (r.ok) {
-        setPicked(null);
-        setTest({ ok: true, text: `${botModelLabel(model)} answered.` });
-      } else setTest({ ok: false, text: r.message });
-    } catch (e) {
-      setTest({ ok: false, text: botError(e) });
-    } finally {
-      setTesting(false);
-    }
-  };
   const save = (next: Partial<BotSaved>) =>
     run(() =>
       api().invoke('bot:save', project, {
@@ -228,15 +153,16 @@ function Setup({
   // A keeper has no try yet.
   const tryable = mine.find((b) => b.bot.kind !== 'keeper');
   const name = view.signedInAs ?? 'you';
-  const ready = tested && view.brain !== null && mine.length > 0;
+  const without = mine.find((b) => b.agent.model === null);
+  const ready = !without && view.brain !== null && mine.length > 0;
   const missing = !view.brain
     ? view.brainOutdated
       ? 'The project’s brain needs a newer Shellie.'
       : 'This project has no brain yet.'
     : mine.length === 0
       ? 'The project has no bots yet.'
-      : !ready
-        ? 'Test a model first (step 1).'
+      : without
+        ? `${without.bot.name} has no agent yet. Choose a model in step 1.`
         : null;
   return (
     <div className="page bots">
@@ -253,98 +179,25 @@ function Setup({
         </p>
         <div className="dream-setup-grid">
           <div className="dream-steps">
-            <Step n={1} title="Agent and model" aside={tested && 'Tested'}>
-              <div className="dream-model-row">
-                <div className="dream-field">
-                  <label htmlFor="bot-agent" className="muted small">
-                    Agent
-                  </label>
-                  <select
-                    id="bot-agent"
-                    className="field"
-                    value={agent}
-                    disabled={testing}
-                    onChange={(e) => {
-                      setPickedAgent(e.target.value as BotAgent);
-                      setTest(null);
-                    }}
-                  >
-                    {BOT_AGENTS.map((a) => (
-                      <option
-                        key={a}
-                        value={a}
-                        // One that is not installed cannot be picked; the one in use stays shown.
-                        disabled={
-                          !!detected && !detected.agents[a].found && a !== agent
-                        }
-                      >
-                        {BOT_AGENT_LABELS[a]}
-                        {detected
-                          ? detected.agents[a].found
-                            ? ' (found)'
-                            : ' (not found)'
-                          : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {models ? (
-                  <div className="dream-field grow">
-                    <label htmlFor="bot-model" className="muted small">
-                      {agent === 'claude'
-                        ? 'Model'
-                        : 'Model, from OpenCode’s own list'}
-                    </label>
-                    <select
-                      id="bot-model"
-                      className={agent === 'claude' ? 'field' : 'field mono'}
-                      value={selected ?? ''}
-                      disabled={testing}
-                      onChange={(e) => {
-                        if (e.target.value) void testModel(e.target.value);
-                      }}
-                    >
-                      {selected === null && (
-                        <option value="">Choose a model</option>
-                      )}
-                      {models.map((m) => (
-                        <option key={m} value={m}>
-                          {botModelName(m)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : models === undefined ? (
-                  <p className="grow muted">
-                    Reading OpenCode&rsquo;s models&hellip;
-                  </p>
-                ) : (
-                  <p className="grow text-warn">OpenCode was not found</p>
-                )}
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={!selected || testing}
-                  onClick={() => selected && void testModel(selected)}
-                >
-                  {testing ? 'Testing…' : tested ? 'Test again' : 'Test'}
-                </button>
-              </div>
-              {test && !test.ok && (
-                <p role="alert" className="small text-red">
-                  Not tested: {test.text}
-                </p>
-              )}
-              {test?.ok && (
-                <p role="status" className="small text-green">
-                  {test.text} Shellie checks after every run that no other model
-                  took part, and switches bots off here if one ever does.
-                </p>
-              )}
+            <Step n={1} title="Agent and model">
+              <AgentPicker
+                project={project}
+                view={view}
+                botId={null}
+                from="default"
+              />
               <p className="muted small">
-                Every run is one call with this model, on your{' '}
-                {BOT_AGENT_LABELS[agent]} licence.
-                {tested &&
+                For the bots you chose no agent for on their own page. Shellie
+                checks after every run that no other model took part. If one
+                ever does, the bots on that model stop here; the others carry
+                on.
+              </p>
+              <p className="muted small">
+                Every run of a bot that follows this default is one call with
+                this model, on your{' '}
+                {s.model ? `${BOT_AGENT_LABELS[botAgentOf(s.model)]} ` : 'own '}
+                licence.
+                {defaultModelOf(s) !== null &&
                   view.modelCost &&
                   ` Runs with this model cost about ${eur(view.modelCost.eur)} on this computer so far (${plural(view.modelCost.runs, 'run')}).`}
               </p>
@@ -353,8 +206,13 @@ function Setup({
               <LimitStep
                 limit={s.limit}
                 euroLimitOffered={view.euroLimitOffered}
-                model={s.model}
+                model={
+                  s.model ??
+                  view.bots.find((b) => b.agent.model)?.agent.model ??
+                  null
+                }
                 stops="bots take no new item after it is reached"
+                noPrice="a bot that is on here has no model with a price"
                 onLimit={(limit) => {
                   setConfirmNoLimit(false);
                   void save({ limit });
@@ -477,11 +335,34 @@ function Setup({
             {s.enabled ? (
               <>
                 {!view.brain && <p className="text-warn small">{missing}</p>}
+                {view.off !== null && (
+                  <p className="text-warn small">
+                    Switched off on this computer: {view.off}
+                  </p>
+                )}
                 <p className="muted small">
                   A bot a colleague adds later, or one that is given more to
                   write, waits for your tick before this computer runs it.
                 </p>
                 <div className="actions">
+                  {view.off !== null && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || view.brain === null}
+                      onClick={async () => {
+                        // The bots that were allowed before; one that is new or changed keeps waiting.
+                        if (
+                          await run(() =>
+                            api().invoke('bot:switchOn', project, {}),
+                          )
+                        )
+                          go({ kind: 'bots' });
+                      }}
+                    >
+                      Switch on again
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn"
@@ -536,7 +417,7 @@ function Setup({
                     <button
                       type="button"
                       className="btn"
-                      disabled={!tested}
+                      disabled={tryable.agent.model === null}
                       onClick={() =>
                         go({ kind: 'bot-try', botId: tryable.bot.id })
                       }

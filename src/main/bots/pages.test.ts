@@ -132,7 +132,11 @@ describe('bot pages in a brain', () => {
           ? Promise.reject(new Error('EBUSY'))
           : git.run(dir, args),
     };
-    expect(await readBotPages(flaky, brain)).toEqual({ bots: [], broken: [] });
+    expect(await readBotPages(flaky, brain)).toEqual({
+      bots: [],
+      broken: [],
+      failed: true,
+    });
     failLs = false;
     expect(await readBotPages(flaky, brain)).toEqual({
       bots: [bot],
@@ -148,9 +152,11 @@ describe('bot pages in a brain', () => {
           ? Promise.reject(new Error('EBUSY'))
           : git.run(dir, args),
     };
-    expect((await readBotPages(flaky, brain)).broken).toEqual([
-      { id: 'triage', reason: 'unreadable' },
-    ]);
+    expect(await readBotPages(flaky, brain)).toEqual({
+      bots: [],
+      broken: [{ id: 'triage', reason: 'unreadable' }],
+      failed: true,
+    });
     failShow = false;
     expect((await readBotPages(flaky, brain)).bots).toEqual([bot]);
   });

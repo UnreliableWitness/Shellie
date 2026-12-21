@@ -54,6 +54,17 @@ describe('botsHere', () => {
       keeper: 'waits',
       fixer: 'waits',
     });
+    // A model of its own, always a tested one, is enough for that bot.
+    const own = allWith({
+      enabled: true,
+      accepted,
+      agents: { keeper: 'claude-code:haiku' },
+    });
+    expect(await botsHere(own, 'c1', pages)).toEqual({
+      triage: 'waits',
+      keeper: 'on',
+      fixer: 'waits',
+    });
     // Paused on this computer: each bot that would run is paused.
     expect(
       await botsHere(

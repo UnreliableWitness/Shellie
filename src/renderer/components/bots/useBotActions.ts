@@ -56,7 +56,6 @@ export function useBotActions(project: string | null) {
         case 'add':
           return void run(() => api().invoke('bot:add', project));
         case 'setup':
-        case 'test-model':
         case 'change-limit':
           return go({ kind: 'bot-setup' });
         case 'carry-on':
@@ -64,6 +63,7 @@ export function useBotActions(project: string | null) {
         case 'resume-team':
           return void run(() => api().invoke('bot:teamPause', project, null));
         case 'read-job':
+        case 'open-bot':
           return go(botId ? { kind: 'bot', botId } : { kind: 'bots' });
         case 'stop':
           return void run(() => api().invoke('bot:stop', project));

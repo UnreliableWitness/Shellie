@@ -27,8 +27,8 @@ import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
-import { roomLeft, withCeiling } from './ceiling';
-import { botLimit } from './limit';
+import { roomLeft, tokenRoom, withCeiling, type Room } from './ceiling';
+import { botLimit, botModelPriced } from './limit';
 import {
   customItem,
   postCustomTry,
@@ -208,6 +208,14 @@ export async function startBots(d: StartBotsDeps): Promise<
       await d.configBase(repo.path),
       await d.git.remotes(repo.path).catch(() => []),
     );
+  /** What is left today of the own limit of the bot this run is of; null when it has none. */
+  const botRoom = (project: string, runId: string): Room | null => {
+    const botId = d.store.run(project, runId)?.botId;
+    const own = botId ? settingsOf(project).limits[botId] : undefined;
+    if (!botId || own === undefined) return null;
+    const used = d.store.usedBy(project, botId, dayWindow(Date.now()).day);
+    return tokenRoom(own, used);
+  };
   let n = 0;
   const triageDeps = (project: string): TriageDeps => {
     const conn = connection(project);
@@ -257,11 +265,10 @@ export async function startBots(d: StartBotsDeps): Promise<
             // And this computer's limit for all projects, which every run and try is held to as well.
             computer: (() => {
               const c = limit.computerUsage();
-              return {
-                kind: 'tokens' as const,
-                left: Math.max(0, c.perDay - c.tokens),
-              };
+              return tokenRoom(c.perDay, c.tokens);
             })(),
+            // And the bot's own limit, on top of both.
+            bot: botRoom(project, o.runId),
             signal: o.signal,
             used: () => using ?? limit.between(project, since, Date.now()),
             run: (signal) =>
@@ -532,10 +539,16 @@ export async function startBots(d: StartBotsDeps): Promise<
       // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
       if (botAgentOf(model) === 'claude') return claudeModelOf(model) !== null;
       const list = d.models.known();
-      // Not asked yet in this session: ask, and the next minute knows.
-      if (list === null) void d.models.get().catch(() => null);
-      return list?.includes(model) ?? false;
+      if (list !== null) return list.includes(model);
+      // Not read yet in this session: ask, and say so once it is.
+      void d.models.get().then(
+        (read) => read && d.changed(),
+        () => undefined,
+      );
+      return null;
     },
+    readModels: () => d.models.get(),
+    modelPriced: botModelPriced,
     hasRoom: (project) => limit.hasRoom(project),
     computerHasRoom: () => limit.computerHasRoom(),
     agentWorking: d.agentWorking,

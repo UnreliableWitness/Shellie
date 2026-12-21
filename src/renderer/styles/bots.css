@@ -567,6 +567,37 @@
   font-size: 13.5px;
   min-width: 0;
 }
+/* The agent and model of a bot: side by side where there is room, under each other in a side column. */
+.bot-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-agent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+.bot-agent-row > .dream-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+/* The agent gets the whole width of a side column: its first choice names the default's model. */
+.bot-agent-row > .dream-field:first-child {
+  flex-basis: 320px;
+}
+.bot-agent-row select {
+  width: 100%;
+}
+.bot-agent-now,
+.bot-agent p {
+  overflow-wrap: anywhere;
+}
+.bot-agent p {
+  margin: 0;
+}
 .bot-rail-row:first-child {
   border-top: 0;
 }

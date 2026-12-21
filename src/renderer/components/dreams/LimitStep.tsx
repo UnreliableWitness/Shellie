@@ -18,6 +18,7 @@ export function LimitStep({
   euroLimitOffered,
   model,
   stops = 'a running dream is stopped when it is reached',
+  noPrice,
   onLimit,
   onNoLimit,
 }: {
@@ -26,6 +27,11 @@ export function LimitStep({
   model: string | null;
   /** What reaching the limit does, after "a day"; the dream's words unless given. */
   stops?: string;
+  /**
+   * Why euros are not offered, when it is not the price of `model` alone. With it a limit that is in euros already
+   * keeps its field, so it can still be changed.
+   */
+  noPrice?: string;
   onLimit: (l: DreamLimit) => void;
   /** "No limit" was picked: the screen asks for the second confirmation. */
   onNoLimit: () => void;
@@ -52,6 +58,8 @@ export function LimitStep({
   }, [want]);
 
   const kind = limit?.kind;
+  const euroField =
+    euroLimitOffered || (noPrice !== undefined && kind === 'eur');
   const enabled = (k: Kind) => (want ? want === k : kind === k);
   const cancel = (k: Kind | 'none') => {
     if (kind !== k) return;
@@ -132,22 +140,20 @@ export function LimitStep({
         </span>
       </div>
       {/* Without a chosen model there is nothing to price yet: the line would only say "not available". */}
-      {(euroLimitOffered || model !== null) && (
-        <div
-          className={`dream-limit-row${euroLimitOffered ? '' : ' dream-off'}`}
-        >
+      {(euroField || model !== null) && (
+        <div className={`dream-limit-row${euroField ? '' : ' dream-off'}`}>
           <label>
             <input
               type="radio"
               name="dream-limit"
               checked={kind === 'eur'}
-              disabled={!euroLimitOffered}
+              disabled={!euroField}
               onChange={() => setWant('eur')}
               onClick={() => cancel('eur')}
             />
             <span className="dream-limit-name">Euros</span>
           </label>
-          {euroLimitOffered ? (
+          {euroField ? (
             <>
               <input
                 ref={want === 'eur' ? field : undefined}
@@ -166,12 +172,15 @@ export function LimitStep({
               <span className="muted small">
                 {unsaved('eur')
                   ? 'Not saved yet: type an amount and press Enter.'
-                  : 'a day'}
+                  : euroLimitOffered
+                    ? 'a day'
+                    : `a day · ${noPrice}`}
               </span>
             </>
           ) : (
             <span className="muted small">
-              Not available: Shellie has no price for {model ?? 'the model'}
+              Not available:{' '}
+              {noPrice ?? `Shellie has no price for ${model ?? 'the model'}`}
             </span>
           )}
         </div>

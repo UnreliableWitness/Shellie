@@ -718,6 +718,10 @@ export const botModelLabel = (model: string): string =>
       : BOT_AGENT_LABELS.claude
     : model;
 
+/** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
+export const NO_PRICE =
+  'Your limit is in euros and Shellie has no price for this model. Change the limit to tokens first.';
+
 export const BotsSettingsSchema = z.object({
   /** Only `bot:switchOn` sets this, after the colleague's tick. */
   enabled: z.boolean().default(false),
@@ -744,6 +748,10 @@ export const BotsSettingsSchema = z.object({
    * kept: recorded at the next check.
    */
   onFor: z.string().nullable().default(null),
+  /** Bot id (or `NEW_BOT`) to the model that bot uses on this computer; only a model that passed `bot:test`. */
+  agents: z.record(z.string(), z.string()).default({}),
+  /** Bot id to the tokens a day that bot may use on this computer. */
+  limits: z.record(z.string(), z.number().int().positive()).default({}),
 });
 export type BotsSettings = z.infer<typeof BotsSettingsSchema>;
 export type BotLimit = DreamLimit;
@@ -774,6 +782,35 @@ export const botsPlace = (c: {
   project: string;
 }): string =>
   `${c.organizationUrl.trim().replace(/\/+$/, '')}/${c.project.trim()}`.toLowerCase();
+/** The default model, when it passed the test. */
+export const defaultModelOf = (s: BotsSettings): string | null =>
+  s.model !== null && s.testedModel === s.model ? s.model : null;
+/** The model a bot runs with here: its own, else the tested default, else none. */
+export const botModelOf = (s: BotsSettings, botId: string): string | null =>
+  s.agents[botId] ?? defaultModelOf(s);
+const without = <T>(r: Record<string, T>, k: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(r).filter(([key]) => key !== k));
+/** Settings with everything kept for the bot dropped. */
+export function withoutBot(s: BotsSettings, botId: string): BotsSettings {
+  return {
+    ...s,
+    agents: without(s.agents, botId),
+    limits: without(s.limits, botId),
+    off: s.off.filter((id) => id !== botId),
+    accepted: without(s.accepted, botId),
+    acceptedSince: without(s.acceptedSince, botId),
+  };
+}
+/** Moves a bot's own model to another id (the new bot got its id); no-op without one. */
+export function moveAgent(
+  s: BotsSettings,
+  from: string,
+  to: string,
+): BotsSettings {
+  const model = s.agents[from];
+  if (model === undefined) return s;
+  return { ...s, agents: { ...without(s.agents, from), [to]: model } };
+}
 export const botsOf = (all: BotsAll, connectionId: string): BotsSettings =>
   all.projects[connectionId] ?? defaultBots();
 

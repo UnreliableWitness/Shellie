@@ -1,7 +1,8 @@
 import type { BotPage } from '../../../shared/bots';
+import { jobKey } from '../../../shared/botTracker';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
-import { BotCallFailed } from '../opencodeBot';
+import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
 import type { Lock } from './lock';
 
@@ -14,7 +15,7 @@ import type { Lock } from './lock';
  *   claim    the lock; another computer first is `lost-claim`, and nothing is run or kept
  *   record   a new run in `runs.json`, outcome `running`
  *   prepare  the run folder (or a result without the agent: nothing left to read, the branch moved)
- *   call     the agent; another model than the chosen one is a setup failure
+ *   call     the agent; another model than the chosen one is an agent failure
  *   report   the file the agent wrote, or the report it said instead
  *   decide   what the report comes to; a report that is none is the target's own failure
  *   post     where the result goes; a try stops before it and keeps what it would post, outcome `tried`
@@ -23,8 +24,10 @@ import type { Lock } from './lock';
  * When it goes wrong there is one rule (`failure`):
  *
  *   stopped  by the person, sleep or quit, before anything was written: the claim is given back
- *   setup    this computer's reasons (the agent, the sign-in, Azure DevOps, git), or anything after the bot wrote:
- *            the claim is given back, and nothing is counted against the target
+ *   limit    a limit of the day ended the run or left it no room: the claim is given back, nothing is counted
+ *            against the target. A target that is too big for the limit (`tooBig`) is a failure of its own
+ *   agent    the agent's (not installed, signed out, gone quiet, another model answered): the same
+ *   setup    this computer's other reasons (the tracker, its sign-in, git), or anything after the bot wrote: the same
  *   target   the target's own (no usable report, commits that cannot be fetched): counted on this computer, which
  *            leaves it for an hour, and the lock leaves what says how often computers may still try it
  *
@@ -40,6 +43,8 @@ const SAID = 'The bot said its report instead of writing the file';
 
 /** A failure that is not the target's: nothing about it is counted against the target. */
 export class SetupFailure extends Error {}
+/** A setup failure of the agent itself: it is the model's the run went with. */
+export class AgentFailure extends SetupFailure {}
 export class ItemFailure extends Error {}
 
 export function setupReason(e: unknown): string | null {
@@ -79,10 +84,17 @@ export type BotJob = {
   shadow?: boolean;
 };
 
+export type FailureKind = 'item' | 'setup' | 'agent' | 'limit';
+
 export type BotResult = {
   outcome: BotRun['outcome'];
-  /** Whose fault a failure is: the target's (counted against it) or the setup's (model, sign-in, Azure DevOps). */
-  kind?: 'item' | 'setup';
+  /**
+   * Whose fault a failure is: the target's (`item`, counted against it), the agent's, the rest of the setup's
+   * (the tracker, git), or nobody's: a limit of the day.
+   */
+  kind?: FailureKind;
+  /** The run ended well without the agent (nothing left to read): it says nothing about the model. */
+  noAgent?: true;
   reason?: string;
   runId: string | null;
 };
@@ -183,20 +195,67 @@ export type BotPath<T, F extends Folder, M extends Made> = {
 const iso = (ms: number) => new Date(ms).toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** What helps a target that needs more than a day's limit, after the reason the run stopped. */
+export const TOO_BIG =
+  'It needs more than that: set a higher limit, or choose another model';
+
+/**
+ * Whether a limit stopped the run because the target is too big for it: the run had a whole day's limit, or a limit
+ * already stopped a run of this bot on it. It would use up the next day's limit too, and the day after that. A run
+ * that never started (it used nothing) says nothing about its target.
+ */
+function tooBig(
+  d: { store: Pick<BotStore, 'runs'> },
+  job: Pick<BotJob, 'project' | 'bot' | 'itemId' | 'repo'>,
+  runId: string,
+  e: unknown,
+): boolean {
+  if (!(e instanceof BotLimitReached) || e.had === 'nothing') return false;
+  return (
+    e.had === 'whole' ||
+    d.store
+      .runs(job.project)
+      .some(
+        (r) =>
+          r.id !== runId &&
+          r.botId === job.bot.id &&
+          r.limited === true &&
+          r.tokens !== 0 &&
+          jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === jobKey(job),
+      )
+  );
+}
+
 /** The one rule for what went wrong. A try never wrote anything. */
 export function failure(
   signal: AbortSignal,
   e: unknown,
   wrote: boolean,
+  /** A limit stopped it, and its target is too big for that limit (`tooBig`). */
+  big = false,
 ):
   | { outcome: 'stopped'; reason: string }
-  | { outcome: 'failed'; kind: 'item' | 'setup'; reason: string } {
+  | { outcome: 'failed'; kind: FailureKind; reason: string } {
   if (
     !wrote &&
     (signal.aborted || (e instanceof BotCallFailed && e.reason === 'stopped'))
   )
     return { outcome: 'stopped', reason: STOPPED };
+  if (e instanceof BotLimitReached && big)
+    return {
+      outcome: 'failed',
+      kind: 'item',
+      reason: `${e.reason}. ${TOO_BIG}`,
+    };
+  if (e instanceof BotLimitReached)
+    return { outcome: 'failed', kind: 'limit', reason: e.reason };
   const setup = setupReason(e);
+  // A call that ran out of time has no setup reason: that one is the target's.
+  if (
+    setup !== null &&
+    (e instanceof AgentFailure || e instanceof BotCallFailed)
+  )
+    return { outcome: 'failed', kind: 'agent', reason: setup };
   // After the bot wrote, what failed is the rest of the post: not the target's fault, and the next run finds what
   // was written and does not write it twice.
   if (
@@ -264,6 +323,18 @@ export async function end(
   });
 }
 
+/** What the run record keeps of what went wrong. */
+const endedAs = (
+  f: ReturnType<typeof failure>,
+  big: boolean,
+): Partial<BotRun> => ({
+  outcome: f.outcome,
+  reason: f.reason,
+  ...(f.outcome === 'failed' && (big || f.kind === 'limit')
+    ? { limited: true, ...(big ? { tooBig: true } : {}) }
+    : {}),
+});
+
 /** Prepare, call, report, decide: everything between the claim and the post. Nothing reaches Azure DevOps. */
 async function work<T, F extends Folder, M extends Made>(
   d: RunDeps,
@@ -271,13 +342,19 @@ async function work<T, F extends Folder, M extends Made>(
   job: BotJob,
   target: T,
   runId: string,
-): Promise<{ made: M; sessionId: string | null; notes: string[] }> {
+): Promise<{
+  made: M;
+  sessionId: string | null;
+  notes: string[];
+  noAgent?: true;
+}> {
   const prepared = await path.prepare(target, job, runId);
   if ('made' in prepared)
     return {
       made: prepared.made,
       sessionId: null,
       notes: prepared.made.notes,
+      noAgent: true,
     };
   const { folder } = prepared;
   /** The last report the agent said instead of wrote; only used when it wrote no file. */
@@ -297,7 +374,7 @@ async function work<T, F extends Folder, M extends Made>(
     },
   });
   await d.store.finish(job.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new SetupFailure(WRONG_MODEL);
+  if (called.others.length > 0) throw new AgentFailure(WRONG_MODEL);
   const written = await readReport(folder.out);
   const made = await path.decide(written ?? said, folder, target, job, runId);
   return {
@@ -333,13 +410,17 @@ export async function runBot<T, F extends Folder, M extends Made>(
   const run: BotRun = { ...newRun(d, job, path.about(target)), ...held.record };
   /** Something of the result is written: a stop no longer stops it, and a retry must not write it twice. */
   let wrote = false;
+  let noAgent = false;
   try {
     await d.store.start(job.project, run);
     const early = path.already ? await path.already(target, job) : null;
     let patch: Partial<BotRun>;
-    if (early) patch = early;
-    else {
+    if (early) {
+      patch = early;
+      noAgent = true;
+    } else {
       const w = await work(d, path, job, target, run.id);
+      noAgent = w.noAgent === true;
       let posted: Posted = {};
       if (path.post) {
         if (job.signal.aborted) throw new BotCallFailed('stopped');
@@ -358,13 +439,18 @@ export async function runBot<T, F extends Folder, M extends Made>(
     await held.done?.();
     await end(d, job, run, { outcome: 'posted', posted: true, ...patch });
     await d.store.clearItem(job.project, job);
-    return { outcome: 'posted', runId: run.id };
+    return {
+      outcome: 'posted',
+      runId: run.id,
+      ...(noAgent ? { noAgent } : {}),
+    };
   } catch (e) {
-    const f = failure(job.signal, e, wrote);
+    const big = tooBig(d, job, run.id, e);
+    const f = failure(job.signal, e, wrote, big);
     if (f.outcome === 'failed' && f.kind === 'item')
       await held.failed(await d.store.itemFailed(job.project, job));
     else await held.release(wrote);
-    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    await end(d, job, run, endedAs(f, big));
     return f.outcome === 'stopped'
       ? { outcome: 'stopped', runId: run.id }
       : { outcome: 'failed', kind: f.kind, reason: f.reason, runId: run.id };
@@ -397,10 +483,15 @@ export async function tryBot<T, F extends Folder, M extends Made>(
       sessionId: w.sessionId,
       notes: w.notes,
     });
-    return { outcome: 'tried', runId: run.id };
+    return {
+      outcome: 'tried',
+      runId: run.id,
+      ...(w.noAgent ? { noAgent: true } : {}),
+    };
   } catch (e) {
-    const f = failure(job.signal, e, false);
-    await end(d, job, run, { outcome: f.outcome, reason: f.reason });
+    const big = tooBig(d, job, run.id, e);
+    const f = failure(job.signal, e, false, big);
+    await end(d, job, run, endedAs(f, big));
     // A person's try carries no kind; a shadow run's does, so the scheduler backs off from a setup that fails.
     return {
       outcome: f.outcome,

@@ -176,9 +176,7 @@ function Try({
     : onMerged
       ? 'What it would change in the wiki'
       : 'What it would post';
-  const tested =
-    view.settings.model !== null &&
-    view.settings.testedModel === view.settings.model;
+  const ready = card.agent.model !== null;
 
   const [query, setQuery] = useState(first ? `#${first}` : '');
   const [items, setItems] = useState<BotPick[] | null>(null);
@@ -301,15 +299,15 @@ function Try({
             ? `It runs on this computer with your draft of the job, not the team’s. Nothing reaches ${words.tracker}: what a draft says cannot be posted.`
             : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}
         </p>
-        {!tested && (
+        {!ready && (
           <p role="status" className="bot-need">
-            A try needs a tested model.{' '}
+            A try needs an agent.{' '}
             <button
               type="button"
               className="link"
-              onClick={() => go({ kind: 'bot-setup' })}
+              onClick={() => go({ kind: 'bot', botId: card.bot.id })}
             >
-              Test a model
+              Choose one for {name || 'the bot'}
             </button>
           </p>
         )}
@@ -391,7 +389,7 @@ function Try({
                 type="button"
                 // Once a result is there, what to do with it is the main thing; another run is not.
                 className={r ? 'btn' : 'btn btn-primary'}
-                disabled={picked === null || !tested || going || busy}
+                disabled={picked === null || !ready || going || busy}
                 onClick={() => picked !== null && start(picked.id, picked.repo)}
               >
                 {picked === null

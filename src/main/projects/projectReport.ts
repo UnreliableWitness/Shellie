@@ -682,9 +682,9 @@ function agentLine(setup: SetupReport | null): ReportLine {
 
 /** How a bot the project expects stands on this computer. */
 export type BotHere =
-  /** It runs here: switched on, ticked, and the bots' model was tested. */
+  /** It runs here: switched on, ticked, and with a tested model. */
   | 'on'
-  /** It would run here once the person looks: its tick is out of date, or the model was not tested. */
+  /** It would run here once the person looks: its tick is out of date, or it has no tested model. */
   | 'waits'
   /** Set up here, but the project's bots are paused on this computer: it does not run now. */
   | 'paused'
@@ -692,8 +692,8 @@ export type BotHere =
   | 'not-on';
 
 /**
- * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether the bots' model was tested:
- * without one, no bot of the project runs (the scheduler's `model-missing`).
+ * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether it has a tested model, its own
+ * or this computer's default (`botModelOf`): without one it does not run, and the project's other bots may.
  */
 export function botHere(card: BotCardState, modelTested: boolean): BotHere {
   if (card === 'needs-tick') return 'waits';
