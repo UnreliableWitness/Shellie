@@ -345,6 +345,24 @@ export function githubPulls(
     }
   };
 
+  const updateDescription: PullsPart['updateDescription'] = async (
+    repo,
+    id,
+    description,
+  ) => {
+    // The Closes line of create stays: it links the issue.
+    const now = await client.rest<{ body?: string | null }>(
+      'GET',
+      `${repoPath(repo)}/pulls/${id}`,
+    );
+    const closes = (now.body ?? '').match(/^Closes \S+#\d+\s*$/m)?.[0].trim();
+    const body =
+      closes && !description.includes(closes)
+        ? `${description}\n\n${closes}`
+        : description;
+    await client.rest('PATCH', `${repoPath(repo)}/pulls/${id}`, { body });
+  };
+
   // The last conflict value per pull request, for a `mergeable` GitHub has not worked out yet.
   const conflicts = new Map<string, boolean>();
 
@@ -396,6 +414,7 @@ export function githubPulls(
   return {
     findOpen,
     create,
+    updateDescription,
     async state(repo, pull) {
       const p = await client.rest<RestPull>(
         'GET',

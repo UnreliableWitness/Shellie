@@ -1352,8 +1352,15 @@ describe('handlers: finish every workspace of a task', () => {
         },
       );
     }
+    const updates: { id: number; repo: string; description: string }[] = [];
+    for (const [, client] of clients)
+      vi.spyOn(client, 'updatePullRequestDescription').mockImplementation(
+        async (_p, repositoryId, id, description) => {
+          updates.push({ id, repo: repositoryId.slice(3), description });
+        },
+      );
     const push = vi.spyOn(hx.services.git, 'push');
-    return { ...hx, c, t, repos, ids, created, clients, push };
+    return { ...hx, c, t, repos, ids, created, clients, push, updates };
   }
 
   const ws = (hx: { store: TaskStore }, id: string) =>
@@ -1786,6 +1793,81 @@ describe('handlers: finish every workspace of a task', () => {
     expect(task.status).toBe('done');
     expect(task.homeDropped).toBe(true);
     expect(existsSync(hx.repos[1].wt)).toBe(false);
+  });
+
+  const twoPrs = (hx: { ids: string[] }) => ({
+    ...opts,
+    workspaces: [
+      { workspaceId: 'home', action: 'drop' as const },
+      { workspaceId: hx.ids[0], action: 'pr' as const },
+      { workspaceId: hx.ids[1], action: 'pr' as const },
+    ],
+  });
+
+  it('links the pull requests of one task: each new one lists the other', async () => {
+    const hx = await multiHarness([{ name: 'api' }, { name: 'docs' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    commitFile(hx.repos[1].wt, 'docs.txt', 'a\n', 'Docs change');
+    const out = await hx.h['tasks:finish'](hx.t.id, twoPrs(hx));
+    expect(out).toEqual({ warnings: [] });
+    expect(hx.created.map((x) => x.repo)).toEqual(['api', 'docs']);
+    expect(hx.updates.map((u) => [u.repo, u.id])).toEqual([
+      ['api', 100],
+      ['docs', 101],
+    ]);
+    const api = hx.updates[0].description;
+    expect(api).toContain('Also in this task:');
+    expect(api).toContain(
+      '- docs: https://dev.azure.com/contoso/P/_git/docs/pullrequest/101',
+    );
+    expect(api).not.toContain('- api:');
+    expect(hx.updates[1].description).toContain(
+      '- api: https://dev.azure.com/contoso/P/_git/api/pullrequest/100',
+    );
+    expect(hx.updates[1].description).toContain('## Commits');
+  });
+
+  it('leaves a pull request that existed before alone, and does not link a lone one', async () => {
+    const hx = await multiHarness([{ name: 'api' }, { name: 'docs' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    commitFile(hx.repos[1].wt, 'docs.txt', 'a\n', 'Docs change');
+    // The api branch has an open pull request already.
+    hx.created.push({ connectionId: hx.c.id, repo: 'api', args: {} });
+    await hx.h['tasks:finish'](hx.t.id, twoPrs(hx));
+    expect(hx.created.map((x) => x.repo)).toEqual(['api', 'docs']);
+    expect(hx.updates.map((u) => u.repo)).toEqual(['docs']);
+    expect(hx.updates[0].description).toContain('- api: ');
+  });
+
+  it('does not link a single pull request', async () => {
+    const hx = await multiHarness([{ name: 'api' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    await hx.h['tasks:finish'](hx.t.id, {
+      ...opts,
+      workspaces: [
+        { workspaceId: 'home', action: 'drop' as const },
+        { workspaceId: hx.ids[0], action: 'pr' as const },
+      ],
+    });
+    expect(hx.updates).toEqual([]);
+  });
+
+  it('warns when a description could not be linked, and still finishes', async () => {
+    const hx = await multiHarness([{ name: 'api' }, { name: 'docs' }]);
+    commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');
+    commitFile(hx.repos[1].wt, 'docs.txt', 'a\n', 'Docs change');
+    vi.mocked(
+      hx.clients.get(hx.c.id)!.updatePullRequestDescription,
+    ).mockRejectedValueOnce(new Error('nope'));
+    const out = await hx.h['tasks:finish'](hx.t.id, twoPrs(hx));
+    const warnings = (out as { warnings: string[] }).warnings;
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(
+      /^The pull request descriptions could not be linked: api: nope/,
+    );
+    // The other pull request was still rewritten.
+    expect(hx.updates.map((u) => u.repo)).toEqual(['docs']);
+    expect(hx.store.state.tasks[0].status).toBe('done');
   });
 
   it('finishes without the PR for the failed row only', async () => {

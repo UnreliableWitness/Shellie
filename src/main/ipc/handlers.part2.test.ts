@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -2089,6 +2090,26 @@ describe('handlers: task folders (project step 3)', () => {
     expect(hx.store.state.tasks[0].pendingCleanup).toEqual([]);
     expect(existsSync(t.worktreePath)).toBe(false);
     expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it("removes the home worktree with its own folder's git and leaves that folder alone", async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    expect(hx.services.repos.get(t.repoId!).managed).toBe(false);
+    const before = readdirSync(hx.repo).sort();
+    expect(git(hx.repo, 'worktree', 'list')).toContain(t.worktreePath);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+    expect(existsSync(hx.repo)).toBe(true);
+    expect(readdirSync(hx.repo).sort()).toEqual(before);
+    expect(git(hx.repo, 'worktree', 'list')).not.toContain(t.worktreePath);
+    expect(git(hx.repo, 'branch', '--list', t.branch).trim()).toBe('');
   });
 
   it('keeps the task folder when Finish keeps the worktree', async () => {

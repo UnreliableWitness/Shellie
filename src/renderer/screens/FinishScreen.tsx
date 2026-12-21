@@ -647,7 +647,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     const confirmed = singleLeak !== null && confirmLeak;
     const ok = await tryInvoke(async () => {
       try {
-        await api().invoke('tasks:finish', taskId, {
+        const done = await api().invoke('tasks:finish', taskId, {
           ...(confirmed ? { confirmLeak: true } : {}),
           closeTerminals: closeTerminals && nTerm > 0,
           removeWorktree,
@@ -661,6 +661,8 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
             ? { bookedSeconds: bookValue }
             : {}),
         });
+        // The Finish went through; what it could not do on the side is said once.
+        for (const w of done?.warnings ?? []) notify('warn', w);
       } catch (e) {
         const m = e instanceof Error ? e.message : '';
         if (m.includes(UNSAVED_WORK))

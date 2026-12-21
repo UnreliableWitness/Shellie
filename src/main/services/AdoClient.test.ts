@@ -1293,6 +1293,17 @@ describe('work item state and pull request calls', () => {
       workItemRefs: [{ id: '1' }],
     });
   });
+  it('patches the description of a pull request', async () => {
+    server.route('PATCH', `${P}/git/repositories/r1/pullrequests/9`, {
+      body: { pullRequestId: 9, status: 'active', isDraft: true },
+    });
+    await client.updatePullRequestDescription('Shellie', 'r1', 9, 'New text');
+    const req = server.requests.at(-1)!;
+    expect(req.path).toBe(
+      `${P}/git/repositories/r1/pullrequests/9?api-version=7.1`,
+    );
+    expect(JSON.parse(req.body)).toEqual({ description: 'New text' });
+  });
   it('sends no work item refs without a work item, and names the Code scope on 403', async () => {
     server.route('POST', `${P}/git/repositories/r1/pullrequests`, {
       body: { pullRequestId: 9, status: 'active', isDraft: true },

@@ -33,6 +33,7 @@ function makeClient() {
       status: 'active',
       isDraft: true,
     })),
+    updatePullRequestDescription: vi.fn(async () => undefined),
     pullRequest: vi.fn(async (..._a: unknown[]) => detail()),
     pullRequestsForBranch: vi.fn(async () => [detail()]),
     policyEvaluations: vi.fn(async () => [] as unknown[]),
@@ -149,6 +150,16 @@ describe('azurePulls', () => {
       workItemId: 4,
       isDraft: false,
     });
+  });
+
+  it('rewrites the description of a pull request in the repository it looked up', async () => {
+    await pulls.updateDescription({ place: 'P', name: 'web' }, 3, 'New');
+    expect(client.updatePullRequestDescription).toHaveBeenCalledWith(
+      'P',
+      'r1',
+      3,
+      'New',
+    );
   });
 
   it('passes no work item when the pull request has no item', async () => {

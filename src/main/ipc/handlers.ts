@@ -4512,6 +4512,8 @@ export function createHandlers(s: Services): Handlers {
     ref: PullRequestRef;
     existed: boolean;
     summary: TaskSummary | null;
+    /** Rewrites this pull request's description with the task's other pull requests listed. */
+    relink: (also: { repo: string; url: string }[]) => Promise<void>;
   }> => {
     const c = await prContext(task, w);
     if (!c.availability.available || !c.availability.target || !c.connection)
@@ -4531,19 +4533,22 @@ export function createHandlers(s: Services): Handlers {
     if (!COMMON_BASES.has(c.target)) s.rememberSensitive?.([c.target]);
     if (!existing && (await onRemote(c.target)) === false)
       throw new Error(targetGone(c.target));
+    const describe = (also?: { repo: string; url: string }[]) =>
+      prDescription({
+        heading: prHeading(task),
+        commits: summary?.commits ?? [],
+        commitCount: summary?.commitCount ?? 0,
+        workItemUrl: c.linksWorkItem ? null : (task.workItem?.url ?? null),
+        summary: prSummary,
+        environment: task.environment,
+        alsoInThisTask: also,
+      });
     const create = () =>
       pulls.create(repo, {
         source: w.branch,
         target: c.target,
         title: prTitle(task),
-        description: prDescription({
-          heading: prHeading(task),
-          commits: summary?.commits ?? [],
-          commitCount: summary?.commitCount ?? 0,
-          workItemUrl: c.linksWorkItem ? null : (task.workItem?.url ?? null),
-          summary: prSummary,
-          environment: task.environment,
-        }),
+        description: describe(),
         // The item's place is its own (its repository on GitHub), not the pull request target's.
         // An issue typed by hand has no repository: the pull request is made without its Closes line.
         item:
@@ -4574,6 +4579,7 @@ export function createHandlers(s: Services): Handlers {
     return {
       existed: existing !== null,
       summary,
+      relink: (also) => pulls.updateDescription(repo, pr.id, describe(also)),
       ref: {
         id: pr.id,
         url: pr.url,
@@ -4772,8 +4778,17 @@ export function createHandlers(s: Services): Handlers {
     taskId: string,
     options: FinishOptions,
     wanted: NonNullable<FinishOptions['workspaces']>,
-  ) =>
+  ): Promise<{ warnings: string[] }> =>
     withClaim(taskId, ['ready'], 'finish', async () => {
+      const warnings: string[] = [];
+      // The pull requests of this Finish: the new ones can be rewritten to list the others.
+      const made: {
+        repoName: string;
+        url: string;
+        relink:
+          | ((also: { repo: string; url: string }[]) => Promise<void>)
+          | null;
+      }[] = [];
       // PRs the previous attempt of this Finish made or linked; a retry keeps those instead of looking again.
       const madeBefore = new Map(
         (finishResults.get(taskId) ?? [])
@@ -4907,6 +4922,11 @@ export function createHandlers(s: Services): Handlers {
                   url: stored.url,
                   linked: true,
                 };
+                made.push({
+                  repoName: r.repoName,
+                  url: stored.url,
+                  relink: null,
+                });
               } else {
                 const pr = await openPullRequest(
                   task,
@@ -4923,6 +4943,11 @@ export function createHandlers(s: Services): Handlers {
                   url: pr.ref.url,
                   linked: pr.existed,
                 };
+                made.push({
+                  repoName: r.repoName,
+                  url: pr.ref.url,
+                  relink: pr.existed ? null : pr.relink,
+                });
               }
               result.pushed = true;
             } catch (e) {
@@ -4938,6 +4963,22 @@ export function createHandlers(s: Services): Handlers {
           }
         }
         finishResults.set(taskId, results);
+        // One task, several pull requests: each new one lists the others. A failure here is a warning only.
+        if (made.length >= 2) {
+          for (const [i, m] of made.entries()) {
+            if (!m.relink) continue;
+            const others = made
+              .filter((_, j) => j !== i)
+              .map((o) => ({ repo: o.repoName, url: o.url }));
+            try {
+              await m.relink(others);
+            } catch (e) {
+              warnings.push(
+                `The pull request descriptions could not be linked: ${m.repoName}: ${errorMessage(e)}`,
+              );
+            }
+          }
+        }
         if (failures.length > 0) throw new Error(failures.join('; '));
         const prUrl =
           results.find((r) => r.workspaceId === HOME_ID)?.pullRequest?.url ??
@@ -4993,6 +5034,7 @@ export function createHandlers(s: Services): Handlers {
         // A later Finish (after Reopen) is a new one, not a retry of this.
         finishResults.delete(taskId);
         void pulse.refresh().catch(() => undefined);
+        return { warnings };
       } catch (e) {
         if (taskById(taskId).status === 'finishing')
           await patchTask(taskId, { status: 'ready' });

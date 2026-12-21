@@ -139,6 +139,15 @@ export function azurePulls(
           }),
         ),
       ),
+    updateDescription: (repo, id, description) =>
+      withRepositoryId(repo, (repoId) =>
+        client.updatePullRequestDescription(
+          repo.place,
+          repoId,
+          id,
+          description,
+        ),
+      ),
     state: async (repo, pull) => {
       const raw = await client.pullRequest(
         repo.place,

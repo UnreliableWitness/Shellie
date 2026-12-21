@@ -245,6 +245,26 @@ describe('FinishScreen', () => {
     expect(useStore.getState().selectedTaskId).toBe('a');
   });
 
+  it('shows what Finish could not do on the side as a warning', async () => {
+    installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'tasks:finish': () => ({
+        warnings: ['The pull request descriptions could not be linked: api'],
+      }),
+    });
+    render(<FinishScreen taskId="a" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Finish and clean up' }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices[0]).toMatchObject({
+        level: 'warn',
+        message: expect.stringContaining('could not be linked'),
+      }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'task' });
+  });
+
   it('sends captureTaskMd when the brain option is ticked', async () => {
     const { calls } = installFakeApi({
       'tasks:finishChecks': () => clean,

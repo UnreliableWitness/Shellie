@@ -690,7 +690,8 @@ export type Channels = {
   'tasks:retryCleanup': { args: [taskId: string]; result: boolean };
   'tasks:finish': {
     args: [taskId: string, options: FinishOptions];
-    result: void;
+    /** Finish of several workspaces says what it could not do beyond the Finish itself (no failure). */
+    result: { warnings: string[] } | void;
   };
   /** What Discard would lose (#124): per workspace its commits no remote has and its uncommitted files. */
   'tasks:discardChecks': { args: [taskId: string]; result: DiscardChecks };
