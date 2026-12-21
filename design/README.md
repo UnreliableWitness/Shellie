@@ -56,3 +56,17 @@ spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
 |---|---|
 | `brain-ontology/Main.dc.html` | 1. The Ontology tab: the brain's kinds as cards in three frames, relations as arrows, the questions row, look inside, the details bar |
 | `brain-ontology/Proposal.dc.html` | 2. Shellie's proposal, waiting for review: dashed candidate cards, Keep, Drop or Same as, Dismiss and Accept |
+
+**The brain, redesigned** (2026-12-21), canvas "Shellie brain, redesigned": https://claude.ai/artifact/3dJfFtNa3htnc9Hs15dvr4. Snapshot in
+`mockups/brain-redesign/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-21-brain-redesign-design.md`.
+
+| File | Screen |
+|---|---|
+| `brain-redesign/Main.dc.html`, `HomeDark.dc.html` | Home: the project's parts in the middle of the star sky, the ask box, questions, what changed |
+| `brain-redesign/Project.dc.html`, `ProjectDark.dc.html` | Project: every repository and how they fit, the chosen one beside the map |
+| `brain-redesign/Structure.dc.html` | Structure (the ontology): kinds, must and may rules, connections, what is missing |
+| `brain-redesign/Pages.dc.html`, `Answer.dc.html`, `Decide.dc.html` | Pages as a book or a sky; an answer with its pages lit; Shellie's questions |
+| `brain-redesign/Sources.dc.html`, `Cost.dc.html`, `Settings.dc.html` | Sources; AI and cost; Settings |
+| `brain-redesign/FirstTime.dc.html`, `FirstPages.dc.html`, `DayOne.dc.html` | No brain yet; the first document being read; an existing brain on day one |
+| `brain-redesign/Task.dc.html`, `Help.dc.html` | The Brain tab of a task; How this works |
+| `brain-redesign/Where.dc.html`, `SettingsMap.dc.html`, `Words.dc.html` | Tables: where every feature, setting and word of today goes |
