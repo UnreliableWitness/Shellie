@@ -65,8 +65,8 @@ export function HomePanel({
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), [page.path]);
   return (
-    <section className="home-card home-panel" aria-label="Chosen">
-      <div className="home-card-head">
+    <section className="bhome-card bhome-panel" aria-label="Chosen">
+      <div className="bhome-card-head">
         <div>
           <span className="muted">{KIND_WORDS[page.type].one}</span>
           <h2 ref={title} tabIndex={-1}>
@@ -77,9 +77,9 @@ export function HomePanel({
           Close
         </button>
       </div>
-      {page.summary && <p className="home-panel-line">{page.summary}</p>}
+      {page.summary && <p className="bhome-panel-line">{page.summary}</p>}
       {onAnswer && (
-        <div className="home-panel-asks">
+        <div className="bhome-panel-asks">
           <span>Shellie has a question about this.</span>
           <button type="button" className="btn" onClick={onAnswer}>
             Answer
@@ -93,8 +93,8 @@ export function HomePanel({
       </div>
       {near.length > 0 && (
         <div>
-          <h3 id="home-near">Goes with</h3>
-          <ul className="home-near" aria-labelledby="home-near">
+          <h3 id="bhome-near">Goes with</h3>
+          <ul className="bhome-near" aria-labelledby="bhome-near">
             {near.slice(0, MAX_LINKS).map((n) => (
               <li key={n.path}>
                 <button

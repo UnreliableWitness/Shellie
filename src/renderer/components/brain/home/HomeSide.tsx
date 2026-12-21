@@ -45,14 +45,14 @@ function Waiting({
 }) {
   const questions = questionCount(waiting);
   return (
-    <section className="home-card" aria-labelledby="home-waiting">
-      <h2 id="home-waiting">
+    <section className="bhome-card" aria-labelledby="bhome-waiting">
+      <h2 id="bhome-waiting">
         {questions > 0
           ? `Shellie has ${plural(questions, 'question')} for you`
           : 'Waiting'}
       </h2>
       {ringed && (
-        <p className="muted home-rings">
+        <p className="muted bhome-rings">
           {/* Only the documents that disagree have a page to ring. */}
           {waiting.filter((w) => w.questions > 0).length > 1
             ? 'A star with a ring is a page in doubt.'
@@ -64,11 +64,11 @@ function Waiting({
           <li key={w.id}>
             <button
               type="button"
-              className="home-wait"
+              className="bhome-wait"
               onClick={() => onAct(w)}
             >
               <span
-                className={`home-mark${w.questions > 0 ? '' : ' is-told'}`}
+                className={`bhome-mark${w.questions > 0 ? '' : ' is-told'}`}
                 aria-hidden="true"
               />
               <span>
@@ -110,9 +110,9 @@ export function HomeSide({
       {waiting.length > 0 && (
         <Waiting waiting={waiting} ringed={ringed} onAct={onAct} />
       )}
-      <section className="home-card" aria-labelledby="home-changed">
-        <div className="home-card-head">
-          <h2 id="home-changed">What changed</h2>
+      <section className="bhome-card" aria-labelledby="bhome-changed">
+        <div className="bhome-card-head">
+          <h2 id="bhome-changed">What changed</h2>
           {(entries?.length ?? 0) > 0 && (
             <button type="button" className="link" onClick={onSeeAll}>
               See everything
@@ -120,7 +120,7 @@ export function HomeSide({
           )}
         </div>
         {entries === null && failed ? (
-          <p className="home-none" role="alert">
+          <p className="bhome-none" role="alert">
             The changes could not be read.{' '}
             <button type="button" className="link" onClick={reload}>
               Try again
@@ -129,13 +129,13 @@ export function HomeSide({
         ) : (
           entries !== null &&
           changes.length === 0 && (
-            <p className="home-none muted">Nothing yet.</p>
+            <p className="bhome-none muted">Nothing yet.</p>
           )
         )}
         {changes.length > 0 && (
-          <ul aria-labelledby="home-changed">
+          <ul aria-labelledby="bhome-changed">
             {changes.map((e) => (
-              <li key={e.id} className="home-change">
+              <li key={e.id} className="bhome-change">
                 <span>
                   {e.me ? 'You' : e.who} <What entry={e} />
                 </span>
@@ -153,9 +153,9 @@ export function HomeSide({
           </ul>
         )}
       </section>
-      <section className="home-card home-tell" aria-labelledby="home-tell">
+      <section className="bhome-card bhome-tell" aria-labelledby="bhome-tell">
         <div>
-          <h2 id="home-tell">Tell it something</h2>
+          <h2 id="bhome-tell">Tell it something</h2>
           <span className="muted">Or drop a file anywhere.</span>
         </div>
         <button type="button" className="btn" onClick={onAdd}>

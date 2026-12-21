@@ -27,7 +27,7 @@ export function HomeLegend({
   const kinds = LEGEND_KINDS.filter((k) => sky.stars.some((s) => s.type === k));
   const left = sky.total - (sky.apart?.ages.length ?? 0) - sky.stars.length;
   return (
-    <div className="home-legend">
+    <div className="bhome-legend">
       <p className="muted">
         {sky.parts.length > 0
           ? `In the middle: the parts ${name} is made of. Around them, every star is a page.`
@@ -36,7 +36,7 @@ export function HomeLegend({
         {left > 0 &&
           ` ${plural(left, 'page')} with few links ${left === 1 ? 'is' : 'are'} not shown.`}
       </p>
-      <div role="group" aria-label="Kinds of page" className="home-kinds">
+      <div role="group" aria-label="Kinds of page" className="bhome-kinds">
         {kinds.map((k) => (
           <button
             key={k}

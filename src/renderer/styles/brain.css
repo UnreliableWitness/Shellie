@@ -3959,25 +3959,22 @@ button.brain-reads-row:hover {
 
 /* Home (design/mockups/brain-redesign/Main.dc.html): the sky with the box over it, and beside it what waits and what
    changed. The sky's own styles are in sky.css. */
-.brain-view-home {
-  container: brain-home / inline-size;
-}
-.brain-home {
+.bhome {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.home-main {
+.bhome-main {
   flex: 1;
   min-height: 0;
   display: flex;
 }
-.home-main[hidden] {
+.bhome-main[hidden] {
   display: none;
 }
-.home-side {
+.bhome-side {
   flex: none;
   width: clamp(300px, 32%, 400px);
   box-sizing: border-box;
@@ -3987,7 +3984,7 @@ button.brain-reads-row:hover {
   flex-direction: column;
   gap: 16px;
 }
-.home-card {
+.bhome-card {
   flex: none;
   box-sizing: border-box;
   min-width: 0;
@@ -3996,41 +3993,41 @@ button.brain-reads-row:hover {
   background: var(--bg-card);
   box-shadow: var(--shadow-1);
 }
-.home-card h2 {
+.bhome-card h2 {
   margin: 0;
   font-size: 18px;
   line-height: 24px;
   font-weight: 600;
 }
-.home-card strong {
+.bhome-card strong {
   font-weight: 600;
 }
-.home-card ul {
+.bhome-card ul {
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }
-.home-card .link {
+.bhome-card .link {
   flex: none;
   font: inherit;
   text-align: left;
 }
-.home-card-head {
+.bhome-card-head {
   display: flex;
   align-items: flex-start;
   gap: 12px;
 }
-.home-card-head > :first-child {
+.bhome-card-head > :first-child {
   flex: 1;
   min-width: 0;
 }
-.home-card-head > .link {
+.bhome-card-head > .link {
   line-height: 24px;
 }
-.home-rings {
+.bhome-rings {
   margin: 2px 0 0;
 }
-.home-wait {
+.bhome-wait {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -4044,19 +4041,19 @@ button.brain-reads-row:hover {
   text-align: left;
   cursor: pointer;
 }
-.home-wait:hover strong {
+.bhome-wait:hover strong {
   text-decoration: underline;
 }
-.home-wait > :last-child {
+.bhome-wait > :last-child {
   flex: 1;
   min-width: 0;
 }
-.home-wait strong,
-.home-wait .muted {
+.bhome-wait strong,
+.bhome-wait .muted {
   display: block;
 }
 /* The ring of the stars there is a question about; grey for what is only told. */
-.home-mark {
+.bhome-mark {
   flex: none;
   box-sizing: border-box;
   width: 12px;
@@ -4064,59 +4061,59 @@ button.brain-reads-row:hover {
   border: 2px solid var(--sky-ring);
   border-radius: 50%;
 }
-.home-mark.is-told {
+.bhome-mark.is-told {
   border-color: var(--line-strong);
 }
-.home-change {
+.bhome-change {
   display: flex;
   gap: 12px;
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }
-.home-change > :first-child {
+.bhome-change > :first-child {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.home-none {
+.bhome-none {
   margin: 8px 0;
 }
-.home-tell {
+.bhome-tell {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   padding-bottom: 16px;
 }
-.home-tell > :first-child {
+.bhome-tell > :first-child {
   flex: 1 1 160px;
 }
-.home-panel {
+.bhome-panel {
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.home-panel h2 {
+.bhome-panel h2 {
   font-size: 22px;
   line-height: 28px;
   overflow-wrap: anywhere;
 }
-.home-panel h2:focus {
+.bhome-panel h2:focus {
   outline: none;
 }
-.home-panel h3 {
+.bhome-panel h3 {
   margin: 4px 0;
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
 }
-.home-panel-line {
+.bhome-panel-line {
   margin: 0;
   font-size: 16px;
   line-height: 24px;
 }
-.home-panel-asks {
+.bhome-panel-asks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4125,38 +4122,38 @@ button.brain-reads-row:hover {
   border-radius: var(--radius-card);
   background: var(--warn-bg);
 }
-.home-panel-asks > :first-child {
+.bhome-panel-asks > :first-child {
   flex: 1 1 160px;
 }
-.home-panel ul.home-near {
+.bhome-panel ul.bhome-near {
   margin: 0;
 }
-.home-near .link {
+.bhome-near .link {
   padding: 4px 0;
 }
 
 /* The answers and the history inside Home. */
-.home-inner {
+.bhome-inner {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.home-inner-bar {
+.bhome-inner-bar {
   flex: none;
   padding: 8px 20px;
   border-bottom: 1px solid var(--line);
 }
-.home-inner-bar .btn {
+.bhome-inner-bar .btn {
   color: var(--link);
 }
-.home-history {
+.bhome-history {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 16px 32px 32px;
 }
-.home-drop {
+.bhome-drop {
   position: absolute;
   inset: 12px;
   z-index: 5;
@@ -4172,17 +4169,19 @@ button.brain-reads-row:hover {
 }
 
 /* No room for two columns: what is beside the sky goes under it, and Home scrolls as one page. */
-@container brain-home (max-width: 859px) {
-  .brain-home:has(> .home-main:not([hidden])) {
-    overflow-y: auto;
-  }
-  .home-main {
-    flex: none;
-    flex-direction: column;
-  }
-  .home-side {
-    width: auto;
-    overflow: visible;
-    padding: 16px 20px 20px;
-  }
+.bhome.is-narrow:has(> .bhome-main:not([hidden])) {
+  overflow-x: clip;
+  overflow-y: auto;
+}
+.is-narrow > .bhome-main {
+  flex: none;
+  flex-direction: column;
+}
+.is-narrow > .bhome-main[hidden] {
+  display: none;
+}
+.is-narrow .bhome-side {
+  width: auto;
+  overflow: visible;
+  padding: 16px 32px 24px;
 }

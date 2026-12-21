@@ -41,7 +41,13 @@ import { useKeeperProposals } from './useKeeperProposals';
 
 /** The box lies over the sky's top: its middle is a little higher than Home's, and what is under the box stays free. */
 const SKY_UP = -40;
-const BOX_ROOM = 110;
+/** The box's own height and where the sky's names may begin under it, as it is before it is measured. */
+const BOX_HEIGHT = 96;
+const BOX_GAP = 14;
+/** Under this width the column goes under the sky, the box above it and the legend below. */
+const NARROW = 860;
+/** Under this width or height the box and the legend are smaller, to leave room for the sky between them. */
+const TIGHT = { w: 1000, h: 620 };
 /** One press of Closer. */
 const ZOOM_STEP = 1.2;
 
@@ -49,18 +55,20 @@ const ZOOM_STEP = 1.2;
 const pagesInDoubt = ({ page, conflict }: BrainConflictRow): string[] =>
   conflict ? [conflict.claims.a.page, conflict.claims.b.page] : [page];
 
-/** The height of an element, followed as it changes. */
-function useHeight(el: RefObject<HTMLElement | null>): number {
-  const [height, setHeight] = useState(0);
+/** The size of an element, followed as it changes; the last one while it is not shown. */
+function useSize(el: RefObject<HTMLElement | null>): { w: number; h: number } {
+  const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     if (!el.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([e]) =>
-      setHeight(Math.round(e.contentRect.height)),
-    );
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      const w = Math.round(contentRect.width);
+      const h = Math.round(contentRect.height);
+      if (w > 0) setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    });
     observer.observe(el.current);
     return () => observer.disconnect();
   }, [el]);
-  return height;
+  return size;
 }
 
 /**
@@ -155,7 +163,13 @@ export function BrainHome({
   const scheme = useColorScheme();
   const [scene, setScene] = useState<SkyControls | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const bottomHeight = useHeight(bottom);
+  const { h: bottomHeight } = useSize(bottom);
+  const top = useRef<HTMLDivElement>(null);
+  const topHeight = useSize(top).h || BOX_HEIGHT;
+  const whole = useRef<HTMLDivElement>(null);
+  const { w: width, h: height } = useSize(whole);
+  const narrow = width > 0 && width < NARROW;
+  const tight = width > 0 && (width < TIGHT.w || height < TIGHT.h);
 
   // By path: a change of the brain gives every star another number.
   const [chosen, setChosen] = useState<string | null>(null);
@@ -300,18 +314,20 @@ export function BrainHome({
     sky.stars.length > 0 &&
     sky.parts.length === 0 &&
     (offersProject || !rows.some((r) => r.type === 'shellieProject'));
-  // Where the column lies under the sky the page scrolls; the wheel is then the page's, and with Ctrl the sky's.
-  const letScroll = (e: WheelEvent<HTMLElement>) => {
-    const view = e.currentTarget.closest('.brain-home');
-    if (view && view.scrollHeight > view.clientHeight && !e.ctrlKey)
-      e.stopPropagation();
+  // Where the column lies under the sky the page scrolls: the wheel is then the page's, and with Ctrl the sky's.
+  const letScroll = (e: WheelEvent) => {
+    if (narrow && !e.ctrlKey) e.stopPropagation();
   };
 
   return (
-    <div className="brain-home" {...dropProps}>
+    <div
+      ref={whole}
+      className={`bhome${narrow ? ' is-narrow' : tight ? ' is-tight' : ''}`}
+      {...dropProps}
+    >
       {inner !== 'sky' && (
-        <div className="home-inner">
-          <div className="home-inner-bar">
+        <div className="bhome-inner">
+          <div className="bhome-inner-bar">
             <button type="button" className="btn btn-ghost" onClick={home}>
               <span aria-hidden="true">‹</span> Back to Home
             </button>
@@ -327,7 +343,7 @@ export function BrainHome({
               onTerminal={onTerminal}
             />
           ) : (
-            <div className="home-history">
+            <div className="bhome-history">
               <BrainHistory
                 entries={activity.entries}
                 failed={activity.failed}
@@ -342,40 +358,9 @@ export function BrainHome({
           )}
         </div>
       )}
-      <div className="home-main" hidden={inner !== 'sky'}>
-        <section
-          className="home-sky"
-          aria-label="The brain"
-          onWheelCapture={letScroll}
-        >
-          {loaded && sky.stars.length + sky.parts.length > 0 && (
-            <div className="home-scene">
-              <SkyView
-                ref={setScene}
-                sky={sky}
-                selected={pick}
-                matches={found.matches ?? ofKind}
-                partMatches={found.partMatches ?? undefined}
-                ringed={ringed}
-                active={front}
-                onPick={(p) =>
-                  p
-                    ? choose(
-                        (p.kind === 'star' ? sky.stars : sky.parts)[p.index]
-                          .path,
-                        'sky',
-                      )
-                    : close()
-                }
-                onMore={onProject}
-                theme={scheme}
-                offsetY={SKY_UP}
-                room={{ top: BOX_ROOM, bottom: bottomHeight + 24 }}
-                loadScene={loadScene}
-              />
-            </div>
-          )}
-          <div className="home-top">
+      <div className="bhome-main" hidden={inner !== 'sky'}>
+        <section className="bhome-sky" aria-label="The brain">
+          <div className="bhome-top" ref={top}>
             <HomeAsk
               name={brain.name}
               query={query}
@@ -395,45 +380,78 @@ export function BrainHome({
               onLeave={close}
             />
           </div>
-          {unread && (
-            <div className="home-middle">
-              <Failed
-                what="The pages could not be read."
-                onRetry={pages.reload}
-              />
-            </div>
-          )}
-          {empty && (
-            <div
-              className={`home-middle${sky.parts.length > 0 ? ' is-low' : ''}`}
-            >
-              {reading ? (
-                <p role="status">Shellie is reading what you added.</p>
-              ) : (
-                <>
-                  <p>
-                    There is nothing in here yet. Give it a document, and
-                    Shellie writes the first pages from it.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => onAdd()}
-                  >
-                    Add a first document
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          {undescribed && (
-            <div className="home-middle">
-              <button type="button" className="sky-part" onClick={onProject}>
-                Add the parts of this project
-              </button>
-            </div>
-          )}
-          <div className="home-bottom" ref={bottom}>
+          <div className="bhome-stage" onWheelCapture={letScroll}>
+            {loaded && sky.stars.length + sky.parts.length > 0 && (
+              <div className="bhome-scene">
+                <SkyView
+                  ref={setScene}
+                  sky={sky}
+                  selected={pick}
+                  matches={found.matches ?? ofKind}
+                  partMatches={found.partMatches ?? undefined}
+                  ringed={ringed}
+                  active={front}
+                  onPick={(p) =>
+                    p
+                      ? choose(
+                          (p.kind === 'star' ? sky.stars : sky.parts)[p.index]
+                            .path,
+                          'sky',
+                        )
+                      : close()
+                  }
+                  onMore={onProject}
+                  theme={scheme}
+                  offsetY={narrow ? 0 : SKY_UP}
+                  room={
+                    narrow
+                      ? undefined
+                      : { top: topHeight + BOX_GAP, bottom: bottomHeight + 24 }
+                  }
+                  loadScene={loadScene}
+                />
+              </div>
+            )}
+            {unread && (
+              <div className="bhome-middle">
+                <Failed
+                  what="The pages could not be read."
+                  onRetry={pages.reload}
+                />
+              </div>
+            )}
+            {empty && (
+              <div
+                className={`bhome-middle${sky.parts.length > 0 ? ' is-low' : ''}`}
+              >
+                {reading ? (
+                  <p role="status">Shellie is reading what you added.</p>
+                ) : (
+                  <>
+                    <p>
+                      There is nothing in here yet. Give it a document, and
+                      Shellie writes the first pages from it.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onAdd()}
+                    >
+                      Add a first document
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {undescribed && (
+              <div className="bhome-middle">
+                <button type="button" className="sky-part" onClick={onProject}>
+                  Add the parts of this project
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="bhome-bottom" ref={bottom}>
             {sky.stars.length > 0 && (
               <>
                 <HomeLegend
@@ -447,13 +465,13 @@ export function BrainHome({
                     setChosen(null);
                   }}
                 />
-                <div className="home-buttons">
+                <div className="bhome-buttons">
                   {/* The flat map has nothing to zoom. */}
                   {scene && (
                     <>
                       <button
                         type="button"
-                        className="btn home-zoom"
+                        className="btn bhome-zoom"
                         aria-label="Closer"
                         onClick={() => scene.zoom(ZOOM_STEP)}
                       >
@@ -461,7 +479,7 @@ export function BrainHome({
                       </button>
                       <button
                         type="button"
-                        className="btn home-zoom"
+                        className="btn bhome-zoom"
                         aria-label="Further away"
                         onClick={() => scene.zoom(1 / ZOOM_STEP)}
                       >
@@ -477,7 +495,7 @@ export function BrainHome({
             )}
           </div>
         </section>
-        <aside className="home-side" aria-label="Beside the brain">
+        <aside className="bhome-side" aria-label="Beside the brain">
           {pick && page ? (
             <HomePanel
               sky={sky}
@@ -508,7 +526,7 @@ export function BrainHome({
         </aside>
       </div>
       {dropping && (
-        <div className="home-drop" aria-hidden="true">
+        <div className="bhome-drop" aria-hidden="true">
           Drop to add it to {brain.name}
         </div>
       )}

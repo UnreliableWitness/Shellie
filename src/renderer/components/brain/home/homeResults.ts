@@ -70,7 +70,8 @@ export function homeResults(
       found.set(path, {
         path,
         title,
-        line: byPath.get(path)?.summary || plainLine(text),
+        // Found in the text: the line it was found in says why.
+        line: plainLine(text) || (byPath.get(path)?.summary ?? ''),
         kind,
       });
   const lit = (of: { path: string }[]) =>

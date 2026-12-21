@@ -104,6 +104,13 @@ describe('homeResults', () => {
     expect(find('how long may it take?').matches).toBeNull();
   });
 
+  it('says the line the text was found in, not the summary', () => {
+    const r = find('parcel', [
+      hit({ path: 'wiki/Returns.md', title: 'Returns', text: 'By parcel' }),
+    ]);
+    expect(r.results[0].line).toBe('By parcel');
+  });
+
   it('does not find pages by the name of their type, which nobody sees here', () => {
     expect(find('subj').results).toEqual([]);
   });

@@ -77,19 +77,19 @@ export function HomeAsk({
     id: rowId(row),
     role: 'option' as const,
     'aria-selected': row === marked,
-    className: 'home-hit',
+    className: 'bhome-hit',
     // The box keeps the cursor: a click is no leaving it.
     onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(),
     onClick: () => take(row),
   });
 
   return (
-    <div className="home-ask">
+    <div className="bhome-ask">
       <h2>
         <label htmlFor={id}>What do you want to know about {name}?</label>
       </h2>
-      <div className="home-ask-box">
-        <div className="home-ask-field">
+      <div className="bhome-ask-box">
+        <div className="bhome-ask-field">
           <Search20Regular aria-hidden="true" />
           <input
             ref={boxRef}
@@ -138,7 +138,7 @@ export function HomeAsk({
           </button>
         </div>
         {showing && (
-          <div className="home-hits">
+          <div className="bhome-hits">
             <ul id={`${id}-list`} role="listbox" aria-label="What was found">
               {found.map((r) => (
                 <li key={r.path} {...option(r.path)}>
@@ -155,7 +155,7 @@ export function HomeAsk({
                 </li>
               )}
             </ul>
-            <p className="home-hits-note muted" role="status">
+            <p className="bhome-hits-note muted" role="status">
               {failed
                 ? 'The text of the pages could not be searched.'
                 : found.length === 0 && !pending
@@ -166,7 +166,7 @@ export function HomeAsk({
         )}
       </div>
       {asking ? (
-        <p className="home-ask-note" role="status">
+        <p className="bhome-ask-note" role="status">
           Shellie is still working on your last question.{' '}
           <button type="button" className="link" onClick={onQuestions}>
             See it
@@ -174,7 +174,7 @@ export function HomeAsk({
         </p>
       ) : (
         hasEarlier && (
-          <p className="home-ask-note">
+          <p className="bhome-ask-note">
             <button type="button" className="link" onClick={onQuestions}>
               Your earlier questions
             </button>

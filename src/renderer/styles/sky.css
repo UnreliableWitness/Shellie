@@ -426,56 +426,57 @@ button.sky-part:hover,
 }
 
 /* The sky on Home: it fills the page beside the column, with the question box over its top and the legend under it. */
-.home-sky {
+.bhome-sky {
   position: relative;
   flex: 1;
   min-width: 0;
   background: var(--sky);
 }
-.home-scene {
+.bhome-stage,
+.bhome-scene {
   position: absolute;
   inset: 0;
   overflow: clip;
 }
 /* Only what can be used takes the pointer: the sky turns under the rest. */
-.home-top,
-.home-bottom {
+.bhome-top,
+.bhome-bottom {
   position: absolute;
   left: 32px;
   right: 32px;
   pointer-events: none;
 }
-.home-top {
+.bhome-top {
   top: 24px;
   z-index: 2;
 }
-.home-bottom {
+.bhome-bottom {
   bottom: 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px 16px;
 }
-.home-ask {
+.bhome-ask {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
 }
-.home-ask h2 {
+.bhome-ask h2 {
   margin: 0;
   font-size: 28px;
   line-height: 36px;
   font-weight: 600;
   text-align: center;
 }
-.home-ask-box {
+.bhome-ask-box {
   position: relative;
   width: 100%;
   max-width: 640px;
   pointer-events: auto;
 }
-.home-ask-field {
+.bhome-ask-field {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -486,15 +487,15 @@ button.sky-part:hover,
   border-radius: var(--radius);
   background: var(--bg-card);
 }
-.home-ask-field:focus-within {
+.bhome-ask-field:focus-within {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-.home-ask-field > svg {
+.bhome-ask-field > svg {
   flex: none;
   color: var(--muted);
 }
-.home-ask-field input {
+.bhome-ask-field input {
   flex: 1;
   min-width: 0;
   height: 40px;
@@ -506,11 +507,11 @@ button.sky-part:hover,
   font: inherit;
   font-size: 16px;
 }
-.home-ask-note {
+.bhome-ask-note {
   margin: 0;
   pointer-events: auto;
 }
-.home-hits {
+.bhome-hits {
   position: absolute;
   left: 0;
   right: 0;
@@ -524,43 +525,48 @@ button.sky-part:hover,
   background: var(--bg-card);
   box-shadow: var(--shadow-2);
 }
-.home-hits ul {
+.bhome-hits ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.home-hit {
+.bhome-hit {
   padding: 8px 16px;
   cursor: pointer;
 }
-.home-hit > .muted {
+.bhome-hit > .muted {
   margin-left: 6px;
 }
-.home-hit:hover,
-.home-hit[aria-selected='true'] {
+.bhome-hit:last-child {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bhome-hit:hover,
+.bhome-hit[aria-selected='true'] {
   background: var(--bg-pane-selected);
 }
-.home-hits-note {
+.bhome-hits-note {
   margin: 0;
 }
-.home-hits-note:not(:empty) {
+.bhome-hits-note:not(:empty) {
   order: -1;
   padding: 8px 16px;
 }
-.home-legend {
+.bhome-legend {
   flex: 1 1 380px;
   min-width: 0;
 }
-.home-legend p {
+.bhome-legend p {
   margin: 0 0 4px;
 }
-.home-kinds {
+.bhome-kinds {
   display: flex;
   flex-wrap: wrap;
   gap: 0 4px;
   margin-left: -8px;
 }
-.home-kinds > button {
+.bhome-kinds > button {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -574,24 +580,24 @@ button.sky-part:hover,
   cursor: pointer;
   pointer-events: auto;
 }
-.home-kinds > button:hover {
+.bhome-kinds > button:hover {
   background: var(--bg-hover);
 }
-.home-kinds > button[aria-pressed='true'] {
+.bhome-kinds > button[aria-pressed='true'] {
   background: var(--bg-pane-selected);
 }
-.home-buttons {
+.bhome-buttons {
   display: flex;
   gap: 4px;
   pointer-events: auto;
 }
-.home-zoom {
+.bhome-zoom {
   width: 32px;
   padding: 0;
   font-size: 18px;
 }
 /* What stands in the middle when the sky has nothing there; under the parts when it has those. */
-.home-middle {
+.bhome-middle {
   position: absolute;
   left: 50%;
   top: calc(50% - 40px);
@@ -604,31 +610,64 @@ button.sky-part:hover,
   max-width: min(420px, 100% - 64px);
   text-align: center;
 }
-.home-middle.is-low {
+.bhome-middle.is-low {
   top: auto;
   bottom: 24px;
   transform: translateX(-50%);
 }
-.home-middle p {
+.bhome-middle p {
   margin: 0;
   font-size: 16px;
   line-height: 24px;
 }
-.home-middle .sky-part {
+.bhome-middle .sky-part {
   max-width: none;
   padding: 0 14px;
 }
-.home-scene .sky-flat {
+.bhome-scene .sky-flat {
   inset: 124px 32px 116px;
 }
-@container brain-home (max-width: 859px) {
-  .home-sky {
-    flex: none;
-    height: max(420px, 60vh);
-  }
-  .home-top,
-  .home-bottom {
-    left: 20px;
-    right: 20px;
-  }
+/* A small sky: what lies over it gives way first. */
+.is-tight .bhome-top {
+  top: 12px;
+}
+.is-tight .bhome-ask {
+  gap: 8px;
+}
+.is-tight .bhome-ask h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+.is-tight .bhome-bottom {
+  bottom: 12px;
+}
+.is-tight .bhome-legend {
+  flex-basis: 280px;
+}
+.is-tight .bhome-kinds > button {
+  height: 26px;
+}
+
+/* The box above the sky and the legend below it: they would cover most of a small one. */
+.is-narrow .bhome-sky {
+  flex: none;
+}
+.is-narrow .bhome-top,
+.is-narrow .bhome-bottom {
+  position: relative;
+  inset: auto;
+  padding: 24px 32px 0;
+}
+.is-narrow .bhome-bottom {
+  padding-top: 8px;
+}
+.is-narrow .bhome-stage {
+  position: relative;
+  height: 420px;
+}
+.is-narrow .bhome-middle {
+  top: 50%;
+}
+.is-narrow .sky-flat {
+  inset: 12px 32px;
 }
