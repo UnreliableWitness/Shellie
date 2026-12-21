@@ -100,12 +100,13 @@ asked, answers to pick, what happens then, Not now. The badge on Home counts the
 | Comes from | Becomes |
 |---|---|
 | A conflict | "How long can a customer return an order?" with both claims and where they come from; today's answers all stay |
-| An ontology proposal | One question per suggested kind: keep, it is the same as …, no |
+| An ontology proposal | One question per suggested kind: keep, it is the same as (any kind there is), no. The answers are kept and used together after the last one, in one Accept; until then "Saved" says "Used when you have answered all 3" with "Use them now" |
 | A Brain keeper proposal | "Is the page about payments out of date?" It stays on the bot's page too |
 | Pages that do not fit their kind, or pages Shellie was unsure about | One question per kind or group |
 | Something Shellie could not repair | "This page points to one that is gone. Which one is meant?" |
 
 The question text is what the checking job already writes; where an old finding has none, a fixed sentence is used. No extra AI run writes questions.
+Tagging after an Accept starts with the pages the proposal names. The others follow only when a person asks, cost shown. (My call: today it goes through every page.)
 A failed file, a missing sign-in or a reached limit is not a question: it is one line on the page where it happens, and on Home.
 
 ### Pages, Sources, Settings, first time, task, help
@@ -125,19 +126,20 @@ As in the mockups. What they must hold:
 
 A page of its own behind the figure in the header, which shows today's cost and how much of the limit is used.
 
-- **A model for each kind of work.** Seven rows; every job belongs to exactly one:
+- **A model for each kind of work.** Eight rows; every job belongs to exactly one:
 
 | Row | Jobs | New brains start with |
 |---|---|---|
 | Reading what you add | capture, lessons, retract, settle | Sonnet |
-| Answering questions | ask, the brain agent in tasks | Sonnet |
+| Answering questions | ask, and the brain agent in tasks: its model only, its cost stays with the task and the row says so | Sonnet |
 | Following the wiki | sync | Sonnet |
 | Looking at pictures | pictures | Sonnet |
 | Checking and repairing | lint, tidy | Sonnet, until the trial below |
-| Structure and connections | ontology, link (new), relate | Haiku for link and relate, Sonnet for ontology until the trial |
+| Structure | ontology | Sonnet, until the trial below |
+| Connections | link (new), relate | Haiku |
 | Long reads and weekly summaries | write, digest | Sonnet |
 
-- **An existing brain keeps its one model for every row** (relate stays on Haiku) until the person changes it. Nothing gets dearer or worse by an update.
+- **An existing brain keeps its one model for every row but Connections, which runs on Haiku** (relate does today; link was measured on it), until the person changes it. Nothing gets dearer or worse by an update.
 - Three ready-made mixes. Amounts are this month's tokens at the chosen model's price, from Shellie's own price table, and say "about".
 - OpenCode brains get the same rows with OpenCode's model list; empty means the brain's own model.
 - A file and a question can use another model once.
@@ -147,8 +149,9 @@ A page of its own behind the figure in the header, which shows today's cost and 
 - **After the limit Shellie goes on by itself the next local day.** Today it stays paused until Resume, although the share screen says otherwise.
 - Every figure has the app's `HelpTip` that says what it counts. Figures cover this computer. The ledger, the cost server and the customer's cost do not change.
 
-**The trial.** Haiku 5.5 costs 10 to 20 times less than Sonnet 5.5. Before "Balanced" gives it checking or tagging, both run on the same two real
-brains (chosen by the owner), and a person compares the findings. If Haiku misses a real conflict that Sonnet finds, checking stays on Sonnet.
+**The trial.** Haiku 5.5 costs 10 to 20 times less than Sonnet 5.5 in Shellie's price table, but only 2 to 4 times less for a request of more than 100,000 tokens, which a check
+of a large brain may reach. Before "Balanced" gives it checking or tagging, both run on the same two real
+brains (chosen by the owner), and a person compares the findings and the cost. If Haiku misses a real conflict that Sonnet finds, checking stays on Sonnet.
 
 ## Which repository a page is about
 
@@ -173,15 +176,24 @@ The relation exists: `livesInRepository`, from any page to repository pages. Tod
 
 | Setting | Counts for | Default |
 |---|---|---|
-| How much Shellie does by itself (five switches) | The whole team, in `brain/shared.json` | New brains: update from the wiki, repair, and suggest kinds on; summary and long reads off |
+| How much Shellie does by itself (five switches) | The whole team, in `brain/team.json` | New brains: update from the wiki, repair, and suggest kinds on; summary and long reads off |
 | Models, limit, the kept fifth, Claude Code or OpenCode | This computer | As above |
 | Agents in tasks may use the brain (two switches in one) | This computer | On |
 | Phone | This computer | Off |
 
 - **Existing brains keep their switches.** "Update pages when the wiki changes" is off in most of them; Home asks once whether to turn it on, with what it means. (My call:
   the owner agreed to the default, not to a cost starting unasked.)
-- The first time a shared brain meets this version, the values of the computer that does the work become the team's. Older apps ignore the new fields.
+- **The five switches are changed only on the computer that does the work**, since that person's plan pays. Everyone sees them, and whose they are. The question about the
+  wiki is asked only there. (My call.)
+- **A new file, not `shared.json`:** an older Shellie rewrites that file through its own schema and would delete new fields. Only the computer that does the work writes
+  `team.json`, so it never conflicts. Its present switches fill it the first time. If an older Shellie does the work, it keeps following its own switches; the others then show
+  "Anna's Shellie is older and uses its own choices".
 - **Skills update by themselves**, on the computer that does the work, for files nobody edited by hand. An edited one becomes a question with today's comparison.
+  **A shared brain waits seven days** after this computer first had the new skills: a brain with newer skills than a colleague's Shellie stops that colleague's jobs and questions, and
+  installed apps update themselves well within a week. "Update now" says so and stays possible. (My call; the owner agreed to updating without being asked.)
+- **A new name counts for the whole team** and is only a name: the brain's own ontology file is found by its name today, so it first gets a fixed place that a rename does not touch.
+- **Another wiki:** the pages written from the old one stay, and Shellie asks what to do with them: keep them, marked as coming from a wiki it no longer follows, or take their claims
+  out, cost shown. Following no wiki works the same way. (My call.)
 - `openBrainTerminalOnStart` goes. "Brain home" in User settings goes once sharing asks for it.
 
 ## Words
@@ -195,22 +207,25 @@ Each step ships by itself, has its own plan, and leaves a brain that works. Tabs
 
 | Step | What | Tabs after it |
 |---|---|---|
-| 0 | Two repairs: the queue goes on the next day; a brain's wiki and name can be changed after creation | As today |
-| 1 | Home (ask, sky with parts, changes), Project as a map, the links | Home, Project, Read, Add, Sources, Ontology |
+| 0 | Two repairs: after the limit the queue goes on the next day; a brain without a wiki can be given one (the app can do it, no screen offers it) | As today |
+| 1a | The Project screen: the approved spec of that screen in full, with the map in place of its list | As today |
+| 1b | Home (ask, sky with parts, changes) and the links | Home, Project, Read, Add, Sources, Ontology |
 | 2 | Structure, and Shellie's questions on one screen | Home, Project, Read, Structure, Add, Sources |
 | 3 | AI and cost, the figure in the header, the trial | As 2 |
 | 4 | Pages; Add and Sources become one; Health goes | Home, Project, Pages, Structure, Sources |
 | 5 | Settings, first time, task tab, How this works, and the last of the words | The six |
 
-- **Step 1 starts after project step 4** (`UnreliableWitness/project-step-4-settings`) is on main: it changes the same Project view. Step 0 can go first.
-- In step 1 the questions on Home are a list that opens today's Settle, Ontology and Bots. The one screen comes in step 2.
+- **Step 1a starts after project step 4** (`UnreliableWitness/project-step-4-settings`) is on main: it changes the same Project view. 1a uses that screen's own plan, adapted; 1b does not touch its folder. Step 0 can go first.
+- Another wiki, no wiki and a new name come with step 5, `team.json` too. Until then skills are updated as today.
+- In step 1b the questions on Home are a list that opens today's Settle, Ontology and Bots. The one screen comes in step 2.
 - Every old link keeps working: `focus` values, `open` requests, notices, palette commands and `shellie://join`. A remembered tab that is gone opens Home.
 - The unbuilt Settings page of `2026-12-13-brain-sources-and-settings-design.md` is replaced by step 5.
 
 ## Constraints
 
 - `three` stays behind `import()`; colours are tokens (`tokens.test.ts`); new brain data goes through IPC, and nothing new runs in the page.
-- Shared brains: new files and fields must merge, and an older app must leave them alone.
+- Shared brains: an older app must not delete or break what a newer one wrote. On a clash it takes the server's side of a file it does not know, so nothing that matters
+  may live only in a file two computers write (`page-links.json` holds reasons; the links themselves are on the pages).
 - Job rights stay as tight as today: `link` reads nothing from disk and writes nothing.
 - Windows: no new long command lines; prompts go in over stdin.
 - Telemetry: new views and actions as fixed words and counts, never names; `docs/telemetry.md` in step.
@@ -221,8 +236,8 @@ Each step ships by itself, has its own plan, and leaves a brain that works. Tabs
 - Per step: tests for each behaviour moved, none dropped without a line in the change note; a walk in the real app at 960 × 600 and full screen, light and dark, on both
   trackers and on a brain shared by two data folders. A picture of each screen is laid beside its mockup before it is called done.
 - The sky on 65 pages with 7 repositories, 2,000 pages with 20, no pages, and no repositories. Opening a brain may not get slower than today's Read.
-- The link pass once for real on a brain the owner picks, before step 1 is released; its links are read by a person.
-- **The real test:** after step 1 and after step 5, someone who never used a brain gets four tasks without help: say what this is, find how long a return takes, add a document,
+- The link pass once for real on a brain the owner picks, before step 1b is released; its links are read by a person.
+- **The real test:** after step 1b and after step 5, someone who never used a brain gets four tasks without help: say what this is, find how long a return takes, add a document,
   answer one question. What they stumble on is fixed before the next step.
 
 ## Left to the builder
