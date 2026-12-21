@@ -87,7 +87,12 @@ function frameWriter(
   const show = (el: HTMLElement, on: boolean) => {
     if (el.hidden === on) el.hidden = !on;
   };
-  const write = (el: HTMLElement, label: SkyLabel): NameBox => {
+  /** `laidOut`: the scene has a size, so a name that measures 0 wide is 0 wide, and is not measured again. */
+  const write = (
+    el: HTMLElement,
+    label: SkyLabel,
+    laidOut: boolean,
+  ): NameBox => {
     const { sky, selected, hovered } = now.current;
     const chapter = label.kind === 'chapter';
     const is = (pick: SkyPick | null) =>
@@ -103,7 +108,7 @@ function frameWriter(
       // Hidden, it has no size. Every other name stays as it is until it has a place.
       show(el, true);
       size = { w: el.offsetWidth, h: el.offsetHeight };
-      if (size.w > 0) sizes.set(key, size);
+      if (size.w > 0 || laidOut) sizes.set(key, size);
     }
     // A chapter's name is centred over or under its stars; a page's is beside its star.
     const [x, y] = chapter
@@ -127,7 +132,8 @@ function frameWriter(
     while (box.children.length < labels.length)
       box.appendChild(document.createElement('div'));
     const els = [...box.children] as HTMLElement[];
-    const names = labels.map((label, i) => write(els[i], label));
+    const laidOut = size.w > 1 && size.h > 1;
+    const names = labels.map((label, i) => write(els[i], label, laidOut));
     const taken =
       cards && middle
         ? (cardSizes.current ?? []).map((c) => ({

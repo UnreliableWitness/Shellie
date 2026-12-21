@@ -423,6 +423,27 @@ describe('SkyView', () => {
       expect(screen.getByText('Three').hidden).toBe(false);
     });
 
+    it('measures a name that is 0 wide once, not again each frame', async () => {
+      await show({ sky: skyOf([row('One'), row('Two')]) });
+      let reads = 0;
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(
+        function (this: HTMLElement) {
+          if (this.textContent !== 'Two') return 100;
+          reads++;
+          return 0;
+        },
+      );
+      for (let i = 0; i < 3; i++)
+        act(() =>
+          scene().handlers.onFrame({
+            labels: [page(0), page(1, 10, 200)],
+            size: SIZE,
+            middle: null,
+          }),
+        );
+      expect(reads).toBe(1);
+    });
+
     it('knows the cards once they show, when the brain changed while they were away', async () => {
       const { rerender } = await show();
       const frame = (middle: { x: number; y: number } | null) =>

@@ -519,6 +519,8 @@ export class SkyScene {
     });
     this.starMaterial.dispose();
     this.ringMaterial.dispose();
+    // Free the GPU context now, not when the page is collected: remounts over hours do not pile them up.
+    this.renderer.forceContextLoss();
     this.renderer.dispose();
     this.canvas.remove();
   }

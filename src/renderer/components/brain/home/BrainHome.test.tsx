@@ -561,7 +561,10 @@ describe('BrainHome, beside the sky', () => {
         open: [{ ...conflict, page: 'wiki/web.md', conflict: null }],
       },
     });
-    expect(card('web, we work on it')).toHaveClass('is-asked');
+    // A screen reader hears the ring too.
+    expect(
+      card('web, we work on it, Shellie has a question about it'),
+    ).toHaveClass('is-asked');
     expect(card('api, we work on it')).not.toHaveClass('is-asked');
   });
 

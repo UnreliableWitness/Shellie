@@ -78,9 +78,13 @@ export function PartCard({
     <button
       type="button"
       className={`sky-part${lit ? ' is-lit' : ''}${dim ? ' is-dim' : ''}${asked ? ' is-asked' : ''}`}
-      aria-label={
-        part.role ? `${part.title}, ${ROLE_WORDS[part.role]}` : part.title
-      }
+      aria-label={[
+        part.title,
+        part.role && ROLE_WORDS[part.role],
+        asked && 'Shellie has a question about it',
+      ]
+        .filter(Boolean)
+        .join(', ')}
       aria-pressed={chosen}
       title={part.title}
       style={style}
