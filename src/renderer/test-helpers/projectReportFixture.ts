@@ -62,6 +62,17 @@ export const webFailed = repoLine('web', WEB, {
   text: 'web is not on this computer.',
   fix: { kind: 'fetch', identity: WEB },
 });
+/** Pinned against main's builder in src/main/projects/projectReport.test.ts ("the commands that wait for a yes"). */
+export const apiCommands = line({
+  id: 'commands:r-api',
+  about: 'commands',
+  repository: 'api',
+  identity: API,
+  repoIds: ['r-api'],
+  state: 'refused',
+  text: "api's commands changed. Review.",
+  fix: { kind: 'review-commands', repoId: 'r-api' },
+});
 export const apiFork = repoLine('api', API, {
   state: 'refused',
   text: 'api is in your own folder, but its address is github.com/me/api, not github.com/acme/api.',

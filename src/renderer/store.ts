@@ -224,6 +224,8 @@ export type Screen =
         | 'project';
       /** With `focus: 'sources'`: the source selected on open. */
       source?: SourceId;
+      /** With `focus: 'project'`: the repository whose card is brought into view. */
+      repoId?: string;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }

@@ -13,7 +13,9 @@ vi.mock('../../TerminalView', () => ({
   ),
 }));
 import {
+  apiCommands,
   apiFork,
+  apiHere,
   apiGo,
   apiMaven,
   apiNode,
@@ -436,5 +438,40 @@ describe('This computer: fixes', () => {
     const row = (await within(s).findByText(webMissing.text)).closest('li')!;
     expect(within(row).getByRole('button', { name: 'Fetch web' })).toBeTruthy();
     expect(within(row).queryByText('Waiting to fetch')).toBeNull();
+  });
+});
+
+describe('This computer: commands that wait', () => {
+  it('sits under its repository, needs the person, and opens the Review in place', async () => {
+    const t = setupSection(reportOf([pages, apiHere, apiCommands]), {
+      'project:commands': () => ({
+        name: 'api',
+        state: 'waiting',
+        old: { setup: ['old'], run: null, apm: null },
+        next: { setup: ['new'], run: null, apm: null },
+      }),
+    });
+    const s = await t.section();
+    expect(await within(s).findByText('1 thing needs you.')).toBeTruthy();
+    const row = lineOf(s, "api's commands changed. Review.");
+    expect(row.className).toContain('is-problem');
+    expect(within(row).getByText(/^Needs you: /)).toBeTruthy();
+    await userEvent.click(
+      within(row).getByRole('button', { name: "Review api's commands" }),
+    );
+    await userEvent.click(
+      await within(row).findByRole('button', { name: 'Accept' }),
+    );
+    expect(t.calls('project:acceptCommands')).toEqual([
+      ['r-api', { setup: ['new'], run: null, apm: null }],
+    ]);
+    expect(t.actions()).toContainEqual({
+      action: 'project-computer-fix',
+      fix: 'review-commands',
+    });
+    expect(t.actions()).toContainEqual({
+      action: 'project-commands-accept',
+      outcome: 'done',
+    });
   });
 });

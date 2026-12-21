@@ -1,0 +1,50 @@
+/**
+ * The yes per computer, as the window shows it: the commands of a repository's page in the project that wait here, and
+ * the sentence that says so.
+ */
+import type { PageSettings } from './projectPages';
+import type { PageCommands } from './repoConfig';
+
+/**
+ * The commands a Review shows. A field this computer overrides (Settings › Repository) is left out: its key is absent,
+ * so nobody accepts what they did not see. `null`: the page does not set the field.
+ */
+export type ShownCommands = Partial<PageCommands>;
+
+export type CommandsReview = {
+  /** The repository's name on this computer. */
+  name: string;
+  /** `never`: nothing of this page was accepted here yet, so there is no old side. */
+  state: 'waiting' | 'never';
+  /** What runs on this computer now (`waiting`); null for `never`. */
+  old: ShownCommands | null;
+  /** The page's commands: what Accept accepts. */
+  next: ShownCommands;
+};
+
+/** Why an accept was refused: the page no longer says what the person saw. */
+export const CHANGED_AGAIN =
+  "The project's commands changed again. Look again.";
+
+/** The one sentence on the project report, New task and the repository's card. */
+export const commandsWaitSentence = (
+  name: string,
+  state: CommandsReview['state'],
+): string =>
+  state === 'waiting'
+    ? `${name}'s commands changed. Review.`
+    : `${name}'s commands wait for you. Review.`;
+
+/** A repository's settings on its card: the page's, and what its `.shellie.yml` on this computer says beside them. */
+export type RepositorySettings = {
+  /** The page's settings; null when it has none (`.shellie.yml` is read). */
+  page: PageSettings | null;
+  file:
+    | { state: 'none' }
+    /** It does not parse: why. */
+    | { state: 'broken'; error: string }
+    /** The fields the file sets, as the page would hold them. */
+    | { state: 'found'; settings: PageSettings };
+  /** The fields that differ between the file and a page with settings. */
+  differs: (keyof PageSettings)[];
+};

@@ -12,6 +12,8 @@ export type ReportAbout =
   | 'sign-in'
   | 'repository'
   | 'need'
+  /** A repository's commands from the project that wait for a yes on this computer. */
+  | 'commands'
   | 'agent'
   | 'bots';
 
@@ -30,6 +32,8 @@ export type ReportFix =
   | { kind: 'link'; url: string }
   /** The tool's install page, by its id in `KNOWN_TOOLS`: the window takes the address from that table. */
   | { kind: 'get-tool'; toolId: string }
+  /** The repository's commands changed in the project: the old and the new side by side, with Accept. */
+  | { kind: 'review-commands'; repoId: string }
   /** `expected`: how many bots the project expects ("Look at it" for one, "Look at them" for more). */
   | { kind: 'bots'; expected: number };
 
@@ -41,7 +45,8 @@ export type ReportFix =
 export type ReportState = SetupState | 'self-check' | 'fetching' | 'checking';
 
 export type ReportLine = {
-  /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`, `agent`, `bots`. */
+  /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`,
+   * `commands:<repository id>`, `agent`, `bots`. */
   id: string;
   about: ReportAbout;
   /** The repository's own name, for lines about one. */

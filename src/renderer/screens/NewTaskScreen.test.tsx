@@ -1365,4 +1365,54 @@ describe('NewTaskScreen: from a dream', () => {
       expect(await screen.findByTestId('nt-computer-line')).toBeInTheDocument();
     });
   });
+
+  it('says when the repository’s commands wait, with the Review in place, and follows the accept', async () => {
+    let accepted = false;
+    const { calls, emit } = installFakeApi({
+      'repos:config': () =>
+        accepted
+          ? {
+              ...config,
+              config: { ...config.config, setup: ['npm ci', 'new'] },
+            }
+          : config,
+      'project:commands': () =>
+        accepted
+          ? null
+          : {
+              name: 'webshop',
+              state: 'waiting',
+              old: { setup: ['npm ci', 'npm run build'], run: {}, apm: null },
+              next: { setup: ['npm ci', 'new'], run: {}, apm: null },
+            },
+      'project:acceptCommands': () => {
+        accepted = true;
+        return { ok: true };
+      },
+    });
+    render(<NewTaskScreen />);
+    expect(
+      await screen.findByText("webshop's commands changed. Review."),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('npm ci'));
+    await userEvent.type(screen.getByLabelText('Title'), 'Kept');
+    await userEvent.click(
+      screen.getByRole('button', { name: "Review webshop's commands" }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Accept' }),
+    );
+    expect(
+      calls.find((c) => c.channel === 'project:acceptCommands')?.args,
+    ).toEqual(['r1', { setup: ['npm ci', 'new'], run: {}, apm: null }]);
+    act(() => emit('repos:changed', useStore.getState().repos));
+    // The new list, with what the person had typed and unticked.
+    expect(await screen.findByLabelText('new')).toBeChecked();
+    expect(screen.getByLabelText('npm ci')).not.toBeChecked();
+    expect(screen.queryByLabelText('npm run build')).toBeNull();
+    expect(screen.getByLabelText('Title')).toHaveValue('Kept');
+    await waitFor(() =>
+      expect(screen.queryByTestId('commands-wait')).toBeNull(),
+    );
+  });
 });

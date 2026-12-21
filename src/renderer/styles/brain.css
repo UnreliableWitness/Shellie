@@ -3130,6 +3130,154 @@ button.brain-reads-row:hover {
   border-style: dashed;
   color: var(--muted);
 }
+/* A repository's settings on its card, and the Review of its commands: every value whole, as plain text. */
+.project-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.project-settings h4,
+.project-settings-beside h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.project-setting-text {
+  font-family: var(--font-code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Text that reads right to left never reorders what stands beside it. */
+  unicode-bidi: isolate;
+}
+.project-setting-mark {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-radius: 2px;
+}
+.project-setting-list {
+  margin: 0;
+  padding-left: 22px;
+}
+.project-setting-list.is-runs {
+  padding-left: 0;
+  list-style: none;
+}
+.project-setting-list li + li {
+  margin-top: 4px;
+}
+.project-setting-run {
+  display: block;
+  font-weight: 600;
+}
+.project-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+.project-settings-list > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.project-settings-list dt {
+  color: var(--muted);
+}
+.project-settings-list dd {
+  margin: 0;
+  min-width: 0;
+}
+.project-review,
+.project-commands-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.project-review {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.project-review p {
+  margin: 0;
+}
+.project-settings-beside {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.project-settings-beside h4 .muted {
+  font-weight: 400;
+}
+.project-settings-beside .is-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.project-settings-beside [role='group'] {
+  min-width: 0;
+}
+.project-settings-beside [role='group'] > .muted:first-child {
+  display: block;
+}
+.project-settings-editor,
+.project-settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.project-settings-rows > .btn {
+  align-self: flex-start;
+}
+.project-settings-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.project-settings-edit > :not(label) {
+  margin-left: 24px;
+}
+.project-settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+.project-settings-row.is-run {
+  grid-template-columns: 140px minmax(0, 1fr) auto;
+}
+.project-settings-command {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.project-settings-command textarea {
+  height: auto;
+  min-height: 32px;
+  padding: 6px 8px;
+  resize: vertical;
+  field-sizing: content;
+}
+.project-settings-ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.settings-page-value {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
 .brain-project-mark {
   font-size: 12px;
 }

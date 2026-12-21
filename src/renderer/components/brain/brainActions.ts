@@ -104,6 +104,13 @@ export type BrainAction =
    */
   | 'project-computer-again'
   | 'project-computer-fix'
+  /**
+   * A repository's settings on its card: moved from `.shellie.yml`, saved, and its commands accepted on this computer
+   * (`outcome`: `done`, `refused`). Never which repository, never a command.
+   */
+  | 'project-settings-move'
+  | 'project-settings-save'
+  | 'project-commands-accept'
   /** A failed job's fix, or the fix on the line before a job: `fix` is `sign-in`, `install` or `brain-settings`. */
   | 'job-reason-fix'
   | 'project-computer-open'

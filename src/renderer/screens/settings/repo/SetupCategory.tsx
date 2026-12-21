@@ -5,6 +5,7 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import { Loading } from './GeneralCategory';
+import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
 
 type ApmMode = 'auto' | 'off' | 'choose';
@@ -44,17 +45,19 @@ export function SetupCategory({
         keywords={['npm ci', 'install', 'setup']}
         {...yamlRow(settings, 'setup')}
       >
-        {config ? (
-          <ListEditor
-            label="Setup commands"
-            items={config.setup}
-            onChange={(next) => void settings.set('setup', next)}
-            placeholder="npm ci"
-            mono
-          />
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="setup">
+          {config ? (
+            <ListEditor
+              label="Setup commands"
+              items={config.setup}
+              onChange={(next) => void settings.set('setup', next)}
+              placeholder="npm ci"
+              mono
+            />
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
       <SettingRow
         id="repo-setup-apm"
@@ -65,42 +68,44 @@ export function SetupCategory({
         keywords={['apm', 'apm install', 'claude', 'copilot', 'opencode']}
         {...yamlRow(settings, 'apm')}
       >
-        {config ? (
-          <>
-            <select
-              className="field"
-              aria-label="Agent packages"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as ApmMode)}
-            >
-              <option value="auto">
-                Automatic (from the task&rsquo;s tabs)
-              </option>
-              <option value="off">Off</option>
-              <option value="choose">Choose&hellip;</option>
-            </select>
-            {mode === 'choose' && (
-              <div>
-                {AGENT_IDS.map((t) => (
-                  <label
-                    key={t}
-                    className="checkbox"
-                    style={{ marginRight: 12 }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={chosen.includes(t)}
-                      onChange={(e) => toggle(t, e.target.checked)}
-                    />{' '}
-                    <span className="mono">{t}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="apm">
+          {config ? (
+            <>
+              <select
+                className="field"
+                aria-label="Agent packages"
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ApmMode)}
+              >
+                <option value="auto">
+                  Automatic (from the task&rsquo;s tabs)
+                </option>
+                <option value="off">Off</option>
+                <option value="choose">Choose&hellip;</option>
+              </select>
+              {mode === 'choose' && (
+                <div>
+                  {AGENT_IDS.map((t) => (
+                    <label
+                      key={t}
+                      className="checkbox"
+                      style={{ marginRight: 12 }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(t)}
+                        onChange={(e) => toggle(t, e.target.checked)}
+                      />{' '}
+                      <span className="mono">{t}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
     </SettingsCategory>
   );

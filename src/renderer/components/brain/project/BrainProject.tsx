@@ -28,12 +28,14 @@ import { trackBrain } from '../brainActions';
 import { lastPart } from '../guide/TeamsParts';
 import {
   draftOf,
+  LOAD_AGAIN,
   ProjectRepository,
   type RepositoryDraft,
 } from './ProjectRepository';
 import { takeOfferRead } from './ProjectOffer';
 import { ProjectCard } from './ProjectCard';
 import { RepositoryFetch } from './RepositoryFetch';
+import { RepositorySettingsSection } from './RepositorySettingsSection';
 import { UseAnotherFolder } from './UseAnotherFolder';
 import { ProjectComputer } from './ProjectComputer';
 import {
@@ -185,9 +187,6 @@ const droppedWords = (names: string[]) =>
     )
     .join(' ');
 
-/** A refusal Load again can help with: the page changed or went away while the person edited it. */
-const LOAD_AGAIN = /while you were editing|was removed|(open|load) it again/i;
-
 /**
  * A repository's edit as the save sends it: needs trimmed, a row left empty dropped, with the path the view showed
  * and the base the edit started from, so the save keeps what a colleague changed meanwhile and refuses a clash.
@@ -264,7 +263,8 @@ export const relateFailure = (
  * The brain's Project view: its project page and one card per repository page, each either in the brain, proposed by
  * Shellie from this computer ("Not in the brain yet", added with Add to the brain) or broken (its problems and Open the
  * page). A person chooses a repository's role, what it is for, its needs and its relations to the repositories in the
- * brain; Shellie's own code writes the pages. Nothing runs from them in this step.
+ * brain; Shellie's own code writes the pages. A repository's settings are moved and edited on its card; the commands
+ * they hold run on a computer only once a person accepted them there.
  */
 export function BrainProject({
   brainId,
@@ -276,6 +276,7 @@ export function BrainProject({
   connectionId = null,
   agent = 'claude',
   hidden = false,
+  showRepoId,
 }: {
   brainId: string;
   /** The agent the brain's jobs run on: the line before the pass says when it cannot run here. */
@@ -294,6 +295,8 @@ export function BrainProject({
    * shows again, and the cards keep what they showed; the view itself is still read, for the header's offer.
    */
   hidden?: boolean;
+  /** The repository whose card is brought into view once, when the view opens. */
+  showRepoId?: string;
 }) {
   const ready = projectReady({ templatesVersion });
   const load = useCallback(
@@ -439,6 +442,19 @@ export function BrainProject({
     setEdits(next);
     if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
   }, [view]);
+
+  // Opened for one repository (Settings › Repository): its card, once.
+  const root = useRef<HTMLDivElement>(null);
+  const cardShown = useRef(false);
+  useEffect(() => {
+    if (!view || !showRepoId || cardShown.current) return;
+    const card = [
+      ...(root.current?.querySelectorAll<HTMLElement>('[data-repo-id]') ?? []),
+    ].find((c) => c.dataset.repoId === showRepoId);
+    if (!card) return;
+    cardShown.current = true;
+    card.scrollIntoView?.({ block: 'start' });
+  }, [view, showRepoId]);
 
   // The agent's suggestions become unsaved edits on their cards (matched by identity), each once.
   useEffect(() => {
@@ -667,7 +683,7 @@ export function BrainProject({
   const original = new Map(view.repositories.map((r) => [r.path, r]));
 
   return (
-    <div className="brain-project">
+    <div className="brain-project" ref={root}>
       <div className="brain-project-head">
         <h2>Project</h2>
         <span className="muted">
@@ -682,7 +698,8 @@ export function BrainProject({
       />
       <p className="brain-project-note muted small">
         Shellie proposes what it finds on this computer; you choose what goes
-        into the brain. Nothing runs from these pages yet.
+        into the brain. A repository&rsquo;s commands run on a computer only
+        after a person accepts them there.
       </p>
 
       <ProjectCard
@@ -834,6 +851,19 @@ export function BrainProject({
             folder={
               r.repoId && r.here !== 'not-here' ? (
                 <UseAnotherFolder repoId={r.repoId} name={r.name} />
+              ) : undefined
+            }
+            settings={
+              connectionId &&
+              r.state === 'there' &&
+              r.repoId &&
+              r.here !== 'not-here' ? (
+                <RepositorySettingsSection
+                  connectionId={connectionId}
+                  brainId={brainId}
+                  repoId={r.repoId}
+                  name={r.name}
+                />
               ) : undefined
             }
             leftOut={r.state === 'proposed' ? out : undefined}

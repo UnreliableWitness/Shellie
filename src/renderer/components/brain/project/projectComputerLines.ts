@@ -89,9 +89,9 @@ export function groupLines(lines: readonly ReportLine[]): Groups {
     else if (l.about === 'repository')
       g.repositories.push({ line: l, needs: [], key: l.id });
   }
-  // A need goes under its repository's line: the same identity.
+  // The commands that wait and the needs go under their repository's line: the same identity.
   for (const l of lines) {
-    if (l.about !== 'need') continue;
+    if (l.about !== 'need' && l.about !== 'commands') continue;
     const of = g.repositories.find(
       (r) => r.line?.identity !== undefined && r.line.identity === l.identity,
     );
@@ -104,7 +104,8 @@ export function groupLines(lines: readonly ReportLine[]): Groups {
 /**
  * What the New task screen says when this computer lacks something for the repository a task starts in: the problem
  * lines of that repository (its own line and its needs, by the registered folder) and of the project's sign-in, in the
- * report's own sentences. Not other repositories, the agent, the bots, "Check this yourself", lines that could not be
+ * report's own sentences. Not the commands that wait (`CommandsWaitLine` says them, with their Review), other
+ * repositories, the agent, the bots, "Check this yourself", lines that could not be
  * checked, or a repository being fetched. Null when there is nothing to say.
  */
 export function newTaskComputerNote(

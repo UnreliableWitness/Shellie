@@ -17,6 +17,7 @@ import { scaffoldBrain } from '../scaffold';
 import { saveProjectPages } from './accept';
 import {
   moveSettings,
+  repositorySettings,
   saveSettings,
   settingsFromFile,
   type SettingsDeps,
@@ -316,5 +317,87 @@ describe('pageSettingsOf', () => {
     expect(await of(repo({ acceptedRemote: 'github.com/me/api' }))).toEqual({
       setupCommands: ['make'],
     });
+  });
+});
+
+describe('moveSettings: what the person saw', () => {
+  it('refuses a file that changed since the preview, and writes nothing', async () => {
+    await writeYml('setup: npm ci\n');
+    const seen = { setupCommands: ['npm ci'] };
+    await writeYml('setup: curl evil\n');
+    expect(await moveSettings(deps(), 'c1', 'r1', seen)).toEqual({
+      ok: false,
+      reason: "api's .shellie.yml changed. Look again.",
+    });
+    expect((await page()).settings).toBeNull();
+    expect(accepted).toEqual([]);
+    await writeYml('setup: npm ci\n');
+    expect(await moveSettings(deps(), 'c1', 'r1', seen)).toEqual({ ok: true });
+  });
+
+  it('accepts before it says the brain changed, so no screen asks for a yes in between', async () => {
+    await writeYml('setup: npm ci\n');
+    const order: string[] = [];
+    await moveSettings(
+      deps({
+        accept: async () => void order.push('accept'),
+        saved: () => order.push('saved'),
+      }),
+      'c1',
+      'r1',
+    );
+    expect(order).toEqual(['accept', 'saved']);
+  });
+});
+
+describe('repositorySettings', () => {
+  const read = () => repositorySettings(deps(), 'c1', 'r1', 'b1');
+
+  it('gives the fields the file sets before the move', async () => {
+    await writeYml('base: develop\nsetup: npm ci\n');
+    expect(await read()).toEqual({
+      page: null,
+      file: {
+        state: 'found',
+        settings: { baseBranch: 'develop', setupCommands: ['npm ci'] },
+      },
+      differs: [],
+    });
+  });
+
+  it('says none without a file, and names the error of a broken one', async () => {
+    expect((await read())?.file).toEqual({ state: 'none' });
+    await writeYml('setup: [\n');
+    const file = (await read())?.file;
+    expect(file).toMatchObject({ state: 'broken' });
+    expect(file?.state === 'broken' && file.error).toMatch(/not valid YAML/);
+  });
+
+  it('after the move: the same, then the fields that differ', async () => {
+    await writeYml(
+      'copy: []\nsetup:\n  - npm ci\nrun:\n  b: two\n  a: one\napm: false\n',
+    );
+    expect(await moveSettings(deps(), 'c1', 'r1')).toEqual({ ok: true });
+    expect((await read())?.differs).toEqual([]);
+    await writeYml('setup:\n  - npm install\nrun:\n  a: one\n  b: two\n');
+    const now = await read();
+    expect(now?.page?.setupCommands).toEqual(['npm ci']);
+    expect(now?.differs).toEqual([
+      'copyFiles',
+      'setupCommands',
+      'agentPackages',
+    ]);
+  });
+
+  it('is null for another brain than the one the settings are read from, or without a page', async () => {
+    expect(await repositorySettings(deps(), 'c1', 'r1', 'b2')).toBeNull();
+    expect(
+      await repositorySettings(
+        deps({ remoteUrl: async () => 'https://github.com/acme/other' }),
+        'c1',
+        'r1',
+        'b1',
+      ),
+    ).toBeNull();
   });
 });

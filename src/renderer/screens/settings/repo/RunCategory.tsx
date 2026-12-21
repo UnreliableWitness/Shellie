@@ -4,6 +4,7 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import { Loading } from './GeneralCategory';
+import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
 
 export function RunCategory({
@@ -25,17 +26,19 @@ export function RunCategory({
         keywords={['run', 'dev server', 'npm run dev', 'start']}
         {...yamlRow(settings, 'run')}
       >
-        {config ? (
-          <KeyValueEditor
-            label="Run commands"
-            value={config.run}
-            onChange={(next) => void settings.set('run', next)}
-            keyLabel="Name"
-            valueLabel="Command"
-          />
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="run">
+          {config ? (
+            <KeyValueEditor
+              label="Run commands"
+              value={config.run}
+              onChange={(next) => void settings.set('run', next)}
+              keyLabel="Name"
+              valueLabel="Command"
+            />
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
     </SettingsCategory>
   );

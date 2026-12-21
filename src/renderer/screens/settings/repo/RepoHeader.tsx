@@ -12,18 +12,22 @@ export function RepoHeader({
   settings: RepoSettings;
 }) {
   const notify = useStore((s) => s.notify);
-  const { config, fileError } = settings;
+  const { config, fileError, fromProject } = settings;
   // A broken file is still a file: it can be opened, not created.
-  const hasFile = config
-    ? config.found || fileError !== null
-    : repo.configFound;
+  // With the settings in the project, the file is only what is still in the repository.
+  const hasFile =
+    config && !fromProject
+      ? config.found || fileError !== null
+      : repo.configFound;
   const run = (fn: () => Promise<unknown>) => void tryInvoke(fn, notify);
   return (
     <div className="settings-repo-header">
       <div className="settings-repo-head">
         <span style={{ fontWeight: 600 }}>{repo.name}</span>{' '}
         <span className="mono small muted">{repo.path}</span>{' '}
-        {hasFile ? (
+        {fromProject ? (
+          <span className="tag tag-green">Settings from the project</span>
+        ) : hasFile ? (
           <span className="tag tag-green">.shellie.yml found</span>
         ) : (
           <span className="tag tag-warn">No .shellie.yml, using defaults</span>
@@ -40,7 +44,7 @@ export function RepoHeader({
           >
             Open .shellie.yml
           </button>
-        ) : (
+        ) : fromProject ? null : (
           <button
             type="button"
             className="link"

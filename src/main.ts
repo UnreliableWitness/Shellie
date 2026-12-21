@@ -37,7 +37,7 @@ import {
   isJoinLink,
 } from './shared/brainShare';
 import type { TerminalsOnQuit, UsageEvent } from './shared/usage';
-import type { Task } from './shared/types';
+import type { Repo, Task } from './shared/types';
 import type { PulseSnapshot } from './shared/pulse';
 import { connectionProject, taskBrainOf } from './main/brain/context';
 import { brainAgentPlugin } from './main/brain/taskAgent';
@@ -211,6 +211,7 @@ import {
   GithubSignInStore,
 } from './main/brain/share/githubSignIn';
 import { GITHUB_CLIENT_ID } from './shared/githubApp';
+import { commandsFor } from './main/services/commandsFor';
 import { loadEffectiveConfig } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
 import { opencodeModels, runProbe } from './main/services/agentDetector';
@@ -1975,6 +1976,18 @@ async function boot(): Promise<void> {
         remoteUrl: registeredRemoteUrl,
       }),
     };
+    /** A repository's commands as they may run here, for the report's line, the Review and its Accept. */
+    const gatedCommands = (repo: Repo) =>
+      commandsFor(
+        repo,
+        {
+          loadConfig: (p, o) => loadEffectiveConfig(p, configDeps, o),
+          accept: (id, commands) => repos.acceptCommands(id, commands),
+        },
+        { lenient: true },
+      );
+    /** A person's yes, stored; every screen that shows or runs the commands reads them again. */
+    const commandsAccepted = () => broadcast('repos:changed', repos.list());
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
     const reportBrain = (brainId: string) => {
       const b = brains.get(brainId);
@@ -2019,6 +2032,16 @@ async function boot(): Promise<void> {
           readBotPages(git, brain.path),
         ),
       recheckSetup: (id) => reportSources.recheck(id),
+      commandsWait: async (repo, brainId) => {
+        // The settings are read from the connection's own brain; another brain's report says nothing of them.
+        if (
+          !repo.connectionId ||
+          brainOfConnection(repo.connectionId)?.id !== brainId
+        )
+          return null;
+        const { state } = (await gatedCommands(repo)).gate;
+        return state === 'waiting' || state === 'never' ? state : null;
+      },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
@@ -2086,8 +2109,17 @@ async function boot(): Promise<void> {
           },
           git,
           remoteUrl: registeredRemoteUrl,
-          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          accept: async (repoId, commands) => {
+            await repos.acceptCommands(repoId, commands);
+            commandsAccepted();
+          },
           saved: (brainId) => broadcast('brain:changed', { brainId }),
+        },
+        commands: {
+          repo: (id) => repos.find(id),
+          gated: gatedCommands,
+          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          changed: commandsAccepted,
         },
         reportBrainOf: (connectionId, brainId) =>
           reportBrainOf(connectionId, brainId),

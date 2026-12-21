@@ -5,7 +5,8 @@
  */
 import { errorMessage } from '../../../shared/errors';
 import { fieldOf } from './pages';
-import type { PageSettings } from '../../../shared/projectPages';
+import type { RepositorySettings } from '../../../shared/commandsReview';
+import { SETTINGS_KEYS, type PageSettings } from '../../../shared/projectPages';
 import {
   PAGE_FIELD,
   pageCommandsOf,
@@ -23,7 +24,7 @@ import {
   type RepositoryPage,
 } from '../../projects/pageSettings';
 import type { RemoteUrl } from '../../projects/remotes';
-import { PageSettingsSchema, saveProjectPages } from './accept';
+import { PageSettingsSchema, sameExact, saveProjectPages } from './accept';
 
 export type SettingsDeps = {
   repo: (id: string) => Repo | undefined;
@@ -112,20 +113,26 @@ async function write(
   } catch (e) {
     return { ok: false, reason: errorMessage(e) };
   }
-  d.saved?.(t.brain.id);
-  // What this person wrote; a colleague's field kept by the merge is theirs to accept.
-  await d.accept(t.repo.id, pageCommandsOf(next ?? {}));
+  try {
+    // What this person wrote; a colleague's field kept by the merge is theirs to accept. Before the brain is said to
+    // have changed, so that no screen asks for a yes in between.
+    await d.accept(t.repo.id, pageCommandsOf(next ?? {}));
+  } finally {
+    d.saved?.(t.brain.id);
+  }
   return { ok: true };
 }
 
 /**
  * "Move .shellie.yml into the project": the fields the repository's `.shellie.yml` sets (not the defaults) on its
- * page. Refused when the page has settings already, the file is missing, does not parse (its error) or sets nothing.
+ * page. Refused when the page has settings already, the file is missing, does not parse (its error) or sets nothing,
+ * or no longer sets what the person saw (`seen`, the preview's fields).
  */
 export async function moveSettings(
   d: SettingsDeps,
   connectionId: unknown,
   repoId: unknown,
+  seen?: unknown,
 ): Promise<SettingsResult> {
   const t = await targetOf(d, connectionId, repoId);
   if (typeof t === 'string') return { ok: false, reason: t };
@@ -151,7 +158,47 @@ export async function moveSettings(
       ok: false,
       reason: `${name}’s .shellie.yml sets nothing to move.`,
     };
+  if (seen !== undefined && !sameExact(settings, seen))
+    return {
+      ok: false,
+      reason: `${name}'s .shellie.yml changed. Look again.`,
+    };
   return write(d, t, null, settings);
+}
+
+/**
+ * What a repository's card shows of its settings: the page's, what its `.shellie.yml` sets, and where the two differ.
+ * Null when there is no page to keep them on, or `brainId` is not the brain this computer reads them from.
+ */
+export async function repositorySettings(
+  d: SettingsDeps,
+  connectionId: unknown,
+  repoId: unknown,
+  brainId: unknown,
+): Promise<RepositorySettings | null> {
+  const t = await targetOf(d, connectionId, repoId);
+  if (typeof t === 'string' || t.brain.id !== brainId) return null;
+  const page = t.page.facts.settings;
+  let file: RepositorySettings['file'];
+  try {
+    const loaded = await (d.load ?? loadShellieFile)(t.repo.path);
+    file = loaded.config.found
+      ? {
+          state: 'found',
+          settings: settingsFromFile(loaded.fileKeys, loaded.file),
+        }
+      : { state: 'none' };
+  } catch (e) {
+    file = { state: 'broken', error: errorMessage(e) };
+  }
+  return {
+    page,
+    file,
+    differs:
+      page && file.state === 'found'
+        ? SETTINGS_KEYS.filter((k) => !sameExact(page[k], file.settings[k]))
+        : [],
+  };
 }
 
 /**

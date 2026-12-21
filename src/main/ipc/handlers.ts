@@ -5493,15 +5493,21 @@ export function createHandlers(s: Services): Handlers {
         ? s.repos.get(repoId)
         : await s.repos.refresh(repoId);
       // New task, quick start, the run tabs and the palette offer only the commands that may run here.
-      const { sources, file, fileError, ...config } = (
-        await commandsFor(repo, { lenient: true })
-      ).config;
+      const { config: gated, gate } = await commandsFor(repo, {
+        lenient: true,
+      });
+      const { sources, file, fileError, fromPage, pageCommands, ...config } =
+        gated;
       return {
         config,
         worktreeRoot: worktreeRoot(repo.path),
         sources,
         file,
         fileError,
+        ...(fromPage &&
+          pageCommands && {
+            page: { commands: pageCommands, waits: refusesAgents(gate) },
+          }),
       };
     },
 

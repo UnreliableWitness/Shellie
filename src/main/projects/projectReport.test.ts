@@ -133,6 +133,7 @@ type Setup = {
   setup?: SetupReport | null;
   bots?: Record<string, BotHere>;
   recheck?: (id: string) => Promise<SetupReport>;
+  commands?: ProjectReportDeps['commandsWait'];
   outputs?: Outputs;
   brain?: { id: string; path: string; connectionId: string } | null;
 };
@@ -176,6 +177,7 @@ function deps(s: Setup = {}) {
     setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
     bots: vi.fn(async () => s.bots ?? {}),
     ...(s.recheck && { recheckSetup: s.recheck }),
+    ...(s.commands && { commandsWait: s.commands }),
     tools: {
       run,
       platform: fakePlatform,
@@ -2080,5 +2082,84 @@ describe('reportsHear', () => {
     expect(r.changedAll).toHaveBeenCalledTimes(2);
     expect(r.setupChanged).toHaveBeenCalledWith(setupWith());
     expect(r.botsChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the commands that wait for a yes', () => {
+  const here = async (
+    commands: ProjectReportDeps['commandsWait'],
+    over: Partial<Setup> = {},
+  ) => {
+    const api = await folder('api');
+    const { d, events } = deps({
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: `${API}.git` },
+      commands,
+      ...over,
+    });
+    return {
+      r: await buildProjectReport(d, BRAIN, { asked: true }),
+      events,
+    };
+  };
+
+  it('has one line per repository that waits, which needs the person', async () => {
+    const { r, events } = await here(async () => 'waiting');
+    expect(line(r, 'commands:r1')).toEqual({
+      id: 'commands:r1',
+      about: 'commands',
+      repository: 'api',
+      identity: API_ID,
+      repoIds: ['r1'],
+      state: 'refused',
+      text: "api's commands changed. Review.",
+      fix: { kind: 'review-commands', repoId: 'r1' },
+    });
+    expect(r?.summary).toEqual({
+      text: '1 thing needs you.',
+      open: true,
+      toLookAt: true,
+    });
+    expect(events[0].props).toMatchObject({ refused: 1 });
+  });
+
+  it('says it differently when nothing was accepted here yet', async () => {
+    const { r } = await here(async () => 'never');
+    expect(line(r, 'commands:r1').text).toBe(
+      "api's commands wait for you. Review.",
+    );
+  });
+
+  it('has no line when nothing waits, and asks with the brain of the report', async () => {
+    const asked: string[] = [];
+    const { r } = await here(async (x, brainId) => {
+      asked.push(`${x.id} ${brainId}`);
+      return null;
+    });
+    expect(r?.lines.some((l) => l.about === 'commands')).toBe(false);
+    expect(r?.summary.text).toBe('Ready to work on this project.');
+    expect(asked).toEqual([`r1 ${BRAIN}`]);
+  });
+
+  it('does not ask for a repository of another project or one left out', async () => {
+    const ask = vi.fn(async () => 'waiting' as const);
+    await here(ask, {
+      repos: [
+        repo({ id: 'r1', path: await folder('api'), connectionId: 'c2' }),
+      ],
+    });
+    await here(ask, { leftOut: [API_ID] });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('says when it could not be checked', async () => {
+    const { r } = await here(async () => {
+      throw new Error('busy');
+    });
+    expect(line(r, 'commands:r1')).toMatchObject({
+      state: 'unknown',
+      text: "Whether api's commands wait for you could not be checked.",
+      fix: null,
+    });
   });
 });

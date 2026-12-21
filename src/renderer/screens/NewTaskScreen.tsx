@@ -29,6 +29,7 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
+import { CommandsWaitLine } from '../components/brain/project/CommandsReviewPanel';
 import { NewTaskComputerLine } from '../components/brain/project/NewTaskComputerLine';
 import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
@@ -253,8 +254,25 @@ export function NewTaskScreen({
         );
       },
     );
+    // Commands accepted in the Review below (or a setting changed elsewhere): the list follows, what the person ticked
+    // and the branch they chose stay.
+    const off = api().on('repos:changed', (repos) => {
+      if (!repos.some((r) => r.id === repoId)) return;
+      void tryInvoke(() => api().invoke('repos:config', repoId), notify).then(
+        (result) => {
+          if (!live || !result) return;
+          setConfig(result);
+          setCommands((was) =>
+            Object.fromEntries(
+              result.config.setup.map((c) => [c, was[c] ?? true]),
+            ),
+          );
+        },
+      );
+    });
     return () => {
       live = false;
+      off();
     };
   }, [repoId, notify]);
 
@@ -638,6 +656,13 @@ export function NewTaskScreen({
                 <NewTaskComputerLine
                   connectionId={connectionId}
                   repoId={repo.id}
+                />
+              )}
+              {!noRepo && repo && (
+                <CommandsWaitLine
+                  key={repo.id}
+                  repoId={repo.id}
+                  className="form-grid-full"
                 />
               )}
               {!noRepo && config?.fileError != null && (

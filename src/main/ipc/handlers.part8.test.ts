@@ -52,6 +52,31 @@ describe('handlers: the commands gate', () => {
     expect(config.run).toEqual({});
   });
 
+  it("repos:config gives the page's own commands beside the gated ones, and says they wait", async () => {
+    const { hx } = await gated();
+    const page = {
+      setup: PAGE.setupCommands,
+      run: PAGE.runCommands,
+      apm: null,
+    };
+    const waiting = await hx.h['repos:config'](hx.added.id);
+    expect(waiting.page).toEqual({ commands: page, waits: true });
+    expect(waiting.config).not.toHaveProperty('pageCommands');
+    await hx.services.repos.acceptCommands(hx.added.id, {
+      setup: PAGE.setupCommands!,
+      run: PAGE.runCommands!,
+      apm: null,
+    });
+    expect((await hx.h['repos:config'](hx.added.id)).page).toEqual({
+      commands: page,
+      waits: false,
+    });
+    const file = await gated(null);
+    expect(
+      await file.hx.h['repos:config'](file.hx.added.id),
+    ).not.toHaveProperty('page');
+  });
+
   it('never: a task starts without the page commands and its setup says why', async () => {
     const { hx } = await gated();
     const done = hx.setupDone();
@@ -219,7 +244,8 @@ describe('handlers: the commands gate', () => {
       'copy: [.env]\nsetup: [echo a]\nrun:\n  dev: echo b\n',
     );
     const raw = await hx.services.loadConfig(hx.repo, { lenient: true });
-    const { sources, file, fileError, ...config } = raw;
+    const { sources, file, fileError, fromPage, pageCommands, ...config } = raw;
+    expect([fromPage, pageCommands]).toEqual([false, null]);
     expect(await hx.h['repos:config'](hx.added.id)).toEqual({
       config,
       worktreeRoot: expect.any(String),

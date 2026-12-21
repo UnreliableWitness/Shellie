@@ -9,9 +9,15 @@ import type { Repo, Task } from '../../shared/types';
 import { readShelliePages } from '../brain/project/pages';
 import {
   moveSettings,
+  repositorySettings,
   saveSettings,
   type SettingsDeps,
 } from '../brain/project/settingsMove';
+import {
+  acceptReviewed,
+  commandsReviewOf,
+  type CommandsReviewDeps,
+} from './commandsReview';
 import { readRemote, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
@@ -55,6 +61,8 @@ export type ProjectHandlerDeps = {
   reportBrainOf: (connectionId: string, brainId?: string) => string | null;
   /** The settings move and save on repository pages; absent: both refuse. */
   settings?: SettingsDeps;
+  /** The Review of a repository's commands and its Accept; absent: nothing waits, and an accept refuses. */
+  commands?: CommandsReviewDeps;
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -88,6 +96,7 @@ export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
 }
 
 const NO_SETTINGS = 'Repository settings cannot be saved now.';
+const NO_ACCEPT = 'Commands cannot be accepted now.';
 
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
   /** What the keep questions showed, so a confirm is compared with the folder as it is then. */
@@ -193,9 +202,19 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
-    'project:moveSettings': async (connectionId, repoId) =>
+    'project:settings': async (connectionId, repoId, brainId) =>
       d.settings
-        ? moveSettings(d.settings, connectionId, repoId)
+        ? repositorySettings(d.settings, connectionId, repoId, brainId)
+        : null,
+    'project:commands': async (repoId) =>
+      d.commands ? commandsReviewOf(d.commands, repoId) : null,
+    'project:acceptCommands': async (repoId, seen) =>
+      d.commands
+        ? acceptReviewed(d.commands, repoId, seen)
+        : { ok: false, reason: NO_ACCEPT },
+    'project:moveSettings': async (connectionId, repoId, seen) =>
+      d.settings
+        ? moveSettings(d.settings, connectionId, repoId, seen)
         : { ok: false, reason: NO_SETTINGS },
     'project:saveSettings': async (connectionId, repoId, base, next) =>
       d.settings
@@ -234,6 +253,9 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:fetchStates': no,
     'project:keepCheck': no,
     'project:keep': no,
+    'project:settings': async () => null,
+    'project:commands': async () => null,
+    'project:acceptCommands': async () => ({ ok: false, reason: NO_ACCEPT }),
     'project:moveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     'project:saveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     // No fetch queue, no report: as for a connection without a brain.

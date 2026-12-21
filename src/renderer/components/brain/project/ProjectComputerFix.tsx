@@ -11,6 +11,7 @@ import { ManualWay } from '../../setup/ManualWay';
 import { FIX_LABEL } from '../../setup/setupWords';
 import type { useSetupFix } from '../../setup/useSetupFix';
 import { trackBrain } from '../brainActions';
+import { CommandsReviewPanel } from './CommandsReviewPanel';
 import { RepositoryFetch } from './RepositoryFetch';
 
 /** What a line's fix needs from the section. */
@@ -175,6 +176,7 @@ export function useLineFix(
 ): { action: ReactNode; below: ReactNode } {
   const go = useStore((s) => s.go);
   const setConnectionId = useStore((s) => s.setConnectionId);
+  const [reviewing, setReviewing] = useState(false);
   const fetch = fetchRow(line, ctx);
   const fix = line.fix;
   if (!fix || fix.kind === 'fetch') return { action: null, below: fetch };
@@ -237,6 +239,29 @@ export function useLineFix(
             {fix.expected === 1 ? 'Look at it' : 'Look at them'}
           </button>
         ),
+      };
+    case 'review-commands':
+      return {
+        action: (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label={`Review ${line.repository ?? 'the repository'}'s commands`}
+            aria-expanded={reviewing}
+            onClick={() => {
+              if (!reviewing) counted('review-commands');
+              setReviewing(!reviewing);
+            }}
+          >
+            Review
+          </button>
+        ),
+        below: reviewing ? (
+          <CommandsReviewPanel
+            repoId={fix.repoId}
+            onClose={() => setReviewing(false)}
+          />
+        ) : null,
       };
     case 'confirm-fork':
       return {

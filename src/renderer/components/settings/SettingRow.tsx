@@ -17,7 +17,7 @@ const SOURCE_LABEL: Record<ConfigSource, string> = {
   default: 'Default',
   file: 'From .shellie.yml',
   page: 'From the project',
-  override: 'Modified by you',
+  override: 'From this computer',
 };
 
 /** A section of the settings tree; hidden while a search matches none of its rows. */

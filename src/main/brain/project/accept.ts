@@ -233,7 +233,7 @@ function mergeFacts<F extends object>(
 const withoutSettings = ({ settings: _s, ...rest }: RepositoryFacts) => rest;
 
 /** A setting compared exactly: the order of commands counts, a run's name and command both count. */
-function sameExact(a: unknown, b: unknown): boolean {
+export function sameExact(a: unknown, b: unknown): boolean {
   const norm = (v: unknown): unknown =>
     Array.isArray(v)
       ? v.map(norm)

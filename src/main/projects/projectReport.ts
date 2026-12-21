@@ -8,6 +8,10 @@
  */
 import { mapLimit, TIMED_OUT, withTimeout } from '../async';
 import { AGENT_LABELS, isAgentKind, type AgentId } from '../../shared/agents';
+import {
+  commandsWaitSentence,
+  type CommandsReview,
+} from '../../shared/commandsReview';
 import type { BotCardState } from '../../shared/botView';
 import type { Events } from '../../shared/ipc';
 import type { FetchState } from '../../shared/projectFetch';
@@ -97,6 +101,14 @@ export type ProjectReportDeps = {
    * sign-in (`ado:<id>`), and Git and Node when a repository here needs them. Absent: the cached lines are used.
    */
   recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
+  /**
+   * Whether a registered repository's commands from the project wait for a yes here (the commands gate), when the
+   * brain is the one its settings are read from; null when nothing waits. Absent: never said.
+   */
+  commandsWait?: (
+    repo: Repo,
+    brainId: string,
+  ) => Promise<CommandsReview['state'] | null>;
   /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
   connections?: () => readonly SignInConnection[];
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
@@ -616,6 +628,56 @@ function needLines(
   });
 }
 
+/** A line per folder of the connection whose repository's commands wait for a yes; none when nothing waits. */
+async function commandLines(
+  d: ProjectReportDeps,
+  brain: ReportBrain,
+  rows: { p: PageRepo; repoIds?: string[] }[],
+  repos: readonly Repo[],
+  partMs: number,
+): Promise<ReportLine[]> {
+  const ask = d.commandsWait;
+  if (!ask) return [];
+  const asked = rows.flatMap(({ p, repoIds }) =>
+    repos
+      .filter(
+        (r) => repoIds?.includes(r.id) && r.connectionId === brain.connectionId,
+      )
+      .map((repo) => ({ p, repo })),
+  );
+  const lines = await Promise.all(
+    asked.map(async ({ p, repo }): Promise<ReportLine | null> => {
+      const base = {
+        id: `commands:${repo.id}`,
+        about: 'commands' as const,
+        repository: p.name,
+        identity: p.identity,
+        repoIds: [repo.id],
+      };
+      const read = await timed(
+        async () => ({ state: await ask(repo, brain.id) }),
+        partMs,
+      );
+      if (!read)
+        return {
+          ...base,
+          state: 'unknown',
+          text: `Whether ${repo.name}'s commands wait for you could not be checked.`,
+          fix: null,
+        };
+      return (
+        read.state && {
+          ...base,
+          state: 'refused',
+          text: commandsWaitSentence(repo.name, read.state),
+          fix: { kind: 'review-commands', repoId: repo.id },
+        }
+      );
+    }),
+  );
+  return lines.filter((l) => l !== null);
+}
+
 // --- Agent and bots -------------------------------------------------------------------------------------------
 
 function agentLine(setup: SetupReport | null): ReportLine {
@@ -961,7 +1023,7 @@ async function build(
     setup: setupRead.then((r) => ({ setup: r.setup, notYet: r.notYet })),
     partMs,
   });
-  const [versions, read, bots, otherSigns] = await Promise.all([
+  const [versions, read, bots, otherSigns, commands] = await Promise.all([
     readTools(d, present, {
       fresh: !!o.fresh,
       atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
@@ -969,6 +1031,13 @@ async function build(
     setupRead,
     facts.bots.length ? botStates(d, brain) : null,
     otherSignsRead,
+    commandLines(
+      d,
+      brain,
+      repoLines.filter((r) => r.here),
+      ordered,
+      partMs,
+    ),
     recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
   ]);
   const { signIn, notYet } = read;
@@ -978,6 +1047,7 @@ async function build(
     checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),
     ...otherSigns,
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
+    ...commands,
     ...repoLines
       .filter((r) => r.here)
       .flatMap((r) =>

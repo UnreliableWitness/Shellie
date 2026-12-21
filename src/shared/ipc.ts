@@ -93,7 +93,12 @@ import type {
 } from './secrets';
 import type { TrackerProvider } from './trackers';
 import type { TerminalFailure } from './terminalFailure';
-import type { ConfigSource, OverrideKey } from './repoConfig';
+import type {
+  CommandsReview,
+  RepositorySettings,
+  ShownCommands,
+} from './commandsReview';
+import type { ConfigSource, OverrideKey, PageCommands } from './repoConfig';
 import type { PageSettings } from './projectPages';
 import type { GitAuthHint } from './gitAuth';
 import type {
@@ -302,6 +307,11 @@ export type Channels = {
       file: Partial<RepoOverrides>;
       /** Why `.shellie.yml` could not be read; null when it was fine or there is none. */
       fileError: string | null;
+      /**
+       * Present when the settings come from the repository's page in the project. `config` then holds the commands
+       * that may run here; `commands` are the page's own, and `waits` says they wait for a yes on this computer.
+       */
+      page?: { commands: PageCommands; waits: boolean };
     };
   };
   /** Masked views only; a repo id also returns the All repositories ones. */
@@ -1280,10 +1290,11 @@ export type Channels = {
    * "Move .shellie.yml into the project": writes the fields the repository's `.shellie.yml` sets (not the defaults) on
    * its page in the connection's brain, with the page's save (one commit, as the person), and accepts those commands
    * on this computer. Refused with a sentence when the page has settings already, has no page, or the file is missing,
-   * does not parse (its error) or sets nothing. Never deletes the file.
+   * does not parse (its error) or sets nothing, or no longer sets `seen` (the fields the preview showed). Never
+   * deletes the file.
    */
   'project:moveSettings': {
-    args: [connectionId: string, repoId: string];
+    args: [connectionId: string, repoId: string, seen?: PageSettings];
     result: { ok: true } | { ok: false; reason: string };
   };
   /**
@@ -1298,6 +1309,27 @@ export type Channels = {
       base: PageSettings | null,
       next: PageSettings,
     ];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * What a repository's card shows of its settings: the page's, what its `.shellie.yml` here sets, and the fields
+   * that differ. Null without a page, or when `brainId` is not the brain this computer reads the settings from.
+   */
+  'project:settings': {
+    args: [connectionId: string, repoId: string, brainId: string];
+    result: RepositorySettings | null;
+  };
+  /** The commands of a repository's page that wait for a yes on this computer; null when nothing waits. */
+  'project:commands': {
+    args: [repoId: string];
+    result: CommandsReview | null;
+  };
+  /**
+   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown.
+   * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`.
+   */
+  'project:acceptCommands': {
+    args: [repoId: string, seen: ShownCommands];
     result: { ok: true } | { ok: false; reason: string };
   };
   /** Where each repository asked for since the app started is, by identity. */

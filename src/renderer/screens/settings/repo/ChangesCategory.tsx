@@ -4,6 +4,7 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import { Loading } from './GeneralCategory';
+import { PageField } from './PageField';
 import { type RepoSettings, yamlRow } from './useRepoSettings';
 
 export function ChangesCategory({
@@ -25,17 +26,19 @@ export function ChangesCategory({
         keywords={['review', 'collapse', 'glob', 'generated']}
         {...yamlRow(settings, 'reviewCollapse')}
       >
-        {config ? (
-          <ListEditor
-            label="Generated files"
-            items={config.reviewCollapse ?? []}
-            onChange={(next) => void settings.set('reviewCollapse', next)}
-            placeholder="src/generated/**"
-            mono
-          />
-        ) : (
-          <Loading />
-        )}
+        <PageField settings={settings} k="reviewCollapse">
+          {config ? (
+            <ListEditor
+              label="Generated files"
+              items={config.reviewCollapse ?? []}
+              onChange={(next) => void settings.set('reviewCollapse', next)}
+              placeholder="src/generated/**"
+              mono
+            />
+          ) : (
+            <Loading />
+          )}
+        </PageField>
       </SettingRow>
     </SettingsCategory>
   );
