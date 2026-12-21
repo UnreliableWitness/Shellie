@@ -11,6 +11,7 @@ import { trackBrain } from '../brainActions';
 import { askedWho, forgetAsked } from './askStore';
 import { ConflictCard } from './ConflictCard';
 import { choiceLine } from './words';
+import { JobFailure } from '../JobFailure';
 
 const STATUS: Record<'pending' | 'done' | 'failed', string> = {
   pending: 'updating pages…',
@@ -276,8 +277,21 @@ export function SettleView({
                   <div className="muted small">
                     {choiceLine(s.choice, s.text)} · {s.at.slice(0, 10)}
                   </div>
-                  {s.error && (
-                    <span className="brain-error small">{s.error}</span>
+                  {s.failure ? (
+                    <JobFailure
+                      job={{
+                        reason: s.failure.reason,
+                        agent: s.failure.agent,
+                        failedIn: s.failure.failedIn,
+                        error: null,
+                      }}
+                      connectionId={brain.connectionId}
+                      elsewhere={s.failure.elsewhere}
+                    />
+                  ) : (
+                    s.error && (
+                      <span className="brain-error small">{s.error}</span>
+                    )
                   )}
                 </div>
                 {s.page && (

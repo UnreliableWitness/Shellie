@@ -29,7 +29,7 @@ import {
 } from './longReads';
 import { shortDay } from './recent';
 import { jobReasonWords } from '../../../shared/brainJobReason';
-import { JobFixButton } from './JobFailure';
+import { JobFixes } from './JobFailure';
 
 /** One long read or letter in a list: its title (a dot while unread), what it says, and how long it takes. */
 function ReadRow({
@@ -84,6 +84,7 @@ export function BrainLongReads({
   reads,
   book,
   jobs,
+  connectionId = null,
   canWrite,
   marks,
   onOpen,
@@ -92,6 +93,8 @@ export function BrainLongReads({
   reads: BrainReads;
   book: BrainBook | null;
   jobs: BrainJob[];
+  /** The brain's project: a failed long read's fix can open the brain's settings. */
+  connectionId?: string | null;
   /** False when the brain's skills cannot write long reads (`writeReady`). */
   canWrite: boolean;
   marks: ReadMarks;
@@ -115,11 +118,7 @@ export function BrainLongReads({
     return (
       <>
         The last try failed. <span>{w.text}</span>{' '}
-        {w.fix && (
-          <>
-            <JobFixButton fix={w.fix} />{' '}
-          </>
-        )}
+        <JobFixes fixes={w.fixes} connectionId={connectionId} />{' '}
         <button type="button" className="link small" onClick={showActivity}>
           Show in Activity
         </button>

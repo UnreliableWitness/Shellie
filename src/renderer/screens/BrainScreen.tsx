@@ -679,6 +679,7 @@ export function BrainScreen({
             openRequest={openRequest}
             active={view === 'read'}
             jobs={brain.jobs}
+            connectionId={brain.connectionId}
             skillsReady={picturesReady(brain)}
             canWrite={writeReady(brain)}
             sharedWarning={sharedWarning(brain.sharing)}

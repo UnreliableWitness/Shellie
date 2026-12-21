@@ -34,11 +34,31 @@ export function JobFixButton({
             connectionId: connectionId ?? undefined,
             section: 'project-brains',
           });
-        else go({ kind: 'computer', from: 'home' });
+        else go({ kind: 'computer', from: 'job' });
       }}
     >
       {FIX_BUTTON[fix]}
     </button>
+  );
+}
+
+/** A reason's fixes, each a button after the sentence. */
+export function JobFixes({
+  fixes,
+  connectionId,
+}: {
+  fixes: JobReasonFix[];
+  connectionId?: string | null;
+}) {
+  return (
+    <>
+      {fixes.map((f) => (
+        <span key={f}>
+          {' '}
+          <JobFixButton fix={f} connectionId={connectionId} />
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -51,25 +71,24 @@ export function JobFailure({
   connectionId,
   inActivity = false,
   lead,
+  elsewhere = false,
 }: {
-  job: Pick<BrainJob, 'reason' | 'agent' | 'failedIn' | 'error'>;
+  job: Pick<BrainJob, 'reason' | 'agent' | 'failedIn' | 'error'> &
+    Partial<Pick<BrainJob, 'kind' | 'model' | 'modelFixed'>>;
   connectionId?: string | null;
   inActivity?: boolean;
   /** Words before the reason ("The last tidy did not finish."). */
   lead?: string;
+  /** It ran on another computer (a colleague's settle): the words say so, with no fix here. */
+  elsewhere?: boolean;
 }) {
-  const w = jobReasonWords(job);
+  const w = jobReasonWords(job, { elsewhere });
   return (
     <span className="brain-error small" data-testid="job-failure">
       {lead && `${lead} `}
       {w.text}
       {w.details && !inActivity && ' The details are in Activity.'}
-      {w.fix && (
-        <>
-          {' '}
-          <JobFixButton fix={w.fix} connectionId={connectionId} />
-        </>
-      )}
+      <JobFixes fixes={w.fixes} connectionId={connectionId} />
       {inActivity && job.error && (
         <details className="small">
           <summary>Details</summary>

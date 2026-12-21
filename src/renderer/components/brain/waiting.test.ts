@@ -45,7 +45,7 @@ describe('waitReason', () => {
     // The plain reason, never the raw error.
     expect(reason('failed')).toEqual({
       kind: 'failed',
-      text: 'The job did not finish.',
+      text: 'The job did not finish. The details are in Activity.',
     });
     expect(reason('done')).toEqual({ kind: 'none', text: 'not captured yet' });
   });

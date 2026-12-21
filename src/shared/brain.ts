@@ -444,7 +444,15 @@ type SettledConflictRow = {
   status: 'pending' | 'done' | 'failed';
   /** The decision page the settle wrote, once done. */
   page: string | null;
+  /** A failed settle's words from an older record (or for an older Shellie); `failure` is worded in the window. */
   error: string | null;
+  /** Why a failed settle failed; `elsewhere` when another computer ran it. */
+  failure?: {
+    reason: BrainJobReason;
+    agent: BrainAgent;
+    failedIn?: 'start' | 'agent' | 'output';
+    elsewhere: boolean;
+  };
 };
 /** `answers`: the answer sources of pending or failed settles, which count as in flight rather than uncaptured. */
 export type BrainConflicts = {
@@ -545,6 +553,8 @@ export type BrainJob = {
   failedIn?: 'start' | 'agent' | 'output';
   /** Why a failed job failed, set by main (`brainJobReason`); the window shows its words, never the raw error. */
   reason?: BrainJobReason;
+  /** The job's own rights fixed its Claude Code model (a relate pass: Haiku); the brain's model setting does not change it. */
+  modelFixed?: boolean;
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */

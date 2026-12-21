@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
@@ -175,13 +175,40 @@ export type JobRights = {
   opencodePermission: object;
 };
 
+const SETTINGS_PREFIX = 'shellie-job-';
+const DAY_MS = 86_400_000;
+
+/**
+ * Removes settings folders of earlier runs older than a day: a run Shellie was killed during (a crash, a forced quit)
+ * never removed its own. Best effort: a folder that cannot be read or removed is left.
+ */
+export async function sweepSettingsFolders(
+  base = tmpdir(),
+  now = Date.now(),
+): Promise<void> {
+  const names = await readdir(base).catch(() => [] as string[]);
+  await Promise.all(
+    names
+      .filter((n) => n.startsWith(SETTINGS_PREFIX))
+      .map(async (n) => {
+        const dir = path.join(base, n);
+        const st = await stat(dir).catch(() => null);
+        if (st?.isDirectory() && now - st.mtimeMs > DAY_MS)
+          await rm(dir, { recursive: true, force: true }).catch(
+            () => undefined,
+          );
+      }),
+  );
+}
+
 /** Runs `use` with a settings file holding `settings` (none when undefined); the file's folder is removed after. */
 async function withSettingsFile<T>(
   settings: object | undefined,
   use: (file: string | null) => Promise<T>,
 ): Promise<T> {
   if (!settings) return use(null);
-  const dir = await mkdtemp(path.join(tmpdir(), 'shellie-job-'));
+  await sweepSettingsFolders();
+  const dir = await mkdtemp(path.join(tmpdir(), SETTINGS_PREFIX));
   try {
     const file = path.join(dir, 'settings.json');
     await writeFile(file, JSON.stringify(settings));
@@ -810,7 +837,10 @@ export class BrainJobRunner {
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
         // A job whose rights name a model runs on it (and Activity says so); else its own, else the brain's.
-        if (ownRights?.claudeModel) job.model = ownRights.claudeModel;
+        if (ownRights?.claudeModel) {
+          job.model = ownRights.claudeModel;
+          job.modelFixed = true;
+        }
         const model =
           job.model && isBrainModel(job.model) ? job.model : d.model(brainId);
         const stdout = await withSettingsFile(

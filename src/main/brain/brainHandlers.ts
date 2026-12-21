@@ -1791,7 +1791,12 @@ export function createBrainHandlers(
         readState(b.path),
         readConflicts(b.path),
       ]);
-      return listConflicts(state?.findings ?? [], saved, now());
+      return listConflicts(
+        state?.findings ?? [],
+        saved,
+        now(),
+        await myInstall(),
+      );
     },
     'brain:settle': async (id, input) => {
       const b = live(id);

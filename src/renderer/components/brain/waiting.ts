@@ -30,6 +30,12 @@ export function captureInFlight(path: string, jobs: BrainJob[]): boolean {
   return status === 'queued' || status === 'running' || status === 'paused';
 }
 
+/** A failed capture's reason in plain words; the details are in Activity when the reason has no plain cause. */
+const failedText = (job: BrainJob): string => {
+  const w = jobReasonWords(job);
+  return w.details ? `${w.text} The details are in Activity.` : w.text;
+};
+
 /** Why a source waits, from the newest capture job for its path. */
 export function waitReason(
   path: string,
@@ -48,7 +54,7 @@ export function waitReason(
       return { kind: 'paused', text: CAP_TEXT };
     case 'failed':
       // The plain reason, never the raw error (Activity shows that under Details).
-      return { kind: 'failed', text: jobReasonWords(job).text };
+      return { kind: 'failed', text: failedText(job) };
     default:
       return { kind: 'none', text: 'not captured yet' };
   }

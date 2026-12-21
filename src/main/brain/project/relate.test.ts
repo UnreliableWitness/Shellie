@@ -32,12 +32,10 @@ import {
   plainAnswer,
   relateRepositories,
 } from './relate';
-import { rulePaths } from '../../bots/claudeBot';
 import {
   relateClaudeFlags,
   relateClaudeSettings,
   relateInput,
-  SECRET_PATHS,
   relateOpencodePermission,
   type RelateInput,
 } from './relateAgent';
@@ -791,19 +789,52 @@ describe('the pass’s input and rights', () => {
   });
 
   it('the settings file holds exactly the rules the flags held before', () => {
-    const input: RelateInput = [
-      { repository: API, folder: 'C:\\work\\api', role: null },
-      { repository: WEB, folder: '/work/my web', role: 'work' },
-      { repository: DOCS, folder: null, role: null },
+    // Written out from what `relateClaudeFlags` gave as `--disallowedTools` values until 2026-12-21, for one Windows
+    // folder (both drive forms): a change to the rules or their helpers shows here.
+    const before = [
+      'Read(//c/work/api/.git/**)',
+      'Read(//c/work/api/**/.git/**)',
+      'Read(//c/work/api/**/.env)',
+      'Read(//c/work/api/**/.env.*)',
+      'Read(//c/work/api/**/*.pem)',
+      'Read(//c/work/api/**/*.key)',
+      'Read(//c/work/api/**/*.pfx)',
+      'Read(//c/work/api/**/*.p12)',
+      'Read(//c/work/api/**/id_rsa*)',
+      'Read(//c/work/api/**/id_ed25519*)',
+      'Read(//c/work/api/**/.npmrc)',
+      'Read(//c/work/api/**/.netrc)',
+      'Read(//c/work/api/**/.pypirc)',
+      'Read(//c/work/api/**/.git-credentials)',
+      'Read(//c/work/api/**/*credentials*)',
+      'Read(//c/work/api/**/*secret*)',
+      'Read(//c/work/api/**/appsettings.*.json)',
+      'Read(//c/work/api/**/local.settings.json)',
+      'Read(//C:/work/api/.git/**)',
+      'Read(//C:/work/api/**/.git/**)',
+      'Read(//C:/work/api/**/.env)',
+      'Read(//C:/work/api/**/.env.*)',
+      'Read(//C:/work/api/**/*.pem)',
+      'Read(//C:/work/api/**/*.key)',
+      'Read(//C:/work/api/**/*.pfx)',
+      'Read(//C:/work/api/**/*.p12)',
+      'Read(//C:/work/api/**/id_rsa*)',
+      'Read(//C:/work/api/**/id_ed25519*)',
+      'Read(//C:/work/api/**/.npmrc)',
+      'Read(//C:/work/api/**/.netrc)',
+      'Read(//C:/work/api/**/.pypirc)',
+      'Read(//C:/work/api/**/.git-credentials)',
+      'Read(//C:/work/api/**/*credentials*)',
+      'Read(//C:/work/api/**/*secret*)',
+      'Read(//C:/work/api/**/appsettings.*.json)',
+      'Read(//C:/work/api/**/local.settings.json)',
     ];
-    // How `relateClaudeFlags` made them until 2026-12-21: one `--disallowedTools` flag per rule.
-    const before = ['C:\\work\\api', '/work/my web']
-      .flatMap(rulePaths)
-      .flatMap((p) =>
-        SECRET_PATHS.flatMap((g) => ['--disallowedTools', `Read(${p}/${g})`]),
-      )
-      .filter((a) => a !== '--disallowedTools');
-    expect(relateClaudeSettings(input).permissions.deny).toEqual(before);
+    expect(
+      relateClaudeSettings([
+        { repository: API, folder: 'C:\\work\\api', role: null },
+        { repository: DOCS, folder: null, role: null },
+      ]).permissions.deny,
+    ).toEqual(before);
   });
 
   it('cleans relations: none to itself, none to a repository not given, each once', () => {

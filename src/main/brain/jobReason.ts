@@ -13,9 +13,25 @@ import { programMissing, timedOut } from '../services/prSummary';
  */
 const NOT_SIGNED_IN =
   /not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|authentication_failed|\b401\b|unauthori[sz]ed|api key is missing|LoadAPIKeyError|ProviderAuthError/i;
-/** "Claude AI usage limit reached|<time>", "You've hit your limit", out of extra usage, OpenCode's "Free usage limit reached". */
+/**
+ * "Claude AI usage limit reached|<time>", a session, weekly or 5-hour limit, "You've hit your limit", out of extra usage,
+ * a rate limit or an API 429, OpenCode's "Free usage limit reached". Not a context limit ("Context limit reached") or a
+ * credit balance that is too low: waiting does not help those, so they are `other`.
+ */
 const OUT_OF_USAGE =
-  /usage limit|rate limit|rate_limit|limit reached|hit your (usage )?limit|out of (extra )?usage|credit balance is too low|"api_error_status":\s*429/i;
+  /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your (usage )?limit|out of (extra )?usage|"api_error_status":\s*429/i;
+/** Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`). */
+const OWN_NOT_FOUND =
+  /(Claude Code \(claude\)|OpenCode \(opencode\)) was not found/;
+
+/** The program is not there: its spawn failed (a file the run needed being gone is not that), or the shell said so. */
+function missing(e: unknown): boolean {
+  const err = e as NodeJS.ErrnoException | null;
+  if (err?.code === 'ENOENT')
+    return typeof err.syscall === 'string' && err.syscall.startsWith('spawn');
+  return programMissing(e) || OWN_NOT_FOUND.test(errorMessage(e));
+}
+
 /** OpenCode's "Model not found: <provider/model>." (1.19.3); Claude Code's "issue with the selected model". */
 const MODEL_NOT_OFFERED =
   /model not found|ProviderModelNotFound|issue with the selected model|model .{0,80}(does not exist|is not available)/i;
@@ -52,8 +68,7 @@ function ownLines(stdout: string): string[] {
 
 /** Why a brain job's run failed. `e` is what the runner caught; an ExitError's output is read for the program's own lines. */
 export function brainJobReason(e: unknown): BrainJobReason {
-  if (programMissing(e) || /\bwas not found\b/i.test(errorMessage(e)))
-    return 'not-installed';
+  if (missing(e)) return 'not-installed';
   if (timedOut(e)) return 'timed-out';
   const stdout = (e as { stdout?: unknown } | null)?.stdout;
   const text = [

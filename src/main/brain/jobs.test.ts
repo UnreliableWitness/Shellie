@@ -1,5 +1,12 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +18,7 @@ import {
   brainJobEnv,
   opencodeJobArgs,
   opencodeJobEnv,
+  sweepSettingsFolders,
   type BrainJobDeps,
   type JobRights,
 } from './jobs';
@@ -1103,6 +1111,7 @@ describe('a failed job’s reason', () => {
       if (n === 1)
         throw Object.assign(new Error('spawn opencode ENOENT'), {
           code: 'ENOENT',
+          syscall: 'spawn opencode',
         });
       if (n === 2) throw new Error('timed out after 600 s');
       throw new ExitError('boom', 1, '');
@@ -1169,8 +1178,8 @@ describe('a job’s own rights', () => {
     await idle(r, 'b1');
     const args = calls[0].cmd.args;
     expect(args[args.indexOf('--model') + 1]).toBe('haiku');
-    // Activity names the model it ran on.
-    expect(r.jobs('b1')[0].model).toBe('haiku');
+    // Activity names the model it ran on, and the words know the brain's setting cannot change it.
+    expect(r.jobs('b1')[0]).toMatchObject({ model: 'haiku', modelFixed: true });
   });
 
   it('OpenCode keeps the brain’s own OpenCode model', async () => {
@@ -1203,6 +1212,23 @@ describe('a job’s own rights', () => {
     expect(seen).toEqual(settings);
     expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
     expect(existsSync(path.dirname(file))).toBe(false);
+  });
+
+  it('removes settings folders an earlier run left that are older than a day, and no other', async () => {
+    const base = await mkdtemp(path.join(tmpdir(), 'brain-jobs-sweep-'));
+    try {
+      for (const n of ['shellie-job-old', 'shellie-job-new', 'other-old'])
+        await mkdir(path.join(base, n));
+      const old = new Date(Date.now() - 2 * 86_400_000);
+      await utimes(path.join(base, 'shellie-job-old'), old, old);
+      await utimes(path.join(base, 'other-old'), old, old);
+      await sweepSettingsFolders(base);
+      expect(existsSync(path.join(base, 'shellie-job-old'))).toBe(false);
+      expect(existsSync(path.join(base, 'shellie-job-new'))).toBe(true);
+      expect(existsSync(path.join(base, 'other-old'))).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
   it('removes the settings file after a failed run too', async () => {

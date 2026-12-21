@@ -267,7 +267,7 @@ describe('BrainLongReads', () => {
     );
     expect(useStore.getState().screen).toEqual({
       kind: 'computer',
-      from: 'home',
+      from: 'job',
     });
   });
 

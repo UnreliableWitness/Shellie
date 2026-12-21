@@ -45,6 +45,8 @@ export function ComputerScreen() {
     const patch = s && agentsCheckedPatch(s, d);
     if (patch) await tryInvoke(() => saveSettings(patch), notify);
     setContinuing(false);
+    // From a brain job's fix: back to the brain, where the job can be asked for again.
+    if (screen.kind === 'computer' && screen.from === 'job') return back();
     if (!onboarding) return go({ kind: 'home' });
     track('onboarding.step', { step: 'agents', outcome: 'continued' });
     go(nextStep(stepsFrom({ ...useStore.getState(), brains }), 'agents'));

@@ -93,6 +93,7 @@ describe('brainJobReason', () => {
   it('reads a program that is not there', () => {
     const enoent = Object.assign(new Error('spawn claude ENOENT'), {
       code: 'ENOENT',
+      syscall: 'spawn claude',
     });
     expect(brainJobReason(enoent)).toBe('not-installed');
     expect(
@@ -135,6 +136,44 @@ describe('brainJobReason', () => {
       'OpenCode stopped (Unexpected server error. Check server logs for details.)',
     );
     expect(brainJobReason(e)).toBe('model-not-offered');
+  });
+
+  it('a missing file is not a missing program: only a failed spawn, or Shellie’s own sentence', () => {
+    const gone = Object.assign(
+      new Error(
+        "ENOENT: no such file or directory, mkdtemp '/tmp/shellie-job-XXXXXX'",
+      ),
+      { code: 'ENOENT', syscall: 'mkdtemp' },
+    );
+    expect(brainJobReason(gone)).toBe('other');
+    expect(
+      brainJobReason(
+        new Error('Claude Code stopped (success): Path /x was not found'),
+      ),
+    ).toBe('other');
+    expect(brainJobReason(new Error('OpenCode (opencode) was not found'))).toBe(
+      'not-installed',
+    );
+  });
+
+  it('a context limit or a credit balance is not a usage limit: waiting does not help', () => {
+    for (const text of [
+      'Context limit reached · /compact or /clear to continue',
+      'Credit balance is too low',
+      'Prompt is too long',
+    ])
+      expect(brainJobReason(claudeExit(result({ result: text })))).toBe(
+        'other',
+      );
+    for (const text of [
+      'Session limit reached ∙ resets 3pm',
+      'Weekly limit reached ∙ resets Mon 9am',
+      '5-hour limit reached ∙ resets 3pm',
+      'API Error: Rate limit exceeded',
+    ])
+      expect(brainJobReason(claudeExit(result({ result: text })))).toBe(
+        'out-of-usage',
+      );
   });
 
   it('reads a run that ran out of time', () => {

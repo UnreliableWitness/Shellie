@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { BRAIN_JOB_REASONS } from '../../shared/brainJobReason';
 import {
   BrainFindingSchema,
   CONFLICT_KINDS,
@@ -39,7 +40,21 @@ const ConflictsFileSchema = z.object({
           status: z.enum(['pending', 'done', 'failed']),
           decision: SettleDecisionSchema,
           page: z.string().nullable(),
+          /** Words for a Shellie that does not read `failure` (older ones); newer ones word `failure` themselves. */
           error: z.string().nullable(),
+          /**
+           * Why a failed settle failed: the kind and the agent, never a sentence, since colleagues read this file on
+           * their own computers. `by` is the install that ran it: only there do the words say "this computer".
+           */
+          failure: z
+            .object({
+              reason: z.enum(BRAIN_JOB_REASONS),
+              agent: z.enum(['claude', 'opencode']),
+              failedIn: z.enum(['start', 'agent', 'output']).optional(),
+              by: z.string().optional(),
+            })
+            .optional()
+            .catch(undefined),
         })
         .optional(),
     }),
@@ -91,6 +106,8 @@ export function listConflicts(
   findings: BrainFinding[],
   file: ConflictsFile,
   now: Date,
+  /** This install's id: a settle failure another install ran is worded as such. */
+  here?: string,
 ): BrainConflicts {
   const open: BrainConflicts['open'] = [];
   const parked: BrainConflicts['parked'] = [];
@@ -153,6 +170,17 @@ export function listConflicts(
         status: s.status,
         page: s.page,
         error: s.error,
+        ...(s.failure
+          ? {
+              failure: {
+                reason: s.failure.reason,
+                agent: s.failure.agent,
+                ...(s.failure.failedIn ? { failedIn: s.failure.failedIn } : {}),
+                elsewhere:
+                  !!s.failure.by && here !== undefined && s.failure.by !== here,
+              },
+            }
+          : {}),
       })),
     answers: [
       ...Object.values(file.conflicts).flatMap((r) =>

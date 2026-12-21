@@ -8,7 +8,7 @@ describe('jobReasonWords', () => {
       jobReasonWords({ reason: 'not-signed-in', agent: 'claude' }),
     ).toEqual({
       text: 'Claude Code is not signed in on this computer.',
-      fix: 'sign-in',
+      fixes: ['sign-in'],
       details: false,
     });
     expect(
@@ -18,21 +18,21 @@ describe('jobReasonWords', () => {
       jobReasonWords({ reason: 'not-installed', agent: 'claude' }),
     ).toEqual({
       text: 'Claude Code is not installed on this computer.',
-      fix: 'install',
+      fixes: ['install'],
       details: false,
     });
     expect(jobReasonWords({ reason: 'out-of-usage', agent: 'claude' })).toEqual(
       {
         text: 'Claude Code has reached its usage limit. Try again later.',
-        fix: null,
+        fixes: [],
         details: false,
       },
     );
     expect(
       jobReasonWords({ reason: 'model-not-offered', agent: 'opencode' }),
     ).toEqual({
-      text: 'The model this job runs on is not offered by OpenCode on this computer. Pick another in Settings › brain.',
-      fix: 'brain-settings',
+      text: "OpenCode on this computer could not use the model this job runs on: it may not be signed in to that model's provider, or it may not offer the model.",
+      fixes: ['sign-in', 'brain-settings'],
       details: false,
     });
     expect(jobReasonWords({ reason: 'timed-out', agent: 'claude' }).text).toBe(
@@ -42,9 +42,63 @@ describe('jobReasonWords', () => {
       jobReasonWords({ reason: 'other', agent: 'claude', failedIn: 'agent' }),
     ).toEqual({
       text: 'The agent stopped before it answered.',
-      fix: null,
+      fixes: [],
       details: true,
     });
+  });
+
+  it('a model the job’s rights fixed: no setting can help, so no settings fix', () => {
+    expect(
+      jobReasonWords({
+        reason: 'model-not-offered',
+        agent: 'claude',
+        kind: 'relate',
+        model: 'haiku',
+        modelFixed: true,
+      }),
+    ).toEqual({
+      text: 'Claude Code on this computer does not offer Haiku, which this pass runs on.',
+      fixes: [],
+      details: false,
+    });
+    expect(
+      jobReasonWords({
+        reason: 'model-not-offered',
+        agent: 'claude',
+        model: 'opus',
+      }),
+    ).toEqual({
+      text: "The model this job runs on is not offered by Claude Code on this computer. Pick another in the brain's settings.",
+      fixes: ['brain-settings'],
+      details: false,
+    });
+  });
+
+  it('a job another computer ran says where it ran, and offers no fix here', () => {
+    expect(
+      jobReasonWords(
+        { reason: 'not-signed-in', agent: 'claude' },
+        { elsewhere: true },
+      ),
+    ).toEqual({
+      text: 'Claude Code was not signed in on the computer that ran it.',
+      fixes: [],
+      details: false,
+    });
+    expect(
+      jobReasonWords(
+        { reason: 'not-installed', agent: 'opencode' },
+        { elsewhere: true },
+      ).text,
+    ).toBe('OpenCode was not installed on the computer that ran it.');
+    expect(
+      jobReasonWords(
+        { reason: 'out-of-usage', agent: 'claude' },
+        { elsewhere: true },
+      ).text,
+    ).toBe(
+      'Claude Code had reached its usage limit on the computer that ran it.',
+    );
   });
 
   it('a job from before reasons reads as other', () => {
