@@ -145,6 +145,37 @@ describe('startBrainScheduler', () => {
     stop();
   });
 
+  it('asks for the new day on every check, also with no brain to look after', async () => {
+    const error = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    const newDay = vi.fn(() => {
+      throw new Error('boom');
+    });
+    const digest = vi.fn();
+    const stop = startBrainScheduler({
+      brains: () => [
+        brain({ id: 'a', options: { weeklyDigest: true } as Brain['options'] }),
+      ],
+      refresh: vi.fn(async () => undefined),
+      digest,
+      running: () => false,
+      passes: passes(),
+      automatic: () => false,
+      newDay,
+      now: () => new Date(2026, 10, 3, 9, 0),
+      tick: 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(newDay).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(newDay).toHaveBeenCalledTimes(2);
+    expect(digest).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+    stop();
+  });
+
   it('does not refresh a brain again while its refresh is in flight', async () => {
     const now = new Date(2026, 10, 3, 9, 0);
     let finish: () => void = () => undefined;

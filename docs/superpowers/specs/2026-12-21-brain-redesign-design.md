@@ -1,6 +1,6 @@
 # The brain, redesigned
 
-Date: 2026-12-21. Status: direction agreed with the owner on the mockups; this document waits for approval.
+Date: 2026-12-21. Status: approved by the owner on 2026-12-21 ("yes, run unattended and release").
 Mockups: https://claude.ai/artifact/3dJfFtNa3htnc9Hs15dvr4, snapshot in `design/mockups/brain-redesign/`.
 "My call" marks a choice the owner has not made; each can be overruled while reading.
 

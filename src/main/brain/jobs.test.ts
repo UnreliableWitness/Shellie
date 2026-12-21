@@ -289,6 +289,63 @@ describe('BrainJobRunner', () => {
     expect(calls).toHaveLength(1);
   });
 
+  describe('a queue paused at the cap', () => {
+    let day: Date;
+    const paused = async (over: Partial<BrainJobDeps> = {}) => {
+      day = new Date(2026, 11, 21, 17, 0);
+      tokens = 600_000;
+      const r = runner({ now: () => day, ...over });
+      r.enqueue('b1', 'sync');
+      await idle(r, 'b1');
+      expect(r.jobs('b1')[0].status).toBe('paused');
+      return r;
+    };
+
+    it('goes on by itself on the next local day', async () => {
+      const r = await paused();
+      tokens = 0;
+      // Still the same day: Resume is the person's.
+      day = new Date(2026, 11, 21, 23, 59);
+      r.resumeNewDay();
+      expect(r.jobs('b1')[0].status).toBe('paused');
+      day = new Date(2026, 11, 22, 0, 5);
+      r.resumeNewDay();
+      await vi.waitFor(() => expect(r.jobs('b1')[0].status).toBe('done'));
+      expect(calls).toHaveLength(1);
+    });
+
+    it('pauses again when the new day is over the cap already', async () => {
+      const waited = vi.fn();
+      const r = await paused({ waited });
+      day = new Date(2026, 11, 22, 8, 0);
+      r.resumeNewDay();
+      await idle(r, 'b1');
+      expect(r.jobs('b1')[0].status).toBe('paused');
+      // Told once more, and not again on the same day.
+      r.resumeNewDay();
+      expect(waited).toHaveBeenCalledTimes(2);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('a job queued on a new day starts the queue without waiting for the tick', async () => {
+      const r = await paused();
+      tokens = 0;
+      day = new Date(2026, 11, 22, 8, 0);
+      r.enqueue('b1', 'lint');
+      await vi.waitFor(() =>
+        expect(r.jobs('b1').map((j) => j.status)).toEqual(['done', 'done']),
+      );
+    });
+
+    it('a job queued on the same day waits with the rest', async () => {
+      const r = await paused();
+      tokens = 0;
+      r.enqueue('b1', 'lint');
+      expect(r.jobs('b1').map((j) => j.status)).toEqual(['queued', 'paused']);
+      expect(calls).toHaveLength(0);
+    });
+  });
+
   it('does not run two jobs of one brain at once but runs two brains in parallel', async () => {
     const gates: (() => void)[] = [];
     run = () => new Promise((res) => gates.push(() => res(ok('s'))));

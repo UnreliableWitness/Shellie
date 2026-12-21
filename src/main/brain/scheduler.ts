@@ -106,6 +106,8 @@ export function startBrainScheduler(d: {
   digest: (id: string) => void;
   running: (id: string) => boolean;
   passes: BrainPass[];
+  /** On every check, whoever keeps the brains: queues paused at yesterday's daily cap go on. */
+  newDay?: () => void;
   /** Reads the brain's Azure environments; null when it has none. Absent: no Azure reads (tests of other passes). */
   azurePass?: (id: string) => Promise<{ ok: boolean } | null>;
   /** Whether an Azure read of the brain runs (the button's or this one). */
@@ -133,6 +135,11 @@ export function startBrainScheduler(d: {
     const at = now();
     const launch = firstCheck;
     firstCheck = false;
+    try {
+      d.newDay?.();
+    } catch (e) {
+      console.error('[brain] queues paused yesterday did not go on', e);
+    }
     for (const b of d.brains()) {
       // A shared brain's colleagues leave its brain-wide work to the keeper; anyone can still start it by hand.
       if (b.archived || !d.automatic(b.id)) continue;

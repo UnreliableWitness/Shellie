@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
+import { dayKey } from '../../shared/time';
 import {
   BRAIN_JOB_TITLE,
   brainTaskId,
@@ -288,7 +289,8 @@ type Lane = {
   busy: boolean;
   /** The job being executed (its status may still read queued until the lock is taken). */
   current: BrainJob | null;
-  paused: boolean;
+  /** The local day the queue paused at the daily cap; null while it is not paused. */
+  pausedOn: string | null;
   /** Queued jobs wait for Update skills. */
   held: boolean;
   retry: ReturnType<typeof setTimeout> | null;
@@ -323,7 +325,7 @@ export class BrainJobRunner {
         queue: [],
         busy: false,
         current: null,
-        paused: false,
+        pausedOn: null,
         held: false,
         retry: null,
         stop: null,
@@ -473,7 +475,7 @@ export class BrainJobRunner {
     job.endedAt = this.now().toISOString();
     if (!l.queue.some((j) => j.status === 'queued')) l.held = false;
     // The last job paused at the cap is gone: the queue is not paused any more.
-    if (!l.queue.some((j) => j.status === 'paused')) l.paused = false;
+    if (!l.queue.some((j) => j.status === 'paused')) l.pausedOn = null;
     this.trim(l);
     this.changed(brainId);
     this.finished(job);
@@ -576,11 +578,28 @@ export class BrainJobRunner {
 
   resume(brainId: string): void {
     const l = this.lane(brainId);
-    if (!l.paused) return;
-    l.paused = false;
-    for (const j of l.list) if (j.status === 'paused') j.status = 'queued';
+    if (l.pausedOn === null) return;
+    this.unpause(l);
     this.changed(brainId);
     this.pump(brainId);
+  }
+
+  /**
+   * Lets every queue go on that paused at the cap on an earlier local day: the count of today's tokens started again
+   * at midnight. Asked on a tick, not by a timer set for midnight, so a computer that slept through it goes on too.
+   */
+  resumeNewDay(): void {
+    for (const [brainId, l] of this.lanes)
+      if (this.pausedEarlier(l)) this.resume(brainId);
+  }
+
+  private pausedEarlier(l: Lane): boolean {
+    return l.pausedOn !== null && l.pausedOn !== dayKey(this.now());
+  }
+
+  private unpause(l: Lane): void {
+    l.pausedOn = null;
+    for (const j of l.list) if (j.status === 'paused') j.status = 'queued';
   }
 
   stop(): void {
@@ -593,7 +612,8 @@ export class BrainJobRunner {
 
   private pump(brainId: string): void {
     const l = this.lane(brainId);
-    if (this.stopped || l.busy || l.paused || l.retry) return;
+    if (this.pausedEarlier(l)) this.unpause(l);
+    if (this.stopped || l.busy || l.pausedOn !== null || l.retry) return;
     // Background jobs wait until nothing else is queued.
     const job =
       l.queue.find((j) => j.status === 'queued' && !j.background) ??
@@ -640,7 +660,7 @@ export class BrainJobRunner {
       dir = d.brainDir(brainId);
       if (d.tokensToday(brainId) >= d.cap(brainId)) {
         job.status = 'paused';
-        l.paused = true;
+        l.pausedOn = dayKey(this.now());
         this.changed(brainId);
         try {
           d.waited?.(job);

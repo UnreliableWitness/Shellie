@@ -2576,6 +2576,7 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
+        newDay: () => brainRunner.resumeNewDay(),
         passes: brainPasses({
           running: (id) => brainRunner.running(id),
           picture: {
