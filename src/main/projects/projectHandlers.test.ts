@@ -39,6 +39,7 @@ const page = (address: string, defaultBranch: string) =>
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
     },
     { summary: 'The repository.', body: '', today: '2026-12-20' },
   );

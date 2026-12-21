@@ -121,6 +121,7 @@ const viewRepo = (
         dependsOnRepository: [],
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
+        settings: null,
       },
   identity: r.problems.length ? null : remoteIdentity(r.address),
   summary: '',

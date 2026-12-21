@@ -17,6 +17,7 @@ export const repoFacts = (
   dependsOnRepository: [],
   usesRepositoryAsReference: [],
   showsHowToUseRepository: [],
+  settings: null,
   ...over,
 });
 

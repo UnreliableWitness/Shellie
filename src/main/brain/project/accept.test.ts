@@ -76,6 +76,7 @@ const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
   dependsOnRepository: [],
   usesRepositoryAsReference: [],
   showsHowToUseRepository: [],
+  settings: null,
   ...over,
 });
 /** The page of an address in a brain with no other repository pages. */

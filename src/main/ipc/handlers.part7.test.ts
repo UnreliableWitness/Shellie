@@ -41,6 +41,7 @@ const page = (address: string, role: 'work' | 'reference' | 'sample') =>
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
     },
     { summary: 'A repository.', body: '', today: '2026-12-21' },
   );

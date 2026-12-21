@@ -48,6 +48,7 @@ const repoPage = (address: string, needs: Need[] = []) =>
       dependsOnRepository: [],
       usesRepositoryAsReference: [],
       showsHowToUseRepository: [],
+      settings: null,
     },
     TODAY,
   );

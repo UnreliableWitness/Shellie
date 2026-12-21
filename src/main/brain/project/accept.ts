@@ -62,6 +62,16 @@ const ProjectFactsSchema = z.object({
   signIns: list,
   bots: list,
 });
+const SettingsSchema = z.object({
+  baseBranch: text.optional(),
+  branchName: text.optional(),
+  copyFiles: list.optional(),
+  copyAgentConfig: z.boolean().optional(),
+  setupCommands: list.optional(),
+  runCommands: z.record(text, text).optional(),
+  agentPackages: z.union([z.literal(false), list]).optional(),
+  reviewCollapse: list.optional(),
+});
 const RepositoryFactsSchema = z.object({
   address: text,
   role: z.enum(['work', 'reference', 'sample']).nullable(),
@@ -71,6 +81,7 @@ const RepositoryFactsSchema = z.object({
   dependsOnRepository: list,
   usesRepositoryAsReference: list,
   showsHowToUseRepository: list,
+  settings: SettingsSchema.nullable().default(null),
 });
 const SaveSchema = z.object({
   project: z
