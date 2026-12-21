@@ -63,7 +63,7 @@ It fails if a newcomer still needs our words explained, or if an upgrade silentl
 
 Words only: `kind: shadow` on a page, setting names and channel names stay, as colleagues on an older Shellie read the same pages. Tracker words follow `trackerWords` (work item or issue, Azure DevOps or GitHub).
 
-A bot has one state in words, the first that is true: **Can't run** (with why: the page needs a newer Shellie or cannot be read), **Needs your OK** (also on a computer that runs no bots yet: its OK is what starts them), **Off here** (this bot), **Bots are off here** (the computer runs none, or Shellie switched them off), **Choose an agent** (none, not listed any more, switched off after failing, or without a price under a euro limit; with why), **Practising**, **Live**. Paused (here or by the team) is said once on top of a page and does not change the states.
+A bot has one state in words, the first that is true: **Can't run** (with why: the page needs a newer Shellie or cannot be read), **Needs your OK** (also on a computer that runs no bots yet: its OK is what starts them), **Off here** (this bot; also when it was never allowed, so "Not on this computer" ends the asking), **Bots are off here** (the computer runs none, or Shellie switched them off), **Choose an agent** (none, not listed any more, switched off after failing, or without a price under a euro limit; with why), **Practising**, **Live**. Paused (here or by the team) is said once on top of a page and does not change the states.
 
 ## 3. The Bots page
 
@@ -101,7 +101,7 @@ The setup page goes away. What linked to it (a joined project, the project repor
 
 *What it may do*: today's `BotMay` content as three cards, It may read, It may write, It can never, plus where it runs and in whose name.
 
-**What the figures count.** Cost and tokens: every run of the bot here that used the agent, also practice, tries and failures, as all cost money. A thrown-away try is no longer counted. A run without a known price makes the sum "€1.76 and 2 runs without a price". Runs a day: the same runs without the tries. The project's run store keeps 200 runs per project and `bot:get` sends 50; the cockpit gets its own `bot:runs` for one bot, and the store keeps 200 per bot so a busy bot does not push out another's week.
+**What the figures count.** Cost and tokens: every run of the bot here that used the agent, also practice, tries and failures, as all cost money. A thrown-away try is no longer counted. A run without a known price makes the sum "€1.76 and 2 runs without a known cost". Runs a day: the same runs without the tries. The project's run store keeps 200 runs per project and `bot:get` sends 50; the cockpit gets its own `bot:runs` for one bot, and the store keeps 200 per bot so a busy bot does not push out another's week.
 
 **Practising shows whether to trust it:** the state card counts its practice runs here and the answers to "Was this right?" ("8 practice runs, 6 right, 1 wrong, 1 not judged"), with a link to those not judged. It also says a practising bot runs at most 5 times a day on a computer.
 
