@@ -154,7 +154,15 @@ describe('skyLayout', () => {
 
   it('an empty brain is an empty sky', () => {
     const s = sky([], book(['One', ['a']]));
-    expect(s).toEqual({ stars: [], links: [], clusters: [], total: 0 });
+    expect(s).toEqual({
+      stars: [],
+      links: [],
+      clusters: [],
+      parts: [],
+      partLinks: [],
+      moreParts: 0,
+      total: 0,
+    });
     expect(skyFacts(s)).toEqual({
       pages: 0,
       links: 0,
@@ -173,6 +181,281 @@ describe('skyLayout', () => {
     expect(skyFacts(s)).toEqual({
       pages: 4,
       links: 1,
+      changed14: 2,
+      untouched120: 2,
+    });
+  });
+});
+
+type Repository = NonNullable<BrainPageRow['repository']>;
+const repo = (
+  name: string,
+  role: Repository['role'] = 'work',
+  over: Partial<BrainPageRow> = {},
+  relations: [Repository['relations'][number]['kind'], string][] = [],
+) =>
+  row(name, {
+    type: 'shellieRepository',
+    repository: {
+      role,
+      relations: relations.map(([kind, to]) => ({ kind, to: p(to) })),
+    },
+    ...over,
+  });
+const project = (over: Partial<BrainPageRow> = {}) =>
+  row('project', { type: 'shellieProject', ...over });
+const part = (s: ReturnType<typeof sky>, name: string) =>
+  s.parts.find((x) => x.path === p(name))!;
+
+describe('skyLayout with repository pages', () => {
+  it('takes repository and project pages out of the stars', () => {
+    const s = sky(
+      [project(), repo('api', 'work', { summary: 'The back end' }), row('a')],
+      book(['One', ['a']]),
+    );
+    expect(s.stars.map((x) => x.title)).toEqual(['a']);
+    expect(s.parts).toEqual([
+      {
+        path: p('api'),
+        title: 'api',
+        summary: 'The back end',
+        role: 'work',
+        links: [],
+        at: { x: 0, y: 0 },
+      },
+    ]);
+    // Neither makes a Back of the book.
+    expect(s.clusters.map((c) => c.title)).toEqual(['One']);
+    expect(s.total).toBe(3);
+  });
+
+  it("keeps today's layout for a project page without repositories, only without its star", () => {
+    // The project page is left out of the stars; everything else is the sky of the other pages.
+    const rest = [row('a', { linkedFrom: [p('b')] }), row('b'), row('c')];
+    const b = book(['One', ['a']], ['Two', ['b']]);
+    const s = sky([project(), ...rest], b);
+    const without = sky(rest, b);
+    expect(s.stars).toEqual(without.stars);
+    expect(s.links).toEqual(without.links);
+    expect(s.clusters).toEqual(without.clusters);
+    expect([s.parts, s.partLinks, s.moreParts]).toEqual([[], [], 0]);
+    expect(s.stars.every((x) => x.parts.length === 0)).toBe(true);
+  });
+
+  it('shows eight of eleven: work first, then the most lines, then the title', () => {
+    const s = sky([
+      repo('none', null, { linkedFrom: [p('x'), p('y'), p('z')] }),
+      repo('sample', 'sample'),
+      repo('ref', 'reference', { linkedFrom: [p('x')] }),
+      ...['h', 'g', 'f', 'e', 'd', 'c', 'b'].map((n) => repo(n)),
+      repo('busy', 'work', { linkedFrom: [p('x'), p('y')] }),
+      row('x'),
+      row('y'),
+      row('z'),
+    ]);
+    // Eight work parts fill the cards, however many lines the others have.
+    expect(s.parts.map((x) => x.title)).toEqual([
+      'busy',
+      'b',
+      'c',
+      'd',
+      'e',
+      'f',
+      'g',
+      'h',
+    ]);
+    expect(s.moreParts).toBe(3);
+    // A line to a part that is not shown is dropped.
+    expect(star(s, 'z').parts).toEqual([]);
+    expect(star(s, 'x').parts).toEqual([0]);
+  });
+
+  it('puts reference and sample before a part without a role, by lines then title', () => {
+    const s = sky([
+      repo('none', null, { linkedFrom: [p('x')] }),
+      ...['6', '5', '4', '3', '2', '1'].map((n) => repo(n)),
+      repo('sample', 'sample'),
+      repo('ref', 'reference', { linkedFrom: [p('x')] }),
+      row('x'),
+    ]);
+    expect(s.parts.map((x) => x.title)).not.toContain('none');
+    expect(s.parts.slice(-2).map((x) => x.title)).toEqual(['ref', 'sample']);
+    expect(s.moreParts).toBe(1);
+  });
+
+  it('draws one line for a page that is about a repository, links to it, or both', () => {
+    const s = sky([
+      repo('api', 'work', { linkedFrom: [p('text'), p('both')] }),
+      row('front', { repositories: [p('api'), p('gone')] }),
+      row('text'),
+      row('both', { repositories: [p('api')], linkedFrom: [p('api')] }),
+      row('loose'),
+    ]);
+    const names = part(s, 'api').links.map((i) => s.stars[i].title);
+    expect(names.sort()).toEqual(['both', 'front', 'text']);
+    expect(s.stars.map((x) => [x.title, x.parts])).toEqual([
+      ['front', [0]],
+      ['text', [0]],
+      ['both', [0]],
+      ['loose', []],
+    ]);
+    // Bigger with more lines, those to a part included.
+    expect(star(s, 'front').size).toBeGreaterThan(star(s, 'loose').size);
+  });
+
+  it('links two parts once, from relations and text, never to themselves or a page that is gone', () => {
+    const s = sky([
+      repo('web', 'work', { linkedFrom: [p('api')] }, [
+        ['callsRepository', 'api'],
+        ['dependsOnRepository', 'api'],
+        ['callsRepository', 'web'],
+        ['callsRepository', 'gone'],
+      ]),
+      repo('api', 'work', { linkedFrom: [p('kit')] }),
+      repo('kit', 'reference'),
+    ]);
+    const pairs = s.partLinks.map((pair) =>
+      pair
+        .map((i) => s.parts[i].title)
+        .sort()
+        .join('-'),
+    );
+    expect(pairs.sort()).toEqual(['api-kit', 'api-web']);
+  });
+
+  it('places the cards in columns around the middle, each centred on its rows', () => {
+    const s = sky([
+      repo('web', 'work', {}, [['callsRepository', 'api']]),
+      repo('admin', 'work', {}, [['callsRepository', 'api']]),
+      repo('api'),
+      repo('kit', 'reference'),
+    ]);
+    // In column order, top to bottom.
+    expect(s.parts.map((x) => [x.title, x.at.x, x.at.y])).toEqual([
+      ['admin', -145, -37],
+      ['web', -145, 37],
+      ['api', 0, 0],
+      ['kit', 145, 0],
+    ]);
+  });
+
+  it('keeps the cards in the middle when a column is empty', () => {
+    const one = sky([repo('a'), repo('b')]);
+    expect(one.parts.map((x) => x.at)).toEqual([
+      { x: 0, y: -37 },
+      { x: 0, y: 37 },
+    ]);
+    const two = sky([repo('a'), repo('kit', 'reference')]);
+    expect(two.parts.map((x) => x.at.x)).toEqual([-72.5, 72.5]);
+  });
+
+  it('works out the columns over the parts shown', () => {
+    const s = sky([
+      ...['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => repo(n)),
+      repo('kit', 'reference', {}, [['callsRepository', '1']]),
+    ]);
+    // The only part that calls "1" is not shown, so nothing says why it would stand apart.
+    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([0]));
+  });
+
+  const chapters = (n: number, pages: number) => {
+    const names = Array.from({ length: n }, (_, c) =>
+      Array.from({ length: pages }, (_, i) => `c${c}-${i}`),
+    );
+    return sky(
+      [repo('api'), ...names.flat().map((name) => row(name))],
+      book(
+        ...names.map((list, c): [string, string[]] => [`Chapter ${c}`, list]),
+      ),
+    );
+  };
+  const radius = (c: { x: number; z: number }) => Math.hypot(c.x, c.z);
+
+  it('spreads the chapters evenly on a ring around the parts, in the order of the book', () => {
+    const { clusters } = chapters(6, 3);
+    expect(clusters.map((c) => c.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    const turn = (i: number) => {
+      const [a, b] = [clusters[i], clusters[(i + 1) % 6]];
+      return (
+        (Math.atan2(b.z, b.x) - Math.atan2(a.z, a.x) + 4 * Math.PI) %
+        (2 * Math.PI)
+      );
+    };
+    clusters.forEach((c, i) => {
+      expect(radius(c)).toBeCloseTo(radius(clusters[0]));
+      expect(turn(i)).toBeCloseTo(Math.PI / 3);
+      expect(Math.abs(c.y)).toBeLessThanOrEqual(8);
+    });
+  });
+
+  it('widens the ring so that no two chapters run into each other', () => {
+    for (const [n, pages] of [
+      [1, 1],
+      [2, 200],
+      [3, 1],
+      [12, 5],
+      [25, 40],
+    ]) {
+      const { clusters } = chapters(n, pages);
+      expect(clusters).toHaveLength(n);
+      clusters.forEach((a, i) => {
+        expect(radius(a)).toBeGreaterThan(a.r);
+        for (const b of clusters.slice(i + 1))
+          expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(a.r + b.r);
+      });
+    }
+    const r = (n: number, pages: number) =>
+      radius(chapters(n, pages).clusters[0]);
+    expect(r(25, 5)).toBeGreaterThan(r(12, 5));
+    expect(r(12, 40)).toBeGreaterThan(r(12, 5));
+  });
+
+  it('leaves no gap on the ring for a chapter that holds only repository pages', () => {
+    const s = sky(
+      [repo('api'), row('a'), row('b')],
+      book(['Parts', ['api']], ['One', ['a']], ['Two', ['b']]),
+    );
+    expect(s.clusters.map((c) => [c.number, c.title])).toEqual([
+      [2, 'One'],
+      [3, 'Two'],
+    ]);
+    expect([star(s, 'a').cluster, star(s, 'b').cluster]).toEqual([0, 1]);
+  });
+
+  it('gives parts and no stars for a brain of only repository pages', () => {
+    const s = sky([repo('a'), repo('b')], book(['One', ['a']]));
+    expect([s.stars, s.links, s.clusters]).toEqual([[], [], []]);
+    expect(s.parts).toHaveLength(2);
+    expect(s.parts.every((x) => Number.isFinite(x.at.x + x.at.y))).toBe(true);
+  });
+
+  it('limits the stars, not the parts', () => {
+    const s = sky(
+      [
+        repo('api', 'work', { linkedFrom: [p('b')] }),
+        row('a'),
+        row('b'),
+        row('c', { repositories: [p('api')] }),
+      ],
+      null,
+      [],
+      2,
+    );
+    expect(s.stars.map((x) => x.title).sort()).toEqual(['b', 'c']);
+    expect(s.parts).toHaveLength(1);
+    expect(s.total).toBe(4);
+  });
+
+  it('counts the pages in the middle in the figures as before', () => {
+    const s = sky([
+      project({ linkedFrom: [p('a')], lastUpdated: null }),
+      repo('api', 'work', { linkedFrom: [p('project'), p('a'), p('b')] }),
+      row('a', { linkedFrom: [p('b')], lastUpdated: '2026-06-01' }),
+      row('b'),
+    ]);
+    expect(skyFacts(s)).toEqual({
+      pages: 4,
+      links: 5,
       changed14: 2,
       untouched120: 2,
     });

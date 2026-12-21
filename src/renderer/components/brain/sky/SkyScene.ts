@@ -121,7 +121,15 @@ export class SkyScene {
   private hotLines: THREE.LineSegments | null = null;
   private dots: THREE.Points | null = null;
   private dotSegments: number[] = [];
-  private sky: Sky = { stars: [], links: [], clusters: [], total: 0 };
+  private sky: Sky = {
+    stars: [],
+    links: [],
+    clusters: [],
+    parts: [],
+    partLinks: [],
+    moreParts: 0,
+    total: 0,
+  };
   private focus: SkyFocus = NO_FOCUS;
   private readonly view = {
     target: new THREE.Vector3(),
