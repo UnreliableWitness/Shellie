@@ -682,9 +682,9 @@ function agentLine(setup: SetupReport | null): ReportLine {
 
 /** How a bot the project expects stands on this computer. */
 export type BotHere =
-  /** It runs here: switched on, ticked, and the bots' model was tested. */
+  /** It runs here: switched on, ticked, and with a tested model. */
   | 'on'
-  /** It would run here once the person looks: its tick is out of date, or the model was not tested. */
+  /** It would run here once the person looks: its tick is out of date, or it has no tested model. */
   | 'waits'
   /** Set up here, but the project's bots are paused on this computer: it does not run now. */
   | 'paused'
@@ -692,13 +692,13 @@ export type BotHere =
   | 'not-on';
 
 /**
- * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether the bots' model was tested:
- * without one, no bot of the project runs (the scheduler's `model-missing`).
+ * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether it needs the person before it
+ * runs: an agent it can run with, or turning bots on again after Shellie switched them off.
  */
-export function botHere(card: BotCardState, modelTested: boolean): BotHere {
+export function botHere(card: BotCardState, needsPerson: boolean): BotHere {
   if (card === 'needs-tick') return 'waits';
   if (card !== 'on') return 'not-on';
-  return modelTested ? 'on' : 'waits';
+  return needsPerson ? 'waits' : 'on';
 }
 
 /** The bots line: how many of the bots the page expects run here, and how many wait for the person. */
@@ -758,7 +758,16 @@ export function botsLine(
     ...base,
     state: 'ok',
     text,
-    fix: on === n ? null : { kind: 'bots', expected: n },
+    fix:
+      on === n
+        ? null
+        : {
+            kind: 'bots',
+            expected: n,
+            ...(n === 1 && Object.hasOwn(states, expected[0])
+              ? { botId: expected[0] }
+              : {}),
+          },
   };
 }
 

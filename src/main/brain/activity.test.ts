@@ -109,6 +109,8 @@ describe('brainActivity', () => {
     await commit('Brain: bot triage', { 'bots/triage.md': 'job' }, anna);
     await commit('Brain: bot runners', { 'brain/bots.json': '{}' }, anna);
     expect((await lines())[0]).toBe('Anna changed the triage bot');
+    await commit('Brain: bot triage removed', { 'bots/triage.md': '' }, anna);
+    expect((await lines())[0]).toBe('Anna removed the triage bot');
   });
 
   it('a tidy and its take back are told; the tidy record is housekeeping', async () => {

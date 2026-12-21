@@ -1,11 +1,16 @@
 import type { BudgetTokens } from '../../shared/budget';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import type { OpenCodeReader } from '../budget/openCode';
-import { dayWindow, overLimit, priceDreamEur } from '../dreams/limit';
+import { claudeModelOf } from '../../shared/bots';
+import { dayWindow, hasPrice, overLimit, priceDreamEur } from '../dreams/limit';
 import { botTitlePrefix } from './opencodeBot';
 
 type Reader = Pick<OpenCodeReader, 'dreamTokens'>;
 type Price = (model: string, t: BudgetTokens) => number | null;
+
+/** Whether a run with the model can be counted in euros. Claude's three families are all priced. */
+export const botModelPriced = (model: string): boolean =>
+  claudeModelOf(model) !== null || hasPrice(model);
 
 /** What the project's bot sessions used between two moments, priced the way the ledger prices a record. */
 export function botUsage(

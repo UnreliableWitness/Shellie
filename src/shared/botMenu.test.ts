@@ -135,7 +135,7 @@ describe('the bot menu', () => {
         'Triage',
       ]),
     ).toEqual([
-      { field: 'name', why: 'The crew already has a bot called triage' },
+      { field: 'name', why: 'The project already has a bot called triage' },
     ]);
     expect(
       draftProblems(

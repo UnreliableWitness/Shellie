@@ -101,7 +101,7 @@ export const botsWait = line({
   id: 'bots',
   about: 'bots',
   text: 'The bot the project expects waits for you to look at it.',
-  fix: { kind: 'bots', expected: 1 },
+  fix: { kind: 'bots', expected: 1, botId: 'triage' },
 });
 export const botsOn = line({
   id: 'bots',

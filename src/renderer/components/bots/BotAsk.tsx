@@ -4,6 +4,7 @@ import {
   BOT_QUOTE_MAX,
   redoAt,
   sameText,
+  savedText,
   undoAt,
   type BotAskRow,
   type BotText,
@@ -45,16 +46,20 @@ export function draftIsStale(
   return base !== null && !sameText(base, page);
 }
 
-/** What a draft changes of what the bot is made of: a plain line each, and whether colleagues tick again. */
+/** What saving a draft changes of what the bot is made of: a plain line each, and that colleagues allow it again. */
 export function BlockChanges({
   page,
   draft,
+  base,
 }: {
   page: BotText;
   draft: BotText;
+  /** The page the draft began from: a part the draft left alone is saved as the page has it now. */
+  base: BotText | null;
 }) {
-  if (!page.blocks || !draft.blocks) return null;
-  const changes = blockChanges(page.blocks, draft.blocks);
+  const saved = savedText(base, draft, page);
+  if (!page.blocks || !saved.blocks) return null;
+  const changes = blockChanges(page.blocks, saved.blocks);
   if (changes.length === 0) return null;
   const more = changes.some((c) => c.more);
   return (
@@ -69,28 +74,40 @@ export function BlockChanges({
           </li>
         ))}
       </ul>
-      {/* What a colleague ticked is the bot as it was: any change to these parts asks for the tick again. */}
+      {/* What a colleague allowed is the bot as it was: any change to these parts asks for their OK again. */}
       <p className={more ? 'bot-block-more small' : 'muted small'}>
-        {more ? 'This gives the bot more. ' : ''}Every colleague ticks again
-        before it runs for them.
+        {more ? 'This gives the bot more. ' : ''}Every colleague is asked for
+        their OK again before it runs for them.
       </p>
     </div>
   );
 }
 
-/** A bot's job with a draft over it: what saving would take out and put in, word by word. */
-export function JobDiff({ page, draft }: { page: BotText; draft: BotText }) {
+/**
+ * A bot's job with a draft over it: what saving would take out and put in, word by word. What the draft left alone
+ * is the page's as it is now, as saving writes it.
+ */
+export function JobDiff({
+  page,
+  draft,
+  base,
+}: {
+  page: BotText;
+  draft: BotText;
+  base: BotText | null;
+}) {
+  const saved = savedText(base, draft, page);
   return (
     <>
-      {draft.name !== page.name && (
+      {saved.name !== page.name && (
         <p className="bot-draft-name">
           <span className="muted">Name:</span> <del>{page.name}</del>{' '}
-          <ins>{draft.name}</ins>
+          <ins>{saved.name}</ins>
         </p>
       )}
-      <BlockChanges page={page} draft={draft} />
+      <BlockChanges page={page} draft={draft} base={base} />
       <div className="bot-job-text bot-job-diff" aria-label="The draft">
-        {wordDiff(page.job, draft.job).map((part, i) =>
+        {wordDiff(page.job, saved.job).map((part, i) =>
           part.kind === 'same' ? (
             <span key={i}>{part.text}</span>
           ) : part.kind === 'gone' ? (
@@ -173,6 +190,7 @@ export function BotAsk({
   label = 'Ask for a change to this bot',
   sendLabel,
   examples = [],
+  flush,
 }: {
   project: string;
   view: BotsView;
@@ -185,12 +203,13 @@ export function BotAsk({
   sendLabel?: string;
   /** Asks to start from: each fills the box, while it is empty and nothing was asked. */
   examples?: string[];
+  /** Keeps what is being typed on a form beside it: an ask, Undo and Redo are about the bot as it is typed now. */
+  flush?: () => Promise<void>;
 }) {
   const bot = card.bot;
   const key = `bot:${project}:${bot.id}`;
   const draft = useStore((s) => s.askDrafts[key]) ?? NO_ASK_DRAFT;
   const setDraft = useStore((s) => s.setAskDraft);
-  const go = useStore((s) => s.go);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,9 +222,7 @@ export function BotAsk({
   const asks = card.draft?.asks ?? [];
   const asking = view.asking;
   const mine = asking?.botId === bot.id ? asking : null;
-  const tested =
-    view.settings.model !== null &&
-    view.settings.testedModel === view.settings.model;
+  const ready = card.agent.model !== null;
   const undo = mine ? -1 : undoAt(asks);
   const redo = mine ? -1 : redoAt(asks);
   // The newest ask, when it did not finish: it is offered again in place of a row.
@@ -222,6 +239,7 @@ export function BotAsk({
     setSending(true);
     setError(null);
     try {
+      await flush?.();
       await api().invoke('bot:ask', project, bot.id, text, quote);
       // An ask sent again leaves what is being typed alone.
       if (typed) setDraft(key, () => NO_ASK_DRAFT);
@@ -239,7 +257,11 @@ export function BotAsk({
     setError(null);
     try {
       if (channel === 'bot:askStop') await api().invoke(channel, project);
-      else await api().invoke(channel, project, bot.id);
+      else {
+        // What was typed is kept first, or it would come back over what Undo or Redo made.
+        await flush?.();
+        await api().invoke(channel, project, bot.id);
+      }
     } catch (e) {
       setError(botError(e));
     } finally {
@@ -357,8 +379,8 @@ export function BotAsk({
         maxLength={BOT_ASK_MAX}
         sending={sending}
         off={
-          !tested
-            ? 'An ask needs a tested model for the bots'
+          !ready
+            ? 'An ask needs an agent: choose one for this bot first'
             : asking && !mine
               ? 'Another bot is being changed now'
               : null
@@ -366,15 +388,6 @@ export function BotAsk({
         waiting={mine ? 'This one is being worked on' : null}
         boxProps={{ onMouseDown: takeQuote, onFocus: takeQuote }}
       />
-      {!tested && (
-        <button
-          type="button"
-          className="link small"
-          onClick={() => go({ kind: 'bot-setup' })}
-        >
-          Test a model
-        </button>
-      )}
     </section>
   );
 }

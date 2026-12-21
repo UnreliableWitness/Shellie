@@ -55,15 +55,18 @@ export function useBotActions(project: string | null) {
           });
         case 'add':
           return void run(() => api().invoke('bot:add', project));
-        case 'setup':
-        case 'test-model':
+        // The bots with an OK given earlier start again; one that is new or changed keeps waiting for its own.
+        case 'turn-on':
+          return void run(() => api().invoke('bot:switchOn', project, {}));
+        case 'bots':
+          return go({ kind: 'bots' });
         case 'change-limit':
-          return go({ kind: 'bot-setup' });
+          return go({ kind: 'bots', panel: 'limit' });
         case 'carry-on':
           return void run(() => api().invoke('bot:pause', project, false));
         case 'resume-team':
           return void run(() => api().invoke('bot:teamPause', project, null));
-        case 'read-job':
+        case 'open-bot':
           return go(botId ? { kind: 'bot', botId } : { kind: 'bots' });
         case 'stop':
           return void run(() => api().invoke('bot:stop', project));
