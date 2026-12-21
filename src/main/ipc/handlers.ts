@@ -930,6 +930,7 @@ export function createHandlers(s: Services): Handlers {
       {
         loadConfig: (p, o) => s.loadConfig(p, o),
         accept: (id, commands) => s.repos.acceptCommands(id, commands),
+        autoAccepted: () => tel.event('commands.accepted', { source: 'auto' }),
       },
       opts,
     );
@@ -3195,6 +3196,14 @@ export function createHandlers(s: Services): Handlers {
     const commands = runnableOf(config, task.setup.commands);
     const waits =
       homeRuns && setupWaits(repo, gate) ? [setupWaitOf(repo.name)] : [];
+    // Counts per state only: no repository, command or name.
+    if (homeRuns)
+      tel.event('commands.gate', undefined, {
+        file: gate.state === 'file' ? 1 : 0,
+        accepted: gate.state === 'accepted' ? 1 : 0,
+        waiting: gate.state === 'waiting' ? 1 : 0,
+        never: gate.state === 'never' ? 1 : 0,
+      });
     const restores = reopening ? await extraRestores(task, waits) : undefined;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d, repositories);

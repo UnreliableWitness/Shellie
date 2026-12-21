@@ -22,6 +22,8 @@ export type CommandsReviewDeps = {
   accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
   /** Accepted: every screen that shows or runs the commands reads them again (`repos:changed`). */
   changed: () => void;
+  /** Telemetry (`commands.accepted`); a failing call never fails the accept. */
+  event?: (name: string, props: Record<string, string>) => void;
 };
 
 const KEYS = ['setup', 'run', 'apm'] as const;
@@ -77,6 +79,11 @@ export async function acceptReviewed(
   // The page's own values are stored, never the ones the window sent; a field nobody accepted stays absent.
   const { at: _, ...before } = repo.acceptedCommands ?? { at: '' };
   await d.accept(repo.id, { ...before, ...shownOf(page, repo) });
+  try {
+    d.event?.('commands.accepted', { source: 'review' });
+  } catch {
+    // Telemetry never fails the accept.
+  }
   d.changed();
   return { ok: true };
 }

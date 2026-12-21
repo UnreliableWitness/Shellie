@@ -25,6 +25,7 @@ function world(o: {
 }) {
   const state = { ...o };
   const stored: Partial<PageCommands>[] = [];
+  const events: [string, Record<string, string>][] = [];
   let told = 0;
   const repo = () =>
     RepoSchema.parse({
@@ -56,8 +57,9 @@ function world(o: {
       state.accepted = c;
     },
     changed: () => void told++,
+    event: (n, p) => void events.push([n, p]),
   };
-  return { d, state, stored, told: () => told };
+  return { d, state, stored, events, told: () => told };
 }
 
 describe('commandsReviewOf', () => {
@@ -110,6 +112,7 @@ describe('acceptReviewed', () => {
     expect(await acceptReviewed(w.d, 'r1', shown)).toEqual({ ok: true });
     expect(w.stored).toEqual([NEW]);
     expect(w.told()).toBe(1);
+    expect(w.events).toEqual([['commands.accepted', { source: 'review' }]]);
     expect(await commandsReviewOf(w.d, 'r1')).toBeNull();
   });
 
@@ -128,6 +131,7 @@ describe('acceptReviewed', () => {
     });
     expect(w.stored).toEqual([]);
     expect(w.told()).toBe(0);
+    expect(w.events).toEqual([]);
   });
 
   it('an overridden field keeps what was accepted before, not what the page says unseen', async () => {

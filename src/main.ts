@@ -2003,6 +2003,8 @@ async function boot(): Promise<void> {
               o,
             ),
           accept: (id, commands) => repos.acceptCommands(id, commands),
+          autoAccepted: () =>
+            telemetry.event('commands.accepted', { source: 'auto' }),
         },
         { lenient: true },
       );
@@ -2148,6 +2150,7 @@ async function boot(): Promise<void> {
           remoteUrl: registeredRemoteUrl,
           pages: shownPages.read,
           accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          event: (n, p) => telemetry.event(n, p),
           saved: (brainId) => {
             broadcast('brain:changed', { brainId });
             // The settings every config load reads changed, whether a command was accepted or not.
@@ -2159,6 +2162,7 @@ async function boot(): Promise<void> {
           gated: (repo) => gatedCommands(repo),
           shown: (repo) => gatedCommands(repo, shownPages.read),
           accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          event: (n, p) => telemetry.event(n, p),
           changed: settingsChanged,
         },
         localFiles: {

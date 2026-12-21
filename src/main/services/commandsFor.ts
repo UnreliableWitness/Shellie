@@ -29,6 +29,8 @@ export type CommandsForDeps = {
   /** `RepoRegistry.acceptCommands`: the "nothing changed" accept is stored the first time it is met. */
   accept: (repoId: string, commands: Commands) => Promise<unknown>;
   loadFile?: typeof loadShellieFile;
+  /** Called once when a "nothing changed" accept was stored (`commands.accepted`, source `auto`). */
+  autoAccepted?: () => void;
   /** Shellie's own defaults for a repository (`npm ci` with a lock file, no run commands, apm's own file). */
   defaults?: (repoPath: string) => Promise<ShellieConfig>;
 };
@@ -119,7 +121,16 @@ export async function commandsFor(
   });
   if (gate.autoAccept)
     // A store that cannot be written now is tried again on the next read; the commands are accepted either way.
-    await d.accept(repo.id, gate.autoAccept).catch(() => undefined);
+    await d
+      .accept(repo.id, gate.autoAccept)
+      .then(() => {
+        try {
+          d.autoAccepted?.();
+        } catch {
+          // Telemetry never fails a read.
+        }
+      })
+      .catch(() => undefined);
   const { autoAccept: _, ...plain } = gate;
   const use =
     gate.state === 'accepted' || gate.state === 'waiting' ? gate.use : null;

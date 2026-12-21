@@ -45,9 +45,36 @@ export type SettingsDeps = {
   /** The brain changed (`brain:changed`). */
   saved?: (brainId: string) => void;
   now?: () => Date;
+  /** Telemetry (`settings.moved`, `commands.accepted`); a failing call never fails the action. */
+  event?: (name: string, props: Record<string, string>) => void;
 };
 
+/** Why a move was refused, in one fixed word for telemetry; never the reason's sentence. */
+export type RefusalKind =
+  | 'gone'
+  | 'no-brain'
+  | 'not-ready'
+  | 'no-page'
+  | 'has-settings'
+  | 'no-file'
+  | 'bad-file'
+  | 'nothing'
+  | 'changed'
+  | 'write';
+
 export type SettingsResult = { ok: true } | { ok: false; reason: string };
+
+function tell(
+  d: SettingsDeps,
+  name: string,
+  props: Record<string, string>,
+): void {
+  try {
+    d.event?.(name, props);
+  } catch {
+    // Telemetry never fails the action.
+  }
+}
 
 /** The page fields for the keys `.shellie.yml` sets (`fileKeys`), with the values it gives (`file`); never defaults. */
 export function settingsFromFile(
@@ -73,17 +100,32 @@ async function targetOf(
   connectionId: unknown,
   repoId: unknown,
   pages?: ReadPages,
-): Promise<Target | string> {
+): Promise<Target | { reason: string; kind: RefusalKind }> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
-  if (!repo) return 'This repository is no longer in Shellie.';
+  if (!repo)
+    return { reason: 'This repository is no longer in Shellie.', kind: 'gone' };
   if (repo.connectionId === null || repo.connectionId !== connectionId)
-    return `${repo.name} belongs to another project on this computer.`;
+    return {
+      reason: `${repo.name} belongs to another project on this computer.`,
+      kind: 'gone',
+    };
   const brain = d.brainOf(repo.connectionId);
-  if (!brain) return 'This project has no brain on this computer.';
+  if (!brain)
+    return {
+      reason: 'This project has no brain on this computer.',
+      kind: 'no-brain',
+    };
   if (!brain.ready)
-    return 'Update skills to describe the project in this brain.';
+    return {
+      reason: 'Update skills to describe the project in this brain.',
+      kind: 'not-ready',
+    };
   const page = await repositoryPageOf(repo, brain.path, d.remoteUrl, pages);
-  if (!page) return `${repo.name} has no page in the project’s brain.`;
+  if (!page)
+    return {
+      reason: `${repo.name} has no page in the project’s brain.`,
+      kind: 'no-page',
+    };
   return { repo, brain, page };
 }
 
@@ -146,7 +188,8 @@ async function write(
   next: PageSettings | null,
   /** The commands accepted here after the save, from the ones accepted before; null: no change. */
   accepts: (before: Partial<PageCommands>) => Partial<PageCommands> | null,
-): Promise<SettingsResult> {
+  source: 'move' | 'save',
+): Promise<SettingsResult & { kind?: RefusalKind }> {
   const summary = fieldOf(t.page.text, 'summary');
   try {
     await saveProjectPages(
@@ -169,13 +212,16 @@ async function write(
       (d.now ?? (() => new Date()))(),
     );
   } catch (e) {
-    return { ok: false, reason: errorMessage(e) };
+    return { ok: false, reason: errorMessage(e), kind: 'write' };
   }
   try {
     // Before the brain is said to have changed, so that no screen asks for a yes in between. The record as it is now:
     // a yes given while the page was written stands.
     const now = accepts(d.repo(t.repo.id)?.acceptedCommands ?? {});
-    if (now) await d.accept(t.repo.id, now);
+    if (now) {
+      await d.accept(t.repo.id, now);
+      tell(d, 'commands.accepted', { source });
+    }
   } finally {
     d.saved?.(t.brain.id);
   }
@@ -193,37 +239,68 @@ export async function moveSettings(
   repoId: unknown,
   seen?: unknown,
 ): Promise<SettingsResult> {
+  const r = await moveOf(d, connectionId, repoId, seen);
+  tell(
+    d,
+    'settings.moved',
+    r.ok ? { outcome: 'ok' } : { outcome: 'refused', kind: r.kind },
+  );
+  const { kind: _, ...plain } = r as SettingsResult & { kind?: RefusalKind };
+  return plain;
+}
+
+async function moveOf(
+  d: SettingsDeps,
+  connectionId: unknown,
+  repoId: unknown,
+  seen?: unknown,
+): Promise<{ ok: true } | { ok: false; reason: string; kind: RefusalKind }> {
   const t = await targetOf(d, connectionId, repoId);
-  if (typeof t === 'string') return { ok: false, reason: t };
+  if ('kind' in t) return { ok: false, ...t };
   const name = t.repo.name;
   if (t.page.facts.settings !== null)
     return {
       ok: false,
       reason: `${name}'s page in the project has settings already.`,
+      kind: 'has-settings',
     };
   let loaded: Awaited<ReturnType<typeof loadShellieFile>>;
   try {
     loaded = await (d.load ?? loadShellieFile)(t.repo.path);
   } catch (e) {
     if (e instanceof ShellieConfigError)
-      return { ok: false, reason: e.message };
-    return { ok: false, reason: errorMessage(e) };
+      return { ok: false, reason: e.message, kind: 'bad-file' };
+    return { ok: false, reason: errorMessage(e), kind: 'bad-file' };
   }
   if (!loaded.config.found)
-    return { ok: false, reason: `${name} has no .shellie.yml to move.` };
+    return {
+      ok: false,
+      reason: `${name} has no .shellie.yml to move.`,
+      kind: 'no-file',
+    };
   const settings = settingsFromFile(loaded.fileKeys, loaded.file);
   if (Object.keys(settings).length === 0)
     return {
       ok: false,
       reason: `${name}’s .shellie.yml sets nothing to move.`,
+      kind: 'nothing',
     };
   if (seen !== undefined && !sameExact(settings, seen))
     return {
       ok: false,
       reason: `${name}'s .shellie.yml changed. Look again.`,
+      kind: 'changed',
     };
   // The person saw every field the page gets.
-  return write(d, t, null, settings, () => pageCommandsOf(settings));
+  const w = await write(
+    d,
+    t,
+    null,
+    settings,
+    () => pageCommandsOf(settings),
+    'move',
+  );
+  return w.ok ? w : { ok: false, reason: w.reason, kind: w.kind ?? 'write' };
 }
 
 /**
@@ -237,7 +314,7 @@ export async function repositorySettings(
   brainId: unknown,
 ): Promise<RepositorySettings | null> {
   const t = await targetOf(d, connectionId, repoId, d.pages);
-  if (typeof t === 'string' || t.brain.id !== brainId) return null;
+  if ('kind' in t || t.brain.id !== brainId) return null;
   const page = t.page.facts.settings;
   let file: RepositorySettings['file'];
   try {
@@ -278,13 +355,19 @@ export async function saveSettings(
   if (!b.success || !n.success)
     return { ok: false, reason: 'The settings to save could not be read.' };
   const t = await targetOf(d, connectionId, repoId);
-  if (typeof t === 'string') return { ok: false, reason: t };
+  if ('kind' in t) return { ok: false, reason: t.reason };
   const empty = (s: PageSettings | null) =>
     s === null || Object.keys(s).length === 0 ? null : s;
   const was = pageCommandsOf(b.data ?? {});
   const kept = keepUntouched(b.data, n.data);
   const now = pageCommandsOf(kept);
-  return write(d, t, empty(b.data), empty(kept), (before) =>
-    acceptedAfterSave(before, was, now),
+  const w = await write(
+    d,
+    t,
+    empty(b.data),
+    empty(kept),
+    (before) => acceptedAfterSave(before, was, now),
+    'save',
   );
+  return w.ok ? w : { ok: false, reason: w.reason };
 }

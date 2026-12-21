@@ -154,6 +154,26 @@ describe('commandsFor', () => {
     });
   });
 
+  it('tells once when the automatic accept was stored, not when the store failed', async () => {
+    const { r, repo, deps } = setUp(PAGE);
+    writeFileSync(
+      path.join(r, '.shellie.yml'),
+      'setup: [make bootstrap]\nrun:\n  dev: make dev\napm: [claude]\n',
+    );
+    const told = vi.fn();
+    await commandsFor(repo, { ...deps, autoAccepted: told });
+    expect(told).toHaveBeenCalledTimes(1);
+    const failing = vi.fn();
+    await commandsFor(repo, {
+      ...deps,
+      accept: async () => {
+        throw new Error('disk');
+      },
+      autoAccepted: failing,
+    });
+    expect(failing).not.toHaveBeenCalled();
+  });
+
   it('a local override wins over the page and needs no yes', async () => {
     const { repo, deps } = setUp(PAGE, {
       overrides: { setup: ['my setup'] },

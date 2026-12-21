@@ -113,6 +113,9 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 | `focus.toggled`, `nav.toggled` | on / collapsed |
 | `palette.open` | none: the command palette was opened |
 | `palette.run` | `command`: the id of the command run from the palette (a fixed string such as `goto.sprint` or `task.changes`, or one ending in an index such as `tasks.open.2`); never a title, so no task, project, repo, brain or file name |
+| `settings.moved` | a repository's `.shellie.yml` moved into the project (2026-12-21); `outcome`: `ok` or `refused`, and for a refusal `kind`: `gone`, `no-brain`, `not-ready`, `no-page`, `has-settings`, `no-file`, `bad-file`, `nothing`, `changed`, `write`. Never the reason's sentence, a repository, a field or a command |
+| `commands.accepted` | a person's yes, or the automatic one, to a repository's commands from the project was stored on this computer; `source`: `auto` (nothing changed from this computer's `.shellie.yml`, sent once when stored), `review` (Accept in the Review), `save` (a command changed on the card), `move` (the move). Never which repository or which command |
+| `commands.gate` | a task started (not a reopen); measurements `file`, `accepted`, `waiting`, `never`: 1 for the state of the task's repository, else 0. Never names or commands |
 | `settings.changed` | names of the changed settings (not their values) |
 | `settings.repoOverride` | `key`: which per-repo setting was overridden (`base`, `branch`, `copy`, `copyAgentConfig`, `setup`, `run`, `apm`, `reviewCollapse`), `reset`: true when it was removed; never the value |
 | `settings.copyEntries` | measurements: count per `copy:` entry state (`present`, `missing`, `holdsSecrets`, `notIgnored`, `outside`) and `suggestions`; no names or paths |

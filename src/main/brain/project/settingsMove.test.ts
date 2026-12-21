@@ -543,3 +543,71 @@ describe('repositorySettings', () => {
     ).toBeNull();
   });
 });
+
+describe('telemetry', () => {
+  const rec = () => {
+    const events: [string, Record<string, string>][] = [];
+    return {
+      events,
+      event: (n: string, p: Record<string, string>) => void events.push([n, p]),
+    };
+  };
+
+  it('a move tells settings.moved ok and commands.accepted move, nothing else', async () => {
+    await writeYml('setup: [secret-make]\n');
+    const t = rec();
+    await moveSettings(deps({ event: t.event }), 'c1', 'r1');
+    expect(t.events).toEqual([
+      ['commands.accepted', { source: 'move' }],
+      ['settings.moved', { outcome: 'ok' }],
+    ]);
+  });
+
+  it('a refused move tells one fixed kind, never the sentence', async () => {
+    const t = rec();
+    await moveSettings(deps({ event: t.event }), 'c1', 'r1');
+    await moveSettings(deps({ event: t.event }), 'c2', 'r1');
+    await writeYml('{}\n');
+    await moveSettings(deps({ event: t.event }), 'c1', 'r1');
+    expect(t.events).toEqual([
+      ['settings.moved', { outcome: 'refused', kind: 'no-file' }],
+      ['settings.moved', { outcome: 'refused', kind: 'gone' }],
+      ['settings.moved', { outcome: 'refused', kind: 'nothing' }],
+    ]);
+    expect(JSON.stringify(t.events)).not.toContain('api');
+  });
+
+  it('a save that changes a command tells commands.accepted save; one that changes none tells nothing', async () => {
+    const t = rec();
+    await saveSettings(deps({ event: t.event }), 'c1', 'r1', null, {
+      setupCommands: ['make'],
+    });
+    expect(t.events).toEqual([['commands.accepted', { source: 'save' }]]);
+    const u = rec();
+    await saveSettings(
+      deps({ event: u.event }),
+      'c1',
+      'r1',
+      { setupCommands: ['make'] },
+      {
+        setupCommands: ['make'],
+        baseBranch: 'dev',
+      },
+    );
+    expect(u.events).toEqual([]);
+  });
+
+  it('a failing telemetry call never fails the action', async () => {
+    await writeYml('setup: [make]\n');
+    const r = await moveSettings(
+      deps({
+        event: () => {
+          throw new Error('down');
+        },
+      }),
+      'c1',
+      'r1',
+    );
+    expect(r).toEqual({ ok: true });
+  });
+});
