@@ -689,6 +689,33 @@ describe('how it works', () => {
     expect(screen.queryByRole('button', { name: /^Change: / })).toBeNull();
   });
 
+  it('Change with an edit of the job open goes to the edit, not away from it', async () => {
+    await opened(guardCard());
+    await userEvent.click(screen.getByRole('tab', { name: 'The job' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit the job' }));
+    await userEvent.type(screen.getByRole('textbox'), ' And more.');
+    await userEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    await userEvent.click(
+      within(step(2)).getByRole('button', { name: /^Change: / }),
+    );
+    expect(went()).not.toMatchObject({ kind: 'bot-edit' });
+    expect(
+      screen.getByText('Save or cancel your edit of the job first.'),
+    ).toBeVisible();
+    expect(screen.getByRole('textbox')).toHaveValue(
+      `${guardCard().bot.job} And more.`,
+    );
+  });
+
+  it('says that Change makes a draft only you see', async () => {
+    await opened(guardCard());
+    expect(
+      screen.getByText(
+        /Change makes a draft only you see; saving it changes the bot for everyone\./,
+      ),
+    ).toBeVisible();
+  });
+
   it('a GitHub project says issue', async () => {
     activateProject();
     useStore.setState((s) => ({

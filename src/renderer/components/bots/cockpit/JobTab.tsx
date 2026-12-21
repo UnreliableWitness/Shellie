@@ -22,6 +22,7 @@ export function JobTab({
   card,
   typed,
   onType,
+  held = false,
 }: {
   project: string;
   view: BotsView;
@@ -29,6 +30,8 @@ export function JobTab({
   /** The job as it is being edited by hand, kept by the page so that another tab does not lose it; null when it is not. */
   typed: JobEdit | null;
   onType: (edit: JobEdit | null) => void;
+  /** Something else was asked for while this edit is open: it says to finish the edit first. */
+  held?: boolean;
 }) {
   const go = useStore((s) => s.go);
   const { run, busy, error, setError } = useBotActions(project);
@@ -94,7 +97,11 @@ export function JobTab({
         {drafted ? (
           <>
             <div ref={jobText}>
-              <JobDiff page={page} draft={drafted} />
+              <JobDiff
+                page={page}
+                draft={drafted}
+                base={card.draft?.base ?? null}
+              />
             </div>
             <div className="bot-draft-bar" aria-label="Your draft">
               <span>
@@ -146,6 +153,11 @@ export function JobTab({
           </>
         ) : editing ? (
           <>
+            {held && (
+              <p role="status" className="text-warn small">
+                Save or cancel your edit of the job first.
+              </p>
+            )}
             <label htmlFor="bot-job" className="muted small">
               Your colleagues&rsquo; computers follow it as soon as their brain
               has it. Nobody has to allow the bot again.

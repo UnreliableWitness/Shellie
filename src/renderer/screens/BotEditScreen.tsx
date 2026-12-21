@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { sameText, type BotText } from '../../shared/botAsk';
+import { sameText, savedText, type BotText } from '../../shared/botAsk';
 import { draftProblems } from '../../shared/botMenu';
 import {
   blockChanges,
@@ -196,8 +196,13 @@ function Editing({
     blocks: blocksOf(card.bot),
   };
   const draft = card.draft?.text ?? null;
+  // The page the draft began from; what is typed before there is a draft begins from the page as it is.
+  const base = draft !== null ? (card.draft?.base ?? null) : page;
   const changed = draft !== null || !sameText(text, page);
-  const asksAgain = !making && blockChanges(page.blocks!, blocks).length > 0;
+  // Asked of what saving writes, not of the form: a part the draft left alone is the page's as it is now.
+  const asksAgain =
+    !making &&
+    blockChanges(page.blocks!, savedText(base, text, page).blocks!).length > 0;
   useEffect(() => {
     if (!making) onKept(text.job !== page.job ? text.job : null);
   });
@@ -267,7 +272,7 @@ function Editing({
             ? 'Answer five questions. The bot practises first: it posts nothing until someone lets it go live.'
             : 'What you change here is a draft on this computer. The team’s bot stays as it was until you save.'}
         </p>
-        {(error ?? form.error) && <Refused why={error ?? form.error} />}
+        {form.error && <Refused why={form.error} />}
         <div className="bot-edit">
           <div className="bot-edit-qs">
             <Question
@@ -300,6 +305,7 @@ function Editing({
                   view={view}
                   card={card}
                   scope={jobText}
+                  flush={form.flush}
                 />
               )}
             </Question>
@@ -347,7 +353,7 @@ function Editing({
                     what saving would change now.
                   </p>
                 )}
-                <JobDiff page={page} draft={draft} />
+                <JobDiff page={page} draft={text} base={base} />
               </section>
             )}
           </div>
@@ -403,7 +409,7 @@ function Editing({
             )}
             {asksAgain && (
               <p className="bot-block-more small">
-                Saving asks every colleague for their OK again.{' '}
+                Saving asks every colleague, you too, for their OK again.{' '}
                 <HelpTip label="Why colleagues are asked again">
                   <p>
                     A colleague allowed the bot to start, read and write as it
@@ -413,6 +419,8 @@ function Editing({
                 </HelpTip>
               </p>
             )}
+            {/* Said where it was asked for: the side's buttons. */}
+            <Refused why={error} />
             <div className="bot-edit-actions">
               {making ? (
                 <>

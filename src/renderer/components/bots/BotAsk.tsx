@@ -4,6 +4,7 @@ import {
   BOT_QUOTE_MAX,
   redoAt,
   sameText,
+  savedText,
   undoAt,
   type BotAskRow,
   type BotText,
@@ -45,16 +46,20 @@ export function draftIsStale(
   return base !== null && !sameText(base, page);
 }
 
-/** What a draft changes of what the bot is made of: a plain line each, and that colleagues allow it again. */
+/** What saving a draft changes of what the bot is made of: a plain line each, and that colleagues allow it again. */
 export function BlockChanges({
   page,
   draft,
+  base,
 }: {
   page: BotText;
   draft: BotText;
+  /** The page the draft began from: a part the draft left alone is saved as the page has it now. */
+  base: BotText | null;
 }) {
-  if (!page.blocks || !draft.blocks) return null;
-  const changes = blockChanges(page.blocks, draft.blocks);
+  const saved = savedText(base, draft, page);
+  if (!page.blocks || !saved.blocks) return null;
+  const changes = blockChanges(page.blocks, saved.blocks);
   if (changes.length === 0) return null;
   const more = changes.some((c) => c.more);
   return (
@@ -78,19 +83,31 @@ export function BlockChanges({
   );
 }
 
-/** A bot's job with a draft over it: what saving would take out and put in, word by word. */
-export function JobDiff({ page, draft }: { page: BotText; draft: BotText }) {
+/**
+ * A bot's job with a draft over it: what saving would take out and put in, word by word. What the draft left alone
+ * is the page's as it is now, as saving writes it.
+ */
+export function JobDiff({
+  page,
+  draft,
+  base,
+}: {
+  page: BotText;
+  draft: BotText;
+  base: BotText | null;
+}) {
+  const saved = savedText(base, draft, page);
   return (
     <>
-      {draft.name !== page.name && (
+      {saved.name !== page.name && (
         <p className="bot-draft-name">
           <span className="muted">Name:</span> <del>{page.name}</del>{' '}
-          <ins>{draft.name}</ins>
+          <ins>{saved.name}</ins>
         </p>
       )}
-      <BlockChanges page={page} draft={draft} />
+      <BlockChanges page={page} draft={draft} base={base} />
       <div className="bot-job-text bot-job-diff" aria-label="The draft">
-        {wordDiff(page.job, draft.job).map((part, i) =>
+        {wordDiff(page.job, saved.job).map((part, i) =>
           part.kind === 'same' ? (
             <span key={i}>{part.text}</span>
           ) : part.kind === 'gone' ? (
@@ -173,6 +190,7 @@ export function BotAsk({
   label = 'Ask for a change to this bot',
   sendLabel,
   examples = [],
+  flush,
 }: {
   project: string;
   view: BotsView;
@@ -185,6 +203,8 @@ export function BotAsk({
   sendLabel?: string;
   /** Asks to start from: each fills the box, while it is empty and nothing was asked. */
   examples?: string[];
+  /** Keeps what is being typed on a form beside it: the ask is about the bot as it is typed now. */
+  flush?: () => Promise<void>;
 }) {
   const bot = card.bot;
   const key = `bot:${project}:${bot.id}`;
@@ -219,6 +239,7 @@ export function BotAsk({
     setSending(true);
     setError(null);
     try {
+      await flush?.();
       await api().invoke('bot:ask', project, bot.id, text, quote);
       // An ask sent again leaves what is being typed alone.
       if (typed) setDraft(key, () => NO_ASK_DRAFT);

@@ -66,6 +66,7 @@ export function useBotForm(project: string, card: BotCard) {
   const sending = useRef<Promise<void> | null>(null);
   const botId = card.bot.id;
 
+  /** Sends what is typed now; throws when it could not be kept, so a caller that needs it kept stops. */
   const send = useCallback(async (): Promise<void> => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -75,28 +76,31 @@ export function useBotForm(project: string, card: BotCard) {
     if (same(now, kept.current)) return;
     const going = api()
       .invoke('bot:draftEdit', project, botId, now)
-      .then(
-        () => {
-          kept.current = now;
-          setError(null);
-        },
-        (e: unknown) => setError(botError(e)),
-      )
+      .then(() => {
+        kept.current = now;
+        setError(null);
+      })
       .finally(() => {
         sending.current = null;
       });
-    sending.current = going;
+    // Who waits for it only waits: the failure is the sender's to say.
+    sending.current = going.catch(() => undefined);
     await going;
   }, [project, botId]);
+  /** Kept while typing: a failure is said on the form. */
+  const keep = useCallback(
+    () => void send().catch((e: unknown) => setError(botError(e))),
+    [send],
+  );
 
   const change = useCallback(
     (next: BotText) => {
       latest.current = next;
       setText(next);
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => void send(), KEEP_AFTER_MS);
+      timer.current = setTimeout(keep, KEEP_AFTER_MS);
     },
-    [send],
+    [keep],
   );
 
   // The draft changed where this form did not change it: show that, unless something typed here still has to go.
@@ -114,9 +118,9 @@ export function useBotForm(project: string, card: BotCard) {
   // What was typed last is kept when the page is left.
   useEffect(
     () => () => {
-      if (timer.current) void send();
+      if (timer.current) keep();
     },
-    [send],
+    [keep],
   );
 
   return { text, change, error, flush: send };

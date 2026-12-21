@@ -570,7 +570,7 @@ describe('changing a bot that exists', () => {
     );
     expect(changes.getByText('May read the repositories')).toBeVisible();
     expect(
-      screen.getByText('Saving asks every colleague for their OK again.'),
+      screen.getByText(/Saving asks every colleague, you too, for their OK/),
     ).toBeVisible();
     expect(button('Save for the team')).toBeEnabled();
     expect(button('Try the draft')).toBeEnabled();
@@ -594,9 +594,99 @@ describe('changing a bot that exists', () => {
     );
     render(<BotEditScreen botId="scope-guard" />);
     await screen.findByRole('heading', { name: 'Scope guard' });
+    expect(screen.queryByText(/Saving asks every colleague/)).toBeNull();
+  });
+
+  it('marks what saving writes: a colleague’s newer job stays, and only what the draft changed is marked', async () => {
+    const base = page;
+    const mine: BotText = {
+      ...base,
+      blocks: { ...base.blocks!, reads: [...base.blocks!.reads, 'repos'] },
+    };
+    // A colleague saved a new job since this draft began.
+    const now = { ...guard.bot, job: 'Guard it, newer.' };
+    show(
+      botsView({
+        bots: [guardCard({ bot: now, draft: { text: mine, base, asks: [] } })],
+      }),
+    );
+    render(<BotEditScreen botId="scope-guard" />);
+    const marks = within(
+      await screen.findByRole('region', { name: 'What saving changes' }),
+    );
+    // The job is the colleague's as it is: nothing of it is taken out.
+    const job = marks.getByLabelText('The draft');
+    expect(job).toHaveTextContent('Guard it, newer.');
+    expect(job.querySelector('del')).toBeNull();
+    expect(marks.getByText('May read the repositories')).toBeVisible();
     expect(
-      screen.queryByText('Saving asks every colleague for their OK again.'),
+      screen.getByText(/Saving asks every colleague, you too, for their OK/),
+    ).toBeVisible();
+  });
+
+  it('a block a colleague changed is not marked when the draft only changed the job', async () => {
+    const base = page;
+    const mine: BotText = { ...base, job: 'Guard it.' };
+    const now = {
+      ...guard.bot,
+      blocks: {
+        ...guard.bot.blocks!,
+        reads: [...guard.bot.blocks!.reads, 'repos' as const],
+      },
+    };
+    show(
+      botsView({
+        bots: [guardCard({ bot: now, draft: { text: mine, base, asks: [] } })],
+      }),
+    );
+    render(<BotEditScreen botId="scope-guard" />);
+    await screen.findByRole('region', { name: 'What saving changes' });
+    expect(
+      screen.queryByLabelText('What the draft changes of the bot'),
     ).toBeNull();
+    expect(screen.queryByText(/Saving asks every colleague/)).toBeNull();
+  });
+
+  it('a draft that could not be kept stops Save and says why beside the button', async () => {
+    const api = show(botsView({ bots: [guard] }), {
+      'bot:draftEdit': () => {
+        throw new Error('The brain cannot be written');
+      },
+      'bot:draftSave': () => undefined,
+    });
+    render(<BotEditScreen botId="scope-guard" />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Name' }),
+      '!',
+    );
+    await click('Save for the team');
+    const side = within(screen.getByRole('complementary', { name: 'The bot' }));
+    expect(await side.findByRole('alert')).toHaveTextContent(
+      'The brain cannot be written',
+    );
+    expect(callsOf(api.calls, 'bot:draftSave')).toEqual([]);
+    expect(went()).toEqual({ kind: 'bot-edit', botId: NEW_BOT });
+  });
+
+  it('an ask sent right after typing is about the bot as typed', async () => {
+    const api = show(botsView({ bots: [guard] }), {
+      'bot:draftEdit': () => undefined,
+      'bot:ask': () => undefined,
+    });
+    render(<BotEditScreen botId="scope-guard" />);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Name' }),
+      '!',
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Ask for a change to this bot' }),
+      'Shorter{Enter}',
+    );
+    await waitFor(() => expect(callsOf(api.calls, 'bot:ask')).toHaveLength(1));
+    const order = api.calls
+      .map((c) => c.channel)
+      .filter((c) => c === 'bot:draftEdit' || c === 'bot:ask');
+    expect(order).toEqual(['bot:draftEdit', 'bot:ask']);
   });
 
   it('its face is changed here too', async () => {

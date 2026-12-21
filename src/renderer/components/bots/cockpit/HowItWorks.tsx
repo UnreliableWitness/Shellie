@@ -113,6 +113,7 @@ export function HowItWorks({
   card,
   asksOk,
   agentRef,
+  onEditOpen,
 }: {
   project: string;
   view: BotsView;
@@ -120,13 +121,18 @@ export function HowItWorks({
   /** The card that asks for the OK has the pickers, so they are not here too. */
   asksOk: boolean;
   agentRef: Ref<HTMLLIElement>;
+  /** An edit of the job by hand is open: Change goes there, as leaving the page would lose it. */
+  onEditOpen: (() => void) | null;
 }) {
   const go = useStore((s) => s.go);
   const bot = card.bot;
   // Only a bot made of blocks is changed on its form, on the question of that step.
   const change = (at: BotQuestion) =>
     bot.kind === 'custom'
-      ? () => go({ kind: 'bot-edit', botId: bot.id, at })
+      ? () =>
+          onEditOpen
+            ? onEditOpen()
+            : go({ kind: 'bot-edit', botId: bot.id, at })
       : undefined;
   const steps = stepsOf(bot, trackerWords(view));
   const agent: ReactNode = asksOk ? (
@@ -175,7 +181,7 @@ export function HowItWorks({
         The agent is your choice, for this computer only. The rest is the same
         for the whole team
         {bot.kind === 'custom'
-          ? ': what you change is saved for everyone.'
+          ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
           : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}
       </p>
     </section>

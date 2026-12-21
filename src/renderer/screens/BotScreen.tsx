@@ -186,6 +186,8 @@ function Cockpit({
   const head = useBotActions(project);
   const pause = useBotActions(project);
   const [tab, setTab] = useState<BotTab>(first);
+  /** Change was clicked while the job was being edited by hand: the job tab says to finish that first. */
+  const [held, setHeld] = useState(false);
   const agent = useRef<HTMLLIElement>(null);
   /** "Choose an agent" was asked for: the focus goes there once the overview shows it. */
   const [toAgent, setToAgent] = useState(false);
@@ -201,6 +203,8 @@ function Cockpit({
   const asksOk = state === 'needs-ok';
   const asking = view.asking?.botId === bot.id ? view.asking : null;
   const drafted = (card.draft?.text ?? null) !== null;
+  // The job tab shows the edit only while there is no draft.
+  const editOpen = typed !== null && !drafted;
   // What is under way on this computer is said where a person lands, not only where it is.
   const tabs = TABS.map((t) =>
     t.key === 'job' && (asking || drafted)
@@ -332,6 +336,14 @@ function Cockpit({
                 card={card}
                 asksOk={asksOk}
                 agentRef={agent}
+                onEditOpen={
+                  editOpen
+                    ? () => {
+                        setHeld(true);
+                        setTab('job');
+                      }
+                    : null
+                }
               />
               <Figures project={project} view={view} card={card} />
               <RunList project={project} view={view} card={card} />
@@ -342,7 +354,11 @@ function Cockpit({
               view={view}
               card={card}
               typed={typed}
-              onType={onType}
+              onType={(edit) => {
+                if (edit === null) setHeld(false);
+                onType(edit);
+              }}
+              held={held}
             />
           ) : (
             <MayTab project={project} view={view} card={card} />

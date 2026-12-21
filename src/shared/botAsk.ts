@@ -98,6 +98,36 @@ const made = (b: BotBlocks | undefined): string =>
 export const sameText = (a: BotText, b: BotText): boolean =>
   a.name === b.name && a.job === b.job && made(a.blocks) === made(b.blocks);
 
+/**
+ * What saving a draft writes, and so what the page marks: each part (name, job, face, the other blocks) is the
+ * draft's where the draft changed it from its base, else the page's as it is now. A part both changed is the
+ * draft's. A draft with no base is written as it is.
+ */
+export function savedText(
+  base: BotText | null,
+  draft: BotText,
+  page: BotText,
+): BotText {
+  const mine = <T>(of: (t: BotText) => T): T =>
+    base === null || of(draft) !== of(base) ? of(draft) : of(page);
+  const name = mine((t) => t.name);
+  const job = mine((t) => t.job);
+  if (!draft.blocks || !page.blocks)
+    return { name, job, ...(page.blocks ? { blocks: page.blocks } : {}) };
+  const grant = (t: BotText) =>
+    t.blocks ? botGrant({ kind: 'custom', blocks: t.blocks }) : '';
+  const rest =
+    base === null || grant(draft) !== grant(base) ? draft.blocks : page.blocks;
+  return {
+    name,
+    job,
+    blocks: {
+      ...rest,
+      creature: mine((t) => t.blocks?.creature) ?? rest.creature,
+    },
+  };
+}
+
 export type AskReply =
   | { ok: true; kind: 'changed'; text: BotText; note: string }
   | { ok: true; kind: 'answer'; note: string }

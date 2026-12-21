@@ -3606,6 +3606,69 @@ describe('making a bot by hand', () => {
       bot: { job: 'Say it in a line.', blocks: { creature: 'snail' } },
     });
   });
+
+  it('saving a draft takes of it only what it changed: a colleague’s newer job, name and blocks stay', async () => {
+    const a = await start();
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      name: 'Closer',
+      job: 'J0',
+      blocks: BLOCKS,
+    });
+    await a.handlers['bot:addMade'](P);
+    const colleague = async (
+      over: (
+        bot: Extract<ReturnType<typeof page>, { ok: true }>['bot'],
+      ) => object,
+    ) => {
+      const now = page('closer');
+      if (!now.ok) throw new Error('No page');
+      await saveBot(
+        {
+          git: new GitClient(),
+          person: { installId: 'other', name: 'Anna Peeters' },
+        },
+        brain!,
+        { ...now.bot, ...over(now.bot) },
+      );
+    };
+    // A unticks a read (the job stays J0), B saves a new job and name, A saves.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'J0',
+      blocks: { ...BLOCKS, reads: ['work-items'] },
+    });
+    await colleague(() => ({ name: 'Closer two', job: 'J1' }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { name: 'Closer two', job: 'J1', blocks: { reads: ['work-items'] } },
+    });
+
+    // A changes the job only, B lets it read the code: both are kept.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer two',
+      job: 'J2',
+      blocks: { ...BLOCKS, reads: ['work-items'] },
+    });
+    await colleague((b) => ({
+      blocks: { ...b.blocks!, reads: ['work-items', 'repos'] },
+    }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'J2', blocks: { reads: ['work-items', 'repos'] } },
+    });
+
+    // Both change the job: the draft's is written.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer two',
+      job: 'Mine',
+      blocks: { ...BLOCKS, reads: ['work-items', 'repos'] },
+    });
+    await colleague(() => ({ job: 'Theirs' }));
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({ ok: true, bot: { job: 'Mine' } });
+  });
 });
 
 describe('making a bot by asking', () => {

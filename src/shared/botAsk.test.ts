@@ -4,6 +4,7 @@ import {
   checkAskReply,
   isAskReply,
   redoAt,
+  savedText,
   spend,
   undoAt,
   type BotAskRow,
@@ -270,5 +271,69 @@ describe('the reply that makes a bot', () => {
     expect(
       checkAskReply({ job: 'Look for doubles.' }, blank, 'new-bot'),
     ).toEqual({ ok: false, reason: 'The agent gave the bot no name' });
+  });
+});
+
+describe('savedText', () => {
+  const blocks = {
+    starts: 'new-work-item' as const,
+    reads: ['brain' as const, 'work-items' as const],
+    writes: ['comment' as const],
+    tags: [],
+    creature: 'crab' as const,
+  };
+  const base = { name: 'Closer', job: 'J0', blocks };
+
+  it('takes of the draft only what it changed: a colleague’s newer job and name stay', () => {
+    const draft = { ...base, blocks: { ...blocks, reads: ['brain' as const] } };
+    const page = { ...base, name: 'Closer two', job: 'J1' };
+    expect(savedText(base, draft, page)).toEqual({
+      name: 'Closer two',
+      job: 'J1',
+      blocks: { ...blocks, reads: ['brain'] },
+    });
+  });
+
+  it('keeps a colleague’s blocks and face when only the job was drafted', () => {
+    const draft = { ...base, job: 'J2' };
+    const page = {
+      ...base,
+      blocks: { ...blocks, tags: ['done'], creature: 'snail' as const },
+    };
+    expect(savedText(base, draft, page)).toEqual({
+      ...page,
+      job: 'J2',
+    });
+  });
+
+  it('a part both changed is the draft’s', () => {
+    const draft = {
+      ...base,
+      job: 'Mine',
+      blocks: { ...blocks, creature: 'jelly' as const },
+    };
+    const page = {
+      ...base,
+      job: 'Theirs',
+      blocks: { ...blocks, creature: 'snail' as const },
+    };
+    expect(savedText(base, draft, page)).toEqual({
+      ...base,
+      job: 'Mine',
+      blocks: { ...blocks, creature: 'jelly' },
+    });
+  });
+
+  it('a draft with no base is written as it is', () => {
+    const draft = { ...base, job: 'J2' };
+    expect(savedText(null, draft, { ...base, name: 'Other' })).toEqual(draft);
+  });
+
+  it('a bot without blocks has none', () => {
+    const t = { name: 'Triage', job: 'Rate.' };
+    expect(savedText(t, { ...t, job: 'Rate well.' }, t)).toEqual({
+      name: 'Triage',
+      job: 'Rate well.',
+    });
   });
 });

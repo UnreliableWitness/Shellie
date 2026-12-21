@@ -1122,11 +1122,18 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   flex-direction: column;
   gap: 12px;
 }
+/* The page's height, so the side can be kept within it: its height comes from the window, not from what it holds. */
+.bots-body:has(> .bot-edit) {
+  container-type: size;
+}
 .bot-edit-side {
   flex: 1 1 240px;
   min-width: 0;
   position: sticky;
   top: 0;
+  /* Taller than the window (the list of what is still to do), it scrolls on its own: its buttons stay reachable. */
+  max-height: 100cqh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;

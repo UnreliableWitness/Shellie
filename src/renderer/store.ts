@@ -159,10 +159,10 @@ export const DEFAULT_REVIEW_VIEW: ReviewView = {
   repoFolds: {},
 };
 
-/** Every screen is a full page next to the nav; `task` shows the selected task. */
 /** A question of the bot form that Change on the cockpit opens it on. */
 export type BotQuestion = 'starts' | 'reads' | 'writes';
 
+/** Every screen is a full page next to the nav; `task` shows the selected task. */
 export type Screen =
   | { kind: 'home' }
   /** First run: the three setup steps. */

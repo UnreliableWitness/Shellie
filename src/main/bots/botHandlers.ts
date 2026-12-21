@@ -54,6 +54,7 @@ import {
   HAND_EDIT,
   redoAt,
   sameText,
+  savedText,
   spend,
   undoAt,
   type BotAskRow,
@@ -1912,34 +1913,25 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         await change(project, botId, (bot, bots) => {
           const { text, base } = fitted(draft, bot);
           if (!text) throw new Error(BOT_REFUSALS.noDraft);
-          const name = text.name.replace(/\s+/g, ' ').trim();
-          const job = text.job.trim();
+          // Each part as a colleague made it, unless the draft changed it: what the page marked is what is written.
+          const saved = savedText(base, text, textOf(bot));
+          const name = saved.name.replace(/\s+/g, ' ').trim();
+          const job = saved.job.trim();
           if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
           if (job.length > JOB_MAX) throw new Error('The job is too long');
           nameFree(bots, bot.id, name);
           let blocks = bot.blocks;
-          if (bot.kind === 'custom' && text.blocks) {
-            // The face and the other blocks each stay as a colleague made them, unless the draft changed them.
-            const was = base?.blocks;
-            const face =
-              was && text.blocks.creature !== was.creature
-                ? text.blocks.creature
-                : blocksOf(bot).creature;
-            const untouched =
-              base !== null &&
-              sameText(
-                {
-                  ...base,
-                  blocks: { ...text.blocks, creature: was?.creature ?? face },
-                },
-                base,
-              );
-            if (untouched) blocks = { ...blocksOf(bot), creature: face };
+          if (bot.kind === 'custom' && saved.blocks) {
+            const page = blocksOf(bot);
+            const grant = (b: BotBlocks) =>
+              botGrant({ kind: 'custom', blocks: b });
+            if (grant(saved.blocks) === grant(page))
+              blocks = { ...page, creature: saved.blocks.creature };
             else {
               // Checked once more: this is the page every colleague's computer will run.
-              const checked = checkBlocks(bot.id, text.blocks);
+              const checked = checkBlocks(bot.id, saved.blocks);
               if (!checked.ok) throw new Error(checked.why);
-              blocks = { ...checked.blocks, creature: face };
+              blocks = { ...checked.blocks, creature: saved.blocks.creature };
             }
           }
           // Live or practising, and since when it looks, are not the draft's to change.
