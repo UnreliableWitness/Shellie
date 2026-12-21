@@ -1,6 +1,5 @@
 // handlers tests, part 7: `shellie use` (project step 3, task folders).
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -270,20 +269,27 @@ describe('handlers: shellie use', () => {
   });
 
   it('finishes a use that stopped after its worktree was made when it is asked again', async () => {
-    const { hx, api, create, task, use } = await useSetup();
+    // The first use stops right after its worktree is stored, as a failing copy or clone would.
+    let failOnce = true;
+    const { hx, create, task, use } = await useSetup({
+      afterWorktree: async () => {
+        if (!failOnce) return;
+        failOnce = false;
+        throw new Error('the disk is full');
+      },
+    });
     const t = await create();
-    chmodSync(path.join(api, '.env'), 0o000);
     const first = use(t.id, 'api');
     const wt = path.join(t.taskFolder!, 'api');
     await expect(first.run).rejects.toThrow(
-      `The worktree of api is at ${wt}, but Copy local files (api) failed`,
+      `The worktree of api is at ${wt}, but Create api worktree failed: the disk is full. Run shellie use api again to finish it.`,
     );
+    expect(existsSync(path.join(wt, '.env'))).toBe(false);
     expect(task(t.id).extraWorkspaces).toEqual([
       expect.objectContaining({ worktreePath: wt, useIncomplete: true }),
     ]);
     const md = path.join(t.taskFolder!, '.shellie', 'task.md');
     expect(readFileSync(md, 'utf8')).not.toContain(wt);
-    chmodSync(path.join(api, '.env'), 0o644);
     const again = use(t.id, 'api');
     expect(await again.run).toEqual({
       path: wt,
@@ -336,6 +342,10 @@ describe('handlers: shellie use', () => {
     await expect(hx.h['tasks:discard'](t.id, true)).rejects.toThrow(
       'A repository is being added to this task.',
     );
+    const stored = hx.store.state.tasks[0].extraWorkspaces[0];
+    await expect(
+      hx.h['tasks:removeWorkspace'](t.id, stored.id),
+    ).rejects.toThrow('A repository is being added to this task.');
     release();
     expect((await running.run).already).toBe(false);
     await hx.terminals.killAllForTask(t.id);
@@ -379,6 +389,14 @@ describe('handlers: shellie use', () => {
     expect(
       home.terminals.find((d) => d.label === 'setup · api')?.workspaceId,
     ).toBeUndefined();
+    // The brief is the repository task's now.
+    const md = readFileSync(
+      path.join(t.taskFolder!, '.shellie', 'task.md'),
+      'utf8',
+    );
+    expect(md).toContain('- Branch: `feature/ask-the-brain`');
+    expect(md).toContain(`- Worktree: \`${wt}\``);
+    expect(md).not.toContain('(no repo)');
     // Asked again, it is the home.
     expect(await use(t.id, 'api').run).toEqual({ path: wt, already: true });
     await hx.terminals.killAllForTask(t.id);
@@ -391,5 +409,37 @@ describe('handlers: shellie use', () => {
     expect(task(t.id).status).toBe('done');
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it('makes an unfinished workspace removed from the task again in its own folder', async () => {
+    let failOnce = true;
+    const { hx, api, create, task, use } = await useSetup({
+      afterWorktree: async () => {
+        if (!failOnce) return;
+        failOnce = false;
+        throw new Error('stopped');
+      },
+    });
+    const t = await create();
+    const wt = path.join(t.taskFolder!, 'api');
+    await expect(use(t.id, 'api').run).rejects.toThrow('again to finish it');
+    const w = task(t.id).extraWorkspaces[0];
+    await hx.h['tasks:removeWorkspace'](t.id, w.id);
+    // Its worktree is still there: the use finishes it in the same folder.
+    expect((await use(t.id, 'api').run).path).toBe(wt);
+    expect(task(t.id).extraWorkspaces).toEqual([
+      expect.objectContaining({ worktreePath: wt, source: 'use' }),
+    ]);
+    expect(task(t.id).extraWorkspaces[0].useIncomplete).toBeUndefined();
+    expect(task(t.id).detachedPaths).toEqual([]);
+    expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
+    expect(existsSync(path.join(t.taskFolder!, 'api-2'))).toBe(false);
+    // Removed again and its folder gone: made fresh in the same folder.
+    await hx.terminals.killAllForTask(t.id);
+    await hx.h['tasks:removeWorkspace'](t.id, task(t.id).extraWorkspaces[0].id);
+    git(api, 'worktree', 'remove', '--force', wt);
+    expect((await use(t.id, 'api').run).path).toBe(wt);
+    expect(git(wt, 'branch', '--show-current').trim()).toBe(t.branch);
+    await hx.terminals.killAllForTask(t.id);
   });
 });

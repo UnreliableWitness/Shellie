@@ -186,17 +186,24 @@ export const useBaseRef = (defaultBranch: string, hasOrigin: boolean) =>
   hasOrigin ? `origin/${defaultBranch}` : defaultBranch;
 
 /**
- * task.md with its head (up to and including Shellie's note line) replaced by `head`'s; what follows (the work item,
- * the brain's Context, the dream, a person's notes) is kept. Null when the old text has no note line: a file a person
- * rewrote is left as it is.
+ * task.md with its head (up to and including Shellie's note line, any of `notes`: a task that got its repository
+ * since has the other one) replaced by `head`'s; what follows (the work item, the brain's Context, the dream, a
+ * person's notes) is kept. Null when the old text has no note line: a file a person rewrote is left as it is.
  */
 export function rewriteBriefHead(
   old: string,
   head: string,
-  note: string,
+  notes: readonly string[],
 ): string | null {
-  const at = old.indexOf(note);
-  const newAt = head.indexOf(note);
-  if (at < 0 || newAt < 0) return null;
-  return head.slice(0, newAt + note.length) + old.slice(at + note.length);
+  const find = (text: string) => {
+    for (const note of notes) {
+      const at = text.indexOf(note);
+      if (at >= 0) return at + note.length;
+    }
+    return -1;
+  };
+  const oldEnd = find(old);
+  const newEnd = find(head);
+  if (oldEnd < 0 || newEnd < 0) return null;
+  return head.slice(0, newEnd) + old.slice(oldEnd);
 }

@@ -252,11 +252,18 @@ describe('useBaseRef and rewriteBriefHead', () => {
       rewriteBriefHead(
         '# old\nNOTE.\n\n## Context: x\nmine',
         '# new\nNOTE.\n',
-        note,
+        [note],
       ),
     ).toBe('# new\nNOTE.\n\n## Context: x\nmine');
+    // A task that got its repository since: its old head ends at the other note.
     expect(
-      rewriteBriefHead('a file a person rewrote', '# new\nNOTE.', note),
+      rewriteBriefHead('# no repo\nOLD.\nmine', '# repo\nNOTE.\n', [
+        note,
+        'OLD.',
+      ]),
+    ).toBe('# repo\nNOTE.\nmine');
+    expect(
+      rewriteBriefHead('a file a person rewrote', '# new\nNOTE.', [note]),
     ).toBeNull();
   });
 });

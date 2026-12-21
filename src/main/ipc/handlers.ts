@@ -3251,11 +3251,7 @@ export function createHandlers(s: Services): Handlers {
     const next =
       old === null
         ? renderTaskMd(task, repoPaths)
-        : rewriteBriefHead(
-            old,
-            head,
-            task.repoId === null ? NO_REPO_TASK_MD_NOTE : TASK_MD_NOTE,
-          );
+        : rewriteBriefHead(old, head, [TASK_MD_NOTE, NO_REPO_TASK_MD_NOTE]);
     if (next === null || next === old) return;
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, next, 'utf8');
@@ -3399,11 +3395,7 @@ export function createHandlers(s: Services): Handlers {
     if (resume) {
       ({ worktreePath, baseRef, branch } = resume);
     } else {
-      const taken = new Set(await fs.readdir(taskFolder).catch(() => []));
-      worktreePath = path.join(
-        taskFolder,
-        taskRepositoryFolderName(target.name, taken),
-      );
+      worktreePath = await usedFolder(task, taskFolder, target.name, repo.path);
       const defaultBranch = repos.defaultBranch.get(repo.id);
       baseRef = defaultBranch
         ? useBaseRef(
@@ -3566,6 +3558,33 @@ export function createHandlers(s: Services): Handlers {
       already: false,
       ...(setupTab ? { setupTab } : {}),
     };
+  };
+
+  /**
+   * The folder a used repository's worktree gets in the task folder: its own name when this task once had it there
+   * and it was removed from the task (made again when it is gone, finished when it is this repository's worktree
+   * still), else a name not yet in the task folder.
+   */
+  const usedFolder = async (
+    task: Task,
+    taskFolder: string,
+    name: string,
+    repoPath: string,
+  ): Promise<string> => {
+    const own = path.join(
+      taskFolder,
+      taskRepositoryFolderName(name, new Set()),
+    );
+    if (task.detachedPaths.some((p) => samePath(p, own))) {
+      if (!(await pathExists(own))) return own;
+      const [theirs, ours] = await Promise.all([
+        s.git.commonDir(own).catch(() => null),
+        s.git.commonDir(repoPath).catch(() => null),
+      ]);
+      if (theirs && ours && samePath(theirs, ours)) return own;
+    }
+    const taken = new Set(await fs.readdir(taskFolder).catch(() => []));
+    return path.join(taskFolder, taskRepositoryFolderName(name, taken));
   };
 
   /**
@@ -6386,6 +6405,10 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'tasks:removeWorkspace': async (taskId, workspaceId) => {
+      if (usingRepository.has(taskId))
+        throw new Error(
+          'A repository is being added to this task. Try again when it is done.',
+        );
       await workspaces.remove(taskId, workspaceId);
       await tasksChanged();
     },
