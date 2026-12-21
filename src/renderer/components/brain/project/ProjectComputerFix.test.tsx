@@ -345,7 +345,7 @@ describe('This computer: fixes', () => {
       await within(s).findByRole('button', { name: 'Look at it' }),
     );
     expect(useStore.getState().connectionId).toBe('c1');
-    expect(t.go).toHaveBeenCalledWith({ kind: 'bot-setup' });
+    expect(t.go).toHaveBeenCalledWith({ kind: 'bot', botId: 'triage' });
   });
 
   it('says Look at them when the project expects more than one bot', async () => {
@@ -364,9 +364,10 @@ describe('This computer: fixes', () => {
     await userEvent.click(
       await within(s).findByRole('button', { name: 'Show what was checked' }),
     );
-    expect(
+    await userEvent.click(
       await within(s).findByRole('button', { name: 'Look at them' }),
-    ).toBeTruthy();
+    );
+    expect(t.go).toHaveBeenCalledWith({ kind: 'bots' });
   });
 
   it('asks in place about a fork: This is the right folder remembers the address the line names', async () => {

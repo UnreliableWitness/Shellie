@@ -330,7 +330,10 @@ describe('the agent picker', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Change the limit' }),
     );
-    expect(useStore.getState().screen).toEqual({ kind: 'bot-setup' });
+    expect(useStore.getState().screen).toEqual({
+      kind: 'bots',
+      panel: 'limit',
+    });
   });
 
   it('leaving the page during a test is quiet', async () => {

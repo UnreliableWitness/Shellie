@@ -1,11 +1,12 @@
-import { botDoes } from '../../../shared/bots';
 import type { Connection } from '../../../shared/types';
 import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
 import {
   chipOf,
-  needsAgent,
+  doesWords,
   nowLine,
+  runsHere,
+  trackerWords,
   weekWords,
 } from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
@@ -33,7 +34,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
             className="btn"
             onClick={() => go({ kind: 'bots' })}
           >
-            All bots and runs
+            All bots
           </button>
         )
       }
@@ -51,14 +52,16 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   <BotAvatar
                     creature={b.creature}
                     size={32}
-                    dim={b.state !== 'on' || needsAgent(b)}
+                    dim={!runsHere(view, b)}
                   />
                   {b.bot.name}
-                  <span className={`tag ${chipOf(b).tag}`}>
-                    {chipOf(b).text}
+                  <span className={`tag ${chipOf(view, b).tag}`}>
+                    {chipOf(view, b).text}
                   </span>
                 </span>
-                <span className="muted small">{botDoes(b.bot)}</span>
+                <span className="muted small">
+                  {doesWords(b.bot, trackerWords(view))}
+                </span>
                 <span className="muted small">{weekWords(b.week, b.bot)}</span>
                 <span className="project-links">
                   <button

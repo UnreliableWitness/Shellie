@@ -4,6 +4,7 @@ import { wikiSaid } from '../../shared/botWiki';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf, botSeen } from '../../shared/bots';
 import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
+import { botState } from '../../shared/botState';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
 import { BotAsk, draftIsStale, JobDiff } from '../components/bots/BotAsk';
@@ -13,9 +14,12 @@ import { ItemId, RiskTags } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { KEEPER_SAID, KeeperWaiting } from '../components/bots/KeeperCards';
 import {
+  botNames,
   chipOf,
   holdWords,
-  needsAgent,
+  offHere,
+  runsHere,
+  startAgain,
   SHADOW_SAYS,
   shadowRunsWords,
   customSaid,
@@ -388,6 +392,16 @@ export function BotScreen({ botId }: { botId: string }) {
       </div>
     );
   const b = card.bot;
+  const state = botState(view, card);
+  const off = offHere(view);
+  // Its OK is then also what turns bots on here, with the ones that were allowed earlier.
+  const again = off ? startAgain(view) : [];
+  const allow = () =>
+    run(() =>
+      off
+        ? api().invoke('bot:switchOn', project, { [b.id]: botSeen(b) })
+        : api().invoke('bot:accept', project, b.id, botSeen(b)),
+    );
   const runs = view.runs.filter((r) => r.botId === b.id).slice(0, 5);
   const w = card.week;
   const others = view.runners.filter((r) => !r.me).length;
@@ -416,27 +430,22 @@ export function BotScreen({ botId }: { botId: string }) {
             <BotAvatar
               creature={card.creature}
               size={40}
-              dim={card.state !== 'on' || needsAgent(card)}
+              dim={!runsHere(view, card)}
             />
           </>
         }
         after={
-          <>
-            <span className={`tag ${chipOf(card).tag}`}>
-              {chipOf(card).text}
-            </span>
-            {b.shadow && <span className="tag tag-muted">In shadow</span>}
-          </>
+          <span className={`tag ${chipOf(view, card).tag}`}>
+            {chipOf(view, card).text}
+          </span>
         }
         commands={
           <>
-            {/* A draft has its own try; the tick is the one main thing while it waits. */}
+            {/* A draft has its own try; the OK is the one main thing while it waits. */}
             {b.kind !== 'keeper' && drafted === null && (
               <button
                 type="button"
-                className={
-                  card.state === 'needs-tick' ? 'btn' : 'btn btn-primary'
-                }
+                className={state === 'needs-ok' ? 'btn' : 'btn btn-primary'}
                 onClick={() => go({ kind: 'bot-try', botId: b.id })}
               >
                 {tryLabel(b)}
@@ -452,15 +461,15 @@ export function BotScreen({ botId }: { botId: string }) {
                 Edit the job
               </button>
             )}
-            {card.state === 'not-on' ? (
+            {state === 'all-off' ? (
               <button
                 type="button"
                 className="btn"
-                onClick={() => go({ kind: 'bot-setup' })}
+                onClick={() => go({ kind: 'bots' })}
               >
-                Let this computer run it
+                See how to turn bots on
               </button>
-            ) : card.state === 'off-here' ? (
+            ) : state === 'off-here' ? (
               <button
                 type="button"
                 className="btn"
@@ -473,7 +482,7 @@ export function BotScreen({ botId }: { botId: string }) {
               >
                 Switch on here
               </button>
-            ) : card.state === 'on' ? (
+            ) : state !== 'needs-ok' ? (
               <button
                 type="button"
                 className="btn"
@@ -505,17 +514,17 @@ export function BotScreen({ botId }: { botId: string }) {
             ? 'runs on no computer yet'
             : `runs on ${plural(view.runners.length, 'computer')}`}
         </p>
-        {card.hold && card.state === 'on' && (
+        {card.hold && (runsHere(view, card) || state === 'no-agent') && (
           <p
             className={`${card.hold.why === 'models-unread' ? 'muted' : 'text-warn'} small`}
           >
             {holdWords(card.hold, card)}
           </p>
         )}
-        {card.notFor && card.state === 'on' && (
+        {card.notFor && runsHere(view, card) && (
           <p className="text-warn small">{card.notFor}</p>
         )}
-        {card.lookFailed && card.state === 'on' && (
+        {card.lookFailed && runsHere(view, card) && (
           <p className="text-warn small">
             It cannot look for work on this computer: {card.lookFailed}. The
             other bots carry on.
@@ -529,7 +538,7 @@ export function BotScreen({ botId }: { botId: string }) {
         <div className="bot-cols">
           {/* The tick heads the job's column, so what it may do stays at the top of its own. */}
           <div className="bot-job">
-            {card.state === 'needs-tick' && (
+            {state === 'needs-ok' && (
               <section className="card bot-tick" aria-label="Your tick">
                 <strong>{b.name} waits for your tick.</strong>
                 <span>
@@ -542,8 +551,22 @@ export function BotScreen({ botId }: { botId: string }) {
                     ' It is in shadow: it posts nothing until someone says Go live.'}
                   {view.bots.some(
                     (x) => x.bot.id !== b.id && x.state === 'on',
-                  ) && ' The other bots keep running meanwhile.'}
+                  ) &&
+                    !off &&
+                    ' The other bots keep running meanwhile.'}
                 </span>
+                {off && (
+                  <span>
+                    Bots are off on this computer: your OK turns them on here.
+                    {again.length > 0 &&
+                      ` ${botNames(again)} ${again.length === 1 ? 'starts' : 'start'} again too.`}
+                  </span>
+                )}
+                {off && card.agent.model === null && (
+                  <span className="muted small">
+                    Choose its agent first, under Agent and model.
+                  </span>
+                )}
                 <label className="checkbox">
                   <input
                     type="checkbox"
@@ -556,12 +579,10 @@ export function BotScreen({ botId }: { botId: string }) {
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!ticked || busy}
-                    onClick={() =>
-                      void run(() =>
-                        api().invoke('bot:accept', project, b.id, botSeen(b)),
-                      )
+                    disabled={
+                      !ticked || busy || (off && card.agent.model === null)
                     }
+                    onClick={() => void allow()}
                   >
                     Let it run here
                   </button>

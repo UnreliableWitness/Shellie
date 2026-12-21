@@ -30,8 +30,11 @@ export type ReportFix =
   | { kind: 'link'; url: string }
   /** The tool's install page, by its id in `KNOWN_TOOLS`: the window takes the address from that table. */
   | { kind: 'get-tool'; toolId: string }
-  /** `expected`: how many bots the project expects ("Look at it" for one, "Look at them" for more). */
-  | { kind: 'bots'; expected: number };
+  /**
+   * `expected`: how many bots the project expects ("Look at it" for one, "Look at them" for more). `botId`: the one
+   * bot, when it is one and its page is in the brain: its own page opens.
+   */
+  | { kind: 'bots'; expected: number; botId?: string };
 
 /**
  * The setup check's states, plus "check this yourself" for what Shellie cannot read and "fetching" for a repository

@@ -5,7 +5,8 @@ import {
   type BotPage,
   type BotsAll,
 } from '../../shared/bots';
-import { botsHere } from './botsHere';
+import type { BotHold } from '../../shared/botView';
+import { botsHere as hereWith } from './botsHere';
 
 const page = (id: string, kind: BotPage['kind']): BotPage => ({
   id,
@@ -22,7 +23,32 @@ const allWith = (s: Partial<Record<string, unknown>>): BotsAll => ({
   projects: { c1: BotsSettingsSchema.parse(s) },
 });
 
+/** With nothing held. */
+const botsHere = (
+  all: BotsAll,
+  id: string,
+  pages: () => Promise<{ bots: BotPage[] }>,
+) => hereWith(all, id, pages, () => null);
+
 describe('botsHere', () => {
+  it('a bot that needs an agent waits for the person; one whose hold goes over by itself is on', async () => {
+    const all = allWith({
+      enabled: true,
+      model: 'm',
+      testedModel: 'm',
+      accepted: { triage: botGrant(TRIAGE), keeper: botGrant(KEEPER) },
+    });
+    const pages = async () => ({ bots: [TRIAGE, KEEPER] });
+    const held = (why: BotHold) =>
+      hereWith(all, 'c1', pages, (b) =>
+        b.id === 'triage' ? { why, reason: null } : null,
+      );
+    for (const why of ['model-gone', 'agent-off', 'no-price'] as const)
+      expect(await held(why)).toEqual({ triage: 'waits', keeper: 'on' });
+    for (const why of ['bot-limit', 'agent-waits', 'models-unread'] as const)
+      expect(await held(why)).toEqual({ triage: 'on', keeper: 'on' });
+  });
+
   it('reads each bot page as its card shows it: on with a tested model, waiting for a tick or a model, or not on', async () => {
     const accepted = {
       triage: botGrant(TRIAGE),

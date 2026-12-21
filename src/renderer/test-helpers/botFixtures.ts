@@ -198,6 +198,7 @@ export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -216,6 +217,7 @@ export const wikiKeeperCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -234,6 +236,7 @@ export const fixerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -315,13 +318,16 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...over,
 });
 
-/** A bot without a model of its own runs with the default of the settings, as main works it out. */
+/** The settings and the cards agree as main has them: a bot without a model of its own runs with the default. */
 const following = (v: BotsView): BotsView => {
   const model = defaultModelOf(v.settings);
   const of = (b: BotCard): BotCard =>
     b.agent.own !== null ? b : { ...b, agent: { own: null, model } };
+  // One that is off here by itself is in the settings as such.
+  const off = v.bots.filter((b) => b.state === 'off-here').map((b) => b.bot.id);
   return {
     ...v,
+    settings: { ...v.settings, off: [...new Set([...v.settings.off, ...off])] },
     bots: v.bots.map(of),
     making: v.making && of(v.making),
   };

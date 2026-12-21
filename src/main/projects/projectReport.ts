@@ -692,13 +692,13 @@ export type BotHere =
   | 'not-on';
 
 /**
- * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether it has a tested model, its own
- * or this computer's default (`botModelOf`): without one it does not run, and the project's other bots may.
+ * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether it needs an agent (none chosen,
+ * or one it cannot run with now): until the person chooses one it does not run, and the project's other bots may.
  */
-export function botHere(card: BotCardState, modelTested: boolean): BotHere {
+export function botHere(card: BotCardState, needsAgent: boolean): BotHere {
   if (card === 'needs-tick') return 'waits';
   if (card !== 'on') return 'not-on';
-  return modelTested ? 'on' : 'waits';
+  return needsAgent ? 'waits' : 'on';
 }
 
 /** The bots line: how many of the bots the page expects run here, and how many wait for the person. */
@@ -758,7 +758,16 @@ export function botsLine(
     ...base,
     state: 'ok',
     text,
-    fix: on === n ? null : { kind: 'bots', expected: n },
+    fix:
+      on === n
+        ? null
+        : {
+            kind: 'bots',
+            expected: n,
+            ...(n === 1 && Object.hasOwn(states, expected[0])
+              ? { botId: expected[0] }
+              : {}),
+          },
   };
 }
 

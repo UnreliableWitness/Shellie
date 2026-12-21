@@ -33,10 +33,13 @@ export function BotStateLine({
   line,
   onAction,
   busy = false,
+  button = false,
 }: {
   line: BotLine;
   onAction?: (kind: BotAction, botId?: string) => void;
   busy?: boolean;
+  /** The action as a button: on a line of its own, where it is the one thing to do. */
+  button?: boolean;
 }) {
   const a = line.action;
   return (
@@ -49,7 +52,7 @@ export function BotStateLine({
       {a && onAction && (
         <button
           type="button"
-          className="link"
+          className={button ? 'btn' : 'link'}
           disabled={busy}
           onClick={() => onAction(a.kind, a.botId)}
         >

@@ -91,7 +91,7 @@ export function botFigures(runs: FigureRun[], now: number): BotFigures {
 }
 
 /** The cost in words: "€1.76", "€1.76 and 2 runs without a known cost", "No runs yet". */
-export const eurWords = (f: BotFigures): string => {
+export const eurWords = (f: Pick<BotFigures, 'eur' | 'unpriced'>): string => {
   const unpriced =
     f.unpriced > 0 ? `${plural(f.unpriced, 'run')} without a known cost` : null;
   if (f.eur === null) return unpriced ?? 'No runs yet';

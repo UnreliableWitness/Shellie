@@ -7,7 +7,6 @@ import {
   botSeen,
   defaultBots,
   NEW_BOT,
-  readyBot,
 } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
 import type {
@@ -27,7 +26,6 @@ import {
   reviewerCard,
   wikiKeeperCard,
   fixerCard,
-  fixCard,
   botFix,
   FIX_DIFF,
   botsOff,
@@ -35,18 +33,14 @@ import {
   botTeam,
   keeperCard,
   keeperProposal,
-  keeperQuestion,
   MODEL,
   guardCard,
 } from '../test-helpers/botFixtures';
-import { navMark } from '../components/bots/botWords';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { BotMakeScreen } from './BotMakeScreen';
 import { BotRunScreen } from './BotRunScreen';
 import { BotScreen } from './BotScreen';
-import { BotSetupScreen } from './BotSetupScreen';
-import { BotsScreen, weekDays } from './BotsScreen';
 import { BotTryScreen, pickNote } from './BotTryScreen';
 import { BotTeamWeekScreen } from './BotTeamWeekScreen';
 import { BotsBand } from './project/BotsBand';
@@ -98,9 +92,7 @@ describe('the Bots band on the project page', () => {
     await click('New brain');
     expect(went()).toMatchObject({ kind: 'settings', connectionId: P });
     expect(api.calls.some((c) => c.channel === 'bot:team')).toBe(false);
-    expect(
-      screen.queryByRole('button', { name: 'All bots and runs' }),
-    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'All bots' })).toBeNull();
   });
 
   it('no bots yet: adds the Triage bot', async () => {
@@ -119,12 +111,41 @@ describe('the Bots band on the project page', () => {
     open(botsOff());
     band();
     expect(await screen.findByText('Triage')).toBeVisible();
-    expect(screen.getByText('Not on here')).toBeVisible();
+    expect(screen.getByText('Needs your OK')).toBeVisible();
+    expect(screen.getByText('Bots are off here.')).toBeVisible();
+    await click('See the bots');
+    expect(went()).toEqual({ kind: 'bots' });
+  });
+
+  it('bots that were stopped here: turns them on again from here, and names them', async () => {
+    const api = open(
+      botsOff({ bots: [botCard({ state: 'not-on', allowed: true })] }),
+      botTeam(),
+      { 'bot:switchOn': () => defaultBots() },
+    );
+    band();
     expect(
-      screen.getByText('This computer does not run the project’s bots.'),
+      await screen.findByText(/Triage starts again when you turn bots on here/),
     ).toBeVisible();
-    await click('Let this computer run them');
-    expect(went()).toEqual({ kind: 'bot-setup' });
+    expect(screen.getByText('Bots are off here')).toBeVisible();
+    await click('Turn bots on here');
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[{}]]);
+  });
+
+  it('a bot held for good leads to its page', async () => {
+    open(
+      botsView({
+        bots: [
+          botCard({ hold: { why: 'agent-off', reason: 'No usage left' } }),
+          keeperCard(),
+        ],
+      }),
+    );
+    band();
+    expect(await screen.findByText('Choose an agent')).toBeVisible();
+    expect(
+      screen.getByText('Triage cannot start on this computer now.'),
+    ).toBeVisible();
   });
 
   it('each bot shows its own description, not Triage’s', async () => {
@@ -172,7 +193,7 @@ describe('the Bots band on the project page', () => {
       }),
     );
     band();
-    expect(await screen.findByText('On here')).toBeVisible();
+    expect(await screen.findByText('Live')).toBeVisible();
     expect(
       screen.getByText(
         '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
@@ -185,7 +206,7 @@ describe('the Bots band on the project page', () => {
     expect(went()).toEqual({ kind: 'bot-try', botId: 'triage' });
     await click('Open');
     expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
-    await click('All bots and runs');
+    await click('All bots');
     expect(went()).toEqual({ kind: 'bots' });
   });
 
@@ -263,543 +284,6 @@ describe('a GitHub project', () => {
       ['triage', 3, undefined, 'api'],
     ]);
   });
-
-  it('says GitHub and issue, and names the repository of each run', async () => {
-    github();
-    open(
-      botsView({
-        provider: 'github',
-        runs: [
-          botRow({ id: 'a', itemId: 3, repo: 'web', itemTitle: 'Web three' }),
-          botRow({ id: 'b', itemId: 3, repo: 'api', itemTitle: 'Api three' }),
-        ],
-      }),
-      new Error('offline'),
-    );
-    render(<BotsScreen />);
-    expect(await screen.findByText('web#3')).toBeVisible();
-    expect(screen.getByText('api#3')).toBeVisible();
-    expect(
-      screen.getByText(/Could not ask GitHub what your colleagues/),
-    ).toBeVisible();
-  });
-});
-
-describe('the Bots page', () => {
-  it('the four facts, nothing waiting, the bot and the runs of every computer', async () => {
-    open(
-      botsView({
-        runs: [
-          botRow({ startedAt: at(9, 11), endedAt: at(9, 12) }),
-          botRow({
-            id: 'r0',
-            itemId: 413,
-            itemTitle: 'Show the export size',
-            outcome: 'failed',
-            reason: 'Could not post the comment',
-            size: null,
-            risk: null,
-            startedAt: at(8, 0),
-            endedAt: at(8, 1),
-          }),
-        ],
-      }),
-      botTeam({
-        claims: [
-          {
-            itemId: 418,
-            title: 'Export fails',
-            by: 'Anna Peeters',
-            since: at(9, 41),
-          },
-        ],
-        triaged: [
-          {
-            itemId: 415,
-            title: 'Retry export uploads on a 503',
-            by: 'Bram Claes',
-            at: at(7, 0),
-            size: 's',
-            risk: 'low',
-          },
-          // This computer's own run, as Azure DevOps has it: shown once.
-          {
-            itemId: 417,
-            title: 'Rotate',
-            by: 'Dries Hoebeke',
-            at: at(9, 12),
-            size: 'm',
-            risk: 'high',
-          },
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    const now = await screen.findByRole('region', { name: 'Now' });
-    expect(
-      within(now).getByText('Takes work while Shellie is open'),
-    ).toBeVisible();
-    expect(
-      within(now).getByText('41 200 of 500 000 tokens · €0.15'),
-    ).toBeVisible();
-    expect(within(now).getByText('3 computers take work')).toBeVisible();
-    expect(within(now).getByText('you, Anna and Bram')).toBeVisible();
-    expect(
-      await within(now).findByText('Anna’s computer is triaging #418'),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole('region', { name: 'Waiting for you' }),
-    ).toBeNull();
-    // The crew: a card a bot, which opens the bot.
-    const crew = screen.getByRole('region', { name: 'The crew' });
-    expect(within(crew).getByText('On here')).toBeVisible();
-    // Failed and This computer can be picked; one bot needs no chip of its own.
-    const show = screen.getByRole('group', { name: 'Show' });
-    expect(
-      within(show)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['All', 'Failed', 'This computer']);
-
-    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
-    expect(
-      rows.map((r) => within(r).getAllByRole('cell')[2].textContent),
-    ).toEqual([
-      'Anna’s computer',
-      'This computer',
-      'This computer',
-      'Bram’s computer',
-    ]);
-    expect(within(rows[0]).getByText('Triaging…')).toBeVisible();
-    expect(within(rows[1]).getByText('risk-high')).toHaveClass('tag-red');
-    expect(within(rows[1]).getByText('9k')).toBeVisible();
-    expect(
-      within(rows[2]).getByText('Could not post the comment'),
-    ).toBeVisible();
-    expect(within(rows[3]).getByText('size-s')).toBeVisible();
-
-    await userEvent.click(within(rows[3]).getByRole('button'));
-    expect(went()).toEqual({ kind: 'bot-run', itemId: 415 });
-    expect(within(rows[2]).getByRole('img', { name: 'Failed' })).toBeVisible();
-    expect(within(rows[3]).getByRole('img', { name: 'Posted' })).toBeVisible();
-    await userEvent.click(within(rows[1]).getByRole('button'));
-    expect(went()).toEqual({ kind: 'bot-run', runId: 'r1' });
-
-    await userEvent.click(within(show).getByRole('button', { name: 'Failed' }));
-    expect(
-      within(screen.getByRole('table')).getAllByRole('row').slice(1),
-    ).toHaveLength(1);
-    await userEvent.click(within(crew).getByRole('button', { name: /Triage/ }));
-    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
-  });
-
-  it('gives a failed item to the bots again', async () => {
-    const api = open(
-      botsView({
-        runs: [botRow({ outcome: 'failed', reason: 'No report', itemId: 413 })],
-      }),
-      botTeam(),
-      { 'bot:retry': () => undefined },
-    );
-    render(<BotsScreen />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Try again' }),
-    );
-    expect(callsOf(api.calls, 'bot:retry')).toEqual([[413, 'triage', null]]);
-  });
-
-  it('does not offer Try again on a failed run that a newer one took care of', async () => {
-    const failed = { outcome: 'failed' as const, reason: 'No report' };
-    open(
-      botsView({
-        runs: [
-          botRow({ id: 'n', itemId: 413 }),
-          botRow({ id: 'w', itemId: 413, repo: 'web', ...failed }),
-          botRow({ id: 'o', itemId: 413, ...failed }),
-          botRow({ id: 'g', itemId: 414, ...failed }),
-        ],
-        // Working again on 414, before its run has a row.
-        running: {
-          runId: null,
-          botId: 'triage',
-          itemId: 414,
-          itemTitle: null,
-          startedAt: null,
-          kind: 'run',
-          step: null,
-        },
-      }),
-    );
-    render(<BotsScreen />);
-    // Only web#413 is left to try.
-    expect(
-      await screen.findAllByRole('button', { name: 'Try again' }),
-    ).toHaveLength(1);
-  });
-
-  it('a long title is cut on its own; the number beside it stays whole', async () => {
-    const long =
-      'Rotate the storage keys without downtime for every customer in the west region';
-    open(botsView({ runs: [botRow({ itemId: 388, itemTitle: long })] }));
-    render(<BotsScreen />);
-    const title = await screen.findByText(long);
-    expect(title).toHaveClass('bot-run-title');
-    expect(title.closest('button')).toHaveAttribute('title', long);
-    expect(within(title.closest('button')!).getByText('#388')).not.toHaveClass(
-      'bot-run-title',
-    );
-  });
-
-  it('a failed build has no Try again: the build stays marked, a try is the way', async () => {
-    open(
-      botsView({
-        bots: [fixerCard()],
-        runs: [
-          botRow({
-            outcome: 'failed',
-            reason: 'The bot handed back no report',
-            itemId: buildKey(31),
-            botId: 'ci-fixer',
-          }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText('The bot handed back no report'),
-    ).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-  });
-
-  it('Azure DevOps cannot be asked: this computer’s runs and one quiet line', async () => {
-    open(botsView(), new Error('offline'));
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(
-        'Could not ask Azure DevOps what your colleagues’ computers did. These are this computer’s runs.',
-      ),
-    ).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(2);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('at this computer’s limit for all projects: one line in the strip, and the tile shows both limits', async () => {
-    open(
-      botsView({
-        wait: 'computer-limit',
-        computer: { tokens: 1_004_000, perDay: 1_000_000 },
-      }),
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(
-        'This computer reached its daily limit for all projects. The bots start again tomorrow.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByText('41 200 of 500 000 tokens · €0.15')).toBeVisible();
-    expect(
-      screen.getByText(
-        'all projects on this computer: 1 004 000 of 1 000 000 tokens',
-      ),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: 'Change the limit' }),
-    ).toBeVisible();
-  });
-
-  it('pauses for the whole team, quietly beside the pause here, with a reason in a line', async () => {
-    const api = open(botsView(), botTeam(), {
-      'bot:teamPause': () => undefined,
-    });
-    render(<BotsScreen />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Pause for the whole team…' }),
-    );
-    const why = screen.getByRole('textbox', {
-      name: 'Why, in a line, if you like. Your colleagues see it.',
-    });
-    await userEvent.type(why, 'The reviewer posts twice');
-    await click('Pause for everyone');
-    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([
-      [{ reason: 'The reviewer posts twice' }],
-    ]);
-    // It sits in the This computer tile, not the header; Escape closes the reason.
-    const header = screen.getByRole('button', {
-      name: 'Change setup',
-    }).parentElement!;
-    expect(
-      within(header).queryByRole('button', {
-        name: 'Pause for the whole team…',
-      }),
-    ).toBeNull();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Pause for the whole team…' }),
-    );
-    expect(
-      screen.getByRole('textbox', { name: /Why, in a line/ }),
-    ).toHaveFocus();
-    await userEvent.keyboard('{Escape}');
-    expect(
-      screen.queryByRole('region', { name: 'Pause for the whole team' }),
-    ).toBeNull();
-  });
-
-  it('paused for the whole team: who, when and why, and anyone may resume for everyone', async () => {
-    const at = new Date();
-    at.setHours(14, 2, 0, 0);
-    const api = open(
-      botsView({
-        wait: 'team-paused',
-        teamPause: {
-          by: 'Anna Peeters',
-          at: at.toISOString(),
-          reason: 'The reviewer posts twice.',
-          me: false,
-        },
-      }),
-      botTeam(),
-      { 'bot:teamPause': () => undefined },
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(
-        'Paused for the whole team by Anna, today 14:02. The reviewer posts twice.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByText('Paused for the whole team')).toBeVisible();
-    // No second way to pause while paused.
-    expect(screen.queryByText('Pause for the whole team…')).toBeNull();
-    await click('Resume for everyone');
-    expect(callsOf(api.calls, 'bot:teamPause')).toEqual([[null]]);
-  });
-
-  it('paused for the whole team on a computer that runs no bots: still said, still resumable', async () => {
-    open(
-      botsOff({
-        teamPause: { by: '', at: '', reason: null, me: false },
-      }),
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText('Paused for the whole team by a colleague.'),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: 'Resume for everyone' }),
-    ).toBeVisible();
-  });
-
-  it('a bot in shadow: a quiet tag on its card, its shadow runs, and runs marked as such', async () => {
-    open(
-      botsView({
-        bots: [
-          botCard(),
-          guardCard({
-            bot: { ...guardCard().bot, shadow: true },
-            shadowRuns: 2,
-          }),
-        ],
-        runs: [
-          botRow({
-            id: 'sh1',
-            botId: 'scope-guard',
-            outcome: 'tried',
-            shadow: true,
-            size: null,
-            risk: null,
-          }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    const crew = await screen.findByRole('region', { name: 'The crew' });
-    expect(within(crew).getByText('In shadow')).toBeVisible();
-    expect(
-      within(crew).getByText('2 runs in shadow on this computer'),
-    ).toBeVisible();
-    const runs = screen.getByRole('region', { name: 'Runs' });
-    expect(within(runs).getByText('In shadow, nothing posted')).toBeVisible();
-    // Nothing of it waits for anyone.
-    expect(
-      screen.queryByRole('region', { name: 'Waiting for you' }),
-    ).toBeNull();
-  });
-
-  it('pauses and carries on', async () => {
-    const api = open(botsView(), botTeam(), {
-      'bot:pause': () => defaultBots(),
-    });
-    render(<BotsScreen />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Pause on this computer' }),
-    );
-    expect(callsOf(api.calls, 'bot:pause')).toEqual([[true]]);
-  });
-
-  it('paused: says so and offers to carry on, twice', async () => {
-    open(botsView({ settings: { ...botsView().settings, paused: true } }));
-    render(<BotsScreen />);
-    expect(await screen.findByText('Paused on this computer.')).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Carry on' })).toHaveLength(2);
-  });
-
-  it('what waits for you: a tick and a switch-off, each with its way out', async () => {
-    open(
-      botsView({
-        off: 'Another model answered than the one you chose',
-        bots: [botCard({ state: 'needs-tick' })],
-      }),
-    );
-    render(<BotsScreen />);
-    const waits = await screen.findByRole('region', {
-      name: 'Waiting for you',
-    });
-    expect(
-      within(waits).getByText(
-        'Switched off on this computer: another model answered.',
-      ),
-    ).toBeVisible();
-    expect(
-      within(waits).getByText(
-        'The run was thrown away and nothing was posted.',
-      ),
-    ).toBeVisible();
-    expect(
-      within(waits).getByText('Triage waits for your tick.'),
-    ).toBeVisible();
-    await userEvent.click(
-      within(waits).getByRole('button', { name: 'Read its job' }),
-    );
-    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
-  });
-
-  it('the brain is gone while bots are on: says so and keeps this computer’s runs', async () => {
-    open(botsView({ brain: null, bots: [], runs: [botRow()] }));
-    render(<BotsScreen />);
-    const now = await screen.findByRole('region', { name: 'Now' });
-    expect(within(now).getByText('Takes no work')).toBeVisible();
-    expect(within(now).getByText('the project has no brain')).toBeVisible();
-    expect(
-      screen.getAllByText(
-        'Bots are on here, but the project has no brain any more.',
-      )[0],
-    ).toBeVisible();
-    expect(screen.queryByText('Takes work while Shellie is open')).toBeNull();
-    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(
-      2,
-    );
-    expect(screen.queryByText(/kept in the project’s brain/)).toBeNull();
-    expect(
-      screen.getByText(/and this one has none yet/, { selector: '.bots-sub' }),
-    ).toBeVisible();
-  });
-
-  it('a brain from a newer Shellie: says to update, and offers no new brain', async () => {
-    open(botsView({ brain: null, brainOutdated: true, bots: [] }));
-    render(<BotsScreen />);
-    expect(
-      (
-        await screen.findAllByText('The project’s brain needs a newer Shellie.')
-      )[0],
-    ).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'New brain' })).toBeNull();
-    expect(
-      screen.getByText('the project’s brain needs a newer Shellie'),
-    ).toBeVisible();
-  });
-
-  it('not switched on here: what bots are, one way in, no zeros and no pause', async () => {
-    open(
-      botsOff({
-        bots: [
-          botCard({
-            state: 'not-on',
-            week: { posted: 0, failed: 0, highRisk: 0, tokens: 0, eur: null },
-          }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(
-        'Bots read new work items, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByText('They run on 2 other computers.')).toBeVisible();
-    // No tiles with nothing in them, no empty runs table.
-    expect(screen.queryByText('Does not take work')).toBeNull();
-    expect(screen.queryByText(/tokens/)).toBeNull();
-    expect(screen.queryByText(/0 runs/)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Runs' })).toBeNull();
-    expect(screen.queryByText('Nothing on this computer this week')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Pause/ })).toBeNull();
-    // The crew and its offer stay: what a person needs to decide.
-    expect(
-      screen.getByRole('button', { name: 'Add Brain keeper to the crew' }),
-    ).toBeVisible();
-    const way = screen.getAllByRole('button', {
-      name: 'Let this computer run them',
-    });
-    expect(way).toHaveLength(1);
-    await userEvent.click(way[0]);
-    expect(went()).toEqual({ kind: 'bot-setup' });
-  });
-
-  it('no brain: what bots are and the one way on, nothing counted', async () => {
-    open(botsOff({ brain: null, bots: [], addable: [], making: null }));
-    render(<BotsScreen />);
-    expect(await screen.findByText(/^Bots read new work items/)).toBeVisible();
-    expect(screen.queryByText(/tokens|0 runs|0 bots/)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'The crew' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'New brain' })).toBeVisible();
-  });
-
-  it('a brain and no bot yet: the crew’s offers are the way on, with no count', async () => {
-    open(botsView({ bots: [], runs: [], addable: ['triage', 'pr-reviewer'] }));
-    render(<BotsScreen />);
-    expect(await screen.findByText(/^Bots read new work items/)).toBeVisible();
-    const crew = screen.getByRole('region', { name: 'The crew' });
-    expect(
-      within(crew).getByRole('button', { name: 'Add Triage to the crew' }),
-    ).toBeVisible();
-    expect(within(crew).queryByText(/0 bots/)).toBeNull();
-    expect(screen.queryByText(/tokens/)).toBeNull();
-  });
-
-  it('a run that is going on this computer shows its step as it changes', async () => {
-    const api = open(
-      botsView({
-        running: {
-          runId: 'r2',
-          botId: 'triage',
-          itemId: 418,
-          itemTitle: 'Export fails',
-          startedAt: at(9, 41),
-          kind: 'run',
-          step: null,
-        },
-      }),
-      botTeam(),
-      { 'bot:stop': () => undefined },
-    );
-    render(<BotsScreen />);
-    expect(await screen.findByText('Triaging #418')).toBeVisible();
-    expect(screen.getByText('since 09:41')).toBeVisible();
-    const card = within(
-      screen.getByRole('region', { name: 'The crew' }),
-    ).getByRole('button', { name: /Triage/ });
-    expect(within(card).getByText('Working')).toBeVisible();
-    expect(within(card).getByText('Working on #418')).toBeVisible();
-    act(() =>
-      api.emit('bot:progress', {
-        project: P,
-        runId: 'r2',
-        step: 'Searching the brain',
-      }),
-    );
-    expect(await screen.findByText('Searching the brain')).toBeVisible();
-    await click('Stop');
-    expect(callsOf(api.calls, 'bot:stop')).toEqual([[]]);
-  });
 });
 
 describe('a bot', () => {
@@ -817,7 +301,7 @@ describe('a bot', () => {
     expect(
       await screen.findByRole('heading', { name: 'Triage' }),
     ).toBeVisible();
-    expect(screen.getByText('On here')).toBeVisible();
+    expect(screen.getByText('Live', { selector: '.tag' })).toBeVisible();
     // The job as it is written: its blank line kept, and markup in it is text.
     expect(screen.getByRole('article', { name: 'The job' })).toHaveTextContent(
       'Rate it. <b>Plainly</b>.',
@@ -969,25 +453,6 @@ describe('a bot', () => {
     expect(callsOf(again.calls, 'bot:botOff')).toEqual([['triage', false]]);
   });
 
-  it('a bot that cannot look for work says why, on its page and its card', async () => {
-    const view = botsView({
-      bots: [botCard({ lookFailed: 'needs Build: Read' })],
-    });
-    open(view);
-    const { unmount } = render(<BotScreen botId="triage" />);
-    expect(
-      await screen.findByText(
-        'It cannot look for work on this computer: needs Build: Read. The other bots carry on.',
-      ),
-    ).toBeVisible();
-    unmount();
-    open(view);
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText('Cannot look for work: needs Build: Read'),
-    ).toBeVisible();
-  });
-
   it('picks its own agent on its page, for this computer only', async () => {
     const own = 'claude-code:sonnet';
     const api = open(
@@ -1018,39 +483,6 @@ describe('a bot', () => {
     ]);
   });
 
-  it('a bot held for good is not shown as on: the Bots page and the project band lead to it', async () => {
-    const held = botCard({
-      hold: { why: 'agent-off', reason: 'No usage left' },
-    });
-    const view = botsView({ bots: [held, keeperCard()] });
-    open(view);
-    const { unmount } = render(<BotsScreen />);
-    const waits = await screen.findByRole('region', {
-      name: 'Waiting for you',
-    });
-    expect(
-      within(waits).getByText('Triage cannot start on this computer now.'),
-    ).toBeVisible();
-    const crew = screen.getByRole('region', { name: 'The crew' });
-    const card = within(crew).getByRole('button', { name: /Triage/ });
-    expect(within(card).getByText('Choose an agent')).toBeVisible();
-    expect(within(card).queryByText('On here')).toBeNull();
-    expect(
-      within(card).getByText(/was switched off here after failing/),
-    ).toBeVisible();
-    await userEvent.click(
-      within(waits).getByRole('button', { name: 'Open its page' }),
-    );
-    expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
-    unmount();
-    open(view);
-    render(<BotsBand connection={activateProject()} />);
-    expect(await screen.findByText('Choose an agent')).toBeVisible();
-    expect(
-      screen.getByText('Triage cannot start on this computer now.'),
-    ).toBeVisible();
-  });
-
   it('a held bot says on its page why it waits; one that is off here does not', async () => {
     const held = botCard({
       hold: { why: 'bot-limit', reason: 'This bot’s daily limit is used up' },
@@ -1069,18 +501,88 @@ describe('a bot', () => {
     expect(screen.queryByText(/It waits:/)).toBeNull();
   });
 
-  it('a bot that is not for some repositories says which, not that it cannot look', async () => {
-    const notFor = "Not for web: this repository's wiki has no pages yet.";
-    const view = botsView({ bots: [botCard({ notFor })] });
-    open(view);
+  it('a bot that cannot look for work, or not in every repository, says why', async () => {
+    open(botsView({ bots: [botCard({ lookFailed: 'needs Build: Read' })] }));
     const { unmount } = render(<BotScreen botId="triage" />);
-    expect(await screen.findByText(notFor)).toBeVisible();
-    expect(screen.queryByText(/cannot look for work/i)).toBeNull();
+    expect(
+      await screen.findByText(
+        'It cannot look for work on this computer: needs Build: Read. The other bots carry on.',
+      ),
+    ).toBeVisible();
     unmount();
-    open(view);
-    render(<BotsScreen />);
+    const notFor = "Not for web: this repository's wiki has no pages yet.";
+    open(botsView({ bots: [botCard({ notFor })] }));
+    render(<BotScreen botId="triage" />);
     expect(await screen.findByText(notFor)).toBeVisible();
     expect(screen.queryByText(/cannot look for work/i)).toBeNull();
+  });
+
+  const allow = async () => {
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: /I have read/ }),
+    );
+    return screen.getByRole('button', { name: 'Let it run here' });
+  };
+  it('where bots are off, its OK turns them on for this bot alone', async () => {
+    const own = { own: MODEL, model: MODEL };
+    const api = open(
+      botsOff({ bots: [botCard({ state: 'not-on', agent: own })] }),
+      botTeam(),
+      { 'bot:switchOn': () => defaultBots() },
+    );
+    render(<BotScreen botId="triage" />);
+    const go = await allow();
+    expect(
+      screen.getByText(
+        'Bots are off on this computer: your OK turns them on here.',
+      ),
+    ).toBeVisible();
+    await userEvent.click(go);
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
+      [{ triage: botSeen(botCard().bot) }],
+    ]);
+    expect(callsOf(api.calls, 'bot:accept')).toEqual([]);
+  });
+
+  it('it names the bots that start again with it, also when Shellie switched them off', async () => {
+    const api = open(
+      botsView({
+        off: 'Azure DevOps refused the token',
+        bots: [
+          botCard(),
+          guardCard(),
+          fixerCard({ state: 'off-here' }),
+          keeperCard({ state: 'needs-tick' }),
+        ],
+      }),
+      botTeam(),
+      { 'bot:switchOn': () => defaultBots() },
+    );
+    render(<BotScreen botId="keeper" />);
+    const go = await allow();
+    expect(
+      screen.getByText(/Triage and Scope guard start again too\./),
+    ).toBeVisible();
+    await userEvent.click(go);
+    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
+      [{ keeper: botSeen(keeperCard().bot) }],
+    ]);
+  });
+
+  it('where bots are off it needs an agent first', async () => {
+    open(botsOff());
+    render(<BotScreen botId="triage" />);
+    expect(await allow()).toBeDisabled();
+    expect(screen.getByText(/^Choose its agent first/)).toBeVisible();
+  });
+
+  it('an allowed bot where bots are off leads to the Bots page, which turns them on', async () => {
+    open(botsOff({ bots: [botCard({ state: 'not-on', allowed: true })] }));
+    render(<BotScreen botId="triage" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'See how to turn bots on' }),
+    );
+    expect(went()).toEqual({ kind: 'bots' });
   });
 
   it('a changed bot waits for its tick while the others keep running', async () => {
@@ -1160,16 +662,6 @@ describe('a bot', () => {
     ).toBeVisible();
   });
 });
-
-const agentsFound = (opencode: boolean) => {
-  const here = { found: true, version: '1', path: '/usr/local/bin/x' };
-  const gone = { found: false, version: null, path: null };
-  return {
-    checkedAt: '2026-12-05T10:00:00.000Z',
-    agents: { claude: here, copilot: gone, opencode: opencode ? here : gone },
-    shell: { label: 'zsh' },
-  };
-};
 
 describe('asking for a change to a bot', () => {
   // What was typed in a box is kept across pages: not across tests.
@@ -1506,395 +998,6 @@ describe('asking for a change to a bot', () => {
       await screen.findByText('Stopped. Nothing was changed.'),
     ).toBeVisible();
     expect(screen.getByRole('button', { name: 'Ask again' })).toBeVisible();
-  });
-});
-
-describe('switching on', () => {
-  const setup = (view: BotsView, extra: Extra = {}) =>
-    open(view, botTeam(), {
-      'agents:opencodeModels': () => [MODEL, 'opencode/other'],
-      'agents:detect': () => agentsFound(true),
-      ...extra,
-    });
-
-  it('nothing set up: Switch on waits for a tested model and the tick', async () => {
-    const api = setup(botsOff(), {
-      'bot:test': () => ({ ok: true }),
-      'bot:switchOn': () => defaultBots(),
-    });
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByRole('heading', {
-        name: 'Let this computer run Fenix Logistics’s bots',
-      }),
-    ).toBeVisible();
-    const on = screen.getByRole('button', { name: 'Switch on' });
-    expect(on).toBeDisabled();
-    expect(
-      screen.getByText('Triage has no agent yet. Choose a model in step 1.'),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: 'Try Triage first' }),
-    ).toBeDisabled();
-    expect(
-      screen.getByText('a day · bots take no new item after it is reached'),
-    ).toBeVisible();
-    expect(screen.queryByText(/dream is stopped/)).toBeNull();
-    for (const h of ['Agent and model', 'Limit a day', 'When', 'In your name'])
-      expect(screen.getByRole('heading', { name: h })).toBeVisible();
-    expect(screen.getByText('Dries Hoebeke', { exact: false })).toBeVisible();
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: 'Agent' }),
-      'opencode',
-    );
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: /Model/ }),
-      MODEL,
-    );
-    expect(callsOf(api.calls, 'bot:test')).toEqual([[MODEL]]);
-  });
-
-  it('offers euros while no bot is on here, and says no cost before a model is chosen', async () => {
-    setup(botsOff());
-    render(<BotSetupScreen />);
-    await screen.findByRole('heading', { name: 'Limit a day' });
-    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
-    expect(screen.queryByText(/Not available/)).toBeNull();
-    expect(screen.queryByText(/cost about/)).toBeNull();
-  });
-
-  it('a tested model with three or more priced runs here says what a run cost on average', async () => {
-    setup(
-      botsOff({
-        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
-        modelCost: { runs: 4, eur: 0.034 },
-      }),
-    );
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByText(
-        /Runs with this model cost about €0\.03 on this computer so far \(4 runs\)\./,
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
-  });
-
-  it('tested and ticked: switches on and goes to the Bots page', async () => {
-    const api = setup(
-      botsOff({
-        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
-      }),
-      { 'bot:switchOn': () => defaultBots() },
-    );
-    render(<BotSetupScreen />);
-    const on = await screen.findByRole('button', { name: 'Switch on' });
-    expect(await screen.findByText('Tested, ready')).toBeVisible();
-    expect(
-      screen.getByText(/If one ever does, the bots on that model stop here/),
-    ).toBeVisible();
-    expect(on).toBeDisabled();
-    await userEvent.click(
-      screen.getByRole('checkbox', {
-        name: 'I have read what these bots may do in my name.',
-      }),
-    );
-    expect(on).toBeEnabled();
-    await userEvent.click(on);
-    await waitFor(() => expect(went()).toEqual({ kind: 'bots' }));
-    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
-      [{ triage: botSeen(botCard().bot) }],
-    ]);
-  });
-
-  it('switched off by Shellie: switches on again for the bots that were allowed before', async () => {
-    const api = setup(botsView({ off: 'Azure DevOps refused the token' }), {
-      'bot:switchOn': () => defaultBots(),
-    });
-    render(<BotSetupScreen />);
-    await screen.findByRole('button', { name: 'Switch on again' });
-    expect(screen.getByText(/Azure DevOps refused the token/)).toBeVisible();
-    await click('Switch on again');
-    await waitFor(() => expect(went()).toEqual({ kind: 'bots' }));
-    expect(callsOf(api.calls, 'bot:switchOn')).toEqual([[{}]]);
-  });
-
-  it('bots that run here have no Switch on again', async () => {
-    setup(botsView());
-    render(<BotSetupScreen />);
-    await screen.findByRole('button', { name: 'Switch off on this computer' });
-    expect(
-      screen.queryByRole('button', { name: 'Switch on again' }),
-    ).toBeNull();
-  });
-
-  it('the keyboard alone gets from the tick to Switch on', async () => {
-    const api = setup(
-      botsOff({
-        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
-      }),
-      { 'bot:switchOn': () => defaultBots() },
-    );
-    render(<BotSetupScreen />);
-    const tick = await screen.findByRole('checkbox', {
-      name: 'I have read what these bots may do in my name.',
-    });
-    tick.focus();
-    await userEvent.keyboard(' ');
-    await userEvent.tab();
-    expect(screen.getByRole('button', { name: 'Switch on' })).toHaveFocus();
-    await userEvent.keyboard('{Enter}');
-    await waitFor(() =>
-      expect(callsOf(api.calls, 'bot:switchOn')).toEqual([
-        [{ triage: botSeen(botCard().bot) }],
-      ]),
-    );
-  });
-
-  it('a refused switch-on stays on the page and says why', async () => {
-    setup(
-      botsOff({
-        settings: { ...defaultBots(), model: MODEL, testedModel: MODEL },
-      }),
-      {
-        'bot:switchOn': () => {
-          throw new Error(
-            "Error invoking remote method 'bot:switchOn': Error: Test the model first",
-          );
-        },
-      },
-    );
-    render(<BotSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: /I have read/ }),
-    );
-    await click('Switch on');
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Test the model first',
-    );
-    expect(went()).toEqual({ kind: 'bots' });
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeVisible();
-  });
-
-  it('a model that does not answer is not tested', async () => {
-    setup(botsOff(), {
-      'bot:test': () => ({ ok: false, message: `${MODEL} did not answer` }),
-    });
-    render(<BotSetupScreen />);
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: 'Agent' }),
-      'opencode',
-    );
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: /Model/ }),
-      MODEL,
-    );
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      `Not changed: ${MODEL} did not answer`,
-    );
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
-  });
-
-  it('nothing chosen: starts on Claude Code when it is here, with its three models', async () => {
-    const api = setup(botsOff(), {
-      'bot:test': () => ({ ok: true }),
-      'agents:detect': () => agentsFound(false),
-    });
-    render(<BotSetupScreen />);
-    const agent = await screen.findByRole('combobox', { name: 'Agent' });
-    await waitFor(() => expect(agent).toHaveValue('claude'));
-    expect(
-      within(agent).getByRole('option', { name: 'Claude Code' }),
-    ).toBeVisible();
-    expect(
-      within(agent).getByRole('option', { name: 'OpenCode (not found)' }),
-    ).toBeDisabled();
-    const model = screen.getByRole('combobox', { name: 'Model' });
-    expect(
-      within(model)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['Choose a model', 'Sonnet', 'Opus', 'Haiku']);
-    await userEvent.selectOptions(model, 'Sonnet');
-    expect(callsOf(api.calls, 'bot:test')).toEqual([['claude-code:sonnet']]);
-  });
-
-  it('a tested Claude Code model: ready, and looking at another agent changes nothing', async () => {
-    setup(
-      botsOff({
-        settings: {
-          ...defaultBots(),
-          model: 'claude-code:opus',
-          testedModel: 'claude-code:opus',
-        },
-        euroLimitOffered: true,
-      }),
-    );
-    render(<BotSetupScreen />);
-    expect(await screen.findByText('Tested, ready')).toBeVisible();
-    expect(
-      screen.getByText(
-        'Every run of a bot that follows this default is one call with this model, on your Claude Code licence.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue(
-      'claude-code:opus',
-    );
-    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: /I have read/ }),
-    );
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeEnabled();
-    // The bots go on with what is saved.
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: 'Agent' }),
-      'opencode',
-    );
-    expect(screen.queryByText('Tested, ready')).toBeNull();
-    expect(screen.getByRole('combobox', { name: 'Model' })).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeEnabled();
-  });
-
-  it('switches on without a default when every bot has its own model, and names one that has none', async () => {
-    const own = { own: MODEL, model: MODEL };
-    const none = { own: null, model: null };
-    const guard = guardCard({ state: 'not-on', agent: none });
-    setup(botsOff({ bots: [botCard({ state: 'not-on', agent: own }), guard] }));
-    const { unmount } = render(<BotSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: /I have read/ }),
-    );
-    expect(
-      screen.getByText(
-        'Scope guard has no agent yet. Choose a model in step 1.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeDisabled();
-    expect(
-      screen.getByRole('button', { name: 'Try Triage first' }),
-    ).toBeEnabled();
-    unmount();
-    // One that is off on this computer is not switched on, so it needs none.
-    setup(
-      botsOff({
-        bots: [
-          botCard({ state: 'not-on', agent: own }),
-          { ...guard, state: 'off-here' },
-        ],
-      }),
-    );
-    render(<BotSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('checkbox', { name: /I have read/ }),
-    );
-    expect(screen.getByRole('button', { name: 'Switch on' })).toBeEnabled();
-  });
-
-  it('euros not offered: says it of the bots, not of the default model', async () => {
-    setup(botsView({ settings: { ...botsView().settings } }));
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByText(
-        'Not available: a bot that is on here has no model with a price',
-      ),
-    ).toBeVisible();
-    expect(screen.queryByText(/no price for/)).toBeNull();
-  });
-
-  it('a limit in euros can still be lowered while a bot waits for a price', async () => {
-    const settings = {
-      ...botsView().settings,
-      limit: { kind: 'eur' as const, perDay: 5 },
-    };
-    const api = setup(botsView({ settings }), {
-      'bot:save': () => settings,
-    });
-    render(<BotSetupScreen />);
-    const euros = await screen.findByRole('textbox', { name: 'Euros a day' });
-    expect(euros).toHaveValue('5');
-    expect(screen.getByRole('radio', { name: 'Euros' })).toBeChecked();
-    expect(
-      screen.getByText(
-        'a day · a bot that is on here has no model with a price',
-      ),
-    ).toBeVisible();
-    await userEvent.clear(euros);
-    await userEvent.type(euros, '2{Enter}');
-    expect(callsOf(api.calls, 'bot:save')).toEqual([
-      [expect.objectContaining({ limit: { kind: 'eur', perDay: 2 } })],
-    ]);
-  });
-
-  it('saves when and mains power as they are changed', async () => {
-    const api = setup(botsView(), { 'bot:save': () => defaultBots() });
-    render(<BotSetupScreen />);
-    await userEvent.click(
-      await screen.findByRole('radio', { name: /Whenever Shellie is open/ }),
-    );
-    await userEvent.click(
-      screen.getByRole('checkbox', { name: 'Only on mains power' }),
-    );
-    expect(callsOf(api.calls, 'bot:save')).toEqual([
-      [
-        {
-          limit: { kind: 'tokens', perDay: 500_000 },
-          when: 'open',
-          mainsOnly: true,
-        },
-      ],
-      [
-        {
-          limit: { kind: 'tokens', perDay: 500_000 },
-          when: 'agents-idle',
-          mainsOnly: false,
-        },
-      ],
-    ]);
-  });
-
-  it('the limit for all projects sits under the project’s own, and is saved for the computer', async () => {
-    const api = setup(botsView(), { 'bot:computerLimit': () => 2_000_000 });
-    render(<BotSetupScreen />);
-    const field = await screen.findByRole('textbox', {
-      name: 'Tokens a day for all projects',
-    });
-    expect(field).toHaveValue('1 000 000');
-    await userEvent.clear(field);
-    await userEvent.type(field, '2000000{Enter}');
-    expect(api.calls.filter((c) => c.channel === 'bot:computerLimit')).toEqual([
-      { channel: 'bot:computerLimit', args: [2_000_000] },
-    ]);
-    await userEvent.clear(field);
-    await userEvent.type(field, 'lots{Enter}');
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Use whole numbers, grouped by three digits if at all: 1 000 000.',
-    );
-  });
-
-  it('already on: no tick, and a way to switch off', async () => {
-    const api = setup(botsView(), { 'bot:switchOff': () => defaultBots() });
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByRole('heading', { name: 'Bots run on this computer' }),
-    ).toBeVisible();
-    expect(screen.queryByRole('checkbox', { name: /I have read/ })).toBeNull();
-    await click('Switch off on this computer');
-    expect(callsOf(api.calls, 'bot:switchOff')).toEqual([[]]);
-  });
-
-  it('on, and the brain is gone: says what is missing', async () => {
-    setup(botsView({ brain: null, bots: [] }));
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByText('This project has no brain yet.'),
-    ).toBeVisible();
-  });
-
-  it('no brain: says what is missing', async () => {
-    setup(botsOff({ brain: null, bots: [] }));
-    render(<BotSetupScreen />);
-    expect(
-      await screen.findByText('This project has no brain yet.'),
-    ).toBeVisible();
   });
 });
 
@@ -2623,41 +1726,6 @@ describe('one run', () => {
   });
 });
 
-describe('the week on the Bots page', () => {
-  it('counts posted and failed runs a day for seven days, today last; tries are left out', () => {
-    const now = new Date(2026, 11, 6, 12);
-    const on = (day: number) => new Date(2026, 11, day, 9).toISOString();
-    const week = weekDays(
-      [
-        botRow({ startedAt: on(6) }),
-        botRow({ startedAt: on(6), outcome: 'failed' }),
-        botRow({ startedAt: on(4), outcome: 'tried' }),
-        botRow({ startedAt: on(30 - 31), outcome: 'posted' }),
-        botRow({ startedAt: on(1) }),
-      ],
-      now,
-    );
-    expect(week.map((d) => d.day)).toEqual([
-      'Mon',
-      'Tue',
-      'Wed',
-      'Thu',
-      'Fri',
-      'Sat',
-      'Sun',
-    ]);
-    expect(week.map((d) => [d.posted, d.failed])).toEqual([
-      [0, 0],
-      [1, 0],
-      [0, 0],
-      [0, 0],
-      [0, 0],
-      [0, 0],
-      [1, 1],
-    ]);
-  });
-});
-
 describe('the Brain keeper on the screens', () => {
   const withKeeper = (over: Partial<BotsView> = {}) =>
     botsView({
@@ -2669,217 +1737,6 @@ describe('the Brain keeper on the screens', () => {
       },
       ...over,
     });
-
-  it('a proposal waits with what would change, why and what it rests on', async () => {
-    open(withKeeper({ proposals: [keeperProposal()], questions: [] }));
-    render(<BotsScreen />);
-    const waiting = within(
-      await screen.findByRole('region', { name: 'Waiting for you' }),
-    );
-    // One thing waits: its row is open.
-    expect(
-      waiting.getByText('Brain keeper · a change to Orders'),
-    ).toBeVisible();
-    expect(waiting.getByRole('button', { name: 'Hide' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
-    const card = screen.getByRole('article', {
-      name: 'Proposal for wiki/orders.md',
-    });
-    const c = within(card);
-    expect(c.getByText(/Decided on the customer call/)).toBeVisible();
-    const diff = c.getByLabelText('What would change');
-    expect(diff.querySelector('del')?.textContent).toContain('every');
-    expect(diff.querySelector('ins')?.textContent).toContain('only');
-    const rests = within(c.getByRole('list', { name: 'What it rests on' }));
-    expect(rests.getByText(/We agreed: only lines/)).toBeVisible();
-    expect(rests.getByText('Tom Maes, on the work item')).toBeVisible();
-    expect(rests.getByText('Pull request 318')).toBeVisible();
-    expect(rests.getByText('shop/src/reorder.ts')).toBeVisible();
-    expect(
-      c.getByRole('link', { name: '#402 Reorder a past order' }),
-    ).toHaveAttribute('href', expect.stringContaining('/edit/402'));
-    expect(
-      waiting.getByText(
-        '1 thing waits for you · any colleague may answer the Brain keeper, the first answer counts',
-      ),
-    ).toBeVisible();
-  });
-
-  it('accept, accept as edited, and decline with a reason', async () => {
-    const api = open(withKeeper({ proposals: [keeperProposal()] }), botTeam(), {
-      'bot:proposal': () => 'ok',
-    });
-    render(<BotsScreen />);
-    await screen.findByRole('article', { name: /Proposal/ });
-    await click('Accept');
-    await click('Edit first');
-    const field = screen.getByLabelText(/The passage as it will be/);
-    await userEvent.clear(field);
-    await userEvent.type(field, 'Only orderable lines.');
-    await click('Accept as edited');
-    // In the app the card goes once the answer is in; here the fake keeps it.
-    await click('Cancel');
-    await click('Decline');
-    await userEvent.type(screen.getByLabelText(/Why not/), 'Not decided yet.');
-    await click('Decline it');
-    expect(callsOf(api.calls, 'bot:proposal')).toEqual([
-      ['p1', { accept: true }],
-      ['p1', { accept: true, after: 'Only orderable lines.' }],
-      ['p1', { accept: false, reason: 'Not decided yet.' }],
-    ]);
-  });
-
-  it('a proposal the page moved away from can only be declined', async () => {
-    open(withKeeper({ proposals: [keeperProposal({ fits: false })] }));
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(/The page changed since this was proposed/),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Edit first' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Decline' })).toBeEnabled();
-  });
-
-  it('an accept that comes back stale, or answered by a colleague, says so', async () => {
-    let answer: 'stale' | 'answered' = 'stale';
-    open(withKeeper({ proposals: [keeperProposal()] }), botTeam(), {
-      'bot:proposal': () => answer,
-    });
-    render(<BotsScreen />);
-    await screen.findByRole('article', { name: /Proposal/ });
-    await click('Accept');
-    expect(
-      await screen.findByText(/The page changed since this was proposed/),
-    ).toBeVisible();
-    answer = 'answered';
-    await click('Decline');
-    await click('Decline it');
-    expect(
-      await screen.findByText('A colleague answered it first.'),
-    ).toBeVisible();
-  });
-
-  it('a new page is shown as new', async () => {
-    open(
-      withKeeper({
-        proposals: [
-          keeperProposal({
-            before: '',
-            after: '# Reorder\n\nHow it works.',
-            page: 'wiki/reorder.md',
-            pageTitle: null,
-            section: null,
-          }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    const card = await screen.findByRole('article', { name: /Proposal/ });
-    expect(
-      screen.getByText('Brain keeper · a new page reorder.md'),
-    ).toBeVisible();
-    expect(card.querySelector('del')).toBeNull();
-  });
-
-  it('a question is answered, or set aside', async () => {
-    const api = open(withKeeper({ questions: [keeperQuestion()] }), botTeam(), {
-      'bot:question': () => 'ok',
-    });
-    render(<BotsScreen />);
-    const card = await screen.findByRole('article', { name: 'A question' });
-    expect(
-      within(card).getByText(/Does a quote that was never ordered/),
-    ).toBeVisible();
-    await click('Answer');
-    await userEvent.type(
-      screen.getByLabelText(/Your answer is kept/),
-      'For 30 days.',
-    );
-    await click('Save the answer');
-    await click('Cancel');
-    await click('Not a question for us');
-    expect(callsOf(api.calls, 'bot:question')).toEqual([
-      ['q1', { answer: 'For 30 days.' }],
-      ['q1', { dismiss: true }],
-    ]);
-  });
-
-  it('proposals show on a computer that runs no bots, and mark the left bar', async () => {
-    const view = botsOff({
-      bots: [botCard({ state: 'not-on' }), keeperCard({ state: 'not-on' })],
-      proposals: [keeperProposal()],
-    });
-    open(view);
-    render(<BotsScreen />);
-    expect(
-      await screen.findByRole('article', { name: /Proposal/ }),
-    ).toBeVisible();
-    expect(navMark(view)).toEqual({
-      kind: 'wait',
-      text: '',
-      note: '1 proposal for the brain waits for an answer',
-    });
-    expect(navMark(botsOff())?.kind).toBe('off');
-  });
-
-  it('a kind the project does not have is offered in the crew, and added for everyone', async () => {
-    const api = open(botsView(), botTeam(), { 'bot:add': () => undefined });
-    render(<BotsScreen />);
-    const crew = within(
-      await screen.findByRole('region', { name: 'The crew' }),
-    );
-    expect(crew.getByText('Not in the crew')).toBeVisible();
-    expect(
-      crew.getByText(/proposes what the brain should learn/),
-    ).toBeVisible();
-    await click('Add Brain keeper to the crew');
-    expect(callsOf(api.calls, 'bot:add')).toEqual([['keeper']]);
-  });
-
-  it('the keeper’s card and rows say what it did in its own words', async () => {
-    open(
-      withKeeper({
-        runs: [
-          botRow({
-            id: 'k1',
-            botId: 'keeper',
-            itemId: 402,
-            itemTitle: 'Reorder a past order',
-            size: null,
-            risk: null,
-            keeper: 'proposal',
-          }),
-          botRow({
-            id: 'k2',
-            botId: 'keeper',
-            itemId: 390,
-            itemTitle: 'Fix a typo',
-            size: null,
-            risk: null,
-            keeper: 'nothing',
-          }),
-          botRow({ id: 't1' }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    const crew = within(
-      await screen.findByRole('region', { name: 'The crew' }),
-    );
-    expect(
-      crew.getByText(
-        '7 closed items this week on this computer · 2 proposed · 1 asked · 4 already in the brain · 3 accepted, 1 declined so far · 212k tokens · €0.40',
-      ),
-    ).toBeVisible();
-    expect(crew.queryByText('Not in the crew')).toBeNull();
-    const runs = within(screen.getByRole('region', { name: 'Runs' }));
-    expect(runs.getByText('Proposed a change to the brain')).toBeVisible();
-    expect(runs.getByText('The brain already has it')).toBeVisible();
-    expect(runs.getAllByRole('img', { name: 'Done' })).toHaveLength(2);
-    expect(runs.getAllByRole('img', { name: 'Posted' })).toHaveLength(1);
-  });
 
   it('the keeper’s own page: what it may do, its proposals, and no try', async () => {
     useStore.setState({ screen: { kind: 'bot', botId: 'keeper' } });
@@ -2914,14 +1771,6 @@ describe('the Brain keeper on the screens', () => {
       ),
     ).toBeVisible();
   });
-
-  it('a keeper file from a newer Shellie is said, not hidden', async () => {
-    open(withKeeper({ keeperUnreadable: true }));
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText(/were written by a newer Shellie/),
-    ).toBeVisible();
-  });
 });
 
 describe('a bot made of blocks', () => {
@@ -2944,56 +1793,6 @@ describe('a bot made of blocks', () => {
       custom: { nothing: false, tags: ['scope-out'] },
       ...over,
     });
-
-  it('a ready-made bot the project does not have is offered in the crew, with what it does', async () => {
-    const api = open(
-      botsView({ addable: ['keeper', 'scope-guard'] }),
-      botTeam(),
-      { 'bot:add': () => undefined },
-    );
-    render(<BotsScreen />);
-    const crew = within(
-      await screen.findByRole('region', { name: 'The crew' }),
-    );
-    expect(crew.getAllByText('Not in the crew')).toHaveLength(2);
-    expect(crew.getByText(/says whether it fits/)).toBeVisible();
-    await click('Add Scope guard to the crew');
-    expect(callsOf(api.calls, 'bot:add')).toEqual([['scope-guard']]);
-  });
-
-  it('its card and rows say what it did in its own words', async () => {
-    open(
-      withGuard({
-        runs: [
-          guardRow(),
-          guardRow({
-            id: 'g2',
-            itemId: 432,
-            itemTitle: 'Fix a typo',
-            custom: { nothing: true, tags: [] },
-          }),
-          guardRow({
-            id: 'g3',
-            itemId: 433,
-            itemTitle: 'Reading',
-            outcome: 'running',
-            endedAt: null,
-            custom: null,
-          }),
-        ],
-      }),
-    );
-    render(<BotsScreen />);
-    const crew = within(
-      await screen.findByRole('region', { name: 'The crew' }),
-    );
-    expect(crew.getByText('Scope guard')).toBeVisible();
-    expect(crew.getByText(/says whether it fits/)).toBeVisible();
-    const runs = within(screen.getByRole('region', { name: 'Runs' }));
-    expect(runs.getByText('Tagged scope-out')).toBeVisible();
-    expect(runs.getByText('Nothing to say')).toBeVisible();
-    expect(runs.getByText('Reading…')).toBeVisible();
-  });
 
   it('its page says what it may do from its own blocks, and it can be tried', async () => {
     useStore.setState({ screen: { kind: 'bot', botId: 'scope-guard' } });
@@ -3022,42 +1821,6 @@ describe('a bot made of blocks', () => {
     expect(may.getByText('3 items checked')).toBeVisible();
     await click('Try it on an item');
     expect(went()).toEqual({ kind: 'bot-try', botId: 'scope-guard' });
-  });
-
-  it('the setup says what each bot may read and write, and offers a try of one that can be tried', async () => {
-    useStore.setState({ screen: { kind: 'bot-setup' } });
-    open(
-      botsOff({
-        bots: [
-          keeperCard({ state: 'not-on' }),
-          guardCard({ state: 'not-on' }),
-          botCard({ state: 'not-on' }),
-        ],
-      }),
-    );
-    render(<BotSetupScreen />);
-    const panel = within(
-      await screen.findByRole('complementary', { name: 'What you switch on' }),
-    );
-    expect(panel.getByText('May read the brain and work items.')).toBeVisible();
-    expect(
-      panel.getByText(
-        'May write one comment and set its tags (scope-in, scope-out, scope-unclear) on a new work item.',
-      ),
-    ).toBeVisible();
-    expect(
-      panel.getByText(
-        'May keep one proposal or question in the brain, and set one tag on a closed work item.',
-      ),
-    ).toBeVisible();
-    expect(
-      panel.getByText(
-        'May write one comment and three tags on a new work item.',
-      ),
-    ).toBeVisible();
-    expect(
-      panel.getByRole('button', { name: 'Try Scope guard first' }),
-    ).toBeVisible();
   });
 
   it('a draft that changes what the bot is made of says so, and what gives it more', async () => {
@@ -3393,19 +2156,6 @@ describe('a bot that starts on a pull request', () => {
     expect(screen.queryByText('pr-reviewer-checked')).toBeNull();
     expect(screen.queryByText('Tags added')).toBeNull();
   });
-
-  it('in the list of runs says what it left', async () => {
-    open(
-      withReviewer({
-        runs: [prRun()],
-      }),
-      botTeam(),
-    );
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText('A summary and 1 comment on lines'),
-    ).toBeVisible();
-  });
 });
 
 describe('a bot that starts on a merged pull request', () => {
@@ -3590,14 +2340,6 @@ describe('a bot that starts on a merged pull request', () => {
       screen.queryByRole('button', { name: 'Save it in the wiki' }),
     ).toBeNull();
   });
-
-  it('in the list of runs says what it changed', async () => {
-    open(withWikiKeeper({ runs: [wikiRun()] }), botTeam());
-    render(<BotsScreen />);
-    expect(
-      await screen.findByText('A change to the wiki page /Uploads'),
-    ).toBeVisible();
-  });
 });
 
 describe('a bot that starts on a failed build', () => {
@@ -3642,132 +2384,6 @@ describe('a bot that starts on a failed build', () => {
       screen.getByText('Change the pipeline, hooks or an agent’s settings'),
     ).toBeVisible();
     expect(screen.queryByText(/ci-fixer-checked/)).toBeNull();
-  });
-
-  it('a fix waits for you with its reason and its change, and is pushed to the pull request’s branch', async () => {
-    const { calls } = open(
-      withFixer({ fixes: [fixCard()], runs: [fixRun()] }),
-      botTeam(),
-      { 'bot:fix': () => ({ ok: true }) },
-    );
-    render(<BotsScreen />);
-    const card = within(
-      await screen.findByRole('article', { name: 'Fix for build 20261206.3' }),
-    );
-    expect(
-      screen.getByText(
-        'CI fixer · CI 20261206.3 failed at Run tests · a fix is ready',
-      ),
-    ).toBeVisible();
-    expect(card.getByText(/the loop stopped after two tries/)).toBeVisible();
-    expect(card.getByText(/tries < 3/)).toHaveClass('fix-add');
-    expect(card.getByText(/tries < 2/)).toHaveClass('fix-del');
-    // The file's name and the hunks: git's own header lines say nothing to a person.
-    expect(
-      card.getByText('src/upload.ts', { selector: '.fix-file' }),
-    ).toBeVisible();
-    expect(card.queryByText(/^diff --git|^index |^\+\+\+ b\//)).toBeNull();
-    expect(card.getByText(/pull request 9/)).toBeVisible();
-    expect(
-      card.getByText(
-        'Shellie did not build or test this fix; the next build will. It stays on this computer until you push it.',
-      ),
-    ).toBeVisible();
-    expect(screen.getByText('A fix waits for you')).toBeVisible();
-    await userEvent.click(
-      card.getByRole('button', { name: 'Push to feature/retry-uploads' }),
-    );
-    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'push']]);
-  });
-
-  it('a fix and the keeper’s asks still wait when their bots were removed', async () => {
-    const { calls } = open(
-      botsView({
-        bots: [],
-        fixes: [fixCard()],
-        proposals: [keeperProposal()],
-        questions: [keeperQuestion()],
-      }),
-      botTeam(),
-      { 'bot:fix': () => ({ ok: true }) },
-    );
-    render(<BotsScreen />);
-    const waiting = within(
-      await screen.findByRole('region', { name: 'Waiting for you' }),
-    );
-    expect(waiting.getByText(/^3 things wait for you/)).toBeVisible();
-    expect(
-      waiting.getByText(
-        'A bot · CI 20261206.3 failed at Run tests · a fix is ready',
-      ),
-    ).toBeVisible();
-    expect(waiting.getAllByText(/^Brain keeper · /)).toHaveLength(2);
-    await userEvent.click(waiting.getAllByRole('button', { name: 'Show' })[0]);
-    await userEvent.click(waiting.getByRole('button', { name: 'Discard' }));
-    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'discard']]);
-  });
-
-  it('a main branch’s fix is opened as a pull request, a refusal is said, and a stale one can only go', async () => {
-    const { calls } = open(
-      withFixer({
-        fixes: [
-          fixCard({ prId: null, branch: 'main' }),
-          fixCard({
-            runId: 'f2',
-            buildNumber: '20261206.4',
-            state: 'stale',
-            left: ['azure-pipelines.yml'],
-          }),
-        ],
-      }),
-      botTeam(),
-      {
-        'bot:fix': () => ({ ok: false, reason: 'The push was refused' }),
-      },
-    );
-    render(<BotsScreen />);
-    // Two wait: rows only, and a fix is pushed or opened only with its change open.
-    const waiting = within(
-      await screen.findByRole('region', { name: 'Waiting for you' }),
-    );
-    expect(waiting.getByText('2 things wait for you')).toBeVisible();
-    expect(screen.queryByRole('article')).toBeNull();
-    expect(
-      screen.queryByRole('button', { name: /Push|Open a pull/ }),
-    ).toBeNull();
-    const shows = waiting.getAllByRole('button', { name: 'Show' });
-    expect(shows[0]).toHaveAttribute('aria-expanded', 'false');
-    await userEvent.click(shows[0]);
-    const first = within(
-      screen.getByRole('article', { name: 'Fix for build 20261206.3' }),
-    );
-    await userEvent.click(
-      first.getByRole('button', { name: 'Open a pull request' }),
-    );
-    expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'open']]);
-    expect(await first.findByRole('alert')).toHaveTextContent(
-      'The push was refused',
-    );
-    expect(
-      waiting.getByText(
-        'CI fixer · CI 20261206.4 failed at Run tests · the branch moved since the fix',
-      ),
-    ).toBeVisible();
-    // One open at a time.
-    await userEvent.click(waiting.getByRole('button', { name: 'Show' }));
-    expect(
-      screen.queryByRole('article', { name: 'Fix for build 20261206.3' }),
-    ).toBeNull();
-    const stale = within(
-      screen.getByRole('article', { name: 'Fix for build 20261206.4' }),
-    );
-    expect(
-      stale.getByText('The branch moved since this fix was made.'),
-    ).toBeVisible();
-    expect(stale.getByText('azure-pipelines.yml')).toBeVisible();
-    expect(stale.queryByRole('button', { name: /Push|Open/ })).toBeNull();
-    await userEvent.click(stale.getByRole('button', { name: 'Discard' }));
-    expect(callsOf(calls, 'bot:fix').at(-1)).toEqual(['f2', 'discard']);
   });
 
   it('is tried on a failed build, and the fix it made is where to go', async () => {
@@ -3912,23 +2528,6 @@ describe('making a bot', () => {
       draft: { text, base: null, asks: [] },
     };
   };
-
-  it('the crew offers to make one, and shows a draft that waits', async () => {
-    useStore.setState({ screen: { kind: 'bots' } });
-    open(botsView({ making: blank() }));
-    const { unmount } = render(<BotsScreen />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Make a bot' }),
-    );
-    expect(useStore.getState().screen).toEqual({ kind: 'bot', botId: NEW_BOT });
-    unmount();
-    open(botsView({ making: drafted() }));
-    render(<BotsScreen />);
-    expect(await screen.findByText('Duplicate finder')).toBeVisible();
-    expect(
-      screen.getByRole('button', { name: 'Open your draft' }),
-    ).toBeVisible();
-  });
 
   it('asks one thing first: what should it do?', async () => {
     const asked: unknown[][] = [];
@@ -4124,8 +2723,10 @@ describe('making a bot', () => {
     );
     expect(how.getByText('Starts in shadow')).toBeVisible();
     expect(how.getByText('When a run goes wrong')).toBeVisible();
-    await userEvent.click(how.getByRole('button', { name: 'Change setup' }));
-    expect(went()).toEqual({ kind: 'bot-setup' });
+    await userEvent.click(
+      how.getByRole('button', { name: 'Change the limit' }),
+    );
+    expect(went()).toEqual({ kind: 'bots', panel: 'limit' });
   });
 
   it('picks the agent of the bot that is being made, and works without a default', async () => {
@@ -4223,15 +2824,6 @@ describe('the team this week', () => {
     did,
     unread,
     readAt: '2026-12-07T12:00:00.000Z',
-  });
-
-  it('opens from the team tile', async () => {
-    open(botsView());
-    render(<BotsScreen />);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'The team this week' }),
-    );
-    expect(went()).toEqual({ kind: 'bot-team' });
   });
 
   it('a list of what the bots did on every computer, with whose computer and a way to open each', async () => {

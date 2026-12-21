@@ -73,9 +73,9 @@ function HowItRuns({ project, view }: { project: string; view: BotsView }) {
           <button
             type="button"
             className="link"
-            onClick={() => go({ kind: 'bot-setup' })}
+            onClick={() => go({ kind: 'bots', panel: 'limit' })}
           >
-            Change setup
+            Change the limit
           </button>
         </span>
       </div>
@@ -92,8 +92,8 @@ function HowItRuns({ project, view }: { project: string; view: BotsView }) {
       <div className="bot-rail-row">
         <span className="bot-rail-label">When a run goes wrong</span>
         <span>
-          Nothing is written. The run is listed on the Bots page with its log
-          and the reason, and you can give it to the bot again from there.
+          Nothing is written. The run is listed on the bot&rsquo;s page with its
+          log and the reason, and you can give it to the bot again from there.
         </span>
       </div>
       <div className="bot-rail-row">

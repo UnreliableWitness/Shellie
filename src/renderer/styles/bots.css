@@ -1,4 +1,4 @@
-/* Bots: the band on the project page and the five bot pages. Tokens only. */
+/* Bots: the band on the project page and the bot pages. Tokens only. */
 .bots-body {
   display: flex;
   flex-direction: column;
@@ -68,6 +68,9 @@
   background: var(--muted);
   transform: translateY(-1px);
 }
+.bot-line.is-on .bot-dot {
+  background: var(--green);
+}
 .bot-line.is-work .bot-dot {
   background: var(--link);
 }
@@ -101,56 +104,200 @@
   margin-top: 10px;
 }
 
-/* The Bots page, top: how things stand now, then three tiles. */
-.bots-now {
+/* The Bots page. */
+.bots-here,
+.bots-none,
+.bot-how {
+  padding: 14px 16px;
+}
+.bots-here {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
 }
-.bot-strip {
-  padding: 12px 16px;
+.bots-here > .btn {
+  flex: none;
 }
-.bot-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 16px;
-}
-.bot-stat {
+.bots-here-lines {
+  flex: 1 1 380px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 16px;
-  min-width: 0;
 }
-.bot-stat-big {
-  font-size: 17px;
+.bots-here .bot-line > .btn {
+  flex: none;
+}
+/* Under the words of the lines, past their dot. */
+.bots-here-week {
+  padding-left: 16px;
+}
+.bots-none {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* The project's bots: the table scrolls in its own box when the window is narrow. */
+.bot-table-box {
+  overflow-x: auto;
+}
+.bot-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+}
+.bot-table th {
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.bot-table th:first-child {
+  width: 36%;
+}
+.bot-table :is(th, td):first-child {
+  padding-left: 16px;
+}
+.bot-table :is(th, td):last-child {
+  padding-right: 16px;
+}
+.bot-table td {
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+.bot-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bot-table .tag {
+  display: inline-block;
+  white-space: nowrap;
+}
+.bot-table-failed {
+  display: block;
+  white-space: nowrap;
+}
+/* The whole row opens the bot; the name is the button. */
+.bot-table tbody tr {
+  position: relative;
+}
+.bot-table tbody tr:has(.bot-table-open):hover {
+  background: var(--bg-hover);
+}
+.bot-table-open {
+  align-self: flex-start;
   font-weight: 600;
+  text-align: left;
 }
-.bot-stat-here {
+.bot-table-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.bot-table-bot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bot-table-words {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.bot-meter {
+.bot-table-now {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.bot-table-stop {
+  position: relative;
+  flex: none;
+  font-weight: 600;
+}
+
+/* Ready to add. */
+.bot-ready {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-ready-bot {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+}
+.bot-ready-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.bot-ready-words .link {
+  font-weight: 600;
+}
+
+/* How bots run on this computer: a column per setting, as many as the window has room for. */
+.bot-how > h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.bot-how-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.bot-how-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 24px 32px;
+  padding-top: 16px;
+}
+.bot-how-part {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.bot-how-part > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.bot-how-part > .bot-agent {
+  align-self: stretch;
+}
+.bot-how-line {
   display: block;
-  height: 6px;
-  margin: 4px 0;
-  border-radius: 3px;
-  background: var(--bg-selected);
-  overflow: hidden;
 }
-.bot-meter > span {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--series-1);
+.bot-how-toggle:focus-visible,
+.bot-how-part:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
-.bot-meter.is-full > span {
-  background: var(--warn);
-}
+
+/* Runs a day as bars. */
 .bot-week {
   display: flex;
   align-items: center;
@@ -253,50 +400,7 @@
   padding: 12px 14px 14px 58px;
 }
 
-/* A Bots page with nothing to count yet: what bots are, and the way on. */
-.bots-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 20px 22px;
-}
-.bots-empty p {
-  margin: 0;
-}
-.bots-empty-what {
-  font-size: 15px;
-}
-
-/* The crew: a card a bot, as many as the project has. */
-.bot-crew {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 16px;
-}
-.bot-card {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  border: 0;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  min-width: 0;
-}
-.bot-card:hover {
-  background: var(--btn-hover);
-}
-.bot-card.is-working {
-  outline: 1px solid var(--green);
-  outline-offset: -1px;
-}
-.bot-card-top {
-  display: flex;
-  gap: 14px;
-  padding: 16px 16px 12px;
-}
-/* The creature on a soft round ground in the kind's own colour. */
+/* A creature on a soft ground, where one is chosen. */
 .bot-face {
   flex: none;
   align-self: flex-start;
@@ -304,59 +408,12 @@
   border-radius: 50%;
   background: radial-gradient(
     circle at 50% 40%,
-    color-mix(in srgb, var(--face, var(--series-1)) 26%, transparent),
-    color-mix(in srgb, var(--face, var(--series-1)) 6%, transparent) 72%
+    color-mix(in srgb, var(--series-1) 26%, transparent),
+    color-mix(in srgb, var(--series-1) 6%, transparent) 72%
   );
 }
 .bot-face .bot-avatar {
   background: none;
-}
-.bot-face.is-puffer {
-  --face: var(--series-4);
-}
-.bot-face.is-angler {
-  --face: var(--series-7);
-}
-.bot-face.is-jelly {
-  --face: var(--series-5);
-}
-.bot-face.is-snail {
-  --face: var(--series-3);
-}
-.bot-face.is-crab {
-  --face: var(--series-2);
-}
-.bot-face.is-shrimp {
-  --face: var(--series-8);
-}
-.bot-face.is-seahorse {
-  --face: var(--series-6);
-}
-.bot-card-words {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.bot-card-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  font-weight: 600;
-  font-size: 15px;
-}
-.bot-card-name .tag {
-  font-weight: 400;
-}
-.bot-card-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
-  padding: 9px 16px;
-  border-top: 1px solid var(--line);
 }
 .bot-pulse {
   flex: none;
@@ -424,8 +481,7 @@
   animation: bot-pulse 1.6s ease-in-out infinite;
 }
 
-/* Keyboard focus: a clear ring on what the bot pages make clickable, cards and chips included. */
-.bot-card:focus-visible,
+/* Keyboard focus: a clear ring on what the bot pages make clickable, chips included. */
 .bot-filter:focus-visible,
 .bot-run-open:focus-visible,
 .bots .link:focus-visible {
@@ -743,26 +799,6 @@
   align-items: center;
   gap: 8px;
 }
-.bot-panel-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-.bot-panel-bot {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-.bot-panel-words {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.bot-panel-words .link {
-  align-self: flex-start;
-}
-
 /* Trying. */
 .bot-intro {
   margin: 0;
@@ -971,22 +1007,6 @@
   order: -1;
   margin-right: auto;
 }
-.card.bot-card-add {
-  cursor: default;
-  border: 1px dashed var(--line-strong);
-  box-shadow: none;
-  background: transparent;
-}
-.card.bot-card-add:hover {
-  background: transparent;
-}
-.bot-card-add .bot-card-foot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 /* A draft over the job: what saving would take out and put in. */
 .bot-job-diff del {
   color: var(--muted);
@@ -1321,15 +1341,9 @@
   padding-left: 23px;
 }
 
-/* Pausing the bots for the whole team: asked in place, under the header. */
+/* Pausing the bots for the whole team: asked in place. */
 .bot-team-pause {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-/* The team tile's way to what every computer's bots did: a quiet link, where the tile's words start. */
-.bot-stat-link {
-  align-self: flex-start;
-  text-align: left;
 }
