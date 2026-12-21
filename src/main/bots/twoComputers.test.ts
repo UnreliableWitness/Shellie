@@ -234,6 +234,7 @@ describe('two computers, one Azure DevOps', () => {
         tryFix: async () => ({ outcome: 'lost-claim', runId: null }),
         fixLook: async () => [],
         modelKnown: () => true,
+        modelPriced: () => true,
         hasRoom: () => true,
         agentWorking: () => false,
         onBattery: () => false,

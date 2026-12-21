@@ -25,7 +25,7 @@ const leftWords = (r: Room): string =>
 export const COMPUTER_USED_UP =
   'This computer’s daily limit for all projects is used up';
 /** Why a run did not start: the bot's own limit on this computer is reached. */
-export const BOT_USED_UP = "This bot's daily limit is used up";
+export const BOT_USED_UP = 'This bot’s daily limit is used up';
 
 /** How often a run's use is looked at while it goes. */
 const EVERY_MS = 10_000;
@@ -63,7 +63,7 @@ export async function withCeiling<T>(o: {
     {
       room: o.bot ?? null,
       usedUp: BOT_USED_UP,
-      stoppedAt: "this bot's daily limit",
+      stoppedAt: 'this bot’s daily limit',
     },
   ].filter((h): h is Held => h.room !== null);
   if (rooms.length === 0) return o.run(o.signal);

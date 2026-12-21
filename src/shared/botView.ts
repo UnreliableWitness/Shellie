@@ -17,7 +17,10 @@ export type BotWait =
   | 'no-brain'
   | 'no-bot'
   | 'needs-tick'
+  /** No bot that may run here has a model to run with. */
   | 'model-missing'
+  /** Every bot that may run here is held, and not all for want of a model (`BotHold`). */
+  | 'held'
   | 'computer-limit'
   | 'limit'
   | 'backing-off'
@@ -27,6 +30,19 @@ export type BotWait =
   | 'running'
   | 'nothing-new'
   | 'error';
+
+/**
+ * Why one bot starts nothing on this computer while the others may, in the order they are checked: no model that was
+ * tested, a model OpenCode does not list, its model switched off after failing, its model waiting an hour after
+ * failing twice, a model without a price under a limit in euros, and the bot's own limit for the day.
+ */
+export type BotHold =
+  | 'no-model'
+  | 'model-gone'
+  | 'agent-off'
+  | 'agent-waits'
+  | 'no-price'
+  | 'bot-limit';
 
 /** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
 export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';

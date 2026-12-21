@@ -372,6 +372,12 @@ export function nowLine(
         sub: 'Bots wait on this computer until a model is tested.',
         action: { kind: 'test-model', label: 'Test the model' },
       };
+    case 'held':
+      return {
+        tone: 'warn',
+        text: 'No bot can start on this computer now.',
+        sub: 'Each one waits for its own agent, model or limit.',
+      };
     case 'computer-limit':
       return {
         tone: 'warn',

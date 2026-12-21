@@ -200,7 +200,7 @@ describe('a run held to what is left of the day', () => {
       }),
     ).rejects.toEqual(
       new BotLimitReached(
-        "Stopped at this bot's daily limit: 150 000 tokens were left for this run",
+        'Stopped at this bot’s daily limit: 150 000 tokens were left for this run',
       ),
     );
   });
@@ -236,7 +236,7 @@ describe('a run held to what is left of the day', () => {
       const said = {
         project: /^Stopped at today’s limit: /,
         computer: /^Stopped at this computer’s daily limit for all projects: /,
-        bot: /^Stopped at this bot's daily limit: /,
+        bot: /^Stopped at this bot’s daily limit: /,
       }[which] as RegExp;
       const going = withCeiling({
         ...rooms,

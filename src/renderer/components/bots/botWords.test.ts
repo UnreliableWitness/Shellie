@@ -253,6 +253,13 @@ describe('how the bots are doing now, in the words of the boards', () => {
       'Waiting: a dream is running.',
     );
   });
+  it('every bot held for its own reason', () => {
+    expect(nowLine(botsView({ wait: 'held' }), null)).toEqual({
+      tone: 'warn',
+      text: 'No bot can start on this computer now.',
+      sub: 'Each one waits for its own agent, model or limit.',
+    });
+  });
   it('alone, or with a brain that is not shared', () => {
     const alone = botsView().runners.slice(0, 1);
     expect(nowLine(botsView({ runners: alone }), null)).toEqual({

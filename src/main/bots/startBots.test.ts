@@ -2,8 +2,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { botGrant, defaultBots, type BotsAll } from '../../shared/bots';
+import {
+  botGrant,
+  defaultBots,
+  renderBotPage,
+  type BotsAll,
+  type BotsSettings,
+} from '../../shared/bots';
+import { GitClient } from '../services/GitClient';
+import { commitFile, makeRepo } from '../test-helpers/gitRepo';
 import { BotStore } from './BotStore';
+import { BOT_USED_UP } from './ceiling';
 import { buildKey } from '../../shared/botFix';
 import { botRunsFor, botsDirOf, remoteRepoName, startBots } from './startBots';
 
@@ -173,6 +182,130 @@ describe('starting bots', () => {
     });
     await store.finish('c1', 'r2', { outcome: 'posted', sessionId: 'ses_2' });
     expect(runs.runOf('c1', 'ses_2')?.itemId).toBeNull();
+  });
+});
+
+describe('one bot’s own agent and limit', () => {
+  const MODEL = 'claude-code:haiku';
+  const c1 = (over: Partial<BotsSettings> = {}): BotsAll => ({
+    projects: {
+      c1: {
+        ...defaultBots(),
+        enabled: true,
+        model: MODEL,
+        testedModel: MODEL,
+        ...over,
+      },
+    },
+  });
+  it('says why one bot is held, with its own model’s failures, price and limit', async () => {
+    const s = await start();
+    const hold = (id: string) => s.holdOfBot('c1', { id }).hold;
+    bots = c1({ model: null, testedModel: null, agents: { a: MODEL } });
+    expect(hold('a')).toBeNull();
+    expect(hold('b')).toBe('no-model');
+    // OpenCode's list was not read yet.
+    bots = c1({ agents: { b: 'opencode/no-such-model' } });
+    expect(hold('b')).toBe('model-gone');
+    const listed = await start({
+      models: {
+        known: () => ['opencode/no-such-model'],
+        get: async () => null,
+      },
+    });
+    expect(listed.holdOfBot('c1', { id: 'b' })).toEqual({
+      hold: null,
+      reason: null,
+    });
+    bots = c1({
+      agents: { b: 'opencode/no-such-model' },
+      limit: { kind: 'eur', perDay: 2 },
+    });
+    // Claude's models are priced under their own names.
+    expect(listed.holdOfBot('c1', { id: 'a' }).hold).toBeNull();
+    expect(listed.holdOfBot('c1', { id: 'b' }).hold).toBe('no-price');
+    await store.modelOff('c1', MODEL, 'why');
+    expect(s.holdOfBot('c1', { id: 'a' })).toEqual({
+      hold: 'agent-off',
+      reason: 'why',
+    });
+  });
+  it('a run is held to what is left of its bot’s own limit when the agent starts', async () => {
+    const brain = makeRepo('brain');
+    fs.mkdirSync(path.join(brain, 'bots'));
+    commitFile(
+      brain,
+      'bots/triage.md',
+      renderBotPage({
+        id: 'triage',
+        name: 'Triage',
+        kind: 'triage',
+        since: '2026-12-01T00:00:00.000Z',
+        job: 'Rate it.',
+      }),
+    );
+    bots = c1({ limits: { triage: 1000 } });
+    const run = {
+      id: 'r1',
+      botId: 'triage',
+      itemId: 1,
+      itemTitle: 'x',
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      outcome: 'running' as const,
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      feedback: null,
+    };
+    const s = await start({
+      git: new GitClient(),
+      brainOf: () => ({ dir: brain }),
+      trackers: {
+        tracker: () =>
+          ({
+            items: {
+              forBot: async () => ({
+                id: 9,
+                repo: null,
+                title: 'Export fails',
+                tags: [],
+                rev: 1,
+              }),
+              details: async () => ({
+                title: 'Export fails',
+                place: 'Shop',
+                headline: [],
+                texts: [],
+                other: [],
+                url: null,
+                links: [],
+                comments: [],
+              }),
+              // The rest of the limit goes between the start of the try and that of its agent.
+              recent: async () => {
+                await store.start('c1', run);
+                await store.finish('c1', 'r1', {
+                  endedAt: new Date().toISOString(),
+                  outcome: 'failed',
+                  tokens: 1000,
+                });
+                return [];
+              },
+            },
+          }) as never,
+      },
+    });
+    const r = await s.tryItem('c1', 'triage', 9);
+    expect(r).toMatchObject({ outcome: 'failed', reason: BOT_USED_UP });
+    expect(asked).not.toContain('run');
   });
 });
 
