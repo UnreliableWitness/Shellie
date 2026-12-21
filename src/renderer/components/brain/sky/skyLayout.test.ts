@@ -220,6 +220,7 @@ describe('skyLayout with repository pages', () => {
         title: 'api',
         summary: 'The back end',
         role: 'work',
+        needed: false,
         links: [],
         at: { x: 0, y: 0 },
       },
@@ -336,6 +337,9 @@ describe('skyLayout with repository pages', () => {
       ['web', -145, 37],
       ['api', 0, 0],
       ['kit', 145, 0],
+    ]);
+    expect(s.parts.filter((x) => x.needed).map((x) => x.title)).toEqual([
+      'api',
     ]);
   });
 

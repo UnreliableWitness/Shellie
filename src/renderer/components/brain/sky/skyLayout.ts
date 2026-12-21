@@ -85,6 +85,8 @@ export type SkyPart = {
   title: string;
   summary: string;
   role: PartInput['role'];
+  /** Another part gets data from it or depends on it. */
+  needed: boolean;
   /** The stars it is linked with, each once. */
   links: number[];
   /** The card's centre from the middle of the sky, in card units, y down. */
@@ -223,6 +225,7 @@ function placeParts(
         title: row.title,
         summary: row.summary,
         role: row.repository.role,
+        needed: middle.includes(path),
         links: [],
         at: {
           x: (c - (columns.length - 1) / 2) * COLUMN_STEP,
