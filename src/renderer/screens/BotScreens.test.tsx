@@ -1521,11 +1521,11 @@ describe('switching on', () => {
     expect(callsOf(api.calls, 'bot:test')).toEqual([[MODEL]]);
   });
 
-  it('says nothing of euros before a model is chosen, and what runs with it cost once tested', async () => {
+  it('offers euros while no bot is on here, and says no cost before a model is chosen', async () => {
     setup(botsOff());
     render(<BotSetupScreen />);
     await screen.findByRole('heading', { name: 'Limit a day' });
-    expect(screen.queryByRole('radio', { name: 'Euros' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
     expect(screen.queryByText(/Not available/)).toBeNull();
     expect(screen.queryByText(/cost about/)).toBeNull();
   });
@@ -1543,7 +1543,7 @@ describe('switching on', () => {
         /Runs with this model cost about €0\.03 on this computer so far \(4 runs\)\./,
       ),
     ).toBeVisible();
-    expect(screen.getByRole('radio', { name: 'Euros' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Euros' })).toBeEnabled();
   });
 
   it('tested and ticked: switches on and goes to the Bots page', async () => {

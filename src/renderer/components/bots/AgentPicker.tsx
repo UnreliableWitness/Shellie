@@ -4,6 +4,7 @@ import {
   BOT_AGENT_LABELS,
   BOT_AGENTS,
   botAgentOf,
+  botModelLabel,
   botModelName,
   CLAUDE_BOT_MODELS,
   defaultModelOf,
@@ -60,6 +61,16 @@ function useAgents(): {
   return { listed, detected };
 }
 
+/** Why a model was not kept, naming it once: Try again tests that one, while the selects show the saved one. */
+function failure(model: string, reason: string): string {
+  const name = botModelLabel(model);
+  if (reason === NO_PRICE) return reason.replace('this model', name);
+  const why = reason.trim().replace(/\.$/, '');
+  return why.includes(botModelName(model))
+    ? `${why}.`
+    : `${name} failed the test (${why}).`;
+}
+
 type Line = { tone: 'muted' | 'green' | 'warn'; text: string; limit?: true };
 
 /**
@@ -84,9 +95,15 @@ export function AgentPicker({
   const { listed, detected } = useAgents();
   // An agent that is looked at while no model of it is picked yet.
   const [looking, setLooking] = useState<BotAgent | null>(null);
-  const [testing, setTesting] = useState<string | null>(null);
+  // `own`: tested as this bot's own model; else as the default, also when a bot that follows it asks.
+  const [testing, setTesting] = useState<{
+    model: string;
+    own: boolean;
+  } | null>(null);
   const [failed, setFailed] = useState<{
     text: string;
+    /** The limit in euros is what is in the way. */
+    limit?: boolean;
     again: () => void;
   } | null>(null);
 
@@ -100,10 +117,13 @@ export function AgentPicker({
         ? view.making
         : view.bots.find((b) => b.bot.id === botId);
   const saved = botId === null ? s.model : (card?.agent.own ?? null);
+  // While its own model is tested, the selects show that one; a test of the default leaves them as they are.
+  const trying = testing?.own ? testing.model : null;
+  const settled = trying ?? saved;
   const agent: BotAgent | typeof DEFAULT =
-    looking ??
-    (saved !== null
-      ? botAgentOf(saved)
+    (trying === null ? looking : null) ??
+    (settled !== null
+      ? botAgentOf(settled)
       : botId === null
         ? defaultBrainAgent(detected).agent
         : DEFAULT);
@@ -111,7 +131,7 @@ export function AgentPicker({
     m !== null && botAgentOf(m) === agent ? m : null;
   // What "Test again" tests: the model that is shown, or the default a bot follows.
   const inUse = agent === DEFAULT ? standard : ofAgent(saved);
-  const shown = ofAgent(testing) ?? ofAgent(saved);
+  const shown = ofAgent(settled);
   const list = agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
   const notListed = (m: string) =>
     agent === 'opencode' && !!listed && !listed.includes(m);
@@ -121,7 +141,7 @@ export function AgentPicker({
   /** `own`: kept as this bot's own model; else as the default, which a bot that follows it goes on following. */
   const test = async (model: string, own: boolean) => {
     if (testing !== null) return;
-    setTesting(model);
+    setTesting({ model, own });
     setFailed(null);
     let problem: string | null = null;
     try {
@@ -139,7 +159,11 @@ export function AgentPicker({
       ok: problem === null,
     });
     if (problem !== null)
-      setFailed({ text: problem, again: () => void test(model, own) });
+      setFailed({
+        text: failure(model, problem),
+        limit: problem === NO_PRICE,
+        again: () => void test(model, own),
+      });
     setLooking(null);
     setTesting(null);
   };
@@ -235,6 +259,12 @@ export function AgentPicker({
               );
             })}
           </select>
+          {/* On a line of its own, as a narrow column cuts the select where the model is named. */}
+          {agent === DEFAULT && standard !== null && (
+            <span className="small bot-agent-now">
+              Now {botModelLabel(standard)}.
+            </span>
+          )}
         </div>
         {agent !== DEFAULT && (
           <div className="dream-field">
@@ -275,7 +305,7 @@ export function AgentPicker({
           <button type="button" className="link" onClick={failed.again}>
             Try again
           </button>
-          {failed.text === NO_PRICE && <> {changeLimit}</>}
+          {failed.limit && <> {changeLimit}</>}
         </p>
       ) : (
         <p role="status" className={`small ${TONES[said.tone]}`}>

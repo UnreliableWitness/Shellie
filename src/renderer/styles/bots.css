@@ -584,8 +584,16 @@
   flex: 1 1 200px;
   min-width: 0;
 }
+/* The agent gets the whole width of a side column: its first choice names the default's model. */
+.bot-agent-row > .dream-field:first-child {
+  flex-basis: 320px;
+}
 .bot-agent-row select {
   width: 100%;
+}
+.bot-agent-now,
+.bot-agent p {
+  overflow-wrap: anywhere;
 }
 .bot-agent p {
   margin: 0;

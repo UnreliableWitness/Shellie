@@ -364,6 +364,8 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
 export const botsOff = (over: Partial<BotsView> = {}): BotsView =>
   botsView({
     settings: defaultBots(),
+    // No bot is on here, so none lacks a price.
+    euroLimitOffered: true,
     wait: 'off',
     bots: [botCard({ state: 'not-on' })],
     runs: [],

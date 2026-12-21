@@ -85,6 +85,8 @@ describe('the agent picker', () => {
     expect(agent()).toHaveDisplayValue(
       'This computer’s default (Claude Code, Haiku)',
     );
+    // On a line of its own too: a narrow column cuts the select.
+    expect(screen.getByText('Now Claude Code · Haiku.')).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull();
     expect(await screen.findByText('Tested, ready')).toBeVisible();
   });
@@ -97,6 +99,7 @@ describe('the agent picker', () => {
       }),
     ).toBeDisabled();
     expect(screen.getByText('No agent chosen yet')).toBeVisible();
+    expect(screen.queryByText(/^Now /)).toBeNull();
     expect(again()).toBeDisabled();
   });
 
@@ -164,10 +167,61 @@ describe('the agent picker', () => {
     await screen.findByRole('option', { name: MODEL });
     await pick(model(), MODEL);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Not changed: OpenCode is signed out',
+      `Not changed: ${MODEL} failed the test (OpenCode is signed out)`,
     );
     expect(agent()).toHaveValue('claude');
     expect(model()).toHaveValue(SONNET);
+  });
+
+  it('Try again of another agent’s model shows that agent and model while it tests', async () => {
+    const answers = [
+      later<{ ok: false; message: string }>(),
+      later<{ ok: false; message: string }>(),
+    ];
+    let n = 0;
+    show(viewWith(null), { 'bot:test': () => answers[n++].promise });
+    await pick(agent(), 'opencode');
+    await screen.findByRole('option', { name: MODEL });
+    await pick(model(), MODEL);
+    await act(async () => answers[0].answer({ ok: false, message: 'no' }));
+    expect(agent()).toHaveDisplayValue(/default/);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Testing this model…');
+    expect(agent()).toHaveValue('opencode');
+    expect(model()).toHaveValue(MODEL);
+    await act(async () => answers[1].answer({ ok: false, message: 'no' }));
+    expect(agent()).toHaveDisplayValue(/default/);
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull();
+  });
+
+  it('a test of the default a bot follows keeps showing the default', async () => {
+    const test = later<{ ok: true }>();
+    show(viewWith(null), { 'bot:test': () => test.promise });
+    await userEvent.click(again());
+    expect(screen.getByRole('status')).toHaveTextContent('Testing this model…');
+    expect(agent()).toHaveDisplayValue(/default/);
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull();
+    await act(async () => test.answer({ ok: true }));
+  });
+
+  it('a failure names the model once, whatever the reason says', async () => {
+    let message = 'The test timed out.';
+    show(viewWith(SONNET), { 'bot:test': () => ({ ok: false, message }) });
+    const says = async (text: string) => {
+      await pick(model(), 'claude-code:opus');
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent(text),
+      );
+    };
+    await says(
+      'Not changed: Claude Code · Opus failed the test (The test timed out). Try again',
+    );
+    message = 'Opus did not answer';
+    await says('Not changed: Opus did not answer. Try again');
+    message = NO_PRICE;
+    await says(
+      'Not changed: Your limit is in euros and Shellie has no price for Claude Code · Opus. Change the limit to tokens first.',
+    );
   });
 
   it('back to the default needs no test', async () => {

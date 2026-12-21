@@ -5,8 +5,8 @@ Pull request 1 of 3 of the bot cockpit (design `docs/superpowers/specs/2026-12-2
 ## What a person sees
 
 - **The picker** (Agent, Model, Test again) is at the top of the side column of a bot's page, and in "How it runs" of Make a bot in place of "Runs with". Step 1 of the setup page is the same picker, for this computer's default.
-- The first choice of Agent is "This computer's default (Claude Code, Haiku)". A bot on it follows the default when that changes. Going back to it needs no test.
-- Picking an agent chooses no model. Picking a model tests it with one small call, and only a model that answers is kept. While it tests, and when it fails, the bot keeps what it had: "Not changed: <reason>", with Try again.
+- The first choice of Agent is "This computer's default (Claude Code, Haiku)". A bot on it follows the default when that changes. The line under it says which model that is now. Going back to it needs no test.
+- Picking an agent chooses no model. Picking a model tests it with one small call, and only a model that answers is kept. While it tests, and when it fails, the bot keeps what it had: "Not changed: Claude Code · Opus failed the test (<reason>).", with Try again, which shows that model again while it tests.
 - An agent that is not installed is listed with "(not found)" and cannot be picked. A saved model OpenCode no longer has stays shown, marked "(not listed any more)".
 - **A bot that waits** says why at the top of its page: no agent, a model OpenCode does not list, a model switched off after failing, one that waits an hour, one without a price under a limit in euros, or the bot's own limit.
 - An ask and a try need a model for that bot, not a default.
