@@ -121,7 +121,7 @@ Five questions on one page, a sentence about the bot beside them that follows ea
 
 Buttons: **Add it, practising**, Try it on a real item, Start over. What is still missing is listed above the button. Questions 1 to 4 are today's `BotForm` and `botMenu.ts` rules. Without an agent a bot can still be added; it then says Choose an agent here. Adding a bot does not allow it: its cockpit opens with Needs your OK.
 
-The same page with a bot that exists is titled with its name, has no question 5 (its agent is on the cockpit), and its buttons are Save for the team, Try the draft, Discard. It says when saving will ask every colleague for their OK again.
+The same page with a bot that exists is titled with its name, has no question 5 (its agent is on the cockpit), and its buttons are Save for the team, Try the draft, Discard. It says when saving will ask every colleague for their OK again: whenever what it starts on, reads, writes or tags changes, also by taking something away, as an OK is for the bot exactly as it was read.
 
 ## Where every setting and action lives
 
