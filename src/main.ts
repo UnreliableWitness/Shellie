@@ -155,6 +155,7 @@ import {
   opencodeConfigContent,
 } from './main/attention/opencodePlugin';
 import { RunHub } from './main/secrets/RunHub';
+import { opencodeAgentNames } from './main/attention/opencodeAgents';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
 import { GitDirWatcher } from './main/review/GitDirWatcher';
@@ -2488,6 +2489,7 @@ async function boot(): Promise<void> {
           tabActivity.retain(alive);
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
+            opencodeAgentNames(ctx.worktrees ?? []),
             dreams?.materialChanged(id);
         }
         broadcast(event, payload);

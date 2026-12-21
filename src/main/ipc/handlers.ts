@@ -2386,7 +2386,9 @@ export function createHandlers(s: Services): Handlers {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(denyPaths.length > 0 ? { denyPaths } : {}),
-            ...(brainDir || folders ? { worktrees: folderPaths(cwd) } : {}),
+            ...(brainDir || folders || denyPaths.length > 0
+              ? { worktrees: folderPaths(cwd) }
+              : {}),
             ...(brainDir ? { brainDir } : {}),
             ...(folders ? { folders } : {}),
             ...(brain

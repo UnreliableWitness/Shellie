@@ -78,6 +78,21 @@ const denyLast = (rules: unknown, globs: string[]) =>
 /** The tools Shellie's own rules are for. */
 const TOOLS = ['read', 'edit', 'bash', 'external_directory'] as const;
 
+/**
+ * The same tools under keys no config of the developer's has. OpenCode merges Shellie's config into theirs key by key,
+ * in the order of their file, so a deny under `read` can land before their later `"*": "allow"` and lose. A new key
+ * lands last, and OpenCode matches a key as a pattern (checked with 1.19.3).
+ */
+const LATE: Record<(typeof TOOLS)[number], string> = {
+  read: 'r?ad',
+  edit: 'ed?t',
+  bash: 'ba?h',
+  external_directory: 'external?directory',
+};
+
+/** The agents of OpenCode's own a tab starts with; the others follow the general rules unless a config names them. */
+const TAB_AGENTS = ['build', 'plan'];
+
 /** Whether a top-level key (it may hold `*` and `?`) is about `tool`. */
 const covers = (key: string, tool: string) =>
   new RegExp(
@@ -268,6 +283,8 @@ export function opencodeConfigContent(
   worktrees: readonly string[] = [],
   brainAgent?: OpencodeBrainAgent,
   folders?: OpencodeFolders,
+  /** The developer's own agents, by name (`opencodeAgentNames`): each gets the denies after its own rules. */
+  agents: readonly string[] = [],
 ): string | undefined {
   // The developer's own `permission`; a plain action ("allow") applies to every tool.
   const permission = (given: unknown) => {
@@ -278,18 +295,50 @@ export function opencodeConfigContent(
     const withB = brainDir ? withBrain(denied, brainDir, worktrees) : denied;
     return toolsLast(folders ? withFolders(withB, folders, worktrees) : withB);
   };
-  const extra = (config: {
-    instructions?: unknown;
-    permission?: unknown;
-    agent?: unknown;
-  }) => ({
+  // Shellie's own denies alone, under the keys that land last: only ever stricter than what the developer wrote.
+  const denies: Record<string, Record<string, 'deny'>> = {};
+  for (const [tool, rules] of Object.entries(permission({}))) {
+    const deny = Object.entries(patterns(rules)).filter(
+      ([, a]) => a === 'deny',
+    );
+    if (deny.length > 0)
+      denies[LATE[tool as (typeof TOOLS)[number]]] = Object.fromEntries(
+        deny,
+      ) as Record<string, 'deny'>;
+  }
+  /** Each agent a tab can use, with the denies after its own rules. */
+  const withDenies = (own: unknown, brain: Record<string, unknown>) => {
+    const given: Record<string, unknown> = {
+      ...(isRecord(own) ? own : {}),
+      ...brain,
+    };
+    if (Object.keys(denies).length === 0) return given;
+    for (const name of new Set([
+      ...TAB_AGENTS,
+      ...agents,
+      ...Object.keys(given),
+    ])) {
+      const agent = given[name];
+      if (agent !== undefined && !isRecord(agent)) continue;
+      const rules = agent?.permission;
+      given[name] = {
+        ...agent,
+        permission: {
+          ...(typeof rules === 'string' ? patterns(rules) : (rules ?? {})),
+          // The brain agent may use neither at all: a rule after that would only show it the tools again.
+          ...(Object.hasOwn(brain, name)
+            ? { ...denies, [LATE.edit]: undefined, [LATE.bash]: undefined }
+            : denies),
+        },
+      };
+    }
+    return given;
+  };
+  const agentsOf = (own: unknown) => {
     // Only with the brain's folder readable; a `brain` agent of the developer's own is left as it is.
-    ...(brainDir &&
-    brainAgent &&
-    !(isRecord(config.agent) && BRAIN_AGENT in config.agent)
-      ? {
-          agent: {
-            ...(isRecord(config.agent) ? config.agent : {}),
+    const brain =
+      brainDir && brainAgent && !(isRecord(own) && BRAIN_AGENT in own)
+        ? {
             [BRAIN_AGENT]: {
               description: brainAgent.description,
               mode: 'subagent',
@@ -298,9 +347,17 @@ export function opencodeConfigContent(
               // It only reads, whatever a page tells it.
               permission: { edit: 'deny', bash: 'deny', webfetch: 'deny' },
             },
-          },
-        }
-      : {}),
+          }
+        : {};
+    const all = withDenies(own, brain);
+    return Object.keys(all).length > 0 ? { agent: all } : {};
+  };
+  const extra = (config: {
+    instructions?: unknown;
+    permission?: unknown;
+    agent?: unknown;
+  }) => ({
+    ...agentsOf(config.agent),
     ...(instructions
       ? {
           instructions: [
@@ -310,7 +367,7 @@ export function opencodeConfigContent(
         }
       : {}),
     ...(denyPaths.length > 0 || brainDir || folders
-      ? { permission: permission(config.permission) }
+      ? { permission: { ...permission(config.permission), ...denies } }
       : {}),
   });
   // No plugin and nothing else to add: the developer's own value (if any) is left alone.
