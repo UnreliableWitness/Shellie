@@ -56,3 +56,13 @@ spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
 |---|---|
 | `brain-ontology/Main.dc.html` | 1. The Ontology tab: the brain's kinds as cards in three frames, relations as arrows, the questions row, look inside, the details bar |
 | `brain-ontology/Proposal.dc.html` | 2. Shellie's proposal, waiting for review: dashed candidate cards, Keep, Drop or Same as, Dismiss and Accept |
+
+**Bot cockpit** (2026-12-21), canvas "Bot cockpit": https://claude.ai/artifact/QWJxgKqy3o4GZtYr9hCQrB. Snapshot in
+`mockups/bot-cockpit/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-21-bot-cockpit-design.md`.
+
+| File | Screen |
+|---|---|
+| `bot-cockpit/Main.dc.html` | A, chosen: the Bots page; click a bot for its cockpit, or New bot |
+| `bot-cockpit/Cockpit.dc.html` | A: a bot's cockpit |
+| `bot-cockpit/Wide.dc.html` | A: the cockpit on a 1920 window, full width |
+| `bot-cockpit/OneScreen.dc.html` | B, not chosen: list and cockpit on one screen |
