@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   branchType,
   claudeContext,
+  NO_REPO_TASK_MD_NOTE,
+  TASK_MD_NOTE,
   renderBranch,
   renderTaskMd,
   slugify,
@@ -9,6 +11,7 @@ import {
   withItemState,
 } from './naming';
 import { toItemDetails } from '../main/trackers/azure/details';
+import { rewriteBriefHead } from '../main/workspaces/useRepository';
 import type { Task, WorkItemDetails } from './types';
 import type { BriefRepository } from './briefRepository';
 
@@ -559,10 +562,22 @@ describe('the brief of a task folder (project step 3)', () => {
         `  - Read at \`/home/me/docs\`, commit \`${'b'.repeat(40)}\``,
         '  - Shows how to use api',
         '',
-        'This file is written by Shellie and excluded from git. Put notes for the task here.',
+        'This file is written by Shellie. Put notes for the task here.',
         '',
       ].join('\n'),
     );
+    // task.md is outside every repository: git never sees it.
+    expect(md).not.toContain('excluded from git');
+  });
+
+  it("rewrites a task folder's brief that still has the older note to the new one, keeping what follows", () => {
+    const head = renderTaskMd(ft);
+    const old = `${head.replace('This file is written by Shellie. Put notes', 'This file is written by Shellie and excluded from git. Put notes')}\nmy notes\n`;
+    const next = rewriteBriefHead(old, head, [
+      TASK_MD_NOTE,
+      NO_REPO_TASK_MD_NOTE,
+    ]);
+    expect(next).toBe(`${head}\nmy notes\n`);
   });
 
   it('lists repositories by name only when the project has no pages, and says when one is not here', () => {

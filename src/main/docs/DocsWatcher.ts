@@ -14,6 +14,7 @@ export class DocsWatcher {
       count: number;
       pending: Set<string>;
       timer: NodeJS.Timeout | null;
+      changed: (rel: string) => void;
     }
   >();
 
@@ -27,7 +28,8 @@ export class DocsWatcher {
   /**
    * False when the platform cannot watch the folder; the renderer then polls. `also`: one file outside `dir` reported
    * as the path `as` (a task folder's task.md, listed as `.shellie/task.md`); its folder is watched, so a file written
-   * by rename is still seen. A folder that cannot be watched only loses that file's live refresh.
+   * by rename is still seen. A folder that cannot be watched only loses that file's live refresh. A holder that
+   * shares the watcher without `also` (the Changes view) and starts it first does not take that file away.
    */
   start(
     taskId: string,
@@ -37,6 +39,7 @@ export class DocsWatcher {
     const e = this.entries.get(taskId);
     if (e) {
       e.count++;
+      if (also && !e.extra) this.watchAlso(e, also);
       return true;
     }
     let w: FSWatcher;
@@ -51,16 +54,17 @@ export class DocsWatcher {
       count: 1,
       pending: new Set<string>(),
       timer: null as NodeJS.Timeout | null,
+      changed: (rel: string) => {
+        entry.pending.add(rel);
+        entry.timer ??= setTimeout(() => {
+          entry.timer = null;
+          const paths = [...entry.pending];
+          entry.pending.clear();
+          this.emit(taskId, paths);
+        }, this.debounceMs);
+      },
     };
-    const changed = (rel: string) => {
-      entry.pending.add(rel);
-      entry.timer ??= setTimeout(() => {
-        entry.timer = null;
-        const paths = [...entry.pending];
-        entry.pending.clear();
-        this.emit(taskId, paths);
-      }, this.debounceMs);
-    };
+    const changed = entry.changed;
     w.on('change', (_ev, name) => {
       if (!name) return;
       const rel = String(name).split('\\').join('/');
@@ -68,23 +72,31 @@ export class DocsWatcher {
       changed(rel);
     });
     w.on('error', () => this.stopTask(taskId));
-    if (also) {
-      const base = path.basename(also.file);
-      try {
-        entry.extra = watch(path.dirname(also.file));
-        entry.extra.on('change', (_ev, name) => {
-          if (name && path.basename(String(name)) === base) changed(also.as);
-        });
-        entry.extra.on('error', () => {
-          entry.extra?.close();
-          entry.extra = null;
-        });
-      } catch {
-        entry.extra = null;
-      }
-    }
+    if (also) this.watchAlso(entry, also);
     this.entries.set(taskId, entry);
     return true;
+  }
+
+  /** Watches `also`'s folder for an entry; a folder that cannot be watched leaves it without. */
+  private watchAlso(
+    entry: { extra: FSWatcher | null; changed: (rel: string) => void },
+    also: { file: string; as: string },
+  ): void {
+    const base = path.basename(also.file);
+    try {
+      const extra = watch(path.dirname(also.file));
+      entry.extra = extra;
+      extra.on('change', (_ev, name) => {
+        if (name && path.basename(String(name)) === base)
+          entry.changed(also.as);
+      });
+      extra.on('error', () => {
+        extra.close();
+        if (entry.extra === extra) entry.extra = null;
+      });
+    } catch {
+      entry.extra = null;
+    }
   }
 
   stop(taskId: string): void {

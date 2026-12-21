@@ -83,6 +83,11 @@ export function NewTaskScreen({
     const cid = repos.find((x) => x.id === rid)?.connectionId;
     return cid ? (connections.find((c) => c.id === cid) ?? null) : null;
   };
+  // No repository yet belongs to the project New task is for: its work items can still be picked.
+  const connectionFor = (rid: string) =>
+    rid === ''
+      ? (connections.find((c) => c.id === projectId) ?? null)
+      : connectionOf(rid);
   // A dream's task needs no work item: it starts as Blank, with its name (one can still be picked).
   const [rawMode, setMode] = useState<Mode>(() =>
     dream ? 'blank' : connectionOf(repoId) ? 'pick' : 'typed',
@@ -92,11 +97,13 @@ export function NewTaskScreen({
   const repoChosen = useRef(false);
   const lastRepo = useRef(repoId);
   const lastConnection = useRef<string | null>(
-    connectionOf(repoId)?.id ?? null,
+    connectionFor(repoId)?.id ?? null,
   );
   const [picked, setPicked] = useState<WorkItemRef | null>(
     initial.workItem ?? null,
   );
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
   // The picked item's state and assignee as the list showed them; unknown for an item given at the start.
   const [pickedNow, setPickedNow] =
     useState<CreateTaskInput['workItemNow']>(null);
@@ -151,13 +158,15 @@ export function NewTaskScreen({
   const [busy, setBusy] = useState(false);
 
   const repo = repos.find((r) => r.id === repoId) ?? null;
-  const connection = connectionOf(repoId);
+  const connection = connectionFor(repoId);
   const connectionId = connection?.id ?? null;
   // A GitHub issue must be picked, so the task knows its repository: no typed mode.
   const github = connection?.provider === 'github';
-  // A task without a repo has a name only, like Blank.
+  // A task without a repo has a name (Blank) or a picked work item of its project, never a typed one.
   const mode: Mode = noRepo
-    ? 'blank'
+    ? rawMode === 'pick' && connection
+      ? 'pick'
+      : 'blank'
     : rawMode === 'pick' && !connection
       ? 'typed'
       : rawMode === 'typed' && github
@@ -192,10 +201,15 @@ export function NewTaskScreen({
     if (repoChanged) modeChosen.current = false;
     // A pick belongs to one connection; drop it when that changes, keep it for another repo on the same one.
     if (connectionChanged) setPicked(null);
+    // No repository yet keeps a picked item; without one it starts as Blank.
+    const pick: Mode =
+      repoId === '' && (connectionChanged || !pickedRef.current)
+        ? 'blank'
+        : 'pick';
     setMode((m) =>
       connectionId
         ? repoChanged || !modeChosen.current
-          ? 'pick'
+          ? pick
           : m
         : m === 'pick'
           ? 'typed'
@@ -409,10 +423,10 @@ export function NewTaskScreen({
     if (noRepo)
       return submit({
         repoId: null,
-        connectionId: active?.id ?? null,
+        connectionId: connection?.id ?? active?.id ?? null,
         baseRef: '',
-        name,
-        workItem: null,
+        name: mode === 'blank' ? name : '',
+        workItem: mode === 'pick' && picked ? picked : null,
         branch: '',
         copy: false,
         commands: [],
@@ -471,9 +485,7 @@ export function NewTaskScreen({
   };
 
   const pivots: { key: Mode; label: string }[] = [
-    ...(connection && !noRepo
-      ? [{ key: 'pick' as const, label: 'Work item' }]
-      : []),
+    ...(connection ? [{ key: 'pick' as const, label: 'Work item' }] : []),
     ...(noRepo || github
       ? []
       : [{ key: 'typed' as const, label: 'Enter by hand' }]),

@@ -112,7 +112,7 @@ export function withItemState(
 /** The last line of task.md's head: what follows it (the work item, the brain's Context, notes) is kept on a rewrite. */
 export const TASK_MD_NOTE =
   'This file is written by Shellie and excluded from git. Put notes for the task here.';
-/** TASK_MD_NOTE of a task without a repo. */
+/** TASK_MD_NOTE of a task without a repo, and of a task folder's task (its task.md is outside every repository). */
 export const NO_REPO_TASK_MD_NOTE =
   'This file is written by Shellie. Put notes for the task here.';
 
@@ -155,7 +155,7 @@ export function renderTaskMd(
               ]
             : []),
           ...others,
-          TASK_MD_NOTE,
+          task.taskFolder ? NO_REPO_TASK_MD_NOTE : TASK_MD_NOTE,
           '',
         ];
   // A task made from a dream: what the dream proposed, for the agent that is asked to change it.

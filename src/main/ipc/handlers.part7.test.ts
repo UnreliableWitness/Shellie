@@ -624,8 +624,7 @@ describe('handlers: the project repositories for the window', () => {
 describe('handlers: the brief of a task folder', () => {
   const brief = (t: { taskFolder: string | null }) =>
     readFileSync(path.join(t.taskFolder!, '.shellie', 'task.md'), 'utf8');
-  const NOTE =
-    'This file is written by Shellie and excluded from git. Put notes for the task here.';
+  const NOTE = 'This file is written by Shellie. Put notes for the task here.';
 
   it("lists the project's repositories at the start, keeps the first commit after a use and keeps the person's notes", async () => {
     const { hx, api, apiRepo, docs, docsRepo, create, task, use } =

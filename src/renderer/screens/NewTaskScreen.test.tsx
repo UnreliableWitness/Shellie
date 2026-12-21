@@ -773,6 +773,55 @@ describe('NewTaskScreen', () => {
     await waitFor(() => expect(create).toBeEnabled());
   });
 
+  it('keeps the picked work item on No repository yet and makes the task with it and no repository', async () => {
+    const { calls } = installFakeApi({
+      ...pickerApi,
+      'workItems:search': () => [
+        {
+          id: '12',
+          type: 'Issue',
+          title: 'Save delivery address',
+          state: 'To Do',
+          areaPath: 'Shellie',
+          iterationPath: 'p',
+          assignedTo: null,
+          url: 'https://dev.azure.com/o/p/_workitems/edit/12',
+          project: 'Shellie',
+          tags: [],
+        },
+      ],
+      'tasks:create': () => ({ id: 't8' }) as never,
+    });
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: 'c1' }],
+      connections: [conn],
+      connectionId: 'c1',
+    });
+    render(<NewTaskScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Save delivery address/ }),
+    );
+    await userEvent.selectOptions(screen.getByLabelText('Repo'), '');
+    expect(screen.getByRole('tab', { name: 'Work item' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.queryByLabelText('Task name')).not.toBeInTheDocument();
+    const create = screen.getByRole('button', { name: 'Create task' });
+    await waitFor(() => expect(create).toBeEnabled());
+    await userEvent.click(create);
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'tasks:create')?.args[0],
+      ).toMatchObject({
+        repoId: null,
+        connectionId: 'c1',
+        name: '',
+        workItem: { id: '12', title: 'Save delivery address' },
+      }),
+    );
+  });
+
   describe('proposes the repository a picked item belongs to', () => {
     const item = (id: string, title: string) => ({
       id,
