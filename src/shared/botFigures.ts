@@ -1,0 +1,122 @@
+import type { BotOutcome } from './botView';
+import { eur, plural } from './text';
+import { dayKey, dayStart } from './time';
+
+/** What the figures need of a run on this computer. */
+export type FigureRun = {
+  startedAt: string;
+  outcome: BotOutcome;
+  tokens: number | null;
+  eur: number | null;
+  /** The bot was practising: it found the work itself and posted nothing. */
+  shadow?: boolean;
+  /** A person started it to see what the bot does. */
+  try?: boolean;
+  /** A try with a draft of the bot. */
+  draft?: boolean;
+};
+
+/** One bot's last seven days on this computer. */
+export type BotFigures = {
+  /**
+   * Seven local days, today last, each with the bot's runs that ended: `failed`, and `done` for the others. Practice
+   * runs count, tries do not.
+   */
+  days: { key: string; done: number; failed: number }[];
+  /** The runs in `days` together, and how many of them failed. */
+  runs: number;
+  failed: number;
+  /**
+   * What the runs that used the agent cost, tries and failures too; null when no price is known for any of them, or
+   * nothing ran.
+   */
+  eur: number | null;
+  /** How many of those runs have no known price: they are not in `eur`. */
+  unpriced: number;
+  /** A run with a price, on average. */
+  averageEur: number | null;
+  tokens: number;
+};
+
+/** Whether a person tried the bot, rather than the bot doing its work. A try that was posted is its work. */
+export const isTry = (r: FigureRun): boolean =>
+  r.outcome !== 'posted' &&
+  r.shadow !== true &&
+  (r.outcome === 'tried' || r.try === true || r.draft === true);
+
+/** The figures of one bot's runs, as this computer kept them. A run that is going counts once it has ended. */
+export function botFigures(runs: FigureRun[], now: number): BotFigures {
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    key: dayKey(dayStart(new Date(now), i - 6)),
+    done: 0,
+    failed: 0,
+  }));
+  const f: BotFigures = {
+    days,
+    runs: 0,
+    failed: 0,
+    eur: null,
+    unpriced: 0,
+    averageEur: null,
+    tokens: 0,
+  };
+  let priced = 0;
+  for (const r of runs) {
+    const key = dayKey(new Date(r.startedAt));
+    const day = days.find((d) => d.key === key);
+    if (!day || r.outcome === 'running') continue;
+    if (!isTry(r)) {
+      f.runs += 1;
+      if (r.outcome === 'failed') {
+        f.failed += 1;
+        day.failed += 1;
+      } else day.done += 1;
+    }
+    // Without tokens no agent was used: it cost nothing, and says nothing about what a run costs.
+    if (!r.tokens) continue;
+    f.tokens += r.tokens;
+    if (r.eur === null) f.unpriced += 1;
+    else {
+      priced += 1;
+      f.eur = (f.eur ?? 0) + r.eur;
+    }
+  }
+  if (f.eur !== null) f.averageEur = f.eur / priced;
+  // It ran, and never needed the agent: that is known to have cost nothing.
+  else if (f.runs > 0 && f.unpriced === 0) f.eur = 0;
+  return f;
+}
+
+/** The cost in words: "€1.76", "€1.76 and 2 runs without a price", "No runs yet". */
+export const eurWords = (f: BotFigures): string => {
+  const unpriced =
+    f.unpriced > 0 ? `${plural(f.unpriced, 'run')} without a price` : null;
+  if (f.eur === null) return unpriced ?? 'No runs yet';
+  return [eur(f.eur), unpriced].filter(Boolean).join(' and ');
+};
+
+/** The answers to "Was this right?" on a bot's practice runs here. */
+export type BotJudged = {
+  /** The practice runs that came to a result, so there is something to judge. */
+  runs: number;
+  right: number;
+  wrong: number;
+  /** The ids of those not judged yet, newest first. */
+  open: string[];
+};
+
+/** `runs`: one bot's, newest first. */
+export function botJudged(
+  runs: (FigureRun & { id: string; feedback: { right: boolean } | null })[],
+): BotJudged {
+  const practice = runs.filter(
+    (r) =>
+      r.shadow === true && (r.outcome === 'tried' || r.outcome === 'posted'),
+  );
+  return {
+    runs: practice.length,
+    right: practice.filter((r) => r.feedback?.right === true).length,
+    wrong: practice.filter((r) => r.feedback?.right === false).length,
+    open: practice.filter((r) => r.feedback === null).map((r) => r.id),
+  };
+}

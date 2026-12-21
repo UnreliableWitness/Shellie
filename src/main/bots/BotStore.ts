@@ -135,6 +135,8 @@ const RunSchema = z.object({
   /** What the agent opened, as the progress steps named it. */
   read: z.array(z.string()),
   posted: z.boolean(),
+  /** A person started it to see what the bot does; told by `outcome` alone for a try from before this was kept. */
+  try: z.boolean().optional(),
   /** A try with a draft of the bot, not the team's page: it is never posted. */
   draft: z.boolean().optional(),
   /** A run of a bot in shadow: on real work, found by its look, posting nothing (outcome `tried`). */

@@ -5,6 +5,7 @@ import {
   defaultModelOf,
   readyBot,
 } from '../../shared/bots';
+import { botFigures, botJudged } from '../../shared/botFigures';
 import type { FixResult } from '../../shared/botFix';
 import type {
   BotCard,
@@ -26,6 +27,15 @@ const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
   limit: { perDay: null, used: 0 },
 };
 
+/** The OK a card's older state goes with, and no runs in its figures. */
+const noRuns = (
+  over: Partial<BotCard>,
+): Pick<BotCard, 'allowed' | 'figures' | 'judged'> => ({
+  allowed: over.state !== 'needs-tick' && over.state !== 'not-on',
+  figures: botFigures([], Date.parse('2026-12-05T10:00:00.000Z')),
+  judged: botJudged([]),
+});
+
 export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   bot: {
     id: 'triage',
@@ -38,6 +48,7 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'octopus',
   state: 'on',
   ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
   shadowRuns: 0,
   week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
@@ -53,7 +64,9 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   endedAt: '2026-12-05T09:12:00.000Z',
   outcome: 'posted',
   reason: null,
+  model: MODEL,
   tokens: 9400,
+  eur: 0.03,
   size: 'm',
   risk: 'high',
   feedback: null,
@@ -80,6 +93,7 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'snail',
   state: 'on',
   ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
   shadowRuns: 0,
   week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
@@ -111,6 +125,7 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     creature: ready.blocks.creature,
     state: 'on',
     ...onDefault,
+    ...noRuns(over),
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
     shadowRuns: 0,
     week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
@@ -268,8 +283,6 @@ export const fixCard = (over: Partial<BotFixCard> = {}): BotFixCard => ({
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),
   wikiChange: null,
-  model: MODEL,
-  eur: 0.03,
   report: {
     size: 'm',
     risk: 'high',
@@ -329,6 +342,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
       accepted: { triage: botGrant('triage') },
     },
     wait: 'nothing-new',
+    lastLook: null,
     off: null,
     teamPause: null,
     broken: [],

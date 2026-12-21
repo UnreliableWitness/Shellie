@@ -1298,6 +1298,99 @@ describe('the view', () => {
   });
 });
 
+describe('a bot’s own page', () => {
+  it('the card says its week in figures, and what was said of its practice runs', async () => {
+    await h()['bot:add'](P);
+    const practice = { shadow: true, outcome: 'tried' as const, posted: false };
+    await store.start(P, run({ id: 'x', botId: 'other' }));
+    await store.start(P, run({ id: 'a', ...practice }));
+    await store.start(
+      P,
+      run({ id: 'b', ...practice, feedback: { right: true, note: '' } }),
+    );
+    await store.start(P, run({ id: 'c', ...practice, eur: null }));
+    await store.start(
+      P,
+      run({ id: 't', outcome: 'tried', posted: false, eur: 0.1 }),
+    );
+    const card = (await h()['bot:get'](P)).bots[0];
+    expect(card.figures).toMatchObject({
+      runs: 3,
+      failed: 0,
+      unpriced: 1,
+      tokens: 37_600,
+    });
+    expect(card.figures.eur).toBeCloseTo(0.16);
+    expect(card.figures.days.at(-1)).toEqual({
+      key: '2026-12-05',
+      done: 3,
+      failed: 0,
+    });
+    expect(card.judged).toEqual({
+      runs: 3,
+      right: 1,
+      wrong: 0,
+      open: ['c', 'a'],
+    });
+  });
+  it('allowed: the OK is for the bot as it is and for this project, whether or not bots are on here', async () => {
+    await h()['bot:add'](P);
+    tested();
+    const allowed = async () => (await h()['bot:get'](P)).bots[0].allowed;
+    expect(await allowed()).toBe(false);
+    await h()['bot:switchOn'](P, await seenAll());
+    expect(await allowed()).toBe(true);
+    await h()['bot:switchOff'](P);
+    expect(await allowed()).toBe(true);
+    set({ off: ['triage'] });
+    expect(await allowed()).toBe(true);
+    const { onFor } = botsOf(all, P);
+    set({ onFor: 'https://dev.azure.com/acme/other' });
+    expect(await allowed()).toBe(false);
+    set({ onFor: null });
+    expect(await allowed()).toBe(true);
+    set({ onFor, accepted: { triage: 'triage:comment' } });
+    expect(await allowed()).toBe(false);
+  });
+  it('the view says when it last looked for work', async () => {
+    expect((await h()['bot:get'](P)).lastLook).toBeNull();
+    await store.looked(P);
+    expect((await h()['bot:get'](P)).lastLook).toBe(store.lastLook(P));
+  });
+  it('its runs, 50 at a time, newest first, or only the failed ones', async () => {
+    for (let i = 0; i < 101; i += 1)
+      await store.start(
+        P,
+        run({ id: `r${i}`, ...(i % 50 === 0 ? { outcome: 'failed' } : {}) }),
+      );
+    await store.start(P, run({ id: 'x', botId: 'other' }));
+    const runs = (o: { failed?: boolean; skip: number }) =>
+      h()['bot:runs'](P, 'triage', o);
+    const first = await runs({ skip: 0 });
+    expect(first.more).toBe(true);
+    expect(first.rows).toHaveLength(50);
+    expect(first.rows[0]).toMatchObject({
+      id: 'r100',
+      model: MODEL,
+      eur: 0.03,
+    });
+    const second = await runs({ skip: 50 });
+    expect(second.rows[0].id).toBe('r50');
+    // Exactly one left after these: there is more.
+    expect(second).toMatchObject({ more: true });
+    expect(await runs({ skip: 51 })).toMatchObject({ more: false });
+    expect((await runs({ skip: 100 })).rows.map((r) => r.id)).toEqual(['r0']);
+    expect(await runs({ skip: 101 })).toEqual({ rows: [], more: false });
+    const failed = await runs({ failed: true, skip: 1 });
+    expect(failed.rows.map((r) => r.id)).toEqual(['r50', 'r0']);
+    expect(failed.more).toBe(false);
+    expect((await runs({ skip: -3 })).rows[0].id).toBe('r100');
+    await expect(
+      h()['bot:runs']('gone', 'triage', { skip: 0 }),
+    ).rejects.toThrow('not in Shellie');
+  });
+});
+
 describe('trying a bot', () => {
   beforeEach(async () => {
     await h()['bot:add'](P);

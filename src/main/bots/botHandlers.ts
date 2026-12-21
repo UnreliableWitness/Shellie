@@ -15,7 +15,9 @@ import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
+import { botFigures, botJudged } from '../../shared/botFigures';
 import {
+  allowedHere,
   blocksOf,
   botGrant,
   botModelOf,
@@ -31,6 +33,7 @@ import {
   NO_PRICE,
   isBotModel,
   moveAgent,
+  okIsFor,
   READY_BOTS,
   readyBot,
   BotsSettingsSchema,
@@ -215,7 +218,9 @@ const rowOf = (r: BotRun): BotRunRow => ({
   endedAt: r.endedAt,
   outcome: r.outcome,
   reason: r.reason,
+  model: r.model,
   tokens: r.tokens,
+  eur: r.eur,
   size: r.report?.size ?? null,
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
@@ -241,8 +246,6 @@ const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
 const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
   ...rowOf(r),
-  model: r.model,
-  eur: r.eur,
   report: r.report,
   comment: r.comment,
   notes: r.notes,
@@ -599,17 +602,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
   const cardOf = async (
-    project: string,
+    c: Connection,
     dir: string,
     s: BotsSettings,
     bot: BotPage,
     keeper: KeeperFile,
     draft: BotDraft | undefined,
   ): Promise<BotCard> => {
+    const project = c.id;
     const since = d.now() - WEEK_MS;
-    const mine = d.store
-      .runs(project)
-      .filter((r) => r.botId === bot.id && Date.parse(r.startedAt) >= since);
+    const runs = d.store.runs(project).filter((r) => r.botId === bot.id);
+    const mine = runs.filter((r) => Date.parse(r.startedAt) >= since);
     const posted = mine.filter((r) => r.outcome === 'posted');
     const came = (...to: string[]) =>
       posted.filter((r) => r.keeper && to.includes(r.keeper.result)).length;
@@ -634,15 +637,16 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       creature: blocksOf(bot).creature,
       state: stateOf(s, bot),
+      allowed: allowedHere(s, bot, botsPlace(c)),
       agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
       hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
       limit: {
         perDay: s.limits[bot.id] ?? null,
         used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
       },
-      shadowRuns: d.store
-        .runs(project)
-        .filter((r) => r.botId === bot.id && r.shadow === true).length,
+      shadowRuns: runs.filter((r) => r.shadow === true).length,
+      figures: botFigures(runs, d.now()),
+      judged: botJudged(runs),
       ...lookOf(project, bot.id),
       changed: await lastChange(dir, bot.id),
       week: {
@@ -730,7 +734,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const making: BotsView['making'] = brain
       ? {
           ...(await cardOf(
-            project,
+            c,
             brain.dir,
             s,
             { ...(made ?? blankBot(bots)), id: NEW_BOT },
@@ -763,6 +767,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       euroLimitOffered: allPriced(s, bots),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
+      lastLook: d.store.lastLook(project),
       off: d.store.setup(project).off,
       teamPause: paused
         ? {
@@ -775,9 +780,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       broken,
       bots: brain
         ? await Promise.all(
-            bots.map((b) =>
-              cardOf(project, brain.dir, s, b, file, drafts[b.id]),
-            ),
+            bots.map((b) => cardOf(c, brain.dir, s, b, file, drafts[b.id])),
           )
         : [],
       runners: runners.map((r) => ({
@@ -1409,8 +1412,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const place = botsPlace(c);
       const next = await update(project, (s) => {
         // An earlier OK stays, unless it was given for another project than the connection points at now.
-        // Null, from before it was kept, counts as the same project on purpose.
-        const same = s.onFor === null || s.onFor === place;
+        const same = okIsFor(s, place);
         return {
           ...s,
           enabled: true,
@@ -1957,6 +1959,21 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (b?.running()?.project === project) await b.stopRun();
     },
 
+    'bot:runs': async (project, botId, o) => {
+      connectionOf(project);
+      const skip = Number.isSafeInteger(o?.skip) && o.skip > 0 ? o.skip : 0;
+      const runs = d.store
+        .runs(project)
+        .filter(
+          (r) =>
+            r.botId === botId && (o?.failed !== true || r.outcome === 'failed'),
+        );
+      return {
+        rows: runs.slice(skip, skip + RUNS_SHOWN).map(rowOf),
+        more: runs.length > skip + RUNS_SHOWN,
+      };
+    },
+
     'bot:run': async (project, runId) => {
       const c = connectionOf(project);
       const run = d.store.run(project, runId);
@@ -2127,6 +2144,7 @@ const BOT_CHANNELS = [
   'bot:addMade',
   'bot:draftDrop',
   'bot:stop',
+  'bot:runs',
   'bot:run',
   'bot:log',
   'bot:teamRun',

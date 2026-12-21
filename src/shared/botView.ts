@@ -3,6 +3,7 @@ import type { PrResult } from './botPr';
 import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
+import type { BotFigures, BotJudged } from './botFigures';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
@@ -54,6 +55,8 @@ export type BotCard = {
   asId?: string;
   creature: BotCreature;
   state: BotCardState;
+  /** The person's OK stands for the bot as it is now, whether or not bots are on here. */
+  allowed: boolean;
   /** The model picked for this bot on this computer, null when it follows the default; and the one it runs with. */
   agent: { own: string | null; model: string | null };
   /** Why it starts nothing here while the others may, with the reason in a sentence; null when nothing holds it. */
@@ -68,6 +71,10 @@ export type BotCard = {
   changed: { by: string; at: string } | null;
   /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
   shadowRuns: number;
+  /** What it did and cost in the last seven days on this computer. */
+  figures: BotFigures;
+  /** What was said of its practice runs here, as far as runs are kept. */
+  judged: BotJudged;
   /** The last seven days on this computer. */
   week: {
     posted: number;
@@ -137,7 +144,11 @@ export type BotRunRow = {
   endedAt: string | null;
   outcome: BotOutcome;
   reason: string | null;
+  /** The model it ran with. */
+  model: string;
   tokens: number | null;
+  /** What it cost; null when that is not known. */
+  eur: number | null;
   size: BotSize | null;
   risk: BotRisk | null;
   feedback: { right: boolean; note: string } | null;
@@ -163,8 +174,6 @@ export type BotRunDetail = BotRunRow & {
   fixDiff: string | null;
   /** The wiki change with its passages. */
   wikiChange: WikiChange | null;
-  model: string;
-  eur: number | null;
   report: (BotReport & { dropped: number }) | null;
   /** The comment as it was, or would be, posted (markdown). */
   comment: string | null;
@@ -199,6 +208,8 @@ export type BotsView = {
   /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */
   euroLimitOffered: boolean;
   wait: BotWait;
+  /** Epoch ms: when this computer last looked for work for the project's bots; null when it never did. */
+  lastLook: number | null;
   /** Why bots switched themselves off on this computer; null when they did not. */
   off: string | null;
   /**

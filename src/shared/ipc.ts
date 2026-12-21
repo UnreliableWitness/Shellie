@@ -70,6 +70,7 @@ import type { BotsSettings } from './bots';
 import type {
   BotPick,
   BotRunLog,
+  BotRunRow,
   BotRunView,
   BotSaved,
   BotsView,
@@ -1697,6 +1698,15 @@ export type Channels = {
     result: void;
   };
   'bot:stop': { args: [connectionId: string]; result: void };
+  /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed. */
+  'bot:runs': {
+    args: [
+      connectionId: string,
+      botId: string,
+      o: { failed?: boolean; skip: number },
+    ];
+    result: { rows: BotRunRow[]; more: boolean };
+  };
   'bot:run': {
     args: [connectionId: string, runId: string];
     result: BotRunView | null;

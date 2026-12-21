@@ -820,16 +820,30 @@ const reachesBack = (s: BotsSettings, b: BotPage): boolean => {
   return was !== undefined && Date.parse(b.since) < Date.parse(was);
 };
 
+/** Whether the colleague's OK covers the bot as it is now. */
+const accepts = (s: BotsSettings, b: BotPage): boolean =>
+  s.accepted[b.id] === botGrant(b) && !reachesBack(s, b);
+
+/**
+ * Whether the OKs kept here were given for this organization and project (`botsPlace`). Null, from before it was
+ * kept, counts as the same project on purpose.
+ */
+export const okIsFor = (s: BotsSettings, place: string): boolean =>
+  s.onFor === null || s.onFor === place;
+
+/** Whether the colleague's OK stands for the bot as it is now, also while bots are off on this computer. */
+export const allowedHere = (
+  s: BotsSettings,
+  b: BotPage,
+  place: string,
+): boolean => okIsFor(s, place) && accepts(s, b);
+
 /**
  * The bots that wait for the colleague's tick before this computer runs them: new ones, ones that may write more
  * than was accepted, and ones whose `since` moved earlier than the one accepted.
  */
 export function waitingForTick(s: BotsSettings, bots: BotPage[]): BotPage[] {
-  return bots.filter(
-    (b) =>
-      !s.off.includes(b.id) &&
-      (s.accepted[b.id] !== botGrant(b) || reachesBack(s, b)),
-  );
+  return bots.filter((b) => !s.off.includes(b.id) && !accepts(s, b));
 }
 
 /** Accepted bots whose `since` was never recorded (accepted before Shellie kept it): their `since` as it is now. */

@@ -1,12 +1,8 @@
 import { itemName } from '../../../shared/botPr';
 import { blocksOf, botModelLabel, type BotPage } from '../../../shared/bots';
+import { needsPerson } from '../../../shared/botState';
 import type { CustomResult } from '../../../shared/botCustom';
-import type {
-  BotCard,
-  BotHold,
-  BotsView,
-  BotTeam,
-} from '../../../shared/botView';
+import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
 import { compact, eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
@@ -210,18 +206,9 @@ export const BOT_CHIP = {
   'not-on': 'Not on here',
 } as const;
 
-/** The holds that end only when the person does something about the bot's agent, model or limit. */
-const NEEDS_PERSON: BotHold[] = [
-  'no-model',
-  'model-gone',
-  'agent-off',
-  'no-price',
-];
 /** Whether the bot is on here and still starts nothing until the person does something about its agent. */
 export const needsAgent = (card: BotCard): boolean =>
-  card.state === 'on' &&
-  card.hold !== null &&
-  NEEDS_PERSON.includes(card.hold.why);
+  card.state === 'on' && needsPerson(card.hold);
 
 /** A bot's chip, wherever a bot is shown: one that is held until the person acts is not said to be plainly on. */
 export const chipOf = (card: BotCard): { text: string; tag: string } =>
