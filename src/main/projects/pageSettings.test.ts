@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RepoSchema, type Repo } from '../../shared/types';
 import { readShelliePages, type ShelliePages } from '../brain/project/pages';
-import { KnownPages, PagesShare, pageSettingsOf } from './pageSettings';
+import { KnownRemotes, PagesShare, pageSettingsOf } from './pageSettings';
 
 describe('PagesShare', () => {
   const none: ShelliePages = { project: null, repositories: new Map() };
@@ -61,9 +61,11 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
   ) => {
     const now = { pages, more, remote };
     const git = vi.fn(() => now.remote());
-    const known = new KnownPages();
+    const known = new KnownRemotes();
+    const seen: (string[] | null)[] = [];
     const of = pageSettingsOf({
       brainDirOf: (c) => (c === 'c1' ? '/brain' : null),
+      seen: async (_repo, copy) => void seen.push(copy),
       remoteUrl: git,
       timeoutMs: 20,
       known,
@@ -73,7 +75,7 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
         ...now.more,
       }),
     });
-    return { of, git, now };
+    return { of, git, now, seen };
   };
   const failing = () => Promise.reject(new Error('git died'));
   const SENTENCE = "Shellie could not read api's settings in the project.";
@@ -101,13 +103,19 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
     expect(await w.of(repo())).toBeNull();
   });
 
-  it('a remote that cannot be read, or not in time, is unreadable while a page with settings could be its', async () => {
+  /** This computer saw the repository with settings on its page. */
+  const marked = (over: Partial<Repo> = {}) =>
+    repo({ pageSettingsSeen: { copy: [] }, ...over });
+
+  it('a remote that cannot be read, or not in time, is unreadable for a repository that had settings, else none', async () => {
     const w = world({ [API]: page(ADDRESS, SET) }, failing);
-    expect(await w.of(repo())).toEqual({
+    expect(await w.of(repo())).toBeNull();
+    expect(await w.of(marked())).toEqual({
       unreadable: `${SENTENCE} Its remote could not be read.`,
     });
     w.now.remote = () => new Promise(() => {});
-    expect(await w.of(repo())).toEqual({
+    expect(await w.of(repo())).toBeNull();
+    expect(await w.of(marked())).toEqual({
       unreadable: `${SENTENCE} Its remote could not be read in time.`,
     });
   });
@@ -167,16 +175,39 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
 
   it('a page under another name that held its settings before is still its when it breaks', async () => {
     const OLD = 'wiki/shellie-repo-old.md';
-    const w = world({ [OLD]: page(ADDRESS, SET) });
-    await w.of(repo());
-    w.now.pages = {};
-    w.now.more = { unread: [OLD] };
-    expect(await w.of(repo())).toHaveProperty('unreadable');
+    const w = world({}, undefined, { unread: [OLD] });
+    expect(await w.of(marked())).toHaveProperty('unreadable');
+    expect(await w.of(repo())).toBeNull();
+    expect(w.seen).toEqual([]);
   });
 
-  it('pages that cannot be listed are unreadable', async () => {
+  it('remembers the settings and their copy list, and forgets them only when the pages and the remote read well', async () => {
+    const w = world({ [API]: page(ADDRESS, 'copyFiles: [.env]\n') });
+    await w.of(repo());
+    expect(w.seen).toEqual([['.env']]);
+    // Without a copy list on the page it is empty.
+    w.now.pages = { [API]: page(ADDRESS, SET) };
+    await w.of(marked());
+    expect(w.seen.at(-1)).toEqual([]);
+    const n = w.seen.length;
+    w.now.remote = failing;
+    await w.of(marked({ id: 'r9' }));
+    w.now.pages = { [API]: page(ADDRESS, 'setupCommands: make\n') };
+    await w.of(marked());
+    w.now.more = { folderUnread: true };
+    await w.of(marked());
+    expect(w.seen).toHaveLength(n);
+    // The settings left the page.
+    w.now.more = {};
+    w.now.pages = { [API]: page(ADDRESS) };
+    expect(await w.of(marked())).toBeNull();
+    expect(w.seen.at(-1)).toBeNull();
+  });
+
+  it('pages that cannot be listed are unreadable for a repository that had settings, else none', async () => {
     const w = world({}, undefined, { folderUnread: true });
-    expect(await w.of(repo())).toEqual({
+    expect(await w.of(repo())).toBeNull();
+    expect(await w.of(marked())).toEqual({
       unreadable: `${SENTENCE} The brain's pages could not be opened.`,
     });
   });

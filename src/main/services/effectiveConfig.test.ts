@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RepoSchema, type Repo, type Task } from '../../shared/types';
 import {
   configBaseOf,
-  CopyLists,
+  copyLists,
   PageSettingsUnread,
   loadEffectiveConfig,
 } from './effectiveConfig';
@@ -343,23 +343,31 @@ describe('loadEffectiveConfig', () => {
         expect(typeof (await configBaseOf(c.load, c.r))).toBe('string');
       });
 
-      it('the copy list: the last known one stands in, without one it fails', async () => {
-        const { r, load, now } = at({}, 'copy: [.env]\n');
-        const lists = new CopyLists(load);
-        await expect(lists.of(r)).rejects.toThrow(WHY);
-        now({ copyFiles: ['app.local'] });
-        expect(await lists.of(r)).toEqual(['app.local']);
-        now({ unreadable: WHY });
-        expect(await lists.of(r)).toEqual(['app.local']);
-        // A list noted by another read counts too.
-        const noted = new CopyLists(load);
-        now({ copyFiles: ['b'] });
-        noted.note(r, await load(r));
-        now({ unreadable: WHY });
-        expect(await noted.of(r)).toEqual(['b']);
-        // This computer's own list needs no page.
-        const own = at({ overrides: { copy: ['mine'] } });
-        expect(await new CopyLists(own.load).of(own.r)).toEqual(['mine']);
+      it('the copy list: the stored page list with this computer’s own stands in; without a stored one it fails', async () => {
+        const stored = { pageSettingsSeen: { copy: ['app.local'] } };
+        const list = (over: Partial<Repo>) => {
+          const { r, load } = at(over, 'copy: [.env]\n');
+          return copyLists(load, () => [repoAt(r, over)])(r);
+        };
+        expect(await list(stored)).toEqual(['app.local']);
+        expect(
+          await list({ ...stored, overrides: { copy: ['mine'] } }),
+        ).toEqual(['app.local', 'mine']);
+        await expect(list({})).rejects.toThrow(WHY);
+        // This computer's own list alone may be less than the page's.
+        await expect(list({ overrides: { copy: ['mine'] } })).rejects.toThrow(
+          WHY,
+        );
+      });
+
+      it('the copy list: a config that fails for another reason keeps the stored list, and gives none without one', async () => {
+        const failing = () => Promise.reject(new Error('gone'));
+        const { r } = at();
+        const stored = { pageSettingsSeen: { copy: ['a'] } };
+        expect(await copyLists(failing, () => [repoAt(r, stored)])(r)).toEqual([
+          'a',
+        ]);
+        expect(await copyLists(failing, () => [repoAt(r)])(r)).toEqual([]);
       });
     });
   });

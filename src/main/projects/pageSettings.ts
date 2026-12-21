@@ -163,10 +163,11 @@ function candidatesOf(pages: ShelliePages): Candidate[] {
 
 /**
  * `EffectiveConfigDeps.pageSettings`: the settings on the repository's page in the brain of its connection; null for
- * a repository with no project, a project with no brain here, or no page with settings. When a page that could be the
- * repository's cannot be read, or its remote cannot while some page has settings, that is said (`PageUnread`): the
- * repository's `.shellie.yml` must not take over then. The pages are read first: without settings on any of them no
- * git runs.
+ * a repository with no project, a project with no brain here, or no page with settings. When the repository's page
+ * does not fit its form or cannot be opened, that is said (`PageUnread`): its `.shellie.yml` must not take over then.
+ * When it cannot be told whether it has a page (the brain's folder or the repository's remote cannot be read), it is
+ * said only for a repository this computer saw with settings (`Repo.pageSettingsSeen`); any other reads its file as
+ * before. The pages are read first: without settings on any of them no git runs.
  */
 export function pageSettingsOf(d: {
   brainDirOf: (connectionId: string) => string | null;
@@ -174,21 +175,34 @@ export function pageSettingsOf(d: {
   pages?: ReadPages;
   /** How long a remote may take (`readRemote`). */
   timeoutMs?: number;
-  /** What earlier reads found; shared by the readers of one app, so what one learned helps the others. */
-  known?: KnownPages;
+  /** The remotes earlier reads found; shared by the readers of one app, so what one learned helps the others. */
+  known?: KnownRemotes;
+  /** `RepoRegistry.setPageSeen`: the page's `copy` list when it has settings, null when it is sure there are none. */
+  seen?: (repo: Repo, copy: string[] | null) => Promise<unknown>;
 }): (repo: Repo) => Promise<PageSettingsRead> {
-  const known = d.known ?? new KnownPages();
+  const known = d.known ?? new KnownRemotes();
   return async (repo) => {
     const dir = repo.connectionId ? d.brainDirOf(repo.connectionId) : null;
     if (!dir) return null;
     const unread = (why: string): PageUnread => ({
       unreadable: `Shellie could not read ${repo.name}'s settings in the project. ${why}`,
     });
+    const marked = repo.pageSettingsSeen !== undefined;
+    /** Told apart from a page only when this computer knows it had settings. */
+    const unsure = (why: string) => (marked ? unread(why) : null);
+    // A record that cannot be written now is written by a next read.
+    const remember = async (copy: string[] | null) => {
+      if (copy !== null || marked)
+        await d.seen?.(repo, copy).catch(() => undefined);
+    };
     const pages = await (d.pages ?? readShelliePages)(dir).catch(() => null);
     if (!pages || pages.folderUnread)
-      return unread("The brain's pages could not be opened.");
+      return unsure("The brain's pages could not be opened.");
     const all = candidatesOf(pages);
-    if (!all.some((c) => c.settings || c.why)) return null;
+    if (!all.some((c) => c.settings || c.why)) {
+      await remember(null);
+      return null;
+    }
 
     const remote = await readRemote(
       { remoteUrl: d.remoteUrl, timeoutMs: d.timeoutMs },
@@ -196,17 +210,19 @@ export function pageSettingsOf(d: {
     );
     if (remote.ok) known.identities.set(keyOf(repo), remote.identity);
     // The folder has no remote, or one no page can have: no page is its. Only a read that failed leaves it open.
-    else if (remote.reason !== REMOTE_UNREAD && remote.reason !== REMOTE_LATE)
+    else if (remote.reason !== REMOTE_UNREAD && remote.reason !== REMOTE_LATE) {
+      await remember(null);
       return null;
+    }
     const identity = remote.ok
       ? remote.identity
       : (known.identities.get(keyOf(repo)) ?? repo.acceptedRemote ?? null);
-    if (identity === null) return unread(remote.ok ? '' : remote.reason);
+    if (identity === null) return unsure(remote.ok ? '' : remote.reason);
 
-    const answer = (c: Candidate): PageSettingsRead => {
+    const answer = async (c: Candidate): Promise<PageSettingsRead> => {
       if (c.why) return unread(c.why);
-      if (c.settings) known.pages.set(keyOf(repo), c.rel);
-      else known.pages.delete(keyOf(repo));
+      if (c.settings) await remember(c.settings.copyFiles ?? []);
+      else if (remote.ok) await remember(null);
       return c.settings;
     };
     const own = all.find((c) => c.identity === identity);
@@ -220,17 +236,20 @@ export function pageSettingsOf(d: {
       if (new Set(named.map((c) => c.identity)).size === 1)
         return answer(named[0]);
     }
-    // A page whose address cannot be read: this repository's when it has its name, or was its page before.
+    // A page whose address cannot be read: this repository's when it has its name, or when it had settings and no
+    // other page is its.
     const lost = all.find(
       (c) =>
         c.why !== null &&
         c.identity === null &&
         (isPageNameOf(identity, c.rel) ||
-          known.pages.get(keyOf(repo)) === c.rel ||
+          marked ||
           (repo.acceptedRemote === identity &&
             endsWithName(repositoryPageStem(c.rel), repo.name))),
     );
-    return lost?.why ? unread(lost.why) : null;
+    if (lost?.why) return unread(lost.why);
+    if (remote.ok) await remember(null);
+    return null;
   };
 }
 
@@ -240,8 +259,7 @@ const endsWithName = (stem: string, name: string) =>
 
 const keyOf = (repo: Repo) => `${repo.id}\0${repo.path}`;
 
-/** The last good remote of each repository, and the page its settings came from, kept in memory. */
-export class KnownPages {
+/** The last good remote of each repository, kept in memory. */
+export class KnownRemotes {
   readonly identities = new Map<string, string>();
-  readonly pages = new Map<string, string>();
 }

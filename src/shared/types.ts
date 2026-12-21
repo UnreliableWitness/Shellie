@@ -330,6 +330,11 @@ const RepoObjectSchema = z.object({
       at: z.string(),
     })
     .optional(),
+  /**
+   * This computer last saw the repository with settings on its page in the project, and the `copy` list the page gave
+   * then. While its page cannot be read, its `.shellie.yml` never takes over and agents are kept from these files.
+   */
+  pageSettingsSeen: z.object({ copy: z.array(z.string()) }).optional(),
   /** The repo's own on-start options; absent means it inherits its project's (see `effectiveStartSettings`). */
   workItemOnStart: StartSettingsSchema.optional(),
   /** The command line a Claude Code or OpenCode tab runs in this repo (#191); absent means `claude` or `opencode`. */

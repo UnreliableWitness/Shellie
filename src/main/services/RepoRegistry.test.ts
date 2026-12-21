@@ -801,4 +801,26 @@ describe('RepoRegistry managed repositories', () => {
     expect(await reg.acceptUnchanged(repo.id, commands)).toBe(false);
     expect(reg.get(repo.id).acceptedCommands?.setup).toEqual(['newer']);
   });
+
+  it('remembers settings seen on the page, writes only a change, and keeps it through a refresh that runs meanwhile', async () => {
+    const reg = await registry();
+    const repo = await reg.add(makeRepo());
+    // The refresh read the record before the mark: it must not put the old one back.
+    const refreshing = reg.refresh(repo.id);
+    await reg.setPageSeen(repo.id, ['.env']);
+    await refreshing;
+    expect(reg.get(repo.id).pageSettingsSeen).toEqual({ copy: ['.env'] });
+    await reg.refresh(repo.id);
+    expect(reg.get(repo.id).pageSettingsSeen).toEqual({ copy: ['.env'] });
+    const before = reg.list();
+    await reg.setPageSeen(repo.id, ['.env']);
+    await reg.setPageSeen('unknown', ['.env']);
+    expect(reg.list()).toBe(before);
+    // Another project says nothing of what the old one's page held.
+    await reg.setConnection(repo.id, 'c2');
+    expect(reg.get(repo.id).pageSettingsSeen).toBeUndefined();
+    await reg.setPageSeen(repo.id, []);
+    await reg.setPageSeen(repo.id, null);
+    expect(reg.get(repo.id)).not.toHaveProperty('pageSettingsSeen');
+  });
 });

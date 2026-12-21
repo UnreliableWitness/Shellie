@@ -1029,6 +1029,23 @@ describe('mergeServer', () => {
         expect(r.notes).toHaveLength(1);
       });
 
+      it('files to copy the server took away while we added one: gone, and ours is kept as a note', async () => {
+        const r = await settle(
+          ['copyFiles: [.env]'],
+          ['copyFiles: [.env, a]'],
+          ['baseBranch: develop'],
+        );
+        expect(r.settings).toEqual({ baseBranch: 'develop' });
+        expect(r.notes).toHaveLength(1);
+        // Only a removal of ours is no loss.
+        const less = await settle(
+          ['copyFiles: [.env, b]'],
+          ['copyFiles: [.env]'],
+          ['baseBranch: main'],
+        );
+        expect(less.notes).toEqual([]);
+      });
+
       it('files to copy still merge as a set', async () => {
         const r = await settle(
           ['copyFiles: [.env]'],

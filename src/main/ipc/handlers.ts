@@ -163,7 +163,7 @@ import type { PageState } from '../../shared/ipc';
 import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
 import {
   configBaseOf,
-  CopyLists,
+  copyLists,
   PageSettingsUnread,
   type EffectiveConfig,
 } from '../services/effectiveConfig';
@@ -520,6 +520,8 @@ export type Services = {
       denyPaths?: string[];
       brainDir?: string;
       worktrees?: string[];
+      /** This OpenCode start leaves the project's own config out. */
+      withoutProjectConfig?: boolean;
       /** A task-folder task's folders: those its agents may read, and those they may not edit. */
       folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
       context?: string;
@@ -565,8 +567,6 @@ export type Services = {
   ) => Promise<EffectiveConfig>;
   /** The settings on a repository's page in its project (`pageSettingsOf`); absent: none has any. */
   pageSettings?: (repo: Repo) => Promise<PageSettingsRead>;
-  /** The repositories' `copy:` lists with the last known ones; handlers make their own when absent (tests). */
-  copyLists?: CopyLists;
   pickFolder: () => Promise<string | null>;
   /** A file dialog opened at `defaultPath`; null when cancelled. */
   pickFile: (defaultPath: string) => Promise<string | null>;
@@ -932,7 +932,6 @@ export function createHandlers(s: Services): Handlers {
     s.broadcast('connections:changed', s.connections.list());
   const discovery = new DiscoveryHold();
   const statusRuns = new Map<string, Promise<SecretsStatus>>();
-  const copyLists = s.copyLists ?? new CopyLists((p, o) => s.loadConfig(p, o));
   /**
    * The repository's config with setup, run and apm as they may run on this computer (the commands gate): every
    * reader that runs them takes them from here, never from `loadConfig` alone.
@@ -941,11 +940,7 @@ export function createHandlers(s: Services): Handlers {
     gatedCommands(
       repo,
       {
-        loadConfig: async (p, o) => {
-          const c = await s.loadConfig(p, o);
-          copyLists.note(p, c);
-          return c;
-        },
+        loadConfig: (p, o) => s.loadConfig(p, o),
         accept: (id, commands) => s.repos.acceptUnchanged(id, commands),
         autoAccepted: () => tel.event('commands.accepted', { source: 'auto' }),
       },
@@ -953,9 +948,12 @@ export function createHandlers(s: Services): Handlers {
     );
   /**
    * A repository's `copy:` list; rejects with a sentence when its settings in the project cannot be read and no
-   * earlier list is known.
+   * page list was stored before.
    */
-  const copyOf = copyLists.of;
+  const copyOf = copyLists(
+    (p, o) => s.loadConfig(p, o),
+    () => s.repos.list(),
+  );
   /** The same for what is only shown: none when they cannot be read (the settings themselves say why). */
   const shownCopyOf = (repoPath: string) =>
     copyOf(repoPath).catch(() => [] as string[]);
@@ -2440,6 +2438,9 @@ export function createHandlers(s: Services): Handlers {
             folders ||
             (def.kind === 'opencode' && denyPaths.length > 0)
               ? { worktrees: folderPaths(cwd) }
+              : {}),
+            ...(extraEnv.OPENCODE_DISABLE_PROJECT_CONFIG
+              ? { withoutProjectConfig: true }
               : {}),
             ...(brainDir ? { brainDir } : {}),
             ...(folders ? { folders } : {}),

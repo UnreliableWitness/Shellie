@@ -13,7 +13,7 @@ import {
   type OverrideKey,
   type PageCommands,
 } from '../../shared/repoConfig';
-import { pathKey, samePath } from '../paths';
+import { samePath } from '../paths';
 import {
   loadShellieFile,
   shellieDefaults,
@@ -171,33 +171,27 @@ export async function configBaseOf(
 }
 
 /**
- * The `copy:` lists of the repositories, with the last known one of each kept in memory. While a repository's settings
- * in the project cannot be read, its last known list stands in, so an agent is never kept from fewer files; without
- * one it fails with the reason. A `.shellie.yml` that cannot be read gives no entries of its own, as before.
+ * Reads a repository's `copy:` list by its main folder. While its settings in the project cannot be read, the page's
+ * list as this computer last saw it (`Repo.pageSettingsSeen`) stands in, with this computer's own override added, so
+ * an agent is never kept from fewer files; a repository with no such list fails with the reason, whatever its
+ * override says. A `.shellie.yml` that cannot be read gives no entries of its own, as before.
  */
-export class CopyLists {
-  private readonly last = new Map<string, string[]>();
-
-  constructor(
-    private readonly load: (
-      p: string,
-      o: { lenient: true },
-    ) => Promise<EffectiveConfig>,
-  ) {}
-
-  /** Any config read of the repository at `p` keeps its list. */
-  note(p: string, c: EffectiveConfig): void {
-    if (!c.pageUnread && c.fileError === null)
-      this.last.set(pathKey(p), c.copy);
-  }
-
-  readonly of = async (p: string): Promise<string[]> => {
-    const c = await this.load(p, { lenient: true }).catch(() => null);
-    if (!c) return [];
-    this.note(p, c);
-    if (!c.pageUnread || c.sources.copy === 'override') return c.copy;
-    const last = this.last.get(pathKey(p));
-    if (!last) throw new PageSettingsUnread(c.fileError ?? '');
-    return last;
+export const copyLists =
+  (
+    load: (p: string, o: { lenient: true }) => Promise<EffectiveConfig>,
+    repos: () => Repo[],
+  ) =>
+  async (p: string): Promise<string[]> => {
+    const c = await load(p, { lenient: true }).catch(() => null);
+    if (c && !c.pageUnread) return c.copy;
+    const repo = repos().find((r) => samePath(r.path, p));
+    if (repo?.pageSettingsSeen)
+      return [
+        ...new Set([
+          ...repo.pageSettingsSeen.copy,
+          ...(repo.overrides.copy ?? []),
+        ]),
+      ];
+    if (c) throw new PageSettingsUnread(c.fileError ?? '');
+    return [];
   };
-}

@@ -22,7 +22,8 @@ import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
 import { folderPaths, worktreeRoot } from '../paths';
-import type { PageSettingsRead } from '../projects/pageSettings';
+import { pageSettingsOf } from '../projects/pageSettings';
+import { gitRemoteUrl } from '../projects/remotes';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
@@ -2332,58 +2333,95 @@ describe('handlers: task folders (project step 3)', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
-  it('an agent tab keeps the last known copied files out of reach, and does not start when there are none', async () => {
+  it('a registered repository whose folder is gone does not stop the agent tabs of its project', async () => {
+    const { hx, c, create } = await agentSetup();
+    const gone = makeRepo('gone');
+    const goneRepo = await hx.h['repos:add'](gone);
+    await hx.h['repos:setConnection'](goneRepo.id, c.id);
+    rmSync(gone, { recursive: true });
+    const webPage =
+      '---\ntype: shellieRepository\naddress: https://github.com/acme/web\nrole: work\ndefaultBranch: main\nsetupCommands: [make]\n---\n';
+    const pageSettings = pageSettingsOf({
+      brainDirOf: () => '/brain',
+      remoteUrl: gitRemoteUrl(hx.services.git),
+      pages: async () => ({
+        project: null,
+        repositories: new Map([['wiki/shellie-repo-acme-web.md', webPage]]),
+      }),
+    });
+    hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => hx.services.repos.list(),
+          tasks: () => hx.store.state.tasks,
+          pageSettings,
+        },
+        opts,
+      );
+    const { t } = await create({ startClaude: true });
+    await hx.h['terminals:open'](t.id, {
+      kind: 'claude',
+      label: 'Claude Code',
+    });
+    expect(
+      hx.store.state.tasks[0].terminals.filter((x) => x.kind === 'claude'),
+    ).toHaveLength(2);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('while the settings in the project cannot be read, agents are kept from the stored page list, and do not start without one', async () => {
     const { hx, c, create, settings } = await agentSetup();
     const api = makeRepo('api');
     const apiRepo = await hx.h['repos:add'](api);
     await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    // As a launch finds it: the list is on the record, nothing was read yet.
+    await hx.services.repos.setPageSeen(apiRepo.id, ['app.local']);
+    await hx.h['repos:setOverride'](apiRepo.id, 'copy', ['mine.local']);
     const why = "Shellie could not read api's settings in the project. X.";
-    let page: PageSettingsRead = { copyFiles: ['app.local'] };
     const load = hx.services.loadConfig;
     hx.services.loadConfig = (p, opts) =>
       p === api
         ? loadEffectiveConfig(
             p,
             {
-              repos: () => [apiRepo],
+              repos: () => hx.services.repos.list(),
               tasks: () => [],
-              pageSettings: () => page,
+              pageSettings: () => ({ unreadable: why }),
             },
             opts,
           )
         : load(p, opts);
     const { t } = await create({ startClaude: true });
-    const rules = taskFolderCopyDenyRules(t.taskFolder!, [
-      { path: 'app.local', dir: false },
-    ]);
-    expect(settings.at(-1)!.deny).toEqual(expect.arrayContaining(rules));
-    page = { unreadable: why };
-    const open = () =>
-      hx.h['terminals:open'](t.id, { kind: 'claude', label: 'Claude Code' });
-    const before = settings.length;
-    await open();
-    expect(settings.length).toBeGreaterThan(before);
-    expect(settings.at(-1)!.deny).toEqual(expect.arrayContaining(rules));
-    // Never read since the app started: the repository is another folder now, with nothing known of it.
-    const moved = makeRepo('api');
-    await hx.store.update((st) => {
-      st.repos.find((r) => r.id === apiRepo.id)!.path = moved;
-    });
-    hx.services.loadConfig = (p, opts) =>
-      p === moved
-        ? loadEffectiveConfig(
-            p,
-            {
-              repos: () => [{ ...apiRepo, path: moved }],
-              tasks: () => [],
-              pageSettings: () => page,
-            },
-            opts,
-          )
-        : load(p, opts);
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [
+          { path: 'app.local', dir: false },
+          { path: 'mine.local', dir: false },
+        ]),
+      ),
+    );
+    await hx.services.repos.setPageSeen(apiRepo.id, null);
     const started = settings.length;
-    await expect(open()).rejects.toThrow(why);
+    await expect(
+      hx.h['terminals:open'](t.id, { kind: 'claude', label: 'Claude Code' }),
+    ).rejects.toThrow(why);
     expect(settings).toHaveLength(started);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('an OpenCode start without the project config says so to the config Shellie gives it', async () => {
+    const { hx, create, envCtx } = await agentSetup();
+    const { t } = await create({ openOpencode: true });
+    const tab = hx.store.state.tasks[0].terminals.find(
+      (x) => x.kind === 'opencode',
+    )!;
+    expect(envCtx.at(-1)).not.toHaveProperty('withoutProjectConfig');
+    await hx.h['terminals:restart'](tab.id, { withoutProjectConfig: true });
+    expect(envCtx.at(-1)).toMatchObject({
+      kind: 'opencode',
+      withoutProjectConfig: true,
+    });
     await hx.terminals.killAllForTask(t.id);
   });
 

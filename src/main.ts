@@ -67,7 +67,7 @@ import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { neededLocalFiles } from './main/projects/localFiles';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import {
-  KnownPages,
+  KnownRemotes,
   PagesShare,
   pageSettingsOf,
   type ReadPages,
@@ -155,7 +155,7 @@ import {
   OPENCODE_PLUGIN_SOURCE,
   opencodeConfigContent,
 } from './main/attention/opencodePlugin';
-import { opencodeAgentNames } from './main/attention/opencodeAgents';
+import { opencodeAgents } from './main/attention/opencodeAgents';
 import { RunHub } from './main/secrets/RunHub';
 import { agentRunEnv, writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
@@ -221,7 +221,7 @@ import { GITHUB_CLIENT_ID } from './shared/githubApp';
 import { commandsFor } from './main/services/commandsFor';
 import {
   configBaseOf,
-  CopyLists,
+  copyLists,
   loadEffectiveConfig,
 } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
@@ -1982,7 +1982,7 @@ async function boot(): Promise<void> {
       taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
-    const knownPages = new KnownPages();
+    const knownRemotes = new KnownRemotes();
     const settingsFrom = (pages: ReadPages = shownPages.read) =>
       pageSettingsOf({
         brainDirOf: (connectionId) =>
@@ -1990,7 +1990,8 @@ async function boot(): Promise<void> {
         remoteUrl: registeredRemoteUrl,
         // One read for the configs loaded in one moment; an accept and a write read the pages themselves.
         pages,
-        known: knownPages,
+        known: knownRemotes,
+        seen: (repo, copy) => repos.setPageSeen(repo.id, copy),
       });
     /** What every effective config load reads: the repos, the tasks, and the settings on each repository's page. */
     const configDeps = {
@@ -2017,8 +2018,9 @@ async function boot(): Promise<void> {
         },
         { lenient: true },
       );
-    const copyLists = new CopyLists((p, o) =>
-      loadEffectiveConfig(p, configDeps, o),
+    const copyListOf = copyLists(
+      (p, o) => loadEffectiveConfig(p, configDeps, o),
+      () => repos.list(),
     );
     /** The base branch bots and dreams work from; settings that cannot be read are a failure with the reason. */
     const configBase = (p: string) =>
@@ -2146,7 +2148,7 @@ async function boot(): Promise<void> {
           remoteUrl: registeredRemoteUrl,
           dreams: (repo) => dreamApi.holding(repo),
           busy: (repo) => repoBusy(repo),
-          copySources: copyLists.of,
+          copySources: copyListOf,
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
@@ -2188,7 +2190,7 @@ async function boot(): Promise<void> {
         },
         localFiles: {
           repo: (id) => repos.find(id),
-          copy: (repo) => copyLists.of(repo.path),
+          copy: (repo) => copyListOf(repo.path),
           pick: async ({ kind, entry, name, from }) => {
             const words = `Choose the ${kind} ${visibleText(entry)} for ${name}`;
             const r = await dialog.showOpenDialog({
@@ -2414,7 +2416,6 @@ async function boot(): Promise<void> {
         ...new Set(secrets.list({ repoId }).map((v) => v.name)),
       ]),
       loadConfig: (p, opts) => loadEffectiveConfig(p, configDeps, opts),
-      copyLists,
       pageSettings: configDeps.pageSettings,
       pickFolder: async () => {
         const r = await dialog.showOpenDialog({
@@ -2489,7 +2490,13 @@ async function boot(): Promise<void> {
             ctx.worktrees,
             ctx.brainAgent,
             ctx.folders,
-            opencodeAgentNames(ctx.worktrees ?? []),
+            // OpenCode does not read the project's own agents then: an entry for one would make it.
+            opencodeAgents(
+              ctx.withoutProjectConfig ||
+                process.env.OPENCODE_DISABLE_PROJECT_CONFIG
+                ? []
+                : (ctx.worktrees ?? []),
+            ),
           );
           if (content) env.OPENCODE_CONFIG_CONTENT = content;
           else if (

@@ -1,13 +1,16 @@
 /**
  * The names of the developer's own OpenCode agents, read from the config files and agent folders OpenCode 1.19.3 loads
  * for a tab. Shellie's denies are written for each of them (`opencodeConfigContent`): an agent's own rules come after
- * the general ones. Names only; what cannot be read has none. Read when a tab starts, without starting OpenCode.
+ * the general ones. Their own rules come along, per source, to tell which tools an agent is denied outright. What
+ * cannot be read has none. Read when a tab starts, without starting OpenCode.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isRecord } from '../../shared/guards';
+import { splitFrontmatter } from '../brain/pages';
 import { parseJsonc } from '../jsonc';
+import { agentRules } from './opencodePlugin';
 
 /** The folders and files OpenCode reads its config from, for a tab in one of `folders`. */
 function places(
@@ -34,12 +37,17 @@ function places(
   };
 }
 
-export function opencodeAgentNames(
+/** The developer's agents by name, each with the `permission` every source gives it. */
+export function opencodeAgents(
   folders: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir(),
-): string[] {
-  const names = new Set<string>();
+): Map<string, unknown[]> {
+  const out = new Map<string, unknown[]>();
+  const add = (name: string, config: unknown) => {
+    const rules = agentRules(config);
+    out.set(name, [...(out.get(name) ?? []), ...(rules ? [rules] : [])]);
+  };
   const { dirs, files } = places(folders, env, home);
   for (const file of files) {
     let config: unknown;
@@ -52,7 +60,8 @@ export function opencodeAgentNames(
     if (!isRecord(config)) continue;
     for (const key of ['agent', 'mode'])
       if (isRecord(config[key]))
-        for (const name of Object.keys(config[key])) names.add(name);
+        for (const [name, agent] of Object.entries(config[key]))
+          add(name, agent);
   }
   // `agent/team/sub.md` is the agent `team/sub`.
   for (const dir of dirs)
@@ -66,9 +75,18 @@ export function opencodeAgentNames(
       } catch {
         continue;
       }
-      for (const f of found)
-        if (f.endsWith('.md'))
-          names.add(f.slice(0, -3).split(path.sep).join('/'));
+      for (const f of found) {
+        if (!f.endsWith('.md')) continue;
+        let agent: unknown = null;
+        try {
+          agent = splitFrontmatter(
+            readFileSync(path.join(dir, kind, f), 'utf8'),
+          ).data;
+        } catch {
+          // Its rules are not known: it gets every deny.
+        }
+        add(f.slice(0, -3).split(path.sep).join('/'), agent);
+      }
     }
-  return [...names].sort();
+  return out;
 }

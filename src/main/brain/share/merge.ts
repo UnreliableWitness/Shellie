@@ -820,6 +820,14 @@ async function resolveShelliePage(p: string, c: Conflict): Promise<void> {
     }
     if (COMMAND_KEYS.has(key) && !sameValue(tv, bv) && !sameValue(ov, bv))
       clash = true;
+    // The server took the list of files to copy away: what we added to it goes too, and is kept as a note.
+    if (
+      key === 'copyFiles' &&
+      tv === undefined &&
+      Array.isArray(bv) &&
+      Array.isArray(ov)
+    )
+      clash ||= ov.some((x) => !bv.some((y) => sameValue(x, y)));
     if (Array.isArray(ov) && Array.isArray(tv) && !ORDERED_KEYS.has(key)) {
       doc.set(key, mergeLists(key, Array.isArray(bv) ? bv : [], ov, tv));
       continue;

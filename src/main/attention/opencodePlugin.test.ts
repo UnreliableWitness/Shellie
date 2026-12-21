@@ -633,7 +633,7 @@ describe("opencodeConfigContent over the developer's opencode.json", () => {
       build: { permission: { read: 'ask', '*': 'allow' } },
     },
   };
-  const content = (names: string[]) =>
+  const content = (names: string[], rules = {}) =>
     merge(
       file as Rules,
       JSON.parse(
@@ -650,7 +650,10 @@ describe("opencodeConfigContent over the developer's opencode.json", () => {
             denyEdit: ['/d/p/repos'],
             denyRead: ['/d/p/local'],
           },
-          names,
+          new Map<string, unknown[]>([
+            ...names.map((n): [string, unknown[]] => [n, []]),
+            ...Object.entries(rules as Record<string, unknown[]>),
+          ]),
         )!,
       ),
     ) as Config;
@@ -683,5 +686,38 @@ describe("opencodeConfigContent over the developer's opencode.json", () => {
         expect(actionOf(c, agent, tool, f)).toBe(
           actionOf(file, agent, tool, f),
         );
+  });
+
+  it('writes nothing for a tool an agent is denied outright: OpenCode would show it that tool again', () => {
+    const c = content([], {
+      noBash: [{ '*': 'allow', bash: 'deny' }],
+      noEdit: [{ edit: { 'a.ts': 'allow', '*': 'deny' } }],
+      nothing: ['deny'],
+      both: [{ bash: 'deny' }, { bash: { 'rm *': 'deny' } }],
+      // These are not denied outright: a later rule opens it, or may once the two files are merged.
+      opened: [{ bash: 'deny', '*': 'allow' }],
+      some: [{ bash: { '*': 'deny', 'git *': 'allow' } }],
+      either: [{ bash: 'deny' }, { '*': 'allow', bash: 'deny' }],
+    });
+    const late = (n: string) => Object.keys(c.agent?.[n]?.permission ?? {});
+    expect(late('noBash')).toEqual(['r?ad', 'ed?t', 'external?directory']);
+    expect(late('noEdit')).toEqual(['r?ad', 'ba?h', 'external?directory']);
+    expect(late('nothing')).toEqual([]);
+    expect(late('both')).not.toContain('ba?h');
+    for (const n of ['opened', 'some', 'either'])
+      expect(late(n)).toContain('ba?h');
+  });
+
+  it('reads the rules of an agent in the developer’s own inline config too', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        '{"agent":{"mine":{"permission":{"bash":"deny"}},"old":{"tools":{"bash":false}}}}',
+        null,
+        undefined,
+        ['.env'],
+      )!,
+    ) as Config;
+    expect(Object.keys(c.agent!.mine.permission!)).toEqual(['bash', 'r?ad']);
+    expect(Object.keys(c.agent!.old.permission!)).toEqual(['r?ad']);
   });
 });

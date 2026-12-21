@@ -32,6 +32,14 @@ type AddRepoOptions = {
   workItemOnStart?: StartSettings;
 };
 
+/** What is remembered of the project's page, as the record has it now: a read that took a while never puts back an old one. */
+const pageMemory = (
+  now: Repo,
+): Pick<Repo, 'acceptedCommands' | 'pageSettingsSeen'> => ({
+  acceptedCommands: now.acceptedCommands,
+  pageSettingsSeen: now.pageSettingsSeen,
+});
+
 export class RepoRegistry {
   constructor(
     private readonly store: TaskStore,
@@ -195,6 +203,7 @@ export class RepoRegistry {
       const { agentCommands: _drop, acceptedRemote: _old, ...facts } = next;
       s.repos[i] = {
         ...facts,
+        ...pageMemory(now),
         connectionId: now.connectionId,
         discovered: now.discovered,
         workItemOnStart: now.workItemOnStart,
@@ -290,6 +299,26 @@ export class RepoRegistry {
     return stored;
   }
 
+  /**
+   * What this computer saw on the repository's page (see `Repo.pageSettingsSeen`): the page's `copy` list, null when
+   * the page has no settings. Written only when it changes; an unknown repository has nothing to remember.
+   */
+  async setPageSeen(repoId: string, copy: string[] | null): Promise<void> {
+    const now = this.find(repoId);
+    const next = copy && { copy };
+    if (
+      !now ||
+      JSON.stringify(now.pageSettingsSeen ?? null) === JSON.stringify(next)
+    )
+      return;
+    await this.store.update((s) => {
+      const r = s.repos.find((x) => x.id === repoId);
+      if (!r) return;
+      if (next) r.pageSettingsSeen = next;
+      else delete r.pageSettingsSeen;
+    });
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {
@@ -299,6 +328,8 @@ export class RepoRegistry {
 
   setConnection(repoId: string, connectionId: string | null): Promise<Repo> {
     return this.patch(repoId, (r) => {
+      // What was seen on the page of another project says nothing here.
+      if (r.connectionId !== connectionId) delete r.pageSettingsSeen;
       r.connectionId = connectionId;
     });
   }
@@ -370,7 +401,7 @@ export class RepoRegistry {
     const repo = await this.describe(current);
     await this.store.update((s) => {
       const i = s.repos.findIndex((r) => r.id === id);
-      if (i >= 0) s.repos[i] = repo;
+      if (i >= 0) s.repos[i] = { ...repo, ...pageMemory(s.repos[i]) };
     });
     return repo;
   }
@@ -474,6 +505,7 @@ export class RepoRegistry {
           | 'keptFrom'
           | 'acceptedRemote'
           | 'acceptedCommands'
+          | 'pageSettingsSeen'
         >
       >,
   ): Promise<Repo> {
@@ -500,6 +532,9 @@ export class RepoRegistry {
       ...(base.acceptedRemote && { acceptedRemote: base.acceptedRemote }),
       ...(base.acceptedCommands && {
         acceptedCommands: base.acceptedCommands,
+      }),
+      ...(base.pageSettingsSeen && {
+        pageSettingsSeen: base.pageSettingsSeen,
       }),
     };
   }

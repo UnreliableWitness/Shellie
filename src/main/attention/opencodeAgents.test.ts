@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { opencodeAgentNames } from './opencodeAgents';
+import { opencodeAgents } from './opencodeAgents';
 
 const put = (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
 };
 
-describe('opencodeAgentNames', () => {
+describe('opencodeAgents', () => {
   it("names the agents of the person's and the project's config, files and folders", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-oc-agents-'));
     const home = path.join(root, 'home');
@@ -25,7 +25,7 @@ describe('opencodeAgentNames', () => {
     put(path.join(work, 'opencode.json'), '{"agent":{"project":{}}}');
     put(path.join(work, '.opencode', 'agents', 'md.md'), '');
     put(path.join(work, '.opencode', 'opencode.json'), 'not json');
-    expect(opencodeAgentNames([work], {}, home)).toEqual([
+    expect([...opencodeAgents([work], {}, home).keys()].sort()).toEqual([
       'global',
       'md',
       'old',
@@ -42,17 +42,36 @@ describe('opencodeAgentNames', () => {
     );
     put(path.join(root, 'one.json'), '{"agent":{"b":{}}}');
     put(path.join(root, 'dir', 'agent', 'c.md'), '');
-    expect(
-      opencodeAgentNames(
-        [],
-        {
-          XDG_CONFIG_HOME: path.join(root, 'x'),
-          OPENCODE_CONFIG: path.join(root, 'one.json'),
-          OPENCODE_CONFIG_DIR: path.join(root, 'dir'),
-        },
-        root,
-      ),
-    ).toEqual(['a', 'b', 'c']);
-    expect(opencodeAgentNames([], {}, path.join(root, 'none'))).toEqual([]);
+    const found = opencodeAgents(
+      [],
+      {
+        XDG_CONFIG_HOME: path.join(root, 'x'),
+        OPENCODE_CONFIG: path.join(root, 'one.json'),
+        OPENCODE_CONFIG_DIR: path.join(root, 'dir'),
+      },
+      root,
+    );
+    expect([...found.keys()].sort()).toEqual(['a', 'b', 'c']);
+    expect(opencodeAgents([], {}, path.join(root, 'none')).size).toBe(0);
+  });
+
+  it('gives each agent’s own rules per source, the old tools setting as permissions', () => {
+    const work = mkdtempSync(path.join(os.tmpdir(), 'shellie-oc-agents-'));
+    put(
+      path.join(work, 'opencode.json'),
+      '{"agent":{"a":{"permission":"deny","tools":{"write":false,"bash":true}}}}',
+    );
+    put(
+      path.join(work, '.opencode', 'agent', 'a.md'),
+      '---\npermission:\n  bash: deny\n---\nHi\n',
+    );
+    const rules = opencodeAgents([work], {}, path.join(work, 'none')).get('a');
+    expect(rules).toHaveLength(2);
+    expect(rules).toEqual(
+      expect.arrayContaining([
+        { edit: 'deny', bash: 'allow', '*': 'deny' },
+        { bash: 'deny' },
+      ]),
+    );
   });
 });
