@@ -88,6 +88,7 @@ export function BrainHome({
   since,
   active,
   askFocus,
+  show,
   onOpenPage,
   onRead,
   onProject,
@@ -118,6 +119,8 @@ export function BrainHome({
   active: boolean;
   /** Another number asks for the cursor in the box (Mod+L). */
   askFocus: number;
+  /** The answers (with the cursor in their box) or the history, as the route or a chip asks; another `n` again. */
+  show?: { view: 'ask' | 'history'; n: number } | null;
   onOpenPage(path: string, anchor?: string): void;
   /** The pages as a book. */
   onRead(): void;
@@ -136,7 +139,14 @@ export function BrainHome({
   loadScene?: ComponentProps<typeof SkyView>['loadScene'];
 }) {
   const { rows, sources, log, book, loaded } = pages;
-  const [inner, setInner] = useState<'sky' | 'ask' | 'history'>('sky');
+  const [inner, setInner] = useState<'sky' | 'ask' | 'history'>(
+    show?.view ?? 'sky',
+  );
+  const [shown, setShown] = useState(show?.n);
+  if (show && shown !== show.n) {
+    setShown(show.n);
+    setInner(show.view);
+  }
   const front = active && inner === 'sky';
   const [askOpened, setAskOpened] = useState(false);
   if (inner === 'ask' && !askOpened) setAskOpened(true);

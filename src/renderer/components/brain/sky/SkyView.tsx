@@ -29,8 +29,6 @@ export type SkyPick = { kind: 'star' | 'part'; index: number };
 export type SkyControls = {
   /** Nearer above 1, further away below it. */
   zoom(by: number): void;
-  flyToStar(star: number): void;
-  flyToOverview(): void;
 };
 
 type SceneModule = { SkyScene: typeof SkyScene };
@@ -64,7 +62,6 @@ type Now = {
   sky: Sky;
   selected: SkyPick | null;
   hovered: SkyPick | null;
-  candidate: number | null;
 };
 
 /** The cards as rectangles around the middle; null while they have no size. */
@@ -91,14 +88,13 @@ function frameWriter(
     if (el.hidden === on) el.hidden = !on;
   };
   const write = (el: HTMLElement, label: SkyLabel): NameBox => {
-    const { sky, selected, hovered, candidate } = now.current;
+    const { sky, selected, hovered } = now.current;
     const chapter = label.kind === 'chapter';
     const is = (pick: SkyPick | null) =>
       !chapter && pick?.kind === 'star' && pick.index === label.index;
     const main = is(selected ?? hovered);
-    const pointed = !chapter && label.index === candidate;
     const text = (chapter ? sky.clusters : sky.stars)[label.index]?.title ?? '';
-    const cls = `sky-label sky-label-${label.kind}${main ? ' is-main' : ''}${pointed ? ' is-candidate' : ''}`;
+    const cls = `sky-label sky-label-${label.kind}${main ? ' is-main' : ''}`;
     if (el.textContent !== text) el.textContent = text;
     if (el.className !== cls) el.className = cls;
     const key = `${cls}\n${text}`;
@@ -226,7 +222,6 @@ export function SkyView({
   selected: asked,
   matches: found,
   partMatches,
-  candidate: pointed = null,
   ringed: marked,
   ringedParts,
   active,
@@ -245,8 +240,6 @@ export function SkyView({
   matches: ReadonlySet<number> | null;
   /** With `matches`: the parts that are not dimmed. */
   partMatches?: ReadonlySet<number>;
-  /** A star the keys point at. */
-  candidate?: number | null;
   /** The stars with a ring: Shellie has a question about their page. */
   ringed?: ReadonlySet<number>;
   /** The parts with a ring. */
@@ -270,7 +263,6 @@ export function SkyView({
   loadScene?: () => Promise<SceneModule>;
 }) {
   const selected = known(sky, asked);
-  const candidate = sky.stars[pointed ?? -1] ? pointed : null;
   const matches = useMemo(
     () => found && new Set([...found].filter((i) => sky.stars[i])),
     [sky, found],
@@ -293,8 +285,8 @@ export function SkyView({
 
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
-  const now = useRef({ sky, selected, hovered, candidate });
-  now.current = { sky, selected, hovered, candidate };
+  const now = useRef({ sky, selected, hovered });
+  now.current = { sky, selected, hovered };
   const setHovered = useCallback(
     (pick: SkyPick | null) => setHover(pick && { sky: now.current.sky, pick }),
     [],
@@ -383,18 +375,15 @@ export function SkyView({
       hovered: of(hovered, 'star'),
       selectedPart: of(selected, 'part'),
       hoveredPart: of(hovered, 'part'),
-      candidate,
       matches,
     });
-  }, [scene, sky, selected, hovered, candidate, matches]);
+  }, [scene, sky, selected, hovered, matches]);
 
   useImperativeHandle<SkyControls | null, SkyControls | null>(
     ref,
     () =>
       scene && {
         zoom: (by) => scene.zoomTo(by),
-        flyToStar: (star) => scene.flyToStar(star),
-        flyToOverview: () => scene.flyToOverview(),
       },
     [scene],
   );

@@ -323,6 +323,65 @@ describe('BrainHome, the box', () => {
     other.remove();
   });
 
+  it('opens on the answers or the history when the screen asks, and again on another ask', async () => {
+    // No scene is made while Home's sky is not in front: there are no stars to wait for.
+    const { rerender } = await show({
+      pages: pagesOf([]),
+      show: { view: 'ask', n: 1 },
+      activity: { entries: [entry('one')], failed: false, reload: vi.fn() },
+    });
+    const question = screen.getByRole('textbox', {
+      name: 'Question for the brain',
+    });
+    await waitFor(() => expect(question).toHaveFocus());
+    expect(box).toThrow();
+    rerender({ show: { view: 'history', n: 2 } });
+    expect(screen.getByText(/added one\.pdf/)).toBeVisible();
+    await userEvent.click(card('Back to Home'));
+    expect(box()).toBeVisible();
+    // The same ask again changes nothing; another one does.
+    rerender({ show: { view: 'history', n: 2 } });
+    expect(box()).toBeVisible();
+    rerender({ show: { view: 'ask', n: 3 } });
+    expect(question).toBeVisible();
+  });
+
+  it('leaves an Escape that a menu or a dialog already took', async () => {
+    await show();
+    pickStar('Returns');
+    // A menu closed itself on this Escape: the panel behind it stays open.
+    const taken = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    taken.preventDefault();
+    act(() => void document.body.dispatchEvent(taken));
+    expect(panel()).toBeInTheDocument();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const button = document.createElement('button');
+    dialog.appendChild(button);
+    document.body.appendChild(dialog);
+    button.focus();
+    await userEvent.keyboard('{Escape}');
+    expect(panel()).toBeInTheDocument();
+    dialog.remove();
+  });
+
+  it('leaves Mod+K to a terminal', async () => {
+    await show();
+    const terminal = document.createElement('div');
+    terminal.className = 'brain-terminal';
+    const shell = document.createElement('textarea');
+    terminal.appendChild(shell);
+    document.body.appendChild(terminal);
+    shell.focus();
+    await userEvent.keyboard('{Control>}k{/Control}');
+    expect(shell).toHaveFocus();
+    terminal.remove();
+  });
+
   it('Mod+L (the screen asks for it) puts the cursor in it, from the changes too', async () => {
     const { rerender } = await show({
       activity: { entries: [entry('one')], failed: false, reload: vi.fn() },

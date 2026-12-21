@@ -11,16 +11,16 @@ const loadSkyScene = (): Promise<SceneModule> => import('./SkyScene');
 const NOTHING = () => undefined;
 
 /**
- * The brain's sky as a window on the Read view's front page: the same stars as Explore, drifting, not steered. A
- * click anywhere on it opens Explore. Without graphics the window stays dark and still opens Explore (which then
- * shows its flat map).
+ * The brain's sky as a window on the Read view's front page: the same stars as Home, drifting, not steered. A
+ * click anywhere on it opens Home. Without graphics the window stays dark and still opens Home (which then shows
+ * its flat map).
  */
 export function SkyPreview({
   rows,
   book,
   newPaths,
   active,
-  onExplore,
+  onHome,
   loadScene = loadSkyScene,
 }: {
   rows: BrainPageRow[];
@@ -28,7 +28,7 @@ export function SkyPreview({
   newPaths: ReadonlySet<string>;
   /** Whether the Read view is in front: the sky draws only then. */
   active: boolean;
-  onExplore: () => void;
+  onHome: () => void;
   /** Tests pass a scene that draws nothing. */
   loadScene?: () => Promise<SceneModule>;
 }) {
@@ -100,12 +100,12 @@ export function SkyPreview({
       <button
         type="button"
         className="sky-preview-box"
-        aria-label="Explore the brain"
-        onClick={onExplore}
+        aria-label="See the brain on Home"
+        onClick={onHome}
       >
         {/* The scene's own pointer handling is off here: the window is one button. */}
         <div ref={host} className="sky-preview-scene" aria-hidden="true" />
-        <span className="sky-preview-cue">Explore ›</span>
+        <span className="sky-preview-cue">Home ›</span>
       </button>
     </div>
   );

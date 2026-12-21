@@ -41,6 +41,27 @@ describe('BrainHistory', () => {
     expect(onTakeBack).toHaveBeenCalledWith('tidy1');
   });
 
+  it('history that cannot be read says so, not that nothing was added', async () => {
+    const onRetry = vi.fn();
+    render(
+      <BrainHistory
+        entries={null}
+        failed
+        onRetry={onRetry}
+        fresh={new Set()}
+        titles={new Map()}
+        shared={false}
+        onOpenPage={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByText('The history could not be read.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing has been added/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
   it('shows what an Azure read changed in plain words under its entry', () => {
     render(
       <BrainHistory

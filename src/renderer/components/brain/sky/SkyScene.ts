@@ -10,11 +10,10 @@ import {
 import { SKY_TYPE_COLOR, SKY_TYPE_COLOR_LIGHT, type Sky } from './skyLayout';
 import { DARK_SKY, type SkyTheme } from './skyTheme';
 
-/** What is lit: the open page, the one under the pointer, the one the keys point at, or what a search found. */
+/** What is lit: the open page, the one under the pointer, or what a search found. */
 export type SkyFocus = {
   selected: number | null;
   hovered: number | null;
-  candidate: number | null;
   /** The same for a part in the middle; only one of a star and a part is selected or hovered. */
   selectedPart: number | null;
   hoveredPart: number | null;
@@ -63,7 +62,6 @@ export type SkyHandlers = {
 const NO_FOCUS: SkyFocus = {
   selected: null,
   hovered: null,
-  candidate: null,
   selectedPart: null,
   hoveredPart: null,
   matches: null,
@@ -468,16 +466,6 @@ export class SkyScene {
     this.applyFocus();
   }
 
-  flyToStar(star: number): void {
-    const s = this.sky.stars[star];
-    if (!s) return;
-    this.fly(new THREE.Vector3(s.x, s.y, s.z), 30 + s.links.length * 1.2);
-  }
-
-  flyToOverview(): void {
-    this.fly(this.overview.target, this.overview.dist);
-  }
-
   /** Nearer (above 1) or further away, as a step the eye can follow. */
   zoomTo(by: number): void {
     const from = this.flight?.d1 ?? this.view.dist;
@@ -822,7 +810,7 @@ export class SkyScene {
   private applyFocus(): void {
     if (!this.stars || !this.hotLines || !this.dots) return;
     const { stars } = this.sky;
-    const { hovered, candidate, matches } = this.focus;
+    const { hovered, matches } = this.focus;
     const at = this.focused();
     const chosen =
       this.focus.selected !== null || this.focus.selectedPart !== null;
@@ -836,7 +824,7 @@ export class SkyScene {
       if (matches) v = matches.has(i) ? 1.7 : 0.1;
       else if (at !== null)
         v = i === at ? 1.9 : near.has(i) ? 1.35 : chosen ? 0.2 : 0.5;
-      if (i === candidate || i === hovered) v = Math.max(v, 1.9);
+      if (i === hovered) v = Math.max(v, 1.9);
       lit.setX(i, v);
     }
     lit.needsUpdate = true;
@@ -1213,7 +1201,7 @@ export class SkyScene {
    */
   private labels(middleY: number): SkyLabel[] {
     const { stars, clusters, parts } = this.sky;
-    const { hovered, candidate, matches } = this.focus;
+    const { hovered, matches } = this.focus;
     const out: SkyLabel[] = [];
     const byLinks = (a: number, b: number) =>
       stars[b].links.length - stars[a].links.length;
@@ -1235,9 +1223,8 @@ export class SkyScene {
           .slice(0, NEIGHBOUR_LABELS),
       );
     }
-    for (const extra of [hovered, candidate])
-      if (extra !== null && stars[extra] && !want.includes(extra))
-        want.push(extra);
+    if (hovered !== null && stars[hovered] && !want.includes(hovered))
+      want.push(hovered);
     for (const index of want.slice(0, PAGE_LABELS)) {
       const s = stars[index];
       if (!s) continue;

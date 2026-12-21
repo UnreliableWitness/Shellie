@@ -51,7 +51,7 @@ export function homeResults(
   const has = ({ path, title }: { path: string; title: string }) =>
     `${title}\n${byPath.get(path)?.summary ?? ''}`.toLowerCase().includes(q);
   const named = [
-    // Explore's search also takes a type's name, which nobody sees here.
+    // The sky's search also takes a type's name, which nobody sees here.
     ...skyMatches(rows, sky, q)
       .map((i) => sky.stars[i])
       .filter(has),

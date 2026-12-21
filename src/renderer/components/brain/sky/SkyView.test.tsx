@@ -30,8 +30,9 @@ class FakeScene {
     if (FakeScene.fail) throw new Error('Error creating WebGL context');
     FakeScene.made.push(this);
   }
-  setSky(sky: Sky) {
+  setSky(sky: Sky, keep?: { camera: boolean }) {
     this.sky = sky;
+    if (keep?.camera) this.calls.push('setSky keep');
   }
   setFocus(focus: SkyFocus) {
     this.focus = focus;
@@ -45,12 +46,6 @@ class FakeScene {
   }
   zoomTo(by: number) {
     this.calls.push(`zoom ${by}`);
-  }
-  flyToStar(star: number) {
-    this.calls.push(`fly ${star}`);
-  }
-  flyToOverview() {
-    this.calls.push('overview');
   }
   setTheme() {}
   /** Presses on a card, and how far they went. */
@@ -342,7 +337,6 @@ describe('SkyView', () => {
       rerender({
         sky: small,
         selected: { kind, index },
-        candidate: 7,
         matches: new Set([0, 7]),
         partMatches: new Set([7]),
       });
@@ -350,7 +344,6 @@ describe('SkyView', () => {
       expect(scene().focus).toMatchObject({
         selected: null,
         selectedPart: null,
-        candidate: null,
       });
       expect([...scene().focus!.matches!]).toEqual([0]);
       act(() => scene().handlers.onLost());
@@ -415,7 +408,6 @@ describe('SkyView', () => {
     it('a name without a place is shown only for the hovered or chosen star', async () => {
       await show({
         sky: skyOf([row('One'), row('Two'), row('Three')]),
-        candidate: 1,
       });
       act(() => scene().handlers.onHover(2));
       act(() =>
@@ -460,13 +452,11 @@ describe('SkyView', () => {
     expect((wheel.mock.calls[0][0] as WheelEvent).deltaY).toBe(30);
   });
 
-  it('hands the caller the zoom, and the flights for who asks', async () => {
+  it('hands the caller the zoom', async () => {
     const controls = createRef<SkyControls>();
     await show({ ref: controls });
     controls.current!.zoom(1.2);
-    controls.current!.flyToStar(1);
-    controls.current!.flyToOverview();
-    expect(scene().calls).toEqual(['run', 'zoom 1.2', 'fly 1', 'overview']);
+    expect(scene().calls).toEqual(['run', 'zoom 1.2']);
   });
 
   it('gives the scene the room the caller leaves', async () => {
@@ -525,5 +515,59 @@ describe('SkyView', () => {
       />,
     );
     expect(cards()).toHaveLength(5);
+  });
+
+  it('makes no scene until it is in front, runs only while it is, and disposes on unmount', async () => {
+    const all = { sky: skyOf(), selected: null, matches: null, onPick };
+    const view = render(
+      <SkyView {...all} active={false} theme="dark" loadScene={loadScene} />,
+    );
+    await act(() => Promise.resolve());
+    expect(FakeScene.made).toHaveLength(0);
+    view.rerender(
+      <SkyView {...all} active theme="dark" loadScene={loadScene} />,
+    );
+    await waitFor(() => expect(scene()?.calls).toContain('run'));
+    view.rerender(
+      <SkyView {...all} active={false} theme="dark" loadScene={loadScene} />,
+    );
+    // Paused, not thrown away: the camera is where it was on the way back.
+    expect(scene().calls).toEqual(['run', 'pause']);
+    view.rerender(
+      <SkyView {...all} active theme="dark" loadScene={loadScene} />,
+    );
+    expect(FakeScene.made).toHaveLength(1);
+    view.unmount();
+    expect(scene().calls).toContain('dispose');
+  });
+
+  it('waits for the pages before the first sky, and keeps the camera when the brain changes', async () => {
+    const all = { selected: null, matches: null, active: true, onPick };
+    const view = render(
+      <SkyView
+        {...all}
+        sky={skyOf([])}
+        loaded={false}
+        theme="dark"
+        loadScene={loadScene}
+      />,
+    );
+    await waitFor(() => expect(FakeScene.made).toHaveLength(1));
+    await act(() => Promise.resolve());
+    expect(scene().sky).toBeNull();
+    view.rerender(
+      <SkyView {...all} sky={skyOf()} theme="dark" loadScene={loadScene} />,
+    );
+    await waitFor(() => expect(scene().sky).not.toBeNull());
+    expect(scene().calls).not.toContain('setSky keep');
+    view.rerender(
+      <SkyView
+        {...all}
+        sky={skyOf([...ROWS, row('New')])}
+        theme="dark"
+        loadScene={loadScene}
+      />,
+    );
+    expect(scene().calls).toContain('setSky keep');
   });
 });

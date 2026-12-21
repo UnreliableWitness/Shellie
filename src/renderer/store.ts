@@ -211,8 +211,8 @@ export type Screen =
       kind: 'brain';
       brainId: string;
       /**
-       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
-       * view, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view, `home` Home.
+       * Where the page opens: `ask` Home's answers with the cursor in their box, `wiki` Read, `drop` Add, `explore`
+       * and `home` Home, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view.
        */
       focus?:
         | 'ask'

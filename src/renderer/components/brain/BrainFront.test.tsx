@@ -142,20 +142,20 @@ describe('BrainFront', () => {
     ).toHaveTextContent(/3 of 3 chapters$/);
   });
 
-  it("shows the brain's sky as a way into Explore, and no flat graph", async () => {
-    const onExplore = vi.fn();
-    show({ onExplore });
+  it("shows the brain's sky as a way into Home, and no flat graph", async () => {
+    const onHome = vi.fn();
+    show({ onHome });
     expect(screen.queryByLabelText('How pages link')).not.toBeInTheDocument();
     await userEvent.click(
-      screen.getByRole('button', { name: 'Explore the brain' }),
+      screen.getByRole('button', { name: 'See the brain on Home' }),
     );
-    expect(onExplore).toHaveBeenCalled();
+    expect(onHome).toHaveBeenCalled();
   });
 
-  it('shows no sky where Explore cannot be opened', () => {
+  it('shows no sky where Home cannot be opened', () => {
     show();
     expect(
-      screen.queryByRole('button', { name: 'Explore the brain' }),
+      screen.queryByRole('button', { name: 'See the brain on Home' }),
     ).not.toBeInTheDocument();
   });
 });

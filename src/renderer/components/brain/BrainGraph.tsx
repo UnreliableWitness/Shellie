@@ -23,7 +23,7 @@ const DRIFT_MS = 1600;
  * float; hovering or focusing a page lights its links and names its neighbours, a click or Enter opens it. Pages in
  * `newPaths` get a ring. Positions are written straight to the SVG each frame, not through React. With reduced
  * motion the dots are drawn in place and nothing moves. `focus` lights a page and its links as hovering does, and
- * `matches` dims every other page (the Explore view without 3D uses both); `height` replaces the default 300 px.
+ * `matches` dims every other page (the sky without 3D uses both); `height` replaces the default 300 px.
  */
 export function BrainGraph({
   rows,

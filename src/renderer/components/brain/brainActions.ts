@@ -15,7 +15,6 @@ export type BrainAction =
   | 'ask-note'
   /** A job stopped from its row. */
   | 'stop-job'
-  | 'view-ask'
   | 'drop'
   /** The dropped files sent in, with their types and notes. */
   | 'add'
@@ -62,11 +61,9 @@ export type BrainAction =
   | 'sync'
   | 'help'
   | 'option'
-  /** The Home, Read, Add, Explore, History, Sources, Ontology or Project view chosen. */
+  /** The Read, Add, Sources, Ontology or Project view chosen; Home shown (chosen, or opened by a route). */
   | 'view-read'
   | 'view-add'
-  | 'view-explore'
-  | 'view-history'
   | 'view-sources'
   | 'view-ontology'
   | 'view-project'

@@ -79,7 +79,7 @@
   --scrim: rgba(0, 0, 0, 0.4);
   /* The scrollbar thumb (app.css); the track stays clear so a scrolling pane has no gutter stripe. */
   --scroll-thumb: rgba(255, 255, 255, 0.2);
-  /* The brain's sky (Explore, Read's front page) lies on the page's own background; `--sky` is a plain colour, the scene reads it. */
+  /* The brain's sky (Home, Read's front page) lies on the page's own background; `--sky` is a plain colour, the scene reads it. */
   --sky: #201f1e;
   --sky-text: rgba(255, 255, 255, 0.9);
   --sky-muted: rgba(255, 255, 255, 0.55);

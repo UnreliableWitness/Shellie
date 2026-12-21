@@ -2655,8 +2655,7 @@ button.brain-reads-row:hover {
   }
 }
 
-/* History: who added what, by day. Sources and Ontology scroll the same way. */
-.brain-view-history,
+/* Sources and Ontology scroll inside their view. */
 .brain-view-sources,
 .brain-view-ontology {
   overflow: auto;
@@ -3882,7 +3881,7 @@ button.brain-reads-row:hover {
   }
 }
 /* A page head's chips are small tags: `.brain-chip` is also the Add composer's 340 px file card (a column), which
-   would otherwise make each one a full-width block (as `.sky-panel` already undoes for the sky). */
+   would otherwise make each one a full-width block. */
 .brain-page-head .brain-chips {
   padding: 0;
 }

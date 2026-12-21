@@ -119,12 +119,13 @@ describe('BrainScreen', () => {
     expect(within(same).queryByText('Shellie')).toBeNull();
   });
 
-  it('offers questions to start from on an empty Ask view, put in the box and not sent', async () => {
+  it("offers questions to start from on Home's empty answers, put in the box and not sent", async () => {
     const a = setup();
-    render(<BrainScreen brainId="b1" />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'Ask' }));
+    render(<BrainScreen brainId="b1" focus="ask" />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'What has been decided so far?' }),
+      await screen.findByRole('button', {
+        name: 'What has been decided so far?',
+      }),
     );
     expect(
       screen.getByRole('textbox', { name: 'Question for the brain' }),
@@ -179,21 +180,20 @@ describe('BrainScreen', () => {
     setup(brainView(), {
       'brain:pages': () => Promise.reject(new Error('EACCES')),
     });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     expect(
       await screen.findByText('The pages could not be read.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/^No pages yet/)).toBeNull();
   });
 
-  it('history that cannot be read says so, not that nothing was added', async () => {
+  it('history that cannot be read says so on Home, not that nothing was added', async () => {
     setup(brainView(), {
       'brain:activity': () => Promise.reject(new Error('EACCES')),
     });
     render(<BrainScreen brainId="b1" />);
-    await userEvent.click(await screen.findByRole('tab', { name: /^History/ }));
     expect(
-      await screen.findByText('The history could not be read.'),
+      await screen.findByText('The changes could not be read.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Nothing has been added/)).toBeNull();
   });
@@ -291,7 +291,7 @@ describe('BrainScreen', () => {
     );
   });
 
-  it('answers a question in place on the Ask view, without a terminal', async () => {
+  it("answers a question in place on Home's answers, without a terminal", async () => {
     const a = setup(brainView(), {
       'brain:ask': () => ({
         ok: true,
@@ -304,11 +304,9 @@ describe('BrainScreen', () => {
         },
       }),
     });
-    render(<BrainScreen brainId="b1" />);
-    // The head has no Ask box any more: Ask is a view.
-    await userEvent.click(await screen.findByRole('tab', { name: 'Ask' }));
+    render(<BrainScreen brainId="b1" focus="ask" />);
     await userEvent.type(
-      screen.getByRole('textbox', { name: 'Question for the brain' }),
+      await screen.findByRole('textbox', { name: 'Question for the brain' }),
       'who owns billing?{Enter}',
     );
     expect(a.calls).toContainEqual({
@@ -329,17 +327,24 @@ describe('BrainScreen', () => {
     ).toBeNull();
   });
 
-  it('opens on the Ask view with the cursor in the box when the route asks for it', async () => {
-    setup();
+  it("opens on Home's answers with the cursor in the box when the route asks for Ask", async () => {
+    const a = setup();
     render(<BrainScreen brainId="b1" focus="ask" />);
     const box = await screen.findByRole('textbox', {
       name: 'Question for the brain',
     });
-    expect(screen.getByRole('tab', { name: 'Ask' })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Home' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
+    expect(screen.getByRole('button', { name: /Back to Home/ })).toBeVisible();
     await waitFor(() => expect(box).toHaveFocus());
+    expect(a.tracked).toContainEqual(
+      expect.objectContaining({
+        name: 'brain.screen.action',
+        props: { action: 'view-home' },
+      }),
+    );
   });
 
   it('puts the cursor in the follow-up box when the route asks for Ask and a thread is open', async () => {
@@ -415,9 +420,10 @@ describe('BrainScreen', () => {
         },
       ],
     });
-    render(<BrainScreen brainId="b1" />);
-    await userEvent.click(await screen.findByRole('tab', { name: 'Ask' }));
-    const list = within(screen.getByRole('navigation', { name: 'Questions' }));
+    render(<BrainScreen brainId="b1" focus="ask" />);
+    const list = within(
+      await screen.findByRole('navigation', { name: 'Questions' }),
+    );
     expect(
       list.getByRole('button', { name: /Why is cost local\?/ }),
     ).toHaveAttribute('aria-current', 'true');
@@ -536,7 +542,7 @@ describe('BrainScreen', () => {
     });
   });
 
-  describe('Explore', () => {
+  describe('the tabs and the routes', () => {
     const withPages = () =>
       setup(brainView(), {
         'brain:pages': () => [
@@ -544,69 +550,109 @@ describe('BrainScreen', () => {
           { ...page('wiki/b.md', 'Page B'), linkedFrom: ['wiki/a.md'] },
         ],
         'brain:sources': () => [],
+        'brain:search': () => [],
         'brain:read': (_id, rel) => ({ text: `Text of ${rel}\n` }),
       });
-    const glance = () =>
-      screen.findByRole('complementary', { name: 'The brain at a glance' });
+    const selected = () =>
+      within(screen.getByRole('tablist', { name: 'View' })).getByRole('tab', {
+        selected: true,
+      }).textContent;
+    const sky = () => screen.findByRole('region', { name: 'The brain' });
 
-    it('has an Explore tab that shows the sky and does not change the remembered view', async () => {
+    it('has six tabs, Home first, and opens a brain not opened before on Home', async () => {
       const a = withPages();
       render(<BrainScreen brainId="b1" />);
-      await userEvent.click(await screen.findByRole('tab', { name: /^Add/ }));
-      await userEvent.click(screen.getByRole('tab', { name: 'Explore' }));
-      expect(screen.getByRole('tab', { name: 'Explore' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
+      await sky();
       expect(
-        within(await glance()).getByRole('heading', {
-          name: '2 pages in 1 cluster',
-        }),
-      ).toBeInTheDocument();
-      expect(localStorage.getItem('shellie.brain.view.b1')).toBe('add');
+        within(screen.getByRole('tablist', { name: 'View' }))
+          .getAllByRole('tab')
+          .map((t) => t.firstChild?.textContent),
+      ).toEqual(['Home', 'Project', 'Read', 'Add', 'Sources', 'Ontology']);
+      expect(selected()).toBe('Home');
       expect(a.tracked).toContainEqual(
         expect.objectContaining({
           name: 'brain.screen.action',
-          props: { action: 'view-explore' },
+          props: { action: 'view-home' },
         }),
       );
     });
 
-    it('does not load the sky until Explore is chosen', async () => {
+    it.each([
+      ['explore', 'Home'],
+      ['home', 'Home'],
+      ['wiki', 'Read'],
+      ['drop', 'Add'],
+      ['sources', 'Sources'],
+      ['ontology', 'Ontology'],
+      ['project', 'Project'],
+    ] as const)('a route with focus %s opens %s', async (focus, tab) => {
       withPages();
+      render(<BrainScreen brainId="b1" focus={focus} />);
+      await screen.findByRole('tab', { name: /^Home/ });
+      expect(selected()).toMatch(new RegExp(`^${tab}`));
+    });
+
+    it('a remembered view that is gone opens Home; Read and Add are still opened on', async () => {
+      withPages();
+      for (const [remembered, tab] of [
+        ['explore', 'Home'],
+        ['ask', 'Home'],
+        ['history', 'Home'],
+        ['read', 'Read'],
+        ['add', 'Add'],
+      ]) {
+        localStorage.setItem('shellie.brain.view.b1', remembered);
+        render(<BrainScreen brainId="b1" />);
+        await screen.findByRole('tab', { name: /^Home/ });
+        expect(selected(), remembered).toMatch(new RegExp(`^${tab}`));
+        cleanup();
+      }
+    });
+
+    it('Home chosen is remembered, and so is Read; the sky waits until Home shows', async () => {
+      withPages();
+      localStorage.setItem('shellie.brain.view.b1', 'read');
       render(<BrainScreen brainId="b1" />);
-      await screen.findByRole('tab', { name: 'Explore' });
-      expect(screen.queryByRole('complementary')).toBeNull();
+      await screen.findByRole('button', { name: /Page A/ });
+      expect(screen.queryByRole('region', { name: 'The brain' })).toBeNull();
+      await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+      expect(await sky()).toBeVisible();
+      expect(localStorage.getItem('shellie.brain.view.b1')).toBe('home');
     });
 
-    it('opens on Explore when the route asks for it', async () => {
+    it("the sky on Read's front page opens Home", async () => {
       withPages();
-      render(<BrainScreen brainId="b1" focus="explore" />);
-      expect(await glance()).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Explore' })).toHaveAttribute(
-        'aria-selected',
-        'true',
+      render(<BrainScreen brainId="b1" focus="wiki" />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'See the brain on Home' }),
+      );
+      expect(selected()).toBe('Home');
+      expect(await sky()).toBeVisible();
+    });
+
+    it("Mod+L on another view opens Home's answers with the cursor in the box", async () => {
+      withPages();
+      render(<BrainScreen brainId="b1" focus="wiki" />);
+      await screen.findByRole('button', { name: /Page A/ });
+      const command = shortcutCommands().find((c) => c.id === 'ask.focus')!;
+      act(() => command.run());
+      expect(selected()).toBe('Home');
+      await waitFor(() =>
+        expect(
+          screen.getByRole('textbox', { name: 'Question for the brain' }),
+        ).toHaveFocus(),
       );
     });
 
-    it('Open in Read from the sky shows the Read view on that page', async () => {
-      withPages();
-      render(<BrainScreen brainId="b1" focus="explore" />);
-      await userEvent.click(
-        within(await glance()).getByRole('button', { name: 'Page B' }),
-      );
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'Open in Read' }),
-      );
-      expect(screen.getByRole('tab', { name: 'Read' })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
-      expect(
-        await within(
-          screen.getByRole('region', { name: 'Reading' }),
-        ).findByText('Text of wiki/b.md'),
-      ).toBeInTheDocument();
+    it('sends no view words for Ask, Explore or History any more', async () => {
+      const a = withPages();
+      render(<BrainScreen brainId="b1" focus="ask" />);
+      await userEvent.click(await screen.findByRole('tab', { name: 'Read' }));
+      await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+      const views = a.tracked
+        .map((t) => (t.props as { action?: string } | undefined)?.action)
+        .filter((x) => x?.startsWith('view-'));
+      expect(views).toEqual(['view-home', 'view-read', 'view-home']);
     });
   });
 
@@ -628,7 +674,7 @@ describe('BrainScreen', () => {
       'brain:sources': () => [],
       'brain:read': () => ({ text: '# Log\n' }),
     });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     await screen.findByRole('button', { name: /Page A/ });
     const count = (channel: string) =>
       names(a).filter((c) => c === channel).length;
@@ -643,7 +689,7 @@ describe('BrainScreen', () => {
 
   it('Cmd+K or Ctrl+K anywhere focuses the Read search, but not while Add is shown', async () => {
     setup(brainView(), { 'brain:pages': () => [page('wiki/a.md', 'Page A')] });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     await screen.findByRole('button', { name: /Page A/ });
     const search = screen.getByLabelText('Search the brain');
     (document.activeElement as HTMLElement | null)?.blur();
@@ -664,10 +710,8 @@ describe('BrainScreen', () => {
 
   it('Cmd+K typed in another field stays there', async () => {
     setup(brainView(), { 'brain:pages': () => [page('wiki/a.md', 'Page A')] });
-    render(<BrainScreen brainId="b1" />);
-    await screen.findByRole('button', { name: /Page A/ });
-    await userEvent.click(screen.getByRole('tab', { name: 'Ask' }));
-    const question = screen.getByRole('textbox', {
+    render(<BrainScreen brainId="b1" focus="ask" />);
+    const question = await screen.findByRole('textbox', {
       name: 'Question for the brain',
     });
     question.focus();
@@ -675,7 +719,7 @@ describe('BrainScreen', () => {
     expect(question).toHaveFocus();
   });
 
-  it('opens on Read, opens a page from the tree, and renders the log', async () => {
+  it('opens on Read for its route, opens a page from the tree, and renders the log', async () => {
     const a = setup(brainView(), {
       'brain:pages': () => [page('wiki/a.md', 'Page A')],
       'brain:read': (_id, rel) => ({
@@ -685,7 +729,7 @@ describe('BrainScreen', () => {
             : '---\ntitle: Page A\n---\n\n# Page A\n\nBody of A.',
       }),
     });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     expect(await screen.findByRole('tab', { name: 'Read' })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -746,7 +790,7 @@ describe('BrainScreen', () => {
     );
     first.unmount();
     render(<BrainScreen brainId="b1" />);
-    expect(await screen.findByRole('tab', { name: 'Read' })).toHaveAttribute(
+    expect(await screen.findByRole('tab', { name: 'Home' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -771,9 +815,9 @@ describe('BrainScreen', () => {
     );
   });
 
-  it('an empty brain offers Add a source, which opens Add', async () => {
+  it('an empty brain offers Add a source on Read, which opens Add', async () => {
     setup(brainView(), { 'brain:pages': () => [] });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     await userEvent.click(
       await screen.findByRole('button', { name: 'Add a source' }),
     );
@@ -802,7 +846,7 @@ describe('BrainScreen', () => {
         text: '---\ntitle: Page A\n---\n\n# Page A\n\nBody of A.',
       }),
     });
-    render(<BrainScreen brainId="b1" />);
+    render(<BrainScreen brainId="b1" focus="wiki" />);
     await userEvent.click(
       await screen.findByRole('button', { name: /Page A/ }),
     );
@@ -1564,14 +1608,14 @@ describe('BrainScreen Sources', () => {
 });
 
 describe('BrainScreen Project', () => {
-  it('the Project tab, after Ontology, keeps an edit while another view is looked at', async () => {
+  it('the Project tab, after Home, keeps an edit while another view is looked at', async () => {
     const a = setup(brainView({ templatesVersion: 20 }), {
       'brain:project:get': () => projectView({ repositories: [viewRepo()] }),
     });
     render(<BrainScreen brainId="b1" />);
     const tab = await screen.findByRole('tab', { name: 'Project' });
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs.indexOf('Project')).toBe(tabs.indexOf('Ontology') + 1);
+    expect(tabs.indexOf('Project')).toBe(tabs.indexOf('Home') + 1);
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(names(a)).toContain('brain:project:get');
@@ -1680,7 +1724,7 @@ describe('BrainScreen Ontology', () => {
     await userEvent.click(await screen.findByRole('tab', { name: 'Ontology' }));
     const box = await screen.findByLabelText('This brain’s own ontology');
     fireEvent.change(box, { target: { value: 'A gap is a page.\n  A hole.' } });
-    await userEvent.click(screen.getByRole('tab', { name: 'History' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
     await userEvent.click(screen.getByRole('tab', { name: 'Ontology' }));
     expect(
       await screen.findByLabelText('This brain’s own ontology'),
@@ -1743,12 +1787,12 @@ describe('BrainScreen, Home', () => {
   };
   const box = () => screen.getByRole('combobox', { name: /want to know/ });
 
-  it('opens on Home for its link, without a tab, and is not remembered', async () => {
+  it('opens on Home for its link, with its tab chosen', async () => {
     await home();
     expect(box()).toBeVisible();
-    expect(screen.queryByRole('tab', { name: 'Home' })).toBeNull();
-    expect(screen.queryByRole('tab', { selected: true })).toBeNull();
-    expect(localStorage.getItem('shellie.brain.view.b1')).toBeNull();
+    expect(screen.getByRole('tab', { selected: true })).toHaveTextContent(
+      'Home',
+    );
   });
 
   it('reads nothing twice', async () => {
@@ -1862,6 +1906,8 @@ describe('BrainScreen, Home', () => {
     const command = shortcutCommands().find((c) => c.id === 'ask.focus')!;
     act(() => command.run());
     expect(box()).toHaveFocus();
-    expect(screen.queryByRole('tab', { selected: true })).toBeNull();
+    expect(screen.getByRole('tab', { selected: true })).toHaveTextContent(
+      'Home',
+    );
   });
 });

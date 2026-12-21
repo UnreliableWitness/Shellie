@@ -7,7 +7,7 @@ import { SkyPreview } from './sky/SkyPreview';
 /**
  * The front page of a brain with a book: its name and introduction (the summary of the first chapter's first page),
  * Continue reading when a page last read is still in the book, then the contents beside the brain's sky (a
- * window on Explore). A chapter row opens the chapter's first page; a chapter with no pages says so and is no button. With
+ * window on Home). A chapter row opens the chapter's first page; a chapter with no pages says so and is no button. With
  * `longReads`, a line under the introduction leads to them.
  */
 export function BrainFront({
@@ -19,7 +19,7 @@ export function BrainFront({
   onOpen,
   longReads,
   active = true,
-  onExplore,
+  onHome,
 }: {
   brainName: string;
   book: BrainBook;
@@ -31,8 +31,8 @@ export function BrainFront({
   onOpen: (path: string) => void;
   /** Whether the Read view is in front (the sky draws only then). */
   active?: boolean;
-  /** Opens the Explore view; absent: no sky beside the contents. */
-  onExplore?: () => void;
+  /** Opens Home; absent: no sky beside the contents. */
+  onHome?: () => void;
   /** The line to the long reads: how many chapters have one, how many reads and letters are unread. Absent: no line. */
   longReads?: {
     written: number;
@@ -124,13 +124,13 @@ export function BrainFront({
             })}
           </ul>
         </div>
-        {onExplore && (
+        {onHome && (
           <SkyPreview
             rows={rows}
             book={book}
             newPaths={newPaths}
             active={active}
-            onExplore={onExplore}
+            onHome={onHome}
           />
         )}
       </div>
