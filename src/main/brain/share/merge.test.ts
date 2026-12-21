@@ -944,6 +944,102 @@ describe('mergeServer', () => {
       await expectCleanTree(a);
     });
 
+    describe('the commands on a repository page', () => {
+      /** Both start from `base`; A saves `ours`, B `theirs` first; what A has after the merge. */
+      const settle = async (
+        base: string[],
+        ours: string[],
+        theirs: string[],
+      ) => {
+        const p = (fields: string[]) =>
+          page(['role: work', 'defaultBranch: main', ...fields]);
+        await write(a, REPO, p(base));
+        await commit(a, 'Brain: project pages');
+        await push(a);
+        await git.run(b, ['pull', '-q', 'origin', 'main']);
+        await write(a, REPO, p(ours));
+        await commit(a, 'Brain: project pages');
+        await write(b, REPO, p(theirs));
+        await commit(b, 'Brain: project pages');
+        const { notes } = await serverThenMerge();
+        await expectCleanTree(a);
+        const now = readRepositoryPage(await read(a, REPO));
+        if (!now.ok) throw new Error(now.problems[0].message);
+        return { notes, settings: now.facts.settings };
+      };
+
+      it('setup changed on both sides is the server’s whole list, and ours is kept as a note', async () => {
+        const r = await settle(
+          ['setupCommands: [npm ci]'],
+          ['setupCommands: [npm ci, npm run gen]'],
+          ['setupCommands: [pnpm i]'],
+        );
+        expect(r.settings).toEqual({ setupCommands: ['pnpm i'] });
+        expect(r.notes).toHaveLength(1);
+        expect(await read(a, r.notes[0])).toContain('npm run gen');
+      });
+
+      it('a new order and a repeat of ours stay when the server changed another field', async () => {
+        const r = await settle(
+          ['setupCommands: [a, b, c]', 'agentPackages: [x, y]'],
+          ['setupCommands: [c, a, b, a]', 'agentPackages: [y, x]'],
+          [
+            'baseBranch: develop',
+            'setupCommands: [a, b, c]',
+            'agentPackages: [x, y]',
+          ],
+        );
+        expect(r.settings).toEqual({
+          baseBranch: 'develop',
+          setupCommands: ['c', 'a', 'b', 'a'],
+          agentPackages: ['y', 'x'],
+        });
+        expect(r.notes).toEqual([]);
+      });
+
+      it('run commands merge per name: both additions stay', async () => {
+        const r = await settle(
+          ['runCommands: { dev: vite }'],
+          ['runCommands: { dev: vite, web: w }'],
+          ['runCommands: { dev: vite, api: s }'],
+        );
+        expect(r.settings).toEqual({
+          runCommands: { dev: 'vite', web: 'w', api: 's' },
+        });
+        expect(r.notes).toEqual([]);
+      });
+
+      it('a run command both changed is the server’s with a note; a removal of ours stays', async () => {
+        const r = await settle(
+          ['runCommands: { dev: vite, old: x }'],
+          ['runCommands: { dev: next }'],
+          ['runCommands: { dev: remix, old: x }'],
+        );
+        expect(r.settings).toEqual({ runCommands: { dev: 'remix' } });
+        expect(r.notes).toHaveLength(1);
+      });
+
+      it('agent packages turned off here and changed there are the server’s, with a note', async () => {
+        const r = await settle(
+          ['agentPackages: [x]'],
+          ['agentPackages: false'],
+          ['agentPackages: [x, y]'],
+        );
+        expect(r.settings).toEqual({ agentPackages: ['x', 'y'] });
+        expect(r.notes).toHaveLength(1);
+      });
+
+      it('files to copy still merge as a set', async () => {
+        const r = await settle(
+          ['copyFiles: [.env]'],
+          ['copyFiles: [.env, a]'],
+          ['copyFiles: [.env, b]'],
+        );
+        expect(r.settings).toEqual({ copyFiles: ['.env', 'b', 'a'] });
+        expect(r.notes).toEqual([]);
+      });
+    });
+
     it('a side whose front matter cannot be read: the page rule takes a whole side', async () => {
       await write(
         a,
