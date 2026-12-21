@@ -1,0 +1,247 @@
+// handlers tests, part 7: `shellie use` (project step 3, task folders).
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { writeRepositoryPage } from '../../shared/projectPages';
+import type { CreateTaskInput, Repo } from '../../shared/types';
+import type { RunBackend } from '../secrets/RunHub';
+import { fakeCrypto } from '../test-helpers/fakeCrypto';
+import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
+import { writeLineCmd } from '../test-helpers/shell';
+import type { Services } from './handlers';
+import {
+  brainServices,
+  harness,
+  routeHealthyOrg,
+  telemetryEvents,
+} from './handlersHarness';
+
+const page = (address: string, role: 'work' | 'reference' | 'sample') =>
+  writeRepositoryPage(
+    'x',
+    {
+      address,
+      role,
+      defaultBranch: 'main',
+      needs: [],
+      callsRepository: [],
+      dependsOnRepository: [],
+      usesRepositoryAsReference: [],
+      showsHowToUseRepository: [],
+    },
+    { summary: 'A repository.', body: '', today: '2026-12-21' },
+  );
+
+/**
+ * A data folder with project `workspaces/shellie` for connection Shellie, its brain, the harness's repo `webshop` and
+ * a second repository `api` (with origin, a page saying `work`, a `.env` to copy and a setup command), both linked.
+ */
+async function useSetup(o: { repoConnection?: boolean } = {}) {
+  // The real path: a scan reads the worktrees' real paths (macOS's /var is a link to /private/var).
+  const root = realpathSync.native(
+    mkdtempSync(path.join(os.tmpdir(), 'shellie-root-')),
+  );
+  const b = await brainServices();
+  let backend: RunBackend | null = null;
+  const runs: NonNullable<Services['runs']> = {
+    attach: (x) => {
+      backend = x;
+    },
+    names: async () => [],
+    data: () => {},
+    exit: () => {},
+    tabGone: () => {},
+    pendingRuns: () => [],
+    approve: () => {},
+  };
+  const tel = telemetryEvents();
+  const hx = await harness(fakeCrypto(), {
+    dataRoot: root,
+    brain: b.brain,
+    runs,
+    telemetry: tel.telemetry,
+    projectFolder: async () => {
+      const folder = path.join(root, 'workspaces', 'shellie');
+      mkdirSync(folder, { recursive: true });
+      return folder;
+    },
+  });
+  routeHealthyOrg(hx.server);
+  const c = await hx.h['connections:save']({
+    organizationUrl: `${hx.server.url}/unreliablewitness`,
+    project: 'Shellie',
+    pat: 'p',
+  });
+  const api = makeRepo('api');
+  addOrigin(api);
+  writeFileSync(path.join(api, '.env'), 'API=1');
+  commitFile(
+    api,
+    '.shellie.yml',
+    `copy: [.env]\nsetup:\n  - "${writeLineCmd('set up', 'built.txt').replaceAll('"', '\\"')}"\n`,
+  );
+  git(api, 'push', '-q', 'origin', 'main');
+  const apiRepo: Repo = await hx.h['repos:add'](api);
+  const docs = makeRepo('docs');
+  git(docs, 'remote', 'add', 'origin', 'https://github.com/acme/docs.git');
+  const docsRepo: Repo = await hx.h['repos:add'](docs);
+  if (o.repoConnection !== false)
+    for (const id of [hx.added.id, apiRepo.id, docsRepo.id]) {
+      await hx.h['repos:setConnection'](id, c.id);
+      await hx.services.repos.setWorkItemOnStart(id, {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      });
+    }
+  const brain = await b.add({ connectionId: c.id, project: 'Shellie' });
+  mkdirSync(path.join(brain.path, 'wiki'), { recursive: true });
+  writeFileSync(
+    path.join(brain.path, 'wiki', 'shellie-repo-acme-docs.md'),
+    page('https://github.com/acme/docs', 'reference'),
+  );
+  writeFileSync(
+    path.join(brain.path, 'wiki', 'shellie-repo-acme-web.md'),
+    page('https://github.com/acme/web', 'work'),
+  );
+  const create = async (over: Partial<CreateTaskInput> = {}) => {
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({ openShell: false, ...over }),
+    );
+    expect((await done).ok).toBe(true);
+    return t;
+  };
+  const use = (taskId: string, asked: string) => {
+    const lines: string[] = [];
+    const run = backend!.useRepository!(taskId, asked, (l) => lines.push(l));
+    return { run, lines };
+  };
+  const task = (id: string) => hx.store.state.tasks.find((t) => t.id === id)!;
+  return { hx, c, api, apiRepo, docs, docsRepo, create, use, task, tel };
+}
+
+describe('handlers: shellie use', () => {
+  it('makes the worktree in the task folder on the task branch from the default branch, stores it as used, copies and opens its setup tab', async () => {
+    const { hx, api, apiRepo, create, task, tel } = await useSetup();
+    const t = await create();
+    // origin is ahead of the local main: the base is origin's.
+    const other = path.join(path.dirname(api), 'other');
+    git(
+      path.dirname(api),
+      'clone',
+      '-q',
+      path.join(path.dirname(api), 'origin.git'),
+      'other',
+    );
+    git(other, 'config', 'user.email', 'tests@shellie.local');
+    git(other, 'config', 'user.name', 'Shellie tests');
+    commitFile(other, 'later.txt', 'l\n');
+    git(other, 'push', '-q', 'origin', 'main');
+
+    const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+    const wt = path.join(t.taskFolder!, 'api');
+    expect(r).toEqual({ path: wt, already: false });
+    expect(git(wt, 'branch', '--show-current').trim()).toBe(t.branch);
+    expect(existsSync(path.join(wt, 'later.txt'))).toBe(true);
+    expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
+    const now = task(t.id);
+    expect(now.status).toBe('ready');
+    expect(now.extraWorkspaces).toEqual([
+      expect.objectContaining({
+        repoId: apiRepo.id,
+        branch: t.branch,
+        worktreePath: wt,
+        baseRef: 'origin/main',
+        source: 'use',
+        baseSha: git(wt, 'rev-parse', 'HEAD~0').trim(),
+      }),
+    ]);
+    const tab = now.terminals.find((d) => d.label === 'setup · api');
+    expect(tab).toMatchObject({
+      kind: 'run',
+      workspaceId: now.extraWorkspaces[0].id,
+      setupCommands: [expect.any(String)],
+    });
+    await expect
+      .poll(() => existsSync(path.join(wt, 'built.txt')), { timeout: 10_000 })
+      .toBe(true);
+    // The brief names the new workspace.
+    const md = readFileSync(
+      path.join(t.taskFolder!, '.shellie', 'task.md'),
+      'utf8',
+    );
+    expect(md).toContain(`worktree \`${wt}\``);
+    expect(md).toContain('48231');
+    expect(tel.named('task.useRepository')).toEqual([
+      ['task.useRepository', { outcome: 'made', via: 'button' }, undefined],
+    ]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('answers a second use of the same repository at the same time with already, and makes one workspace', async () => {
+    const { hx, create, task, use } = await useSetup();
+    const t = await create();
+    const a = use(t.id, 'api');
+    const b = use(t.id, 'API');
+    const [ra, rb] = await Promise.all([a.run, b.run]);
+    expect([ra.already, rb.already].sort()).toEqual([false, true]);
+    expect(ra.path).toBe(rb.path);
+    expect(task(t.id).extraWorkspaces).toHaveLength(1);
+    // Progress went to the caller.
+    expect(a.lines.join('\n')).toContain('git worktree add');
+    // A later scan does not join it a second time.
+    await hx.h['tasks:scanWorkspaces'](t.id);
+    expect(task(t.id).extraWorkspaces).toHaveLength(1);
+    expect(task(t.id).extraWorkspaces[0].source).toBe('use');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('answers the home repository with its worktree, already', async () => {
+    const { create, use } = await useSetup();
+    const t = await create();
+    expect(await use(t.id, 'webshop').run).toEqual({
+      path: t.worktreePath,
+      already: true,
+    });
+  });
+
+  it('refuses a reference repository, one not on this computer and one not in the project, with one sentence', async () => {
+    const { create, use, docs, task } = await useSetup();
+    const t = await create();
+    await expect(use(t.id, 'docs').run).rejects.toThrow(
+      `docs is a reference repository: read it at ${docs}, do not change it.`,
+    );
+    await expect(use(t.id, 'web').run).rejects.toThrow(
+      'web is not on this computer. Fetch it in the Project view.',
+    );
+    await expect(use(t.id, '../api').run).rejects.toThrow(
+      '../api is not a repository of this project. Repositories: api, docs, web, webshop.',
+    );
+    expect(task(t.id).extraWorkspaces).toEqual([]);
+  });
+
+  it('refuses a task made before task folders, and one with no project', async () => {
+    const { hx, c, create, use } = await useSetup({ repoConnection: false });
+    const t = await create();
+    expect(t.taskFolder).toBeNull();
+    await expect(use(t.id, 'api').run).rejects.toThrow(
+      'This task has no project, so it cannot use other repositories.',
+    );
+    await hx.h['repos:setConnection'](hx.added.id, c.id);
+    await hx.store.update((st) => {
+      st.tasks[0].connectionId = c.id;
+    });
+    await expect(use(t.id, 'api').run).rejects.toThrow(
+      'This task was made before task folders. Add the worktree as its brief says.',
+    );
+  });
+});

@@ -72,6 +72,16 @@ export type RunBackend = {
   pending(list: PendingRun[]): void;
   /** Telemetry: a run passed its checks (and its approve) and its tab opens now. */
   started?(spec: RunSpec): void;
+  /**
+   * `shellie use <repo>`: the task's worktree of the project's repository `asked` names, made when it has none.
+   * Progress lines go to `out`; a refusal rejects with one sentence (`UseRefused`).
+   */
+  useRepository?(
+    taskId: string,
+    asked: string,
+    out: (line: string) => void,
+    signal?: AbortSignal,
+  ): Promise<{ path: string; already: boolean }>;
 };
 
 export type StartOptions = {

@@ -108,6 +108,13 @@ export function withItemState(
   };
 }
 
+/** The last line of task.md's head: what follows it (the work item, the brain's Context, notes) is kept on a rewrite. */
+export const TASK_MD_NOTE =
+  'This file is written by Shellie and excluded from git. Put notes for the task here.';
+/** TASK_MD_NOTE of a task without a repo. */
+export const NO_REPO_TASK_MD_NOTE =
+  'This file is written by Shellie. Put notes for the task here.';
+
 /** The task file; `details`, when Azure DevOps answered at setup, adds the whole work item and its comments. */
 export function renderTaskMd(
   task: Task,
@@ -138,7 +145,7 @@ export function renderTaskMd(
             : []),
           otherReposInstruction(task),
           '',
-          'This file is written by Shellie and excluded from git. Put notes for the task here.',
+          TASK_MD_NOTE,
           '',
         ];
   // A task made from a dream: what the dream proposed, for the agent that is asked to change it.
@@ -157,7 +164,7 @@ const noRepoLines = (task: Task): string[] => [
   `- Folder: \`${task.worktreePath}\` (no repo)`,
   `- Created: ${task.createdAt}`,
   '',
-  'This file is written by Shellie. Put notes for the task here.',
+  NO_REPO_TASK_MD_NOTE,
   '',
 ];
 

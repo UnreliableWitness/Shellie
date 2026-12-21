@@ -713,6 +713,14 @@ export type Channels = {
     args: [taskId: string, folder: string];
     result: Workspace;
   };
+  /**
+   * `shellie use` from a button: makes a worktree of the project's repository `repoId` in the task folder, on the
+   * task's branch, with its setup; `already` when the task has it. Refused with one sentence (see useRepository.ts).
+   */
+  'tasks:useRepository': {
+    args: [taskId: string, repoId: string];
+    result: { path: string; already: boolean };
+  };
   /** Drops an extra workspace from the task; its worktree and branch stay on disk. */
   'tasks:removeWorkspace': {
     args: [taskId: string, workspaceId: string];

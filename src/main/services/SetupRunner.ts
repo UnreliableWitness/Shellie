@@ -59,6 +59,11 @@ export type SetupPlan = {
   skipHome?: boolean;
   /** Reopen: the task's other repos whose worktrees are made again, each with its own copies and setup commands. */
   extraRestores?: ExtraRestore[];
+  /**
+   * `shellie use`: another repository's worktree made for a ready task (with `skipHome`), each fetched, made on the
+   * task's branch from its base, given its copies and node_modules, and its setup commands in their own run tab.
+   */
+  extraNew?: ExtraNew[];
   /** The project's brain whose index task.md gets (the `brainContext` hook); absent for none. */
   brain?: { id: string; name: string; path: string };
   /** A task without a repo (#225): `worktreePath` is a plain folder, made without git; no fetch, copy or commands. */
@@ -75,6 +80,22 @@ export type ExtraRestore = {
   from: string | null;
   copy: string[];
   copyAgentConfig?: boolean;
+  commands: string[];
+};
+
+export type ExtraNew = {
+  workspaceId: string;
+  /** Whose stored secret names are stripped from copied env files. */
+  repoId?: string;
+  repoName: string;
+  repoPath: string;
+  branch: string;
+  baseRef: string;
+  worktreePath: string;
+  copy: string[];
+  copyAgentConfig?: boolean;
+  cloneNodeModules: boolean;
+  /** Run in the workspace's own setup tab (`startWorkspaceSetup`), not by the setup itself. */
   commands: string[];
 };
 
@@ -95,6 +116,13 @@ type SetupHooks = {
     /** The state the item was moved to, when it was; task.md then shows it. */
     state?: string;
   }>;
+  /**
+   * A new workspace's worktree exists now (`extraNew`): with the commit its branch starts from, null when the branch
+   * was there already. Called before anything else is done in it.
+   */
+  onNewWorktree?(workspaceId: string, baseSha: string | null): Promise<void>;
+  /** Opens a new workspace's setup tab running `commands` (`extraNew`); not called when there are none. */
+  startWorkspaceSetup?(workspaceId: string, commands: string[]): Promise<void>;
   /** Appends the brain's context to task.md; a thrown error becomes a warning. */
   brainContext?: () => Promise<{ detail: string; warn?: boolean }>;
   fromStep?: number;
@@ -184,6 +212,7 @@ export function planSteps(plan: SetupPlan): SetupStepDef[] {
         workspaceId,
       });
   }
+  for (const x of plan.extraNew ?? []) steps.push(...newSteps(x));
   const commands = homeCommands(plan);
   if (plan.startTerminalsLabel || commands.length > 0)
     steps.push({
@@ -191,6 +220,49 @@ export function planSteps(plan: SetupPlan): SetupStepDef[] {
       label:
         plan.restore || plan.skipHome ? 'Restore terminals' : 'Start terminals',
       detail: terminalsDetail(plan.startTerminalsLabel, commands),
+    });
+  return steps;
+}
+
+/** The steps of a workspace `shellie use` makes: fetch, worktree, copies, node_modules and its setup tab. */
+function newSteps(x: ExtraNew): SetupStepDef[] {
+  const workspaceId = x.workspaceId;
+  const steps: SetupStepDef[] = [
+    {
+      kind: 'fetch',
+      label: `Fetch ${x.repoName}`,
+      detail: x.baseRef,
+      workspaceId,
+    },
+    {
+      kind: 'worktree',
+      label: `Create ${x.repoName} worktree`,
+      detail: x.branch,
+      workspaceId,
+    },
+  ];
+  if (x.copy.length > 0 || x.copyAgentConfig)
+    steps.push({
+      kind: 'copy',
+      label: `Copy local files (${x.repoName})`,
+      detail: [...x.copy, ...(x.copyAgentConfig ? ['agent config'] : [])].join(
+        ', ',
+      ),
+      workspaceId,
+    });
+  if (x.cloneNodeModules)
+    steps.push({
+      kind: 'node-modules',
+      label: `Clone node_modules (${x.repoName})`,
+      detail: `from ${path.basename(x.repoPath)}`,
+      workspaceId,
+    });
+  if (x.commands.length > 0)
+    steps.push({
+      kind: 'terminals',
+      label: `Open setup · ${x.repoName}`,
+      detail: x.commands.join(', '),
+      workspaceId,
     });
   return steps;
 }
@@ -413,6 +485,8 @@ export class SetupRunner {
     copied?: { files: number; bytes: number };
   } | void> {
     if (step.workspaceId !== undefined) {
+      const n = plan.extraNew?.find((r) => r.workspaceId === step.workspaceId);
+      if (n) return this.executeNew(step, n, hooks, log);
       const x = plan.extraRestores?.find(
         (r) => r.workspaceId === step.workspaceId,
       );
@@ -503,23 +577,97 @@ export class SetupRunner {
       case 'apm':
         return this.installAgentPackages(plan, log);
       case 'terminals': {
-        let commands = homeCommands(plan);
-        if (
-          commands.some((c) => c.trim() === NPM_CI) &&
-          (await nodeModulesMatch(
-            path.join(plan.worktreePath, 'node_modules'),
-            path.join(plan.worktreePath, 'package-lock.json'),
-          ))
-        ) {
-          commands = commands.filter((c) => c.trim() !== NPM_CI);
-          log('node_modules matches package-lock.json, npm ci skipped');
-        }
+        const commands = await this.withoutNeedlessNpmCi(
+          homeCommands(plan),
+          plan.worktreePath,
+          log,
+        );
         await hooks.startTerminals(commands);
         return {
           detail: terminalsDetail(plan.startTerminalsLabel, commands),
         };
       }
     }
+  }
+
+  /** A step of a workspace `shellie use` makes (`extraNew`). */
+  private async executeNew(
+    step: SetupStepDef,
+    x: ExtraNew,
+    hooks: SetupHooks,
+    log: (l: string) => void,
+  ): Promise<{
+    detail?: string;
+    warn?: boolean;
+    copied?: { files: number; bytes: number };
+  } | void> {
+    switch (step.kind) {
+      case 'fetch': {
+        log(`$ git fetch ${x.baseRef}`);
+        if (!(await this.git.fetch(x.repoPath, x.baseRef)))
+          log(`${x.baseRef} has no remote, nothing to fetch`);
+        return;
+      }
+      case 'worktree': {
+        if (await this.reusable(x, log)) {
+          await hooks.onNewWorktree?.(x.workspaceId, null);
+          return;
+        }
+        await fs.mkdir(path.dirname(x.worktreePath), { recursive: true });
+        if (await this.git.branchExists(x.repoPath, x.branch)) {
+          log(`$ git worktree add ${x.worktreePath} ${x.branch}`);
+          await this.git.worktreeAddExisting(x.repoPath, {
+            branch: x.branch,
+            path: x.worktreePath,
+          });
+          await hooks.onNewWorktree?.(x.workspaceId, null);
+          return;
+        }
+        log(`$ git worktree add -b ${x.branch} ${x.worktreePath} ${x.baseRef}`);
+        const sha = await this.git.worktreeAdd(x.repoPath, {
+          branch: x.branch,
+          path: x.worktreePath,
+          baseRef: x.baseRef,
+        });
+        await hooks.onNewWorktree?.(x.workspaceId, sha);
+        return;
+      }
+      case 'copy':
+        return this.copyFiles(x, x.copy, log, x.copyAgentConfig);
+      case 'node-modules':
+        return this.cloneNodeModules(x, log);
+      case 'terminals': {
+        const commands = await this.withoutNeedlessNpmCi(
+          x.commands,
+          x.worktreePath,
+          log,
+        );
+        if (commands.length > 0)
+          await hooks.startWorkspaceSetup?.(x.workspaceId, commands);
+        return { detail: commands.join(', ') || 'Nothing to run' };
+      }
+      default:
+        throw new Error(`Unknown step ${step.kind} for ${x.repoName}`);
+    }
+  }
+
+  /** `commands` without `npm ci` when the worktree's node_modules already matches its package-lock.json. */
+  private async withoutNeedlessNpmCi(
+    commands: string[],
+    worktreePath: string,
+    log: (l: string) => void,
+  ): Promise<string[]> {
+    if (
+      commands.some((c) => c.trim() === NPM_CI) &&
+      (await nodeModulesMatch(
+        path.join(worktreePath, 'node_modules'),
+        path.join(worktreePath, 'package-lock.json'),
+      ))
+    ) {
+      log('node_modules matches package-lock.json, npm ci skipped');
+      return commands.filter((c) => c.trim() !== NPM_CI);
+    }
+    return commands;
   }
 
   /** A worktree left by an earlier run of this setup is used as it is. */
@@ -646,7 +794,7 @@ export class SetupRunner {
    * The clone goes to a temporary folder first, so an interrupted clone never looks like an installed tree.
    */
   private async cloneNodeModules(
-    plan: SetupPlan,
+    plan: { repoPath: string; worktreePath: string },
     log: (l: string) => void,
   ): Promise<{ detail: string; warn?: boolean }> {
     const name = path.basename(plan.repoPath);
