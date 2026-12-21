@@ -116,23 +116,20 @@ describe('a bot’s figures', () => {
       averageEur: 1.76,
       tokens: 2000,
     });
-    expect(eurWords(one)).toBe('€1.76 and 1 run without a price');
+    expect(eurWords(one)).toBe('€1.76 and 1 run without a known cost');
     expect(
       eurWords(
         botFigures([priced, run({ eur: null }), run({ eur: null })], now()),
       ),
-    ).toBe('€1.76 and 2 runs without a price');
+    ).toBe('€1.76 and 2 runs without a known cost');
     expect(eurWords(botFigures([priced], now()))).toBe('€1.76');
     const none = botFigures([run({ eur: null })], now());
     expect(none).toMatchObject({ eur: null, unpriced: 1, averageEur: null });
-    expect(eurWords(none)).toBe('1 run without a price');
+    expect(eurWords(none)).toBe('1 run without a known cost');
   });
 
   it('an item a keeper skipped used no agent: a run, without a cost or a share in the average', () => {
-    const skipped = [
-      run({ tokens: 0, eur: 0 }),
-      run({ tokens: null, eur: null }),
-    ];
+    const skipped = [run({ tokens: 0, eur: 0 }), run({ tokens: 0, eur: 0 })];
     const f = botFigures([...skipped, run({ eur: 0.8 })], now());
     expect(f).toMatchObject({
       runs: 3,
@@ -143,6 +140,32 @@ describe('a bot’s figures', () => {
     const only = botFigures(skipped, now());
     expect(only).toMatchObject({ runs: 2, eur: 0, averageEur: null });
     expect(eurWords(only)).toBe('€0.00');
+  });
+
+  it('a run that a quit cut off may have cost something: its cost is not known, never nothing', () => {
+    const cut = run({ outcome: 'stopped', tokens: null, eur: null });
+    const alone = botFigures([cut], now());
+    expect(alone).toMatchObject({
+      runs: 1,
+      eur: null,
+      unpriced: 1,
+      averageEur: null,
+      tokens: 0,
+    });
+    expect(eurWords(alone)).toBe('1 run without a known cost');
+    const beside = botFigures([cut, run({ eur: 1.76 })], now());
+    expect(beside).toMatchObject({
+      runs: 2,
+      eur: 1.76,
+      unpriced: 1,
+      averageEur: 1.76,
+      tokens: 1000,
+    });
+    expect(eurWords(beside)).toBe('€1.76 and 1 run without a known cost');
+    // Nor beside a run that is known to have cost nothing.
+    expect(
+      eurWords(botFigures([cut, cut, run({ tokens: 0, eur: 0 })], now())),
+    ).toBe('2 runs without a known cost');
   });
 
   it('a run that is going counts when it has ended; only tries still say what they cost', () => {

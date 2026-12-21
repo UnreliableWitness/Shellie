@@ -1385,6 +1385,12 @@ describe('a bot’s own page', () => {
     expect(failed.rows.map((r) => r.id)).toEqual(['r50', 'r0']);
     expect(failed.more).toBe(false);
     expect((await runs({ skip: -3 })).rows[0].id).toBe('r100');
+    // A person's failed try is no failure of the bot, as in its figures; it is among all its runs.
+    await store.start(P, run({ id: 'try', outcome: 'failed', try: true }));
+    expect(
+      (await runs({ failed: true, skip: 0 })).rows.map((r) => r.id),
+    ).toEqual(['r100', 'r50', 'r0']);
+    expect((await runs({ skip: 0 })).rows[0].id).toBe('try');
     await expect(
       h()['bot:runs']('gone', 'triage', { skip: 0 }),
     ).rejects.toThrow('not in Shellie');

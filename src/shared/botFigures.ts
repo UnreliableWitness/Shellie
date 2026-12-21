@@ -27,13 +27,16 @@ export type BotFigures = {
   runs: number;
   failed: number;
   /**
-   * What the runs that used the agent cost, tries and failures too; null when no price is known for any of them, or
+   * What the runs that used the agent cost, tries and failures too; null when the cost of none of them is known, or
    * nothing ran.
    */
   eur: number | null;
-  /** How many of those runs have no known price: they are not in `eur`. */
+  /**
+   * How many runs have no known cost and are not in `eur`: Shellie has no price for their model, or what they used is
+   * not known (a quit cut the run off, or reading its use failed).
+   */
   unpriced: number;
-  /** A run with a price, on average. */
+  /** A run whose cost is known, on average. */
   averageEur: number | null;
   tokens: number;
 };
@@ -72,10 +75,10 @@ export function botFigures(runs: FigureRun[], now: number): BotFigures {
         day.failed += 1;
       } else day.done += 1;
     }
-    // Without tokens no agent was used: it cost nothing, and says nothing about what a run costs.
-    if (!r.tokens) continue;
-    f.tokens += r.tokens;
-    if (r.eur === null) f.unpriced += 1;
+    // No tokens: no agent was used. It cost nothing, and says nothing about what a run costs. Null is not known.
+    if (r.tokens === 0) continue;
+    f.tokens += r.tokens ?? 0;
+    if (r.tokens === null || r.eur === null) f.unpriced += 1;
     else {
       priced += 1;
       f.eur = (f.eur ?? 0) + r.eur;
@@ -87,10 +90,10 @@ export function botFigures(runs: FigureRun[], now: number): BotFigures {
   return f;
 }
 
-/** The cost in words: "€1.76", "€1.76 and 2 runs without a price", "No runs yet". */
+/** The cost in words: "€1.76", "€1.76 and 2 runs without a known cost", "No runs yet". */
 export const eurWords = (f: BotFigures): string => {
   const unpriced =
-    f.unpriced > 0 ? `${plural(f.unpriced, 'run')} without a price` : null;
+    f.unpriced > 0 ? `${plural(f.unpriced, 'run')} without a known cost` : null;
   if (f.eur === null) return unpriced ?? 'No runs yet';
   return [eur(f.eur), unpriced].filter(Boolean).join(' and ');
 };

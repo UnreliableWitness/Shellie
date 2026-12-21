@@ -1698,7 +1698,7 @@ export type Channels = {
     result: void;
   };
   'bot:stop': { args: [connectionId: string]; result: void };
-  /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed. */
+  /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed, tries left out. */
   'bot:runs': {
     args: [
       connectionId: string,

@@ -15,7 +15,7 @@ import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
-import { botFigures, botJudged } from '../../shared/botFigures';
+import { botFigures, botJudged, isTry } from '../../shared/botFigures';
 import {
   allowedHere,
   blocksOf,
@@ -1962,12 +1962,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:runs': async (project, botId, o) => {
       connectionOf(project);
       const skip = Number.isSafeInteger(o?.skip) && o.skip > 0 ? o.skip : 0;
-      const runs = d.store
-        .runs(project)
-        .filter(
-          (r) =>
-            r.botId === botId && (o?.failed !== true || r.outcome === 'failed'),
-        );
+      const runs = d.store.runs(project).filter(
+        (r) =>
+          r.botId === botId &&
+          // As the figures count failures: a person's failed try is not one of the bot's.
+          (o?.failed !== true || (r.outcome === 'failed' && !isTry(r))),
+      );
       return {
         rows: runs.slice(skip, skip + RUNS_SHOWN).map(rowOf),
         more: runs.length > skip + RUNS_SHOWN,
