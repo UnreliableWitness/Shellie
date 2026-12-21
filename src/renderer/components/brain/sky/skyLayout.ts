@@ -15,6 +15,8 @@ const MAX_PARTS = 8;
 /** From one card to the next, in card units: columns, and rows inside a column. */
 const COLUMN_STEP = 145;
 const ROW_STEP = 74;
+/** More cards than this above each other do not fit a small window. */
+const MAX_ROWS = 4;
 
 /** The ring of chapters around the parts: never closer to the middle than this, and this much room between two. */
 const RING_RADIUS = 84;
@@ -176,6 +178,19 @@ const isPart = (row: BrainPageRow): row is PartRow => row.repository !== null;
 const roleRank = (role: PartInput['role']) =>
   role === 'work' ? 0 : role === null ? 2 : 1;
 
+/** A column as card columns side by side, filled in order and as even in height as possible; none when empty. */
+function cardColumns(column: string[]): string[][] {
+  const count = Math.ceil(column.length / MAX_ROWS);
+  const out: string[][] = [];
+  let from = 0;
+  for (let c = 0; c < count; c++) {
+    const to = from + Math.ceil((column.length - from) / (count - c));
+    out.push(column.slice(from, to));
+    from = to;
+  }
+  return out;
+}
+
 /**
  * The parts to show and where their cards stand, by column. A column without parts takes no room, so the cards stay
  * around the middle.
@@ -199,7 +214,7 @@ function placeParts(
     shown.map((r) => ({ path: r.path, ...r.repository })),
     lines,
   );
-  const columns = [left, middle, right].filter((c) => c.length > 0);
+  const columns = [left, middle, right].flatMap(cardColumns);
   return columns.flatMap((column, c) =>
     column.map((path, k) => {
       const row = byPath.get(path)!;

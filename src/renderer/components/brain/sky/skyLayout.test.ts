@@ -349,13 +349,79 @@ describe('skyLayout with repository pages', () => {
     expect(two.parts.map((x) => x.at.x)).toEqual([-72.5, 72.5]);
   });
 
+  it('stands more than four parts of a column in card columns side by side', () => {
+    const places = (s: ReturnType<typeof sky>) =>
+      s.parts.map((x) => [x.title, x.at.x, x.at.y]);
+    const eight = ['1', '2', '3', '4', '5', '6', '7', '8'];
+    expect(places(sky(eight.map((n) => repo(n))))).toEqual([
+      ['1', -72.5, -111],
+      ['2', -72.5, -37],
+      ['3', -72.5, 37],
+      ['4', -72.5, 111],
+      ['5', 72.5, -111],
+      ['6', 72.5, -37],
+      ['7', 72.5, 37],
+      ['8', 72.5, 111],
+    ]);
+    // Five on the left as three and two, beside the one in the middle.
+    const six = sky([
+      repo('1', 'work', {}, [['callsRepository', 'api']]),
+      ...['2', '3', '4', '5'].map((n) => repo(n)),
+      repo('api'),
+    ]);
+    expect(places(six)).toEqual([
+      ['1', -145, -74],
+      ['2', -145, 0],
+      ['3', -145, 74],
+      ['4', 0, -37],
+      ['5', 0, 37],
+      ['api', 145, 0],
+    ]);
+    // Four stay one column.
+    const four = sky(eight.slice(0, 4).map((n) => repo(n)));
+    expect(four.parts.map((x) => [x.at.x, x.at.y])).toEqual([
+      [0, -111],
+      [0, -37],
+      [0, 37],
+      [0, 111],
+    ]);
+  });
+
+  it('never puts two parts in one place, however they fall over the columns', () => {
+    for (let left = 0; left <= 8; left++)
+      for (let middle = 0; left + middle <= 8; middle++) {
+        // One alone has no other part to need it.
+        if (middle === 1) continue;
+        const names = (kind: string, n: number) =>
+          Array.from({ length: n }, (_, i) => `${kind}${i}`);
+        const inMiddle = names('m', middle);
+        const s = sky([
+          ...names('l', left).map((n) => repo(n)),
+          // Each depends on the next, the last on the first, so all of them stand in the middle.
+          ...inMiddle.map((n, i) =>
+            repo(n, 'work', {}, [
+              ['dependsOnRepository', inMiddle[(i + 1) % middle]],
+            ]),
+          ),
+          ...names('r', 8 - left - middle).map((n) => repo(n, 'reference')),
+        ]);
+        expect(s.parts).toHaveLength(8);
+        const places = new Set(s.parts.map((x) => `${x.at.x},${x.at.y}`));
+        expect(places.size).toBe(8);
+        const xs = s.parts.map((x) => x.at.x);
+        expect(Math.min(...xs) + Math.max(...xs)).toBeCloseTo(0);
+        for (const x of s.parts)
+          expect(Math.abs(x.at.y)).toBeLessThanOrEqual(111);
+      }
+  });
+
   it('works out the columns over the parts shown', () => {
     const s = sky([
       ...['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => repo(n)),
       repo('kit', 'reference', {}, [['callsRepository', '1']]),
     ]);
     // The only part that calls "1" is not shown, so nothing says why it would stand apart.
-    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([0]));
+    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([-72.5, 72.5]));
   });
 
   const chapters = (n: number, pages: number) => {
