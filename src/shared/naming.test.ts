@@ -10,6 +10,7 @@ import {
 } from './naming';
 import { toItemDetails } from '../main/trackers/azure/details';
 import type { Task, WorkItemDetails } from './types';
+import type { BriefRepository } from './briefRepository';
 
 const story = {
   id: '48231',
@@ -464,5 +465,170 @@ describe('withItemState', () => {
     expect(md).toContain('- State: Doing');
     expect(md).not.toContain('To Do');
     expect(md).toContain('- Title: T');
+  });
+});
+
+describe('the brief of a task folder (project step 3)', () => {
+  const folder = '/data/workspaces/acme/tasks/48231-x';
+  const ft: Task = {
+    ...task,
+    taskFolder: folder,
+    worktreePath: `${folder}/web`,
+  };
+  const SENTENCE =
+    "Read other repositories at their folder below. To change one, run `shellie use <repo>`; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.";
+  const three: BriefRepository[] = [
+    {
+      repoId: 'r-web',
+      name: 'web',
+      role: 'work',
+      line: 'The shop.',
+      relations: ['Calls api'],
+      readAt: '/data/workspaces/acme/repos/web',
+      worktree: `${folder}/web`,
+      commit: 'c'.repeat(40),
+    },
+    {
+      repoId: 'r-api',
+      name: 'api',
+      role: 'work',
+      line: 'The orders API.',
+      relations: [],
+      readAt: '/data/workspaces/acme/repos/api',
+      worktree: null,
+      commit: 'a'.repeat(40),
+    },
+    {
+      repoId: 'r-docs',
+      name: 'docs',
+      role: 'reference',
+      line: 'How to use the API.',
+      relations: ['Shows how to use api'],
+      readAt: '/home/me/docs',
+      worktree: null,
+      commit: 'b'.repeat(40),
+    },
+  ];
+
+  it('an old task keeps its brief byte for byte', () => {
+    expect(renderTaskMd(task)).toBe(
+      [
+        '# User Story 48231: Show estimated delivery date on product page',
+        '',
+        '- Branch: `feature/48231-show-estimated-delivery-date-on`',
+        '- Base: `origin/main`',
+        '- Worktree: `/src/webshop.worktrees/48231-show-estimated-delivery-date-on`',
+        '- Created: 2026-10-14T09:00:00.000Z',
+        '',
+        "If this task needs changes in another repository, do not edit that repository's main checkout. Create a worktree there on this task's branch: git -C <repo> worktree add <repo>.worktrees/48231-show-estimated-delivery-date-on -b feature/48231-show-estimated-delivery-date-on <base> (use the repo's default branch as base, from origin when it exists). Shellie picks it up automatically.",
+        '',
+        'This file is written by Shellie and excluded from git. Put notes for the task here.',
+        '',
+      ].join('\n'),
+    );
+    // Repositories given to an old task change nothing.
+    expect(renderTaskMd(task, {}, undefined, three)).toBe(renderTaskMd(task));
+  });
+
+  it('replaces the worktree sentence with shellie use for a task folder', () => {
+    const md = renderTaskMd(ft);
+    expect(md).toContain(SENTENCE);
+    expect(md).not.toContain('worktree add');
+    expect(md).not.toContain('## Repositories');
+  });
+
+  it("lists the project's repositories with role, line, relations, read folder, commit and worktree, before the note", () => {
+    const md = renderTaskMd(ft, {}, undefined, three);
+    expect(md).toContain(
+      [
+        SENTENCE,
+        '',
+        '## Repositories',
+        '',
+        '- web (work, in this task): The shop.',
+        `  - Worktree: \`${folder}/web\``,
+        `  - Read at \`/data/workspaces/acme/repos/web\`, commit \`${'c'.repeat(40)}\``,
+        '  - Calls api',
+        '- api (work): The orders API.',
+        `  - Read at \`/data/workspaces/acme/repos/api\`, commit \`${'a'.repeat(40)}\``,
+        '- docs (reference): How to use the API.',
+        `  - Read at \`/home/me/docs\`, commit \`${'b'.repeat(40)}\``,
+        '  - Shows how to use api',
+        '',
+        'This file is written by Shellie and excluded from git. Put notes for the task here.',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('lists repositories by name only when the project has no pages, and says when one is not here', () => {
+    const md = renderTaskMd(ft, {}, undefined, [
+      {
+        repoId: 'r-api',
+        name: 'api',
+        role: null,
+        line: null,
+        relations: [],
+        readAt: '/data/workspaces/acme/repos/api',
+        worktree: null,
+        commit: 'a'.repeat(40),
+      },
+      {
+        repoId: 'page:github.com/acme/gone',
+        name: 'gone',
+        role: 'work',
+        line: null,
+        relations: [],
+        readAt: '',
+        worktree: null,
+        commit: null,
+      },
+    ]);
+    expect(md).toContain(
+      [
+        '- api',
+        `  - Read at \`/data/workspaces/acme/repos/api\`, commit \`${'a'.repeat(40)}\``,
+        '- gone (work)',
+        '  - Not on this computer. Fetch it in the Project view.',
+      ].join('\n'),
+    );
+  });
+
+  it('gives a task folder task without a repository the sentence and the list too', () => {
+    const md = renderTaskMd(
+      { ...ft, repoId: null, worktreePath: folder, branch: '' },
+      {},
+      undefined,
+      three.slice(1),
+    );
+    expect(md).toContain('(no repo)');
+    expect(md).toContain(SENTENCE);
+    expect(md.indexOf('## Repositories')).toBeLessThan(
+      md.indexOf(
+        'This file is written by Shellie. Put notes for the task here.',
+      ),
+    );
+    // Without a task folder, a task without a repo is as before.
+    expect(
+      renderTaskMd({ ...task, repoId: null, worktreePath: '/s' }),
+    ).not.toContain('shellie use');
+  });
+
+  it('tells the agent in its start text to read repositories from the brief and use shellie use, without backticks', () => {
+    const c = claudeContext(ft);
+    expect(c).toContain(
+      `Read other repositories at their folder listed in ${folder}/.shellie/task.md. To change one, run shellie use <repo>; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.`,
+    );
+    expect(c).not.toContain('worktree add');
+    expect(c).not.toMatch(/["`]/);
+    const none = claudeContext({ ...ft, repoId: null });
+    expect(none).toContain('run shellie use <repo>');
+    // An old task keeps the worktree sentence word for word.
+    expect(claudeContext(task)).toContain(
+      "If this task needs changes in another repository, do not edit that repository's main checkout. Create a worktree there on this task's branch: git -C <repo> worktree add <repo>.worktrees/48231-show-estimated-delivery-date-on -b feature/48231-show-estimated-delivery-date-on <base> (use the repo's default branch as base, from origin when it exists). Shellie picks it up automatically.",
+    );
+    expect(claudeContext({ ...task, repoId: null })).not.toContain(
+      'shellie use',
+    );
   });
 });

@@ -65,6 +65,12 @@ type DocsDeps = {
   event: (name: string, props?: TelemetryProps) => void;
 };
 
+/** Whether `file` is inside `dir` (a task without a repository works in its task folder, which holds task.md). */
+const isInsideDir = (dir: string, file: string) => {
+  const rel = path.relative(dir, file);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
 /** Web links clicked in a terminal or a document: http(s) only, no credentials in the URL. */
 export function allowedLink(url: string): boolean {
   try {
@@ -247,9 +253,17 @@ export function createDocsHandlers(d: DocsDeps): Pick<Handlers, DocsChannels> {
         return { live: false };
       }
       const { taskId, workspaceId } = parseDocsTarget(target);
-      const ws = watchableWorkspace(d.taskById(taskId), workspaceId);
+      const t = d.taskById(taskId);
+      const ws = watchableWorkspace(t, workspaceId);
       if (!ws) return { live: false };
-      return { live: d.watcher.start(target, ws.worktreePath) };
+      // The home of a task folder lists the folder's task.md (rewritten after shellie use): follow it too.
+      const file =
+        t.taskFolder && ws.id === activeHome(t).id ? taskFileOf(t) : null;
+      const also =
+        file && !isInsideDir(ws.worktreePath, file)
+          ? { file, as: TASK_FILE }
+          : undefined;
+      return { live: d.watcher.start(target, ws.worktreePath, also) };
     },
     'html:open': async (target, p) => {
       const real = await htmlFile(target, p);

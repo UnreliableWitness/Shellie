@@ -6,13 +6,15 @@
 import path from 'node:path';
 import type { Repo, Task, TaskStatus } from '../../shared/types';
 import {
+  FIELD_WORDS,
   readRepositoryPage,
+  RELATIONS,
   repositoryDisplayName,
   repositoryPageStem,
   type RepositoryRole,
 } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
-import { readShelliePages } from '../brain/project/pages';
+import { fieldOf, readShelliePages } from '../brain/project/pages';
 import { remotesOf, type RemoteReader } from '../projects/remotes';
 
 export type UseTarget = {
@@ -107,6 +109,19 @@ export type ProjectRepositories = {
   pageNames: Map<string, string>;
   /** Repository id to the default branch its page names. */
   defaultBranch: Map<string, string>;
+  /** Repository id to its page's line on what it is for (`summary`), when it has one. */
+  lines: Map<string, string>;
+  /** Repository id to its page's relations as a person reads them (`Calls api`), in the page's order. */
+  relations: Map<string, string[]>;
+};
+
+/** What a repository page says that `shellie use` and the brief need. */
+type PageFacts = {
+  stem: string;
+  role: RepositoryRole | null;
+  defaultBranch: string;
+  line: string;
+  relations: { kind: (typeof RELATIONS)[number]; rel: string }[];
 };
 
 /**
@@ -122,10 +137,9 @@ export async function projectRepositories(d: {
   remotes: RemoteReader;
   prefer?: ReadonlySet<string>;
 }): Promise<ProjectRepositories> {
-  const pages = new Map<
-    string,
-    { stem: string; role: RepositoryRole | null; defaultBranch: string }
-  >();
+  const pages = new Map<string, PageFacts>();
+  // A page's path to the name of the repository it is for, so a relation reads `Calls api`.
+  const nameOfPage = new Map<string, string>();
   if (d.pagesDir) {
     const { repositories } = await readShelliePages(d.pagesDir);
     for (const [rel, text] of repositories) {
@@ -133,10 +147,15 @@ export async function projectRepositories(d: {
       if (!read.ok) continue;
       const identity = remoteIdentity(read.facts.address);
       if (!identity || pages.has(identity)) continue;
+      nameOfPage.set(rel, repositoryDisplayName(identity));
       pages.set(identity, {
         stem: repositoryPageStem(rel),
         role: read.facts.role,
         defaultBranch: read.facts.defaultBranch,
+        line: fieldOf(text, 'summary').trim(),
+        relations: RELATIONS.flatMap((kind) =>
+          read.facts[kind].map((to) => ({ kind, rel: to })),
+        ),
       });
     }
   }
@@ -149,6 +168,17 @@ export async function projectRepositories(d: {
     targets: [],
     pageNames: new Map(),
     defaultBranch: new Map(),
+    lines: new Map(),
+    relations: new Map(),
+  };
+  const described = (repoId: string, page: PageFacts) => {
+    out.pageNames.set(repoId, page.stem);
+    if (page.line) out.lines.set(repoId, page.line);
+    const rels = page.relations.map(
+      ({ kind, rel }) =>
+        `${FIELD_WORDS[kind]} ${nameOfPage.get(rel) ?? repositoryPageStem(rel)}`,
+    );
+    if (rels.length > 0) out.relations.set(repoId, rels);
   };
   const seen = new Set<string>();
   for (const { repo, remote } of read) {
@@ -163,7 +193,7 @@ export async function projectRepositories(d: {
       role: page?.role ?? null,
     });
     if (page) {
-      out.pageNames.set(repo.id, page.stem);
+      described(repo.id, page);
       out.defaultBranch.set(repo.id, page.defaultBranch);
     }
   }
@@ -176,7 +206,7 @@ export async function projectRepositories(d: {
       path: '',
       role: page.role,
     });
-    out.pageNames.set(repoId, page.stem);
+    described(repoId, page);
   }
   return out;
 }

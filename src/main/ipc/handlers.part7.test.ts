@@ -443,3 +443,90 @@ describe('handlers: shellie use', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 });
+
+describe('handlers: the brief of a task folder', () => {
+  const brief = (t: { taskFolder: string | null }) =>
+    readFileSync(path.join(t.taskFolder!, '.shellie', 'task.md'), 'utf8');
+  const NOTE =
+    'This file is written by Shellie and excluded from git. Put notes for the task here.';
+
+  it("lists the project's repositories at the start, keeps the first commit after a use and keeps the person's notes", async () => {
+    const { hx, api, apiRepo, docs, docsRepo, create, task, use } =
+      await useSetup();
+    const t = await create();
+    const head = (d: string) => git(d, 'rev-parse', 'HEAD').trim();
+    const apiFirst = head(api);
+    let md = brief(t);
+    expect(md).toContain(
+      "Read other repositories at their folder below. To change one, run `shellie use <repo>`; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.",
+    );
+    expect(md).not.toContain('worktree add');
+    expect(md).toContain('## Repositories');
+    expect(md).toContain('- docs (reference): A repository.');
+    expect(md).toContain(`  - Read at \`${docs}\`, commit \`${head(docs)}\``);
+    expect(md).toContain(`  - Read at \`${api}\`, commit \`${apiFirst}\``);
+    expect(md).toContain(
+      '- web (work): A repository.\n  - Not on this computer. Fetch it in the Project view.',
+    );
+    expect(md).toContain(`  - Worktree: \`${t.worktreePath}\``);
+    // The list is part of the head, before the note.
+    expect(md.indexOf('## Repositories')).toBeLessThan(md.indexOf(NOTE));
+    expect(task(t.id).repoCommits).toEqual({
+      [hx.added.id]: head(hx.repo),
+      [apiRepo.id]: apiFirst,
+      [docsRepo.id]: head(docs),
+    });
+
+    // The person writes notes; the clone moves on; then the agent uses api.
+    writeFileSync(
+      path.join(t.taskFolder!, '.shellie', 'task.md'),
+      `${md}\nMy notes.\n`,
+    );
+    commitFile(api, 'later.txt', 'l\n');
+    expect(head(api)).not.toBe(apiFirst);
+    const r = await use(t.id, 'api').run;
+    md = brief(t);
+    expect(md).toContain(`  - Worktree: \`${r.path}\``);
+    expect(md).toMatch(/- api \([^)]*in this task\)/);
+    expect(md).toContain(`  - Read at \`${api}\`, commit \`${apiFirst}\``);
+    expect(md).not.toContain(head(api));
+    expect(md).toContain('My notes.');
+    expect(md.match(/## Repositories/g)).toHaveLength(1);
+    expect(task(t.id).repoCommits[apiRepo.id]).toBe(apiFirst);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('rewrites the brief on a Reopen that keeps the folders', async () => {
+    const { hx, create, task } = await useSetup();
+    const t = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: false,
+      deleteBranch: false,
+    });
+    expect(task(t.id).status).toBe('done');
+    // An old head: as if written before the list existed.
+    const file = path.join(t.taskFolder!, '.shellie', 'task.md');
+    writeFileSync(file, `# Old head\n\n${NOTE}\n\nMy notes.\n`);
+    expect(await hx.h['tasks:reopen'](t.id)).toEqual({ setup: false });
+    const md = readFileSync(file, 'utf8');
+    expect(md).toContain('## Repositories');
+    expect(md).not.toContain('# Old head');
+    expect(md).toContain('My notes.');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('leaves the brief of a task made before task folders as it was', async () => {
+    const { hx, create } = await useSetup({ repoConnection: false });
+    const t = await create();
+    expect(t.taskFolder).toBeNull();
+    const md = readFileSync(
+      path.join(t.worktreePath, '.shellie', 'task.md'),
+      'utf8',
+    );
+    expect(md).toContain('worktree add <repo>.worktrees/');
+    expect(md).not.toContain('## Repositories');
+    expect(md).not.toContain('shellie use');
+    await hx.terminals.killAllForTask(t.id);
+  });
+});

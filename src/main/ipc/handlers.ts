@@ -15,6 +15,11 @@ import {
   taskRepositoryFolderName,
 } from '../projects/projectFolder';
 import { taskFileOf } from '../docs/worktreeFiles';
+import {
+  type BriefRepository,
+  briefRepositories,
+  newRepoCommits,
+} from '../projects/briefRepositories';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -2887,7 +2892,10 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /** A task without a repo (#225): its scratch folder, task.md with the project's brain, and its tabs. */
-  const noRepoPlan = (task: Task): SetupPlan => {
+  const noRepoPlan = (
+    task: Task,
+    repositories?: BriefRepository[],
+  ): SetupPlan => {
     const defs = initialTerminals(task);
     const b = taskBrain(task);
     return {
@@ -2898,7 +2906,7 @@ export function createHandlers(s: Services): Handlers {
       baseRef: '',
       copy: [],
       commands: [],
-      taskMd: renderTaskMd(task),
+      taskMd: renderTaskMd(task, {}, undefined, repositories),
       taskFilePath: taskFile(task),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
@@ -2966,7 +2974,9 @@ export function createHandlers(s: Services): Handlers {
   const buildPlan = async (
     task: Task,
   ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
-    if (task.repoId === null) return { plan: noRepoPlan(task) };
+    // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
+    const repositories = await briefListOf(task.id);
+    if (task.repoId === null) return { plan: noRepoPlan(task, repositories) };
     const repo = s.repos.get(task.repoId);
     const config = await s.loadConfig(repo.path);
     const reopening = isReopening(task);
@@ -2992,7 +3002,7 @@ export function createHandlers(s: Services): Handlers {
     );
     const updateDetail = read?.detail;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
-      renderTaskMd(task, repoPaths, d);
+      renderTaskMd(task, repoPaths, d, repositories);
     const plan: SetupPlan = {
       taskId: task.id,
       repoId: repo.id,
@@ -3231,14 +3241,59 @@ export function createHandlers(s: Services): Handlers {
     void runSetup(taskId, fromStep);
   };
 
+  /** Where the project's repositories are read for `task`: its connection's folders and its brain's pages. */
+  const projectReads = (task: Task) => ({
+    repos: s.repos.list(),
+    pagesDir: taskBrain(task)?.path ?? null,
+    remotes: {
+      remoteUrl:
+        s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+          ? s.brain.remoteUrl
+          : (p: string) => s.git.remoteUrl(p, 'origin'),
+    },
+  });
+
   /**
-   * Rewrites a task-folder task's task.md with today's head (its workspaces, the instructions), keeping what follows
-   * Shellie's note: the work item, the brain's Context, the dream and the person's notes. A task made before task
-   * folders, and a file whose note line was edited away, are left as they are.
+   * The project's repositories for a task folder's brief, with the commit each was first given; the commits seen for
+   * the first time are stored in `repoCommits`. Undefined for a task made before task folders and a task with no
+   * project. A failure to read them never stops a brief: it is written without the list.
+   */
+  const briefListOf = async (
+    taskId: string,
+  ): Promise<BriefRepository[] | undefined> => {
+    const task = taskById(taskId);
+    if (!task.taskFolder) return undefined;
+    const connectionId = taskConnectionId(task, s.repos.list());
+    if (!connectionId) return undefined;
+    try {
+      const listed = await briefRepositories(connectionId, task, {
+        ...projectReads(task),
+        head: async (dir) =>
+          (await s.git.run(dir, ['rev-parse', 'HEAD'])).trim(),
+      });
+      // Read again: a use may have stored a commit meanwhile, and the first one stays.
+      await mutateTask(taskId, (t) => {
+        const next = newRepoCommits(t, listed);
+        if (next) t.repoCommits = next;
+      });
+      const kept = taskById(taskId).repoCommits;
+      return listed.map((r) => ({ ...r, commit: kept[r.repoId] ?? r.commit }));
+    } catch (e) {
+      console.warn('[brief] repositories not listed', errorMessage(e));
+      return undefined;
+    }
+  };
+
+  /**
+   * Rewrites a task-folder task's task.md with today's head (its workspaces, the project's repositories, the
+   * instructions), keeping what follows Shellie's note: the work item, the brain's Context, the dream and the person's
+   * notes. Run after each `shellie use` and on Reopen. A task made before task folders, and a file whose note line was
+   * edited away, are left as they are.
    */
   const writeBrief = async (taskId: string): Promise<void> => {
+    if (!taskById(taskId).taskFolder) return;
+    const repositories = await briefListOf(taskId);
     const task = taskById(taskId);
-    if (!task.taskFolder) return;
     const file = taskFile(task);
     const repoPaths = Object.fromEntries(
       taskWorkspaces(task).flatMap((w) => {
@@ -3246,11 +3301,16 @@ export function createHandlers(s: Services): Handlers {
         return r ? [[w.repoId, r.path]] : [];
       }),
     );
-    const head = renderTaskMd({ ...task, dreamBriefing: undefined }, repoPaths);
+    const head = renderTaskMd(
+      { ...task, dreamBriefing: undefined },
+      repoPaths,
+      undefined,
+      repositories,
+    );
     const old = await fs.readFile(file, 'utf8').catch(() => null);
     const next =
       old === null
-        ? renderTaskMd(task, repoPaths)
+        ? renderTaskMd(task, repoPaths, undefined, repositories)
         : rewriteBriefHead(old, head, [TASK_MD_NOTE, NO_REPO_TASK_MD_NOTE]);
     if (next === null || next === old) return;
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -3261,17 +3321,16 @@ export function createHandlers(s: Services): Handlers {
   const useTargetsOf = async (task: Task): Promise<ProjectRepositories> => {
     const connectionId = taskConnectionId(task, s.repos.list());
     if (!connectionId)
-      return { targets: [], pageNames: new Map(), defaultBranch: new Map() };
+      return {
+        targets: [],
+        pageNames: new Map(),
+        defaultBranch: new Map(),
+        lines: new Map(),
+        relations: new Map(),
+      };
     return projectRepositories({
-      repos: s.repos.list(),
+      ...projectReads(task),
       connectionId,
-      pagesDir: taskBrain(task)?.path ?? null,
-      remotes: {
-        remoteUrl:
-          s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
-            ? s.brain.remoteUrl
-            : (p) => s.git.remoteUrl(p, 'origin'),
-      },
       prefer: new Set(activeWorkspaces(task).map((w) => w.repoId)),
     });
   };
@@ -5520,6 +5579,10 @@ export function createHandlers(s: Services): Handlers {
             closedTerminals: [],
             openPeriods: withOpenPeriod(task),
           });
+          // A task folder's brief lists the repositories as they are now; a setup writes it when one runs.
+          await writeBrief(taskId).catch((e: unknown) =>
+            console.warn('[reopen] brief not rewritten', errorMessage(e)),
+          );
           await startRestored(taskById(taskId), defs);
           tel.event('task.reopened', { from: 'folder' });
           return { setup: false };
