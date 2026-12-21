@@ -148,3 +148,36 @@ export function cardPoint(
     m[2] * right + m[6] * up,
   ];
 }
+
+/**
+ * Moves the ends at cards in an array of line points to where the cards are now; `ends` says per point which star it
+ * is at, or a part as -1 - its index. A card that is nowhere to be seen leaves its line without length. False when no
+ * end is at a card.
+ */
+export function writeCardEnds(
+  points: Float32Array,
+  ends: number[],
+  cards: ([number, number, number] | null)[],
+): boolean {
+  let any = false;
+  for (let i = 0; i < ends.length; i++) {
+    if (ends[i] >= 0) continue;
+    any = true;
+    const other = i % 2 ? i - 1 : i + 1;
+    const card =
+      cards[-1 - ends[i]] ?? (ends[other] < 0 ? cards[-1 - ends[other]] : null);
+    if (card) points.set(card, i * 3);
+    else if (ends[other] < 0) points.fill(0, i * 3, i * 3 + 3);
+    else points.copyWithin(i * 3, other * 3, other * 3 + 3);
+  }
+  return any;
+}
+
+/**
+ * The camera's angle from straight down, within its range. Around parts one looks down on the ring, so near chapters
+ * stay below the cards.
+ */
+export function lookDown(phi: number, aroundParts: boolean): number {
+  const lowest = aroundParts ? Math.PI / 2 - 0.2 : 2.9;
+  return Math.min(lowest, Math.max(0.25, phi));
+}

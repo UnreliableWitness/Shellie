@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { SkyPart } from './skyLayout';
 import {
   cardPoint,
+  lookDown,
   partsBlock,
   ringFit,
   ringOnScreen,
+  writeCardEnds,
   type RingInput,
 } from './skyCamera';
 
@@ -124,5 +126,38 @@ describe('cardPoint', () => {
     expect(
       cardPoint(camera.matrixWorld.elements, 50, 600, { x: 0, y: 0 }),
     ).toBeNull();
+  });
+});
+
+describe('writeCardEnds', () => {
+  it('writes only the ends at cards, and gives a line to nowhere no length', () => {
+    // Card 0 to a star, card 1 (nowhere) to a star, a star to card 0.
+    const ends = [-1, 5, -2, 6, 7, -1];
+    const at = new Float32Array(Array.from({ length: 18 }, (_, i) => i));
+    expect(writeCardEnds(at, ends, [[90, 91, 92], null])).toBe(true);
+    expect([...at]).toEqual([
+      90, 91, 92, 3, 4, 5, 9, 10, 11, 9, 10, 11, 12, 13, 14, 90, 91, 92,
+    ]);
+  });
+
+  it('between two cards follows the one that is there', () => {
+    const at = new Float32Array(6);
+    writeCardEnds(at, [-1, -2], [null, [1, 2, 3]]);
+    expect([...at]).toEqual([1, 2, 3, 1, 2, 3]);
+    writeCardEnds(at, [-1, -2], [null, null]);
+    expect([...at]).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it('says when no end is at a card', () => {
+    expect(writeCardEnds(new Float32Array(6), [1, 2], [])).toBe(false);
+  });
+});
+
+describe('lookDown', () => {
+  it('around parts stays above the ring, elsewhere nearly any way', () => {
+    expect(lookDown(2.5, true)).toBeCloseTo(Math.PI / 2 - 0.2);
+    expect(lookDown(1, true)).toBe(1);
+    expect(lookDown(2.5, false)).toBe(2.5);
+    expect(lookDown(0, false)).toBe(0.25);
   });
 });

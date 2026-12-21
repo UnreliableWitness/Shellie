@@ -7,7 +7,7 @@
   position: absolute;
   inset: 0;
   background: var(--sky);
-  overflow: hidden;
+  overflow: clip;
 }
 .sky-scene {
   position: absolute;
@@ -59,6 +59,13 @@
   outline: 1px solid var(--sky-accent);
 }
 
+/* Clipped and not hidden, so Tab to a card past the edge does not scroll the sky away under its names. */
+.sky-over {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
 /* The project's repositories, around the middle of the sky: a point the scene moves, the cards placed from it. */
 .sky-parts {
   position: absolute;
@@ -97,6 +104,8 @@
 .sky-parts > .sky-part {
   position: absolute;
   transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
 }
 button.sky-part {
   cursor: pointer;
@@ -105,9 +114,18 @@ button.sky-part {
   flex: none;
   color: var(--link);
 }
+/* The head gives way and the tail stays, so a long title is cut in the middle. */
 .sky-part-title {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.sky-part-title > :first-child {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sky-part-title > :not(:first-child) {
+  flex: none;
 }
 .sky-part.is-lit,
 button.sky-part:hover,

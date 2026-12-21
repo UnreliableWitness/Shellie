@@ -14,6 +14,7 @@ import { plural } from '../../../../shared/text';
 import type { ColorScheme } from '../../../../shared/theme';
 import { BrainGraph } from '../BrainGraph';
 import { GRAPH_MAX_NODES } from '../pageGraph';
+import { cardTitles } from './cardTitles';
 import { PartCard } from './PartCard';
 import type { SkyHandlers, SkyLabel, SkyRoom, SkyScene } from './SkyScene';
 import { moreAt } from './skyCamera';
@@ -42,22 +43,22 @@ function reducedMotion() {
   );
 }
 
-/** The stars and parts that go with `at`, itself included. */
-function litWith(sky: Sky, at: SkyPick): { stars: number[]; parts: number[] } {
-  if (at.kind === 'star') {
-    const star = sky.stars[at.index];
-    return { stars: [at.index, ...star.links], parts: star.parts };
-  }
-  return {
-    stars: sky.parts[at.index].links,
-    parts: [
-      at.index,
-      ...sky.partLinks.flatMap(([a, b]) =>
-        a === at.index ? [b] : b === at.index ? [a] : [],
-      ),
-    ],
-  };
+/** The parts that go with `at`, itself included. */
+function partsWith(sky: Sky, at: SkyPick): number[] {
+  if (at.kind === 'star') return sky.stars[at.index].parts;
+  return [
+    at.index,
+    ...sky.partLinks.flatMap(([a, b]) =>
+      a === at.index ? [b] : b === at.index ? [a] : [],
+    ),
+  ];
 }
+
+/** `pick` when this sky has it: a number from before the brain changed may point past its end. */
+const known = (sky: Sky, pick: SkyPick | null): SkyPick | null =>
+  pick && (pick.kind === 'star' ? sky.stars : sky.parts)[pick.index]
+    ? pick
+    : null;
 
 type Now = {
   sky: Sky;
@@ -66,46 +67,63 @@ type Now = {
   candidate: number | null;
 };
 
+/** The cards as rectangles around the middle; null while they have no size. */
+function measure(cards: HTMLElement): Box[] | null {
+  const boxes = ([...cards.children] as HTMLElement[]).map((el) => ({
+    x: el.offsetLeft - el.offsetWidth / 2,
+    y: el.offsetTop - el.offsetHeight / 2,
+    w: el.offsetWidth,
+    h: el.offsetHeight,
+  }));
+  return boxes.some((box) => box.w > 0) ? boxes : null;
+}
+
 /** Writes a frame's names and middle to the page. Kept outside the view, as it lives as long as the scene. */
 function frameWriter(
   labelBox: RefObject<HTMLDivElement | null>,
   cardBox: RefObject<HTMLDivElement | null>,
-  cardSizes: RefObject<Box[]>,
+  cardSizes: RefObject<Box[] | null>,
   now: RefObject<Now>,
 ): SkyHandlers['onFrame'] {
   /** The size of each name in its style: reading it from the page is slow, and it does not change. */
   const sizes = new Map<string, { w: number; h: number }>();
+  const show = (el: HTMLElement, on: boolean) => {
+    if (el.hidden === on) el.hidden = !on;
+  };
   const write = (el: HTMLElement, label: SkyLabel): NameBox => {
     const { sky, selected, hovered, candidate } = now.current;
     const chapter = label.kind === 'chapter';
-    const at = selected ?? hovered;
-    const main = !chapter && at?.kind === 'star' && at.index === label.index;
+    const is = (pick: SkyPick | null) =>
+      !chapter && pick?.kind === 'star' && pick.index === label.index;
+    const main = is(selected ?? hovered);
     const pointed = !chapter && label.index === candidate;
     const text = (chapter ? sky.clusters : sky.stars)[label.index]?.title ?? '';
     const cls = `sky-label sky-label-${label.kind}${main ? ' is-main' : ''}${pointed ? ' is-candidate' : ''}`;
     if (el.textContent !== text) el.textContent = text;
     if (el.className !== cls) el.className = cls;
-    el.hidden = false;
     const key = `${cls}\n${text}`;
     let size = sizes.get(key);
     if (!size) {
+      // Hidden, it has no size. Every other name stays as it is until it has a place.
+      show(el, true);
       size = { w: el.offsetWidth, h: el.offsetHeight };
-      // Hidden, it has none yet.
       if (size.w > 0) sizes.set(key, size);
     }
     // A chapter's name is centred over or under its stars; a page's is beside its star.
     const [x, y] = chapter
       ? [label.x - size.w / 2, label.y + (label.up ? -size.h : 0)]
       : [label.x + 12, label.y - size.h / 2];
-    return { x, y, ...size, up: label.up, keep: main || pointed };
+    return { x, y, ...size, up: label.up, keep: is(selected) || is(hovered) };
   };
-  return ({ labels, middle }) => {
+  return ({ labels, size, middle }) => {
     const cards = cardBox.current;
     if (cards) {
-      cards.hidden = middle === null;
+      show(cards, middle !== null);
       if (middle) {
         cards.style.left = `${Math.round(middle.x)}px`;
         cards.style.top = `${Math.round(middle.y)}px`;
+        // Only now, as they have no size while they are away.
+        cardSizes.current ??= measure(cards);
       }
     }
     const box = labelBox.current;
@@ -116,23 +134,21 @@ function frameWriter(
     const names = labels.map((label, i) => write(els[i], label));
     const taken =
       cards && middle
-        ? cardSizes.current.map((c) => ({
+        ? (cardSizes.current ?? []).map((c) => ({
             ...c,
             x: c.x + middle.x,
             y: c.y + middle.y,
           }))
         : [];
-    const places = placeNames(names, taken, {
-      w: box.clientWidth,
-      h: box.clientHeight,
-    });
+    const places = placeNames(names, taken, size);
     els.forEach((el, i) => {
       const place = places[i];
       // No longer a name, or one without a place.
       if (!place) {
-        el.hidden = true;
+        show(el, false);
         return;
       }
+      show(el, true);
       el.style.opacity = String(labels[i].alpha);
       el.style.transform = `translate(${place.x.toFixed(1)}px, ${place.y.toFixed(1)}px)`;
     });
@@ -204,10 +220,10 @@ function SkyFlat({
  */
 export function SkyView({
   sky,
-  selected,
-  matches,
+  selected: asked,
+  matches: found,
   partMatches,
-  candidate = null,
+  candidate: pointed = null,
   active,
   loaded = true,
   onPick,
@@ -244,27 +260,32 @@ export function SkyView({
   /** How the scene is made; a test gives one that draws nothing. */
   loadScene?: () => Promise<SceneModule>;
 }) {
-  const [hovered, setHovered] = useState<SkyPick | null>(null);
+  const selected = known(sky, asked);
+  const candidate = sky.stars[pointed ?? -1] ? pointed : null;
+  const matches = useMemo(
+    () => found && new Set([...found].filter((i) => sky.stars[i])),
+    [sky, found],
+  );
+  // With the sky it was hovered on: its number means nothing on another one.
+  const [hover, setHover] = useState<{ sky: Sky; pick: SkyPick } | null>(null);
+  const hovered = hover?.sky === sky ? known(sky, hover.pick) : null;
   const [scene, setScene] = useState<SkyScene | null>(null);
   /** No WebGL, or it was lost for good: the flat map takes over. */
   const [flat, setFlat] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const labelBox = useRef<HTMLDivElement>(null);
   const cardBox = useRef<HTMLDivElement>(null);
-  /** The cards as rectangles around the middle, measured once, for the names to stay off. */
-  const cardSizes = useRef<Box[]>([]);
-
-  // A number belongs to the sky it was picked from.
-  const [hoveredOn, setHoveredOn] = useState(sky);
-  if (hoveredOn !== sky) {
-    setHoveredOn(sky);
-    setHovered(null);
-  }
+  /** The cards as rectangles around the middle, for the names to stay off; null to measure them again. */
+  const cardSizes = useRef<Box[] | null>(null);
 
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
   const now = useRef({ sky, selected, hovered, candidate });
   now.current = { sky, selected, hovered, candidate };
+  const setHovered = useCallback(
+    (pick: SkyPick | null) => setHover(pick && { sky: now.current.sky, pick }),
+    [],
+  );
 
   /** The scene's names and middle, written straight to the page: a frame is no reason for React to render. */
   const [onFrame] = useState(() =>
@@ -304,7 +325,7 @@ export function SkyView({
       },
       () => setFlat(true),
     );
-  }, [active, loadScene, onFrame]);
+  }, [active, loadScene, onFrame, setHovered]);
   useEffect(() => {
     gone.current = false;
     return () => {
@@ -362,40 +383,70 @@ export function SkyView({
   );
 
   const hasParts = sky.parts.length > 0;
-  // The cards lie over the scene and not in it, so the wheel is passed on by hand.
+  // The cards lie over the scene and not in it, so the wheel and a drag are passed on by hand.
   useEffect(() => {
     const box = cardBox.current;
-    if (!box || flat) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      host.current?.dispatchEvent(new WheelEvent('wheel', e));
+    if (!box || !scene) return;
+    /** The pointers that went down on a card, and whether the last one was a drag. */
+    const held = new Set<number>();
+    let dragged = false;
+    const on: { [K in keyof HTMLElementEventMap]?: (e: never) => void } = {
+      wheel: (e: WheelEvent) => {
+        e.preventDefault();
+        host.current?.dispatchEvent(new WheelEvent('wheel', e));
+      },
+      pointerdown: (e: PointerEvent) => {
+        if (e.button !== 0) return;
+        // To the card and not the scene, so a press that stays is the card's own click.
+        (e.target as Element)
+          .closest('.sky-part')
+          ?.setPointerCapture?.(e.pointerId);
+        held.add(e.pointerId);
+        dragged = false;
+        scene.press(e);
+      },
+      pointermove: (e: PointerEvent) => {
+        if (held.has(e.pointerId)) scene.drag(e);
+      },
+      pointerup: (e: PointerEvent) => {
+        if (held.delete(e.pointerId)) dragged = !scene.release(e);
+      },
+      pointercancel: (e: PointerEvent) => {
+        if (held.delete(e.pointerId)) scene.release(e);
+      },
+      click: (e: MouseEvent) => {
+        // The keyboard's click has no count.
+        if (dragged && e.detail > 0) e.stopPropagation();
+      },
     };
-    box.addEventListener('wheel', onWheel, { passive: false });
-    return () => box.removeEventListener('wheel', onWheel);
-  }, [flat, hasParts]);
+    for (const [type, listener] of Object.entries(on))
+      box.addEventListener(type, listener as EventListener, {
+        passive: false,
+        capture: true,
+      });
+    return () => {
+      for (const [type, listener] of Object.entries(on))
+        box.removeEventListener(type, listener as EventListener, true);
+      for (const pointerId of held) scene.release({ pointerId });
+    };
+  }, [scene, hasParts]);
 
-  const measure = useCallback(() => {
-    cardSizes.current = [...(cardBox.current?.children ?? [])]
-      .filter((el) => el instanceof HTMLElement)
-      .map((el) => ({
-        x: el.offsetLeft - el.offsetWidth / 2,
-        y: el.offsetTop - el.offsetHeight / 2,
-        w: el.offsetWidth,
-        h: el.offsetHeight,
-      }))
-      .filter((box) => box.w > 0);
-  }, []);
-  // Again when the view comes in front: hidden, a card has no size.
-  useLayoutEffect(measure, [measure, sky, active, flat]);
+  const titles = useMemo(
+    () => cardTitles(sky.parts.map((part) => part.title)),
+    [sky],
+  );
+  useLayoutEffect(() => {
+    cardSizes.current = null;
+  }, [sky, flat]);
 
   const at = selected ?? hovered;
-  const near = useMemo(() => (at ? litWith(sky, at) : null), [sky, at]);
+  const near = useMemo(() => (at ? partsWith(sky, at) : null), [sky, at]);
   const dim = (index: number) =>
     hovered?.kind === 'part' && hovered.index === index
       ? false
       : matches
         ? !partMatches?.has(index)
-        : near !== null && !near.parts.includes(index);
+        : near !== null && !near.includes(index);
   const is = (pick: SkyPick | null, index: number) =>
     pick?.kind === 'part' && pick.index === index;
   /** From the middle of the sky; the flat map has the cards in a row. */
@@ -412,6 +463,7 @@ export function SkyView({
         <PartCard
           key={part.path}
           part={part}
+          title={titles[index]}
           style={place(part.at)}
           chosen={is(selected, index)}
           lit={is(hovered, index)}
@@ -458,17 +510,19 @@ export function SkyView({
       />
       <div ref={labelBox} className="sky-labels" aria-hidden="true" />
       {hasParts && (
-        <div
-          {...group}
-          ref={cardBox}
-          className="sky-parts"
-          // Until the first frame says where the middle is.
-          style={{
-            left: `calc(50% - ${right / 2}px)`,
-            top: `calc(50% + ${offsetY}px)`,
-          }}
-        >
-          {cards}
+        <div className="sky-over">
+          <div
+            {...group}
+            ref={cardBox}
+            className="sky-parts"
+            // Until the first frame says where the middle is.
+            style={{
+              left: `calc(50% - ${right / 2}px)`,
+              top: `calc(50% + ${offsetY}px)`,
+            }}
+          >
+            {cards}
+          </div>
         </div>
       )}
     </>

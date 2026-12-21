@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { frameDue } from './frames';
-import { cardPoint, partsBlock, ringFit } from './skyCamera';
+import {
+  cardPoint,
+  lookDown,
+  partsBlock,
+  ringFit,
+  writeCardEnds,
+} from './skyCamera';
 import { SKY_TYPE_COLOR, SKY_TYPE_COLOR_LIGHT, type Sky } from './skyLayout';
 import { DARK_SKY, type SkyTheme } from './skyTheme';
 
@@ -42,11 +48,12 @@ export type SkyHandlers = {
   onPick(star: number | null): void;
   onHover(star: number | null): void;
   /**
-   * Called with every drawn frame: the names, the most important first, and where the sky's middle is on the host
-   * (null when it is behind the camera).
+   * Called with every drawn frame: the names, the most important first, the host's size, and where the sky's middle
+   * is on the host (null when it is behind the camera).
    */
   onFrame(frame: {
     labels: SkyLabel[];
+    size: { w: number; h: number };
     middle: { x: number; y: number } | null;
   }): void;
   /** The graphics context was lost and did not come back. */
@@ -82,6 +89,8 @@ const MIN_DIST = 12;
 const MAX_DIST = 900;
 /** How near the pointer has to be to a star to mean it, in px. */
 const PICK_PX = 16;
+/** A press that moves this far is a drag, in px. */
+const CLICK_PX = 6;
 /** Page names shown at once. */
 const PAGE_LABELS = 22;
 const NEIGHBOUR_LABELS = 14;
@@ -141,7 +150,12 @@ type Flight = {
   d1: number;
   th0: number;
   th1: number;
+  ph0: number;
+  ph1: number;
 };
+
+/** What the scene needs of a press, on the canvas or on a card over it. */
+type Press = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>;
 
 /** The end of a line: a star by its index, or a part as -1 - its index. */
 type End = number;
@@ -174,6 +188,12 @@ export class SkyScene {
   private hotEnds: End[] = [];
   /** The point behind each card in this frame; null without a middle before the camera. */
   private cardPoints: ([number, number, number] | null)[] = [];
+  /** The camera the card points were worked out for; null when they are to be done again. */
+  private cardCamera: {
+    at: THREE.Matrix4;
+    fov: number;
+    height: number;
+  } | null = null;
   private sky: Sky = {
     stars: [],
     links: [],
@@ -331,7 +351,10 @@ export class SkyScene {
       this.flight.d0 *= by;
       this.flight.d1 *= by;
     }
-    if (!this.tilted) this.view.phi = Math.PI / 2 - fit.tilt;
+    if (!this.tilted) {
+      this.view.phi = Math.PI / 2 - fit.tilt;
+      if (this.flight) this.flight.ph0 = this.flight.ph1 = this.view.phi;
+    }
     this.setFov(fit.fov);
   }
 
@@ -583,6 +606,7 @@ export class SkyScene {
       return g;
     };
     this.cardPoints = parts.map(() => null);
+    this.cardCamera = null;
     this.partEnds = parts.flatMap((part, p) =>
       part.links.flatMap((star) => [partEnd(p), star]),
     );
@@ -633,43 +657,44 @@ export class SkyScene {
 
   /** Lines between these ends, two by two. */
   private segments(ends: End[]): THREE.BufferGeometry {
+    const at = new Float32Array(ends.length * 3);
+    ends.forEach((end, i) => {
+      if (end < 0) return;
+      const { x, y, z } = this.sky.stars[end];
+      at.set([x, y, z], i * 3);
+    });
+    writeCardEnds(at, ends, this.cardPoints);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', floats(this.endPoints(ends), 3));
+    g.setAttribute('position', new THREE.BufferAttribute(at, 3));
     return g;
   }
 
-  /** Where the ends are now. A line to a part that is nowhere to be seen has no length. */
-  private endPoints(ends: End[]): number[] {
-    const at = (end: End): [number, number, number] | null => {
-      if (end < 0) return this.cardPoints[-1 - end];
-      const s = this.sky.stars[end];
-      return [s.x, s.y, s.z];
-    };
-    return ends.flatMap(
-      (end, i) => at(end) ?? at(ends[i % 2 ? i - 1 : i + 1]) ?? [0, 0, 0],
-    );
-  }
-
-  /** The points behind the cards for this frame, and the lines that end there. */
+  /** The points behind the cards for this frame, and the lines that end there. Nothing when the camera stood still. */
   private followCards(): void {
     const { parts } = this.sky;
-    if (parts.length === 0) return;
-    const m = this.camera.matrixWorld.elements;
+    const { fov, matrixWorld } = this.camera;
+    const { height, cardCamera: last } = this;
+    if (
+      parts.length === 0 ||
+      (last?.fov === fov &&
+        last.height === height &&
+        last.at.equals(matrixWorld))
+    )
+      return;
+    this.cardCamera = { at: matrixWorld.clone(), fov, height };
     this.cardPoints = parts.map((part) =>
-      cardPoint(m, this.camera.fov, this.height, part.at),
+      cardPoint(matrixWorld.elements, fov, height, part.at),
     );
-    for (const [lines, ends] of [
-      [this.partLines, this.partEnds],
-      [this.heartLines, this.heartEnds],
-      [this.hotLines, this.hotEnds],
-    ] as const) {
-      if (!lines || !ends.length) continue;
-      const at = lines.geometry.getAttribute(
-        'position',
-      ) as THREE.BufferAttribute;
-      at.copyArray(this.endPoints(ends));
+    this.writeEnds(this.partLines, this.partEnds);
+    this.writeEnds(this.heartLines, this.heartEnds);
+    this.writeEnds(this.hotLines, this.hotEnds);
+  }
+
+  private writeEnds(lines: THREE.LineSegments | null, ends: End[]): void {
+    if (!lines) return;
+    const at = lines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    if (writeCardEnds(at.array as Float32Array, ends, this.cardPoints))
       at.needsUpdate = true;
-    }
   }
 
   /** What is lit with all it goes with, as a line's end: the open page or part, else the one under the pointer. */
@@ -758,8 +783,14 @@ export class SkyScene {
     ms = FLY_MS,
     turn = FLY_TURN,
   ): void {
+    // From beside a star one may look from below; back around the parts not.
+    const phi = lookDown(
+      this.view.phi,
+      this.sky.parts.length > 0 && target.lengthSq() < 1,
+    );
     if (this.options.reducedMotion) {
       this.view.target.copy(target);
+      this.view.phi = phi;
       this.view.dist = dist;
       this.flight = null;
     } else
@@ -772,6 +803,8 @@ export class SkyScene {
         d1: dist,
         th0: this.view.theta,
         th1: this.view.theta + turn,
+        ph0: this.view.phi,
+        ph1: phi,
       };
     this.dirty = true;
     this.schedule();
@@ -846,55 +879,65 @@ export class SkyScene {
     this.schedule();
   }
 
-  private readonly onDown = (e: PointerEvent) => {
-    this.host.setPointerCapture?.(e.pointerId);
-    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  /** A pointer went down, here or on a card over the scene. */
+  press({ pointerId, clientX: x, clientY: y }: Press): void {
+    this.pointers.set(pointerId, { x, y });
     this.moved = 0;
     this.pinch = 0;
     this.flight = null;
     this.touched();
-  };
+  }
 
-  private readonly onMove = (e: PointerEvent) => {
-    const held = this.pointers.get(e.pointerId);
-    if (!held) {
-      this.hovering = true;
-      const over = this.pick(e.clientX, e.clientY);
-      if (over !== this.focus.hovered) this.handlers.onHover(over);
-      this.schedule();
-      return;
-    }
+  /** It moved: one turns the sky, two zoom. */
+  drag({ pointerId, clientX: x, clientY: y }: Press): void {
+    const held = this.pointers.get(pointerId);
+    if (!held) return;
+    this.pointers.set(pointerId, { x, y });
     if (this.pointers.size === 2) {
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const [a, b] = [...this.pointers.values()];
       const apart = Math.hypot(a.x - b.x, a.y - b.y);
       if (this.pinch) this.zoom(this.pinch / apart);
       this.pinch = apart;
       this.moved = 99;
     } else {
-      const dx = e.clientX - held.x;
-      const dy = e.clientY - held.y;
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const dx = x - held.x;
+      const dy = y - held.y;
       this.moved += Math.abs(dx) + Math.abs(dy);
       this.view.theta += dx * 0.006;
-      // Around parts one looks down on the ring, so near chapters stay below the cards.
-      const lowest = this.aroundParts ? Math.PI / 2 - 0.2 : 2.9;
-      this.view.phi = Math.min(
-        lowest,
-        Math.max(0.25, this.view.phi - dy * 0.006),
-      );
+      this.view.phi = lookDown(this.view.phi - dy * 0.006, this.aroundParts);
       if (dy) this.tilted = true;
     }
     this.touched();
+  }
+
+  /** It went up. Whether it was a click: a press that stayed where it was. */
+  release({ pointerId }: Pick<Press, 'pointerId'>): boolean {
+    if (!this.pointers.delete(pointerId)) return false;
+    this.pinch = 0;
+    this.touched();
+    return this.moved < CLICK_PX;
+  }
+
+  private readonly onDown = (e: PointerEvent) => {
+    this.host.setPointerCapture?.(e.pointerId);
+    this.press(e);
+  };
+
+  private readonly onMove = (e: PointerEvent) => {
+    if (this.pointers.has(e.pointerId)) {
+      if (e.buttons) return this.drag(e);
+      // It went up unseen: the card it was on left with a change of the brain.
+      this.release(e);
+    }
+    this.hovering = true;
+    const over = this.pick(e.clientX, e.clientY);
+    if (over !== this.focus.hovered) this.handlers.onHover(over);
+    this.schedule();
   };
 
   private readonly onUp = (e: PointerEvent) => {
-    if (!this.pointers.delete(e.pointerId)) return;
-    this.pinch = 0;
-    if (e.type === 'pointerup' && this.moved < 6) {
+    if (this.release(e) && e.type === 'pointerup')
       this.handlers.onPick(this.pick(e.clientX, e.clientY));
-    }
-    this.touched();
   };
 
   private readonly onLeave = () => {
@@ -1012,6 +1055,7 @@ export class SkyScene {
       view.target.lerpVectors(flight.from, flight.to, k);
       view.dist = flight.d0 + (flight.d1 - flight.d0) * k;
       view.theta = flight.th0 + (flight.th1 - flight.th0) * k;
+      view.phi = flight.ph0 + (flight.ph1 - flight.ph0) * k;
       if (t >= 1) this.flight = null;
     } else if (
       !this.options.reducedMotion &&
@@ -1054,6 +1098,7 @@ export class SkyScene {
     const middle = this.project(0, 0, 0);
     this.handlers.onFrame({
       labels: this.labels(middle?.[1] ?? 0),
+      size: { w: this.width, h: this.height },
       middle: middle && { x: middle[0], y: middle[1] },
     });
   }
@@ -1071,7 +1116,12 @@ export class SkyScene {
     const want: number[] = [];
     const at = this.focused();
     if (matches)
-      want.push(...[...matches].sort(byLinks).slice(0, NEIGHBOUR_LABELS));
+      want.push(
+        ...[...matches]
+          .filter((i) => stars[i])
+          .sort(byLinks)
+          .slice(0, NEIGHBOUR_LABELS),
+      );
     else if (at !== null) {
       if (at >= 0) want.push(at);
       want.push(

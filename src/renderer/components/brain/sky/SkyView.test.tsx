@@ -49,6 +49,20 @@ class FakeScene {
     this.calls.push('overview');
   }
   setTheme() {}
+  /** Presses on a card, and how far they went. */
+  moved = 0;
+  press() {
+    this.moved = 0;
+    this.calls.push('press');
+  }
+  drag() {
+    this.moved += 10;
+    this.calls.push('drag');
+  }
+  release() {
+    this.calls.push('release');
+    return this.moved < 6;
+  }
   setRunning(on: boolean) {
     this.calls.push(on ? 'run' : 'pause');
   }
@@ -105,6 +119,7 @@ const skyOf = (rows = ROWS) => skyLayout(rows, null, new Set(), Date.now());
 const partAt = (sky: Sky, title: string) =>
   sky.parts.findIndex((p) => p.title === title);
 
+const SIZE = { w: 800, h: 600 };
 const onPick = vi.fn();
 type Props = Partial<Parameters<typeof SkyView>[0]>;
 async function show(props: Props = {}) {
@@ -158,6 +173,8 @@ describe('SkyView', () => {
     expect(icon('api, we work on it')).toBe('needed');
     expect(icon('kit, we look things up in it')).toBe('reference');
     expect(icon('starter, an example')).toBe('sample');
+    // Nobody said what it is for.
+    expect(icon('loose')).toBe('plain');
   });
 
   it('a chosen card or star is told to the caller, and so is a click beside them', async () => {
@@ -235,13 +252,25 @@ describe('SkyView', () => {
       name: 'The parts of the project',
     });
     act(() =>
-      scene().handlers.onFrame({ labels: [], middle: { x: 300, y: 200.4 } }),
+      scene().handlers.onFrame({
+        labels: [],
+        size: SIZE,
+        middle: { x: 300, y: 200.4 },
+      }),
     );
     expect(group.style.left).toBe('300px');
     expect(group.style.top).toBe('200px');
-    act(() => scene().handlers.onFrame({ labels: [], middle: null }));
+    act(() =>
+      scene().handlers.onFrame({ labels: [], size: SIZE, middle: null }),
+    );
     expect(group.hidden).toBe(true);
-    act(() => scene().handlers.onFrame({ labels: [], middle: { x: 1, y: 1 } }));
+    act(() =>
+      scene().handlers.onFrame({
+        labels: [],
+        size: SIZE,
+        middle: { x: 1, y: 1 },
+      }),
+    );
     expect(group.hidden).toBe(false);
   });
 
@@ -253,6 +282,7 @@ describe('SkyView', () => {
           { kind: 'page', index: 0, x: 10, y: 10, alpha: 1, up: false },
           { kind: 'chapter', index: 0, x: 99, y: 90, alpha: 0.9, up: true },
         ],
+        size: SIZE,
         middle: { x: 0, y: 0 },
       }),
     );
@@ -262,6 +292,141 @@ describe('SkyView', () => {
         selector: '.sky-label',
       }),
     ).toHaveClass('sky-label-chapter');
+  });
+
+  it('says on the cards only what tells them apart, and the whole name elsewhere', async () => {
+    await show({
+      sky: skyOf([repo('acme-shop-web', null), repo('acme-shop-worker', null)]),
+    });
+    expect(cards().map((c) => c.textContent)).toEqual(['web', 'worker']);
+    expect(card('acme-shop-web')).toHaveAttribute('title', 'acme-shop-web');
+  });
+
+  it.each([
+    ['star', 1],
+    ['part', 4],
+  ] as const)(
+    'a brain that loses the hovered or chosen %s shows the rest',
+    async (kind, index) => {
+      const small = skyOf([row('Checkout'), repo('web', 'work')]);
+      const { rerender } = await show();
+      if (kind === 'star') act(() => scene().handlers.onHover(index));
+      else await userEvent.hover(cards()[index]);
+      rerender({ sky: small });
+      expect(cards()).toHaveLength(1);
+      expect(cards()[0]).not.toHaveClass('is-dim');
+      expect(scene().focus).toMatchObject({ hovered: null, hoveredPart: null });
+      // The caller's own numbers may be a render behind.
+      rerender({
+        sky: small,
+        selected: { kind, index },
+        candidate: 7,
+        matches: new Set([0, 7]),
+        partMatches: new Set([7]),
+      });
+      expect(cards()).toHaveLength(1);
+      expect(scene().focus).toMatchObject({
+        selected: null,
+        selectedPart: null,
+        candidate: null,
+      });
+      expect([...scene().focus!.matches!]).toEqual([0]);
+      act(() => scene().handlers.onLost());
+      expect(cards()).toHaveLength(1);
+    },
+  );
+
+  it('a drag from a card turns the sky, and only a press that stays is a click', async () => {
+    await show();
+    const web = card('web, we work on it');
+    const pointer = { pointerId: 1, button: 0 };
+    fireEvent.pointerDown(web, pointer);
+    fireEvent.pointerMove(web, pointer);
+    fireEvent.pointerUp(web, pointer);
+    fireEvent.click(web, { detail: 1 });
+    expect(scene().calls).toEqual(['run', 'press', 'drag', 'release']);
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.pointerDown(web, pointer);
+    fireEvent.pointerUp(web, pointer);
+    fireEvent.click(web, { detail: 1 });
+    expect(onPick).toHaveBeenCalledTimes(1);
+    // Passing over a card is no drag.
+    const calls = scene().calls.length;
+    fireEvent.pointerMove(web, pointer);
+    expect(scene().calls).toHaveLength(calls);
+  });
+
+  it('Enter and Space on a card choose it, also after a drag', async () => {
+    await show();
+    const web = card('web, we work on it');
+    const pointer = { pointerId: 1, button: 0 };
+    fireEvent.pointerDown(web, pointer);
+    fireEvent.pointerMove(web, pointer);
+    fireEvent.pointerUp(web, pointer);
+    web.focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard(' ');
+    expect(onPick).toHaveBeenCalledTimes(2);
+  });
+
+  describe('with sizes', () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(
+        function (this: HTMLElement) {
+          return this.closest('[hidden]') ? 0 : 100;
+        },
+      );
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(
+        20,
+      );
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const page = (index: number, x = 10, y = 10) => ({
+      kind: 'page' as const,
+      index,
+      x,
+      y,
+      alpha: 1,
+      up: false,
+    });
+
+    it('a name without a place is shown only for the hovered or chosen star', async () => {
+      await show({
+        sky: skyOf([row('One'), row('Two'), row('Three')]),
+        candidate: 1,
+      });
+      act(() => scene().handlers.onHover(2));
+      act(() =>
+        scene().handlers.onFrame({
+          labels: [page(0), page(1), page(2)],
+          // Room for one line.
+          size: { w: 800, h: 20 },
+          middle: null,
+        }),
+      );
+      expect(screen.getByText('One').hidden).toBe(false);
+      expect(screen.getByText('Two').hidden).toBe(true);
+      expect(screen.getByText('Three').hidden).toBe(false);
+    });
+
+    it('knows the cards once they show, when the brain changed while they were away', async () => {
+      const { rerender } = await show();
+      const frame = (middle: { x: number; y: number } | null) =>
+        act(() =>
+          scene().handlers.onFrame({
+            labels: [page(0, 288, 310)],
+            size: SIZE,
+            middle,
+          }),
+        );
+      frame(null);
+      rerender({ sky: skyOf([row('Checkout'), repo('web', 'work')]) });
+      frame(null);
+      frame({ x: 350, y: 310 });
+      // The card covers 300 to 400 and 300 to 320: the name makes room, in two steps.
+      const name = document.querySelector<HTMLElement>('.sky-label')!;
+      expect(name.style.transform).toBe('translate(300px, 334px)');
+    });
   });
 
   it('passes on the wheel over a card to the scene', async () => {
