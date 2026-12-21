@@ -236,6 +236,7 @@ export function sensitiveValues(src: {
     branch: string;
     slug: string;
     worktreePath: string;
+    taskFolder?: string | null;
     /** `project` is the item's repository on GitHub. */
     workItem: { title: string; project?: string | null } | null;
     pullRequest?: { project: string; repo: string } | null;

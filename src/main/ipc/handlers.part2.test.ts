@@ -2012,6 +2012,32 @@ describe('handlers: task folders (project step 3)', () => {
     );
   });
 
+  it('gives two tasks of one title made at the same time their own task folders', async () => {
+    const { hx, c, tasksDir } = await folderSetup();
+    const both = hx.setupDone().then(() => hx.setupDone());
+    const made = await Promise.all(
+      [1, 2].map(() =>
+        hx.h['tasks:create'](
+          hx.input({
+            repoId: null,
+            connectionId: c.id,
+            name: 'Ask the brain',
+            workItem: null,
+            branch: '',
+            baseRef: '',
+            copy: false,
+            openShell: false,
+          }),
+        ),
+      ),
+    );
+    await both;
+    expect(made.map((t) => t.taskFolder).sort()).toEqual([
+      path.join(tasksDir('shellie'), 'ask-the-brain'),
+      path.join(tasksDir('shellie'), 'ask-the-brain-2'),
+    ]);
+  });
+
   it('keeps the old layout for a repository without a connection', async () => {
     const { hx, create } = await folderSetup({ repoConnection: false });
     const { t, finished } = await create();

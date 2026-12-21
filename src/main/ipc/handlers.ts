@@ -3151,13 +3151,15 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * A new task folder for a task of `connectionId`: `<root>/workspaces/<project>/tasks/<name>`, `<name>` from `slug`
-   * and not one of the names already in `tasks/`, of open tasks or of tasks being made. Null when the task has no
-   * project (no connection, or main gave no project folder): it keeps the layout from before task folders.
+   * and not one of the names already in `tasks/`, of open tasks or of tasks being made. The name is reserved in
+   * `creating` (`key`) before this returns, so a create running beside it picks another; the caller drops `key` when
+   * it fails, or hands it to `registerTask`. Null when the task has no project (no connection, or main gave no
+   * project folder): it keeps the layout from before task folders.
    */
   const newTaskFolder = async (
     connectionId: string | null,
     slug: string,
-  ): Promise<string | null> => {
+  ): Promise<{ folder: string; key: string } | null> => {
     if (!connectionId || !s.projectFolder) return null;
     const project = await s.projectFolder(connectionId);
     if (!project) return null;
@@ -3176,11 +3178,15 @@ export function createHandlers(s: Services): Handlers {
           : [],
       ),
     ]);
-    return taskFolderPath(
+    const folder = taskFolderPath(
       path.dirname(path.dirname(project)),
       path.basename(project),
       taskFolderName(slug, taken),
     );
+    // No await since `taken` was read: the reservation is seen by every create that reads it after.
+    const key = `${TASK_FOLDER_KEY}${folder}`;
+    creating.add(key);
+    return { folder, key };
   };
 
   /**
@@ -3194,15 +3200,16 @@ export function createHandlers(s: Services): Handlers {
     if (connectionId && !s.connections.find(connectionId))
       throw new Error(`Unknown connection ${connectionId}`);
     const baseSlug = taskSlug(input.workItem, input.name);
-    const taskFolder = await newTaskFolder(
+    const reserved = await newTaskFolder(
       taskConnectionFor(input, null),
       baseSlug,
     );
-    if (taskFolder) {
-      const key = `${TASK_FOLDER_KEY}${taskFolder}`;
-      if (creating.has(key) || (await pathExists(taskFolder)))
+    if (reserved) {
+      const { folder: taskFolder, key } = reserved;
+      if (await pathExists(taskFolder)) {
+        creating.delete(key);
         throw new Error(`Folder ${taskFolder} already exists`);
-      creating.add(key);
+      }
       return registerTask(
         newTask(input, {
           repoId: null,
@@ -4703,27 +4710,30 @@ export function createHandlers(s: Services): Handlers {
       const slug = taskSlug(input.workItem, input.name);
       const connectionId = taskConnectionFor(input, repo);
       // A task of a project is made in its task folder, the home worktree inside it; else beside the repository.
-      const taskFolder = await newTaskFolder(connectionId, slug);
+      const reserved = await newTaskFolder(connectionId, slug);
+      const taskFolder = reserved?.folder ?? null;
       const worktreePath = taskFolder
         ? path.join(taskFolder, taskRepositoryFolderName(repo.name, new Set()))
         : path.join(worktreeRoot(repo.path), slug);
-      if (await pathExists(worktreePath))
-        throw new Error(`Folder ${worktreePath} already exists`);
-      const keys = [
-        `${repo.id}:${branch}`,
-        `${repo.id}:${worktreePath}`,
-        ...(taskFolder ? [`${TASK_FOLDER_KEY}${taskFolder}`] : []),
-      ];
-      if (
-        keys.some((k) => creating.has(k)) ||
-        s.store.state.tasks.some(
-          (t) =>
-            t.repoId === repo.id &&
-            t.status !== 'done' &&
-            (t.branch === branch || t.worktreePath === worktreePath),
+      const keys = [`${repo.id}:${branch}`, `${repo.id}:${worktreePath}`];
+      try {
+        if (await pathExists(worktreePath))
+          throw new Error(`Folder ${worktreePath} already exists`);
+        if (
+          keys.some((k) => creating.has(k)) ||
+          s.store.state.tasks.some(
+            (t) =>
+              t.repoId === repo.id &&
+              t.status !== 'done' &&
+              (t.branch === branch || t.worktreePath === worktreePath),
+          )
         )
-      )
-        throw new Error(`Branch ${branch} is already being created`);
+          throw new Error(`Branch ${branch} is already being created`);
+      } catch (e) {
+        if (reserved) creating.delete(reserved.key);
+        throw e;
+      }
+      if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
       try {

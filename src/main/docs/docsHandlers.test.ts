@@ -23,12 +23,16 @@ import { claudeProjectFolder } from '../services/claudeSessions';
 
 afterAll(() => cleanupTempRepos());
 
-function setup(status: Task['status'] = 'ready') {
+function setup(
+  status: Task['status'] = 'ready',
+  taskFolder: string | null = null,
+) {
   const repo = makeRepo();
   const task = {
     id: 't1',
     status,
     worktreePath: repo,
+    taskFolder,
     baseSha: null,
     homeDropped: false,
     extraWorkspaces: [],
@@ -81,6 +85,32 @@ describe('docs handlers', () => {
       'README.md',
     ]);
     expect((await h['docs:read']('t1', 'README.md')).text).toBe('# test\n');
+  });
+  it('lists and reads task.md from the task folder of a task that has one', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'shellie-taskfolder-'));
+    mkdirSync(path.join(folder, '.shellie'));
+    writeFileSync(path.join(folder, '.shellie', 'task.md'), '# Task: X\n');
+    const { h } = setup('ready', folder);
+    expect((await h['docs:list']('t1')).files.map((f) => f.path)).toEqual([
+      '.shellie/task.md',
+      'README.md',
+    ]);
+    expect((await h['docs:read']('t1', '.shellie/task.md')).text).toBe(
+      '# Task: X\n',
+    );
+    rmSync(folder, { recursive: true, force: true });
+  });
+  it('lists and reads task.md in the worktree of a task without a task folder', async () => {
+    const { h, repo } = setup();
+    mkdirSync(path.join(repo, '.shellie'));
+    writeFileSync(path.join(repo, '.shellie', 'task.md'), '# Old\n');
+    expect((await h['docs:list']('t1')).files.map((f) => f.path)).toEqual([
+      '.shellie/task.md',
+      'README.md',
+    ]);
+    expect((await h['docs:read']('t1', '.shellie/task.md')).text).toBe(
+      '# Old\n',
+    );
   });
   it('refuses a task that is not ready', async () => {
     const { h } = setup('done');

@@ -17,6 +17,8 @@ import type { DocsWatcher } from './DocsWatcher';
 import { type SessionDocs, toSlash, toWire } from './sessionDocs';
 import {
   listDocs,
+  TASK_FILE,
+  taskFileOf,
   readAsset,
   readDoc,
   readImage,
@@ -107,6 +109,14 @@ export function createDocsHandlers(d: DocsDeps): Pick<Handlers, DocsChannels> {
   };
   const workspace = (target: string) =>
     requireWorktree(resolveTarget(target).ws);
+  /**
+   * The task.md a target's listing shows as TASK_FILE when it is not in the worktree: a task folder's, for the
+   * task's home; null otherwise (the worktree's own `.shellie/task.md`, as for tasks made before task folders).
+   */
+  const folderTaskFile = (target: string): string | null => {
+    const { t, ws } = resolveTarget(target);
+    return t.taskFolder && ws.id === activeHome(t).id ? taskFileOf(t) : null;
+  };
   const worktree = (target: string): string => workspace(target).worktreePath;
   /**
    * Runs `inside` on the target's worktree; a path outside it is allowed only when it is one of the task's
@@ -149,14 +159,28 @@ export function createDocsHandlers(d: DocsDeps): Pick<Handlers, DocsChannels> {
   return {
     'docs:list': async (target) => {
       const ws = workspace(target);
-      return { files: await listDocs(d.git, ws.worktreePath, ws.baseSha) };
+      const taskFile = folderTaskFile(target);
+      return {
+        files: await listDocs(
+          d.git,
+          ws.worktreePath,
+          ws.baseSha,
+          ...(taskFile ? [taskFile] : []),
+        ),
+      };
     },
     'docs:session': async (target) => {
       const { t } = resolveTarget(target);
       return { files: (await d.session.list(t)).map(toWire) };
     },
-    'docs:read': async (target, p) =>
-      insideOrSession(target, p, (w) => readDoc(w, p), readText),
+    'docs:read': async (target, p) => {
+      const taskFile = p === TASK_FILE ? folderTaskFile(target) : null;
+      if (taskFile) {
+        workspace(target);
+        return readText(taskFile);
+      }
+      return insideOrSession(target, p, (w) => readDoc(w, p), readText);
+    },
     'docs:asset': async (target, p) =>
       insideOrSession(
         target,

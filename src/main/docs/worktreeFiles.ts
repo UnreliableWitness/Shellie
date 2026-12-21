@@ -94,10 +94,15 @@ export async function changedDocs(
   return changed;
 }
 
+/**
+ * The Markdown files of a worktree, task.md first when there is one. `taskFile`: where the task's task.md is, listed
+ * as TASK_FILE (a task folder's, outside the worktree); absent: `<worktree>/.shellie/task.md`.
+ */
 export async function listDocs(
   git: GitClient,
   worktree: string,
   baseSha: string | null,
+  taskFile: string = path.join(worktree, TASK_FILE),
 ): Promise<DocFile[]> {
   // Both run at once but are awaited in the old order, so the same failure surfaces first.
   const listedRun = git.run(worktree, [
@@ -110,7 +115,7 @@ export async function listDocs(
   ]);
   const changedRun = changedDocs(git, worktree, baseSha);
   changedRun.catch(() => {});
-  const hasTaskRun = fs.stat(path.join(worktree, TASK_FILE)).then(
+  const hasTaskRun = fs.stat(taskFile).then(
     (s) => s.isFile(),
     () => false,
   );
