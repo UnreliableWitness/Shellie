@@ -28,7 +28,7 @@ The brain page had eight tabs. Three of them (Ask, Explore, History) needed expl
   - Under Reduce Motion the sky stands still. Without WebGL a flat map takes its place, with the parts in a row above it.
 - **The box**: "What do you want to know about <brain>?"
   - Typing finds pages and sources without AI (titles and summaries, and from two characters `brain:search` over the text). It lights the stars it found.
-  - Enter on a word chooses the page whose title starts with it. "Ask", or the last row `Ask "…"`, asks through today's `askBrain` and shows the answers inside Home, with "Back to Home".
+  - Enter on one word (no space, no "?") takes the first result, a page or a source, or does nothing when nothing was found: one word never asks, as an answer costs money. Enter on a text with a space or a "?", "Ask", or the last row `Ask "…"` asks through today's `askBrain` and shows the answers inside Home, with "Back to Home".
   - "Your earlier questions" opens the answers view when there are threads.
   - "/", Mod+K and Mod+L put the cursor in the box.
 - **The panel** for a chosen star or part shows its kind in words, its title and one line about it. It has "Open this page" (for a part, "See how it fits in", which opens Project) and "Goes with" (at most nine, most linked first, then "and N more"). It also says "Shellie has a question about this." with Answer when a conflict is about that page. Close, Escape and a click beside the stars go back.
@@ -60,11 +60,12 @@ The brain page had eight tabs. Three of them (Ask, Explore, History) needed expl
 - The history reads one way wherever it shows. Home's side column, "See everything" and the arrived chip all use Home's sentences (`homeActivityText`).
 - The header keeps its chips (shared status, arrived, project offer) and its buttons. BrainScreen now draws its own header, so the name and the chips can be one group:
   - The brain's name always shows in full.
-  - Each chip is at most 180 px wide and is cut with an ellipsis. Its tooltip holds the whole text. The project name beside the brain's name is cut the same way.
+  - No chip is ever cut. When the chips (with the project name) do not fit beside the name, they go together to a line of their own under it. A name too long for the line wraps.
   - Share and ⋯ stay at the right of the first line.
-  - When the name, the chips and the tabs fit on one line, they stay on one line. Otherwise the tabs go to a line of their own under the name and the chips.
-  - The chips shorten only when the name and the chips alone do not fit.
+  - When the name, the chips and the tabs fit on one line, they stay on one line. Otherwise the tabs go to a line of their own under them.
+  - A span in the header with a tooltip is no drag region, so macOS shows the tooltip. The project offer's tooltip is its own words, "Describe the project".
   - This is plain CSS (flex-wrap), with no measuring.
+- The Home tab shows how many questions wait (conflicts, the keeper's proposals, an ontology proposal), as the mockup does, so they are seen at 960 × 600 when the list is below the fold. Its name says it: "Home, 3 questions".
 
 ## How it works
 
@@ -85,13 +86,16 @@ The brain page had eight tabs. Three of them (Ask, Explore, History) needed expl
    - `BrainHome` holds the inner views `sky | ask | history`. It reuses `BrainAsk` and `BrainHistory`.
    - `HomeAsk`, `HomePanel`, `HomeSide`, `HomeLegend`, `homeWaiting`, `homeResults`, `homeWords` and `kindWords` make the parts of the page. `useBrainSearch`, `keys.ts` and `useFileDrop` are shared with Read and Add.
    - The answers view stays mounted once opened, so a follow-up being typed survives a look at the sky.
-   - The scene runs only while Home's sky is in front. The box and the column show before the scene has loaded.
+   - The scene runs only while Home's sky is in front. The box and the column show before the scene has loaded: three.js is loaded and the scene made only when the browser is idle after the first paint (`sky/afterPaint.ts`: the next frame, then `requestIdleCallback` with a 500 ms timeout, or a task after the frame where there is none).
+  - A sky without parts has "Add the parts of this project" as a card in its middle (`SkyView`'s `addParts`), so the chapter names stay off it as they stay off the parts. The flat map lies between the box and the legend from the `room` the sky gets.
 5. **The tabs** (`screens/BrainScreen.tsx`).
    - The views are `home | project | read | add | sources | ontology`. `FOCUS_VIEW` maps every old `focus` value to one of them.
    - `BrainHome` takes `show: { view: 'ask' | 'history'; n }` from the route, Mod+L, the arrived chip and Health. Another `n` asks again.
    - `BrainSky` (the Explore view) is deleted, and so is what only it used: `SkyView`'s `candidate` and `flyToStar`/`flyToOverview`, the scene's `flyToStar`/`flyToOverview` and the `candidate` focus, `useBrainNav`'s `origin`, and Explore's CSS (search, trail, panel, glance, facts). `SkyView`, `SkyScene`, `skyLayout` and `SkyPreview` stay.
    - Also gone: `skyFacts`' counts of pages changed in 14 days and untouched for 120 days (Explore's glance), and `BrainAsk`'s `focusBox`. BrainAsk lives only in Home now and takes the cursor each time it shows.
-   - The header is BrainScreen's own markup (`.brain-head`): `.brain-head-main` wraps a no-wrap `.brain-head-line` (name, project, chips) and the tabs, and the command bar sits beside it.
+   - The header is BrainScreen's own markup (`.brain-head`): `.brain-head-main` wraps `.brain-head-line` (the name, then `.brain-head-chips` with the project and the chips, which wraps as one item) and the tabs, and the command bar sits beside it.
+   - Read is mounted the first time it is chosen, and then stays (hidden), like Project and Ontology. A page asked for (`openRequest`: from Home's panel, Add, a route) chooses Read, so Read is made with the request and opens it.
+   - The keeper's proposals are read by the screen (`useKeeperProposals`, while the brain is shown) for the Home tab's count, and handed to Home.
 6. **Telemetry** (`docs/telemetry.md`).
    - `view-home` is sent whenever Home shows: chosen, opened by a route or Mod+L, or as the view a brain opens on.
    - `view-ask`, `view-explore` and `view-history` are no longer sent, and `open-page` no longer carries `origin: sky`.
@@ -116,11 +120,11 @@ The brain page had eight tabs. Three of them (Ask, Explore, History) needed expl
 - Explore stays in the palette, with its words, and opens Home. Every old link keeps working (the spec), and "Brain: <brain>" may open Read.
 - One wording for the history. BrainHistory takes Home's sentences, so one entry never reads two ways (Home's column and the full history show the same entries).
 - The header wraps:
-  - The name stays whole.
-  - Chips are at most 180 px, with the whole text in the tooltip.
+  - The name stays whole (a very long one wraps).
+  - Chips are never cut (the final review's ruling; the 180 px cap is gone). When they do not fit beside the name, they go together to a line of their own.
   - When they all do not fit on one line, the tabs go to a line of their own under the name and the chips.
   - Share and ⋯ stay at the right of the first line.
-  - The cost is a taller header in narrow windows, and with long names or many chips.
+  - The cost is a taller header in narrow windows, and with long names or many chips: up to four lines with a long name and three chips at 960 px.
 
 ## Tests moved or dropped with Ask, Explore and History
 
@@ -151,7 +155,7 @@ Dropped, with the reason:
   - `npx vitest run src/renderer/components/brain src/renderer/screens/BrainScreen.test.tsx src/renderer/styles src/renderer/components/TaskNav.test.tsx`: 80 files, 1,384 tests pass at the end of Task 5.
   - The main side: `npx vitest run src/main/brain/browse.test.ts` (Task 1).
 - `npm run -s typecheck` is clean. `npm run -s lint` shows no problem in the files touched.
-- The full suite has not been run on this branch yet. It runs once before the pull request.
+- The full suite (`npm test`) after the final review's fixes: 762 files pass, 8 skipped (770); 11,810 tests pass, 41 skipped (11,851).
 - In the dev app (stand-in agents, no AI), on the scratch brains with 65 pages and 7 repositories, no repositories, no pages, and 2,000 pages, at 1440 × 900 and 960 × 600, light and dark:
   - The first open of each brain lands on Home.
   - Routes walked through the store's `go`: `ask` (Home's answers, cursor in the follow-up box), `explore` (Home), `home`, `wiki` (Read), `drop` (Add) and `project`.
@@ -175,24 +179,70 @@ Dropped, with the reason:
   - The empty and no-repository states, and 2,000 pages.
   - A full turn of the sky with no name over a card, and Reduce Motion standing still in Explore.
 
+## The final review's fixes
+
+The whole-branch review's findings, with the controller's rulings:
+
+1. **Enter on one word started a paid question.** Ruling: one word (no space, no "?") never asks. Enter takes the marked row, else the first result, else nothing. Only a text with a space or a "?", the Ask button or the `Ask "…"` row asks (`enterTakes` in `homeResults.ts`, replacing `opensFirst`).
+2. **Opening a brain on Home must not be slower than on Read** (the spec). Ruling: the scene waits until the browser is idle after the first paint, and Read is not mounted until it is first chosen. An open request to Read and the open page kept across views still work (tests).
+3. **The header cut its chips** ("Anna and Bram added 1…", "Describe the p…", the newer-Shellie warning with no tooltip), and a span in the drag region showed no tooltip on macOS. Ruling: chips are never cut; they wrap together onto their own line; Share and ⋯ stay right of the first line; the 180 px cap is gone; a span with a title is `-webkit-app-region: no-drag` (`.pagehead span[title]` in `shell.css`, beside the header's buttons); the offer chip's title is its own words.
+4. **Walks the spec asks for** (below), and the flat map's fixed inset under a box that can grow: it now takes its top and bottom from the sky's `room`.
+5. `SkyScene.dispose()` calls `renderer.forceContextLoss()` (after its listeners are removed), so remounts over hours do not pile up GPU contexts.
+6. A ringed card says so to a screen reader: "api, we work on it, Shellie has a question about it".
+7. Ruling: the Home tab shows the number of questions waiting, named "Home, 3 questions".
+8. "Add the parts of this project" stands in the sky's middle as one of its cards, and the chapter names stay off it.
+9. The box's `aria-controls` is there only while the list is.
+10. A name that measures 0 wide while the scene has a size is measured once, not each frame.
+
+**Measurements** (dev app, macOS, 1440 × 900, scratch brains of 65 and 2,000 pages, five runs each, median and range in ms). Measured from `go({kind: 'brain', …})` to the frame after the one in which the first look is laid out: on Home the box and the side column, on Read its search box and its tree. Main is `a0b2a96e`, started the same way on port 9473 with a copy of the same data folder; main has no Home, so Read is its first look.
+
+| | b65 | b2000 |
+| --- | --- | --- |
+| This branch, Home | 19 (17–22) | 20 (16–22) |
+| This branch, Read | 23 (15–27) | 25 (20–37) |
+| Main, Read | 20 (18–25) | 18 (14–25) |
+| This branch, Home's scene made (for reference) | 78 (66–84) | 112 (102–144) |
+
+- Home's first look is as quick as Read's was on main, within the noise of a few ms. The scene follows about 60 to 90 ms later.
+- These are dev builds (Vite, unbundled), with DevTools open. In both, the first look shows before the pages are read, so this measures the first look, not the pages.
+- The branch before these fixes was not measured, so this does not show what the idle wait and the later Read saved.
+- While main was measured, the branch's Electron was still open but idle: its Vite server was gone.
+- **Windows was not measured.**
+
+**Walked in the dev app** (stand-in agents, no AI; screenshots in the session's scratchpad, `walk/w2-*`, `w3-*`, `w4-*`, `w5-*`):
+
+- The header at 960, 1200 and 1440 px, light and dark, with no, one and three chips laid into the real header by hand, for "Shop" and for a very long name:
+  - No chip was cut. The only overflow found was the arrival spark's ring, which is meant to spill.
+  - The chips went together under the name when they did not fit beside it, and wrapped among themselves at 960 px.
+  - ⋯ stayed on the first line, and the long name wrapped before the command bar.
+  - The span with a title computed `no-drag`.
+- Home under Reduce Motion (CDP `prefers-reduced-motion: reduce`, set before the reload so the scene is made with it), light and dark: two screenshots 2 s apart were the same pixels, and no CSS animation ran. With motion on, the same two screenshots differed.
+- The flat map on Home, after the WebGL context was lost with `WEBGL_lose_context` and not given back (the `onLost` path), at 1440 × 900, 1200 × 800, 1100 × 640 and 960 × 600, light and dark. It lies between the box and the legend; what is taller is in its own scroll (`overflow: auto`, not scrolled in the walk). At 960 × 600 the narrow layout's own inset applies.
+- A part card with a question ring: a second conflict about the `api` repository page. `web` and `api` were ringed, and their names said "…, Shellie has a question about it".
+- The rows "1 file is not read yet" and "Today's limit is reached. Shellie goes on tomorrow.":
+  - Why the hand-written source was not listed: its front matter had `sha256: 0`, a number, and `parseSourceFrontmatter` drops a source whose `sha256` is not a string.
+  - Quoting it showed the file. For the limit, the brain's `dailyTokenCap` was set to 1 and a 10-token record for the brain today was added to the ledger. A capture of a second source then paused ("cap"), while the first stayed unread.
+  - The scratch data was put back afterwards.
+- The Home tab's count at 960 × 600 ("Home 2", named "Home, 2 questions") while the list was below the fold.
+- Enter on "zebra" (nothing found) did nothing and asked nothing. Enter on "carrier" opened the first result, a source, in Read. The box's `aria-controls` was there only while the list was.
+- "Add the parts of this project" in the brain without repositories, at 1440, 1200 and 960 px, light and dark: over 6 s of turning, no chapter name lay over it.
+
 ## Not verified, known gaps
 
 - **Never seen in the app**:
   - The arrived chip opening Home's history: there are no colleague arrivals in the scratch data, so only the test covers it.
   - Health's History link, which shows only while Shellie tidies.
-  - The rows "N files are not read yet", the daily limit, the keeper's proposals and the ontology proposal.
-  - A ringed part.
-  - The flat map and Reduce Motion on Home itself.
-  - Windows, touch, and a real loss of the graphics context.
+  - The keeper's proposals and the ontology proposal rows (the files and limit rows, a ringed part, the flat map and Reduce Motion on Home were walked in the final review's fixes).
+  - Windows, touch, and a loss of the graphics context that is not forced (the walk forced one with `WEBGL_lose_context`).
+  - `forceContextLoss` in `dispose()`: jsdom has no WebGL, so no test covers it.
 - **A real answer**: no AI ran. The answers view was seen only with the stand-in's failure.
 - **The palette** shows no brain commands for the scratch brains, because their connection is not the active project. Only the test checks that "Explore <brain>" opens Home.
 - **The header**:
-  - With a long name and three chips at 960 or 1200 px, the chips are cut to about 70 to 150 px each. The tooltips hold their text.
-  - A Teams brain's folder line was not seen in the new header. It still shortens first, up to 260 px (380 px from 1280 px). The old rule that cut the name to 30 % beside the folder line was dropped, because the name now stays whole.
-  - The project offer's tooltip ("See what Shellie found of the project") is not its own text. "Describe the project" is never cut, and `components/brain/project/` is not touched in this step.
+  - With a long name and three chips at 960 px the header takes four lines (name in two, chips, tabs), and the sky gets that much less height.
+  - A Teams brain's folder line was not seen in the new header. It is the one thing in the chips that still shortens, first, up to 260 px (380 px from 1280 px): it was left as it was. The old rule that cut the name to 30 % beside the folder line was dropped, because the name now stays whole.
+  - The real shared-status, arrived and offer chips were laid in by hand: the scratch brains are not shared and have no connection.
 - **Layout**:
   - At 960 × 600 in the narrow layout, side chapters touch the left edge of the 420 px sky.
-  - "Add the parts of this project" sits over chapter names in a brain without repositories.
   - At 600 × 520 a side chapter goes partly over the edge.
   - Stars of side chapters can lie behind an outer card.
 - **Deferred minors from the reviews** (everything still open in the step's ledger):
@@ -207,13 +257,9 @@ Dropped, with the reason:
     - No tests for `max` with `apart`, nor for a part without a role in the middle column.
   - Task 3:
     - The hover is tagged with `now.current.sky` for one pointer move.
-    - A name measuring 0 wide is measured again each frame.
     - The item "an ancestor of .sky with overflow hidden could scroll on Tab" is moot: `.sky` and Explore are gone, and Home's cards sit in `.sky-over`, which clips.
     - The item "Enter after a card in Explore" is moot too.
   - Task 4:
-    - The files-not-read and limit rows are seen in tests only.
-    - The flat map and Reduce Motion are not seen on Home.
     - Side chapters touch the edge at 960 × 600.
-    - "Add the parts of this project" lies over chapter names in a brain without repositories.
   - Task 4's telemetry words sat in the middle of the project words. That is done: they now follow the `view-*` list.
 - **Leftovers**: `skyMatches` still matches type names, which Explore used and Home filters out. Its tests pin this.
