@@ -2435,7 +2435,10 @@ export function createHandlers(s: Services): Handlers {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
             ...(denyPaths.length > 0 ? { denyPaths } : {}),
-            ...(brainDir || folders || denyPaths.length > 0
+            // OpenCode also looks in the tab's folder for the developer's own agents, to deny the files to each.
+            ...(brainDir ||
+            folders ||
+            (def.kind === 'opencode' && denyPaths.length > 0)
               ? { worktrees: folderPaths(cwd) }
               : {}),
             ...(brainDir ? { brainDir } : {}),
