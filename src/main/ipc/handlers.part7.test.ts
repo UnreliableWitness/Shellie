@@ -266,6 +266,7 @@ describe('handlers: shellie use', () => {
     expect(task(t.id).extraWorkspaces).toHaveLength(1);
     // Progress went to the caller.
     expect(a.lines.join('\n')).toContain('git worktree add');
+    expect(a.lines).toContain('$ git fetch origin main');
     // A later scan does not join it a second time.
     await hx.h['tasks:scanWorkspaces'](t.id);
     expect(task(t.id).extraWorkspaces).toHaveLength(1);

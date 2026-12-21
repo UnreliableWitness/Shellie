@@ -505,7 +505,7 @@ export class SetupRunner {
     }
     switch (step.kind) {
       case 'fetch': {
-        log(`$ git fetch ${plan.baseRef}`);
+        log(fetchLine(plan.baseRef));
         const fetched = await this.git.fetch(plan.repoPath, plan.baseRef);
         if (!fetched) log(`${plan.baseRef} has no remote, nothing to fetch`);
         return;
@@ -603,7 +603,7 @@ export class SetupRunner {
   } | void> {
     switch (step.kind) {
       case 'fetch': {
-        log(`$ git fetch ${x.baseRef}`);
+        log(fetchLine(x.baseRef));
         if (!(await this.git.fetch(x.repoPath, x.baseRef)))
           log(`${x.baseRef} has no remote, nothing to fetch`);
         return;
@@ -1026,3 +1026,11 @@ export class SetupRunner {
     });
   }
 }
+
+/** The fetch of `baseRef` as git runs it: `origin/main` is `git fetch origin main`. */
+const fetchLine = (baseRef: string): string => {
+  const i = baseRef.indexOf('/');
+  return i > 0
+    ? `$ git fetch ${baseRef.slice(0, i)} ${baseRef.slice(i + 1)}`
+    : `$ git fetch ${baseRef}`;
+};

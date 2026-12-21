@@ -53,6 +53,7 @@ export function NewTaskScreen({
 }) {
   const dream = initial.dream ?? null;
   const repos = useStore((s) => s.repos);
+  const tasks = useStore((s) => s.tasks);
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
   const select = useStore((s) => s.select);
@@ -74,7 +75,9 @@ export function NewTaskScreen({
   // opened with, else the project's default or first repo, and only then on a repo linked to no project.
   const [repoId, setRepoId] = useState(
     candidates.find((r) => r.id === initial.repoId)?.id ??
-      (projectId ? startRepoFor(repos, connections, projectId)?.id : null) ??
+      (projectId
+        ? startRepoFor(repos, connections, projectId, tasks)?.id
+        : null) ??
       candidates[0]?.id ??
       '',
   );

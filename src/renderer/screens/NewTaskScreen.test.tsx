@@ -822,6 +822,43 @@ describe('NewTaskScreen', () => {
     );
   });
 
+  it("starts on the project's last used repository, and keeps it when a picked item proposes none", async () => {
+    installFakeApi({
+      ...pickerApi,
+      'workItems:search': () => [
+        {
+          id: '12',
+          type: 'Issue',
+          title: 'Save delivery address',
+          state: 'To Do',
+          areaPath: 'Shellie',
+          iterationPath: 'p',
+          assignedTo: null,
+          url: 'https://dev.azure.com/o/p/_workitems/edit/12',
+          project: 'Shellie',
+          tags: [],
+        },
+      ],
+    });
+    useStore.setState({
+      repos: [
+        { ...webshop, id: 'rT', name: 'toolbox', connectionId: 'c1' },
+        { ...webshop, id: 'rS', name: 'shellie', connectionId: 'c1' },
+      ],
+      tasks: [
+        { id: 't1', repoId: 'rS', createdAt: '2026-12-21T09:00:00.000Z' },
+      ] as never,
+      connections: [conn],
+      connectionId: 'c1',
+    });
+    render(<NewTaskScreen />);
+    expect(screen.getByLabelText('Repo')).toHaveValue('rS');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Save delivery address/ }),
+    );
+    expect(screen.getByLabelText('Repo')).toHaveValue('rS');
+  });
+
   describe('proposes the repository a picked item belongs to', () => {
     const item = (id: string, title: string) => ({
       id,

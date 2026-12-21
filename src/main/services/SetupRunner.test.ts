@@ -394,6 +394,8 @@ describe('SetupRunner', () => {
     });
     const { events, onEvent } = collect();
     let started: string[] | null = null;
+    const logged = () =>
+      events.flatMap((e) => (e.type === 'log' ? [e.line] : []));
     const result = await runner.run(p, {
       onEvent,
       startTerminals: async (commands) => {
@@ -402,6 +404,8 @@ describe('SetupRunner', () => {
     });
 
     expect(result).toEqual({ ok: true });
+    // The fetch is logged as the command git runs.
+    expect(logged()).toContain('$ git fetch origin main');
     // No node_modules in the worktree: npm ci stays.
     expect(started).toEqual(['npm ci', 'npm run build']);
     expect(readFileSync(path.join(p.worktreePath, '.env'), 'utf8')).toBe(
