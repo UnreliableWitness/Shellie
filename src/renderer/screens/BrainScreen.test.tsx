@@ -68,6 +68,8 @@ const page = (path: string, title: string) => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const source = (path: string): BrainSourceRow => ({
   path,

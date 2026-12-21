@@ -14,6 +14,8 @@ const row = (path: string, title: string, summary = ''): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 
 const reads = [

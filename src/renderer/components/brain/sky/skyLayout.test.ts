@@ -16,6 +16,8 @@ const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
   ...over,
 });
 const p = (name: string) => `wiki/${name}.md`;

@@ -21,6 +21,8 @@ const page = (over: Partial<BrainPageRow>): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
   ...over,
 });
 const source: BrainSourceRow = {

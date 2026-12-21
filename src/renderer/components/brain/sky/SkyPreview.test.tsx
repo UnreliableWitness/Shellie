@@ -45,6 +45,8 @@ const row = (name: string, linkedFrom: string[] = []): BrainPageRow => ({
   sources: [],
   linkedFrom,
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const ROWS = [row('Checkout', ['wiki/cart.md']), row('Cart')];
 const NONE = new Set<string>();
