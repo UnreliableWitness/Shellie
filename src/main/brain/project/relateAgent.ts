@@ -75,20 +75,26 @@ export const SECRET_PATHS = [
   '**/local.settings.json',
 ];
 
-/**
- * Claude Code's flags for the folders: each one added as a working folder (`--add-dir`) to read, and the files that may
- * hold secrets denied (`Read` rules, as given and as its real path). There are no writing tools to deny.
- */
+/** Claude Code's flags for the folders: each one added as a working folder (`--add-dir`) to read. */
 export function relateClaudeFlags(input: RelateInput): string[] {
-  const dirs = folders(input);
-  return [
-    ...dirs.flatMap((d) => ['--add-dir', d]),
-    ...dirs
-      .flatMap(rulePaths)
-      .flatMap((p) =>
-        SECRET_PATHS.flatMap((g) => ['--disallowedTools', `Read(${p}/${g})`]),
-      ),
-  ];
+  return folders(input).flatMap((d) => ['--add-dir', d]);
+}
+
+/**
+ * Claude Code's settings for a relate run: the files that may hold secrets denied (`Read` rules, as given and as its
+ * real path). There are no writing tools to deny. A settings file, not one flag per rule: 18 rules for each path form
+ * of each folder made about 16,000 characters for 4 repositories, past what Windows passes through a `.cmd` shim.
+ */
+export function relateClaudeSettings(input: RelateInput): {
+  permissions: { deny: string[] };
+} {
+  return {
+    permissions: {
+      deny: folders(input)
+        .flatMap(rulePaths)
+        .flatMap((p) => SECRET_PATHS.map((g) => `Read(${p}/${g})`)),
+    },
+  };
 }
 
 /**

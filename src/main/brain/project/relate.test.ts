@@ -32,9 +32,12 @@ import {
   plainAnswer,
   relateRepositories,
 } from './relate';
+import { rulePaths } from '../../bots/claudeBot';
 import {
   relateClaudeFlags,
+  relateClaudeSettings,
   relateInput,
+  SECRET_PATHS,
   relateOpencodePermission,
   type RelateInput,
 } from './relateAgent';
@@ -141,6 +144,8 @@ function setup(
     args: string[];
     input: string;
     env?: Record<string, string>;
+    /** What the run's `--settings` file held while it ran. */
+    settings?: unknown;
   }[] = [];
   const ended: BrainJob[] = [];
   const told: unknown[] = [];
@@ -158,7 +163,16 @@ function setup(
       }),
     },
     run: (async (cmd, o) => {
-      calls.push({ args: cmd.args, input: o.input, env: o.env });
+      const at = cmd.args.indexOf('--settings');
+      calls.push({
+        args: cmd.args,
+        input: o.input,
+        env: o.env,
+        settings:
+          at < 0
+            ? undefined
+            : JSON.parse(await fs.readFile(cmd.args[at + 1], 'utf8')),
+      });
       const result = await agent(o.cwd);
       return JSON.stringify({
         type: 'result',
@@ -266,10 +280,41 @@ describe('a relate pass with a stand-in agent', () => {
         '/work/my web',
       ]),
     );
-    expect(args).toContain('Read(//work/my web/**/.env)');
-    expect(args).toContain('Read(//work/my web/.git/**)');
+    const deny = (t.calls[0].settings as { permissions: { deny: string[] } })
+      .permissions.deny;
+    expect(deny).toContain('Read(//work/my web/**/.env)');
+    expect(deny).toContain('Read(//work/my web/.git/**)');
     // Never the folder of a repository that is not here.
     expect(args.join(' ')).not.toContain('docs');
+    expect(JSON.stringify(deny)).not.toContain('docs');
+  });
+
+  it('runs on Haiku on Claude Code, whatever the brain’s model, and Activity says so', async () => {
+    const t = setup(async () => answer(GOOD), { model: () => 'opus' });
+    t.ask();
+    await t.done();
+    const args = t.calls[0].args;
+    expect(args[args.indexOf('--model') + 1]).toBe('haiku');
+    expect(t.ended[0].model).toBe('haiku');
+  });
+
+  it('keeps the command line short with 20 repositories: the rules go in a settings file', async () => {
+    const many: RelateInput = Array.from({ length: 20 }, (_, i) => ({
+      repository: `dev.azure.com/acme/project/repository-number-${i}`,
+      folder: `C:\\Users\\someone\\source\\repos\\repository-number-${i}`,
+      role: null,
+    }));
+    const t = setup(async () => answer(GOOD));
+    t.r.enqueue('b1', 'relate', null, { input: JSON.stringify(many) });
+    await t.done();
+    const line = ['claude', ...t.calls[0].args]
+      .map((a) => (a.includes(' ') ? `"${a}"` : a))
+      .join(' ');
+    expect(line.length).toBeLessThan(2000);
+    expect(t.calls[0].args).not.toContain('--disallowedTools');
+    const deny = (t.calls[0].settings as { permissions: { deny: string[] } })
+      .permissions.deny;
+    expect(deny).toHaveLength(20 * 2 * 18);
   });
 
   it('runs OpenCode with a question’s rights: nothing edited, no command, secrets not read', async () => {
@@ -734,14 +779,31 @@ describe('the pass’s input and rights', () => {
     expect(p.webfetch).toBe('deny');
   });
 
-  it('Claude Code flags name each folder as given and, on Windows, both drive forms', () => {
-    const flags = relateClaudeFlags([
+  it('Claude Code flags name each folder as given; its settings deny secrets in both drive forms on Windows', () => {
+    const input: RelateInput = [
       { repository: API, folder: 'C:\\work\\api', role: null },
-    ]);
-    expect(flags.slice(0, 2)).toEqual(['--add-dir', 'C:\\work\\api']);
-    expect(flags).toContain('Read(//c/work/api/**/.env)');
-    expect(flags).toContain('Read(//C:/work/api/**/.env)');
-    expect(flags.some((f) => /^(Edit|Write)\(/.test(f))).toBe(false);
+    ];
+    expect(relateClaudeFlags(input)).toEqual(['--add-dir', 'C:\\work\\api']);
+    const { deny } = relateClaudeSettings(input).permissions;
+    expect(deny).toContain('Read(//c/work/api/**/.env)');
+    expect(deny).toContain('Read(//C:/work/api/**/.env)');
+    expect(deny.some((f) => /^(Edit|Write)\(/.test(f))).toBe(false);
+  });
+
+  it('the settings file holds exactly the rules the flags held before', () => {
+    const input: RelateInput = [
+      { repository: API, folder: 'C:\\work\\api', role: null },
+      { repository: WEB, folder: '/work/my web', role: 'work' },
+      { repository: DOCS, folder: null, role: null },
+    ];
+    // How `relateClaudeFlags` made them until 2026-12-21: one `--disallowedTools` flag per rule.
+    const before = ['C:\\work\\api', '/work/my web']
+      .flatMap(rulePaths)
+      .flatMap((p) =>
+        SECRET_PATHS.flatMap((g) => ['--disallowedTools', `Read(${p}/${g})`]),
+      )
+      .filter((a) => a !== '--disallowedTools');
+    expect(relateClaudeSettings(input).permissions.deny).toEqual(before);
   });
 
   it('cleans relations: none to itself, none to a repository not given, each once', () => {

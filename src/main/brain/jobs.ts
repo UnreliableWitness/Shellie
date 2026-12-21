@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
 import {
   BRAIN_JOB_TITLE,
@@ -28,6 +31,7 @@ import {
   progressLog,
 } from '../ask/steps';
 import { jobSubject } from './brainCommits';
+import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import { brainOpencodePermission } from './templates';
@@ -112,20 +116,42 @@ export function opencodeJobEnv(
   };
 }
 
-/** Why an OpenCode run failed: the error event it printed, or that the program is missing. */
+/**
+ * Why an OpenCode run failed: the error event it printed, or that the program is missing. The output is kept on the
+ * error (an ExitError's), so `brainJobReason` can read OpenCode's later error events too.
+ */
 export function opencodeFailure(e: unknown): Error {
   const code = (e as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT' || (e instanceof ExitError && e.exitCode === 127))
-    return new Error('OpenCode (opencode) was not found');
-  if (e instanceof ExitError && e.stdout.trim()) {
+  const exit = e instanceof ExitError ? e : null;
+  const failure = (message: string) =>
+    exit
+      ? new ExitError(message, exit.exitCode, exit.stdout)
+      : new Error(message);
+  if (code === 'ENOENT' || exit?.exitCode === 127)
+    return failure('OpenCode (opencode) was not found');
+  if (exit && exit.stdout.trim()) {
     try {
-      opencodeResultWithSession(e.stdout);
+      opencodeResultWithSession(exit.stdout);
     } catch (parsed) {
       if ((parsed as Error).message.startsWith('OpenCode stopped'))
-        return parsed as Error;
+        return failure((parsed as Error).message);
     }
   }
-  return new Error(`OpenCode stopped (${errorMessage(e)})`);
+  return failure(`OpenCode stopped (${errorMessage(e)})`);
+}
+
+/**
+ * Why a Claude Code run failed: the error its result line gave (a run that is not signed in exits 1 with nothing on
+ * stderr, so the runner's own message says only the exit code), else what the runner threw. The output stays on it.
+ */
+function claudeFailure(e: unknown, resultLine: string | null): unknown {
+  if (!resultLine || !(e instanceof ExitError)) return e;
+  try {
+    claudeResultWithSession(resultLine);
+  } catch (parsed) {
+    return new ExitError((parsed as Error).message, e.exitCode, e.stdout);
+  }
+  return e;
 }
 
 /** What OpenCode gets on stdin: the command's argument, the prompt without its leading `/<kind>`. */
@@ -134,12 +160,36 @@ function opencodeInput(kind: string, input: string): string {
   return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
 }
 
-/** A job's own rights: Claude Code's tools and extra flags, OpenCode's permission. */
+/** A job's own rights: Claude Code's tools, extra flags, settings and model, OpenCode's permission. */
 export type JobRights = {
   claudeTools: string;
   claudeFlags: string[];
+  /**
+   * Claude Code settings for this run (its permission rules), handed over in a file (`--settings`), so the command
+   * line stays short however many rules there are: Windows cuts a command line through a `.cmd` shim at 8,191
+   * characters. The file is in a temporary folder of its own, removed after the run.
+   */
+  claudeSettings?: object;
+  /** The Claude Code model this job runs on whatever the brain's (a relate job: Haiku). OpenCode keeps the brain's. */
+  claudeModel?: BrainModel;
   opencodePermission: object;
 };
+
+/** Runs `use` with a settings file holding `settings` (none when undefined); the file's folder is removed after. */
+async function withSettingsFile<T>(
+  settings: object | undefined,
+  use: (file: string | null) => Promise<T>,
+): Promise<T> {
+  if (!settings) return use(null);
+  const dir = await mkdtemp(path.join(tmpdir(), 'shellie-job-'));
+  try {
+    const file = path.join(dir, 'settings.json');
+    await writeFile(file, JSON.stringify(settings));
+    return await use(file);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
 export type JobPrompt = string | { skip: string } | undefined;
@@ -428,6 +478,7 @@ export class BrainJobRunner {
       return false;
     job.status = 'failed';
     job.error = error;
+    job.reason = 'other';
     this.changed(brainId);
     try {
       this.deps.failedAfter?.(job);
@@ -575,6 +626,7 @@ export class BrainJobRunner {
       job.status = 'failed';
       job.error = errorMessage(e);
       job.failedIn = 'start';
+      job.reason = 'other';
       job.endedAt = this.now().toISOString();
       done();
       this.changed(brainId);
@@ -660,6 +712,8 @@ export class BrainJobRunner {
         job.status = 'failed';
         job.error = errorMessage(e);
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
+        // Only the agent's run can say why the agent failed: anything before or after it is Shellie's own.
+        job.reason = job.failedIn === 'agent' ? brainJobReason(e) : 'other';
         // An unattended job's changes can be taken back: half of one would instead be committed by the next job as a
         // hand edit, with no Take back.
         if (agentRan && d.unattended?.(job))
@@ -755,29 +809,37 @@ export class BrainJobRunner {
           });
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
-        const stdout = await d.run(
-          d.platform.claudeCommand(null, [
-            ...brainJobFlags(
-              job.model && isBrainModel(job.model)
-                ? job.model
-                : d.model(brainId),
-              ownRights?.claudeTools,
-            ),
-            ...(ownRights?.claudeFlags ?? []),
-          ]),
-          {
-            cwd: dir,
-            input,
-            timeoutMs,
-            env: d.env(brainId),
-            signal,
-            onLine: (line) => {
-              // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
-              if (isClaudeResultLine(line)) resultLine = line;
-              const step = claudeEvent(line, dir)?.step;
-              if (step) log.step(step);
-            },
-          },
+        // A job whose rights name a model runs on it (and Activity says so); else its own, else the brain's.
+        if (ownRights?.claudeModel) job.model = ownRights.claudeModel;
+        const model =
+          job.model && isBrainModel(job.model) ? job.model : d.model(brainId);
+        const stdout = await withSettingsFile(
+          ownRights?.claudeSettings,
+          (settings) =>
+            d
+              .run(
+                d.platform.claudeCommand(null, [
+                  ...brainJobFlags(model, ownRights?.claudeTools),
+                  ...(ownRights?.claudeFlags ?? []),
+                  ...(settings ? ['--settings', settings] : []),
+                ]),
+                {
+                  cwd: dir,
+                  input,
+                  timeoutMs,
+                  env: d.env(brainId),
+                  signal,
+                  onLine: (line) => {
+                    // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
+                    if (isClaudeResultLine(line)) resultLine = line;
+                    const step = claudeEvent(line, dir)?.step;
+                    if (step) log.step(step);
+                  },
+                },
+              )
+              .catch((e: unknown) => {
+                throw claudeFailure(e, resultLine);
+              }),
         );
         ({ result, sessionId } = resultLine
           ? claudeResultWithSession(resultLine)

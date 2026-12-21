@@ -125,12 +125,19 @@ describe('settle hooks', () => {
   it('marks a failed settle with its error and keeps the decision', async () => {
     await pendingRecord(decision({ answer: 'sources/answer.md' }));
     await hooks().afterJob(
-      settle({ status: 'failed', error: 'agent exited 1' }),
+      settle({
+        status: 'failed',
+        error:
+          'Claude Code stopped (success): Not logged in · Please run /login',
+        failedIn: 'agent',
+        reason: 'not-signed-in',
+      }),
     );
     const rec = (await readConflicts(dir)).conflicts.c1.settled;
+    // The plain reason, never the raw error: the Settle view shows it as it is.
     expect(rec).toMatchObject({
       status: 'failed',
-      error: 'agent exited 1',
+      error: 'Claude Code is not signed in on this computer.',
       decision: decision({ answer: 'sources/answer.md' }),
     });
     expect((await readState(dir)).state?.captured).toEqual({});

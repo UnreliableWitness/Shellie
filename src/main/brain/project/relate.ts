@@ -48,6 +48,7 @@ import { findSecrets } from '../secrets';
 import {
   RELATE_TOOLS,
   relateClaudeFlags,
+  relateClaudeSettings,
   relateInput,
   relateOpencodePermission,
   unsafeText,
@@ -449,6 +450,9 @@ export function createRelateHooks(d: {
         rights: {
           claudeTools: RELATE_TOOLS,
           claudeFlags: relateClaudeFlags(input),
+          claudeSettings: relateClaudeSettings(input),
+          // The owner's call (2026-12-21): the pass reads files and sums them up, Haiku does that well and cheaply.
+          claudeModel: 'haiku',
           opencodePermission: relateOpencodePermission(input, own),
         },
       });

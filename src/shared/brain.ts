@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AzureReadResultSchema } from './brainAzure';
 import { SHELLIE_PAGE_TYPES } from './shelliePages';
+import type { BrainJobReason } from './brainJobReason';
 import { TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
@@ -542,6 +543,8 @@ export type BrainJob = {
    * while its output was kept (the commit and a job's own checks of it). Absent on any other job.
    */
   failedIn?: 'start' | 'agent' | 'output';
+  /** Why a failed job failed, set by main (`brainJobReason`); the window shows its words, never the raw error. */
+  reason?: BrainJobReason;
 };
 
 /** Whether the path is a long read (`reads/<name>.md`), not a letter. No backslash: on Windows it is a separator. */

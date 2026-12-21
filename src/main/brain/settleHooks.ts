@@ -1,4 +1,5 @@
 import type { BrainJob } from '../../shared/brain';
+import { jobReasonWords } from '../../shared/brainJobReason';
 import { PENDING } from './bookPass';
 import {
   readConflicts,
@@ -65,7 +66,8 @@ export function createSettleHooks(d: {
           ? NO_DECISION
           : job.status === 'stopped'
             ? 'Stopped'
-            : (job.error ?? 'failed');
+            : // The plain reason, never the raw error (which stays on the job, for Activity).
+              jobReasonWords(job).text;
       const file = await update(
         dir,
         (f) => {
