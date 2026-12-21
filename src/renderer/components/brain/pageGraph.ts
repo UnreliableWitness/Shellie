@@ -3,6 +3,12 @@ import type { BrainPageRow, BrainPageType } from '../../../shared/brain';
 /** At most this many pages are drawn; a bigger brain shows its most linked pages. */
 export const GRAPH_MAX_NODES = 150;
 
+/** What the map needs of a page. */
+export type GraphRow = Pick<
+  BrainPageRow,
+  'path' | 'title' | 'type' | 'linkedFrom'
+>;
+
 /** One page as a dot, with where it is and where it is heading. */
 export type GraphNode = {
   path: string;
@@ -29,10 +35,7 @@ type PageGraph = {
  * points, and only between two pages (sources and broken targets stay out). Over `max` pages, the most linked ones
  * are kept (ties by title), counted on the whole brain.
  */
-export function pageGraph(
-  rows: BrainPageRow[],
-  max = GRAPH_MAX_NODES,
-): PageGraph {
+export function pageGraph(rows: GraphRow[], max = GRAPH_MAX_NODES): PageGraph {
   const known = new Set(rows.map((r) => r.path));
   const pairs = new Map<string, [string, string]>();
   for (const r of rows)

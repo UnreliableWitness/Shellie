@@ -1,18 +1,17 @@
 import { Failed, Loading } from '../../ui/LoadState';
 import { useMemo } from 'react';
-import {
-  activityText,
-  type BrainActivityEntry,
-} from '../../../../shared/brainShare';
+import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { clock } from '../../../format';
+import { homeActivityText } from '../home/homeWords';
 import { byDay, pageName, perPerson } from './history';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * The History view: what each person added in the last seven days, then every entry under its day. `fresh`: the
- * entries colleagues made since this person last looked, marked as new.
+ * The history, inside Home (See everything, the header's arrival chip): what each person added in the last seven
+ * days, then every entry under its day, in Home's words. `fresh`: the entries colleagues made since this person last
+ * looked, marked as new.
  */
 export function BrainHistory({
   entries,
@@ -86,7 +85,7 @@ export function BrainHistory({
                     <span className="brain-history-who">
                       {e.me ? 'You' : e.who}
                     </span>{' '}
-                    {activityText(e)}
+                    {homeActivityText(e)}
                     {fresh.has(e.id) && (
                       <span className="brain-history-new">New</span>
                     )}

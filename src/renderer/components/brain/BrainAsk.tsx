@@ -23,25 +23,23 @@ const ASK_STARTERS = [
 ] as const;
 
 /**
- * The Brain page's Ask view: what was asked of this brain on the left (from its own page, and in tasks), the
- * thread on the right with its answers in place. A task's thread is only read here; it is asked in from the task.
+ * Home's answers: what was asked of this brain on the left (from its own page, and in tasks), the thread on the
+ * right with its answers in place. A task's thread is only read here; it is asked in from the task. The cursor goes
+ * to the question box each time the answers show.
  */
 export function BrainAsk({
   brain,
   rows,
   sources,
   active,
-  focusBox,
   onOpen,
   onTerminal,
 }: {
   brain: BrainView;
   rows: BrainPageRow[];
   sources: BrainSourceRow[];
-  /** The view is the one showing. */
+  /** The answers are the ones showing. */
   active: boolean;
-  /** Put the cursor in the question box when the view shows (the route asked for Ask). */
-  focusBox: boolean;
   onOpen: (path: string, anchor?: string) => void;
   onTerminal: (def: TerminalDef) => void;
 }) {
@@ -67,8 +65,8 @@ export function BrainAsk({
   /** Counts up when the cursor is wanted in the box once it is there (after New question). */
   const [wanted, setWanted] = useState(0);
   useEffect(() => {
-    if (active && (focusBox || wanted > 0)) box.current?.focus();
-  }, [active, focusBox, wanted]);
+    if (active) box.current?.focus();
+  }, [active, wanted]);
 
   const all = askThreadsToSave({
     brainAsksByTask: asksByOwner,

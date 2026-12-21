@@ -1,4 +1,4 @@
-import { type DragEvent, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { BrainConflicts, BrainView } from '../../../shared/brain';
 import type { OntologyStatus } from '../../../shared/brainOntologyMap';
 import type { TerminalDef } from '../../../shared/types';
@@ -9,10 +9,8 @@ import { Activity } from './composer/Activity';
 import { Composer } from './composer/Composer';
 import { useComposer } from './composer/useComposer';
 import { RunNow } from './RunNow';
+import { useFileDrop } from './useFileDrop';
 import { NO_CONFLICTS } from './settle/useBrainConflicts';
-
-const hasFiles = (e: DragEvent) =>
-  Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
 /**
  * The Add view. Left, the composer (text, files, one note, one Add) and Activity (what runs, what needs you, what
@@ -31,6 +29,7 @@ export function BrainAdd({
   ontology = null,
   onOntologyChanged,
   scrubAsk,
+  handed,
 }: {
   brain: BrainView;
   /** The brain's pages, sources and log, loaded once by the screen. */
@@ -53,30 +52,24 @@ export function BrainAdd({
   onOntologyChanged?: () => void;
   /** Opens Health's scrub form with the cursor in it; another number asks again. */
   scrubAsk?: number;
+  /** Files dropped on another view of the brain; another `n` hands over more. */
+  handed?: { files: File[]; n: number } | null;
 }) {
   const composer = useComposer(brain);
   const [expanded, setExpanded] = useState(true);
-  const [dropping, setDropping] = useState<{ count: number } | null>(null);
-  const { rows, sources, log } = pages;
-  const dropProps = {
-    onDragOver: (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      if (!dropping) setDropping({ count: e.dataTransfer.items?.length ?? 0 });
-    },
-    onDragLeave: (e: DragEvent) => {
-      // Leaving for a child of the view is not leaving the view.
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-        setDropping(null);
-    },
-    onDrop: (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      setDropping(null);
-      setExpanded(true);
-      void composer.addFiles(Array.from(e.dataTransfer.files));
-    },
+  const takeFiles = (files: File[]) => {
+    setExpanded(true);
+    void composer.addFiles(files);
   };
+  const { dropping, dropProps } = useFileDrop(takeFiles);
+  const { rows, sources, log } = pages;
+  // Files dropped on another view, once each time.
+  const taken = useRef(0);
+  useEffect(() => {
+    if (!handed || handed.n === taken.current) return;
+    taken.current = handed.n;
+    takeFiles(handed.files);
+  });
   return (
     <div className="brain-add" {...dropProps}>
       <div className="brain-add-main">

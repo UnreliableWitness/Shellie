@@ -217,8 +217,8 @@ export type Screen =
       kind: 'brain';
       brainId: string;
       /**
-       * Where the page puts the cursor on open: the Ask box, the Wiki tab or the drop zone; `explore` opens its Explore
-       * view, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view.
+       * Where the page opens: `ask` Home's answers with the cursor in their box, `wiki` Read, `drop` Add, `explore`
+       * and `home` Home, `sources` its Sources view, `ontology` its Ontology view, `project` its Project view.
        */
       focus?:
         | 'ask'
@@ -227,7 +227,8 @@ export type Screen =
         | 'explore'
         | 'sources'
         | 'ontology'
-        | 'project';
+        | 'project'
+        | 'home';
       /** With `focus: 'sources'`: the source selected on open. */
       source?: SourceId;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */

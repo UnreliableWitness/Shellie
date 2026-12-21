@@ -33,6 +33,8 @@ const page = (path: string, title: string): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const ROWS = [
   page('wiki/plan.md', 'Plan and milestones'),

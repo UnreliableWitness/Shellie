@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AzureReadResultSchema } from './brainAzure';
-import { SHELLIE_PAGE_TYPES } from './shelliePages';
+import { SHELLIE_PAGE_TYPES, type RELATIONS } from './shelliePages';
 import type { BrainJobReason } from './brainJobReason';
 import { TerminalDefSchema } from './types';
 
@@ -802,7 +802,17 @@ export type BrainPageRow = {
   linkedFrom: string[];
   /** Picture files the page links or embeds, repo-relative, in document order, each once. */
   pictures: string[];
+  /** Repository pages this page says it lives in, repo-relative, as written, only pages that exist; [] for a repository page. */
+  repositories: string[];
+  /** A repository page's role and relations to other repository pages; null for any other page. */
+  repository: {
+    role: 'work' | 'reference' | 'sample' | null;
+    relations: { kind: RepositoryRelation; to: string }[];
+  } | null;
 };
+
+/** The key of one relation between repository pages. */
+export type RepositoryRelation = (typeof RELATIONS)[number];
 
 /** One line of a page or source matching a search. */
 export type BrainSearchHit = {

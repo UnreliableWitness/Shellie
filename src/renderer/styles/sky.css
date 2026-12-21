@@ -1,14 +1,4 @@
-/* The Explore view of a brain: a night sky that fills the view, with quiet controls laid on its edges. */
-.brain-view-explore {
-  position: relative;
-  overflow: hidden;
-}
-.sky {
-  position: absolute;
-  inset: 0;
-  background: var(--sky);
-  overflow: hidden;
-}
+/* The brain's sky (Home, and the window on Read's front page): the scene, its names and the project's parts. */
 .sky-scene {
   position: absolute;
   inset: 0;
@@ -31,19 +21,20 @@
   white-space: nowrap;
   will-change: transform, opacity;
 }
-/* A chapter's name sits above its cluster, centred on it. */
+/* A chapter's name; the page's own colour around the letters keeps it readable over a line. */
 .sky-label-chapter {
-  margin: -18px 0 0 -120px;
-  width: 240px;
-  text-align: center;
-  font-size: 12px;
+  padding: 0 6px;
+  font-size: 14px;
+  line-height: 18px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--sky-muted);
+  color: var(--sky-text);
+  text-shadow:
+    0 0 3px var(--sky),
+    0 0 3px var(--sky),
+    0 0 5px var(--sky),
+    0 0 5px var(--sky);
 }
 .sky-label-page {
-  margin: -9px 0 0 12px;
   padding: 1px 6px;
   border-radius: var(--radius-card);
   background: var(--sky-veil);
@@ -54,188 +45,98 @@
   font-size: 13px;
   font-weight: 600;
 }
-.sky-label-page.is-candidate {
-  outline: 1px solid var(--sky-accent);
-}
 
-/* Search and the trail, on the sky's top left. */
-.sky-top {
+/* Clipped and not hidden, so Tab to a card past the edge does not scroll the sky away under its names. */
+.sky-over {
   position: absolute;
-  left: 16px;
-  top: 12px;
-  right: 492px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  inset: 0;
+  overflow: clip;
   pointer-events: none;
 }
-.sky-top > * {
-  pointer-events: auto;
+/* The project's repositories, around the middle of the sky: a point the scene moves, the cards placed from it. */
+.sky-parts {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
-.sky-search {
-  display: flex;
+/* A soft light behind the cards, so they read as one thing. */
+.sky-parts::before {
+  content: '';
+  position: absolute;
+  left: -300px;
+  top: -180px;
+  width: 600px;
+  height: 360px;
+  background: radial-gradient(closest-side, var(--sky-glow), transparent);
+  pointer-events: none;
+}
+.sky-part {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--sky-line);
-  border-radius: var(--radius-card);
-  background: var(--sky-veil);
-  color: var(--sky-text);
+  gap: 7px;
+  box-sizing: border-box;
+  height: 34px;
+  max-width: 128px;
+  padding: 0 12px 0 9px;
+  border: 1px solid var(--sky-part-line);
+  border-radius: 6px;
+  background: var(--bg-card);
+  box-shadow: 0 1px 10px var(--sky-part-shadow);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.sky-search:focus-within {
+.sky-parts > .sky-part {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  touch-action: none;
+}
+button.sky-part {
+  cursor: pointer;
+}
+.sky-part svg {
+  flex: none;
+  color: var(--link);
+}
+/* The head gives way and the tail stays, so a long title is cut in the middle. */
+.sky-part-title {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.sky-part-title > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sky-part-title > :not(:first-child) {
+  flex: none;
+}
+.sky-part.is-lit,
+button.sky-part:hover,
+.sky-part[aria-pressed='true'] {
   border-color: var(--sky-accent);
 }
-.sky-search input {
-  width: 190px;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+.sky-part.is-asked {
+  outline: 2px solid var(--sky-ring);
+  outline-offset: 3px;
 }
-.sky-search input::placeholder {
-  color: var(--sky-muted);
+.sky-part[aria-pressed='true'] {
+  box-shadow:
+    inset 0 0 0 1px var(--sky-accent),
+    0 1px 10px var(--sky-part-shadow);
 }
-.sky-found {
-  color: var(--sky-muted);
-  white-space: nowrap;
+/* What is in the card fades, not the card: a line that ends behind it must not show through. */
+.sky-part.is-dim {
+  border-color: var(--sky-line);
+  box-shadow: none;
 }
-.sky-trail {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-width: 0;
-  padding: 2px 4px;
-  border: 1px solid var(--sky-line);
-  border-radius: var(--radius-card);
-  background: var(--sky-veil);
-}
-.sky-trail-step {
-  max-width: 22ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--sky-muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.sky-trail-step + .sky-trail-step::before {
-  content: '›';
-  margin-right: 8px;
-  color: var(--sky-muted);
-}
-.sky-trail-step:hover,
-.sky-trail-step[aria-current='true'] {
-  color: var(--sky-text);
+.sky-part.is-dim > * {
+  opacity: 0.4;
 }
 
-/* The panel: the brain at a glance, or the open page. It follows the app's theme; the sky does not. */
-.sky-panel {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  bottom: 12px;
-  width: 460px;
-  max-width: calc(100% - 32px);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-card);
-  background: var(--bg-card);
-  color: var(--text);
-  box-shadow: var(--shadow-2);
-}
-.sky-panel[aria-label='The brain at a glance'] {
-  bottom: auto;
-  max-height: calc(100% - 24px);
-}
-.sky-panel-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px 16px 16px;
-}
-.sky-panel-foot {
-  flex: none;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-}
-.sky-glance {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  overflow: auto;
-  padding: 16px;
-}
-.sky-glance h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-.sky-glance h3 {
-  margin: 4px 0 0;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.sky-glance p {
-  margin: 0;
-}
-.sky-glance ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.sky-facts {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 16px;
-  margin: 0;
-}
-.sky-facts dt {
-  color: var(--muted);
-}
-.sky-facts dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-.sky-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.sky-row:hover {
-  background: var(--bg-hover);
-}
-.sky-row-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* A type's colour as on the sky; the ring keeps a pale dot visible on the light theme's card. */
 .sky-dot {
   flex: none;
@@ -244,55 +145,21 @@
   border-radius: 50%;
   box-shadow: 0 0 0 1px var(--line-strong);
 }
-.sky-keys kbd {
-  padding: 0 4px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  font-family: var(--font-code);
-  font-size: 11px;
-}
 
-/* Without WebGL: the flat map on the page's own ground. */
-.sky:has(.sky-flat) {
-  background: var(--bg-page);
-}
+/* Without WebGL: the flat map in the sky's place. */
 .sky-flat {
   position: absolute;
-  inset: 52px 492px 12px 16px;
+  inset: 12px 16px;
   overflow: auto;
 }
-.sky:has(.sky-flat) .sky-search,
-.sky:has(.sky-flat) .sky-trail {
-  border-color: var(--line-strong);
-  background: var(--bg-card);
-  color: var(--text);
+.sky-flat-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
 }
 
-@media (max-width: 900px) {
-  .sky-panel {
-    top: auto;
-    width: auto;
-    left: 16px;
-    max-height: 45%;
-  }
-  .sky-top {
-    right: 16px;
-  }
-  .sky-flat {
-    inset: 52px 16px 48% 16px;
-  }
-}
-
-/* The reader's link chips share a class name with the Add composer's file chips (a 340 px card); here they are the
-   small tags they are meant to be. */
-.sky-panel .brain-chips .brain-chip {
-  display: inline-block;
-  width: auto;
-  padding: 1px 8px;
-  border-radius: var(--radius);
-}
-
-/* The sky as a window on Read's front page: one button that opens Explore. */
+/* The sky as a window on Read's front page: one button that opens Home. */
 .sky-preview {
   display: flex;
   flex-direction: column;
@@ -329,4 +196,253 @@
   background: var(--sky-veil);
   color: var(--sky-text);
   font-size: 12px;
+}
+
+/* The sky on Home: it fills the page beside the column, with the question box over its top and the legend under it. */
+.bhome-sky {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--sky);
+}
+.bhome-stage,
+.bhome-scene {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+/* Only what can be used takes the pointer: the sky turns under the rest. */
+.bhome-top,
+.bhome-bottom {
+  position: absolute;
+  left: 32px;
+  right: 32px;
+  pointer-events: none;
+}
+.bhome-top {
+  top: 24px;
+  z-index: 2;
+}
+.bhome-bottom {
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+}
+.bhome-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.bhome-ask h2 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
+  text-align: center;
+}
+.bhome-ask-box {
+  position: relative;
+  width: 100%;
+  max-width: 640px;
+  pointer-events: auto;
+}
+.bhome-ask-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  height: 48px;
+  padding: 0 7px 0 14px;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+.bhome-ask-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.bhome-ask-field > svg {
+  flex: none;
+  color: var(--muted);
+}
+.bhome-ask-field input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+.bhome-ask-note {
+  margin: 0;
+  pointer-events: auto;
+}
+.bhome-hits {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 54px;
+  display: flex;
+  flex-direction: column;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 8px 0;
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-2);
+}
+.bhome-hits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bhome-hit {
+  padding: 8px 16px;
+  cursor: pointer;
+}
+.bhome-hit > .muted {
+  margin-left: 6px;
+}
+.bhome-hit:last-child {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bhome-hit:hover,
+.bhome-hit[aria-selected='true'] {
+  background: var(--bg-pane-selected);
+}
+.bhome-hits-note {
+  margin: 0;
+}
+.bhome-hits-note:not(:empty) {
+  order: -1;
+  padding: 8px 16px;
+}
+.bhome-legend {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+.bhome-legend p {
+  margin: 0 0 4px;
+}
+.bhome-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin-left: -8px;
+}
+.bhome-kinds > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.bhome-kinds > button:hover {
+  background: var(--bg-hover);
+}
+.bhome-kinds > button[aria-pressed='true'] {
+  background: var(--bg-pane-selected);
+}
+.bhome-buttons {
+  display: flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+.bhome-zoom {
+  width: 32px;
+  padding: 0;
+  font-size: 18px;
+}
+/* What stands in the middle when the sky has nothing there; under the parts when it has those. */
+.bhome-middle {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 40px);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(420px, 100% - 64px);
+  text-align: center;
+}
+.bhome-middle.is-low {
+  top: auto;
+  bottom: 24px;
+  transform: translateX(-50%);
+}
+.bhome-middle p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+.sky-part.sky-add-parts {
+  max-width: none;
+  padding: 0 14px;
+}
+/* The flat map lies between the box and the legend: SkyView sets its top and bottom from the room Home gives it, so
+   a box that grows pushes it down; this is where it lies without that room. */
+.bhome-scene .sky-flat {
+  inset: 124px 32px 116px;
+}
+/* A small sky: what lies over it gives way first. */
+.is-tight .bhome-top {
+  top: 12px;
+}
+.is-tight .bhome-ask {
+  gap: 8px;
+}
+.is-tight .bhome-ask h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+.is-tight .bhome-bottom {
+  bottom: 12px;
+}
+.is-tight .bhome-legend {
+  flex-basis: 280px;
+}
+.is-tight .bhome-kinds > button {
+  height: 26px;
+}
+
+/* The box above the sky and the legend below it: they would cover most of a small one. */
+.is-narrow .bhome-sky {
+  flex: none;
+}
+.is-narrow .bhome-top,
+.is-narrow .bhome-bottom {
+  position: relative;
+  inset: auto;
+  padding: 24px 32px 0;
+}
+.is-narrow .bhome-bottom {
+  padding-top: 8px;
+}
+.is-narrow .bhome-stage {
+  position: relative;
+  height: 420px;
+}
+.is-narrow .bhome-middle {
+  top: 50%;
+}
+.is-narrow .sky-flat {
+  inset: 12px 32px;
 }

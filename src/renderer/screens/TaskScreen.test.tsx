@@ -1011,6 +1011,8 @@ describe('tabs and focus', () => {
             sources: [],
             linkedFrom: [],
             pictures: [],
+            repositories: [],
+            repository: null,
           },
           {
             path: 'wiki/account.md',
@@ -1024,6 +1026,8 @@ describe('tabs and focus', () => {
             sources: [],
             linkedFrom: [],
             pictures: [],
+            repositories: [],
+            repository: null,
           },
         ],
         'brain:relevant': () => ['wiki/scope.md'],

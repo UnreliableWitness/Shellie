@@ -537,7 +537,7 @@ describe('brains', () => {
       kind: 'brain',
       brainId: 'b2',
     });
-    // Each brain can also be opened on its Explore view.
+    // Each brain can also be opened on Home (Explore's place since 2026-12-21), whichever view was last chosen.
     const explore = allCommands().filter((c) =>
       c.id.startsWith('goto.brain.explore.'),
     );

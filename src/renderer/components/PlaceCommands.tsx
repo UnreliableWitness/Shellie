@@ -56,6 +56,7 @@ export function usePlaceCommands(
           : {}),
         run: () => go({ kind: 'brain', brainId: brain.id }),
       })),
+      // The sky is on Home since 2026-12-21: the words stay, and the brain opens on Home whatever was chosen last.
       ...brains.map((brain, i): Command => ({
         id: `goto.brain.explore.${i}`,
         title: `Explore ${brain.name}`,
