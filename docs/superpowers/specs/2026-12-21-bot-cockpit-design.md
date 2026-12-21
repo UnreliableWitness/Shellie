@@ -84,7 +84,7 @@ The setup page goes away. What linked to it (a joined project, the project repor
 
 **Head:** face, name, what it does in a line, Try it now (not for the Brain keeper), Turn off here or Turn on here.
 
-**State card:** the state in words with what it means, what the bot does right now ("Working on PR 231", "Nothing new, looked 3 minutes ago", "Waits: your agents are working"), and the one next action: **Stop** while it runs or is tried, Allow, Go live for the team (asks once more, as now), Back to practising.
+**State card:** the state in words with what it means, what the bot does right now ("Working on PR 231", "Nothing new, looked at 14:32", "Waits: your agents are working"), and the one next action: **Stop** while it runs or is tried, Allow, Go live for the team (asks once more, as now), Back to practising. Live or practising is the team's: every state says which it is, and What it may do can change it also where the bot does not run.
 
 **Needs your OK** puts a card in the place of the state card: what it may read and write and what it can never do, the agent and model picker, in whose name it posts, the box "I have read what this bot may do in my name", **Allow on this computer** and Not on this computer. The first Allow on a computer is also what switches bots on there (`bot:switchOn` with that one bot): bots never allowed keep needing their own OK. If bots were stopped here and others were allowed earlier, those start again too, and the card names them before the click. It needs a model for that bot, no longer the project's default. The existing rule stays that the OK is for the bot exactly as it was read.
 
