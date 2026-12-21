@@ -20,7 +20,11 @@ import { sample as ontologySample } from '../test-helpers/ontologySample';
 import { projectView, viewRepo } from '../test-helpers/projectViewFixture';
 import { forgetShareWaiting } from '../components/brain/share/shareWait';
 import { BrainScreen } from './BrainScreen';
-import { botsView } from '../test-helpers/botFixtures';
+import {
+  botsView,
+  keeperCard,
+  keeperProposal,
+} from '../test-helpers/botFixtures';
 
 vi.mock('../review/loadMonaco', () => ({
   loadMonaco: () => new Promise<never>(() => undefined),
@@ -257,8 +261,11 @@ describe('BrainScreen', () => {
       'bot:get': () =>
         botsView({
           brain: { id: 'b1', name: 'Brain', shared: false },
-          bots: [{ bot: { kind: 'keeper' } } as never],
-          proposals: [{ state: 'open' } as never, { state: 'open' } as never],
+          bots: [keeperCard()],
+          proposals: [
+            keeperProposal({ id: 'p1' }),
+            keeperProposal({ id: 'p2' }),
+          ],
         }),
     });
     render(<BrainScreen brainId="b1" focus="wiki" />);
