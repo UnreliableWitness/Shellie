@@ -1,17 +1,9 @@
 import { compareVersions, KNOWN_TOOLS } from '../../shared/projectNeeds';
 import type { AppleStub, Command } from '../platform/Platform';
-import {
-  attempt,
-  AZ_TIMEOUT_MS,
-  PROBE_TIMEOUT_MS,
-  probeGit,
-} from '../setup/probes';
+import { attempt, AZ_TIMEOUT_MS, PROBE_TIMEOUT_MS } from '../setup/probes';
 import type { ProbeDeps } from '../setup/probes';
 
-export type ToolVersionDeps = Pick<
-  ProbeDeps,
-  'run' | 'platform' | 'findGit'
-> & {
+export type ToolVersionDeps = Pick<ProbeDeps, 'run' | 'platform'> & {
   now: () => number;
 };
 
@@ -40,9 +32,6 @@ type Read = (out: {
 /** The last match of `re`'s first group in `text`: a login shell may print its own lines before the tool's. */
 const last = (re: RegExp, text: string): string | null =>
   [...text.matchAll(re)].at(-1)?.[1] ?? null;
-
-/** A full line holding only a version, like `dotnet --version` prints. */
-const BARE = /^[ \t]*v?(\d+\.\d+\.\d+[^\s]*)[ \t]*\r?$/gm;
 
 /** Java 8 and older say 1.8.0_381: that is 8.0.381. */
 function javaVersion(raw: string): string {
@@ -83,15 +72,11 @@ type Way = {
 const SDK_LINE = /^[ \t]*v?(\d+\.\d+\.\d+\S*)[ \t]+\[.*\][ \t]*\r?$/gm;
 
 /**
- * Every tool's fixed command and how its output is read. The keys are `KNOWN_TOOLS`' ids (git apart: the setup
- * check's own probe reads it, which never runs the Mac's stub), and nothing else reaches a command line: no name,
- * flag or range from a page.
+ * Every tool's fixed command and how its output is read. The keys are `KNOWN_TOOLS`' ids (Git and Node apart: the
+ * project report takes theirs from the setup check's lines), and nothing else reaches a command line: no name, flag
+ * or range from a page.
  */
 const WAYS: Record<string, Way> = {
-  node: {
-    commands: (d) => [d.platform.toolCommand('node', ['--version'])],
-    read: ({ stdout }) => last(BARE, stdout),
-  },
   // Every SDK installed side by side, which is what a repository builds with (a `global.json` picks among them): a
   // need holds when any of them does. Runtimes alone are no SDK.
   dotnet: {
@@ -191,13 +176,6 @@ async function readOnce(
   id: string,
 ): Promise<ToolVersion> {
   const d = { ...given, run: raced(given.run) };
-  if (id === 'git') {
-    const r = await probeGit(d);
-    if (r.state === 'ok' && r.detail) return { state: 'ok', version: r.detail };
-    return r.state === 'missing'
-      ? { state: 'missing' }
-      : { state: 'unreadable' };
-  }
   const way = WAYS[id];
   let unreadable = false;
   for (const { appleStub, ...cmd } of way.commands(d)) {
@@ -238,8 +216,8 @@ export function forgetToolVersion(
 }
 
 /**
- * This computer's version of a tool from `KNOWN_TOOLS`, by its id (an alias or any other name runs nothing and
- * is unreadable). Missing when the tool is not there; unreadable when it ran out of time, could not be run, or
+ * This computer's version of a tool from `KNOWN_TOOLS`, by its id (an alias, Git, Node or any other name runs nothing
+ * and is unreadable). Missing when the tool is not there; unreadable when it ran out of time, could not be run, or
  * printed something Shellie does not know. A version or a missing tool is kept for ten minutes per tool (reads that
  * arrive while one runs share it); an unreadable one for two minutes, so rebuilds do not start it again and again.
  * `fresh` reads again, whatever is kept.
@@ -250,8 +228,7 @@ export async function readToolVersion(
   o: { fresh?: boolean } = {},
 ): Promise<ToolVersion> {
   const known =
-    KNOWN_TOOLS.some((t) => t.id === toolId) &&
-    (toolId === 'git' || Object.hasOwn(WAYS, toolId));
+    KNOWN_TOOLS.some((t) => t.id === toolId) && Object.hasOwn(WAYS, toolId);
   if (!known) return { state: 'unreadable' };
   let tools = kept.get(d.run);
   if (!tools) {

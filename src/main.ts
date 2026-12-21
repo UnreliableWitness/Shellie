@@ -67,7 +67,6 @@ import {
   reportsHear,
   type ProjectReports,
 } from './main/projects/projectReport';
-import { findGit } from './main/services/gitBinary';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
@@ -106,7 +105,7 @@ import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit } from './main/bots/limit';
 import { botsOf, claudeModelOf, computerLimitOf } from './shared/bots';
-import type { SetupReport } from './shared/setup';
+import type { SetupCheckId, SetupReport } from './shared/setup';
 import { DreamStore } from './main/dreams/DreamStore';
 import type { DreamScheduler } from './main/dreams/scheduler';
 import {
@@ -1946,7 +1945,7 @@ async function boot(): Promise<void> {
     /** What the reports read from the handlers once they are made: the setup check's last report, the left-out list. */
     const reportSources = {
       setup: async (): Promise<SetupReport | null> => null,
-      recheck: async (_connectionId: string): Promise<SetupReport> => {
+      recheck: async (_id: SetupCheckId): Promise<SetupReport> => {
         throw new Error('The setup check is not ready yet.');
       },
       leftOut: async (_brainId: string): Promise<readonly string[]> => [],
@@ -1993,12 +1992,11 @@ async function boot(): Promise<void> {
         botsHere(settings.get().bots, brain.connectionId, () =>
           readBotPages(git, brain.path),
         ),
-      recheckSignIn: (connectionId) => reportSources.recheck(connectionId),
+      recheckSetup: (id) => reportSources.recheck(id),
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
         platform,
-        findGit: () => findGit(),
         now: Date.now,
       },
       now: Date.now,
@@ -2059,8 +2057,7 @@ async function boot(): Promise<void> {
       }),
       setupReady: (check) => {
         reportSources.setup = async () => check.cached();
-        reportSources.recheck = (connectionId) =>
-          check.recheck(`ado:${connectionId}`);
+        reportSources.recheck = (id) => check.recheck(id);
       },
       // Leaving a repository out (or proposing it again) changes what the brain's project reports say.
       projectLeftOut: (brainId) => projectReports?.brainChanged(brainId),
