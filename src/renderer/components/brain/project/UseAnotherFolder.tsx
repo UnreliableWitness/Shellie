@@ -56,7 +56,7 @@ export function UseAnotherFolder({
     <div className="setup-line-fix small">
       <button
         type="button"
-        className="btn btn-ghost btn-sm"
+        className="btn btn-sm"
         disabled={busy}
         aria-label={`Use another folder for ${name}`}
         onClick={() => void pick()}

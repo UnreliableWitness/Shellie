@@ -32,7 +32,11 @@ import {
   testPlatform,
   writeLineCmd,
 } from '../test-helpers/shell';
-import { editDenyRulesFor } from '../secrets/deny';
+import {
+  editDenyRulesFor,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
+} from '../secrets/deny';
 import { createHandlers, type Services } from './handlers';
 import {
   allTerminals,
@@ -1976,10 +1980,7 @@ describe('handlers: task folders (project step 3)', () => {
     const { hx, create, tasksDir } = await folderSetup();
     const { t, finished } = await create();
     expect(finished.ok).toBe(true);
-    const folder = path.join(
-      tasksDir('shellie'),
-      '48231-show-estimated-delivery',
-    );
+    const folder = path.join(tasksDir('shellie'), '48231-show-estimated');
     expect(t.taskFolder).toBe(folder);
     expect(t.worktreePath).toBe(path.join(folder, 'webshop'));
     expect(git(t.worktreePath, 'branch', '--show-current').trim()).toBe(
@@ -2009,11 +2010,9 @@ describe('handlers: task folders (project step 3)', () => {
     const first = await create();
     const second = await create({ branch: 'feature/48231-again' });
     expect(second.finished.ok).toBe(true);
-    expect(path.basename(first.t.taskFolder!)).toBe(
-      '48231-show-estimated-delivery',
-    );
+    expect(path.basename(first.t.taskFolder!)).toBe('48231-show-estimated');
     expect(second.t.taskFolder).toBe(
-      path.join(tasksDir('shellie'), '48231-show-estimated-deliver-2'),
+      path.join(tasksDir('shellie'), '48231-show-estimat-2'),
     );
   });
 
@@ -2179,6 +2178,7 @@ describe('handlers: task folders (project step 3)', () => {
     const envCtx: {
       kind: string;
       folders?: { read: string[]; denyEdit: string[] };
+      denyPaths?: string[];
     }[] = [];
     const setup = await folderSetup({
       ...o,
@@ -2218,7 +2218,11 @@ describe('handlers: task folders (project step 3)', () => {
     expect(asked.deny).toEqual(
       expect.arrayContaining(editDenyRulesFor([repos, own])),
     );
-    expect(asked.deny!.some((r) => r.includes(t.taskFolder!))).toBe(false);
+    expect(
+      asked.deny!.some(
+        (r) => r.startsWith('Edit(') && r.includes(t.taskFolder!),
+      ),
+    ).toBe(false);
     expect(calls.at(-1)!.flags).toContain('--settings');
     expect(calls.at(-1)!.flags).not.toContain('--add-dir');
     // OpenCode gets the same folders through its config.
@@ -2228,6 +2232,49 @@ describe('handlers: task folders (project step 3)', () => {
       denyEdit: [repos, own],
     });
     expect(envCtx.find((c) => c.kind === 'shell')?.folders).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("keeps a tab that started before a use from the project's copy: entries in any worktree of the task folder", async () => {
+    const { hx, c, create, settings, envCtx } = await agentSetup();
+    const api = makeRepo('api');
+    mkdirSync(path.join(api, 'conf'));
+    writeFileSync(path.join(api, 'conf', 'local.json'), '{}');
+    commitFile(api, '.shellie.yml', 'copy: [.env, conf]\n');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const entries = [
+      { path: '.env', dir: false },
+      { path: 'conf', dir: true },
+    ];
+    // The worktree a later `shellie use api` makes: <taskFolder>/api, matched by the folder glob.
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(taskFolderCopyDenyRules(t.taskFolder!, entries)),
+    );
+    expect(taskFolderCopyDenyRules(t.taskFolder!, entries)[0]).toMatch(
+      /^Read\(\/\/.*\/\*\/\.env\)$/,
+    );
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1);
+    expect(oc?.denyPaths).toEqual(
+      expect.arrayContaining(taskFolderCopyTargets(t.taskFolder!, entries)),
+    );
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("denies edits in a managed clone of another connection that the task's workspaces use", async () => {
+    const { hx, c, c2, create, settings } = await agentSetup();
+    const other = makeRepo('other');
+    const managed = await hx.services.repos.addManaged(other, c2.id);
+    const { t } = await create({
+      repoId: managed.id,
+      connectionId: c.id,
+      startClaude: true,
+    });
+    expect(t.taskFolder).not.toBeNull();
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(editDenyRulesFor([managed.path])),
+    );
     await hx.terminals.killAllForTask(t.id);
   });
 

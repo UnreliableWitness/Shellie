@@ -55,6 +55,9 @@ import {
 } from '../secrets/status';
 import {
   denyRulesFor,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
+  type CopyEntry,
   denyTargets,
   editDenyRulesFor,
   inWorktree,
@@ -111,6 +114,7 @@ import {
   notInProject,
   projectRepositories,
   rewriteBriefHead,
+  UseFailed,
   UseRefused,
   useBaseRef,
   useRefusal,
@@ -1880,6 +1884,54 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
+   * The registered repositories of a task folder's project and those its workspaces use (a managed clone of another
+   * connection included).
+   */
+  const taskFolderRepos = (task: Task): Repo[] => {
+    const connectionId =
+      task.connectionId ??
+      (task.repoId ? (s.repos.find(task.repoId)?.connectionId ?? null) : null);
+    const workspaceRepos = new Set(activeWorkspaces(task).map((w) => w.repoId));
+    return s.repos
+      .list()
+      .filter(
+        (r) =>
+          (connectionId && r.connectionId === connectionId) ||
+          workspaceRepos.has(r.id),
+      );
+  };
+
+  /**
+   * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
+   * is kept from them in a worktree `shellie use` makes after it started. Empty for a task made before task folders.
+   */
+  const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
+    if (!task.taskFolder) return [];
+    const lists = await Promise.all(
+      taskFolderRepos(task).map(async (r) =>
+        Promise.all(
+          (await copyOf(r.path)).map(async (entry) => ({
+            path: entry,
+            dir:
+              /[\\/]$/.test(entry) ||
+              (await fs
+                .stat(path.join(r.path, entry))
+                .then((st) => st.isDirectory())
+                .catch(() => false)),
+          })),
+        ),
+      ),
+    );
+    const seen = new Set<string>();
+    return lists.flat().filter((e) => {
+      const key = `${e.dir}:${e.path}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  /**
    * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
    * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
    * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
@@ -1890,19 +1942,7 @@ export function createHandlers(s: Services): Handlers {
   ): { read: string[]; denyEdit: string[] } | null => {
     const folder = task.taskFolder;
     if (!folder) return null;
-    const connectionId =
-      task.connectionId ??
-      (task.repoId ? (s.repos.find(task.repoId)?.connectionId ?? null) : null);
-    const workspaceRepos = new Set(activeWorkspaces(task).map((w) => w.repoId));
-    const own = s.repos
-      .list()
-      .filter(
-        (r) =>
-          !r.managed &&
-          ((connectionId && r.connectionId === connectionId) ||
-            workspaceRepos.has(r.id)),
-      )
-      .map((r) => r.path);
+    const own = taskFolderRepos(task).map((r) => r.path);
     const unique = (list: string[]) =>
       list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
     const denyEdit = unique([
@@ -1929,6 +1969,7 @@ export function createHandlers(s: Services): Handlers {
     resume = false,
     runNames?: string[],
     denyPaths: string[] = [],
+    copyEntries: CopyEntry[] = [],
   ): Command => {
     // The repo's own start command (#191); a repo removed since falls back to the default.
     const own = s.repos.find(
@@ -1956,7 +1997,11 @@ export function createHandlers(s: Services): Handlers {
         s.claudeThemeSettings?.(
           folders
             ? {
-                deny: [...deny, ...editDenyRulesFor(folders.denyEdit)],
+                deny: [
+                  ...deny,
+                  ...taskFolderCopyDenyRules(task.taskFolder!, copyEntries),
+                  ...editDenyRulesFor(folders.denyEdit),
+                ],
                 additionalDirectories: folders.read,
               }
             : { deny },
@@ -2052,6 +2097,8 @@ export function createHandlers(s: Services): Handlers {
   type TabSecrets = Awaited<ReturnType<typeof tabSecrets>> & {
     runNames?: string[];
     denyPaths?: string[];
+    /** A task folder's `copy:` entries, denied in every worktree of the folder. */
+    copyEntries?: CopyEntry[];
   };
 
   /** A worktree's deny targets, kept briefly so a task opening Claude and OpenCode walks each repo once. */
@@ -2122,12 +2169,16 @@ export function createHandlers(s: Services): Handlers {
     if (isAgentKind(def.kind)) {
       await leakWatch.prepare(task.id).catch(() => undefined);
       const runNames = await agentRunNames(task, def);
-      const denyPaths = await agentDenyPaths(task, def);
+      const [denyPaths, copyEntries] = await Promise.all([
+        agentDenyPaths(task, def),
+        taskFolderCopyEntries(task),
+      ]);
       return {
         env: {},
         def,
         ...(runNames ? { runNames } : {}),
         ...(denyPaths.length > 0 ? { denyPaths } : {}),
+        ...(copyEntries.length > 0 ? { copyEntries } : {}),
       };
     }
     try {
@@ -2180,6 +2231,7 @@ export function createHandlers(s: Services): Handlers {
         resume,
         secrets.runNames,
         secrets.denyPaths,
+        secrets.copyEntries,
       );
       // OpenCode's counterpart of Claude's --add-dir for the brain, given through its config.
       const brain = def.kind === 'opencode' ? brainToRead(task) : undefined;
@@ -2199,6 +2251,12 @@ export function createHandlers(s: Services): Handlers {
           : undefined;
       const cwd = terminalWorkspace(task, def).worktreePath;
       const folders = def.kind === 'opencode' ? taskFolderAccess(task) : null;
+      const denyPaths = [
+        ...(secrets.denyPaths ?? []),
+        ...(folders && secrets.copyEntries
+          ? taskFolderCopyTargets(task.taskFolder!, secrets.copyEntries)
+          : []),
+      ];
       started = s.terminals.spawn({
         id: def.id,
         taskId: task.id,
@@ -2215,7 +2273,7 @@ export function createHandlers(s: Services): Handlers {
           ...s.terminalEnv?.(def, {
             taskId: task.id,
             ...(secrets.runNames ? { runNames: secrets.runNames } : {}),
-            ...(secrets.denyPaths ? { denyPaths: secrets.denyPaths } : {}),
+            ...(denyPaths.length > 0 ? { denyPaths } : {}),
             ...(brainDir || folders ? { worktrees: folderPaths(cwd) } : {}),
             ...(brainDir ? { brainDir } : {}),
             ...(folders ? { folders } : {}),
@@ -2979,16 +3037,18 @@ export function createHandlers(s: Services): Handlers {
     task: Task,
   ): Promise<{ plan: SetupPlan; read?: StartRead }> => {
     // A task folder's brief lists the project's repositories; the commits seen for the first time are stored now.
-    const repositories = await briefListOf(task.id);
-    if (task.repoId === null) return { plan: noRepoPlan(task, repositories) };
+    // Read beside the work item and the config: a slow remote must not hold Start up twice.
+    const listing = briefListOf(task.id).catch(() => undefined);
+    if (task.repoId === null) return { plan: noRepoPlan(task, await listing) };
     const repo = s.repos.get(task.repoId);
-    const config = await s.loadConfig(repo.path);
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
-    // Side by side, so Start waits for the slower read and not for both.
-    const [details, read] = await Promise.all([
+    // Side by side, so Start waits for the slowest read and not for all of them.
+    const [config, details, read, repositories] = await Promise.all([
+      s.loadConfig(repo.path),
       workItemDetails(task, repo),
       reopening ? undefined : startRead(task, repo, startSettings),
+      listing,
     ]);
     const brainOfTask = await setupBrain(task, repo, details);
     const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
@@ -3603,7 +3663,7 @@ export function createHandlers(s: Services): Handlers {
     if (!result.ok) {
       const f = failed as { label: string; detail: string } | null;
       const what = f ? `${f.label} failed: ${f.detail}` : 'its setup failed';
-      throw new Error(
+      throw new UseFailed(
         made
           ? `The worktree of ${target.name} is at ${worktreePath}, but ${what}. Run shellie use ${target.name} again to finish it.`
           : `${target.name} could not be added to this task: ${what}`,
@@ -3711,7 +3771,8 @@ export function createHandlers(s: Services): Handlers {
 
   /**
    * A new task folder for a task of `connectionId`: `<root>/workspaces/<project>/tasks/<name>`, `<name>` from `slug`
-   * and not one of the names already in `tasks/`, of open tasks or of tasks being made. The name is reserved in
+   * and not one of the names already in `tasks/`, of stored tasks (done ones too: Reopen writes into theirs) or of
+   * tasks being made. The name is reserved in
    * `creating` (`key`) before this returns, so a create running beside it picks another; the caller drops `key` when
    * it fails, or hands it to `registerTask`. Null when the task has no project (no connection, or main gave no
    * project folder): it keeps the layout from before task folders.
@@ -3730,7 +3791,7 @@ export function createHandlers(s: Services): Handlers {
     const taken = new Set([
       ...onDisk,
       ...s.store.state.tasks.flatMap((t) =>
-        t.status !== 'done' && t.taskFolder ? inTasks(t.taskFolder) : [],
+        t.taskFolder ? inTasks(t.taskFolder) : [],
       ),
       ...[...creating].flatMap((k) =>
         k.startsWith(TASK_FOLDER_KEY)
@@ -4982,7 +5043,9 @@ export function createHandlers(s: Services): Handlers {
             }
           }
         }
-        if (failures.length > 0) throw new Error(failures.join('; '));
+        // The link warnings go with the failures: a failed Finish returns no warnings.
+        if (failures.length > 0)
+          throw new Error([...failures, ...warnings].join('; '));
         const prUrl =
           results.find((r) => r.workspaceId === HOME_ID)?.pullRequest?.url ??
           results.find((r) => r.pullRequest)?.pullRequest?.url ??
@@ -5602,6 +5665,20 @@ export function createHandlers(s: Services): Handlers {
         const task = taskById(taskId);
         if (hasNoRepo(task))
           throw new Error('A task without a repo cannot be reopened');
+        // A store from before done tasks kept their folder name may have handed it to another task.
+        if (
+          task.taskFolder &&
+          s.store.state.tasks.some(
+            (t) =>
+              t.id !== task.id &&
+              t.status !== 'done' &&
+              !!t.taskFolder &&
+              samePath(t.taskFolder, task.taskFolder!),
+          )
+        )
+          throw new Error(
+            "Another task uses this task's folder now. Finish that task first, then reopen this one.",
+          );
         const active = activeWorkspaces(task);
         if (active.length === 0)
           throw new Error(
@@ -5668,11 +5745,13 @@ export function createHandlers(s: Services): Handlers {
             closedTerminals: [],
             openPeriods: withOpenPeriod(task),
           });
-          // A task folder's brief lists the repositories as they are now; a setup writes it when one runs.
-          await writeBrief(taskId).catch((e: unknown) =>
+          // A task folder's brief lists the repositories as they are now; a setup writes it when one runs. The
+          // terminals do not wait for it: its list reads every repository's remote.
+          const brief = writeBrief(taskId).catch((e: unknown) =>
             console.warn('[reopen] brief not rewritten', errorMessage(e)),
           );
           await startRestored(taskById(taskId), defs);
+          await brief;
           tel.event('task.reopened', { from: 'folder' });
           return { setup: false };
         }
@@ -6532,6 +6611,10 @@ export function createHandlers(s: Services): Handlers {
       return added;
     },
     'tasks:addWorkspace': async (taskId, folder) => {
+      if (usingRepository.has(taskId))
+        throw new Error(
+          'A repository is being added to this task. Try again when it is done.',
+        );
       const added = await workspaces.add(taskId, folder);
       reposChanged();
       await tasksChanged();

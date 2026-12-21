@@ -19,6 +19,7 @@ import { sleepCmd, testPlatform, writeLineCmd } from '../test-helpers/shell';
 import { GitClient } from '../services/GitClient';
 import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
+import { UseFailed } from '../workspaces/useRepository';
 import {
   brainServices,
   harness,
@@ -346,6 +347,9 @@ describe('handlers: shellie use', () => {
     await expect(
       hx.h['tasks:removeWorkspace'](t.id, stored.id),
     ).rejects.toThrow('A repository is being added to this task.');
+    await expect(
+      hx.h['tasks:addWorkspace'](t.id, makeRepo('other')),
+    ).rejects.toThrow('A repository is being added to this task.');
     release();
     expect((await running.run).already).toBe(false);
     await hx.terminals.killAllForTask(t.id);
@@ -411,6 +415,32 @@ describe('handlers: shellie use', () => {
     expect(existsSync(t.taskFolder!)).toBe(false);
   });
 
+  it("never gives a done task's folder to a new task, and Reopen refuses when another task uses its folder", async () => {
+    const { hx, create, task } = await useSetup();
+    const t1 = await create();
+    await hx.terminals.killAllForTask(t1.id);
+    await hx.h['tasks:finish'](t1.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+    });
+    expect(task(t1.id).status).toBe('done');
+    expect(existsSync(t1.taskFolder!)).toBe(false);
+    // Same work item, so the same slug: the done task's folder name is still taken.
+    const t2 = await create({ branch: 'feature/48231-again' });
+    expect(t2.taskFolder).not.toBe(t1.taskFolder);
+    await hx.terminals.killAllForTask(t2.id);
+    // A store from before this fix: the open task has the done task's folder.
+    await hx.store.update((st) => {
+      st.tasks.find((t) => t.id === t2.id)!.taskFolder = t1.taskFolder;
+    });
+    await expect(hx.h['tasks:reopen'](t1.id)).rejects.toThrow(
+      "Another task uses this task's folder now.",
+    );
+    expect(task(t1.id).status).toBe('done');
+  });
+
   it('makes an unfinished workspace removed from the task again in its own folder', async () => {
     let failOnce = true;
     const { hx, api, create, task, use } = await useSetup({
@@ -422,7 +452,9 @@ describe('handlers: shellie use', () => {
     });
     const t = await create();
     const wt = path.join(t.taskFolder!, 'api');
-    await expect(use(t.id, 'api').run).rejects.toThrow('again to finish it');
+    const failed = use(t.id, 'api').run;
+    await expect(failed).rejects.toThrow('again to finish it');
+    await expect(failed).rejects.toBeInstanceOf(UseFailed);
     const w = task(t.id).extraWorkspaces[0];
     await hx.h['tasks:removeWorkspace'](t.id, w.id);
     // Its worktree is still there: the use finishes it in the same folder.
@@ -563,6 +595,61 @@ describe('handlers: the brief of a task folder', () => {
     expect(md).toContain('## Repositories');
     expect(md).not.toContain('# Old head');
     expect(md).toContain('My notes.');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  /** Holds every `origin` read (the brief's repository list reads them) until `open` is called. */
+  const gateRemotes = (hx: Awaited<ReturnType<typeof useSetup>>['hx']) => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let waiting = 0;
+    const git = hx.services.git;
+    const remoteUrl = git.remoteUrl.bind(git);
+    git.remoteUrl = async (...a: Parameters<typeof remoteUrl>) => {
+      waiting++;
+      await gate;
+      return remoteUrl(...a);
+    };
+    return { open, waiting: () => waiting };
+  };
+  const until = async (ok: () => boolean) => {
+    for (let i = 0; i < 400 && !ok(); i++)
+      await new Promise((r) => setTimeout(r, 10));
+    return ok();
+  };
+
+  it("reads the work item at Start while the brief's repositories are still being read", async () => {
+    const { hx } = await useSetup();
+    const g = gateRemotes(hx);
+    const done = hx.setupDone();
+    const made = hx.h['tasks:create'](hx.input({ openShell: false }));
+    const details = () =>
+      hx.server.requests.some((r) =>
+        /workitems\/48231\?\$expand=all/i.test(r.path),
+      );
+    expect(await until(() => g.waiting() > 0 && details())).toBe(true);
+    g.open();
+    const t = await made;
+    expect((await done).ok).toBe(true);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("starts a Reopen's terminals without waiting for the brief", async () => {
+    const { hx, create } = await useSetup();
+    const t = await create({ openShell: true });
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: false,
+      deleteBranch: false,
+    });
+    expect(hx.terminals.runningCount(t.id)).toBe(0);
+    const g = gateRemotes(hx);
+    const reopened = hx.h['tasks:reopen'](t.id);
+    expect(
+      await until(() => g.waiting() > 0 && hx.terminals.runningCount(t.id) > 0),
+    ).toBe(true);
+    g.open();
+    expect(await reopened).toEqual({ setup: false });
     await hx.terminals.killAllForTask(t.id);
   });
 

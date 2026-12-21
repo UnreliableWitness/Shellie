@@ -220,6 +220,32 @@ describe('projectRepositories', () => {
     expect(r.pageNames.get('r-api')).toBe('acme-api');
   });
 
+  it('lists a registered folder that is gone once, with no path and its page, so a use matches it', async () => {
+    const r = await projectRepositories({
+      repos: [repo('r-gone', '/nowhere/shellie-test/Gone')],
+      connectionId: 'c1',
+      pagesDir: brain({
+        'shellie-repo-acme-gone.md': page(
+          'https://github.com/acme/gone',
+          'work',
+          'develop',
+        ),
+      }),
+      remotes: {
+        remoteUrl: async () => {
+          throw new Error('not read for a gone folder');
+        },
+      },
+    });
+    expect(r.targets).toEqual([
+      { repoId: 'r-gone', name: 'gone', path: '', role: 'work' },
+    ]);
+    expect(r.defaultBranch.get('r-gone')).toBe('develop');
+    expect(matchRepository('gone', r.targets, r.pageNames)).toEqual({
+      repo: r.targets[0],
+    });
+  });
+
   it('keeps one folder per repository, the one the task already uses first', async () => {
     const here = realpathSync.native(
       mkdtempSync(path.join(os.tmpdir(), 'shellie-use-repos-')),

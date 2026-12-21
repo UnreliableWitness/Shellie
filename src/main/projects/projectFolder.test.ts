@@ -202,20 +202,20 @@ describe('isInsideWorkspaces', () => {
 });
 
 describe('task folder names', () => {
-  it('cuts a long work item slug to 30 without a dash at the end', () => {
+  it('cuts a long work item slug to 20 without a dash at the end', () => {
     const name = taskFolderName(
       'fix-the-login-page-so-that-it-keeps-the-session-alive-after-a-reload',
       new Set(),
     );
-    expect(name.length).toBeLessThanOrEqual(30);
+    expect(name.length).toBeLessThanOrEqual(20);
     expect(name).not.toMatch(/[-._]$/);
     expect(name.startsWith('fix-the-login-page')).toBe(true);
-    // 60 characters with a dash right at the cut.
+    // 50 characters with a dash right at the cut.
     const dashed = taskFolderName(
-      `${'a'.repeat(29)}-${'b'.repeat(30)}`,
+      `${'a'.repeat(19)}-${'b'.repeat(30)}`,
       new Set(),
     );
-    expect(dashed).toBe('a'.repeat(29));
+    expect(dashed).toBe('a'.repeat(19));
   });
 
   it('turns a Windows reserved name into con-1', () => {
@@ -243,8 +243,8 @@ describe('task folder names', () => {
     const long = 'x'.repeat(40);
     const first = taskFolderName(long, new Set());
     const second = taskFolderName(long, new Set([first]));
-    expect(first).toHaveLength(30);
-    expect(second.length).toBeLessThanOrEqual(30);
+    expect(first).toHaveLength(20);
+    expect(second.length).toBeLessThanOrEqual(20);
     expect(second.endsWith('-2')).toBe(true);
     const repo = taskRepositoryFolderName(long, new Set());
     expect(repo).toHaveLength(24);

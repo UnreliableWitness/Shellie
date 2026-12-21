@@ -530,9 +530,13 @@ describe('the brief of a task folder (project step 3)', () => {
     expect(renderTaskMd(task, {}, undefined, three)).toBe(renderTaskMd(task));
   });
 
-  it('replaces the worktree sentence with shellie use for a task folder', () => {
+  it('replaces the worktree sentence with shellie use for a task folder, without "below" when nothing is listed', () => {
     const md = renderTaskMd(ft);
-    expect(md).toContain(SENTENCE);
+    expect(md).toContain(
+      "To change another repository of the project, run `shellie use <repo>`; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.",
+    );
+    expect(md).not.toContain('below');
+    expect(renderTaskMd(ft, {}, undefined, [])).not.toContain('below');
     expect(md).not.toContain('worktree add');
     expect(md).not.toContain('## Repositories');
   });
@@ -617,12 +621,14 @@ describe('the brief of a task folder (project step 3)', () => {
   it('tells the agent in its start text to read repositories from the brief and use shellie use, without backticks', () => {
     const c = claudeContext(ft);
     expect(c).toContain(
-      `Read other repositories at their folder listed in ${folder}/.shellie/task.md. To change one, run shellie use <repo>; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.`,
+      `Read other repositories at their folder listed in ${folder}/.shellie/task.md. To change one, run shellie use followed by the repository's name; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.`,
     );
     expect(c).not.toContain('worktree add');
     expect(c).not.toMatch(/["`]/);
     const none = claudeContext({ ...ft, repoId: null });
-    expect(none).toContain('run shellie use <repo>');
+    expect(none).toContain("run shellie use followed by the repository's name");
+    // A Windows start command would drop <repo> when quoting it.
+    expect(c).not.toMatch(/[<>]/);
     // An old task keeps the worktree sentence word for word.
     expect(claudeContext(task)).toContain(
       "If this task needs changes in another repository, do not edit that repository's main checkout. Create a worktree there on this task's branch: git -C <repo> worktree add <repo>.worktrees/48231-show-estimated-delivery-date-on -b feature/48231-show-estimated-delivery-date-on <base> (use the repo's default branch as base, from origin when it exists). Shellie picks it up automatically.",

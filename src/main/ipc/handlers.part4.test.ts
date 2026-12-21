@@ -1870,6 +1870,37 @@ describe('handlers: finish every workspace of a task', () => {
     expect(hx.store.state.tasks[0].status).toBe('done');
   });
 
+  it('keeps a link warning in the error when another pull request failed', async () => {
+    const hx = await multiHarness([
+      { name: 'api' },
+      { name: 'docs' },
+      { name: 'site' },
+    ]);
+    for (const [i, r] of hx.repos.entries())
+      commitFile(r.wt, `f${i}.txt`, 'a\n', 'Change');
+    const client = hx.clients.get(hx.c.id)!;
+    vi.mocked(client.createPullRequest).mockRejectedValueOnce(
+      new Error('boom'),
+    );
+    vi.mocked(client.updatePullRequestDescription).mockRejectedValueOnce(
+      new Error('nope'),
+    );
+    const err = await hx.h['tasks:finish'](hx.t.id, {
+      ...opts,
+      workspaces: [
+        { workspaceId: 'home', action: 'drop' as const },
+        ...hx.ids.map((id) => ({ workspaceId: id, action: 'pr' as const })),
+      ],
+    }).then(
+      () => null,
+      (e: unknown) => (e as Error).message,
+    );
+    expect(err).toContain('Pull request not created for api: boom');
+    expect(err).toContain(
+      'The pull request descriptions could not be linked: docs: nope',
+    );
+  });
+
   it('finishes without the PR for the failed row only', async () => {
     const hx = await multiHarness([{ name: 'api' }, { name: 'docs' }]);
     commitFile(hx.repos[0].wt, 'api.txt', 'a\n', 'API change');

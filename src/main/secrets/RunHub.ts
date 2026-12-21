@@ -8,7 +8,7 @@ import {
 import type { ShellieConfig } from '../../shared/types';
 import { errorMessage } from '../../shared/errors';
 import { sameToken } from '../tokens';
-import { UseRefused } from '../workspaces/useRepository';
+import { UseFailed, UseRefused } from '../workspaces/useRepository';
 import { argsRefusal, packageScripts, withScriptSeparator } from './runArgs';
 
 /** The name agents may not `shellie run`: tests run in their own shell (#319). */
@@ -75,7 +75,8 @@ export type RunBackend = {
   started?(spec: RunSpec): void;
   /**
    * `shellie use <repo>`: the task's worktree of the project's repository `asked` names, made when it has none.
-   * Progress lines go to `out`; a refusal rejects with one sentence (`UseRefused`).
+   * Progress lines go to `out`; a refusal rejects with one sentence (`UseRefused`), a use that
+   * failed part way with what to do (`UseFailed`).
    */
   useRepository?(
     taskId: string,
@@ -389,7 +390,7 @@ export class RunHub {
       return 0;
     } catch (e) {
       say(
-        e instanceof UseRefused
+        e instanceof UseRefused || e instanceof UseFailed
           ? e.message
           : 'Shellie could not use that repository',
       );

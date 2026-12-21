@@ -11,7 +11,8 @@ import { isInside, samePath } from '../paths';
 const WORKSPACES = 'workspaces';
 const PROJECT_MAX = 24;
 const REPOSITORY_MAX = 40;
-const TASK_MAX = 30;
+// Short: a Windows path holds the data folder, workspaces, the project, tasks, the task, the repository and its files.
+const TASK_MAX = 20;
 const TASK_REPOSITORY_MAX = 24;
 
 /** Names Windows refuses for a file or folder, also with an extension (`nul.txt`). */
@@ -69,7 +70,7 @@ function noTemporaryForms(s: string): string {
   return s.replace(/\.(fetching|worktrees)/g, '-$1');
 }
 
-/** A task folder's name from the task's slug: at most 30 characters, not one of `taken` (any casing). */
+/** A task folder's name from the task's slug: at most 20 characters, not one of `taken` (any casing). */
 export function taskFolderName(slugged: string, taken: Set<string>): string {
   return unique(
     noTemporaryForms(slug(slugged, TASK_MAX, 'task')),

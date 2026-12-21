@@ -128,7 +128,9 @@ export function renderTaskMd(
   repositories?: readonly BriefRepository[],
 ): string {
   const others = task.taskFolder
-    ? [USE_SENTENCE, '', ...repositoriesSection(repositories)]
+    ? repositories && repositories.length > 0
+      ? [USE_SENTENCE, '', ...repositoriesSection(repositories)]
+      : [USE_SENTENCE_NO_LIST, '']
     : [otherReposInstruction(task), ''];
   const lines =
     task.repoId === null
@@ -181,9 +183,16 @@ const noRepoLines = (task: Task, others: string[]): string[] => [
 const USE_SENTENCE =
   "Read other repositories at their folder below. To change one, run `shellie use <repo>`; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.";
 
-/** The start text's form of USE_SENTENCE: no backticks (the Windows start command quotes it), the list is in `file`. */
+/** USE_SENTENCE for a brief with no repositories listed: nothing is below. */
+const USE_SENTENCE_NO_LIST =
+  "To change another repository of the project, run `shellie use <repo>`; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.";
+
+/**
+ * The start text's form of USE_SENTENCE: no backticks or `<repo>` (the Windows start command's quoting drops them),
+ * the list is in `file`.
+ */
 const useInstruction = (file: string) =>
-  `Read other repositories at their folder listed in ${file}. To change one, run shellie use <repo>; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.`;
+  `Read other repositories at their folder listed in ${file}. To change one, run shellie use followed by the repository's name; it makes a worktree in this task's folder and prints its path. Never edit a repository's own folder or Shellie's clones.`;
 
 /** "## Repositories" of a task folder's brief, with its blank line after; nothing when no list is given. */
 function repositoriesSection(

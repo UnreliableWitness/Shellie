@@ -15,6 +15,7 @@ import {
 } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
 import { fieldOf, readShelliePages } from '../brain/project/pages';
+import { sameName } from '../projects/projectTracker';
 import { remotesOf, type RemoteReader } from '../projects/remotes';
 
 export type UseTarget = {
@@ -28,6 +29,9 @@ export type UseTarget = {
 
 /** A refusal of `shellie use`: one sentence, for the agent (exit code 1). */
 export class UseRefused extends Error {}
+
+/** A use that failed part way, such as a copy or setup step: its message tells the agent what to do (exit code 1). */
+export class UseFailed extends Error {}
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -115,6 +119,14 @@ export type ProjectRepositories = {
   relations: Map<string, string[]>;
 };
 
+/** The page identity whose repository has `name` (as `pageIdentityOf` reads it); null when none or several fit. */
+function pageByName(identities: Iterable<string>, name: string): string | null {
+  const found = [...identities].filter((i) =>
+    sameName(repositoryDisplayName(i), name),
+  );
+  return found.length === 1 ? found[0] : null;
+}
+
 /** What a repository page says that `shellie use` and the brief need. */
 type PageFacts = {
   stem: string;
@@ -181,15 +193,23 @@ export async function projectRepositories(d: {
     if (rels.length > 0) out.relations.set(repoId, rels);
   };
   const seen = new Set<string>();
-  for (const { repo, remote } of read) {
-    const identity = remote?.ok ? remote.identity : null;
+  // A folder that is gone (no remote read) comes after the folders that are here, so one of those wins its page.
+  const here = read.filter((x) => x.remote !== null);
+  const gone = read.filter((x) => x.remote === null);
+  for (const { repo, remote } of [...here, ...gone]) {
+    // A gone folder has no remote: its page is the one with its name, and it is listed with no path.
+    const identity = remote
+      ? remote.ok
+        ? remote.identity
+        : null
+      : pageByName(pages.keys(), repo.name);
     if (identity && seen.has(identity)) continue;
     if (identity) seen.add(identity);
     const page = identity ? pages.get(identity) : undefined;
     out.targets.push({
       repoId: repo.id,
       name: identity ? repositoryDisplayName(identity) : repo.name,
-      path: repo.path,
+      path: remote ? repo.path : '',
       role: page?.role ?? null,
     });
     if (page) {

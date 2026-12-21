@@ -118,6 +118,15 @@ describe('Use another folder', () => {
     ).toBeNull();
   });
 
+  it('is a bordered button, not a ghost one', async () => {
+    setup({});
+    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const button = within(card).getByRole('button', {
+      name: 'Use another folder for web',
+    });
+    expect(button.className).toBe('btn btn-sm');
+  });
+
   it('is not offered for a repository that is not here', async () => {
     setup({}, [notHere]);
     const card = await screen.findByRole('region', { name: 'Repository api' });

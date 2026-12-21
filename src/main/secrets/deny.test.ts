@@ -7,6 +7,8 @@ import {
   inWorktree,
   opencodeEditPermission,
   opencodePermission,
+  taskFolderCopyDenyRules,
+  taskFolderCopyTargets,
 } from './deny';
 
 describe('denyTargets', () => {
@@ -157,5 +159,42 @@ describe('opencodeEditPermission', () => {
       'C:/data/workspaces/p/repos/**': 'deny',
       '/home/me/api/**': 'deny',
     });
+  });
+});
+
+describe('taskFolderCopy', () => {
+  const entries = [
+    { path: '.env', dir: false },
+    { path: './config/local/', dir: true },
+    { path: 'a[1].json', dir: false },
+  ];
+
+  it('gives Claude a Read rule per entry in any folder of the task folder, a directory as /**', () => {
+    expect(taskFolderCopyDenyRules('/w/tasks/t 1', entries)).toEqual([
+      'Read(//w/tasks/t 1/*/.env)',
+      'Read(//w/tasks/t 1/*/config/local/**)',
+      'Read(//w/tasks/t 1/*/a\\[1\\].json)',
+    ]);
+    expect(taskFolderCopyDenyRules('C:\\w\\tasks\\t', entries)[0]).toBe(
+      'Read(//c/w/tasks/t/*/.env)',
+    );
+  });
+
+  it('gives OpenCode the same paths as read patterns on forward slashes', () => {
+    expect(taskFolderCopyTargets('C:\\w\\tasks\\t\\', entries)).toEqual([
+      'C:/w/tasks/t/*/.env',
+      'C:/w/tasks/t/*/config/local/**',
+      'C:/w/tasks/t/*/a[1].json',
+    ]);
+  });
+
+  it('skips an entry that leaves the worktree', () => {
+    const odd = [
+      { path: '../x', dir: false },
+      { path: '/etc/passwd', dir: false },
+      { path: '', dir: false },
+    ];
+    expect(taskFolderCopyTargets('/w/t', odd)).toEqual([]);
+    expect(taskFolderCopyDenyRules('/w/t', odd)).toEqual([]);
   });
 });

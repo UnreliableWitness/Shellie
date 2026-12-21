@@ -155,6 +155,27 @@ describe('briefRepositories', () => {
     ]);
   });
 
+  it('lists a registered folder that is gone once, as not on this computer', async () => {
+    const { task, deps } = project();
+    const repos = [
+      ...deps.repos,
+      { id: 'r-gone', name: 'gone', path: '/nowhere/gone', connectionId: 'c1' },
+    ] as Repo[];
+    const listed = await briefRepositories('c1', task, { ...deps, repos });
+    expect(listed.filter((r) => r.name === 'gone')).toEqual([
+      {
+        repoId: 'r-gone',
+        name: 'gone',
+        role: 'sample',
+        line: 'An old sample.',
+        relations: [],
+        readAt: '',
+        worktree: null,
+        commit: null,
+      },
+    ]);
+  });
+
   it('keeps the commit the task was first given when the clone moved on', async () => {
     const { api, task, deps } = project();
     const first = git(api, 'rev-parse', 'HEAD').trim();

@@ -8,7 +8,7 @@ import { TerminalManager } from '../services/TerminalManager';
 import type { PtyListeners } from '../terminalHost/client';
 import { LeakMatcher } from './LeakMatcher';
 import { RUN_EXIT, RunHub, type RunSpec, type RunTask } from './RunHub';
-import { UseRefused } from '../workspaces/useRepository';
+import { UseFailed, UseRefused } from '../workspaces/useRepository';
 
 const HOME = path.join(path.sep, 'w', 'app.worktrees', 'fix');
 const OTHER = path.join(path.sep, 'w', 'api.worktrees', 'fix');
@@ -695,6 +695,18 @@ describe('RunHub.use', () => {
     });
     expect((await run('api')).code).toBe(1);
     expect(text()).toBe('Fetch it in the Project view\n');
+  });
+
+  it('prints a use that failed part way as its message, leak filtered, with exit 1', async () => {
+    const { run, text } = make(async () => {
+      throw new UseFailed(
+        `The worktree of api is at /t/task/api, but copy failed: ${SECRET}. Run shellie use api again to finish it.`,
+      );
+    });
+    expect((await run('api')).code).toBe(1);
+    expect(text()).toBe(
+      'The worktree of api is at /t/task/api, but copy failed: [STRIPE_KEY]. Run shellie use api again to finish it.\n',
+    );
   });
 
   it('gives any other failure as a short plain sentence with exit 1', async () => {
