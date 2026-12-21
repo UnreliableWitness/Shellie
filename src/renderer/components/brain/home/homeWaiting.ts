@@ -1,0 +1,82 @@
+import type { BrainConflictRow } from '../../../../shared/brain';
+import { plural } from '../../../../shared/text';
+
+/** One line of what waits for the person, and where it is answered. */
+export type HomeWait = {
+  id: 'conflicts' | 'keeper' | 'ontology' | 'files' | 'limit';
+  text: string;
+  detail: string;
+  action: 'settle' | 'bots' | 'ontology' | 'add';
+  /** How many questions it holds; 0 for what is only told. */
+  questions: number;
+};
+
+/** What waits, in the order it is shown; what has nothing to say is left out. */
+export function homeWaiting({
+  conflicts,
+  proposals,
+  ontology,
+  files,
+  limit,
+}: {
+  conflicts: BrainConflictRow[];
+  /** Changes the Brain keeper suggests. */
+  proposals: number;
+  /** Whether an ontology proposal waits. */
+  ontology: boolean;
+  /** Files no job has read or is reading. */
+  files: number;
+  /** Whether today's limit stopped the queue. */
+  limit: boolean;
+}): HomeWait[] {
+  const rows: HomeWait[] = [];
+  if (conflicts.length > 0)
+    rows.push({
+      id: 'conflicts',
+      text:
+        conflicts.length === 1
+          ? 'Two of your documents disagree'
+          : `${conflicts.length} places where your documents disagree`,
+      detail:
+        (conflicts.length === 1 && conflicts[0].conflict?.question) ||
+        'Say which one is right',
+      action: 'settle',
+      questions: conflicts.length,
+    });
+  if (proposals > 0)
+    rows.push({
+      id: 'keeper',
+      text: `${plural(proposals, 'change')} suggested after finished work`,
+      detail: `Say yes or no to ${proposals === 1 ? 'it' : 'each'}`,
+      action: 'bots',
+      questions: proposals,
+    });
+  if (ontology)
+    rows.push({
+      id: 'ontology',
+      text: 'Shellie suggests what to keep track of',
+      detail: 'Say what fits your project',
+      action: 'ontology',
+      questions: 1,
+    });
+  if (files > 0)
+    rows.push({
+      id: 'files',
+      text: `${plural(files, 'file')} ${files === 1 ? 'is' : 'are'} not read yet`,
+      detail: `Have ${files === 1 ? 'it' : 'them'} read into pages`,
+      action: 'add',
+      questions: 0,
+    });
+  if (limit)
+    rows.push({
+      id: 'limit',
+      text: "Today's limit is reached. Shellie goes on tomorrow.",
+      detail: 'You can also let it go on now',
+      action: 'add',
+      questions: 0,
+    });
+  return rows;
+}
+
+export const questionCount = (rows: HomeWait[]): number =>
+  rows.reduce((n, r) => n + r.questions, 0);

@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import type { BrainConflictRow } from '../../../../shared/brain';
+import { homeWaiting, questionCount } from './homeWaiting';
+
+const conflict = (id: string, question?: string): BrainConflictRow => ({
+  id,
+  kind: 'contradiction',
+  page: 'wiki/returns.md',
+  detail: 'disagrees with wiki/terms.md',
+  at: '2026-12-01T10:00:00.000Z',
+  conflict: question
+    ? {
+        id,
+        question,
+        claims: {
+          a: { page: 'wiki/a.md', quote: '', source: null, date: null },
+          b: { page: 'wiki/b.md', quote: '', source: null, date: null },
+        },
+        suggestion: null,
+        reopens: null,
+      }
+    : null,
+});
+const NOTHING = {
+  conflicts: [],
+  proposals: 0,
+  ontology: false,
+  files: 0,
+  limit: false,
+};
+
+describe('homeWaiting', () => {
+  it('is empty when nothing waits', () => {
+    expect(homeWaiting(NOTHING)).toEqual([]);
+  });
+
+  it('lists what waits in one order, each with where it is answered', () => {
+    const rows = homeWaiting({
+      conflicts: [conflict('1'), conflict('2'), conflict('3')],
+      proposals: 2,
+      ontology: true,
+      files: 4,
+      limit: true,
+    });
+    expect(rows.map((r) => [r.id, r.text, r.action])).toEqual([
+      ['conflicts', '3 places where your documents disagree', 'settle'],
+      ['keeper', '2 changes suggested after finished work', 'bots'],
+      ['ontology', 'Shellie suggests what to keep track of', 'ontology'],
+      ['files', '4 files are not read yet', 'add'],
+      ['limit', "Today's limit is reached. Shellie goes on tomorrow.", 'add'],
+    ]);
+    // Three conflicts, two changes and a suggestion are for the person to answer; the rest is news.
+    expect(questionCount(rows)).toBe(6);
+  });
+
+  it('says one of each in the singular, and the question of the one conflict', () => {
+    const rows = homeWaiting({
+      ...NOTHING,
+      conflicts: [conflict('1', 'How long can a customer return an order?')],
+      proposals: 1,
+      files: 1,
+    });
+    expect(rows.map((r) => r.text)).toEqual([
+      'Two of your documents disagree',
+      '1 change suggested after finished work',
+      '1 file is not read yet',
+    ]);
+    expect(rows[0].detail).toBe('How long can a customer return an order?');
+  });
+
+  it('a conflict from before questions were written still says what to do', () => {
+    const [row] = homeWaiting({ ...NOTHING, conflicts: [conflict('1')] });
+    expect(row.detail).toBe('Say which one is right');
+  });
+});
