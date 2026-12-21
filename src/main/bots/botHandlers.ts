@@ -346,8 +346,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return { brain, ...pages };
   };
   /**
-   * Takes away the model and the limit of bots that are no longer in the brain. `before`: the settings from before
-   * the pages were read, so a bot that was added meanwhile keeps its own.
+   * Drops everything kept for bots that are no longer in the brain, the OK too: a bot that gets the same id later is
+   * another one. `before`: the settings from before the pages were read, so a bot added meanwhile keeps its own.
    */
   const dropGone = async (
     project: string,
@@ -360,19 +360,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ...pages.bots.map((b) => b.id),
       ...pages.broken.map((b) => b.id),
     ]);
-    const gone = new Set(
-      [...Object.keys(before.agents), ...Object.keys(before.limits)].filter(
-        (id) => !there.has(id),
-      ),
-    );
-    if (gone.size === 0) return;
-    const left = <T>(of: Record<string, T>): Record<string, T> =>
-      Object.fromEntries(Object.entries(of).filter(([id]) => !gone.has(id)));
-    await update(project, (s) => ({
-      ...s,
-      agents: left(s.agents),
-      limits: left(s.limits),
-    }));
+    const gone = [
+      before.agents,
+      before.limits,
+      before.accepted,
+      before.acceptedSince,
+    ]
+      .flatMap((kept) => Object.keys(kept))
+      .concat(before.off)
+      .filter((id) => !there.has(id));
+    if (gone.length === 0) return;
+    await update(project, (s) => gone.reduce(withoutBot, s));
   };
   /**
    * The number of the last choice of a model that was made, per bot (or the default): a test that was asked for
@@ -1192,6 +1190,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         broken.some((b) => b.id === ready.id)
       )
         throw new Error(BOT_REFUSALS.exists);
+      // Nothing kept for an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
+      await update(project, (s) => withoutBot(s, ready.id));
       // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
       await saveBot(writer(c), brain.dir, {
         id: ready.id,
@@ -1400,6 +1400,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const place = botsPlace(c);
       const next = await update(project, (s) => {
         // An earlier OK stays, unless it was given for another project than the connection points at now.
+        // Null, from before it was kept, counts as the same project on purpose.
         const same = s.onFor === null || s.onFor === place;
         return {
           ...s,

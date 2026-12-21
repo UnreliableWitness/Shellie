@@ -1012,14 +1012,17 @@ describe('an agent per bot', () => {
       reason: 'Choose',
     });
   });
-  it('a bot gone from the brain takes its model and limit with it, a broken page does not', async () => {
+  it('a bot gone from the brain takes everything kept for it with it, a broken page does not', async () => {
     fs.writeFileSync(path.join(brain!, 'bots/odd.md'), 'no bot');
     git(brain!, 'add', '-A');
     git(brain!, 'commit', '-m', 'odd');
     set({
       agents: { triage: MODEL, gone: MODEL, odd: MODEL, [NEW_BOT]: OTHER },
       limits: { gone: 5, odd: 6 },
-      accepted: { gone: 'x' },
+      // Each of these alone is enough to know a bot by.
+      accepted: { ticked: 'x', odd: 'y' },
+      acceptedSince: { dated: 'x', odd: 'y' },
+      off: ['stopped', 'odd'],
     });
     const v = await h()['bot:get'](P);
     expect(v.settings.agents).toEqual({
@@ -1030,14 +1033,47 @@ describe('an agent per bot', () => {
     expect(botsOf(all, P)).toMatchObject({
       agents: v.settings.agents,
       limits: { odd: 6 },
-      accepted: { gone: 'x' },
+      accepted: { odd: 'y' },
+      acceptedSince: { odd: 'y' },
+      off: ['odd'],
     });
     const before = changed;
     await h()['bot:get'](P);
     expect(changed).toBe(before);
   });
+  /** Triage is on here, and then a colleague removes its page; gives the page as it was. */
+  const removed = async () => {
+    tested();
+    await h()['bot:switchOn'](P, await seenAll());
+    const p = page('triage');
+    if (!p.ok) throw new Error('unreadable');
+    git(brain!, 'rm', '-q', 'bots/triage.md');
+    git(brain!, 'commit', '-q', '-m', 'removed');
+    return p.bot;
+  };
+  it('a bot a colleague removed and added again needs an OK again', async () => {
+    const bot = await removed();
+    expect((await h()['bot:get'](P)).bots).toEqual([]);
+    await saveBot(
+      { git: new GitClient(), person: { installId: 'x', name: 'Anna' } },
+      brain!,
+      bot,
+    );
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('needs-tick');
+  });
+  it('a bot added again here needs an OK again, also when nobody looked in between', async () => {
+    await removed();
+    await h()['bot:add'](P);
+    expect((await h()['bot:get'](P)).bots[0].state).toBe('needs-tick');
+  });
   it('a brain that cannot be read, or is not there, takes no choice away', async () => {
-    set({ agents: { triage: MODEL }, limits: { triage: 5 } });
+    set({
+      agents: { triage: MODEL },
+      limits: { triage: 5 },
+      accepted: { triage: botGrant('triage') },
+      acceptedSince: { triage: '2026-12-05T10:00:00.000Z' },
+      off: ['triage'],
+    });
     const kept = botsOf(all, P);
     // A new HEAD, so the pages are read again and not from the last time.
     git(brain!, 'commit', '--allow-empty', '-m', 'next');
