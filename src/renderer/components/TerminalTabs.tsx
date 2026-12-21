@@ -150,15 +150,18 @@ const VIEW_TABS: Record<
 };
 
 /**
- * The task's terminals per repository, in the order of its workspaces, for a task with more than one; a terminal of
- * no workspace still in the task goes with the home's. One workspace: one group without a name, in the task's order.
+ * The task's terminals per repository, in the order of its workspaces, for a task-folder task with more than one; a
+ * terminal of no workspace still in the task goes with the first. One workspace, or a task made before task folders:
+ * one group without a name, in the task's order.
  */
 export function tabGroups(
+  taskFolder: string | null,
   terminals: TerminalDef[],
   inTask: WorkspaceView[],
   named: { id: string; name: string }[],
 ): { id: string; name: string | null; terminals: TerminalDef[] }[] {
-  if (inTask.length < 2) return [{ id: 'all', name: null, terminals }];
+  if (!taskFolder || inTask.length < 2)
+    return [{ id: 'all', name: null, terminals }];
   const first = inTask[0].id;
   const of = (t: TerminalDef) => {
     const w = t.workspaceId ?? HOME_ID;
@@ -657,42 +660,46 @@ export const TerminalTabs = memo(function TerminalTabs({
                 <span className="mono">{task.workItem?.id ?? task.name}</span>
               </span>
             )}
-            {tabGroups(task.terminals, inTask, workspaces).map((g) => {
-              const tabs = g.terminals.map((t) => (
-                <ClosableTab
-                  key={t.id}
-                  selected={active === t.id}
-                  label={t.label}
-                  onSelect={() => setTab(task.id, t.id)}
-                  onClose={() => void closeTerminal(t.id)}
-                >
-                  {t.label}
-                  {(t.kind === 'shell' || t.kind === 'run') &&
-                    task.environment !== 'development' && (
-                      <span
-                        className={`tab-env tab-env-${task.environment}`}
-                      >{` · ${ENVIRONMENT_LABEL[task.environment]}`}</span>
+            {tabGroups(task.taskFolder, task.terminals, inTask, workspaces).map(
+              (g) => {
+                const tabs = g.terminals.map((t) => (
+                  <ClosableTab
+                    key={t.id}
+                    selected={active === t.id}
+                    label={t.label}
+                    onSelect={() => setTab(task.id, t.id)}
+                    onClose={() => void closeTerminal(t.id)}
+                  >
+                    {t.label}
+                    {(t.kind === 'shell' || t.kind === 'run') &&
+                      task.environment !== 'development' && (
+                        <span
+                          className={`tab-env tab-env-${task.environment}`}
+                        >{` · ${ENVIRONMENT_LABEL[task.environment]}`}</span>
+                      )}
+                    {attention[t.id] && (
+                      <AttentionDot entry={attention[t.id]} />
                     )}
-                  {attention[t.id] && <AttentionDot entry={attention[t.id]} />}
-                </ClosableTab>
-              ));
-              // One repository: the tabs as they always were. Several: each repository's under its name.
-              return g.name === null ? (
-                tabs
-              ) : (
-                <div
-                  key={g.id}
-                  role="group"
-                  aria-label={g.name}
-                  className="tab-group"
-                >
-                  <span className="tab-group-name" aria-hidden="true">
-                    {g.name}
-                  </span>
-                  <span className="tab-group-tabs">{tabs}</span>
-                </div>
-              );
-            })}
+                  </ClosableTab>
+                ));
+                // One repository: the tabs as they always were. Several: each repository's under its name.
+                return g.name === null ? (
+                  tabs
+                ) : (
+                  <div
+                    key={g.id}
+                    role="group"
+                    aria-label={g.name}
+                    className="tab-group"
+                  >
+                    <span className="tab-group-name" aria-hidden="true">
+                      {g.name}
+                    </span>
+                    <span className="tab-group-tabs">{tabs}</span>
+                  </div>
+                );
+              },
+            )}
             {views.map((v) => (
               <ClosableTab
                 key={v.id}

@@ -25,24 +25,34 @@ function PopMenu({
   trigger,
   className,
   disabled = false,
-  busy = false,
+  busy = null,
   onOpen,
+  itemsKey,
   children,
 }: {
   label: string;
   trigger: ReactNode;
   className?: string;
   disabled?: boolean;
-  busy?: boolean;
+  /** What it is doing now, shown and named in place of the label while it works. */
+  busy?: string | null;
   onOpen?: () => void;
+  /** Changes when items arrive after the menu opened, so the first one gets the focus then. */
+  itemsKey?: unknown;
   children: (close: () => void) => ReactNode;
 }) {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const open = at !== null;
+  useEffect(() => {
+    if (!open) return;
+    menu.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+      ?.focus();
+  }, [open, itemsKey]);
   useEffect(() => {
     if (!at) return;
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
       if (!menu.current?.contains(t) && !button.current?.contains(t))
@@ -62,10 +72,10 @@ function PopMenu({
         ref={button}
         type="button"
         className={className}
-        aria-label={label}
+        aria-label={busy ?? label}
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        aria-busy={busy || undefined}
+        aria-busy={busy ? true : undefined}
         disabled={disabled}
         onClick={() => {
           if (at) return setAt(null);
@@ -251,7 +261,8 @@ export function WorkspaceChips({ task }: { task: TaskView }) {
  */
 export function UseRepositoryMenu({ task }: { task: TaskView }) {
   const notify = useStore((s) => s.notify);
-  const [rows, setRows] = useState<ProjectRepository[] | null>(null);
+  // Null while it reads; 'failed' when the project's repositories could not be read.
+  const [rows, setRows] = useState<ProjectRepository[] | 'failed' | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   if (!task.taskFolder || task.status !== 'ready') return null;
   const load = () => {
@@ -259,7 +270,7 @@ export function UseRepositoryMenu({ task }: { task: TaskView }) {
     void tryInvoke(
       () => api().invoke('tasks:projectRepositories', task.id),
       notify,
-    ).then((list) => setRows(list ? list.filter((r) => !r.inTask) : []));
+    ).then((list) => setRows(list ? list.filter((r) => !r.inTask) : 'failed'));
   };
   const use = async (r: ProjectRepository) => {
     setAdding(r.name);
@@ -281,8 +292,9 @@ export function UseRepositoryMenu({ task }: { task: TaskView }) {
       label="Use another repository"
       className="btn btn-sm chip ws-chip"
       disabled={adding !== null}
-      busy={adding !== null}
+      busy={adding ? `Adding ${adding}${ELLIPSIS}` : null}
       onOpen={load}
+      itemsKey={rows}
       trigger={
         adding ? (
           `Adding ${adding}${ELLIPSIS}`
@@ -297,6 +309,10 @@ export function UseRepositoryMenu({ task }: { task: TaskView }) {
       {(close) =>
         rows === null ? (
           <div className="menu-note muted small">{`Reading the project${ELLIPSIS}`}</div>
+        ) : rows === 'failed' ? (
+          <div className="menu-note muted small">
+            Could not read the project&apos;s repositories.
+          </div>
         ) : rows.length === 0 ? (
           <div className="menu-note muted small">
             No other repositories in this project.

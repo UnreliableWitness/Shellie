@@ -2083,6 +2083,12 @@ describe('TaskScreen workspaces', () => {
             .map((m) => m.querySelector('.menu-title')?.textContent),
         ).toEqual(['api', 'docs', 'web']),
       );
+      // The first item that can be used has the focus once the list is in.
+      await waitFor(() =>
+        expect(
+          within(menu).getByRole('menuitem', { name: /api/ }),
+        ).toHaveFocus(),
+      );
       const docs = within(menu).getByRole('menuitem', { name: /docs/ });
       expect(docs).toBeDisabled();
       expect(docs).toHaveTextContent(
@@ -2102,17 +2108,38 @@ describe('TaskScreen workspaces', () => {
         ).toEqual(['a', 'r2']),
       );
       // Busy while it fetches, makes the worktree and runs setup.
-      const busy = screen.getByRole('button', {
-        name: 'Use another repository',
-      });
+      const busy = screen.getByRole('button', { name: /^Adding api/ });
       expect(busy).toBeDisabled();
-      expect(busy).toHaveTextContent('Adding api');
+      expect(busy).toHaveAttribute('aria-busy', 'true');
       act(() => finish({ path: '/data/x/api', already: false }));
       await waitFor(() =>
         expect(
           screen.getByRole('button', { name: 'Use another repository' }),
         ).toBeEnabled(),
       );
+    });
+
+    it('says so when the repositories cannot be read', async () => {
+      folderTask();
+      installFakeApi({
+        ...handlers,
+        'tasks:projectRepositories': () => {
+          throw new Error('boom');
+        },
+      });
+      render(<Shell />);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Use another repository' }),
+      );
+      const menu = await screen.findByRole('menu', {
+        name: 'Use another repository',
+      });
+      await waitFor(() =>
+        expect(menu).toHaveTextContent(
+          "Could not read the project's repositories.",
+        ),
+      );
+      expect(menu).not.toHaveTextContent('No other repositories');
     });
 
     it('shows a refusal as the chips show errors', async () => {
@@ -2150,12 +2177,35 @@ describe('TaskScreen workspaces', () => {
     });
   });
 
-  it('names the repository above each group of tabs when the task has two', () => {
+  const grouped = [
+    { id: 'c1', kind: 'claude' as const, label: 'Claude Code' },
+    {
+      id: 'r1',
+      kind: 'run' as const,
+      label: 'setup · api',
+      workspaceId: 'w1',
+    },
+    { id: 's1', kind: 'shell' as const, label: 'zsh' },
+  ];
+
+  it('keeps the tabs of a task made before task folders ungrouped, with two repositories', () => {
+    two();
+    useStore.setState({
+      tasks: [{ ...task, extraWorkspaces: [extra], terminals: grouped }],
+    });
+    installFakeApi(handlers);
+    render(<Shell />);
+    const row = screen.getByRole('tablist', { name: 'Terminals' });
+    expect(within(row).queryAllByRole('group')).toEqual([]);
+  });
+
+  it('names the repository above each group of tabs when a task-folder task has two', () => {
     two();
     useStore.setState({
       tasks: [
         {
           ...task,
+          taskFolder: '/data/workspaces/shop/tasks/a',
           extraWorkspaces: [extra],
           terminals: [
             { id: 'c1', kind: 'claude', label: 'Claude Code' },
