@@ -90,6 +90,9 @@ export const isProblemLine = (l: ReportLine): boolean =>
 export const isNotChecked = (l: ReportLine): boolean =>
   l.state === 'unknown' || l.state === 'unreachable';
 
+/** A `copy` entry Shellie keeps the file or folder of on this computer. */
+export type KeptEntry = { entry: string; folder: boolean };
+
 export type ReportSummary = {
   text: string;
   /** Whether the lines open by themselves: anything but "Ready". */

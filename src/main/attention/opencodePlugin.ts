@@ -71,13 +71,60 @@ export const ShellieAttention = async () => {
 const patterns = (v: unknown): Record<string, unknown> =>
   isRecord(v) ? v : typeof v === 'string' ? { '*': v } : {};
 
+/** `rules` with each of `globs` denied, after everything else. */
+const denyLast = (rules: unknown, globs: string[]) =>
+  globs.reduce<unknown>((r, g) => last(r, g, 'deny'), rules);
+
+/** The tools Shellie's own rules are for. */
+const TOOLS = ['read', 'edit', 'bash', 'external_directory'] as const;
+
+/** Whether a top-level key (it may hold `*` and `?`) is about `tool`. */
+const covers = (key: string, tool: string) =>
+  new RegExp(
+    `^${key
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.')}$`,
+    's',
+  ).test(tool);
+
+/**
+ * The developer's own `permission` with, for each of `TOOLS` it names, every later rule about that tool (`"*": "allow"`)
+ * inside the tool's own rules. OpenCode lets the last match win over all keys, so the tool can then move to the end
+ * (`toolsLast`) and still mean what the developer wrote.
+ */
+function settled(own: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...own };
+  const keys = Object.keys(own);
+  for (const tool of TOOLS) {
+    if (!(tool in own)) continue;
+    for (const key of keys.slice(keys.indexOf(tool) + 1))
+      if (covers(key, tool))
+        for (const [glob, action] of Object.entries(patterns(own[key])))
+          out[tool] = last(out[tool], glob, action as string);
+  }
+  return out;
+}
+
+/** `permission` with Shellie's tools last, so none of the developer's keys comes after a deny. */
+function toolsLast(permission: Record<string, unknown>) {
+  const out = { ...permission };
+  for (const tool of TOOLS)
+    if (tool in out) {
+      const rules = out[tool];
+      delete out[tool];
+      out[tool] = rules;
+    }
+  return out;
+}
+
 /** `permission` with the deny entries for the secret files added to `read` and `bash`. */
 function withDeny(own: Record<string, unknown>, paths: string[]) {
   const deny = opencodePermission(paths);
   return {
     ...own,
-    read: { ...patterns(own.read), ...deny.read },
-    bash: { ...patterns(own.bash), ...deny.bash },
+    read: denyLast(own.read, Object.keys(deny.read)),
+    bash: denyLast(own.bash, Object.keys(deny.bash)),
   };
 }
 
@@ -125,10 +172,7 @@ function withBrain(
     external_directory: last(permission.external_directory, glob, 'allow'),
     ...(editGlobs.length
       ? {
-          edit: editGlobs.reduce<unknown>(
-            (rules, g) => last(rules, g, 'deny'),
-            permission.edit,
-          ),
+          edit: denyLast(permission.edit, editGlobs),
         }
       : {}),
   };
@@ -179,11 +223,9 @@ function withFolders(
       ...secret.map(glob),
     ]),
   ];
-  const denyAll = (rules: unknown, patternsToDeny: string[]) =>
-    patternsToDeny.reduce<unknown>((r, g) => last(r, g, 'deny'), rules);
   return {
     ...permission,
-    external_directory: denyAll(
+    external_directory: denyLast(
       folders.read.reduce<unknown>(
         (rules, d) => last(rules, glob(d), 'allow'),
         permission.external_directory,
@@ -192,16 +234,13 @@ function withFolders(
     ),
     ...(secret.length
       ? {
-          read: denyAll(permission.read, readGlobs),
-          bash: denyAll(permission.bash, secret.flatMap(opencodeFolderBash)),
+          read: denyLast(permission.read, readGlobs),
+          bash: denyLast(permission.bash, secret.flatMap(opencodeFolderBash)),
         }
       : {}),
     ...(editGlobs.length
       ? {
-          edit: editGlobs.reduce<unknown>(
-            (rules, g) => last(rules, g, 'deny'),
-            permission.edit,
-          ),
+          edit: denyLast(permission.edit, editGlobs),
         }
       : {}),
   };
@@ -232,14 +271,12 @@ export function opencodeConfigContent(
 ): string | undefined {
   // The developer's own `permission`; a plain action ("allow") applies to every tool.
   const permission = (given: unknown) => {
-    const own = isRecord(given)
-      ? given
-      : typeof given === 'string'
-        ? { '*': given }
-        : {};
+    const own = settled(
+      isRecord(given) ? given : typeof given === 'string' ? { '*': given } : {},
+    );
     const denied = denyPaths.length > 0 ? withDeny(own, denyPaths) : own;
     const withB = brainDir ? withBrain(denied, brainDir, worktrees) : denied;
-    return folders ? withFolders(withB, folders, worktrees) : withB;
+    return toolsLast(folders ? withFolders(withB, folders, worktrees) : withB);
   };
   const extra = (config: {
     instructions?: unknown;

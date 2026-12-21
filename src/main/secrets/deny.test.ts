@@ -12,6 +12,16 @@ import {
   taskFolderCopyTargets,
 } from './deny';
 
+describe('taskFolderCopy rules read an entry as the copy does', () => {
+  it('drops empty and dot parts anywhere in it', () => {
+    const entry = [{ path: './conf//./a.json/', dir: false }];
+    expect(taskFolderCopyTargets('/t', entry)).toEqual(['/t/*/conf/a.json']);
+    expect(taskFolderCopyDenyRules('/t', entry)[0]).toBe(
+      'Read(//t/*/conf/a.json)',
+    );
+  });
+});
+
 describe('folderDenyRules', () => {
   it('keeps Claude from everything in a folder, also printed', () => {
     expect(folderDenyRules('/data/My App/local')).toEqual([

@@ -2306,6 +2306,31 @@ describe('handlers: task folders (project step 3)', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it('keeps agents out of the clones’ own copied files, and from a file or a folder while Shellie does not know which', async () => {
+    const { hx, root, c, create, settings, envCtx } = await agentSetup();
+    const repos = path.join(root, 'workspaces', 'shellie', 'repos');
+    mkdirSync(repos, { recursive: true });
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [.env, tracked.txt]\n');
+    commitFile(api, 'tracked.txt', 'x\n');
+    git(repos, 'clone', '-q', api, 'api');
+    await hx.services.repos.addManaged(path.join(repos, 'api'), c.id);
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1)!;
+    for (const folder of [t.taskFolder!, repos])
+      for (const dir of [false, true]) {
+        const env = [{ path: '.env', dir }];
+        expect(settings.at(-1)!.deny).toEqual(
+          expect.arrayContaining(taskFolderCopyDenyRules(folder, env)),
+        );
+        expect(oc.denyPaths).toEqual(
+          expect.arrayContaining(taskFolderCopyTargets(folder, env)),
+        );
+      }
+    expect(oc.denyPaths!.some((p) => p.includes('tracked.txt'))).toBe(false);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it('a folder entry kept only in the local folder is denied as a folder', async () => {
     const { hx, root, c, create, settings } = await agentSetup();
     const project = path.join(root, 'workspaces', 'shellie');

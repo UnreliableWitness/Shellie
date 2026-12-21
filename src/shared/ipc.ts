@@ -26,7 +26,7 @@ import type {
 } from './brain';
 import type { BrainUse } from './brainUse';
 import type { FetchState } from './projectFetch';
-import type { ProjectReport } from './projectReport';
+import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
 import type { AskOutcome, AskThread } from './brainAsk';
 import type {
@@ -1346,12 +1346,19 @@ export type Channels = {
   /**
    * Asks the person for the file or folder of a `copy` entry a repository Shellie keeps still needs, and keeps a copy of
    * it on this computer for the repository's tasks. Main opens the picker and reads the choice: no path or content
-   * reaches the window. Null when cancelled; `links`: the links inside a chosen folder that were left out.
+   * reaches the window. `replace`: another one takes the place of the one that is kept. Null when cancelled; `links`: the links inside a chosen folder that were left out.
    */
   'project:chooseLocalFile': {
-    args: [repoId: string, entry: string, kind: 'file' | 'folder'];
+    args: [
+      repoId: string,
+      entry: string,
+      kind: 'file' | 'folder',
+      replace?: boolean,
+    ];
     result: { ok: true; links: number } | { ok: false; reason: string } | null;
   };
+  /** The `copy` entries of a repository Shellie keeps whose file or folder it holds on this computer. Names only. */
+  'project:keptFiles': { args: [repoId: string]; result: KeptEntry[] };
   /** Where each repository asked for since the app started is, by identity. */
   'project:fetchStates': {
     args: [connectionId: string];

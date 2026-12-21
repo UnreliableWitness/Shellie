@@ -161,6 +161,7 @@ describe('project:chooseLocalFile', () => {
     });
     return {
       choose: t.handlers['project:chooseLocalFile'],
+      keptOf: t.handlers['project:keptFiles'],
       kept: path.join(root, 'workspaces', 'shop', 'local', 'api', '.env'),
       asked,
       changed: () => changed,
@@ -177,6 +178,21 @@ describe('project:chooseLocalFile', () => {
     expect(t.asked).toEqual([
       { kind: 'file', entry: '.env', name: 'api', from: '/code/api' },
     ]);
+    expect(t.changed()).toBe(1);
+  });
+
+  it('replaces a kept one only when asked to, and lists what is kept', async () => {
+    const t = choosing({ copy: ['.env', 'gone'] });
+    expect(await t.keptOf('r1')).toEqual([]);
+    mkdirSync(path.dirname(t.kept), { recursive: true });
+    writeFileSync(t.kept, 'OLD');
+    expect(await t.keptOf('r1')).toEqual([{ entry: '.env', folder: false }]);
+    expect(await t.keptOf('gone')).toEqual([]);
+    expect(await t.choose('r1', '.env', 'file')).toMatchObject({ ok: false });
+    expect(await t.choose('r1', '.env', 'file', true)).toMatchObject({
+      ok: true,
+    });
+    expect(readFileSync(t.kept, 'utf8')).toBe('SECRET=1');
     expect(t.changed()).toBe(1);
   });
 

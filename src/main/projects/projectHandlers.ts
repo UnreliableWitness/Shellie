@@ -23,7 +23,8 @@ import { readRemote, REMOTE_READS_AT_ONCE, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import type { ProjectReports } from './projectReport';
-import { entrySegments, keepChosen, localFilesOf } from './localFiles';
+import { entrySegments } from '../copyEntry';
+import { keepChosen, keptEntries, localFilesOf } from './localFiles';
 import { isInsideWorkspaces } from './projectFolder';
 import { openTasksRefusal } from './repoRemoval';
 import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
@@ -236,7 +237,13 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       d.commands
         ? acceptReviewed(d.commands, repoId, seen)
         : { ok: false, reason: NO_ACCEPT },
-    'project:chooseLocalFile': async (repoId, entry, kind) => {
+    'project:keptFiles': async (repoId) => {
+      const l = d.localFiles;
+      const repo = l?.repo(IdSchema.parse(repoId));
+      if (!l || !repo || !localFilesOf(repo)) return [];
+      return forCard(async () => keptEntries(repo, await l.copy(repo)));
+    },
+    'project:chooseLocalFile': async (repoId, entry, kind, replace) => {
       const l = d.localFiles;
       const no = (reason: string) => ({ ok: false as const, reason });
       if (!l) return no(NO_FILES);
@@ -266,7 +273,9 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       // Removed or pointed at another folder while the picker was open.
       if (localOf() !== local)
         return no('Shellie does not keep this repository here.');
-      const kept = await keepChosen(local, asked, chosen);
+      const kept = await keepChosen(local, asked, chosen, {
+        replace: replace === true,
+      });
       if (kept.ok) l.changed();
       return kept;
     },
@@ -314,6 +323,7 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:settings': async () => null,
     'project:commands': async () => null,
     'project:acceptCommands': async () => ({ ok: false, reason: NO_ACCEPT }),
+    'project:keptFiles': async () => [],
     'project:chooseLocalFile': async () => ({ ok: false, reason: NO_FILES }),
     'project:moveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     'project:saveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),

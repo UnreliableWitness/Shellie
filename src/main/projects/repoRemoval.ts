@@ -13,7 +13,12 @@ import { activeWorkspaces, usesRepo } from '../../shared/workspaces';
 import { removeTree } from '../fsRetry';
 import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
-import { keptFiles, localFilesOf, removeKept } from './localFiles';
+import {
+  isKeptFolder,
+  keptFiles,
+  localFilesOf,
+  removeKept,
+} from './localFiles';
 import { isInsideWorkspaces } from './projectFolder';
 import { seenRefusal, workAtRisk, type ShownWork } from './workAtRisk';
 
@@ -179,14 +184,20 @@ export async function removeWorktreeFolder(
   await removeTree(real);
 }
 
-/** Deletes the local files kept for a clone (`localFilesOf`), only inside the workspaces folder. */
+/**
+ * Deletes the local files kept for a clone (`localFilesOf`), only inside the workspaces folder, compared as the disk
+ * has it now. Nothing there, or a link in its place: nothing happens.
+ */
 export async function removeLocalFiles(
   root: string,
-  repo: Pick<Repo, 'managed' | 'path'>,
+  repo: Pick<Repo, 'name' | 'managed' | 'path'>,
 ): Promise<void> {
   const local = localFilesOf(repo);
-  if (!local) return;
+  if (!local || !(await isKeptFolder(local))) return;
   const realRoot = await fs.realpath(root).catch(() => root);
-  if (isInsideWorkspaces(root, local) || isInsideWorkspaces(realRoot, local))
-    await removeKept(local);
+  if (!isInsideWorkspaces(realRoot, await fs.realpath(local)))
+    throw new Error(
+      `The local files of ${repo.name} are outside Shellie's workspaces folder; they are left as they are`,
+    );
+  await removeKept(local);
 }

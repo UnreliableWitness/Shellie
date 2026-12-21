@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { SetupEvent, SetupStepDef } from '../../shared/types';
 import { pathExists } from '../fsRetry';
 import { isInside } from '../paths';
-import { copyKept, isKeptFolder, linkInTheWay } from '../projects/localFiles';
+import { entrySegments } from '../copyEntry';
+import { copyKept, linkInWorktree, sourceOf } from '../projects/localFiles';
 import type { Command, Platform } from '../platform/Platform';
 import { GitAuthError, type GitClient } from './GitClient';
 import { nodeModulesMatch } from './nodeModules';
@@ -42,7 +43,7 @@ export type SetupPlan = {
   copy: string[];
   /** Also copy untracked agent config files (see AGENT_CONFIG_PATHS). */
   copyAgentConfig?: boolean;
-  /** Where Shellie keeps a clone's local files (`localFilesOf`): copies come from there, not from `repoPath`. */
+  /** Where Shellie keeps a clone's local files (`localFilesOf`): copies come from there, and from `repoPath` for what it lacks. */
   localFiles?: string | null;
   /** Run in the task's Setup tab once the terminals start, not by the setup itself. */
   commands: string[];
@@ -776,11 +777,21 @@ export class SetupRunner {
   ): Promise<{ copied: { files: number; bytes: number } }> {
     const names = w.repoId ? this.strippedNames(w.repoId) : [];
     const copied = { files: 0, bytes: 0 };
-    for (const rel of copy) {
+    // For a clone, a folder before what is inside it: the folder may come from the clone, a file in it from what is kept.
+    const depth = (rel: string) => entrySegments(rel)?.length ?? 0;
+    const entries = w.localFiles
+      ? [...copy].sort((a, b) => depth(a) - depth(b))
+      : copy;
+    for (const rel of entries) {
       const started = Date.now();
       let dest: string | null;
       if (w.localFiles) {
-        const kept = await copyKept(w.localFiles, rel, w.worktreePath);
+        const kept = await copyKept(
+          w.localFiles,
+          w.repoPath,
+          rel,
+          w.worktreePath,
+        );
         if (kept.state !== 'copied') {
           log(`skipped ${rel} (${NOT_KEPT[kept.state]})`);
           continue;
@@ -818,15 +829,13 @@ export class SetupRunner {
 
   /**
    * Copies agent config files the main checkout has but git does not track (tracked ones reach the worktree through
-   * git); for a clone Shellie keeps, those in its local folder. Symlinks are never followed, and an existing file in
+   * git); for a clone Shellie keeps, each from its local folder when that has it. Symlinks are never followed, and an existing file in
    * the worktree is kept.
    */
   private async copyAgentConfigFiles(
     w: { repoPath: string; worktreePath: string; localFiles?: string | null },
     log: (l: string) => void,
   ): Promise<void> {
-    if (w.localFiles && !(await isKeptFolder(w.localFiles))) return;
-    const from = w.localFiles ?? w.repoPath;
     const tracked = new Set(
       (
         await this.git.run(w.repoPath, [
@@ -839,7 +848,7 @@ export class SetupRunner {
         .split('\0')
         .filter(Boolean),
     );
-    const visit = async (rel: string): Promise<void> => {
+    const visit = async (rel: string, from: string): Promise<void> => {
       const src = path.join(from, rel);
       const dest = path.join(w.worktreePath, rel);
       let st;
@@ -853,7 +862,8 @@ export class SetupRunner {
         return;
       }
       if (st.isDirectory()) {
-        for (const name of await fs.readdir(src)) await visit(`${rel}/${name}`);
+        for (const name of await fs.readdir(src))
+          await visit(`${rel}/${name}`, from);
         return;
       }
       if (!st.isFile() || tracked.has(rel) || (await pathExists(dest))) return;
@@ -862,12 +872,15 @@ export class SetupRunner {
       log(`copied ${rel} (agent config)`);
     };
     for (const rel of AGENT_CONFIG_PATHS)
-      if (
-        w.localFiles &&
-        (await linkInTheWay(w.localFiles, rel, w.worktreePath))
-      )
-        log(`skipped ${rel} (${NOT_KEPT.link})`);
-      else await visit(rel);
+      if (w.localFiles) {
+        const source = await sourceOf(w.localFiles, w.repoPath, rel);
+        const linked =
+          source.state === 'link' ||
+          (source.state === 'found' &&
+            (await linkInWorktree(w.worktreePath, rel)));
+        if (linked) log(`skipped ${rel} (${NOT_KEPT.link})`);
+        else if (source.state === 'found') await visit(rel, source.base);
+      } else await visit(rel, w.repoPath);
   }
 
   /**

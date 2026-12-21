@@ -15,8 +15,8 @@ import type { SecretStore } from './SecretStore';
 type StatusDeps = {
   repoId: string;
   repoPath: string;
-  /** Where those copies come from when that is not `repoPath`: the local folder of a clone Shellie keeps. */
-  copyFrom?: string | null;
+  /** The folder an entry comes from when that may not be `repoPath`: for a clone Shellie keeps, `rootOf`. */
+  rootOf?: (entry: string) => Promise<string>;
   /** The repo's `copy:` entries (files or folders). */
   copy: string[];
   store: SecretStore;
@@ -81,8 +81,8 @@ export async function holding(
   copy: string[],
   names: string[],
   tracked: Set<string>,
+  held = new Set<string>(),
 ): Promise<{ files: string[]; count: number }> {
-  const held = new Set<string>();
   const files = await walk(root, copy, tracked, async (abs, _rel, kind) => {
     const text = await fs.readFile(abs, 'utf8');
     let any = false;
@@ -94,6 +94,31 @@ export async function holding(
     return any;
   });
   return { files, count: held.size };
+}
+
+/** `holding` with each entry read where its copies come from; git tracks nothing outside the repository. */
+export async function holdingSources(
+  repoPath: string,
+  rootOf: ((entry: string) => Promise<string>) | undefined,
+  copy: string[],
+  names: string[],
+  tracked: Set<string>,
+): Promise<{ files: string[]; count: number }> {
+  if (!rootOf) return holding(repoPath, copy, names, tracked);
+  const held = new Set<string>();
+  const files = new Set<string>();
+  for (const entry of copy) {
+    const root = await rootOf(entry);
+    const r = await holding(
+      root,
+      [entry],
+      names,
+      root === repoPath ? tracked : new Set(),
+      held,
+    );
+    r.files.forEach((f) => files.add(f));
+  }
+  return { files: [...files], count: held.size };
 }
 
 /**
@@ -188,12 +213,12 @@ export async function computeStatus(deps: StatusDeps): Promise<SecretsStatus> {
   const tracked = await trackedIn(deps.git, deps.repoPath);
   let unchecked = tracked === null;
   if (tracked) {
-    const copied = await holding(
-      deps.copyFrom ?? deps.repoPath,
+    const copied = await holdingSources(
+      deps.repoPath,
+      deps.rootOf,
       deps.copy,
       names,
-      // What git tracks in the clone says nothing about the files kept beside it.
-      deps.copyFrom ? new Set() : tracked,
+      tracked,
     );
     if (copied.files.length > 0)
       reasons.push({ kind: 'copy', files: copied.files, count: copied.count });

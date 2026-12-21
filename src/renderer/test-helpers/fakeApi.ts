@@ -257,6 +257,7 @@ const defaults: FakeHandlers = {
   'project:commands': () => null,
   'project:acceptCommands': () => ({ ok: true }),
   'project:chooseLocalFile': () => null,
+  'project:keptFiles': () => [],
   'project:moveSettings': () => ({ ok: true }),
   'project:saveSettings': () => ({ ok: true }),
   'repos:removeCheck': () => ({

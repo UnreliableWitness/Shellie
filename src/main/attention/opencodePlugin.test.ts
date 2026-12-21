@@ -482,6 +482,46 @@ describe('opencodeConfigContent task folder', () => {
     expect(c.permission.bash).toMatchObject({ 'cat /d/p/local/*': 'deny' });
   });
 
+  it.each([
+    [{ read: 'ask', bash: { 'rm *': 'ask' }, '*': 'allow' }, 'allow'],
+    [{ read: 'allow', '*': 'ask' }, 'ask'],
+  ])(
+    'puts its rules last at the top level, and a rule after the developer’s own still counts',
+    (own, base) => {
+      const c = JSON.parse(
+        opencodeConfigContent(
+          JSON.stringify({ permission: { edit: 'ask', ...own } }),
+          null,
+          undefined,
+          ['.env'],
+          undefined,
+          ['/d/p/tasks/t1/web'],
+          undefined,
+          { ...folders, denyRead: ['/d/p/local'] },
+        )!,
+      );
+      expect(Object.keys(c.permission)).toEqual([
+        '*',
+        'read',
+        'edit',
+        'bash',
+        'external_directory',
+      ]);
+      for (const k of ['read', 'edit', 'bash', 'external_directory']) {
+        const rules = Object.entries(c.permission[k]);
+        // What the developer's order gave the tool, then only Shellie's.
+        const star = rules.findIndex(([p]) => p === '*');
+        if (k in own || k === 'edit') expect(rules[star]).toEqual(['*', base]);
+        expect(
+          rules
+            .slice(star + 1)
+            .every(([, a]) => a !== base || k === 'external_directory'),
+        ).toBe(true);
+        expect(rules.at(-1)![1]).toBe('deny');
+      }
+    },
+  );
+
   it('writes Windows folders with forward slashes', () => {
     const c = JSON.parse(
       opencodeConfigContent(

@@ -36,6 +36,7 @@ import { takeOfferRead } from './ProjectOffer';
 import { ProjectCard } from './ProjectCard';
 import { RepositoryFetch } from './RepositoryFetch';
 import { RepositorySettingsSection } from './RepositorySettingsSection';
+import { KeptLocalFiles } from './KeptLocalFiles';
 import { UseAnotherFolder } from './UseAnotherFolder';
 import { ProjectComputer } from './ProjectComputer';
 import {
@@ -850,7 +851,14 @@ export function BrainProject({
             fetch={fetchFor(raw, r.name, out)}
             folder={
               r.repoId && r.here !== 'not-here' ? (
-                <UseAnotherFolder repoId={r.repoId} name={r.name} />
+                <>
+                  <UseAnotherFolder repoId={r.repoId} name={r.name} />
+                  <KeptLocalFiles
+                    repoId={r.repoId}
+                    name={r.name}
+                    hidden={hidden}
+                  />
+                </>
               ) : undefined
             }
             settings={

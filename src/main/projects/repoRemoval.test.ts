@@ -3,7 +3,9 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -18,6 +20,7 @@ import {
   inUse,
   openTasksRefusal,
   removalCheck,
+  removeLocalFiles,
   removeWorktreeFolder,
   type RemovalDeps,
 } from './repoRemoval';
@@ -456,6 +459,26 @@ describe('removalCheck', () => {
       ),
     ).toBeNull();
   });
+});
+
+describe('removeLocalFiles', () => {
+  it.skipIf(process.platform === 'win32')(
+    'deletes nothing when the project folder leads outside the workspaces folder',
+    async () => {
+      const { root, folder, repo } = fetched();
+      const project = path.dirname(path.dirname(folder));
+      const outside = path.join(root, 'outside');
+      renameSync(project, outside);
+      symlinkSync(outside, project);
+      const kept = path.join(outside, 'local', 'api', '.env');
+      mkdirSync(path.dirname(kept), { recursive: true });
+      writeFileSync(kept, 'x');
+      await expect(removeLocalFiles(root, repo)).rejects.toThrow(
+        /outside Shellie's workspaces folder/,
+      );
+      expect(existsSync(kept)).toBe(true);
+    },
+  );
 });
 
 describe('removeWorktreeFolder', () => {

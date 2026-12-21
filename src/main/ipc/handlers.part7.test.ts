@@ -777,6 +777,14 @@ describe('handlers: the local files of a clone Shellie keeps', () => {
     expect(await entry()).toMatchObject({ state: 'holdsSecrets' });
     rmSync(path.join(local, '.env'));
     expect(await entry()).toMatchObject({ path: '.env', state: 'missing' });
+    // The clone's own file, when nothing is kept.
+    writeFileSync(path.join(clone, '.env'), 'KEPT=longer');
+    expect(await entry()).toMatchObject({ state: 'holdsSecrets', size: 11 });
+    expect((await hx.h['secrets:status'](apiRepo.id)).reasons).toContainEqual({
+      kind: 'copy',
+      files: ['.env'],
+      count: 1,
+    });
   });
 
   it('the removal question names them, refuses new ones, and deletes them once confirmed', async () => {

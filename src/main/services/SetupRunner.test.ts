@@ -698,7 +698,8 @@ describe('a clone Shellie keeps: copies come from its local folder', () => {
     expect(read('.env')).toBe('KEPT=1\n');
     expect(read('conf/a.json')).toBe('{}');
     expect(read('opencode.json')).toBe('KEPT');
-    expect(existsSync(path.join(p.worktreePath, '.mcp.json'))).toBe(false);
+    // Nothing kept for this one: the clone's own, put there by hand.
+    expect(read('.mcp.json')).toBe('IN THE CLONE');
     const log = logOf(events);
     expect(log).toContain(
       'skipped gone.txt (not on this computer yet, choose it in the Project view)',

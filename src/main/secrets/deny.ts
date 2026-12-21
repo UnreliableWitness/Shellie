@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { entryParts } from '../copyEntry';
 import type { DiscoveredFile } from './discover';
 
 /**
@@ -129,26 +130,16 @@ export const opencodeFolderBash = (folder: string): string[] =>
 /** A `copy:` entry of a repository's `.shellie.yml`; `dir` when it is a folder. */
 export type CopyEntry = { path: string; dir: boolean };
 
-/** An entry inside a worktree on forward slashes, without `./` or a trailing slash; null when it leaves the worktree. */
-const insideEntry = (entry: string): string | null => {
-  const p = entry
-    .replace(/\\/g, '/')
-    .replace(/^(\.\/)+/, '')
-    .replace(/\/+$/, '');
-  if (!p || isAbsolute(p) || p.split('/').includes('..')) return null;
-  return p;
-};
-
 /** Each usable entry with its glob suffix. */
 const copyBodies = (entries: CopyEntry[]) =>
   entries.flatMap((e) => {
-    const p = insideEntry(e.path);
+    const p = entryParts(e.path)?.join('/');
     return p ? [{ p, dir: e.dir }] : [];
   });
 
 /**
- * Claude Code `Read` deny rules for the files `shellie use` copies into a worktree of a task folder, set at a tab's
- * start: `//<taskFolder>/*\/<entry>` (a folder with `/**`), so a worktree made later is covered. A file also gets
+ * Claude Code `Read` deny rules for the files `shellie use` copies into a worktree of a task folder, or that a clone in a
+ * `repos` folder has itself, set at a tab's start: `//<taskFolder>/*\/<entry>` (a folder with `/**`), so a worktree made later is covered. A file also gets
  * the print-command rules.
  */
 export function taskFolderCopyDenyRules(

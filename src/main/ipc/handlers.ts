@@ -49,7 +49,7 @@ import {
   cleanAll,
   cleanWorktree,
   computeStatus,
-  holding,
+  holdingSources,
   storedNames,
   trackedIn,
 } from '../secrets/status';
@@ -416,7 +416,8 @@ import {
   removeWorktreeFolder,
   type RemovalDeps,
 } from '../projects/repoRemoval';
-import { localFilesOf } from '../projects/localFiles';
+import { entryParts } from '../copyEntry';
+import { localFilesOf, rootOf } from '../projects/localFiles';
 import { ShownWork } from '../projects/workAtRisk';
 
 export type Services = {
@@ -1948,32 +1949,32 @@ export function createHandlers(s: Services): Handlers {
   const LS_FILES_LIMIT_MS = 10_000;
   /**
    * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
-   * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
+   * is kept from them in a worktree `shellie use` makes after it started, and in a clone that has its own (`copyRoots`).
+   * An entry any of those repositories tracks
    * is left out. Empty for a task made before task folders.
    */
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
-    const isFolder = (p: string) =>
-      fs.stat(p).then(
-        (st) => st.isDirectory(),
-        () => false,
+    /** The kinds an entry may have: both while nothing is there to tell. */
+    const kindsOf = async (r: Repo, entry: string): Promise<boolean[]> => {
+      if (/[\\/]$/.test(entry)) return [true];
+      const at = path.join(await rootOf(r, entry), entry);
+      return fs.stat(at).then(
+        (st) => [st.isDirectory()],
+        () => [false, true],
       );
+    };
     const lists = await Promise.all(
       taskFolderRepos(task).map(async (r) =>
         Promise.all(
-          (await copyOf(r.path)).map(async (entry) => ({
-            path: entry,
-            dir:
-              /[\\/]$/.test(entry) ||
-              (await isFolder(path.join(r.path, entry))) ||
-              // A clone Shellie keeps never has it: its local folder does.
-              (await isFolder(path.join(localFilesOf(r) ?? r.path, entry))),
-          })),
+          (await copyOf(r.path)).map(async (entry) =>
+            (await kindsOf(r, entry)).map((dir) => ({ path: entry, dir })),
+          ),
         ),
       ),
     );
     const seen = new Set<string>();
-    const entries = lists.flat().filter((e) => {
+    const entries = lists.flat(2).filter((e) => {
       const key = `${e.dir}:${e.path}`;
       if (seen.has(key)) return false;
       seen.add(key);
@@ -2001,16 +2002,30 @@ export function createHandlers(s: Services): Handlers {
       ),
     );
     const files = tracked.flat();
-    const norm = (p: string) =>
-      p
-        .replace(/\\/g, '/')
-        .replace(/^(\.\/)+/, '')
-        .replace(/\/+$/, '');
     return entries.filter((e) => {
-      const p = norm(e.path);
+      const p = entryParts(e.path)?.join('/');
       return !files.some((f) => f === p || f.startsWith(`${p}/`));
     });
   };
+
+  /** The project folders of a task folder: its own, and those of other projects' clones the task works in; real too. */
+  const projectFoldersOf = (task: Task): string[] => [
+    ...new Set(
+      [
+        path.dirname(path.dirname(task.taskFolder!)),
+        ...taskFolderRepos(task).flatMap((r) => {
+          const local = localFilesOf(r);
+          return local ? [path.dirname(path.dirname(local))] : [];
+        }),
+      ].flatMap((p) => folderPaths(p)),
+    ),
+  ];
+
+  /** The folders whose subfolders may hold copied files: the task folder's worktrees, and the projects' clones. */
+  const copyRoots = (task: Task): string[] => [
+    task.taskFolder!,
+    ...projectFoldersOf(task).map((p) => path.join(p, 'repos')),
+  ];
 
   /**
    * What the agents of a task in a task folder may read and edit; null for a task made before task folders. They
@@ -2025,23 +2040,11 @@ export function createHandlers(s: Services): Handlers {
   ): { read: string[]; denyEdit: string[]; denyRead: string[] } | null => {
     const folder = task.taskFolder;
     if (!folder) return null;
-    const repos = taskFolderRepos(task);
-    const own = repos.map((r) => r.path);
+    const own = taskFolderRepos(task).map((r) => r.path);
     const unique = (list: string[]) =>
       list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
     const project = path.dirname(path.dirname(folder));
-    const denyRead = unique(
-      [
-        project,
-        ...repos.flatMap((r) => {
-          const local = localFilesOf(r);
-          return local ? [path.dirname(path.dirname(local))] : [];
-        }),
-      ]
-        // Its real path too: agents ask with either.
-        .flatMap(folderPaths)
-        .map((p) => path.join(p, 'local')),
-    );
+    const denyRead = projectFoldersOf(task).map((p) => path.join(p, 'local'));
     const readOnly = unique([path.join(project, 'repos'), ...own]).filter(
       (d) => !isInside(d, folder),
     );
@@ -2096,7 +2099,9 @@ export function createHandlers(s: Services): Handlers {
             ? {
                 deny: [
                   ...deny,
-                  ...taskFolderCopyDenyRules(task.taskFolder!, copyEntries),
+                  ...copyRoots(task).flatMap((f) =>
+                    taskFolderCopyDenyRules(f, copyEntries),
+                  ),
                   ...folders.denyRead.flatMap(folderDenyRules),
                   ...editDenyRulesFor(folders.denyEdit),
                 ],
@@ -2358,7 +2363,9 @@ export function createHandlers(s: Services): Handlers {
       const denyPaths = [
         ...(secrets.denyPaths ?? []),
         ...(folders && secrets.copyEntries
-          ? taskFolderCopyTargets(task.taskFolder!, secrets.copyEntries)
+          ? copyRoots(task).flatMap((f) =>
+              taskFolderCopyTargets(f, secrets.copyEntries!),
+            )
           : []),
       ];
       started = s.terminals.spawn({
@@ -6466,7 +6473,7 @@ export function createHandlers(s: Services): Handlers {
         return computeStatus({
           repoId,
           repoPath: repo.path,
-          copyFrom: localFilesOf(repo),
+          rootOf: (entry) => rootOf(repo, entry),
           copy: await copyOf(repo.path),
           store: s.secrets,
           git: s.git,
@@ -6722,19 +6729,19 @@ export function createHandlers(s: Services): Handlers {
       const repo = s.repos.find(repoId);
       if (!repo) return { entries: [], suggestions: [] };
       const copy = await copyOf(repo.path);
-      const copyFrom = localFilesOf(repo);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,
-        copyFrom,
+        rootOf: (entry) => rootOf(repo, entry),
         secretFiles: async (repoPath) => {
           const tracked = await trackedIn(s.git, repoPath);
           if (!tracked) return [];
           return (
-            await holding(
-              copyFrom ?? repoPath,
+            await holdingSources(
+              repoPath,
+              (entry) => rootOf(repo, entry),
               copy,
               storedNames(s.secrets, repoId),
-              copyFrom ? new Set() : tracked,
+              tracked,
             )
           ).files;
         },
@@ -6750,15 +6757,9 @@ export function createHandlers(s: Services): Handlers {
     },
     'repos:reveal': async (repoId, rel) => {
       const repo = s.repos.get(repoId);
-      // A copied file of a clone Shellie keeps is in its local folder.
-      const local = rel === null ? null : localFilesOf(repo);
-      const kept = local && insideDir(local, rel!);
+      // A copied file of a clone Shellie keeps may be in its local folder.
       const target =
-        rel === null
-          ? repo.path
-          : kept && existsSync(kept)
-            ? kept
-            : insideDir(repo.path, rel);
+        rel === null ? repo.path : insideDir(await rootOf(repo, rel), rel);
       if (target === null) throw new Error('That path is outside the repo');
       if (rel === null && s.openPath) {
         await openFolder(target);
