@@ -777,14 +777,13 @@
   outline-offset: -4px;
   background: var(--bg-hover);
 }
-/* A task's Brain tab as a guide: one centred column, a head, then the three steps. An open page takes the full width. */
+/* A task's Brain tab as a guide: one column over the width of the tab, a head, then the three steps. An open page takes the full width. */
 .brain-tab {
   overflow: auto;
 }
 .brain-tab-col {
   flex: none;
   width: 100%;
-  max-width: 920px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -794,7 +793,6 @@
 .brain-tab-col.is-page {
   flex: 1;
   min-height: 0;
-  max-width: none;
   padding: 0;
 }
 .brain-guide {
@@ -831,9 +829,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
-}
-.brain-guide-lead {
-  max-width: 640px;
 }
 .brain-guide-about {
   color: var(--text);
@@ -1003,7 +998,6 @@
 }
 /* A question that is being answered, was stopped or could not finish (components/ask). */
 .brain-qa-state {
-  max-width: 640px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1065,9 +1059,6 @@
 }
 .brain-qa-source {
   width: 100%;
-}
-.brain-qa-follow {
-  max-width: 640px;
 }
 .brain-takeaways p {
   margin: 4px 0 0;
@@ -1244,7 +1235,6 @@
   font: inherit;
 }
 .brain-page-body .doc-md {
-  max-width: 72ch;
   margin: 0;
   padding: 8px 0;
 }
@@ -1261,7 +1251,6 @@
   padding: 0;
 }
 .with-rail .brain-page-body .doc-md {
-  max-width: none;
   font-size: var(--read-size);
 }
 .with-rail .brain-page-body .doc-md h1 {
@@ -1451,7 +1440,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 960px;
 }
 .brain-read-empty {
   display: flex;
@@ -1461,10 +1449,6 @@
 }
 .brain-read-empty p {
   margin: 0;
-}
-/* The front page of a book uses the whole reading width. */
-.brain-read-landing.is-front {
-  max-width: none;
 }
 .brain-tree,
 .brain-tree-list {
@@ -1549,7 +1533,6 @@
 }
 .brain-front-intro {
   margin: 0;
-  max-width: 62em;
   font-size: calc(var(--read-size) * 1.2);
   line-height: 1.4;
   color: var(--muted);
@@ -1758,7 +1741,6 @@ button.brain-front-chapter:hover {
   margin-bottom: 12px;
 }
 .brain-ask-empty {
-  max-width: 640px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2030,7 +2012,6 @@ button.brain-front-chapter:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 1040px;
   margin: 0 auto;
   width: 100%;
 }
@@ -2230,7 +2211,6 @@ button.brain-front-chapter:hover {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 780px;
   font-size: var(--read-size);
 }
 .brain-reads h2 {
@@ -2360,7 +2340,6 @@ button.brain-reads-row:hover {
   font-family: var(--font-ui);
 }
 .brain-read-body .doc-md {
-  max-width: none;
   margin: 0;
   padding: 0;
   font-size: inherit;
@@ -3047,7 +3026,6 @@ button.brain-reads-row:hover {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 640px;
 }
 .brain-ontology-editor > p {
   margin: 0;
@@ -3094,7 +3072,6 @@ button.brain-reads-row:hover {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 860px;
   min-width: 0;
 }
 .brain-project-card {
@@ -3286,7 +3263,6 @@ button.brain-reads-row:hover {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 820px;
 }
 .brain-history-week,
 .brain-history-list {
@@ -3359,7 +3335,6 @@ button.brain-reads-row:hover {
 /* The Share and Join link cards sit above the view, in line with it. */
 .brain-share {
   margin: 16px 32px 0;
-  max-width: 820px;
 }
 .brain-share-where {
   display: flex;
@@ -3406,7 +3381,6 @@ button.brain-reads-row:hover {
 .brain-join > .join-choice,
 .brain-join > .conn-form {
   width: 100%;
-  max-width: 820px;
 }
 .join-choice {
   display: flex;
@@ -3487,11 +3461,6 @@ button.brain-reads-row:hover {
   border-radius: var(--radius-card);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-/* What a question is about, under it: as wide as the answer column. */
-.brain-qa > .ask-chip-text {
-  max-width: 640px;
 }
 
 /* Health: what Shellie tidies by itself, and what it left as it is. */
@@ -3605,7 +3574,6 @@ button.brain-reads-row:hover {
 }
 .brain-sources-title p {
   margin: 0;
-  max-width: 640px;
 }
 .brain-sources-counts {
   display: flex;

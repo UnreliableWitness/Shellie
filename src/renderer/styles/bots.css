@@ -3,7 +3,6 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-  max-width: 1180px;
 }
 .bots-sub {
   margin-left: 12px;
@@ -266,7 +265,6 @@
   margin: 0;
 }
 .bots-empty-what {
-  max-width: 62ch;
   font-size: 15px;
 }
 
@@ -519,7 +517,6 @@
 .bot-main {
   flex: 3 1 460px;
   min-width: 0;
-  max-width: 700px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -535,7 +532,7 @@
 .bot-pick {
   flex: 1 1 300px;
   min-width: 0;
-  max-width: 400px;
+  max-width: 520px;
 }
 .bot-side,
 .bot-pick {
@@ -551,7 +548,6 @@
   font-family: var(--font-read);
   font-size: 16px;
   line-height: 1.6;
-  max-width: 68ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -590,7 +586,6 @@
   gap: 10px;
   padding: 16px;
   border-left: 3px solid var(--warn);
-  max-width: 700px;
 }
 .bot-latest {
   display: flex;
@@ -740,7 +735,6 @@
 /* Trying. */
 .bot-intro {
   margin: 0;
-  max-width: 80ch;
 }
 .bot-need {
   margin: 0;
@@ -989,18 +983,16 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 68ch;
   padding: 12px 14px;
 }
 .bot-draft-bar .actions {
   margin: 0;
 }
-/* Ask for a change: what was asked, then the box, under the job and as wide as it reads. */
+/* Ask for a change: what was asked, then the box, under the job and as wide as the job. */
 .bot-ask {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 68ch;
   margin-top: 8px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
@@ -1082,9 +1074,6 @@
 .bot-rail-head + .bot-rail-row {
   border-top: 0;
 }
-.bot-job > .bot-draft-bar {
-  max-width: none;
-}
 .bot-form-ask {
   display: flex;
   flex-direction: column;
@@ -1105,14 +1094,19 @@
 .bot-form-field > .field {
   max-width: 360px;
 }
+/* The options stand side by side where there is room; anything else in a section keeps the row. */
 .bot-form-sec {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  align-items: start;
+  gap: 2px 16px;
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
+}
+.bot-form-sec > :not(.bot-opt, .bot-opt-with) {
+  grid-column: 1 / -1;
 }
 .bot-form-legend {
   display: flex;
@@ -1301,7 +1295,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 640px;
 }
 
 /* The team tile's way to what every computer's bots did: a quiet link, where the tile's words start. */
