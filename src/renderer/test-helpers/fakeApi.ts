@@ -258,6 +258,7 @@ const defaults: FakeHandlers = {
     seen: 'seen-1',
   }),
   'repos:dismissKept': () => undefined,
+  'repos:usePath': () => ({ ok: true }),
   'brain:activity': () => [],
   'brain:stopSharing': () => undefined,
   'brain:leave': () => undefined,

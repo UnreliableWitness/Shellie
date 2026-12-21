@@ -1985,6 +1985,11 @@ async function boot(): Promise<void> {
           return null;
         }
       },
+      connections: () =>
+        connections.list().flatMap((c) => {
+          const tracker = connectionTracker(c)?.tracker;
+          return tracker ? [{ id: c.id, tracker }] : [];
+        }),
       repos: () => repos.list(),
       remotes: { remoteUrl: registeredRemoteUrl },
       leftOut: (brainId) => reportSources.leftOut(brainId),

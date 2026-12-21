@@ -34,6 +34,7 @@ import {
 import { takeOfferRead } from './ProjectOffer';
 import { ProjectCard } from './ProjectCard';
 import { RepositoryFetch } from './RepositoryFetch';
+import { UseAnotherFolder } from './UseAnotherFolder';
 import { ProjectComputer } from './ProjectComputer';
 import {
   fetchingCount,
@@ -830,6 +831,11 @@ export function BrainProject({
               )
             }
             fetch={fetchFor(raw, r.name, out)}
+            folder={
+              r.repoId && r.here !== 'not-here' ? (
+                <UseAnotherFolder repoId={r.repoId} name={r.name} />
+              ) : undefined
+            }
             leftOut={r.state === 'proposed' ? out : undefined}
             onLeaveOut={(o) => leave(raw, o)}
             onOpenPage={() => open(r.path)}

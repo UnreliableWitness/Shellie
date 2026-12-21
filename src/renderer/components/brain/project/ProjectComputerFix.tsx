@@ -73,7 +73,7 @@ function ForkQuestion({
       </button>
       <button
         type="button"
-        className="btn btn-sm btn-ghost"
+        className="btn btn-ghost btn-sm"
         disabled={busy}
         onClick={() =>
           void call(async () => {

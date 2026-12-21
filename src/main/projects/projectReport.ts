@@ -49,6 +49,11 @@ import { readShelliePages, type ShelliePages } from '../brain/project/pages';
 import { nodeVersion } from '../setup/probes';
 import { sameName, trackerSentence } from './projectTracker';
 import {
+  checkedSignInLine,
+  signInKind,
+  type SignInConnection,
+} from './signIns';
+import {
   REMOTE_LATE,
   REMOTE_UNREAD,
   remotesOf,
@@ -92,6 +97,8 @@ export type ProjectReportDeps = {
    * sign-in (`ado:<id>`), and Git and Node when a repository here needs them. Absent: the cached lines are used.
    */
   recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
+  /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
+  connections?: () => readonly SignInConnection[];
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
   tools: ToolVersionDeps;
   now: () => number;
@@ -234,31 +241,67 @@ function signInLine(
 }
 
 /**
- * The sign-ins the project page names beyond the tracker's: Shellie cannot check them, so each is "Check this
- * yourself" with its name as written (once, case ignored).
+ * The sign-ins the project page names beyond the tracker's, once each (case ignored): GitHub, Azure DevOps and the
+ * Azure CLI are checked (`signIns.ts`, a fixed table); every other name is "Check this yourself", as written.
  */
-function otherSignInLines(facts: ProjectFacts): ReportLine[] {
+async function otherSignInLines(
+  d: ProjectReportDeps,
+  facts: ProjectFacts,
+  o: { fresh: boolean; setup: SetupReport | null; partMs: number },
+): Promise<ReportLine[]> {
   const tracker = trackerSignIn(facts.tracker);
   const seen: string[] = [];
-  const out: ReportLine[] = [];
+  const names: string[] = [];
   for (const raw of facts.signIns) {
     const name = raw.trim();
     if (!name || sameName(name, tracker) || seen.some((s) => sameName(s, name)))
       continue;
     seen.push(name);
-    // A name that looks like a token is never put in a sentence.
-    const token = looksLikeToken(name);
-    out.push({
-      id: token
-        ? `sign-in:token-${out.filter((l) => l.id.startsWith('sign-in:token-')).length + 1}`
-        : `sign-in:${name.toLowerCase()}`,
-      about: 'sign-in',
-      state: 'self-check',
-      text: `Check this yourself: ${token ? TOKEN_LIKE_NAME : name}.`,
-      fix: token ? { kind: 'open-project-view' } : null,
-    });
+    names.push(name);
   }
-  return out;
+  const connections = tried(() => d.connections?.() ?? []) ?? [];
+  let tokens = 0;
+  // Two names for one sign-in (Azure, Azure CLI) share one fresh read.
+  const asked = new Set<string>();
+  return Promise.all(
+    names.map(async (name): Promise<ReportLine> => {
+      const kind = signInKind(name);
+      if (kind) {
+        const fresh = o.fresh && !asked.has(kind);
+        asked.add(kind);
+        const line = await timed(
+          () =>
+            checkedSignInLine(kind, name, {
+              tools: d.tools,
+              fresh,
+              setup: o.setup,
+              connections,
+              tracker: facts.tracker,
+            }),
+          o.partMs,
+        );
+        if (line) return line;
+        return {
+          id: `sign-in:${name.toLowerCase()}`,
+          about: 'sign-in',
+          state: 'unknown',
+          text: `The sign-in to ${name} could not be checked.`,
+          fix: null,
+        };
+      }
+      // A name that looks like a token is never put in a sentence.
+      const token = looksLikeToken(name);
+      return {
+        id: token
+          ? `sign-in:token-${++tokens}`
+          : `sign-in:${name.toLowerCase()}`,
+        about: 'sign-in',
+        state: 'self-check',
+        text: `Check this yourself: ${token ? TOKEN_LIKE_NAME : name}.`,
+        fix: token ? { kind: 'open-project-view' } : null,
+      };
+    }),
+  );
 }
 
 /**
@@ -919,10 +962,15 @@ async function build(
   ]);
   const { signIn, notYet } = read;
   const setup = rechecked.last ?? read.setup;
+  const otherSigns = await otherSignInLines(d, facts, {
+    fresh: !!o.fresh,
+    setup,
+    partMs,
+  });
   const lines: ReportLine[] = [
     pagesFit,
     checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),
-    ...otherSignInLines(facts),
+    ...otherSigns,
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
     ...repoLines
       .filter((r) => r.here)

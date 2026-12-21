@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readRemote } from '../projects/remotes';
+import { repointRepo } from '../projects/repoint';
 import { isInstallPage } from '../setup/installPages';
 import type { SetupCheckId, SetupReport } from '../../shared/setup';
 import { noBotHandlers, type BotHandlers } from '../bots/botHandlers';
@@ -5230,6 +5231,32 @@ export function createHandlers(s: Services): Handlers {
       const repo = await s.repos.setAcceptedRemote(repoId, accepted);
       reposChanged();
       return repo;
+    },
+    'repos:usePath': async (id, folder) => {
+      const repoId = z.string().min(1).max(200).parse(id);
+      const picked = z.string().min(1).max(4000).parse(folder);
+      const result = await repointRepo(
+        {
+          repo: (x) => s.repos.find(x),
+          tasks: () => s.store.state.tasks,
+          remote: (f) =>
+            readRemote(
+              {
+                remoteUrl:
+                  s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
+                    ? s.brain.remoteUrl
+                    : (p) => s.git.remoteUrl(p, 'origin'),
+              },
+              f,
+            ),
+          repoint: (x, f) => s.repos.repoint(x, f),
+        },
+        repoId,
+        picked,
+      );
+      if (result.ok) reposChanged();
+      tel.event('repo.usePath', { ok: result.ok });
+      return result;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),

@@ -240,6 +240,14 @@ export type Channels = {
     args: [id: string, identity: string | null];
     result: Repo;
   };
+  /**
+   * "Use another folder": the repository's record (same id) now points at `folder`. Refused, with a sentence, while
+   * an open task has a workspace of it, and when the folder's address is not the repository's. The old folder stays.
+   */
+  'repos:usePath': {
+    args: [repoId: string, folder: string];
+    result: { ok: true } | { ok: false; reason: string };
+  };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
   'repos:pickFolder': { args: []; result: string | null };
