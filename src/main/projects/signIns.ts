@@ -97,6 +97,13 @@ const unknown = (name: string, what: string): ReportLine => ({
   fix: null,
 });
 
+const checking = (name: string): ReportLine => ({
+  ...base(name),
+  state: 'checking',
+  text: 'Checking…',
+  fix: null,
+});
+
 /** The line for a name `signInKind` knows. Never throws. */
 export async function checkedSignInLine(
   kind: SignInKind,
@@ -105,6 +112,8 @@ export async function checkedSignInLine(
     tools: ToolVersionDeps;
     fresh: boolean;
     setup: SetupReport | null;
+    /** The setup check has not run since launch: its connection lines are not known yet. */
+    notYet?: boolean;
     connections: readonly SignInConnection[];
     /** The page's tracker: Azure DevOps is checked for its organization. */
     tracker: ProjectFacts['tracker'];
@@ -119,6 +128,7 @@ export async function checkedSignInLine(
       const gh = await ghStatus(o.tools, o.fresh);
       if (gh === 'ok')
         return { ...b, state: 'ok', text: 'Signed in to GitHub.', fix: null };
+      if (o.notYet && own.length) return checking(name);
       if (gh === 'not-signed-in')
         return {
           ...b,
@@ -144,6 +154,7 @@ export async function checkedSignInLine(
           text: 'Signed in to Azure DevOps.',
           fix: null,
         };
+      if (o.notYet && own.length) return checking(name);
       if (!own.length)
         return {
           ...b,

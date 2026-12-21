@@ -247,7 +247,11 @@ function signInLine(
 async function otherSignInLines(
   d: ProjectReportDeps,
   facts: ProjectFacts,
-  o: { fresh: boolean; setup: SetupReport | null; partMs: number },
+  o: {
+    fresh: boolean;
+    setup: Promise<{ setup: SetupReport | null; notYet: boolean }>;
+    partMs: number;
+  },
 ): Promise<ReportLine[]> {
   const tracker = trackerSignIn(facts.tracker);
   const seen: string[] = [];
@@ -270,11 +274,11 @@ async function otherSignInLines(
         const fresh = o.fresh && !asked.has(kind);
         asked.add(kind);
         const line = await timed(
-          () =>
+          async () =>
             checkedSignInLine(kind, name, {
               tools: d.tools,
               fresh,
-              setup: o.setup,
+              ...(await o.setup),
               connections,
               tracker: facts.tracker,
             }),
@@ -951,22 +955,24 @@ async function build(
   const fromSetup = toolIds(present).filter((id) =>
     Object.hasOwn(FROM_SETUP, id),
   );
-  const [versions, read, bots] = await Promise.all([
+  // The sign-in checks start with the rest: a cold Azure CLI does not add to the report's wait.
+  const otherSignsRead = otherSignInLines(d, facts, {
+    fresh: !!o.fresh,
+    setup: setupRead.then((r) => ({ setup: r.setup, notYet: r.notYet })),
+    partMs,
+  });
+  const [versions, read, bots, otherSigns] = await Promise.all([
     readTools(d, present, {
       fresh: !!o.fresh,
       atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
     }),
     setupRead,
     facts.bots.length ? botStates(d, brain) : null,
+    otherSignsRead,
     recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
   ]);
   const { signIn, notYet } = read;
   const setup = rechecked.last ?? read.setup;
-  const otherSigns = await otherSignInLines(d, facts, {
-    fresh: !!o.fresh,
-    setup,
-    partMs,
-  });
   const lines: ReportLine[] = [
     pagesFit,
     checkingFor(notYet, signInLine(connectionId, signIn, facts, signInName)),

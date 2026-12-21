@@ -49,7 +49,9 @@ describe('Use another folder', () => {
       within(card).getByRole('button', { name: 'Use another folder for web' }),
     );
     await waitFor(() =>
-      expect(calls(fake, 'repos:usePath')).toEqual([['r-web', '/code/web2']]),
+      expect(calls(fake, 'repos:usePath')).toEqual([
+        ['r-web', '/code/web2', undefined],
+      ]),
     );
     expect(
       await within(card).findByText('web now uses that folder.'),
@@ -80,6 +82,40 @@ describe('Use another folder', () => {
         'web is used by open tasks: Fix login. Finish them first.',
       ),
     ).toBeTruthy();
+  });
+
+  it('a fork asks: the sentence with Use it anyway, which answers with that address', async () => {
+    const user = userEvent.setup();
+    const usePath = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        reason:
+          'That folder has the address github.com/me/web, not github.com/acme/web.',
+        fork: 'github.com/me/web',
+      })
+      .mockResolvedValue({ ok: true });
+    const fake = setup({
+      'repos:pickFolder': () => '/code/fork',
+      'repos:usePath': usePath,
+    });
+    const card = await screen.findByRole('region', { name: 'Repository web' });
+    await user.click(
+      within(card).getByRole('button', { name: 'Use another folder for web' }),
+    );
+    await user.click(
+      await within(card).findByRole('button', { name: 'Use it anyway' }),
+    );
+    expect(calls(fake, 'repos:usePath')).toEqual([
+      ['r-web', '/code/fork', undefined],
+      ['r-web', '/code/fork', { acceptFork: 'github.com/me/web' }],
+    ]);
+    expect(
+      await within(card).findByText('web now uses that folder.'),
+    ).toBeTruthy();
+    expect(
+      within(card).queryByRole('button', { name: 'Use it anyway' }),
+    ).toBeNull();
   });
 
   it('is not offered for a repository that is not here', async () => {

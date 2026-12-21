@@ -62,6 +62,8 @@ import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
+import { pageIdentityOf } from './main/projects/repoint';
+import { readShelliePages } from './main/brain/project/pages';
 import {
   createProjectReports,
   reportsHear,
@@ -2034,6 +2036,14 @@ async function boot(): Promise<void> {
       projectFolder: (connectionId) =>
         fetchQueue?.projectFolder(connectionId) ?? Promise.resolve(null),
       repoBusy: (repo) => repoBusy(repo),
+      repoPageIdentity: async (repo) => {
+        const brain = repo.connectionId
+          ? brainOfConnection(repo.connectionId)
+          : null;
+        if (!brain) return null;
+        const pages = await readShelliePages(brain.path);
+        return pageIdentityOf(pages.repositories.values(), repo.name);
+      },
       projects: createProjectHandlers({
         queue: fetchQueue,
         keep: {

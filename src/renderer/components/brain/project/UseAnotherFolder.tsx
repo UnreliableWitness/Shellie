@@ -18,17 +18,34 @@ export function UseAnotherFolder({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  /** A folder that looks like a fork: asked about, and used when the person says so. */
+  const [fork, setFork] = useState<{ folder: string; identity: string } | null>(
+    null,
+  );
+  const use = async (folder: string, acceptFork?: string) => {
+    const r = await api().invoke(
+      'repos:usePath',
+      repoId,
+      folder,
+      acceptFork ? { acceptFork } : undefined,
+    );
+    trackBrain(r.ok ? 'use-folder' : 'use-folder-refused');
+    setFork(null);
+    if (r.ok) setDone(true);
+    else {
+      setError(r.reason);
+      if (r.fork) setFork({ folder, identity: r.fork });
+    }
+  };
   const pick = async () => {
     setBusy(true);
     setError(null);
     setDone(false);
+    setFork(null);
     try {
       const folder = await api().invoke('repos:pickFolder');
       if (!folder) return;
-      const r = await api().invoke('repos:usePath', repoId, folder);
-      trackBrain(r.ok ? 'use-folder' : 'use-folder-refused');
-      if (r.ok) setDone(true);
-      else setError(r.reason);
+      await use(folder);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -46,6 +63,22 @@ export function UseAnotherFolder({
       >
         Use another folder
       </button>
+      {fork && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            use(fork.folder, fork.identity)
+              .catch((e: unknown) => setError(errorMessage(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          Use it anyway
+        </button>
+      )}
       {done && <span className="muted">{name} now uses that folder.</span>}
       {error && (
         <span className="brain-error" role="alert">

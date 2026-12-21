@@ -430,6 +430,8 @@ export type Services = {
    * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
    */
   repoBusy?: (repo: Repo) => string | null;
+  /** The identity the project's repository page gives a repository ("Use another folder" checks a new folder with it). */
+  repoPageIdentity?: (repo: Repo) => Promise<string | null>;
   /** Each list `agents:opencodeModels` read (null when it could not): main shares it with dreams' model list. */
   opencodeModelsRead?: (models: string[] | null) => void;
   /** The brain's own Claude terminal (main); absent in most tests. */
@@ -5232,9 +5234,15 @@ export function createHandlers(s: Services): Handlers {
       reposChanged();
       return repo;
     },
-    'repos:usePath': async (id, folder) => {
+    'repos:usePath': async (id, folder, o) => {
       const repoId = z.string().min(1).max(200).parse(id);
       const picked = z.string().min(1).max(4000).parse(folder);
+      const acceptFork = z
+        .string()
+        .min(1)
+        .max(500)
+        .optional()
+        .parse(o?.acceptFork);
       const result = await repointRepo(
         {
           repo: (x) => s.repos.find(x),
@@ -5249,10 +5257,13 @@ export function createHandlers(s: Services): Handlers {
               },
               f,
             ),
+          pageIdentity: async (r) => (await s.repoPageIdentity?.(r)) ?? null,
           repoint: (x, f) => s.repos.repoint(x, f),
+          accept: (x, i) => s.repos.setAcceptedRemote(x, i),
         },
         repoId,
         picked,
+        { acceptFork },
       );
       if (result.ok) reposChanged();
       tel.event('repo.usePath', { ok: result.ok });

@@ -532,6 +532,25 @@ describe('buildProjectReport', () => {
         ]);
       });
 
+      it('before the setup check has run, a connection-fed sign-in says Checking…', async () => {
+        const t = deps({ pages: signInsOf(['Azure DevOps']), setup: null });
+        t.d.connections = () => [
+          {
+            id: 'a1',
+            tracker: {
+              kind: 'azure-devops',
+              organization: 'contoso',
+              project: 'Shop',
+            },
+          },
+        ];
+        expect(lines(await buildProjectReport(t.d, BRAIN))?.[0]).toEqual([
+          'sign-in:azure devops',
+          'checking',
+          'Checking…',
+        ]);
+      });
+
       it('another name stays "Check this yourself", and no page text reaches a command', async () => {
         const t = deps({
           pages: signInsOf(['GitHub Enterprise', 'Azure; rm -rf x']),

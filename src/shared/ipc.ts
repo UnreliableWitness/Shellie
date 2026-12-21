@@ -245,8 +245,12 @@ export type Channels = {
    * an open task has a workspace of it, and when the folder's address is not the repository's. The old folder stays.
    */
   'repos:usePath': {
-    args: [repoId: string, folder: string];
-    result: { ok: true } | { ok: false; reason: string };
+    args: [repoId: string, folder: string, o?: { acceptFork?: string }];
+    /**
+     * `fork`: the folder's address, when it looks like a fork of the repository; call again with `acceptFork` set to
+     * it to use the folder anyway (main accepts only while the folder still has that address).
+     */
+    result: { ok: true } | { ok: false; reason: string; fork?: string };
   };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
