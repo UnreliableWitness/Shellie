@@ -190,8 +190,8 @@ export const isBranchName = (b: string): boolean => BRANCH.test(b);
 /** A command as written: never trimmed or changed. */
 const command = () => z.string({ error: 'must be text' });
 const plainText = () => z.string({ error: 'must be text' }).min(1, 'is empty');
-/** A run name: a word like test or dev-server. */
-const RUN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A run name: any text without control characters or leading or trailing space. */
+const RUN_NAME = /^(?!\s)(?!.*\s$)[^\p{Cc}]+$/u;
 
 const RepositorySchema = z.looseObject({
   address: text().superRefine((s, ctx) => {
@@ -238,7 +238,12 @@ const RepositorySchema = z.looseObject({
   setupCommands: list(command()).optional(),
   runCommands: z
     .record(
-      z.string().regex(RUN_NAME, 'must be a word like test or dev-server'),
+      z
+        .string()
+        .regex(
+          RUN_NAME,
+          'must be a name without control characters or surrounding spaces',
+        ),
       command(),
       { error: 'must be a name and a command for each' },
     )

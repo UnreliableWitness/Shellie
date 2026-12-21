@@ -1222,14 +1222,32 @@ describe('a repository page holds .shellie.yml settings', () => {
     expect(read(bare).settings).toBeNull();
   });
 
-  it('shows a run name that is not a word as a form problem', () => {
-    const r = readRepositoryPage(
-      withFront('runCommands:\n  "bad name!": npm test'),
-    );
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.problems).toHaveLength(1);
-      expect(r.problems[0].field).toContain('runCommands');
+  it('round trips run names with colons, spaces and non-ASCII', () => {
+    const settings = {
+      runCommands: { 'build:prod': 'a', 'dev server': 'b', café: 'c' },
+    };
+    expect(read(write(settings)).settings).toEqual(settings);
+  });
+
+  it('round trips present-but-empty agent packages and run commands', () => {
+    expect(read(write({ agentPackages: [] })).settings).toEqual({
+      agentPackages: [],
+    });
+    expect(read(write({ runCommands: {} })).settings).toEqual({
+      runCommands: {},
+    });
+  });
+
+  it('shows a run name with a control character or edge space as a form problem', () => {
+    for (const bad of ['" bad"', '"bad "', '"a\\u0007b"']) {
+      const r = readRepositoryPage(
+        withFront(`runCommands:\n  ${bad}: npm test`),
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.problems).toHaveLength(1);
+        expect(r.problems[0].field).toContain('runCommands');
+      }
     }
   });
 
