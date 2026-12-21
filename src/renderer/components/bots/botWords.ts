@@ -1,7 +1,12 @@
 import { itemName } from '../../../shared/botPr';
-import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
+import {
+  blocksOf,
+  botAgentOf,
+  botModelLabel,
+  type BotPage,
+} from '../../../shared/bots';
 import type { CustomResult } from '../../../shared/botCustom';
-import type { BotsView, BotTeam } from '../../../shared/botView';
+import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
 import { compact, eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
@@ -204,6 +209,30 @@ export const BOT_CHIP = {
   'needs-tick': 'Waits for your tick',
   'not-on': 'Not on here',
 } as const;
+
+/** Why a bot waits on this computer while the others may run, on its page. */
+export const holdWords = (
+  h: NonNullable<BotCard['hold']>,
+  card: BotCard,
+): string => {
+  const model = card.agent.model
+    ? botModelLabel(card.agent.model)
+    : 'its model';
+  switch (h.why) {
+    case 'no-model':
+      return 'It waits: it has no agent on this computer yet. Choose one here.';
+    case 'model-gone':
+      return `It waits: OpenCode does not list ${model} now. Choose another model if this stays.`;
+    case 'agent-off':
+      return `It waits: ${model} was switched off here after failing${h.reason ? ` (${h.reason.replace(/\.$/, '')})` : ''}. Test it again, or choose another.`;
+    case 'agent-waits':
+      return `It waits: ${model} failed the last times. It is tried again within an hour.`;
+    case 'no-price':
+      return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
+    case 'bot-limit':
+      return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+  }
+};
 
 /** The project's bots in the few words a row of Home's places has room for. */
 export function placeLine(v: BotsView): string {

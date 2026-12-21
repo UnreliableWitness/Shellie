@@ -718,6 +718,10 @@ export const botModelLabel = (model: string): string =>
       : BOT_AGENT_LABELS.claude
     : model;
 
+/** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
+export const NO_PRICE =
+  'Your limit is in euros and Shellie has no price for this model. Change the limit to tokens first.';
+
 export const BotsSettingsSchema = z.object({
   /** Only `bot:switchOn` sets this, after the colleague's tick. */
   enabled: z.boolean().default(false),

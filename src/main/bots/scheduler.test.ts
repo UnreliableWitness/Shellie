@@ -5,6 +5,7 @@ import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  NO_PRICE,
   botGrant,
   defaultBots,
   NEW_BOT,
@@ -22,7 +23,6 @@ import {
   ITEM_SKIP_MS,
   LOOK_MS,
   nextStep,
-  NO_PRICE,
   SETUP_BACKOFF_MS,
   shadowDone,
   startBotScheduler,

@@ -2,6 +2,7 @@ import type { BotHold, BotWait } from '../../shared/botView';
 import {
   blocksOf,
   botModelOf,
+  NO_PRICE,
   botsOf,
   NEW_BOT,
   unrecordedSince,
@@ -39,10 +40,6 @@ export const SETUP_BACKOFF_AFTER = 2;
 export const SETUP_BACKOFF_MS = 60 * 60_000;
 
 export type { BotWait };
-
-/** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
-export const NO_PRICE =
-  'Your limit is in euros and Shellie has no price for this model. Change the limit to tokens first.';
 
 export type BotFacts = {
   settings: BotsSettings;

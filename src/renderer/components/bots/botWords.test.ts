@@ -5,6 +5,7 @@ import {
   botsView,
   botTeam,
   fixerCard,
+  MODEL,
   reviewerCard,
 } from '../../test-helpers/botFixtures';
 import {
@@ -25,9 +26,11 @@ import {
   weekWords,
   botsDo,
   GITHUB_WORDS,
+  holdWords,
   mayWords,
 } from './botWords';
-import { readyBot } from '../../../shared/bots';
+import { NO_PRICE, readyBot } from '../../../shared/bots';
+import type { BotCard } from '../../../shared/botView';
 import { itemName } from '../../../shared/botPr';
 import { prKey } from '../../../shared/botPr';
 
@@ -520,4 +523,42 @@ describe('words for a GitHub project', () => {
       )?.note,
     ).toBe('working on web#3');
   });
+});
+
+describe('holdWords: why a held bot waits', () => {
+  const words = (
+    why: NonNullable<BotCard['hold']>['why'],
+    reason: string | null,
+    model: string | null = 'claude-code:haiku',
+  ) => holdWords({ why, reason }, botCard({ agent: { own: null, model } }));
+  it.each([
+    [
+      words('no-model', 'Choose a model first', null),
+      'It waits: it has no agent on this computer yet. Choose one here.',
+    ],
+    [
+      words('model-gone', 'x', MODEL),
+      `It waits: OpenCode does not list ${MODEL} now. Choose another model if this stays.`,
+    ],
+    [
+      words('agent-off', 'No usage left.'),
+      'It waits: Claude Code · Haiku was switched off here after failing (No usage left). Test it again, or choose another.',
+    ],
+    [
+      words('agent-off', null),
+      'It waits: Claude Code · Haiku was switched off here after failing. Test it again, or choose another.',
+    ],
+    [
+      words('agent-waits', 'x'),
+      'It waits: Claude Code · Haiku failed the last times. It is tried again within an hour.',
+    ],
+    [
+      words('no-price', NO_PRICE),
+      'It waits: your limit is in euros and Shellie has no price for Claude Code · Haiku. Change the limit to tokens, or choose another model.',
+    ],
+    [
+      words('bot-limit', 'x'),
+      'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
+    ],
+  ])('%s', (said, want) => expect(said).toBe(want));
 });

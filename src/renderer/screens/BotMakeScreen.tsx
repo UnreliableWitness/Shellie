@@ -1,14 +1,9 @@
 import { useRef } from 'react';
 import { draftProblems } from '../../shared/botMenu';
-import {
-  NEW_BOT,
-  SHADOW_PER_DAY,
-  newBotId,
-  blocksOf,
-  botModelLabel,
-} from '../../shared/bots';
+import { NEW_BOT, SHADOW_PER_DAY, newBotId, blocksOf } from '../../shared/bots';
 import type { BotCard, BotsView } from '../../shared/botView';
 import { api } from '../api';
+import { AgentPicker } from '../components/bots/AgentPicker';
 import { BotAsk } from '../components/bots/BotAsk';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotForm, useBotForm } from '../components/bots/BotForm';
@@ -56,32 +51,31 @@ export function BotMakeScreen() {
 }
 
 /** How a bot of this project runs on this computer, and what happens when a run goes wrong. */
-function HowItRuns({ view }: { view: BotsView }) {
+function HowItRuns({ project, view }: { project: string; view: BotsView }) {
   const go = useStore((s) => s.go);
-  const s = view.settings;
-  const ready = !!s.model && s.testedModel === s.model;
   return (
     <aside className="card bot-rail" aria-label="How it runs">
       <div className="bot-rail-head">How it runs</div>
       <div className="bot-rail-row">
-        <span className="bot-rail-label">Runs with</span>
-        <span>
-          {s.model
-            ? `${botModelLabel(s.model)}${ready ? '' : ', not tested yet'}`
-            : 'No model chosen yet on this computer'}
-        </span>
+        <AgentPicker
+          project={project}
+          view={view}
+          botId={NEW_BOT}
+          from="new-bot"
+        />
         <span className="muted small">
-          One model for all bots of {view.project} on this computer,{' '}
+          Your choice, for this computer only. All bots of {view.project}{' '}
+          together have{' '}
           {view.usage.limit.kind === 'none'
-            ? 'with no limit for a day'
-            : `at most ${limitWords(view.usage.limit)} a day`}
+            ? 'no limit for a day here'
+            : `a limit of ${limitWords(view.usage.limit)} a day here`}
           .{' '}
           <button
             type="button"
             className="link"
             onClick={() => go({ kind: 'bot-setup' })}
           >
-            {ready ? 'Change setup' : 'Set up'}
+            Change setup
           </button>
         </span>
       </div>
@@ -143,8 +137,7 @@ function Making({
     view.bots.map((b) => b.bot.name),
   );
   const ready = problems.length === 0;
-  const modelReady =
-    !!view.settings.model && view.settings.testedModel === view.settings.model;
+  const modelReady = card.agent.model !== null;
   // The bot as the form has it now: what it may do is said from that, as the colleagues will read it.
   const shown: BotCard = {
     ...card,
@@ -191,7 +184,7 @@ function Making({
               <span className="muted small">
                 {modelReady
                   ? 'Or fill in the page yourself. Everything a bot can be made of is on it: an ask for something else is answered with what a bot cannot do.'
-                  : 'Asking needs a model that was tested on this computer. The page below needs none.'}
+                  : 'Asking needs an agent: choose one under “How it runs”. The page below needs none.'}
               </span>
               <BotAsk
                 project={project}
@@ -252,7 +245,7 @@ function Making({
                   title={
                     modelReady
                       ? undefined
-                      : 'A try needs a model that was tested on this computer'
+                      : 'A try needs an agent: choose one under “How it runs”'
                   }
                   onClick={() =>
                     void run(async () => {
@@ -284,7 +277,7 @@ function Making({
               <div className="bot-rail-head">What it may do</div>
               <BotMay view={view} card={shown} />
             </aside>
-            <HowItRuns view={view} />
+            <HowItRuns project={project} view={view} />
           </div>
         </div>
       </div>

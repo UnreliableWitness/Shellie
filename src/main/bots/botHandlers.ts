@@ -28,6 +28,7 @@ import {
   botsPlace,
   computerLimitOf,
   defaultModelOf,
+  NO_PRICE,
   isBotModel,
   moveAgent,
   READY_BOTS,
@@ -115,7 +116,6 @@ import { readTeamPause, setTeamPause } from './teamPause';
 import { readTeamWeek, TEAM_WEEK_KEEP_MS } from './teamWeek';
 import { dayWindow } from '../dreams/limit';
 import { botModelPriced } from './limit';
-import { NO_PRICE } from './scheduler';
 import { stepOf } from './progress';
 import type { Bots } from './startBots';
 

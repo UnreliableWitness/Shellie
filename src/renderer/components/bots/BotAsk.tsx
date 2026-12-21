@@ -190,7 +190,6 @@ export function BotAsk({
   const key = `bot:${project}:${bot.id}`;
   const draft = useStore((s) => s.askDrafts[key]) ?? NO_ASK_DRAFT;
   const setDraft = useStore((s) => s.setAskDraft);
-  const go = useStore((s) => s.go);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,9 +202,7 @@ export function BotAsk({
   const asks = card.draft?.asks ?? [];
   const asking = view.asking;
   const mine = asking?.botId === bot.id ? asking : null;
-  const tested =
-    view.settings.model !== null &&
-    view.settings.testedModel === view.settings.model;
+  const ready = card.agent.model !== null;
   const undo = mine ? -1 : undoAt(asks);
   const redo = mine ? -1 : redoAt(asks);
   // The newest ask, when it did not finish: it is offered again in place of a row.
@@ -357,8 +354,8 @@ export function BotAsk({
         maxLength={BOT_ASK_MAX}
         sending={sending}
         off={
-          !tested
-            ? 'An ask needs a tested model for the bots'
+          !ready
+            ? 'An ask needs an agent: choose one for this bot first'
             : asking && !mine
               ? 'Another bot is being changed now'
               : null
@@ -366,15 +363,6 @@ export function BotAsk({
         waiting={mine ? 'This one is being worked on' : null}
         boxProps={{ onMouseDown: takeQuote, onFocus: takeQuote }}
       />
-      {!tested && (
-        <button
-          type="button"
-          className="link small"
-          onClick={() => go({ kind: 'bot-setup' })}
-        >
-          Test a model
-        </button>
-      )}
     </section>
   );
 }
