@@ -842,11 +842,8 @@ describe('shadow', () => {
     scheduler.s.dropped = [];
     scheduler.s.now = now({ botId: 'triage' });
     await h()['bot:shadow'](P, 'scope-guard', true);
-    await store.start(
-      P,
-      run({ id: 'p', botId: 'scope-guard', shadow: true, outcome: 'running' }),
-    );
-    scheduler.s.now = now({ runId: 'p' });
+    // A practice run, also before it has its record: the scheduler knows it is one.
+    scheduler.s.now = now({ practice: true });
     await h()['bot:shadow'](P, 'scope-guard', true);
     tested();
     scheduler.s.now = null;

@@ -1599,11 +1599,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (shadow !== true) return;
       // Its live run here would still post. A practice run posts nothing, and a try is the person's own.
       const now = runningOf(project);
-      if (
-        now?.kind === 'run' &&
-        now.botId === botId &&
-        !(now.runId && d.store.run(project, now.runId)?.shadow)
-      )
+      const going = d.bots()?.running();
+      if (now?.kind === 'run' && now.botId === botId && !going?.practice)
         await d.bots()?.dropBot(project, botId);
     },
 

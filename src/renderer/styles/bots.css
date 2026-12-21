@@ -1388,13 +1388,6 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   align-items: center;
   gap: 4px;
 }
-.bot-live-note {
-  width: 26ch;
-  text-align: center;
-}
-.bot-remove .bot-live-note {
-  width: auto;
-}
 .bot-remove > .bot-live-back {
   flex-flow: row wrap;
   justify-content: flex-start;

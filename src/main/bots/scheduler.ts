@@ -423,6 +423,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     repo: string | null;
     abort: AbortController;
     isTry: boolean;
+    /** A run of a bot that practises: it posts nothing. */
+    practice?: boolean;
     /** A try of the bot that is being made here: the brain has no page of it. */
     isMade?: boolean;
     /** An ask about a bot holds the turn: no item is being worked on. */
@@ -785,6 +787,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       repo: next.repo ?? null,
       abort,
       isTry: false,
+      ...(bot.shadow === true ? { practice: true } : {}),
     };
     lastRan.set(project, now);
     say('running');
@@ -974,6 +977,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       itemId: number;
       repo: string | null;
       runId: string | null;
+      /** There for a run of a bot that practises, which posts nothing. */
+      practice?: true;
     } | null {
       if (!current || current.isAsk) return null;
       const { project, botId, itemId, repo } = current;
@@ -985,7 +990,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             u.run.itemId === itemId &&
             (u.run.repo ?? null) === repo,
         );
-      return { project, botId, itemId, repo, runId: run?.run.id ?? null };
+      return {
+        project,
+        botId,
+        itemId,
+        repo,
+        runId: run?.run.id ?? null,
+        ...(current.practice ? { practice: true as const } : {}),
+      };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {

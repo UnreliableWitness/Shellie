@@ -6,6 +6,7 @@ import { botFigures } from '../../shared/botFigures';
 import { itemName, prKey } from '../../shared/botPr';
 import { botSeen, defaultBots, readyBot } from '../../shared/bots';
 import type { BotAskRow } from '../../shared/botAsk';
+import { BOT_REFUSALS } from '../../shared/botView';
 import type { BotCard, BotRunRow, BotsView } from '../../shared/botView';
 import { useStore } from '../store';
 import {
@@ -376,8 +377,11 @@ describe('live or practising is the team’s', () => {
       const t = await region('Live or practising');
       expect(t.getByText(new RegExp(live))).toBeVisible();
       expect(t.getByText('for the whole team')).toBeVisible();
+      await userEvent.click(
+        t.getByRole('button', { name: 'Help: Back to practising' }),
+      );
       expect(
-        t.getByText(/on a colleague’s computer may still post/),
+        screen.getByText(/One on a colleague’s computer may still post/),
       ).toBeVisible();
       await userEvent.click(
         t.getByRole('button', { name: 'Back to practising' }),
@@ -1335,6 +1339,54 @@ describe('the job', () => {
       expect(callsOf(api.calls, 'bot:saveJob')).toEqual([
         ['triage', 'Mine.', 'Theirs.'],
       ]),
+    );
+  });
+
+  it('a removal that arrives while the job is edited keeps the text, to copy', async () => {
+    const api = show(botsView());
+    render(<BotScreen botId="triage" tab="job" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Edit the job' }),
+    );
+    await userEvent.clear(screen.getByRole('textbox'));
+    await userEvent.type(screen.getByRole('textbox'), 'Mine.');
+    api.update(botsView({ bots: [] }));
+    expect(
+      await screen.findByText(
+        'This bot is not in the project’s brain any more.',
+      ),
+    ).toBeVisible();
+    const kept = await region('What you wrote');
+    expect(kept.getByRole('textbox')).toHaveValue('Mine.');
+    expect(kept.getByRole('button', { name: 'Copy' })).toBeVisible();
+  });
+
+  it('a save refused as gone keeps the text; so does a draft of a page that turns unreadable', async () => {
+    const api = show(botsView(), {
+      'bot:saveJob': refuse(BOT_REFUSALS.gone),
+    });
+    const r = render(<BotScreen botId="triage" tab="job" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Edit the job' }),
+    );
+    await userEvent.type(screen.getByRole('textbox'), ' More.');
+    await click('Save for the team');
+    api.update(botsView({ bots: [] }));
+    expect((await region('What you wrote')).getByRole('textbox')).toHaveValue(
+      `${botCard().bot.job} More.`,
+    );
+    r.unmount();
+    const text = { name: 'Triage', job: 'Drafted.' };
+    const drafted = show(
+      botsView({ bots: [botCard({ draft: { text, base: null, asks: [] } })] }),
+    );
+    render(<BotScreen botId="triage" />);
+    await screen.findByRole('tab', { name: 'The job · your draft' });
+    drafted.update(
+      botsView({ bots: [], broken: [{ id: 'triage', reason: 'unreadable' }] }),
+    );
+    expect((await region('What you wrote')).getByRole('textbox')).toHaveValue(
+      'Drafted.',
     );
   });
 

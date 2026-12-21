@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { useBotActions } from '../useBotActions';
 import { api } from '../../../api';
+import { HelpTip } from '../../ui';
 
 /**
  * Live or practising is the whole team's. Going live asks once more; going back is one click, as nothing is posted
@@ -33,10 +34,15 @@ export function LiveOrPractising({
         >
           Back to practising
         </button>
-        <span className="muted small">for the whole team</span>
-        <span className="muted small bot-live-note">
-          A run that is going here stops. One on a colleague&rsquo;s computer
-          may still post.
+        <span className="muted small">
+          for the whole team{' '}
+          <HelpTip label="Back to practising">
+            <p>
+              From then on it posts nothing, on every computer that has the
+              change. A run that is going here stops. One on a colleague&rsquo;s
+              computer may still post, until their Shellie has the change.
+            </p>
+          </HelpTip>
         </span>
       </span>
     );

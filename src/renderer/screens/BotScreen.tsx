@@ -23,6 +23,7 @@ import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { WaitingList, waitingItems } from '../components/bots/WaitingList';
 import { HelpTip, PageHeader, Pivots } from '../components/ui';
+import { useCopied } from '../hooks/useCopied';
 import { useStore } from '../store';
 
 type BotTab = 'overview' | 'job' | 'may';
@@ -35,6 +36,21 @@ const TABS: { key: BotTab; label: string }[] = [
 /** One bot, on a page of its own: how it works, how it stands here, what it costs and what it did. */
 export function BotScreen({ botId, tab }: { botId: string; tab?: BotTab }) {
   const { view, failed, retry, project } = useBotsState();
+  /**
+   * The job as it is being edited by hand, with the bot and project it is of. Kept here, not in the bot's parts: when
+   * the bot leaves the view (a colleague removed it, its page cannot be read) the person still has their text.
+   */
+  const at = `${project}:${botId}`;
+  const [edit, setEdit] = useState<{ at: string; edit: JobEdit } | null>(null);
+  const typed = edit?.at === at ? edit.edit : null;
+  const setTyped = (next: JobEdit | null) =>
+    setEdit(next && { at, edit: next });
+  const card = view?.bots.find((b) => b.bot.id === botId);
+  /** The job of the draft on this computer, as the bot was last shown. */
+  const drafted = useRef<{ at: string; job: string | null } | null>(null);
+  useEffect(() => {
+    if (card) drafted.current = { at, job: card.draft?.text?.job ?? null };
+  }, [card, at]);
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
   if (project === null || view === null)
     return (
@@ -46,8 +62,18 @@ export function BotScreen({ botId, tab }: { botId: string; tab?: BotTab }) {
         before={back}
       />
     );
-  const card = view.bots.find((b) => b.bot.id === botId);
-  if (!card) return <NoBot view={view} botId={botId} back={back} />;
+  if (!card)
+    return (
+      <NoBot
+        view={view}
+        botId={botId}
+        back={back}
+        kept={
+          typed?.text ??
+          (drafted.current?.at === at ? drafted.current.job : null)
+        }
+      />
+    );
   return (
     <Cockpit
       key={`${project}:${botId}`}
@@ -56,6 +82,8 @@ export function BotScreen({ botId, tab }: { botId: string; tab?: BotTab }) {
       card={card}
       back={back}
       first={tab ?? 'overview'}
+      typed={typed}
+      onType={setTyped}
     />
   );
 }
@@ -65,10 +93,13 @@ function NoBot({
   view,
   botId,
   back,
+  kept,
 }: {
   view: BotsView;
   botId: string;
   back: React.ReactNode;
+  /** What the person wrote of the job here and has not saved. */
+  kept: string | null;
 }) {
   const broken = view.broken.find((b) => b.id === botId);
   return (
@@ -97,8 +128,39 @@ function NoBot({
                 : 'The project has no brain any more, so it has no bots.'}
           </p>
         )}
+        {kept !== null && <Kept text={kept} />}
       </div>
     </div>
+  );
+}
+
+/** The job as the person wrote it, for a bot that is gone: nothing keeps it once this page is left. */
+function Kept({ text }: { text: string }) {
+  const { copied, copy } = useCopied();
+  return (
+    <section aria-label="What you wrote" className="card bot-job-card">
+      <h2 className="home-band-title">What you wrote</h2>
+      <p className="muted small">
+        It is not saved anywhere. Copy it before you leave this page.
+      </p>
+      <textarea
+        className="field bot-job-field"
+        aria-label="Your text"
+        rows={12}
+        readOnly
+        value={text}
+      />
+      <div className="actions">
+        <button
+          type="button"
+          className="btn"
+          aria-live="polite"
+          onClick={() => void copy(text)}
+        >
+          {copied !== null ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -108,19 +170,22 @@ function Cockpit({
   card,
   back,
   first,
+  typed,
+  onType,
 }: {
   project: string;
   view: BotsView;
   card: BotCard;
   back: React.ReactNode;
   first: BotTab;
+  typed: JobEdit | null;
+  onType: (edit: JobEdit | null) => void;
 }) {
   const go = useStore((s) => s.go);
   // What was done in the head; every other part says its own refusals.
   const head = useBotActions(project);
   const pause = useBotActions(project);
   const [tab, setTab] = useState<BotTab>(first);
-  const [typed, setTyped] = useState<JobEdit | null>(null);
   const agent = useRef<HTMLLIElement>(null);
   /** "Choose an agent" was asked for: the focus goes there once the overview shows it. */
   const [toAgent, setToAgent] = useState(false);
@@ -278,7 +343,7 @@ function Cockpit({
               view={view}
               card={card}
               typed={typed}
-              onType={setTyped}
+              onType={onType}
             />
           ) : (
             <MayTab project={project} view={view} card={card} />

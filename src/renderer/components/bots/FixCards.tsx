@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { FIX_UNTESTED, fixStays } from '../../../shared/botFix';
-import { removedBotName } from '../../../shared/bots';
 import type { BotFixCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { shortDate } from '../../format';
@@ -176,32 +175,5 @@ export function FixCard({
         )}
       </div>
     </article>
-  );
-}
-
-/** The fixes that wait on this computer, oldest first. Nothing when there is none. */
-export function FixesWaiting({
-  project,
-  view,
-}: {
-  project: string;
-  view: BotsView;
-}) {
-  if (view.fixes.length === 0) return null;
-  return (
-    <div className="keeper-waiting">
-      {view.fixes.map((f) => {
-        const card = view.bots.find((b) => b.bot.id === f.botId);
-        return (
-          <FixCard
-            key={f.runId}
-            project={project}
-            fix={f}
-            creature={card?.creature ?? 'shrimp'}
-            name={card?.bot.name ?? removedBotName(f)}
-          />
-        );
-      })}
-    </div>
   );
 }

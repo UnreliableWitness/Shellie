@@ -1837,6 +1837,22 @@ describe('a bot that is removed', () => {
     await tick();
     expect(live).toEqual(['practice']);
   });
+  it('says whether the run that is going is a practice run, before it has its record', async () => {
+    pages = [{ ok: true, bot: { ...bot, shadow: true } }];
+    candidates = [7];
+    let end!: () => void;
+    const s = start({
+      tryItem: () =>
+        new Promise((resolve) => {
+          end = () => resolve({ outcome: 'tried', runId: 'y' });
+        }),
+    });
+    const running = tick();
+    await vi.waitFor(() => expect(end).toBeDefined());
+    expect(s.running()).toMatchObject({ botId: 'triage', practice: true });
+    end();
+    await running;
+  });
   it('another bot’s run goes on', async () => {
     candidates = [7];
     untilStopped();
