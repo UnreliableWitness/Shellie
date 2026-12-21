@@ -1,39 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import type { BrainJob } from '../../../../shared/brain';
 import { plural } from '../../../../shared/text';
-import { BrainGraph } from '../BrainGraph';
 import { BrainPage } from '../BrainPage';
 import type { BrainPages } from '../BrainWiki';
 import { newPathsSince } from '../newPaths';
-import { GRAPH_MAX_NODES } from '../pageGraph';
 import { useBrainNav } from '../useBrainNav';
 import { useColorScheme } from '../../../colorScheme';
-import type { SkyLabel, SkyScene } from './SkyScene';
-import { skyTheme } from './skyTheme';
 import {
   SKY_TYPE_COLOR,
   SKY_TYPE_COLOR_LIGHT,
   skyFacts,
   skyLayout,
   skyMatches,
-  type Sky,
   type Star,
 } from './skyLayout';
+import { SkyView, type SkyControls, type SkyPick } from './SkyView';
 
 /** The page panel's width, which the scene keeps its middle clear of. */
 const PANEL_PX = 460;
 /** Pages kept in the trail. */
 const TRAIL = 7;
-
-type SceneModule = { SkyScene: typeof SkyScene };
-const loadSkyScene = (): Promise<SceneModule> => import('./SkyScene');
-
-function reducedMotion() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
 
 /** Whether a key went to a terminal, a field, or a menu or dialog laid over the view: there it is not ours. */
 function typing(target: EventTarget | null): boolean {
@@ -78,7 +71,7 @@ function StarRow({ star, onOpen }: { star: Star; onOpen(path: string): void }) {
 }
 
 /**
- * The Explore view: the brain as a sky to fly through (`SkyScene`, loaded only when the view is first shown),
+ * The Explore view: the brain as a sky to fly through (`SkyView`),
  * with the open page beside it, a search that lights the matching stars, and a trail of the pages visited. A
  * machine without WebGL gets the flat map with the same panel, search and trail.
  */
@@ -91,7 +84,7 @@ export function BrainSky({
   jobs,
   skillsReady,
   onOpenInRead,
-  loadScene = loadSkyScene,
+  loadScene,
 }: {
   brainId: string;
   brainName: string;
@@ -105,10 +98,11 @@ export function BrainSky({
   /** Read the page (or the long read) in the Read view. */
   onOpenInRead(path: string): void;
   /** How the scene is made; a test gives one that draws nothing. */
-  loadScene?: () => Promise<SceneModule>;
+  loadScene?: ComponentProps<typeof SkyView>['loadScene'];
 }) {
   const { rows, sources, log, book, loaded } = pages;
   const nav = useBrainNav('sky');
+  const scheme = useColorScheme();
   const [today] = useState(() => Date.now());
   const newPaths = useMemo(
     () => newPathsSince(log, rows, since),
@@ -119,8 +113,16 @@ export function BrainSky({
     [rows, book, newPaths, today],
   );
   const facts = useMemo(() => skyFacts(sky), [sky]);
-  const indexOf = useMemo(
-    () => new Map(sky.stars.map((s, i) => [s.path, i])),
+  const pickOf = useMemo(
+    () =>
+      new Map<string, SkyPick>([
+        ...sky.stars.map(
+          (s, index) => [s.path, { kind: 'star', index }] as const,
+        ),
+        ...sky.parts.map(
+          (p, index) => [p.path, { kind: 'part', index }] as const,
+        ),
+      ]),
     [sky],
   );
 
@@ -129,19 +131,13 @@ export function BrainSky({
     () => (query.trim() ? skyMatches(rows, sky, query) : null),
     [rows, sky, query],
   );
-  const [hovered, setHovered] = useState<number | null>(null);
   const [candidate, setCandidate] = useState<number | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
   const shown = nav.current?.path ?? null;
-  const selected = shown === null ? null : (indexOf.get(shown) ?? null);
+  const selected = shown === null ? null : (pickOf.get(shown) ?? null);
 
-  const [scene, setScene] = useState<SkyScene | null>(null);
-  /** No WebGL, or it was lost for good: the flat map takes over. */
-  const [flat, setFlat] = useState(false);
-  const host = useRef<HTMLDivElement>(null);
-  const labelBox = useRef<HTMLDivElement>(null);
+  const [scene, setScene] = useState<SkyControls | null>(null);
   const searchBox = useRef<HTMLInputElement>(null);
-  const wanted = useRef(false);
 
   const open = useCallback(
     (path: string, anchor?: string) => {
@@ -153,139 +149,30 @@ export function BrainSky({
     },
     [nav, onOpenInRead],
   );
-  const openRef = useRef(open);
-  openRef.current = open;
-  const skyRef = useRef<Sky>(sky);
-  skyRef.current = sky;
-  const lit = useRef({ selected, hovered, candidate });
-  lit.current = { selected, hovered, candidate };
-
-  /** The scene's names, written straight to the page: a frame is no reason for React to render. */
-  const placeLabels = useCallback((labels: SkyLabel[]) => {
-    const box = labelBox.current;
-    if (!box) return;
-    while (box.children.length < labels.length)
-      box.appendChild(document.createElement('div'));
-    const current = skyRef.current;
-    const { selected: sel, hovered: hov, candidate: cand } = lit.current;
-    for (let i = 0; i < box.children.length; i++) {
-      const el = box.children[i] as HTMLElement;
-      const label = labels[i];
-      if (!label) {
-        el.hidden = true;
-        continue;
-      }
-      let text = '';
-      let cls = 'sky-label';
-      if (label.kind === 'chapter') {
-        const c = current.clusters[label.index];
-        text = c
-          ? `${c.number ? `${String(c.number).padStart(2, '0')}  ` : ''}${c.title}`
-          : '';
-        cls += ' sky-label-chapter';
-      } else {
-        text = current.stars[label.index]?.title ?? '';
-        cls += ' sky-label-page';
-        if (label.index === (sel ?? hov)) cls += ' is-main';
-        if (label.index === cand) cls += ' is-candidate';
-      }
-      if (el.textContent !== text) el.textContent = text;
-      if (el.className !== cls) el.className = cls;
-      el.hidden = false;
-      el.style.opacity = String(label.alpha);
-      el.style.transform = `translate(${label.x.toFixed(1)}px, ${label.y.toFixed(1)}px)`;
-    }
-  }, []);
-
-  // The scene is made the first time the view is in front, and lives until the brain page goes: another view in
-  // front pauses it (below), so the camera and the selection are there on the way back.
-  const made = useRef<SkyScene | null>(null);
-  const gone = useRef(false);
-  useEffect(() => {
-    if (!active || wanted.current) return;
-    wanted.current = true;
-    loadScene().then(
-      ({ SkyScene: Scene }) => {
-        if (gone.current || !host.current) return;
-        try {
-          made.current = new Scene(
-            host.current,
-            {
-              onPick: (star) => {
-                const s = skyRef.current.stars[star];
-                if (s) openRef.current(s.path);
-              },
-              onHover: setHovered,
-              onLabels: placeLabels,
-              onLost: () => setFlat(true),
-            },
-            { reducedMotion: reducedMotion(), theme: skyTheme(host.current) },
-          );
-          made.current.setPanelWidth(PANEL_PX);
-          setScene(made.current);
-        } catch {
-          setFlat(true);
-        }
-      },
-      () => setFlat(true),
-    );
-  }, [active, loadScene, placeLabels]);
-  useEffect(() => {
-    gone.current = false;
-    return () => {
-      gone.current = true;
-      made.current?.dispose();
-      made.current = null;
-    };
-  }, []);
-  // Without graphics the flat map takes over, and the scene goes.
-  useEffect(() => {
-    if (!flat || !made.current) return;
-    made.current.dispose();
-    made.current = null;
-    setScene(null);
-  }, [flat]);
-
-  useEffect(() => scene?.setRunning(active), [scene, active]);
-  // The sky follows the app's theme, also when it changes while the page is open.
-  const scheme = useColorScheme();
-  useEffect(() => scene?.setTheme(skyTheme(host.current)), [scene, scheme]);
-
-  // The first sky waits for the pages, so the flight in shows the real brain; a later one keeps the camera.
-  const first = useRef(true);
-  useEffect(() => {
-    if (!scene || !loaded) return;
-    scene.setSky(sky, first.current ? undefined : { camera: true });
-    first.current = false;
-  }, [scene, sky, loaded]);
-
   const matchSet = useMemo(() => (found ? new Set(found) : null), [found]);
-  useEffect(() => {
-    scene?.setFocus({ selected, hovered, candidate, matches: matchSet });
-  }, [scene, sky, selected, hovered, candidate, matchSet]);
-
   // The camera follows what is open; a source leaves it where it is.
   const flown = useRef<string | null>(null);
   useEffect(() => {
     if (!scene || flown.current === shown) return;
     const before = flown.current;
     flown.current = shown;
-    if (selected !== null) scene.flyToStar(selected);
-    else if (shown === null && before !== null) scene.flyToOverview();
+    if (selected?.kind === 'star') scene.flyToStar(selected.index);
+    // The parts are in the middle: they are seen from where the whole brain is.
+    else if (selected || (shown === null && before !== null))
+      scene.flyToOverview();
   }, [scene, shown, selected]);
 
   useEffect(() => {
-    if (shown === null || !indexOf.has(shown)) return;
+    if (shown === null || !pickOf.has(shown)) return;
     setTrail((t) =>
       t[t.length - 1] === shown
         ? t
         : [...t.filter((p) => p !== shown), shown].slice(-TRAIL),
     );
-  }, [shown, indexOf]);
+  }, [shown, pickOf]);
 
-  // The neighbour the keys point at belongs to the page it was picked from, and a star's number to its sky.
+  // The neighbour the keys point at belongs to the page it was picked from, and its number to its sky.
   useEffect(() => setCandidate(null), [shown, sky]);
-  useEffect(() => setHovered(null), [sky]);
 
   // A page that left the brain while it was open: back to the brain at a glance.
   useEffect(() => {
@@ -312,7 +199,11 @@ export function BrainSky({
     () =>
       selected === null
         ? []
-        : [...sky.stars[selected].links].sort(
+        : [
+            ...(selected.kind === 'star' ? sky.stars : sky.parts)[
+              selected.index
+            ].links,
+          ].sort(
             (a, b) => sky.stars[b].links.length - sky.stars[a].links.length,
           ),
     [sky, selected],
@@ -357,7 +248,7 @@ export function BrainSky({
     return () => document.removeEventListener('keydown', onKey);
   }, [active, query, nav, neighbours, candidate, open, sky]);
 
-  const hidden = sky.total - sky.stars.length;
+  const hidden = sky.total - (sky.apart?.ages.length ?? 0) - sky.stars.length;
   const byLinks = useMemo(
     () =>
       [...sky.stars]
@@ -369,39 +260,28 @@ export function BrainSky({
     () => sky.stars.filter((s) => s.isNew).slice(0, 5),
     [sky],
   );
-  const title = (path: string) => sky.stars[indexOf.get(path)!]?.title ?? path;
+  const pageOf = (pick: SkyPick) =>
+    (pick.kind === 'star' ? sky.stars : sky.parts)[pick.index];
+  const title = (path: string) => {
+    const pick = pickOf.get(path);
+    return pick ? pageOf(pick).title : path;
+  };
 
   return (
     <div className="sky">
-      {flat ? (
-        <div className="sky-flat">
-          <p className="muted small">
-            The 3D view is not available on this machine; this is the flat map.
-            {rows.length > GRAPH_MAX_NODES &&
-              ` ${plural(rows.length - GRAPH_MAX_NODES, 'page')} with fewer links are not drawn.`}
-          </p>
-          <BrainGraph
-            rows={rows}
-            newPaths={newPaths}
-            onOpen={open}
-            focus={shown}
-            matches={
-              found ? new Set(found.map((i) => sky.stars[i].path)) : null
-            }
-            height={520}
-          />
-        </div>
-      ) : (
-        <>
-          <div
-            ref={host}
-            className={`sky-scene${hovered === null ? '' : ' is-over'}`}
-            role="application"
-            aria-label="The brain as a sky of pages. Drag to turn, scroll to zoom, click a star to open its page. The panel lists the pages for the keyboard."
-          />
-          <div ref={labelBox} className="sky-labels" aria-hidden="true" />
-        </>
-      )}
+      <SkyView
+        ref={setScene}
+        sky={sky}
+        selected={selected}
+        matches={matchSet}
+        candidate={candidate}
+        active={active}
+        loaded={loaded}
+        onPick={(pick) => pick && open(pageOf(pick).path)}
+        theme={scheme}
+        room={{ right: PANEL_PX }}
+        loadScene={loadScene}
+      />
       <div className="sky-top">
         <label className="sky-search">
           <input

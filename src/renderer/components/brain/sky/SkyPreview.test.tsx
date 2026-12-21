@@ -125,4 +125,26 @@ describe('SkyPreview', () => {
     );
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('draws no lines to parts, as it has no cards', async () => {
+    const api: BrainPageRow = {
+      ...row('api', ['wiki/cart.md']),
+      type: 'shellieRepository',
+      repository: { role: 'work', relations: [] },
+    };
+    render(
+      <SkyPreview
+        rows={[...ROWS, api]}
+        book={null}
+        newPaths={NONE}
+        active
+        onExplore={() => {}}
+        loadScene={loadScene}
+      />,
+    );
+    await waitFor(() => expect(FakeScene.made[0]?.sky).toBeTruthy());
+    expect(FakeScene.made[0].sky!.parts).toEqual([]);
+    expect(FakeScene.made[0].sky!.stars).toHaveLength(2);
+    expect(screen.getByText('3 pages')).toBeInTheDocument();
+  });
 });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { frameDue } from './frames';
+import { cardPoint, partsBlock, ringFit } from './skyCamera';
 import { SKY_TYPE_COLOR, SKY_TYPE_COLOR_LIGHT, type Sky } from './skyLayout';
 import { DARK_SKY, type SkyTheme } from './skyTheme';
 
@@ -8,10 +9,24 @@ export type SkyFocus = {
   selected: number | null;
   hovered: number | null;
   candidate: number | null;
+  /** The same for a part in the middle; only one of a star and a part is selected or hovered. */
+  selectedPart: number | null;
+  hoveredPart: number | null;
   matches: ReadonlySet<number> | null;
 };
 
-/** A name to lay over the canvas, in CSS pixels from the host's top left. */
+/** What the caller lays over the scene's edges, in px, and how far the sky's middle is from the host's (y down). */
+export type SkyRoom = {
+  right: number;
+  top: number;
+  bottom: number;
+  offsetY: number;
+};
+
+/**
+ * A name to lay over the canvas: the point it belongs to, in CSS pixels from the host's top left. A chapter's is the
+ * edge of its stars, with the name above it (`up`) or below.
+ */
 export type SkyLabel = {
   kind: 'chapter' | 'page';
   /** A cluster index for a chapter, a star index for a page. */
@@ -19,13 +34,21 @@ export type SkyLabel = {
   x: number;
   y: number;
   alpha: number;
+  up: boolean;
 };
 
 export type SkyHandlers = {
-  onPick(star: number): void;
+  /** A click on a star, or on none. */
+  onPick(star: number | null): void;
   onHover(star: number | null): void;
-  /** Called with every drawn frame. */
-  onLabels(labels: SkyLabel[]): void;
+  /**
+   * Called with every drawn frame: the names, the most important first, and where the sky's middle is on the host
+   * (null when it is behind the camera).
+   */
+  onFrame(frame: {
+    labels: SkyLabel[];
+    middle: { x: number; y: number } | null;
+  }): void;
   /** The graphics context was lost and did not come back. */
   onLost(): void;
 };
@@ -34,8 +57,27 @@ const NO_FOCUS: SkyFocus = {
   selected: null,
   hovered: null,
   candidate: null,
+  selectedPart: null,
+  hoveredPart: null,
   matches: null,
 };
+const NO_ROOM: SkyRoom = { right: 0, top: 0, bottom: 0, offsetY: 0 };
+/** The camera's angle of view, in degrees; around parts `ringFit` chooses it. */
+const FOV = 50;
+/** How far from straight down the camera looks; around parts `ringFit` chooses it. */
+const START_PHI = 1.25;
+/** With parts the first chapter starts at the top left, and the book goes round clockwise. */
+const START_THETA = 4.12;
+const FLY_TURN = 0.55;
+/** A ring around parts, before there are pages to lie on it. */
+const EMPTY_RING = { radius: 105, reach: 15 };
+/** How far one may go in and out around parts, on the overview's distance: past this the ring meets the cards. */
+const ZOOM_AROUND = { min: 0.45, max: 1.2 };
+const ZOOM_MS = 220;
+/** Over this many threads each is drawn fainter around parts. */
+const MANY_THREADS = 700;
+/** How fast the sky turns around parts, in radians per ms: nearly two minutes round. */
+const TURN = 0.00005;
 const MIN_DIST = 12;
 const MAX_DIST = 900;
 /** How near the pointer has to be to a star to mean it, in px. */
@@ -101,6 +143,10 @@ type Flight = {
   th1: number;
 };
 
+/** The end of a line: a star by its index, or a part as -1 - its index. */
+type End = number;
+const partEnd = (part: number): End => -1 - part;
+
 /**
  * The brain's sky, drawn with three.js: stars, the threads between them, a glow per chapter and far dust, with a
  * camera that turns, zooms and flies. It knows nothing of React: the view tells it what to show and what is lit,
@@ -110,7 +156,7 @@ type Flight = {
 export class SkyScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.5, 3000);
+  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 3000);
   private readonly world = new THREE.Group();
   private readonly starMaterial: THREE.ShaderMaterial;
   private readonly resizer: ResizeObserver;
@@ -119,8 +165,15 @@ export class SkyScene {
   private haze: THREE.Points | null = null;
   private baseLines: THREE.LineSegments | null = null;
   private hotLines: THREE.LineSegments | null = null;
+  /** From parts to stars, and from part to part: their ends follow the cards, so they are written each frame. */
+  private partLines: THREE.LineSegments | null = null;
+  private heartLines: THREE.LineSegments | null = null;
+  private partEnds: End[] = [];
+  private heartEnds: End[] = [];
   private dots: THREE.Points | null = null;
-  private dotSegments: number[] = [];
+  private hotEnds: End[] = [];
+  /** The point behind each card in this frame; null without a middle before the camera. */
+  private cardPoints: ([number, number, number] | null)[] = [];
   private sky: Sky = {
     stars: [],
     links: [],
@@ -134,10 +187,12 @@ export class SkyScene {
   private readonly view = {
     target: new THREE.Vector3(),
     theta: 0.3,
-    phi: 1.25,
+    phi: START_PHI,
     dist: 300,
   };
   private overview = { target: new THREE.Vector3(), dist: 300 };
+  /** The user chose how steeply to look down, so a resize leaves it. */
+  private tilted = false;
   private flight: Flight | null = null;
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private pinch = 0;
@@ -152,7 +207,7 @@ export class SkyScene {
   private lastTouch = 0;
   private width = 1;
   private height = 1;
-  private panelWidth = 0;
+  private room = NO_ROOM;
   private disposed = false;
   private readonly v = new THREE.Vector3();
   private theme: SkyTheme;
@@ -216,30 +271,94 @@ export class SkyScene {
    * brain changed while it was being looked at).
    */
   setSky(sky: Sky, keep?: { camera: boolean }): void {
+    // Around parts everything lies elsewhere: a camera from before them has nothing to keep.
+    const around = sky.parts.length > 0;
+    const fresh = !keep?.camera || around !== this.sky.parts.length > 0;
     this.sky = sky;
     this.build();
-    const box = new THREE.Box3();
-    for (const s of sky.stars) box.expandByPoint(this.v.set(s.x, s.y, s.z));
-    const sphere = new THREE.Sphere();
-    if (sky.stars.length) box.getBoundingSphere(sphere);
-    this.overview = {
-      target: sphere.center.clone(),
-      dist: Math.max(90, sphere.radius * 1.95),
-    };
-    if (!keep?.camera) {
+    if (fresh) this.tilted = false;
+    if (around) {
+      this.overview.target = new THREE.Vector3();
+      this.frameRing();
+    } else {
+      const box = new THREE.Box3();
+      for (const s of sky.stars) box.expandByPoint(this.v.set(s.x, s.y, s.z));
+      const sphere = new THREE.Sphere();
+      if (sky.stars.length) box.getBoundingSphere(sphere);
+      this.overview = {
+        target: sphere.center.clone(),
+        dist: Math.max(90, sphere.radius * 1.95),
+      };
+      this.setFov(FOV);
+      if (fresh) this.view.phi = START_PHI;
+    }
+    if (fresh) {
+      const still = this.options.reducedMotion;
       this.view.target.copy(this.overview.target);
-      this.view.dist =
-        this.overview.dist * (this.options.reducedMotion ? 1 : 1.9);
+      if (around) this.view.theta = START_THETA - (still ? 0 : FLY_TURN);
+      // Around parts from nearby, as the cards stand still while the ring grows.
+      const from = around ? ZOOM_AROUND.max : 1.9;
+      this.view.dist = this.overview.dist * (still ? 1 : from);
       this.fly(this.overview.target, this.overview.dist, FIRST_FLY_MS);
     }
     this.applyFocus();
+  }
+
+  /** The overview of the ring for the host's size. The camera goes along, as near or far as it was on the last one. */
+  private frameRing(): void {
+    const { parts, moreParts, clusters } = this.sky;
+    // A view that is not in front has no size yet.
+    if (parts.length === 0 || this.width < 2 || this.height < 2) return;
+    const middle = this.height / 2 + this.room.offsetY;
+    const ring = clusters.length
+      ? {
+          radius: Math.max(...clusters.map((c) => Math.hypot(c.x, c.z))),
+          reach: Math.max(...clusters.map((c) => c.r)),
+        }
+      : EMPTY_RING;
+    const fit = ringFit({
+      ...ring,
+      left: (this.width - this.panel) / 2,
+      above: middle - this.room.top,
+      below: this.height - middle - this.room.bottom,
+      height: this.height,
+      block: partsBlock(parts, moreParts > 0),
+    });
+    const by = fit.dist / this.overview.dist;
+    this.overview.dist = fit.dist;
+    if (this.aroundParts) this.view.dist *= by;
+    if (this.flight && this.flight.to.lengthSq() < 1) {
+      this.flight.d0 *= by;
+      this.flight.d1 *= by;
+    }
+    if (!this.tilted) this.view.phi = Math.PI / 2 - fit.tilt;
+    this.setFov(fit.fov);
+  }
+
+  /** Whether the camera circles the parts, and not a star it flew to. */
+  private get aroundParts(): boolean {
+    return this.sky.parts.length > 0 && this.view.target.lengthSq() < 1;
+  }
+
+  /** The width at the right the scene keeps its middle clear of; a narrow host has none to spare. */
+  private get panel(): number {
+    return this.width > this.room.right * 1.6 ? this.room.right : 0;
+  }
+
+  private setFov(fov: number): void {
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+    this.starMaterial.uniforms.uScale.value =
+      (this.height * this.renderer.getPixelRatio()) /
+      (2 * Math.tan((fov * Math.PI) / 360));
   }
 
   /** The page's background and whether it is light: light is added on a dark page, ink laid over a light one. */
   setTheme(theme: SkyTheme): void {
     if (
       theme.light === this.theme.light &&
-      theme.background === this.theme.background
+      theme.background === this.theme.background &&
+      theme.accent === this.theme.accent
     )
       return;
     this.theme = theme;
@@ -281,9 +400,21 @@ export class SkyScene {
     this.fly(this.overview.target, this.overview.dist);
   }
 
-  /** The width of the panel laid over the scene's right side: the scene keeps its middle clear of it. */
-  setPanelWidth(px: number): void {
-    this.panelWidth = px;
+  /** Nearer (above 1) or further away, as a step the eye can follow. */
+  zoomTo(by: number): void {
+    const from = this.flight?.d1 ?? this.view.dist;
+    this.lastTouch = performance.now();
+    this.fly(
+      this.flight?.to ?? this.view.target,
+      this.within(from / by),
+      ZOOM_MS,
+      0,
+    );
+  }
+
+  /** What is laid over the scene's edges: the scene keeps its middle, and the ring around parts, clear of it. */
+  setRoom(room: SkyRoom): void {
+    this.room = room;
     this.resize();
   }
 
@@ -362,6 +493,8 @@ export class SkyScene {
       this.haze,
       this.baseLines,
       this.hotLines,
+      this.partLines,
+      this.heartLines,
       this.dots,
     ]) {
       if (!o) continue;
@@ -372,12 +505,13 @@ export class SkyScene {
     }
     this.stars = this.haze = this.dots = null;
     this.baseLines = this.hotLines = null;
+    this.partLines = this.heartLines = null;
   }
 
   /** The sky's geometry, from scratch: on a new sky and after a lost context. */
   private build(): void {
     this.clear();
-    const { stars, clusters, links } = this.sky;
+    const { stars, clusters, links, parts, partLinks } = this.sky;
     const light = this.theme.light;
     const palette = light ? SKY_TYPE_COLOR_LIGHT : SKY_TYPE_COLOR;
     const colors = stars.flatMap((s) => rgb(palette[s.type]));
@@ -426,32 +560,33 @@ export class SkyScene {
       clusters.map(() => 0),
     );
 
-    const base = new THREE.BufferGeometry();
-    base.setAttribute(
-      'position',
-      floats(
-        links.flatMap(([a, b]) => [
-          stars[a].x,
-          stars[a].y,
-          stars[a].z,
-          stars[b].x,
-          stars[b].y,
-          stars[b].z,
-        ]),
-        3,
-      ),
-    );
-    base.setAttribute(
-      'color',
-      floats(
-        links.flatMap(([a, b]) =>
-          [a, b].flatMap((i) =>
-            [0, 1, 2].map((k) => colors[i * 3 + k] * (light ? 1 : 0.5)),
-          ),
+    /**
+     * Lines in the colours of stars: `tint` says which star colours each end. The line material takes them as
+     * linear; on the dark page that lightens them, on the light one they would no longer be their star's colour.
+     */
+    const tone = new THREE.Color();
+    const starTones = stars.map((s) => {
+      tone.setRGB(...rgb(palette[s.type]));
+      return (
+        light ? tone.convertSRGBToLinear() : tone.multiplyScalar(0.5)
+      ).toArray();
+    });
+    const threads = (ends: End[], tint: number[]) => {
+      const g = this.segments(ends);
+      g.setAttribute(
+        'color',
+        floats(
+          tint.flatMap((i) => starTones[i]),
+          3,
         ),
-        3,
-      ),
+      );
+      return g;
+    };
+    this.cardPoints = parts.map(() => null);
+    this.partEnds = parts.flatMap((part, p) =>
+      part.links.flatMap((star) => [partEnd(p), star]),
     );
+    this.heartEnds = partLinks.flatMap(([a, b]) => [partEnd(a), partEnd(b)]);
     const line = (geometry: THREE.BufferGeometry, color?: number) => {
       const l = new THREE.LineSegments(
         geometry,
@@ -467,7 +602,14 @@ export class SkyScene {
       this.world.add(l);
       return l;
     };
-    this.baseLines = line(base);
+    this.baseLines = line(threads(links.flat(), links.flat()));
+    this.partLines = line(
+      threads(
+        this.partEnds,
+        parts.flatMap((part) => part.links.flatMap((star) => [star, star])),
+      ),
+    );
+    this.heartLines = line(this.segments(this.heartEnds), this.theme.accent);
     this.hotLines = line(
       new THREE.BufferGeometry(),
       light ? 0x0b5cad : 0xbfdcff,
@@ -489,19 +631,82 @@ export class SkyScene {
     this.dirty = true;
   }
 
-  /** The star whose links are lit: the open page, else the one under the pointer. */
-  private focusStar(): number | null {
-    const { selected, hovered } = this.focus;
-    const at = selected ?? hovered;
-    return at !== null && this.sky.stars[at] ? at : null;
+  /** Lines between these ends, two by two. */
+  private segments(ends: End[]): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', floats(this.endPoints(ends), 3));
+    return g;
+  }
+
+  /** Where the ends are now. A line to a part that is nowhere to be seen has no length. */
+  private endPoints(ends: End[]): number[] {
+    const at = (end: End): [number, number, number] | null => {
+      if (end < 0) return this.cardPoints[-1 - end];
+      const s = this.sky.stars[end];
+      return [s.x, s.y, s.z];
+    };
+    return ends.flatMap(
+      (end, i) => at(end) ?? at(ends[i % 2 ? i - 1 : i + 1]) ?? [0, 0, 0],
+    );
+  }
+
+  /** The points behind the cards for this frame, and the lines that end there. */
+  private followCards(): void {
+    const { parts } = this.sky;
+    if (parts.length === 0) return;
+    const m = this.camera.matrixWorld.elements;
+    this.cardPoints = parts.map((part) =>
+      cardPoint(m, this.camera.fov, this.height, part.at),
+    );
+    for (const [lines, ends] of [
+      [this.partLines, this.partEnds],
+      [this.heartLines, this.heartEnds],
+      [this.hotLines, this.hotEnds],
+    ] as const) {
+      if (!lines || !ends.length) continue;
+      const at = lines.geometry.getAttribute(
+        'position',
+      ) as THREE.BufferAttribute;
+      at.copyArray(this.endPoints(ends));
+      at.needsUpdate = true;
+    }
+  }
+
+  /** What is lit with all it goes with, as a line's end: the open page or part, else the one under the pointer. */
+  private focused(): End | null {
+    const { selected, hovered, selectedPart, hoveredPart } = this.focus;
+    const { stars, parts } = this.sky;
+    if (selected !== null && stars[selected]) return selected;
+    if (selectedPart !== null && parts[selectedPart])
+      return partEnd(selectedPart);
+    if (hovered !== null && stars[hovered]) return hovered;
+    if (hoveredPart !== null && parts[hoveredPart]) return partEnd(hoveredPart);
+    return null;
+  }
+
+  /** What an end goes with. */
+  private linksOf(end: End): End[] {
+    const { stars, parts, partLinks } = this.sky;
+    if (end >= 0)
+      return [...stars[end].links, ...stars[end].parts.map(partEnd)];
+    const part = -1 - end;
+    return [
+      ...parts[part].links,
+      ...partLinks.flatMap(([a, b]) =>
+        a === part ? [partEnd(b)] : b === part ? [partEnd(a)] : [],
+      ),
+    ];
   }
 
   private applyFocus(): void {
-    if (!this.stars || !this.hotLines || !this.dots || !this.baseLines) return;
+    if (!this.stars || !this.hotLines || !this.dots) return;
     const { stars } = this.sky;
-    const { selected, hovered, candidate, matches } = this.focus;
-    const at = this.focusStar();
-    const near = at === null ? null : new Set(stars[at].links);
+    const { hovered, candidate, matches } = this.focus;
+    const at = this.focused();
+    const chosen =
+      this.focus.selected !== null || this.focus.selectedPart !== null;
+    const links = at === null ? [] : this.linksOf(at);
+    const near = new Set(links);
     const lit = this.stars.geometry.getAttribute(
       'aLit',
     ) as THREE.BufferAttribute;
@@ -509,49 +714,50 @@ export class SkyScene {
       let v = 1;
       if (matches) v = matches.has(i) ? 1.7 : 0.1;
       else if (at !== null)
-        v =
-          i === at ? 1.9 : near!.has(i) ? 1.35 : selected !== null ? 0.2 : 0.5;
+        v = i === at ? 1.9 : near.has(i) ? 1.35 : chosen ? 0.2 : 0.5;
       if (i === candidate || i === hovered) v = Math.max(v, 1.9);
       lit.setX(i, v);
     }
     lit.needsUpdate = true;
-    const segments =
-      at === null || matches
-        ? []
-        : stars[at].links.flatMap((j) => [
-            stars[at].x,
-            stars[at].y,
-            stars[at].z,
-            stars[j].x,
-            stars[j].y,
-            stars[j].z,
-          ]);
+    this.hotEnds =
+      at === null || matches ? [] : links.flatMap((end) => [at, end]);
     this.hotLines.geometry.dispose();
-    this.hotLines.geometry = new THREE.BufferGeometry();
-    this.hotLines.geometry.setAttribute('position', floats(segments, 3));
+    this.hotLines.geometry = this.segments(this.hotEnds);
     this.dots.geometry.dispose();
     this.dots.geometry = new THREE.BufferGeometry();
     this.dots.geometry.setAttribute(
       'position',
       floats(
-        Array.from({ length: segments.length / 2 }, () => 0),
+        this.hotEnds.flatMap((_, i) => (i % 2 ? [] : [0, 0, 0])),
         3,
       ),
     );
-    this.dotSegments = segments;
-    this.dots.visible = !this.options.reducedMotion && segments.length > 0;
-    (this.baseLines.material as THREE.LineBasicMaterial).opacity = matches
-      ? 0.06
-      : at === null
-        ? 0.38
-        : selected !== null
-          ? 0.07
-          : 0.18;
+    this.dots.visible = !this.options.reducedMotion && this.hotEnds.length > 0;
+    // Around parts the threads cross the middle: a brain with thousands would paint it over.
+    const thin =
+      this.sky.parts.length > 0
+        ? Math.min(1, MANY_THREADS / Math.max(1, this.sky.links.length))
+        : 1;
+    const opacity =
+      thin * (matches ? 0.06 : at === null ? 0.38 : chosen ? 0.07 : 0.18);
+    for (const [lines, value] of [
+      [this.baseLines, opacity],
+      // Fainter than the threads: they all come together in the middle.
+      [this.partLines, opacity * 0.7],
+      // From part to part is what the project is made of: twice as strong.
+      [this.heartLines, matches ? 0.12 : at === null ? 0.76 : 0.14],
+    ] as const)
+      if (lines) (lines.material as THREE.LineBasicMaterial).opacity = value;
     this.dirty = true;
     this.schedule();
   }
 
-  private fly(target: THREE.Vector3, dist: number, ms = FLY_MS): void {
+  private fly(
+    target: THREE.Vector3,
+    dist: number,
+    ms = FLY_MS,
+    turn = FLY_TURN,
+  ): void {
     if (this.options.reducedMotion) {
       this.view.target.copy(target);
       this.view.dist = dist;
@@ -565,7 +771,7 @@ export class SkyScene {
         d0: this.view.dist,
         d1: dist,
         th0: this.view.theta,
-        th1: this.view.theta + 0.55,
+        th1: this.view.theta + turn,
       };
     this.dirty = true;
     this.schedule();
@@ -578,21 +784,22 @@ export class SkyScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(this.width, this.height, false);
     this.camera.aspect = this.width / this.height;
-    // Keep the scene's middle in the space the panel leaves free.
-    if (this.panelWidth > 0 && this.width > this.panelWidth * 1.6)
+    // Keep the scene's middle in the space the panel leaves free, and where the caller wants it.
+    const { panel } = this;
+    const { offsetY } = this.room;
+    if (panel || offsetY)
       this.camera.setViewOffset(
         this.width,
         this.height,
-        this.panelWidth / 2,
-        0,
+        panel / 2,
+        -offsetY,
         this.width,
         this.height,
       );
     else this.camera.clearViewOffset();
-    this.camera.updateProjectionMatrix();
+    this.setFov(this.camera.fov);
+    this.frameRing();
     const ratio = this.renderer.getPixelRatio();
-    this.starMaterial.uniforms.uScale.value =
-      (this.height * ratio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.starMaterial.uniforms.uMin.value = 3 * ratio;
     this.starMaterial.uniforms.uMax.value = 90 * ratio;
     this.dirty = true;
@@ -607,6 +814,11 @@ export class SkyScene {
       (this.v.x * 0.5 + 0.5) * this.width,
       (-this.v.y * 0.5 + 0.5) * this.height,
     ];
+  }
+
+  /** Whether a point is on the host: what is not has no name, as names are kept inside. */
+  private inView([x, y]: [number, number]): boolean {
+    return x >= 0 && x <= this.width && y >= 0 && y <= this.height;
   }
 
   private pick(clientX: number, clientY: number): number | null {
@@ -665,7 +877,13 @@ export class SkyScene {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.moved += Math.abs(dx) + Math.abs(dy);
       this.view.theta += dx * 0.006;
-      this.view.phi = Math.min(2.9, Math.max(0.25, this.view.phi - dy * 0.006));
+      // Around parts one looks down on the ring, so near chapters stay below the cards.
+      const lowest = this.aroundParts ? Math.PI / 2 - 0.2 : 2.9;
+      this.view.phi = Math.min(
+        lowest,
+        Math.max(0.25, this.view.phi - dy * 0.006),
+      );
+      if (dy) this.tilted = true;
     }
     this.touched();
   };
@@ -674,8 +892,7 @@ export class SkyScene {
     if (!this.pointers.delete(e.pointerId)) return;
     this.pinch = 0;
     if (e.type === 'pointerup' && this.moved < 6) {
-      const star = this.pick(e.clientX, e.clientY);
-      if (star !== null) this.handlers.onPick(star);
+      this.handlers.onPick(this.pick(e.clientX, e.clientY));
     }
     this.touched();
   };
@@ -693,10 +910,17 @@ export class SkyScene {
   };
 
   private zoom(by: number): void {
-    this.view.dist = Math.min(
-      MAX_DIST,
-      Math.max(MIN_DIST, this.view.dist * by),
-    );
+    this.view.dist = this.within(this.view.dist * by);
+  }
+
+  private within(dist: number): number {
+    const [min, max] = this.aroundParts
+      ? [
+          this.overview.dist * ZOOM_AROUND.min,
+          this.overview.dist * ZOOM_AROUND.max,
+        ]
+      : [MIN_DIST, Math.max(MAX_DIST, this.overview.dist)];
+    return Math.min(max, Math.max(min, dist));
   }
 
   private readonly onContextLost = (e: Event) => {
@@ -777,6 +1001,7 @@ export class SkyScene {
   };
 
   private draw(now: number): void {
+    const since = now - this.lastDraw;
     this.lastDraw = now;
     this.dirty = false;
     const view = this.view;
@@ -792,8 +1017,12 @@ export class SkyScene {
       !this.options.reducedMotion &&
       !this.pointers.size &&
       now - this.lastTouch > REST_MS
-    )
-      view.theta += this.focus.selected === null ? 0.0022 : 0.0012;
+    ) {
+      // Around parts the sky stands still while something is lit, so what goes with it can be read and clicked.
+      if (this.sky.parts.length > 0)
+        view.theta += this.focused() === null ? TURN * Math.min(50, since) : 0;
+      else view.theta += this.focus.selected === null ? 0.0022 : 0.0012;
+    }
     const ring = Math.sin(view.phi);
     this.camera.position.set(
       view.target.x + view.dist * ring * Math.cos(view.theta),
@@ -801,10 +1030,12 @@ export class SkyScene {
       view.target.z + view.dist * ring * Math.sin(view.theta),
     );
     this.camera.lookAt(view.target);
+    this.camera.updateMatrixWorld();
+    this.followCards();
     if (!this.options.reducedMotion)
       this.starMaterial.uniforms.uTime.value = now / 1000;
     if (this.dots?.visible) {
-      const s = this.dotSegments;
+      const s = this.hotLines!.geometry.getAttribute('position').array;
       const at = this.dots.geometry.getAttribute(
         'position',
       ) as THREE.BufferAttribute;
@@ -820,32 +1051,36 @@ export class SkyScene {
       at.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
-    this.handlers.onLabels(this.labels());
+    const middle = this.project(0, 0, 0);
+    this.handlers.onFrame({
+      labels: this.labels(middle?.[1] ?? 0),
+      middle: middle && { x: middle[0], y: middle[1] },
+    });
   }
 
-  /** The names to lay over this frame: chapters from far, pages once something is in focus. */
-  private labels(): SkyLabel[] {
-    const { stars, clusters } = this.sky;
+  /**
+   * The names to lay over this frame: chapters from far, pages once something is in focus. The most important come
+   * first, as they are the first to get a place: the page in focus, the ones it goes with, then the nearest chapters.
+   */
+  private labels(middleY: number): SkyLabel[] {
+    const { stars, clusters, parts } = this.sky;
     const { hovered, candidate, matches } = this.focus;
     const out: SkyLabel[] = [];
-    const far = Math.min(1, Math.max(0, (this.view.dist - 40) / 60));
-    clusters.forEach((c, index) => {
-      const at = this.project(c.x, c.y + c.r * 0.95, c.z);
-      const alpha = (matches ? 0.35 : 0.9) * far;
-      if (at && alpha > 0.02)
-        out.push({ kind: 'chapter', index, x: at[0], y: at[1], alpha });
-    });
     const byLinks = (a: number, b: number) =>
       stars[b].links.length - stars[a].links.length;
     const want: number[] = [];
-    const at = this.focusStar();
+    const at = this.focused();
     if (matches)
       want.push(...[...matches].sort(byLinks).slice(0, NEIGHBOUR_LABELS));
-    else if (at !== null)
+    else if (at !== null) {
+      if (at >= 0) want.push(at);
       want.push(
-        at,
-        ...[...stars[at].links].sort(byLinks).slice(0, NEIGHBOUR_LABELS),
+        ...this.linksOf(at)
+          .filter((end) => end >= 0)
+          .sort(byLinks)
+          .slice(0, NEIGHBOUR_LABELS),
       );
+    }
     for (const extra of [hovered, candidate])
       if (extra !== null && stars[extra] && !want.includes(extra))
         want.push(extra);
@@ -853,8 +1088,50 @@ export class SkyScene {
       const s = stars[index];
       if (!s) continue;
       const p = this.project(s.x, s.y, s.z);
-      if (p) out.push({ kind: 'page', index, x: p[0], y: p[1], alpha: 1 });
+      if (p && this.inView(p))
+        out.push({
+          kind: 'page',
+          index,
+          x: p[0],
+          y: p[1],
+          alpha: 1,
+          up: p[1] < middleY,
+        });
     }
+    // With something lit around the parts, the names are those of what is lit.
+    if (parts.length > 0 && at !== null && !matches) return out;
+    const far = Math.min(1, Math.max(0, (this.view.dist - 40) / 60));
+    const alpha = (matches ? 0.35 : 0.95) * far;
+    if (alpha <= 0.02) return out;
+    const eye = this.camera.position;
+    const m = this.camera.matrixWorld.elements;
+    const away = (c: { x: number; y: number; z: number }) =>
+      eye.distanceToSquared(this.v.set(c.x, c.y, c.z));
+    clusters
+      .map((c, index) => ({ c, index, away: away(c) }))
+      .sort((a, b) => a.away - b.away)
+      .forEach(({ c, index }) => {
+        const centre = this.project(c.x, c.y, c.z);
+        if (!centre || !this.inView(centre)) return;
+        // Around parts a near chapter has its name below, away from the cards; without them it is always above.
+        const up = parts.length === 0 || centre[1] < middleY - 20;
+        // The edge of its stars as seen from here: along the camera's own up.
+        const rim = c.r * (up ? 0.95 : -0.95);
+        const edge = this.project(
+          c.x + m[4] * rim,
+          c.y + m[5] * rim,
+          c.z + m[6] * rim,
+        );
+        if (edge)
+          out.push({
+            kind: 'chapter',
+            index,
+            x: edge[0],
+            y: edge[1],
+            alpha: up && parts.length > 0 ? alpha * 0.75 : alpha,
+            up,
+          });
+      });
     return out;
   }
 }

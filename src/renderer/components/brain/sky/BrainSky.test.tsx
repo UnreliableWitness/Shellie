@@ -36,7 +36,7 @@ class FakeScene {
   flyToOverview() {
     this.calls.push('overview');
   }
-  setPanelWidth() {}
+  setRoom() {}
   theme: unknown = null;
   setTheme(theme: unknown) {
     this.theme = theme;

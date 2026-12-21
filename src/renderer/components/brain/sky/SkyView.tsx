@@ -1,0 +1,476 @@
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
+import { plural } from '../../../../shared/text';
+import type { ColorScheme } from '../../../../shared/theme';
+import { BrainGraph } from '../BrainGraph';
+import { GRAPH_MAX_NODES } from '../pageGraph';
+import { PartCard } from './PartCard';
+import type { SkyHandlers, SkyLabel, SkyRoom, SkyScene } from './SkyScene';
+import { moreAt } from './skyCamera';
+import type { Sky } from './skyLayout';
+import { placeNames, type Box, type NameBox } from './skyNames';
+import { skyTheme } from './skyTheme';
+
+/** A star or a part of the sky, by its index in `Sky.stars` or `Sky.parts`. */
+export type SkyPick = { kind: 'star' | 'part'; index: number };
+
+/** What a caller's own buttons and keys can ask of the scene. */
+export type SkyControls = {
+  /** Nearer above 1, further away below it. */
+  zoom(by: number): void;
+  flyToStar(star: number): void;
+  flyToOverview(): void;
+};
+
+type SceneModule = { SkyScene: typeof SkyScene };
+const loadSkyScene = (): Promise<SceneModule> => import('./SkyScene');
+
+function reducedMotion() {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/** The stars and parts that go with `at`, itself included. */
+function litWith(sky: Sky, at: SkyPick): { stars: number[]; parts: number[] } {
+  if (at.kind === 'star') {
+    const star = sky.stars[at.index];
+    return { stars: [at.index, ...star.links], parts: star.parts };
+  }
+  return {
+    stars: sky.parts[at.index].links,
+    parts: [
+      at.index,
+      ...sky.partLinks.flatMap(([a, b]) =>
+        a === at.index ? [b] : b === at.index ? [a] : [],
+      ),
+    ],
+  };
+}
+
+type Now = {
+  sky: Sky;
+  selected: SkyPick | null;
+  hovered: SkyPick | null;
+  candidate: number | null;
+};
+
+/** Writes a frame's names and middle to the page. Kept outside the view, as it lives as long as the scene. */
+function frameWriter(
+  labelBox: RefObject<HTMLDivElement | null>,
+  cardBox: RefObject<HTMLDivElement | null>,
+  cardSizes: RefObject<Box[]>,
+  now: RefObject<Now>,
+): SkyHandlers['onFrame'] {
+  /** The size of each name in its style: reading it from the page is slow, and it does not change. */
+  const sizes = new Map<string, { w: number; h: number }>();
+  const write = (el: HTMLElement, label: SkyLabel): NameBox => {
+    const { sky, selected, hovered, candidate } = now.current;
+    const chapter = label.kind === 'chapter';
+    const at = selected ?? hovered;
+    const main = !chapter && at?.kind === 'star' && at.index === label.index;
+    const pointed = !chapter && label.index === candidate;
+    const text = (chapter ? sky.clusters : sky.stars)[label.index]?.title ?? '';
+    const cls = `sky-label sky-label-${label.kind}${main ? ' is-main' : ''}${pointed ? ' is-candidate' : ''}`;
+    if (el.textContent !== text) el.textContent = text;
+    if (el.className !== cls) el.className = cls;
+    el.hidden = false;
+    const key = `${cls}\n${text}`;
+    let size = sizes.get(key);
+    if (!size) {
+      size = { w: el.offsetWidth, h: el.offsetHeight };
+      // Hidden, it has none yet.
+      if (size.w > 0) sizes.set(key, size);
+    }
+    // A chapter's name is centred over or under its stars; a page's is beside its star.
+    const [x, y] = chapter
+      ? [label.x - size.w / 2, label.y + (label.up ? -size.h : 0)]
+      : [label.x + 12, label.y - size.h / 2];
+    return { x, y, ...size, up: label.up, keep: main || pointed };
+  };
+  return ({ labels, middle }) => {
+    const cards = cardBox.current;
+    if (cards) {
+      cards.hidden = middle === null;
+      if (middle) {
+        cards.style.left = `${Math.round(middle.x)}px`;
+        cards.style.top = `${Math.round(middle.y)}px`;
+      }
+    }
+    const box = labelBox.current;
+    if (!box) return;
+    while (box.children.length < labels.length)
+      box.appendChild(document.createElement('div'));
+    const els = [...box.children] as HTMLElement[];
+    const names = labels.map((label, i) => write(els[i], label));
+    const taken =
+      cards && middle
+        ? cardSizes.current.map((c) => ({
+            ...c,
+            x: c.x + middle.x,
+            y: c.y + middle.y,
+          }))
+        : [];
+    const places = placeNames(names, taken, {
+      w: box.clientWidth,
+      h: box.clientHeight,
+    });
+    els.forEach((el, i) => {
+      const place = places[i];
+      // No longer a name, or one without a place.
+      if (!place) {
+        el.hidden = true;
+        return;
+      }
+      el.style.opacity = String(labels[i].alpha);
+      el.style.transform = `translate(${place.x.toFixed(1)}px, ${place.y.toFixed(1)}px)`;
+    });
+  };
+}
+
+/** What a machine without WebGL shows: the parts in a row, and under them the pages as a flat map. */
+function SkyFlat({
+  sky,
+  selected,
+  matches,
+  onPick,
+  parts,
+}: {
+  sky: Sky;
+  selected: SkyPick | null;
+  matches: ReadonlySet<number> | null;
+  onPick(pick: SkyPick): void;
+  parts: ReactNode;
+}) {
+  const rows = useMemo(
+    () =>
+      sky.stars.map((s) => ({
+        ...s,
+        linkedFrom: s.links.map((i) => sky.stars[i].path),
+      })),
+    [sky],
+  );
+  const fresh = useMemo(
+    () => new Set(sky.stars.filter((s) => s.isNew).map((s) => s.path)),
+    [sky],
+  );
+  const lit =
+    matches ??
+    (selected?.kind === 'part' ? sky.parts[selected.index].links : null);
+  const pages = sky.total - (sky.apart?.ages.length ?? 0);
+  return (
+    <div className="sky-flat">
+      <p className="muted small">
+        The 3D view is not available on this machine; this is the flat map.
+        {pages > GRAPH_MAX_NODES &&
+          ` ${plural(pages - GRAPH_MAX_NODES, 'page')} with fewer links are not drawn.`}
+      </p>
+      {parts}
+      <BrainGraph
+        rows={rows}
+        newPaths={fresh}
+        onOpen={(path) =>
+          onPick({
+            kind: 'star',
+            index: sky.stars.findIndex((s) => s.path === path),
+          })
+        }
+        focus={
+          selected?.kind === 'star' ? sky.stars[selected.index].path : null
+        }
+        matches={lit && new Set([...lit].map((i) => sky.stars[i].path))}
+        height={520}
+      />
+    </div>
+  );
+}
+
+/**
+ * The brain as a sky (`SkyScene`, loaded only when the view is first shown): every page a star, and the project's
+ * repositories as cards in the middle, which stand still while the chapters go round them. The scene draws the stars
+ * and the lines; the cards and the names are HTML over it. It fills the positioned element it is put in, and the
+ * search, the panel and the buttons are the caller's. A machine without WebGL gets the flat map, the parts above it.
+ */
+export function SkyView({
+  sky,
+  selected,
+  matches,
+  partMatches,
+  candidate = null,
+  active,
+  loaded = true,
+  onPick,
+  onMore,
+  theme,
+  offsetY = 0,
+  room,
+  ref,
+  loadScene = loadSkyScene,
+}: {
+  sky: Sky;
+  selected: SkyPick | null;
+  /** The stars to light, all others dimmed; null for no search. */
+  matches: ReadonlySet<number> | null;
+  /** With `matches`: the parts that are not dimmed. */
+  partMatches?: ReadonlySet<number>;
+  /** A star the keys point at. */
+  candidate?: number | null;
+  /** Whether the view is in front: the scene runs only then. */
+  active: boolean;
+  /** Whether the pages are read: the first sky waits for them, so the flight in shows the real brain. */
+  loaded?: boolean;
+  /** A star or part was chosen; null for a click beside them. */
+  onPick(pick: SkyPick | null): void;
+  /** The parts there is no room for were asked for; without it their number is only said. */
+  onMore?(): void;
+  theme: ColorScheme;
+  /** How far the sky's middle is from the view's own, in px, y down. */
+  offsetY?: number;
+  /** What the caller lays over the view's edges, in px: the overview stays clear of it. */
+  room?: Partial<Omit<SkyRoom, 'offsetY'>>;
+  /** Null until there is a scene. */
+  ref?: Ref<SkyControls | null>;
+  /** How the scene is made; a test gives one that draws nothing. */
+  loadScene?: () => Promise<SceneModule>;
+}) {
+  const [hovered, setHovered] = useState<SkyPick | null>(null);
+  const [scene, setScene] = useState<SkyScene | null>(null);
+  /** No WebGL, or it was lost for good: the flat map takes over. */
+  const [flat, setFlat] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const labelBox = useRef<HTMLDivElement>(null);
+  const cardBox = useRef<HTMLDivElement>(null);
+  /** The cards as rectangles around the middle, measured once, for the names to stay off. */
+  const cardSizes = useRef<Box[]>([]);
+
+  // A number belongs to the sky it was picked from.
+  const [hoveredOn, setHoveredOn] = useState(sky);
+  if (hoveredOn !== sky) {
+    setHoveredOn(sky);
+    setHovered(null);
+  }
+
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const now = useRef({ sky, selected, hovered, candidate });
+  now.current = { sky, selected, hovered, candidate };
+
+  /** The scene's names and middle, written straight to the page: a frame is no reason for React to render. */
+  const [onFrame] = useState(() =>
+    frameWriter(labelBox, cardBox, cardSizes, now),
+  );
+
+  // The scene is made the first time the view is in front, and lives until the view goes: another one in front
+  // pauses it (below), so the camera is where it was on the way back.
+  const wanted = useRef(false);
+  const made = useRef<SkyScene | null>(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    if (!active || wanted.current) return;
+    wanted.current = true;
+    loadScene().then(
+      ({ SkyScene: Scene }) => {
+        if (gone.current || !host.current) return;
+        try {
+          made.current = new Scene(
+            host.current,
+            {
+              onPick: (index) =>
+                pickRef.current(
+                  index === null ? null : { kind: 'star', index },
+                ),
+              onHover: (index) =>
+                setHovered(index === null ? null : { kind: 'star', index }),
+              onFrame,
+              onLost: () => setFlat(true),
+            },
+            { reducedMotion: reducedMotion(), theme: skyTheme(host.current) },
+          );
+          setScene(made.current);
+        } catch {
+          setFlat(true);
+        }
+      },
+      () => setFlat(true),
+    );
+  }, [active, loadScene, onFrame]);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      made.current?.dispose();
+      made.current = null;
+    };
+  }, []);
+  // Without graphics the flat map takes over, and the scene goes.
+  useEffect(() => {
+    if (!flat || !made.current) return;
+    made.current.dispose();
+    made.current = null;
+    setScene(null);
+  }, [flat]);
+
+  const { right = 0, top = 0, bottom = 0 } = room ?? {};
+  useEffect(
+    () => scene?.setRoom({ right, top, bottom, offsetY }),
+    [scene, right, top, bottom, offsetY],
+  );
+  useEffect(() => scene?.setRunning(active), [scene, active]);
+  // The sky follows the app's theme, also when it changes while the page is open.
+  useEffect(() => scene?.setTheme(skyTheme(host.current)), [scene, theme]);
+
+  const first = useRef(true);
+  useEffect(() => {
+    if (!scene || !loaded) return;
+    scene.setSky(sky, first.current ? undefined : { camera: true });
+    first.current = false;
+  }, [scene, sky, loaded]);
+
+  useEffect(() => {
+    const of = (pick: SkyPick | null, kind: SkyPick['kind']) =>
+      pick?.kind === kind ? pick.index : null;
+    scene?.setFocus({
+      selected: of(selected, 'star'),
+      hovered: of(hovered, 'star'),
+      selectedPart: of(selected, 'part'),
+      hoveredPart: of(hovered, 'part'),
+      candidate,
+      matches,
+    });
+  }, [scene, sky, selected, hovered, candidate, matches]);
+
+  useImperativeHandle<SkyControls | null, SkyControls | null>(
+    ref,
+    () =>
+      scene && {
+        zoom: (by) => scene.zoomTo(by),
+        flyToStar: (star) => scene.flyToStar(star),
+        flyToOverview: () => scene.flyToOverview(),
+      },
+    [scene],
+  );
+
+  const hasParts = sky.parts.length > 0;
+  // The cards lie over the scene and not in it, so the wheel is passed on by hand.
+  useEffect(() => {
+    const box = cardBox.current;
+    if (!box || flat) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      host.current?.dispatchEvent(new WheelEvent('wheel', e));
+    };
+    box.addEventListener('wheel', onWheel, { passive: false });
+    return () => box.removeEventListener('wheel', onWheel);
+  }, [flat, hasParts]);
+
+  const measure = useCallback(() => {
+    cardSizes.current = [...(cardBox.current?.children ?? [])]
+      .filter((el) => el instanceof HTMLElement)
+      .map((el) => ({
+        x: el.offsetLeft - el.offsetWidth / 2,
+        y: el.offsetTop - el.offsetHeight / 2,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+      }))
+      .filter((box) => box.w > 0);
+  }, []);
+  // Again when the view comes in front: hidden, a card has no size.
+  useLayoutEffect(measure, [measure, sky, active, flat]);
+
+  const at = selected ?? hovered;
+  const near = useMemo(() => (at ? litWith(sky, at) : null), [sky, at]);
+  const dim = (index: number) =>
+    hovered?.kind === 'part' && hovered.index === index
+      ? false
+      : matches
+        ? !partMatches?.has(index)
+        : near !== null && !near.parts.includes(index);
+  const is = (pick: SkyPick | null, index: number) =>
+    pick?.kind === 'part' && pick.index === index;
+  /** From the middle of the sky; the flat map has the cards in a row. */
+  const place = ({ x, y }: { x: number; y: number }) =>
+    flat ? undefined : { left: x, top: y };
+  const more = `+ ${sky.moreParts} more`;
+  const moreProps = {
+    className: 'sky-part',
+    style: place({ x: 0, y: moreAt(sky.parts) }),
+  };
+  const cards = (
+    <>
+      {sky.parts.map((part, index) => (
+        <PartCard
+          key={part.path}
+          part={part}
+          style={place(part.at)}
+          chosen={is(selected, index)}
+          lit={is(hovered, index)}
+          dim={dim(index)}
+          onPick={() => onPick({ kind: 'part', index })}
+          onHover={(on) => setHovered(on ? { kind: 'part', index } : null)}
+        />
+      ))}
+      {sky.moreParts > 0 &&
+        (onMore ? (
+          <button type="button" {...moreProps} onClick={onMore}>
+            {more}
+          </button>
+        ) : (
+          <span {...moreProps}>{more}</span>
+        ))}
+    </>
+  );
+  const group = { role: 'group', 'aria-label': 'The parts of the project' };
+
+  if (flat)
+    return (
+      <SkyFlat
+        sky={sky}
+        selected={selected}
+        matches={matches}
+        onPick={onPick}
+        parts={
+          hasParts && (
+            <div {...group} className="sky-flat-parts">
+              {cards}
+            </div>
+          )
+        }
+      />
+    );
+  return (
+    <>
+      <div
+        ref={host}
+        className={`sky-scene${hovered?.kind === 'star' ? ' is-over' : ''}`}
+        role="application"
+        aria-label="The brain as a sky of pages. Drag to turn, scroll to zoom, click a star to choose its page."
+      />
+      <div ref={labelBox} className="sky-labels" aria-hidden="true" />
+      {hasParts && (
+        <div
+          {...group}
+          ref={cardBox}
+          className="sky-parts"
+          // Until the first frame says where the middle is.
+          style={{
+            left: `calc(50% - ${right / 2}px)`,
+            top: `calc(50% + ${offsetY}px)`,
+          }}
+        >
+          {cards}
+        </div>
+      )}
+    </>
+  );
+}

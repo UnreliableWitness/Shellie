@@ -52,7 +52,7 @@ export function SkyPreview({
             {
               onPick: NOTHING,
               onHover: NOTHING,
-              onLabels: NOTHING,
+              onFrame: NOTHING,
               onLost: () => {
                 made?.dispose();
                 made = null;
@@ -85,7 +85,9 @@ export function SkyPreview({
   const first = useRef(true);
   useEffect(() => {
     if (!scene || rows.length === 0) return;
-    scene.setSky(sky, first.current ? undefined : { camera: true });
+    // No cards here, so no lines to where they would be.
+    const stars = { ...sky, parts: [], partLinks: [], moreParts: 0 };
+    scene.setSky(stars, first.current ? undefined : { camera: true });
     first.current = false;
   }, [scene, sky, rows.length]);
 

@@ -1,17 +1,32 @@
 import { currentColorScheme } from '../../../colorScheme';
 
-/** What the scene needs to know of the app's theme: the page's background, and whether it is a light one. */
-export type SkyTheme = { light: boolean; background: number };
+/** What the scene needs to know of the app's theme: the page's background, the accent, and whether it is a light one. */
+export type SkyTheme = { light: boolean; background: number; accent: number };
 
-export const DARK_SKY: SkyTheme = { light: false, background: 0x201f1e };
-const LIGHT_SKY: SkyTheme = { light: true, background: 0xfaf9f8 };
+export const DARK_SKY: SkyTheme = {
+  light: false,
+  background: 0x201f1e,
+  accent: 0x6fb1ff,
+};
+const LIGHT_SKY: SkyTheme = {
+  light: true,
+  background: 0xfaf9f8,
+  accent: 0x0078d4,
+};
 
-/** The theme as the app shows it now: the scheme, and `--sky` as the styles give it to `el` (a `#rrggbb`). */
+/** The theme as the app shows it now: the scheme, and the colours as the styles give them to `el` (as `#rrggbb`). */
 export function skyTheme(el: Element | null): SkyTheme {
   const base = currentColorScheme() === 'light' ? LIGHT_SKY : DARK_SKY;
-  const written = el
-    ? getComputedStyle(el).getPropertyValue('--sky').trim()
-    : '';
-  const hex = /^#([0-9a-f]{6})$/i.exec(written);
-  return hex ? { ...base, background: Number.parseInt(hex[1], 16) } : base;
+  const styles = el ? getComputedStyle(el) : null;
+  const written = (token: string, otherwise: number) => {
+    const hex = /^#([0-9a-f]{6})$/i.exec(
+      styles?.getPropertyValue(token).trim() ?? '',
+    );
+    return hex ? Number.parseInt(hex[1], 16) : otherwise;
+  };
+  return {
+    light: base.light,
+    background: written('--sky', base.background),
+    accent: written('--sky-accent', base.accent),
+  };
 }

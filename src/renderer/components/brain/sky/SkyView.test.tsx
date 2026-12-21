@@ -1,0 +1,342 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BrainPageRow } from '../../../../shared/brain';
+import type { SkyFocus, SkyHandlers, SkyRoom, SkyScene } from './SkyScene';
+import { skyLayout, type Sky } from './skyLayout';
+import { SkyView, type SkyControls } from './SkyView';
+
+/** A scene that draws nothing and remembers what it was told. */
+class FakeScene {
+  static made: FakeScene[] = [];
+  static fail = false;
+  calls: string[] = [];
+  sky: Sky | null = null;
+  focus: SkyFocus | null = null;
+  room: SkyRoom | null = null;
+  constructor(
+    readonly host: HTMLElement,
+    readonly handlers: SkyHandlers,
+    readonly options: { reducedMotion: boolean },
+  ) {
+    if (FakeScene.fail) throw new Error('Error creating WebGL context');
+    FakeScene.made.push(this);
+  }
+  setSky(sky: Sky) {
+    this.sky = sky;
+  }
+  setFocus(focus: SkyFocus) {
+    this.focus = focus;
+  }
+  setRoom(room: SkyRoom) {
+    this.room = room;
+  }
+  zoomTo(by: number) {
+    this.calls.push(`zoom ${by}`);
+  }
+  flyToStar(star: number) {
+    this.calls.push(`fly ${star}`);
+  }
+  flyToOverview() {
+    this.calls.push('overview');
+  }
+  setTheme() {}
+  setRunning(on: boolean) {
+    this.calls.push(on ? 'run' : 'pause');
+  }
+  dispose() {
+    this.calls.push('dispose');
+  }
+}
+const scene = () => FakeScene.made[FakeScene.made.length - 1];
+const loadScene = () =>
+  Promise.resolve({ SkyScene: FakeScene as unknown as typeof SkyScene });
+
+const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
+  path: `wiki/${name}.md`,
+  title: name,
+  summary: '',
+  type: 'component',
+  lastUpdated: '2020-01-01',
+  confidence: null,
+  verified: null,
+  changedSinceVerified: false,
+  sources: [],
+  linkedFrom: [],
+  pictures: [],
+  repositories: [],
+  repository: null,
+  ...over,
+});
+type Repository = NonNullable<BrainPageRow['repository']>;
+const repo = (
+  name: string,
+  role: Repository['role'],
+  calls: string[] = [],
+): BrainPageRow =>
+  row(name, {
+    type: 'shellieRepository',
+    repository: {
+      role,
+      relations: calls.map((to) => ({
+        kind: 'callsRepository',
+        to: `wiki/${to}.md`,
+      })),
+    },
+  });
+const ROWS = [
+  row('Checkout', { repositories: ['wiki/web.md'] }),
+  row('Cart', { linkedFrom: ['wiki/Checkout.md'] }),
+  repo('web', 'work', ['api']),
+  repo('api', 'work'),
+  repo('kit', 'reference'),
+  repo('starter', 'sample'),
+  repo('loose', null),
+];
+const skyOf = (rows = ROWS) => skyLayout(rows, null, new Set(), Date.now());
+const partAt = (sky: Sky, title: string) =>
+  sky.parts.findIndex((p) => p.title === title);
+
+const onPick = vi.fn();
+type Props = Partial<Parameters<typeof SkyView>[0]>;
+async function show(props: Props = {}) {
+  const all = {
+    sky: skyOf(),
+    selected: null,
+    matches: null,
+    active: true,
+    onPick,
+    theme: 'dark' as const,
+    loadScene,
+  };
+  const view = render(<SkyView {...all} {...props} />);
+  if (!FakeScene.fail) await waitFor(() => expect(scene()?.sky).toBeTruthy());
+  return {
+    rerender: (next: Props) =>
+      view.rerender(<SkyView {...all} {...props} {...next} />),
+  };
+}
+const cards = () =>
+  within(
+    screen.getByRole('group', { name: 'The parts of the project' }),
+  ).getAllByRole('button');
+const card = (name: string) => screen.getByRole('button', { name });
+
+beforeEach(() => {
+  FakeScene.made = [];
+  FakeScene.fail = false;
+  onPick.mockClear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('SkyView', () => {
+  it('shows the parts as buttons, column by column, with their role in words', async () => {
+    await show();
+    expect(cards().map((c) => c.getAttribute('aria-label'))).toEqual([
+      'web, we work on it',
+      'loose',
+      'api, we work on it',
+      'kit, we look things up in it',
+      'starter, an example',
+    ]);
+    expect(card('web, we work on it')).toHaveAttribute('title', 'web');
+  });
+
+  it('draws one icon per role, and one for a part others depend on', async () => {
+    await show();
+    const icon = (name: string) =>
+      card(name).querySelector('svg')!.getAttribute('data-icon');
+    expect(icon('web, we work on it')).toBe('work');
+    expect(icon('api, we work on it')).toBe('needed');
+    expect(icon('kit, we look things up in it')).toBe('reference');
+    expect(icon('starter, an example')).toBe('sample');
+  });
+
+  it('a chosen card or star is told to the caller, and so is a click beside them', async () => {
+    await show();
+    const sky = scene().sky!;
+    await userEvent.click(card('api, we work on it'));
+    expect(onPick).toHaveBeenLastCalledWith({
+      kind: 'part',
+      index: partAt(sky, 'api'),
+    });
+    act(() => scene().handlers.onPick(1));
+    expect(onPick).toHaveBeenLastCalledWith({ kind: 'star', index: 1 });
+    act(() => scene().handlers.onPick(null));
+    expect(onPick).toHaveBeenLastCalledWith(null);
+  });
+
+  it('a chosen part lights its parts and dims the others, and the camera stays', async () => {
+    const sky = skyOf();
+    await show({ sky, selected: { kind: 'part', index: partAt(sky, 'web') } });
+    expect(card('web, we work on it')).toHaveAttribute('aria-pressed', 'true');
+    expect(card('api, we work on it')).not.toHaveClass('is-dim');
+    expect(card('kit, we look things up in it')).toHaveClass('is-dim');
+    expect(scene().focus).toMatchObject({
+      selected: null,
+      selectedPart: partAt(sky, 'web'),
+    });
+    expect(scene().calls).toEqual(['run']);
+  });
+
+  it('a chosen star dims the parts it does not go with', async () => {
+    const sky = skyOf();
+    await show({ sky, selected: { kind: 'star', index: 0 } });
+    expect(card('web, we work on it')).not.toHaveClass('is-dim');
+    expect(card('api, we work on it')).toHaveClass('is-dim');
+    expect(scene().focus!.selected).toBe(0);
+  });
+
+  it('a hovered card or star lights the same, until the pointer leaves', async () => {
+    await show();
+    await userEvent.hover(card('web, we work on it'));
+    expect(scene().focus!.hoveredPart).toBe(partAt(scene().sky!, 'web'));
+    expect(card('kit, we look things up in it')).toHaveClass('is-dim');
+    await userEvent.unhover(card('web, we work on it'));
+    expect(scene().focus!.hoveredPart).toBeNull();
+    act(() => scene().handlers.onHover(0));
+    expect(card('api, we work on it')).toHaveClass('is-dim');
+    expect(card('web, we work on it')).not.toHaveClass('is-dim');
+  });
+
+  it('a search dims the parts whose title does not match', async () => {
+    const sky = skyOf();
+    await show({
+      sky,
+      matches: new Set([1]),
+      partMatches: new Set([partAt(sky, 'kit')]),
+    });
+    expect(cards().filter((c) => !c.classList.contains('is-dim'))).toEqual([
+      card('kit, we look things up in it'),
+    ]);
+    expect([...scene().focus!.matches!]).toEqual([1]);
+  });
+
+  it('counts the parts there is no room for', async () => {
+    const onMore = vi.fn();
+    const rows = Array.from({ length: 11 }, (_, i) => repo(`r${i}`, 'work'));
+    await show({ sky: skyOf(rows), onMore });
+    expect(cards()).toHaveLength(9);
+    await userEvent.click(card('+ 3 more'));
+    expect(onMore).toHaveBeenCalled();
+  });
+
+  it('puts the cards where the scene has its middle, and away when that is behind the camera', async () => {
+    await show();
+    const group = screen.getByRole('group', {
+      name: 'The parts of the project',
+    });
+    act(() =>
+      scene().handlers.onFrame({ labels: [], middle: { x: 300, y: 200.4 } }),
+    );
+    expect(group.style.left).toBe('300px');
+    expect(group.style.top).toBe('200px');
+    act(() => scene().handlers.onFrame({ labels: [], middle: null }));
+    expect(group.hidden).toBe(true);
+    act(() => scene().handlers.onFrame({ labels: [], middle: { x: 1, y: 1 } }));
+    expect(group.hidden).toBe(false);
+  });
+
+  it('writes the names of a frame, a chapter without its number', async () => {
+    await show();
+    act(() =>
+      scene().handlers.onFrame({
+        labels: [
+          { kind: 'page', index: 0, x: 10, y: 10, alpha: 1, up: false },
+          { kind: 'chapter', index: 0, x: 99, y: 90, alpha: 0.9, up: true },
+        ],
+        middle: { x: 0, y: 0 },
+      }),
+    );
+    expect(screen.getByText('Checkout')).toHaveClass('sky-label-page');
+    expect(
+      screen.getByText(scene().sky!.clusters[0].title, {
+        selector: '.sky-label',
+      }),
+    ).toHaveClass('sky-label-chapter');
+  });
+
+  it('passes on the wheel over a card to the scene', async () => {
+    await show();
+    const wheel = vi.fn();
+    scene().host.addEventListener('wheel', wheel);
+    fireEvent.wheel(card('web, we work on it'), { deltaY: 30 });
+    expect(wheel).toHaveBeenCalledTimes(1);
+    expect((wheel.mock.calls[0][0] as WheelEvent).deltaY).toBe(30);
+  });
+
+  it('hands the caller the zoom, and the flights for who asks', async () => {
+    const controls = createRef<SkyControls>();
+    await show({ ref: controls });
+    controls.current!.zoom(1.2);
+    controls.current!.flyToStar(1);
+    controls.current!.flyToOverview();
+    expect(scene().calls).toEqual(['run', 'zoom 1.2', 'fly 1', 'overview']);
+  });
+
+  it('gives the scene the room the caller leaves', async () => {
+    await show({ offsetY: -40, room: { top: 120 } });
+    expect(scene().room).toEqual({
+      offsetY: -40,
+      top: 120,
+      bottom: 0,
+      right: 0,
+    });
+  });
+
+  it.each([true, false])('passes on Reduce Motion (%s)', async (matches) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await show();
+    expect(scene().options.reducedMotion).toBe(matches);
+  });
+
+  it('without graphics it shows the flat map with the parts above it', async () => {
+    await show();
+    act(() => scene().handlers.onLost());
+    const map = await screen.findByRole('region', { name: 'How pages link' });
+    expect(
+      cards()[0].compareDocumentPosition(map) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(cards()).toHaveLength(5);
+    expect(scene().calls).toContain('dispose');
+    await userEvent.click(within(map).getByRole('button', { name: 'Cart' }));
+    expect(onPick).toHaveBeenLastCalledWith({ kind: 'star', index: 1 });
+  });
+
+  it('a machine that cannot make a scene gets the flat map at once', async () => {
+    FakeScene.fail = true;
+    await show();
+    expect(
+      await screen.findByRole('region', { name: 'How pages link' }),
+    ).toBeInTheDocument();
+    expect(cards()).toHaveLength(5);
+  });
+
+  it('shows the cards before the scene is there', () => {
+    render(
+      <SkyView
+        sky={skyOf()}
+        selected={null}
+        matches={null}
+        active
+        onPick={onPick}
+        theme="light"
+        loadScene={() => new Promise(() => {})}
+      />,
+    );
+    expect(cards()).toHaveLength(5);
+  });
+});

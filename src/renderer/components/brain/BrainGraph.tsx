@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { BrainPageRow } from '../../../shared/brain';
 import {
   fitLayout,
   neighbours,
@@ -7,6 +6,7 @@ import {
   pageGraph,
   seedLayout,
   settleLayout,
+  type GraphRow,
 } from './pageGraph';
 import { plural } from '../../../shared/text';
 
@@ -33,7 +33,7 @@ export function BrainGraph({
   matches = null,
   height = HEIGHT,
 }: {
-  rows: BrainPageRow[];
+  rows: GraphRow[];
   newPaths: Set<string>;
   onOpen: (path: string) => void;
   focus?: string | null;
