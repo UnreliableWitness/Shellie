@@ -2024,6 +2024,8 @@ async function boot(): Promise<void> {
       dreams: dreamApi,
       bots: botApi.handlers,
       dataRoot: userData,
+      projectFolder: (connectionId) =>
+        fetchQueue?.projectFolder(connectionId) ?? Promise.resolve(null),
       repoBusy: (repo) => repoBusy(repo),
       projects: createProjectHandlers({
         queue: fetchQueue,

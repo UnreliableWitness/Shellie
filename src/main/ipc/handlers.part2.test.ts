@@ -19,7 +19,7 @@ import {
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
-import { folderPaths } from '../paths';
+import { folderPaths, worktreeRoot } from '../paths';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
@@ -1912,5 +1912,211 @@ describe('handlers: a task without a repo (#225)', () => {
     await hx.h['tasks:discard'](gone.t.id);
     expect(existsSync(gone.t.worktreePath)).toBe(false);
     expect(hx.store.state.tasks.map((x) => x.id)).toEqual([kept.t.id]);
+  });
+});
+
+describe('handlers: task folders (project step 3)', () => {
+  /** A data folder whose projects are `workspaces/shellie` and `workspaces/other`, two connections, the repo on the first. */
+  async function folderSetup(o: { repoConnection?: boolean } = {}) {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-root-'));
+    const projectOf = new Map<string, string>();
+    const hx = await harness(fakeCrypto(), {
+      dataRoot: root,
+      projectFolder: async (connectionId) => {
+        const name = projectOf.get(connectionId);
+        if (!name) return null;
+        const folder = path.join(root, 'workspaces', name);
+        mkdirSync(folder, { recursive: true });
+        return folder;
+      },
+    });
+    routeHealthyOrg(hx.server);
+    hx.server.route('GET', '/unreliablewitness/_apis/projects/Other', {
+      body: { name: 'Other' },
+    });
+    const c = await hx.h['connections:save']({
+      organizationUrl: `${hx.server.url}/unreliablewitness`,
+      project: 'Shellie',
+      pat: 'p',
+    });
+    const c2 = await hx.h['connections:save']({
+      organizationUrl: `${hx.server.url}/unreliablewitness`,
+      project: 'Other',
+      pat: 'p',
+    });
+    projectOf.set(c.id, 'shellie');
+    projectOf.set(c2.id, 'other');
+    if (o.repoConnection !== false) {
+      await hx.h['repos:setConnection'](hx.added.id, c.id);
+      await hx.services.repos.setWorkItemOnStart(hx.added.id, {
+        moveToInProgress: false,
+        assignToMe: false,
+        stateOverrides: {},
+      });
+    }
+    const create = async (over: Partial<CreateTaskInput> = {}) => {
+      const done = hx.setupDone();
+      const t = await hx.h['tasks:create'](
+        hx.input({ openShell: false, ...over }),
+      );
+      const finished = await done;
+      return { t, finished };
+    };
+    const tasksDir = (project: string) =>
+      path.join(root, 'workspaces', project, 'tasks');
+    return { hx, c, c2, root, create, tasksDir };
+  }
+
+  it('makes a task of a project in its task folder, with task.md beside the worktree and no git exclude', async () => {
+    const { hx, create, tasksDir } = await folderSetup();
+    const { t, finished } = await create();
+    expect(finished.ok).toBe(true);
+    const folder = path.join(
+      tasksDir('shellie'),
+      '48231-show-estimated-delivery',
+    );
+    expect(t.taskFolder).toBe(folder);
+    expect(t.worktreePath).toBe(path.join(folder, 'webshop'));
+    expect(git(t.worktreePath, 'branch', '--show-current').trim()).toBe(
+      t.branch,
+    );
+    expect(
+      readFileSync(path.join(folder, '.shellie', 'task.md'), 'utf8'),
+    ).toContain('48231');
+    expect(existsSync(path.join(t.worktreePath, '.shellie'))).toBe(false);
+    const exclude = path.join(hx.repo, '.git', 'info', 'exclude');
+    expect(
+      existsSync(exclude) ? readFileSync(exclude, 'utf8') : '',
+    ).not.toContain('.shellie/');
+    // The copied .env still lands in the worktree.
+    expect(existsSync(path.join(t.worktreePath, '.env'))).toBe(true);
+  });
+
+  it("gives the work item's connection the task folder when it differs from the repository's", async () => {
+    const { c2, create, tasksDir } = await folderSetup();
+    const { t } = await create({ connectionId: c2.id });
+    expect(path.dirname(t.taskFolder!)).toBe(tasksDir('other'));
+    expect(path.dirname(t.worktreePath)).toBe(t.taskFolder);
+  });
+
+  it('gives a second task with the same slug its own task folder', async () => {
+    const { create, tasksDir } = await folderSetup();
+    const first = await create();
+    const second = await create({ branch: 'feature/48231-again' });
+    expect(second.finished.ok).toBe(true);
+    expect(path.basename(first.t.taskFolder!)).toBe(
+      '48231-show-estimated-delivery',
+    );
+    expect(second.t.taskFolder).toBe(
+      path.join(tasksDir('shellie'), '48231-show-estimated-deliver-2'),
+    );
+  });
+
+  it('keeps the old layout for a repository without a connection', async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t, finished } = await create();
+    expect(finished.ok).toBe(true);
+    expect(t.taskFolder).toBeNull();
+    expect(t.worktreePath).toBe(path.join(worktreeRoot(hx.repo), t.slug));
+    expect(existsSync(path.join(t.worktreePath, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+    expect(
+      readFileSync(path.join(hx.repo, '.git', 'info', 'exclude'), 'utf8'),
+    ).toContain('.shellie/');
+  });
+
+  it('puts a task without a repository of a project in the bare task folder', async () => {
+    const { c, create, tasksDir } = await folderSetup();
+    const { t, finished } = await create({
+      repoId: null,
+      connectionId: c.id,
+      name: 'Ask the brain',
+      workItem: null,
+      branch: '',
+      baseRef: '',
+      copy: false,
+    });
+    expect(finished.ok).toBe(true);
+    const folder = path.join(tasksDir('shellie'), 'ask-the-brain');
+    expect(t.taskFolder).toBe(folder);
+    expect(t.worktreePath).toBe(folder);
+    expect(
+      readFileSync(path.join(folder, '.shellie', 'task.md'), 'utf8'),
+    ).toContain('# Task: Ask the brain');
+  });
+
+  it('removes the task folder at Finish once its worktree is gone', async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(hx.store.state.tasks[0].status).toBe('done');
+    expect(hx.store.state.tasks[0].pendingCleanup).toEqual([]);
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it('keeps the task folder when Finish keeps the worktree', async () => {
+    const { hx, create } = await folderSetup();
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: false,
+      deleteBranch: false,
+    });
+    expect(existsSync(t.worktreePath)).toBe(true);
+    expect(existsSync(path.join(t.taskFolder!, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+  });
+
+  it('removes the task folder when its setup is cancelled or the task is discarded', async () => {
+    const { hx, create } = await folderSetup();
+    hx.failSetup();
+    const failed = await create();
+    expect(failed.finished.ok).toBe(false);
+    await hx.h['tasks:cancelSetup'](failed.t.id);
+    expect(existsSync(failed.t.taskFolder!)).toBe(false);
+    hx.fixSetup();
+    const { t } = await create({ branch: 'feature/48231-other' });
+    await hx.h['tasks:discard'](t.id, true);
+    expect(existsSync(t.taskFolder!)).toBe(false);
+  });
+
+  it('leaves <repo>.worktrees as today when an old task finishes', async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t } = await create();
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(existsSync(t.worktreePath)).toBe(false);
+    expect(existsSync(worktreeRoot(hx.repo))).toBe(true);
+  });
+
+  it("writes an old task's task.md in its worktree when it is reopened", async () => {
+    const { hx, create } = await folderSetup({ repoConnection: false });
+    const { t } = await create();
+    commitFile(t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+    });
+    const done = hx.setupDone();
+    await hx.h['tasks:reopen'](t.id);
+    expect((await done).ok).toBe(true);
+    expect(existsSync(path.join(t.worktreePath, '.shellie', 'task.md'))).toBe(
+      true,
+    );
+    await hx.terminals.killAllForTask(t.id);
   });
 });

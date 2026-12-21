@@ -37,6 +37,11 @@ export type SetupPlan = {
   /** Run in the task's Setup tab once the terminals start, not by the setup itself. */
   commands: string[];
   taskMd: string;
+  /**
+   * Where the task-file step writes task.md: `<taskFolder>/.shellie/task.md` for a task in a task folder, else
+   * `<worktreePath>/.shellie/task.md`. Git's exclude gets `.shellie/` only when it is inside the worktree.
+   */
+  taskFilePath: string;
   /** task.md as it reads once the work item has moved to this state; used when the update step moved it. */
   taskMdMovedTo?: (state: string) => string;
   /** The tabs setup opens (without the Setup tab), or null for none. */
@@ -470,17 +475,16 @@ export class SetupRunner {
       case 'node-modules':
         return this.cloneNodeModules(plan, log);
       case 'task-file':
-        await fs.mkdir(path.join(plan.worktreePath, '.shellie'), {
-          recursive: true,
-        });
+        await fs.mkdir(path.dirname(plan.taskFilePath), { recursive: true });
         await fs.writeFile(
-          path.join(plan.worktreePath, '.shellie', 'task.md'),
+          plan.taskFilePath,
           moved.to && plan.taskMdMovedTo
             ? plan.taskMdMovedTo(moved.to)
             : plan.taskMd,
           'utf8',
         );
-        if (!plan.noRepo)
+        // A task folder's task.md is outside every repository: nothing for git to ignore.
+        if (!plan.noRepo && isInside(plan.worktreePath, plan.taskFilePath))
           await ensureExcluded(this.git, plan.repoPath, '.shellie/');
         log('wrote .shellie/task.md');
         return;

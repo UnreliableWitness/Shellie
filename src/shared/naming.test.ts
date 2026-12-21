@@ -325,6 +325,44 @@ describe('claudeContext', () => {
       'Shellie task for Task: Spike.',
     );
   });
+  it('names the task file by its absolute path for a task with a task folder', () => {
+    const folder = '/data/workspaces/shellie/tasks/48231-x';
+    const text = claudeContext({
+      ...task,
+      taskFolder: folder,
+      dreamBriefing: 'x',
+    });
+    const file = `${folder}/.shellie/task.md`;
+    expect(text).toContain(`The details are in ${file}.`);
+    expect(text).toContain(`described under Dream in ${file}.`);
+    expect(text).not.toMatch(/in \.shellie\/task\.md/);
+    // A Windows folder keeps its own separators.
+    expect(
+      claudeContext({
+        ...task,
+        taskFolder: 'C:\\data\\workspaces\\p\\tasks\\t',
+      }),
+    ).toContain(
+      'The details are in C:\\data\\workspaces\\p\\tasks\\t\\.shellie\\task.md.',
+    );
+    // Without a task folder it stays relative.
+    expect(claudeContext({ ...task, taskFolder: null })).toContain(
+      'The details are in .shellie/task.md.',
+    );
+  });
+  it('points a task without a repo but with a task folder at its absolute task file', () => {
+    const text = claudeContext(
+      { ...task, repoId: null, taskFolder: '/d/workspaces/p/tasks/t' },
+      undefined,
+      { name: 'Acme', path: '/b' },
+    );
+    expect(text).toContain(
+      'The details are in /d/workspaces/p/tasks/t/.shellie/task.md.',
+    );
+    expect(text).toContain(
+      'The Context section of /d/workspaces/p/tasks/t/.shellie/task.md lists',
+    );
+  });
 });
 
 describe('claudeContext and shellie run', () => {

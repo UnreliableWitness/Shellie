@@ -208,6 +208,7 @@ import { acquireLock, readState, releaseLock } from './state';
 import { TEMPLATES_VERSION } from './templates';
 import { rootGitItemPath, wikiPageUrl } from './wikiAccess';
 import { oneLine } from '../../shared/text';
+import { taskFileOf } from '../docs/worktreeFiles';
 
 /** After a scrub of a brain in a Teams folder that had sent the value already. */
 const SENT_BEFORE =
@@ -2388,7 +2389,7 @@ export function createBrainHandlers(
       const task = d.task(taskId);
       const texts = [task.workItem?.title ?? '', task.name];
       const taskMd = await fs
-        .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
+        .readFile(taskFileOf(task), 'utf8')
         .catch(() => '');
       if (taskMd) texts.push(taskWordsText(taskMd));
       return relevantPages(rankDocs(await readPages(b.path)), rankWords(texts));

@@ -40,7 +40,7 @@ const runner = new SetupRunner(git, testPlatform(), undefined, {
 });
 
 function plan(repo: string, over: Partial<SetupPlan> = {}): SetupPlan {
-  return {
+  const p = {
     taskId: 'task1',
     repoPath: repo,
     worktreePath: path.join(path.dirname(repo), 'repo.worktrees', 'x'),
@@ -52,6 +52,10 @@ function plan(repo: string, over: Partial<SetupPlan> = {}): SetupPlan {
     startTerminalsLabel: null,
     updateWorkItem: false,
     ...over,
+  };
+  return {
+    taskFilePath: path.join(p.worktreePath, '.shellie', 'task.md'),
+    ...p,
   };
 }
 
@@ -356,6 +360,28 @@ describe('SetupRunner: brain step', () => {
 });
 
 describe('SetupRunner', () => {
+  it('writes task.md to a task folder outside the worktree without a git exclude', async () => {
+    const repo = makeRepo();
+    const taskFolder = path.join(path.dirname(repo), 'tasks', 't');
+    const p = plan(repo, {
+      worktreePath: path.join(taskFolder, 'repo'),
+      taskFilePath: path.join(taskFolder, '.shellie', 'task.md'),
+    });
+    const result = await runner.run(p, {
+      onEvent: () => {},
+      startTerminals: async () => {},
+    });
+    expect(result).toEqual({ ok: true });
+    expect(
+      readFileSync(path.join(taskFolder, '.shellie', 'task.md'), 'utf8'),
+    ).toBe('# Task\n');
+    expect(existsSync(path.join(p.worktreePath, '.shellie'))).toBe(false);
+    const exclude = path.join(repo, '.git', 'info', 'exclude');
+    expect(
+      existsSync(exclude) ? readFileSync(exclude, 'utf8') : '',
+    ).not.toContain('.shellie/');
+  });
+
   it('creates the worktree, copies files, writes the task file and starts terminals with the setup commands', async () => {
     const repo = makeRepo();
     addOrigin(repo);

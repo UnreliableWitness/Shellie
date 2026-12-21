@@ -8,6 +8,13 @@ import {
   type ProjectHandlers,
 } from '../projects/projectHandlers';
 import { connectionInUse } from '../projects/connectionInUse';
+import {
+  isInsideWorkspaces,
+  taskFolderName,
+  taskFolderPath,
+  taskRepositoryFolderName,
+} from '../projects/projectFolder';
+import { taskFileOf } from '../docs/worktreeFiles';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -281,7 +288,11 @@ import type { UsageStore } from '../usage/UsageStore';
 import type { ColorScheme, ThemeChoice } from '../../shared/theme';
 import { colorFgBg } from '../services/claudeTheme';
 import type { TerminalFailures } from '../services/TerminalFailures';
-import { removeWorkspace, WorktreeCleanup } from '../services/worktreeCleanup';
+import {
+  removeTaskFolder,
+  removeWorkspace,
+  WorktreeCleanup,
+} from '../services/worktreeCleanup';
 import { dayKey } from '../../shared/time';
 import { errorMessage } from '../../shared/errors';
 import type { createBrainTerminals } from '../brain/brainTerminal';
@@ -382,6 +393,11 @@ export type Services = {
    * of them deletes its folder. Absent in tests that do not care: every removal only forgets.
    */
   dataRoot?: string;
+  /**
+   * `<dataRoot>/workspaces/<project>`, the connection's project folder, made on disk (main: `FetchQueue.projectFolder`);
+   * null when the connection is gone. Absent: new tasks keep the layout from before task folders.
+   */
+  projectFolder?: (connectionId: string) => Promise<string | null>;
   /**
    * Why something else that runs git in a repository uses it now (main: a bot's run of its project), else null: a
    * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
@@ -1499,6 +1515,7 @@ export function createHandlers(s: Services): Handlers {
   /** Finished tasks' worktree folders a process still held at Finish, retried until they are gone (#115). */
   const cleanup = new WorktreeCleanup({
     git: s.git,
+    ...(s.dataRoot ? { root: s.dataRoot } : {}),
     tasks: () => s.store.state.tasks,
     claim: (id) => {
       if (inFlight.has(id)) return false;
@@ -1541,10 +1558,26 @@ export function createHandlers(s: Services): Handlers {
         now: Date.now,
         managed: (p) =>
           s.repos.list().some((r) => r.managed && samePath(r.path, p)),
+        ...(s.dataRoot ? { root: s.dataRoot } : {}),
       },
     );
     if (left) tel.event('cleanup.deferred', { code: left.code });
     return left;
+  };
+
+  /** Where a task's task.md is: in its task folder, else in its worktree. */
+  const taskFile = (task: Pick<Task, 'taskFolder' | 'worktreePath'>): string =>
+    taskFileOf(task);
+
+  /**
+   * Deletes the folder of a task without a repository: its task folder (only below `<dataRoot>/workspaces`), or its
+   * scratch folder for a task made before task folders. Throws what `fs.rm` throws.
+   */
+  const removeNoRepoFolder = async (task: Task): Promise<void> => {
+    if (task.taskFolder === null)
+      return fs.rm(task.worktreePath, { recursive: true, force: true });
+    if (s.dataRoot && isInsideWorkspaces(s.dataRoot, task.taskFolder))
+      await fs.rm(task.taskFolder, { recursive: true, force: true });
   };
 
   /** Where a repo's pull requests go: its connection and `origin` parsed as an Azure Repos or GitHub remote. */
@@ -2686,7 +2719,7 @@ export function createHandlers(s: Services): Handlers {
     } catch (e) {
       console.error('[brain] brain use not counted at finish', e);
     }
-    const taskMd = path.join(task.worktreePath, '.shellie', 'task.md');
+    const taskMd = taskFile(task);
     if (options.captureLessons) {
       // What the developer and the agents said in the task's sessions (Claude's first), as a source the /lessons skill reads.
       try {
@@ -2733,7 +2766,7 @@ export function createHandlers(s: Services): Handlers {
   const BRAIN_REFRESH_TIMEOUT_MS = 8_000;
   const brainContext = async (
     b: NonNullable<SetupPlan['brain']>,
-    worktreePath: string,
+    taskFilePath: string,
   ): Promise<{ detail: string; warn: boolean }> => {
     let detail: string | null = null;
     let warn = false;
@@ -2752,12 +2785,7 @@ export function createHandlers(s: Services): Handlers {
       }
     }
     const indexMd = await fs.readFile(path.join(b.path, 'index.md'), 'utf8');
-    detail = await appendBrainContext(
-      b,
-      path.join(worktreePath, '.shellie', 'task.md'),
-      indexMd,
-      detail,
-    );
+    detail = await appendBrainContext(b, taskFilePath, indexMd, detail);
     return { detail, warn };
   };
 
@@ -2774,6 +2802,7 @@ export function createHandlers(s: Services): Handlers {
       copy: [],
       commands: [],
       taskMd: renderTaskMd(task),
+      taskFilePath: taskFile(task),
       startTerminalsLabel:
         defs.length > 0 ? defs.map((d) => d.label).join(', ') : null,
       updateWorkItem: false,
@@ -2886,6 +2915,7 @@ export function createHandlers(s: Services): Handlers {
           : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
         : [],
       taskMd: taskMdOf(),
+      taskFilePath: taskFile(task),
       taskMdMovedTo: (state) =>
         taskMdOf(details && withItemState(details, state)),
       startTerminalsLabel:
@@ -3060,7 +3090,7 @@ export function createHandlers(s: Services): Handlers {
         },
         ...(plan.brain
           ? {
-              brainContext: () => brainContext(plan.brain!, plan.worktreePath),
+              brainContext: () => brainContext(plan.brain!, plan.taskFilePath),
             }
           : {}),
       });
@@ -3105,16 +3135,93 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
-   * A task without a repo (#225), to work with a project's brain: a scratch folder under userData with task.md and
-   * the tabs. No branch, worktree, .shellie.yml, copies, setup commands or secrets; always on Development.
+   * The project a new task belongs to: the work item's connection (the one the task is made for), else its
+   * repository's; null for neither, or one that is gone.
+   */
+  const taskConnectionFor = (
+    input: CreateTaskInput,
+    repo: Repo | null,
+  ): string | null =>
+    [input.connectionId, repo?.connectionId].find(
+      (id): id is string => !!id && !!s.connections.find(id),
+    ) ?? null;
+
+  /** The `creating` mark of a task folder being made. */
+  const TASK_FOLDER_KEY = 'task-folder:';
+
+  /**
+   * A new task folder for a task of `connectionId`: `<root>/workspaces/<project>/tasks/<name>`, `<name>` from `slug`
+   * and not one of the names already in `tasks/`, of open tasks or of tasks being made. Null when the task has no
+   * project (no connection, or main gave no project folder): it keeps the layout from before task folders.
+   */
+  const newTaskFolder = async (
+    connectionId: string | null,
+    slug: string,
+  ): Promise<string | null> => {
+    if (!connectionId || !s.projectFolder) return null;
+    const project = await s.projectFolder(connectionId);
+    if (!project) return null;
+    const tasksDir = path.join(project, 'tasks');
+    const onDisk = await fs.readdir(tasksDir).catch(() => [] as string[]);
+    const inTasks = (folder: string) =>
+      samePath(path.dirname(folder), tasksDir) ? [path.basename(folder)] : [];
+    const taken = new Set([
+      ...onDisk,
+      ...s.store.state.tasks.flatMap((t) =>
+        t.status !== 'done' && t.taskFolder ? inTasks(t.taskFolder) : [],
+      ),
+      ...[...creating].flatMap((k) =>
+        k.startsWith(TASK_FOLDER_KEY)
+          ? inTasks(k.slice(TASK_FOLDER_KEY.length))
+          : [],
+      ),
+    ]);
+    return taskFolderPath(
+      path.dirname(path.dirname(project)),
+      path.basename(project),
+      taskFolderName(slug, taken),
+    );
+  };
+
+  /**
+   * A task without a repo (#225), to work with a project's brain: the bare task folder of its project, or for a task
+   * of no project a scratch folder under userData, with task.md and the tabs. No branch, worktree, .shellie.yml,
+   * copies, setup commands or secrets; always on Development.
    */
   const createWithoutRepo = async (input: CreateTaskInput): Promise<Task> => {
     assertTaskNamed(input);
     const connectionId = input.connectionId ?? null;
     if (connectionId && !s.connections.find(connectionId))
       throw new Error(`Unknown connection ${connectionId}`);
-    // A kept folder of an earlier task with the same name gets a short suffix instead of blocking the new one.
     const baseSlug = taskSlug(input.workItem, input.name);
+    const taskFolder = await newTaskFolder(
+      taskConnectionFor(input, null),
+      baseSlug,
+    );
+    if (taskFolder) {
+      const key = `${TASK_FOLDER_KEY}${taskFolder}`;
+      if (creating.has(key) || (await pathExists(taskFolder)))
+        throw new Error(`Folder ${taskFolder} already exists`);
+      creating.add(key);
+      return registerTask(
+        newTask(input, {
+          repoId: null,
+          slug: baseSlug,
+          branch: '',
+          worktreePath: taskFolder,
+          baseRef: '',
+          copy: false,
+          commands: [],
+          summary: null,
+          connectionId,
+          environment: 'development',
+          environmentUntil: null,
+          taskFolder,
+        }),
+        [key],
+      );
+    }
+    // A kept folder of an earlier task with the same name gets a short suffix instead of blocking the new one.
     let slug = baseSlug;
     let worktreePath = path.join(brain.userData, 'scratch', slug);
     while (
@@ -3172,6 +3279,7 @@ export function createHandlers(s: Services): Handlers {
       | 'environment'
       | 'environmentUntil'
     > &
+      Partial<Pick<Task, 'taskFolder'>> &
       Pick<Task['setup'], 'copy' | 'commands' | 'summary'>,
   ): Task => {
     const createdAt = new Date().toISOString();
@@ -3345,9 +3453,7 @@ export function createHandlers(s: Services): Handlers {
       fs
         .readFile(path.join(w.worktreePath, PR_STYLE_FILE), 'utf8')
         .catch(() => null),
-      fs
-        .readFile(path.join(task.worktreePath, '.shellie', 'task.md'), 'utf8')
-        .catch(() => null),
+      fs.readFile(taskFile(task), 'utf8').catch(() => null),
       taskTurns(task),
       existsSync(w.worktreePath)
         ? worktreeDenyTargets(w.worktreePath)
@@ -4022,15 +4128,13 @@ export function createHandlers(s: Services): Handlers {
     try {
       if (killTerminals) await closeTaskTerminals(taskId);
       if (options.removeWorktree)
-        await fs
-          .rm(task.worktreePath, { recursive: true, force: true })
-          .catch((e: unknown) => {
-            console.warn('[finish] scratch folder not removed', e);
-            s.broadcast('notice', {
-              level: 'warn',
-              message: `${task.worktreePath} could not be deleted; delete it by hand`,
-            });
+        await removeNoRepoFolder(task).catch((e: unknown) => {
+          console.warn('[finish] scratch folder not removed', e);
+          s.broadcast('notice', {
+            level: 'warn',
+            message: `${task.worktreePath} could not be deleted; delete it by hand`,
           });
+        });
     } catch (e) {
       await patchTask(taskId, { status: 'ready' });
       throw e;
@@ -4597,10 +4701,19 @@ export function createHandlers(s: Services): Handlers {
         throw new Error(`Branch ${branch} already exists in ${repo.name}`);
       assertTaskNamed(input);
       const slug = taskSlug(input.workItem, input.name);
-      const worktreePath = path.join(worktreeRoot(repo.path), slug);
+      const connectionId = taskConnectionFor(input, repo);
+      // A task of a project is made in its task folder, the home worktree inside it; else beside the repository.
+      const taskFolder = await newTaskFolder(connectionId, slug);
+      const worktreePath = taskFolder
+        ? path.join(taskFolder, taskRepositoryFolderName(repo.name, new Set()))
+        : path.join(worktreeRoot(repo.path), slug);
       if (await pathExists(worktreePath))
         throw new Error(`Folder ${worktreePath} already exists`);
-      const keys = [`${repo.id}:${branch}`, `${repo.id}:${worktreePath}`];
+      const keys = [
+        `${repo.id}:${branch}`,
+        `${repo.id}:${worktreePath}`,
+        ...(taskFolder ? [`${TASK_FOLDER_KEY}${taskFolder}`] : []),
+      ];
       if (
         keys.some((k) => creating.has(k)) ||
         s.store.state.tasks.some(
@@ -4645,10 +4758,11 @@ export function createHandlers(s: Services): Handlers {
         copy: input.copy,
         commands: input.commands,
         summary,
-        connectionId: repo.connectionId,
+        connectionId: taskFolder ? connectionId : repo.connectionId,
         environment,
         environmentUntil:
           environment === 'production' ? productionUntil() : null,
+        taskFolder,
       });
       if (!fromDream) return registerTask(task, keys);
       // The agents of a dream's task are told what the dream proposed (the Dream section of `.shellie/task.md`).
@@ -4692,8 +4806,8 @@ export function createHandlers(s: Services): Handlers {
         const task = taskById(taskId);
         await stopTaskProcesses(taskId);
         if (task.repoId === null) {
-          // A task without a repo has only its scratch folder to remove.
-          await fs.rm(task.worktreePath, { recursive: true, force: true });
+          // A task without a repo has only its folder to remove.
+          await removeNoRepoFolder(task);
           setupStates.delete(taskId);
           await s.store.update((st) => {
             st.tasks = st.tasks.filter((t) => t.id !== taskId);
@@ -4734,6 +4848,9 @@ export function createHandlers(s: Services): Handlers {
         if (await pathExists(task.worktreePath))
           await s.git.worktreeRemove(repo.path, task.worktreePath, true);
         await s.git.worktreePrune(repo.path);
+        // A failed setup made the home worktree only: its task folder goes with it.
+        if (task.taskFolder && s.dataRoot)
+          await removeTaskFolder(s.dataRoot, task.taskFolder);
         // A branch the task did not make (a dream's kept proposals) is never deleted here.
         if (
           !task.existingBranch &&
@@ -5086,11 +5203,11 @@ export function createHandlers(s: Services): Handlers {
           const l = await removeForFinish(w, s.repos.get(w.repoId).path, true);
           if (l) left.push({ ...l, taskId });
         }
-        // A task without a repo has only its scratch folder (#225).
+        // A task without a repo has only its folder (#225).
         if (hasNoRepo(task))
-          await fs
-            .rm(task.worktreePath, { recursive: true, force: true })
-            .catch(() => console.warn('[discard] scratch folder not removed'));
+          await removeNoRepoFolder(task).catch(() =>
+            console.warn('[discard] scratch folder not removed'),
+          );
         await s.store.update((st) => {
           st.tasks = st.tasks.filter((t) => t.id !== taskId);
           st.discardedCleanup.push(...left);
