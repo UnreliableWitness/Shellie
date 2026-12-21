@@ -81,7 +81,7 @@ export type RunBackend = {
     asked: string,
     out: (line: string) => void,
     signal?: AbortSignal,
-  ): Promise<{ path: string; already: boolean }>;
+  ): Promise<{ path: string; already: boolean; setupTab?: string }>;
 };
 
 export type StartOptions = {

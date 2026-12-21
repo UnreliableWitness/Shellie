@@ -80,6 +80,7 @@ import type {
 import {
   claudeContext,
   NO_REPO_TASK_MD_NOTE,
+  renderBranch,
   renderTaskMd,
   TASK_MD_NOTE,
   taskSlug,
@@ -1320,9 +1321,23 @@ export function createHandlers(s: Services): Handlers {
 
   const setupStates = new Map<string, SetupState>();
   const inFlight = new Set<string>();
+  /** Tasks a `shellie use` is adding a repository to now; it holds no claim, so tabs and `shellie run` go on. */
+  const usingRepository = new Set<string>();
+  /** The claims (by action) refused while a `shellie use` runs: they change or remove the task's worktrees. */
+  const WAITS_FOR_USE = new Set([
+    'finish',
+    'discard',
+    'reopen',
+    'retry the setup of',
+    'cancel the setup of',
+  ]);
 
   /** Synchronous guard: call before the first await of an operation that changes a task's status. */
   const claim = (taskId: string, allowed: TaskStatus[], action: string) => {
+    if (usingRepository.has(taskId) && WAITS_FOR_USE.has(action))
+      throw new Error(
+        'A repository is being added to this task. Try again when it is done.',
+      );
     const status = taskById(taskId).status;
     if (!allowed.includes(status))
       throw new Error(`Cannot ${action} a task that is ${status}`);
@@ -3271,8 +3286,11 @@ export function createHandlers(s: Services): Handlers {
   /**
    * `shellie use`: the task's worktree of the repository `pick` chooses from the project's, made in the task folder on
    * the task's branch when the task has none (fetch, worktree, copies, node_modules, its `setup:` commands in a run
-   * tab `setup · <repo>`), then the brief is rewritten. The task stays ready. Uses of one task wait for each other,
-   * so a second use of a repository answers `already`. A refusal rejects with `UseRefused`.
+   * tab `setup · <repo>`), then the brief is rewritten. A task without a repository gets it as its home. The task
+   * stays ready and its claim is not held, so tabs and `shellie run` go on; Finish, Discard, Reopen and the setup's
+   * retry and cancel are refused meanwhile (`usingRepository`). Uses of one task wait for each other, so a second use
+   * of a repository answers `already`; a use that stopped after its worktree was made is finished by the next one.
+   * A refusal rejects with `UseRefused`.
    */
   const useBy = (
     taskId: string,
@@ -3280,7 +3298,7 @@ export function createHandlers(s: Services): Handlers {
     via: 'agent' | 'button',
     out: (line: string) => void,
     signal?: AbortSignal,
-  ): Promise<{ path: string; already: boolean }> => {
+  ): Promise<UseResult> => {
     const before = useQueue.get(taskId) ?? Promise.resolve();
     const run = before
       .catch(() => {})
@@ -3293,13 +3311,15 @@ export function createHandlers(s: Services): Handlers {
     return run;
   };
 
+  type UseResult = { path: string; already: boolean; setupTab?: string };
+
   const useNow = async (
     taskId: string,
     pick: (r: ProjectRepositories) => { repo: UseTarget } | { error: string },
     via: 'agent' | 'button',
     out: (line: string) => void,
     signal?: AbortSignal,
-  ): Promise<{ path: string; already: boolean }> => {
+  ): Promise<UseResult> => {
     const outcome = (o: 'made' | 'already' | 'refused' | 'failed') =>
       tel.event('task.useRepository', { outcome: o, via });
     const refuse = (sentence: string): never => {
@@ -3307,67 +3327,97 @@ export function createHandlers(s: Services): Handlers {
       throw new UseRefused(sentence);
     };
     if (signal?.aborted) throw new Error('Cancelled');
-    const first = taskById(taskId);
-    const asTask = useRefusal(first, null);
+    const asTask = useRefusal(taskById(taskId), null);
     if (asTask) refuse(asTask);
-    // A task without a repository has no branch for another repository's worktree.
-    if (hasNoRepo(first))
-      refuse(
-        'This task has no repository of its own, so it cannot use other repositories yet.',
-      );
-    const repos = await useTargetsOf(first);
+    const repos = await useTargetsOf(taskById(taskId));
     const picked = pick(repos);
     if ('error' in picked) return refuse(picked.error);
     const target = picked.repo;
+    // Read again after the await: Finish or a switch may have started meanwhile.
     const task = taskById(taskId);
+    const again = useRefusal(task, null);
+    if (again) refuse(again);
     const have = activeWorkspaces(task).find((w) => w.repoId === target.repoId);
-    if (have) {
+    const unfinished =
+      have &&
+      (have.id === HOME_ID
+        ? task.homeUseIncomplete === true
+        : task.extraWorkspaces.some(
+            (w) => w.id === have.id && w.useIncomplete === true,
+          ));
+    if (have && !unfinished) {
       outcome('already');
       return { path: have.worktreePath, already: true };
     }
-    const why = useRefusal(task, target);
-    if (why) refuse(why);
+    if (!have) {
+      const why = useRefusal(task, target);
+      if (why) refuse(why);
+    }
     if (signal?.aborted) throw new Error('Cancelled');
+    // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
+    if (inFlight.has(taskId))
+      refuse('This task is busy. Try again when it is done.');
+    usingRepository.add(taskId);
     try {
-      const made = await withClaim(
-        taskId,
-        ['ready'],
-        'use a repository in',
-        () => makeUsed(taskId, target, repos, out),
-      );
+      const made = await makeUsed(taskId, target, repos, out, have ?? null);
       outcome('made');
-      return { path: made, already: false };
+      return made;
     } catch (e) {
       outcome('failed');
       throw e;
+    } finally {
+      usingRepository.delete(taskId);
     }
   };
 
-  /** Makes the used repository's worktree through the setup runner; returns its path. Holds the task's claim. */
+  /**
+   * Makes the used repository's worktree through the setup runner, or finishes one an earlier use left (`resume`).
+   * A task without a repository gets it as its home: its repository, a branch from the repository's branch pattern,
+   * its base and its worktree.
+   */
   const makeUsed = async (
     taskId: string,
     target: UseTarget,
     repos: ProjectRepositories,
     out: (line: string) => void,
-  ): Promise<string> => {
+    resume: {
+      id: string;
+      worktreePath: string;
+      branch: string;
+      baseRef: string;
+    } | null,
+  ): Promise<UseResult> => {
     const task = taskById(taskId);
     const taskFolder = task.taskFolder!;
     const repo = s.repos.get(target.repoId);
     const config = await s.loadConfig(repo.path);
-    const taken = new Set(await fs.readdir(taskFolder).catch(() => []));
-    const worktreePath = path.join(
-      taskFolder,
-      taskRepositoryFolderName(target.name, taken),
-    );
-    const defaultBranch = repos.defaultBranch.get(repo.id);
-    const baseRef = defaultBranch
-      ? useBaseRef(
-          defaultBranch,
-          (await s.git.remoteUrl(repo.path, 'origin')) !== null,
-        )
-      : await s.git.defaultBaseRef(repo.path);
-    let workspaceId: string = randomUUID();
+    const promote = !resume && hasNoRepo(task);
+    const isHome = promote || resume?.id === HOME_ID;
+    let worktreePath: string;
+    let baseRef: string;
+    let branch: string;
+    if (resume) {
+      ({ worktreePath, baseRef, branch } = resume);
+    } else {
+      const taken = new Set(await fs.readdir(taskFolder).catch(() => []));
+      worktreePath = path.join(
+        taskFolder,
+        taskRepositoryFolderName(target.name, taken),
+      );
+      const defaultBranch = repos.defaultBranch.get(repo.id);
+      baseRef = defaultBranch
+        ? useBaseRef(
+            defaultBranch,
+            (await s.git.remoteUrl(repo.path, 'origin')) !== null,
+          )
+        : await s.git.defaultBaseRef(repo.path);
+      branch = promote
+        ? await freshBranch(repo.path, config.branch, task)
+        : task.branch;
+    }
+    let workspaceId: string = resume && !isHome ? resume.id : randomUUID();
     const commands = config.setup;
+    const copy = promote || task.setup.copy;
     const plan: SetupPlan = {
       taskId,
       repoPath: '',
@@ -3387,11 +3437,11 @@ export function createHandlers(s: Services): Handlers {
           repoId: repo.id,
           repoName: target.name,
           repoPath: repo.path,
-          branch: task.branch,
+          branch,
           baseRef,
           worktreePath,
-          copy: task.setup.copy ? config.copy : [],
-          copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
+          copy: copy ? config.copy : [],
+          copyAgentConfig: copy && config.copyAgentConfig !== false,
           cloneNodeModules:
             Boolean(s.platform.cloneDir) &&
             commands.some((c) => c.trim() === 'npm ci'),
@@ -3400,14 +3450,19 @@ export function createHandlers(s: Services): Handlers {
       ],
     };
     const steps = planSteps(plan);
-    let failed: string | null = null;
+    let failed: { label: string; detail: string } | null = null;
+    let made = resume !== null;
+    let setupTab: string | undefined;
     const result = await s.runner.run(plan, {
       onEvent: (e) => {
         if (e.type === 'log') out(e.line);
         else if (e.type === 'step' && e.status === 'running')
           out(`${steps[e.index]?.label ?? 'Step'}...`);
         else if (e.type === 'step' && e.status === 'failed')
-          failed = e.detail ?? null;
+          failed = {
+            label: steps[e.index]?.label ?? 'a step',
+            detail: e.detail ?? 'it failed',
+          };
       },
       startTerminals: async () => {},
       onNewWorktree: async (_id, baseSha) => {
@@ -3416,25 +3471,38 @@ export function createHandlers(s: Services): Handlers {
           (await s.git
             .mergeBase(worktreePath, 'HEAD', baseRef)
             .catch(() => null));
-        // Stored as soon as the worktree exists, so a scan never joins it as found; one a scan joined meanwhile
-        // becomes this one.
+        // Stored as soon as the worktree exists, marked unfinished until the use ends well, so a scan never joins
+        // it as found and the next use finishes what this one could not; one a scan joined meanwhile becomes this one.
         await mutateTask(taskId, (t) => {
           t.detachedPaths = t.detachedPaths.filter(
             (p) => !samePath(p, worktreePath),
           );
+          if (samePath(t.worktreePath, worktreePath) && t.repoId !== null)
+            return;
+          if (t.repoId === null) {
+            t.repoId = repo.id;
+            t.branch = branch;
+            t.baseRef = baseRef;
+            t.baseSha = sha;
+            t.worktreePath = worktreePath;
+            t.setup = { ...t.setup, copy: true, commands };
+            t.homeUseIncomplete = true;
+            return;
+          }
           const joined = t.extraWorkspaces.find((w) =>
             samePath(w.worktreePath, worktreePath),
           );
           if (joined) {
             joined.source = 'use';
             joined.dropped = false;
+            joined.useIncomplete ??= !resume;
             workspaceId = joined.id;
             return;
           }
           const w: Workspace = {
             id: workspaceId,
             repoId: repo.id,
-            branch: task.branch,
+            branch,
             worktreePath,
             baseRef,
             baseSha: sha,
@@ -3443,17 +3511,21 @@ export function createHandlers(s: Services): Handlers {
             pullRequest: null,
             reopen: null,
             dropped: false,
+            useIncomplete: true,
           };
           t.extraWorkspaces.push(w);
         });
+        made = true;
       },
       startWorkspaceSetup: async (_id, cmds) => {
+        const label = `setup · ${target.name}`;
         const def: TerminalDef = {
           id: randomUUID(),
           kind: 'run',
-          label: `setup · ${target.name}`,
+          label,
           setupCommands: cmds,
-          workspaceId,
+          // The home's tab has no workspace: it runs in the task's home.
+          ...(isHome ? {} : { workspaceId }),
         };
         const live = taskById(taskId);
         await spawnTerminal(
@@ -3462,18 +3534,59 @@ export function createHandlers(s: Services): Handlers {
         );
         tel.event('terminal.opened', { kind: def.kind, initial: false });
         await updateTerminals(taskId, (list) => [...list, def]);
+        setupTab = label;
       },
     });
-    if (!result.ok)
+    if (!result.ok) {
+      const f = failed as { label: string; detail: string } | null;
+      const what = f ? `${f.label} failed: ${f.detail}` : 'its setup failed';
       throw new Error(
-        `${target.name} could not be added to this task: ${failed ?? 'setup failed'}`,
+        made
+          ? `The worktree of ${target.name} is at ${worktreePath}, but ${what}. Run shellie use ${target.name} again to finish it.`
+          : `${target.name} could not be added to this task: ${what}`,
       );
+    }
+    await mutateTask(taskId, (t) => {
+      if (isHome) delete t.homeUseIncomplete;
+      else
+        for (const w of t.extraWorkspaces)
+          if (samePath(w.worktreePath, worktreePath)) delete w.useIncomplete;
+    });
     try {
       await writeBrief(taskId);
     } catch (e) {
       out(`The brief was not rewritten: ${errorMessage(e)}`);
     }
-    return worktreePath;
+    if (setupTab)
+      out(
+        `${target.name}'s setup runs in the tab ${setupTab}. Wait for it to end before you build or test there.`,
+      );
+    return {
+      path: worktreePath,
+      already: false,
+      ...(setupTab ? { setupTab } : {}),
+    };
+  };
+
+  /**
+   * The branch a task without a repository gets when its first `shellie use` makes it the home: the repository's
+   * branch pattern filled from the task's work item or name, with `-2`, `-3` … when the repository has that branch.
+   */
+  const freshBranch = async (
+    repoPath: string,
+    template: string,
+    task: Task,
+  ): Promise<string> => {
+    const base = renderBranch(template, {
+      workItem: task.workItem,
+      name: task.name,
+    });
+    if (!(await s.git.validBranchName(repoPath, base)))
+      throw new Error(`"${base}" is not a valid branch name`);
+    let branch = base;
+    for (let n = 2; await s.git.branchExists(repoPath, branch); n++)
+      branch = `${base}-${n}`;
+    return branch;
   };
 
   /** `shellie use <asked>` for the run backend: `asked` is a name, matched against the project's repositories only. */

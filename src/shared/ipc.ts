@@ -719,7 +719,8 @@ export type Channels = {
    */
   'tasks:useRepository': {
     args: [taskId: string, repoId: string];
-    result: { path: string; already: boolean };
+    /** `setupTab`: the run tab its setup commands run in, when they were started. */
+    result: { path: string; already: boolean; setupTab?: string };
   };
   /** Drops an extra workspace from the task; its worktree and branch stay on disk. */
   'tasks:removeWorkspace': {

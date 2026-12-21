@@ -1,5 +1,6 @@
 // handlers tests, part 7: `shellie use` (project step 3, task folders).
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +16,9 @@ import type { CreateTaskInput, Repo } from '../../shared/types';
 import type { RunBackend } from '../secrets/RunHub';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
-import { writeLineCmd } from '../test-helpers/shell';
+import { sleepCmd, testPlatform, writeLineCmd } from '../test-helpers/shell';
+import { GitClient } from '../services/GitClient';
+import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
 import {
   brainServices,
@@ -44,7 +47,13 @@ const page = (address: string, role: 'work' | 'reference' | 'sample') =>
  * A data folder with project `workspaces/shellie` for connection Shellie, its brain, the harness's repo `webshop` and
  * a second repository `api` (with origin, a page saying `work`, a `.env` to copy and a setup command), both linked.
  */
-async function useSetup(o: { repoConnection?: boolean } = {}) {
+async function useSetup(
+  o: {
+    repoConnection?: boolean;
+    /** Awaited once a used worktree is stored, before its copies: a use that is running. */
+    afterWorktree?: () => Promise<void>;
+  } = {},
+) {
   // The real path: a scan reads the worktrees' real paths (macOS's /var is a link to /private/var).
   const root = realpathSync.native(
     mkdtempSync(path.join(os.tmpdir(), 'shellie-root-')),
@@ -68,6 +77,21 @@ async function useSetup(o: { repoConnection?: boolean } = {}) {
     brain: b.brain,
     runs,
     telemetry: tel.telemetry,
+    ...(o.afterWorktree
+      ? {
+          runner: new (class extends SetupRunner {
+            override run(...[plan, hooks]: Parameters<SetupRunner['run']>) {
+              return super.run(plan, {
+                ...hooks,
+                onNewWorktree: async (id, sha) => {
+                  await hooks.onNewWorktree?.(id, sha);
+                  await o.afterWorktree!();
+                },
+              });
+            }
+          })(new GitClient(), testPlatform()),
+        }
+      : {}),
     projectFolder: async () => {
       const folder = path.join(root, 'workspaces', 'shellie');
       mkdirSync(folder, { recursive: true });
@@ -149,7 +173,7 @@ describe('handlers: shellie use', () => {
 
     const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
     const wt = path.join(t.taskFolder!, 'api');
-    expect(r).toEqual({ path: wt, already: false });
+    expect(r).toEqual({ path: wt, already: false, setupTab: 'setup · api' });
     expect(git(wt, 'branch', '--show-current').trim()).toBe(t.branch);
     expect(existsSync(path.join(wt, 'later.txt'))).toBe(true);
     expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
@@ -243,5 +267,129 @@ describe('handlers: shellie use', () => {
     await expect(use(t.id, 'api').run).rejects.toThrow(
       'This task was made before task folders. Add the worktree as its brief says.',
     );
+  });
+
+  it('finishes a use that stopped after its worktree was made when it is asked again', async () => {
+    const { hx, api, create, task, use } = await useSetup();
+    const t = await create();
+    chmodSync(path.join(api, '.env'), 0o000);
+    const first = use(t.id, 'api');
+    const wt = path.join(t.taskFolder!, 'api');
+    await expect(first.run).rejects.toThrow(
+      `The worktree of api is at ${wt}, but Copy local files (api) failed`,
+    );
+    expect(task(t.id).extraWorkspaces).toEqual([
+      expect.objectContaining({ worktreePath: wt, useIncomplete: true }),
+    ]);
+    const md = path.join(t.taskFolder!, '.shellie', 'task.md');
+    expect(readFileSync(md, 'utf8')).not.toContain(wt);
+    chmodSync(path.join(api, '.env'), 0o644);
+    const again = use(t.id, 'api');
+    expect(await again.run).toEqual({
+      path: wt,
+      already: false,
+      setupTab: 'setup · api',
+    });
+    expect(again.lines.at(-1)).toBe(
+      "api's setup runs in the tab setup · api. Wait for it to end before you build or test there.",
+    );
+    expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
+    expect(task(t.id).extraWorkspaces).toHaveLength(1);
+    expect(task(t.id).extraWorkspaces[0].useIncomplete).toBeUndefined();
+    expect(
+      task(t.id).terminals.filter((d) => d.label === 'setup · api'),
+    ).toHaveLength(1);
+    expect(readFileSync(md, 'utf8')).toContain(`worktree \`${wt}\``);
+    expect(await use(t.id, 'api').run).toEqual({ path: wt, already: true });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('holds no claim while it runs: a tab opens, Finish is refused', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const atGate = new Promise<void>((r) => (reached = r));
+    const { hx, create, use } = await useSetup({
+      afterWorktree: async () => {
+        reached();
+        await gate;
+      },
+    });
+    const t = await create();
+    const running = use(t.id, 'api');
+    await atGate;
+    const def = await hx.h['terminals:open'](t.id, {
+      kind: 'run',
+      label: 'dev',
+      command: sleepCmd(30),
+    });
+    expect(def.id).toBeTruthy();
+    await expect(
+      hx.h['tasks:finish'](t.id, {
+        closeTerminals: true,
+        removeWorktree: true,
+        deleteBranch: true,
+      }),
+    ).rejects.toThrow(
+      'A repository is being added to this task. Try again when it is done.',
+    );
+    await expect(hx.h['tasks:discard'](t.id, true)).rejects.toThrow(
+      'A repository is being added to this task.',
+    );
+    release();
+    expect((await running.run).already).toBe(false);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('makes the first used repository the home of a task without one, and Finish removes it and the task folder', async () => {
+    const { hx, c, apiRepo, task, use } = await useSetup();
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        repoId: null,
+        connectionId: c.id,
+        name: 'Ask the brain',
+        workItem: null,
+        branch: '',
+        baseRef: '',
+        copy: false,
+        openShell: false,
+      }),
+    );
+    expect((await done).ok).toBe(true);
+    expect(t.taskFolder).not.toBeNull();
+    const r = await use(t.id, 'api').run;
+    const wt = path.join(t.taskFolder!, 'api');
+    expect(r.path).toBe(wt);
+    const home = task(t.id);
+    expect(home).toMatchObject({
+      repoId: apiRepo.id,
+      branch: 'feature/ask-the-brain',
+      baseRef: 'origin/main',
+      worktreePath: wt,
+      extraWorkspaces: [],
+      status: 'ready',
+    });
+    expect(home.homeUseIncomplete).toBeUndefined();
+    expect(home.baseSha).toBe(git(wt, 'rev-parse', 'HEAD').trim());
+    expect(git(wt, 'branch', '--show-current').trim()).toBe(
+      'feature/ask-the-brain',
+    );
+    expect(readFileSync(path.join(wt, '.env'), 'utf8')).toBe('API=1');
+    expect(
+      home.terminals.find((d) => d.label === 'setup · api')?.workspaceId,
+    ).toBeUndefined();
+    // Asked again, it is the home.
+    expect(await use(t.id, 'api').run).toEqual({ path: wt, already: true });
+    await hx.terminals.killAllForTask(t.id);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: true,
+      confirmDiscardUnsaved: true,
+    });
+    expect(task(t.id).status).toBe('done');
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(t.taskFolder!)).toBe(false);
   });
 });
