@@ -10,6 +10,7 @@ import { BotForm, useBotForm } from '../components/bots/BotForm';
 import { BotMay } from '../components/bots/cockpit/MayTab';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { limitWords, tryLabel } from '../components/bots/botWords';
+import { useArrival } from '../components/bots/useArrival';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
@@ -122,6 +123,11 @@ function Making({
   const { run, busy, error } = useBotActions(project);
   const form = useBotForm(project, card);
   const jobText = useRef<HTMLDivElement>(null);
+  const [added, setAdded] = useArrival(
+    view,
+    (botId) => go({ kind: 'bot', botId }),
+    () => go({ kind: 'bots' }),
+  );
   const back = <BotBack to={{ kind: 'bots' }} label="Bots" />;
   const text = form.text;
   const blocks = text.blocks ?? blocksOf(card.bot);
@@ -153,8 +159,18 @@ function Making({
       await form.flush();
       id = await api().invoke('bot:addMade', project);
     });
-    if (ok && id) go({ kind: 'bot', botId: id });
+    if (ok && id) setAdded(id);
   };
+  // The draft is gone and the bot is not in the view yet: an empty form would say that nothing was added.
+  if (added !== null)
+    return (
+      <div className="page bots">
+        <PageHeader inline title="New bot" before={back} />
+        <div className="page-body">
+          <p role="status">Adding your bot&hellip;</p>
+        </div>
+      </div>
+    );
   const name = text.name.trim();
   return (
     <div className="page bots">

@@ -153,6 +153,12 @@ const TAKEN_ID = /^(brain|triag.*)$/;
 /** The bot that is being made on a computer and is not in the brain yet: where its draft is kept. No page has this id. */
 export const NEW_BOT = '+new';
 
+/** The name of a bot that is no longer in the brain, as a run of it says: the one it ran under, else a ready-made bot's. */
+export const removedBotName = (run: {
+  botId: string;
+  botName?: string;
+}): string => run.botName ?? readyBot(run.botId)?.name ?? 'A removed bot';
+
 /**
  * The id a new bot gets from its name: lower-case letters, digits and dashes, short enough for its lock tags, and
  * no other bot's. "Pull request reviewer" gives `pull-request-reviewe`; taken, it ends in `-2`.

@@ -19,6 +19,7 @@ import {
 import { withBrainGit } from '../brain/gitMutex';
 import { setCommitIdentity } from '../brain/share/keeper';
 import type { GitClient } from '../services/GitClient';
+import { BOT_REFUSALS } from '../../shared/botView';
 import { compareNames } from '../../shared/text';
 
 /**
@@ -274,6 +275,36 @@ export async function saveBot(
     renderBotPage(bot),
     `${BOT_COMMIT_PREFIX}${bot.id}`,
   );
+}
+
+/**
+ * Changes a bot of the project: `change` gets its page as it is when the brain's git queue comes to it, after any
+ * sync that was waiting, and gives it back with only what is meant changed. So what a colleague did meanwhile stays,
+ * and a bot they removed is refused, not written back. What `change` throws is refused too, with nothing written.
+ */
+export async function changeBot(
+  d: BrainWriter,
+  brainDir: string,
+  id: string,
+  change: (bot: BotPage, bots: BotPage[]) => BotPage,
+): Promise<void> {
+  await commitMade(d, brainDir, async () => {
+    const { bots } = await readBotPages(d.git, brainDir);
+    const bot = bots.find((b) => b.id === id);
+    if (!bot) throw new Error(BOT_REFUSALS.gone);
+    return {
+      change: {
+        files: [
+          {
+            rel: `${BOTS_DIR}/${bot.id}.md`,
+            text: renderBotPage(change(bot, bots)),
+          },
+        ],
+        message: `${BOT_COMMIT_PREFIX}${bot.id}`,
+      },
+      result: undefined,
+    };
+  });
 }
 
 /** Takes the bot's page out of the brain, in a commit of its own; nothing when it is not there any more. */

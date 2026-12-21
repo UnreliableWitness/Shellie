@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
-import type { BotCreature } from '../../../shared/bots';
+import { removedBotName, type BotCreature } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
 import { BotAvatar } from './BotAvatar';
@@ -39,7 +39,7 @@ export function waitingItems(
   }));
   for (const f of view.fixes) {
     const card = view.bots.find((b) => b.bot.id === f.botId);
-    const name = card?.bot.name ?? 'A bot';
+    const name = card?.bot.name ?? removedBotName(f);
     const creature = card?.creature ?? 'shrimp';
     out.push({
       key: `fix:${f.runId}`,

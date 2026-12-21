@@ -10,7 +10,7 @@ import { plural } from '../../../format';
 import { useStore } from '../../../store';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
-import { forTheTeam, nowOf, type BotLine } from '../botWords';
+import { forTheTeam, nowOf, switchedOnTop, type BotLine } from '../botWords';
 import { useBotActions } from '../useBotActions';
 import { LiveOrPractising } from './LiveOrPractising';
 
@@ -147,7 +147,7 @@ export function StateCard({
         >
           See how to turn bots on
         </button>
-      ) : state === 'practising' || state === 'live' ? (
+      ) : switchedOnTop(view, card) ? (
         <LiveOrPractising
           key={state}
           project={project}

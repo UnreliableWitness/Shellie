@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FIX_UNTESTED, fixStays } from '../../../shared/botFix';
+import { removedBotName } from '../../../shared/bots';
 import type { BotFixCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { shortDate } from '../../format';
@@ -197,7 +198,7 @@ export function FixesWaiting({
             project={project}
             fix={f}
             creature={card?.creature ?? 'shrimp'}
-            name={card?.bot.name ?? 'A bot'}
+            name={card?.bot.name ?? removedBotName(f)}
           />
         );
       })}

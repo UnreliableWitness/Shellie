@@ -1801,6 +1801,42 @@ describe('a bot that is removed', () => {
     // Item 7 is left for nobody but the bot that is gone.
     expect(runOrder).toEqual(['triage 7', 'other 21', 'other 22']);
   });
+  it('put back to practising while the look goes, nothing starts live; the next look finds the item', async () => {
+    pages = [{ ok: true, bot }];
+    const live: string[] = [];
+    let end!: () => void;
+    let looks = 0;
+    start({
+      tracker: () =>
+        ({
+          marks: {
+            staleBotClaims: async () => [],
+            botCandidates: async () => {
+              if ((looks += 1) === 1)
+                await new Promise<void>((resolve) => (end = resolve));
+              return [item(7)];
+            },
+          },
+        }) as never,
+      triage: async () => {
+        live.push('live');
+        return { outcome: 'posted', runId: 'x' };
+      },
+      tryItem: async () => {
+        live.push('practice');
+        return { outcome: 'tried', runId: 'y' };
+      },
+    });
+    const looking = tick();
+    await vi.waitFor(() => expect(end).toBeDefined());
+    pages = [{ ok: true, bot: { ...bot, shadow: true } }];
+    end();
+    await looking;
+    expect(live).toEqual([]);
+    now += LOOK_MS;
+    await tick();
+    expect(live).toEqual(['practice']);
+  });
   it('another bot’s run goes on', async () => {
     candidates = [7];
     untilStopped();

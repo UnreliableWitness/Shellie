@@ -41,6 +41,7 @@ import type { KeeperProposal } from '../../shared/botKeeper';
 import { noteRun, readKeeper } from './keeper/store';
 import { BotStore, type BotRun } from './BotStore';
 import { saveBot } from './pages';
+import { withBrainGit } from '../brain/gitMutex';
 import { BotCallFailed } from './opencodeBot';
 import type { Bots } from './startBots';
 import type { AskCall } from './ask/askBot';
@@ -211,6 +212,11 @@ const seen = (id: string) => {
   if (!p.ok) throw new Error(`bots/${id}.md cannot be read`);
   return botSeen(p.bot);
 };
+const jobOf = (id: string) => {
+  const p = page(id);
+  if (!p.ok) throw new Error(`bots/${id}.md cannot be read`);
+  return p.bot.job;
+};
 const seenAll = async () =>
   Object.fromEntries(
     (await h()['bot:get'](P)).bots.map((b) => [b.bot.id, botSeen(b.bot)]),
@@ -308,6 +314,7 @@ describe('adding a bot and its job', () => {
       P,
       'triage',
       `${job}\n`,
+      jobOf('triage'),
     );
     const p = page('triage');
     expect(p.ok && p.bot.job).toBe(job);
@@ -315,12 +322,117 @@ describe('adding a bot and its job', () => {
   });
   it('refuses an empty job and a bot that is not there', async () => {
     await h()['bot:add'](P);
-    await expect(h()['bot:saveJob'](P, 'triage', '  \n')).rejects.toThrow(
+    await expect(h()['bot:saveJob'](P, 'triage', '  \n', '')).rejects.toThrow(
       BOT_REFUSALS.emptyJob,
     );
-    await expect(h()['bot:saveJob'](P, 'other', 'x')).rejects.toThrow(
+    await expect(h()['bot:saveJob'](P, 'other', 'x', 'x')).rejects.toThrow(
       BOT_REFUSALS.gone,
     );
+  });
+});
+
+describe('a save that waits behind a sync', () => {
+  const anna = {
+    git: new GitClient(),
+    person: { installId: 'anna', name: 'Anna Peeters' },
+  };
+  const botIn = (id: string): BotPage => {
+    const p = page(id);
+    if (!p.ok) throw new Error(`bots/${id}.md cannot be read`);
+    return p.bot;
+  };
+  /** Runs `save` while the brain's git queue is held; the colleague's commit lands before the save has its turn. */
+  const behind = async (
+    colleague: () => void,
+    save: () => Promise<unknown>,
+  ) => {
+    const merge = withBrainGit(brain!, async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      colleague();
+    });
+    const [, saved] = await Promise.allSettled([merge, save()]);
+    if (saved.status === 'rejected') throw saved.reason;
+  };
+  /** A commit of the colleague's, inside the queue that is held already. */
+  const commits = (id: string, bot: BotPage | null) => () => {
+    const file = path.join(brain!, 'bots', `${id}.md`);
+    if (bot) fs.writeFileSync(file, renderBotPage(bot));
+    else fs.rmSync(file);
+    git(brain!, 'add', '-A');
+    git(brain!, 'commit', '-q', '-m', 'merge');
+  };
+  const drafted = (job: string) => async () => {
+    const { name, job: was, blocks } = botIn('scope-guard');
+    await deps().drafts.update(P, 'scope-guard', () => ({
+      text: { name: 'Guard', job, blocks },
+      base: { name, job: was, blocks },
+      asks: [],
+    }));
+  };
+  const saves: [string, () => Promise<unknown>][] = [
+    [
+      'the job',
+      () => h()['bot:saveJob'](P, 'scope-guard', 'Mine.', jobOf('scope-guard')),
+    ],
+    ['live', () => h()['bot:shadow'](P, 'scope-guard', false)],
+    ['a draft', () => h()['bot:draftSave'](P, 'scope-guard')],
+  ];
+  beforeEach(async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    await drafted('Drafted.')();
+    await saveBot(anna, brain!, { ...botIn('scope-guard'), shadow: undefined });
+    sent = [];
+  });
+
+  it.each(saves)(
+    '%s: a bot a colleague removed stays removed',
+    async (_, save) => {
+      await expect(behind(commits('scope-guard', null), save)).rejects.toThrow(
+        BOT_REFUSALS.gone,
+      );
+      expect((await h()['bot:get'](P)).bots).toEqual([]);
+      expect(sent).toEqual([]);
+    },
+  );
+  it('a bot a colleague put back to practising stays so when its job or a draft is saved', async () => {
+    for (const [, save] of [saves[0], saves[2]]) {
+      const { shadow: _was, ...live } = botIn('scope-guard');
+      await saveBot(anna, brain!, live);
+      // A job saved by hand ends the draft.
+      await drafted('Drafted.')();
+      const since = '2026-12-04T00:00:00.000Z';
+      await behind(
+        commits('scope-guard', { ...live, shadow: true, since }),
+        save,
+      );
+      expect(botIn('scope-guard')).toMatchObject({ shadow: true, since });
+    }
+    expect(botIn('scope-guard')).toMatchObject({
+      name: 'Guard',
+      job: 'Drafted.',
+    });
+  });
+  it('live or practising changes nothing else of what a colleague saved', async () => {
+    const theirs = { ...botIn('scope-guard'), job: 'Theirs.', name: 'Anna’s' };
+    await behind(commits('scope-guard', theirs), () =>
+      h()['bot:shadow'](P, 'scope-guard', true),
+    );
+    expect(botIn('scope-guard')).toEqual({ ...theirs, shadow: true });
+  });
+  it('a job edited by hand is refused over a newer one, and saved from that one', async () => {
+    const began = jobOf('scope-guard');
+    const theirs = { ...botIn('scope-guard'), job: 'Theirs.' };
+    await expect(
+      behind(commits('scope-guard', theirs), saves[0][1]),
+    ).rejects.toThrow(BOT_REFUSALS.newerJob);
+    expect(jobOf('scope-guard')).toBe('Theirs.');
+    await expect(
+      h()['bot:saveJob'](P, 'scope-guard', 'Mine.', began),
+    ).rejects.toThrow(BOT_REFUSALS.newerJob);
+    // Refused: the page here is to show the newer job.
+    changed = 0;
+    await h()['bot:saveJob'](P, 'scope-guard', 'Mine.', 'Theirs.');
+    expect(jobOf('scope-guard')).toBe('Mine.');
   });
 });
 
@@ -709,6 +821,40 @@ describe('shadow', () => {
     await expect(h()['bot:shadow'](P, 'gone', false)).rejects.toThrow(
       'That bot is not in the brain',
     );
+  });
+
+  it('back to practising stops its live run here; a try, a practice run and another bot’s go on', async () => {
+    await h()['bot:add'](P, 'scope-guard');
+    const now = (over: object = {}) => ({
+      project: P,
+      botId: 'scope-guard',
+      itemId: 7,
+      repo: null,
+      runId: null as string | null,
+      ...over,
+    });
+    scheduler.s.now = now();
+    await h()['bot:shadow'](P, 'scope-guard', false);
+    expect(scheduler.s.dropped).toEqual([]);
+    await h()['bot:shadow'](P, 'scope-guard', true);
+    expect(scheduler.s.dropped).toEqual([`${P} scope-guard`]);
+
+    scheduler.s.dropped = [];
+    scheduler.s.now = now({ botId: 'triage' });
+    await h()['bot:shadow'](P, 'scope-guard', true);
+    await store.start(
+      P,
+      run({ id: 'p', botId: 'scope-guard', shadow: true, outcome: 'running' }),
+    );
+    scheduler.s.now = now({ runId: 'p' });
+    await h()['bot:shadow'](P, 'scope-guard', true);
+    tested();
+    scheduler.s.now = null;
+    const a = api();
+    await a.handlers['bot:try'](P, 'scope-guard', 9);
+    scheduler.s.now = now({ itemId: 9 });
+    await a.handlers['bot:shadow'](P, 'scope-guard', true);
+    expect(scheduler.s.dropped).toEqual([]);
   });
 
   it('shadow runs are counted on the card and marked in the runs; a shadow fix stays off the waiting list', async () => {
@@ -1286,6 +1432,16 @@ describe('removing a bot from the project', () => {
     expect(scheduler.s.dropped).toEqual([]);
     expect(sent).toEqual([]);
   });
+  it('settings that cannot be written still stop its run: its page is gone', async () => {
+    const settings = {
+      ...deps().settings,
+      updateBotsOf: async () => {
+        throw new Error('disk full');
+      },
+    };
+    await expect(remove({ settings })).rejects.toThrow('disk full');
+    expect(scheduler.s.dropped).toEqual([`${P} triage`]);
+  });
   it('refuses the bot that is being made, and a project without a brain', async () => {
     await expect(h()['bot:remove'](P, NEW_BOT)).rejects.toThrow(
       BOT_REFUSALS.gone,
@@ -1362,11 +1518,22 @@ describe('removing a bot from the project', () => {
     };
     await store.start(
       P,
-      run({ id: 'fx', kind: 'custom', botId: 'ci-fixer', fix } as never),
+      run({
+        id: 'fx',
+        kind: 'custom',
+        botId: 'ci-fixer',
+        botName: 'Build medic',
+        fix,
+      } as never),
     );
     await h()['bot:remove'](P, 'ci-fixer');
     expect((await h()['bot:get'](P)).fixes).toMatchObject([
-      { runId: 'fx', botId: 'ci-fixer', state: 'waiting' },
+      {
+        runId: 'fx',
+        botId: 'ci-fixer',
+        botName: 'Build medic',
+        state: 'waiting',
+      },
     ]);
     expect((await h()['bot:run'](P, 'fx'))?.bot).toBeNull();
     const acts: string[] = [];
@@ -1478,7 +1645,7 @@ describe('the view', () => {
     const v = await h({ bots: () => null })['bot:get'](P);
     expect(v).toMatchObject({ wait: 'off', running: null });
   });
-  it('a bot card: creature, who changed it, the week on this computer', async () => {
+  it('a bot card: creature, who changed it, what it did on this computer', async () => {
     await h()['bot:add'](P);
     await store.start(P, run({ id: 'a', report: report('high') }));
     await store.start(P, run({ id: 'b', itemId: 8, report: report('low') }));
@@ -1499,9 +1666,9 @@ describe('the view', () => {
       creature: 'octopus',
       state: 'not-on',
       changed: { by: 'Dries Hoebeke' },
-      week: { posted: 2, failed: 1, highRisk: 1, tokens: 37_600 },
+      figures: { runs: 3, failed: 1, unpriced: 1, tokens: 37_600 },
     });
-    expect(v.bots[0].week.eur).toBeCloseTo(0.09);
+    expect(v.bots[0].figures.eur).toBeCloseTo(0.09);
     expect(v.runs.map((r) => r.id)).toEqual(['t', 'old', 'c', 'b', 'a']);
     expect(v.runs.at(-1)).toMatchObject({ size: 'm', risk: 'high' });
   });
@@ -3118,12 +3285,22 @@ describe('asking for a change to a bot', () => {
     await ask(a, 'One', { job: 'Draft one.' });
     await ask(a, 'Back', { job: was.job });
     expect(await draftOf(a)).toMatchObject({ text: null, base: null });
-    await a.handlers['bot:saveJob'](P, 'triage', 'Written by hand.');
+    await a.handlers['bot:saveJob'](
+      P,
+      'triage',
+      'Written by hand.',
+      jobOf('triage'),
+    );
     expect((await draftOf(a))?.text).toBeNull();
     // A draft left hidden (it said what the page said) does not come back over what was written by hand.
     await ask(a, 'Two', { job: 'Draft two.' });
-    await a.handlers['bot:saveJob'](P, 'triage', 'Draft two.');
-    await a.handlers['bot:saveJob'](P, 'triage', 'By hand again.');
+    await a.handlers['bot:saveJob'](P, 'triage', 'Draft two.', jobOf('triage'));
+    await a.handlers['bot:saveJob'](
+      P,
+      'triage',
+      'By hand again.',
+      jobOf('triage'),
+    );
     expect((await draftOf(a))?.text).toBeNull();
   });
 

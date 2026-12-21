@@ -7,10 +7,12 @@ import {
   nowLine,
   runsHere,
   trackerWords,
-  weekWords,
+  weekOf,
 } from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../../components/bots/useBots';
+import { WEEK_COUNTS } from '../../components/bots/BotTable';
+import { HelpTip } from '../../components/ui';
 import { Band } from '../../components/home/Band';
 import { useStore } from '../../store';
 
@@ -62,7 +64,12 @@ export function BotsBand({ connection }: { connection: Connection }) {
                 <span className="muted small">
                   {doesWords(b.bot, trackerWords(view))}
                 </span>
-                <span className="muted small">{weekWords(b.week, b.bot)}</span>
+                <span className="muted small">
+                  Last 7 days here: {weekOf([b])}.{' '}
+                  <HelpTip label={`Last 7 days, ${b.bot.name}`}>
+                    {WEEK_COUNTS}
+                  </HelpTip>
+                </span>
                 <span className="project-links">
                   <button
                     type="button"

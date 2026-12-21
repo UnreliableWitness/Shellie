@@ -1,7 +1,12 @@
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody, FixCard } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
-import { BOT_SIGNATURE, blocksOf, botModelLabel } from '../../shared/bots';
+import {
+  BOT_SIGNATURE,
+  blocksOf,
+  botModelLabel,
+  removedBotName,
+} from '../../shared/bots';
 import { itemName } from '../../shared/botPr';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
@@ -394,7 +399,7 @@ function OwnRun({
                     at: run.endedAt ?? run.startedAt,
                   }}
                   creature={bot ? blocksOf(bot).creature : 'shrimp'}
-                  name={bot?.name ?? 'A bot'}
+                  name={bot?.name ?? removedBotName(run)}
                   onActed={reload}
                 />
               </>

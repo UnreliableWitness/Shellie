@@ -135,7 +135,7 @@ export const START_MENU: Record<BotStart, { name: string; when: string }> = {
   },
   'merged-pull-request': {
     name: 'A merged pull request',
-    when: 'Once on every pull request completed after the bot was added.',
+    when: 'Once on every pull request merged after the bot was added.',
   },
   'failed-build': {
     name: 'A failed build',

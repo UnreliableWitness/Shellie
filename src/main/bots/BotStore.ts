@@ -13,6 +13,8 @@ export const SETUP_OFF_AFTER = 5;
 const RunSchema = z.object({
   id: z.string(),
   botId: z.string(),
+  /** The bot's name when it ran: what it made outlives a bot that is removed. Absent on older runs. */
+  botName: z.string().optional(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
   kind: z.enum(['triage', 'keeper', 'custom']).optional(),
   itemId: z.number().int(),

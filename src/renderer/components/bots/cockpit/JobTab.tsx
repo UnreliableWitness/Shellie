@@ -9,6 +9,9 @@ import { Refused } from '../BotBits';
 import { BotAsk, draftIsStale, JobDiff } from '../BotAsk';
 import { useBotActions } from '../useBotActions';
 
+/** A job being edited by hand: the text, and the job it began from, so a newer one is not written over unread. */
+export type JobEdit = { text: string; from: string };
+
 /**
  * The job as the team wrote it: read, changed by hand or by asking. What an ask changes is a draft on this computer,
  * shown over the job until it is saved for the team or discarded.
@@ -24,8 +27,8 @@ export function JobTab({
   view: BotsView;
   card: BotCard;
   /** The job as it is being edited by hand, kept by the page so that another tab does not lose it; null when it is not. */
-  typed: string | null;
-  onType: (text: string | null) => void;
+  typed: JobEdit | null;
+  onType: (edit: JobEdit | null) => void;
 }) {
   const go = useStore((s) => s.go);
   const { run, busy, error, setError } = useBotActions(project);
@@ -48,13 +51,19 @@ export function JobTab({
   };
   const save = async () => {
     if (typed === null) return;
-    if (typed.trim() === '') return setError(BOT_REFUSALS.emptyJob);
-    if (await run(() => api().invoke('bot:saveJob', project, b.id, typed)))
+    if (typed.text.trim() === '') return setError(BOT_REFUSALS.emptyJob);
+    const { text, from } = typed;
+    if (await run(() => api().invoke('bot:saveJob', project, b.id, text, from)))
       onType(null);
   };
   const editing = drafted === null && typed !== null;
+  // The team has another job than the one this edit began from.
+  const newer =
+    editing &&
+    typed.from.trim() !== b.job.trim() &&
+    typed.text.trim() !== b.job.trim();
   return (
-    <div className={`bot-job-cols${editing ? ' is-editing' : ''}`}>
+    <div className={`bot-job-cols${editing && !newer ? ' is-editing' : ''}`}>
       <article className="card bot-job-card" aria-label="The job">
         <div className="bot-job-head">
           <h2 className="home-band-title">
@@ -66,7 +75,7 @@ export function JobTab({
               type="button"
               className="btn"
               onClick={() => {
-                onType(b.job);
+                onType({ text: b.job, from: b.job });
                 setStarting(true);
               }}
             >
@@ -146,14 +155,14 @@ export function JobTab({
               ref={field}
               className="field bot-job-field"
               rows={16}
-              value={typed}
-              onChange={(e) => onType(e.target.value)}
+              value={typed.text}
+              onChange={(e) => onType({ ...typed, text: e.target.value })}
             />
             <div className="actions">
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || typed.trim() === b.job.trim()}
+                disabled={busy || newer || typed.text.trim() === b.job.trim()}
                 onClick={() => void save()}
               >
                 Save for the team
@@ -179,6 +188,30 @@ export function JobTab({
         )}
         <Refused why={error} />
       </article>
+      {newer && (
+        <section className="card bot-job-card" aria-labelledby="bot-newer-job">
+          <h2 id="bot-newer-job" className="home-band-title">
+            The newer job
+          </h2>
+          <p className="text-warn">
+            The job changed since you began to edit it. Take over in your text
+            what you need: saving puts yours in the place of this one.
+          </p>
+          <div className="bot-job-text">{b.job}</div>
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                onType({ ...typed, from: b.job });
+                setError(null);
+              }}
+            >
+              I have read it, keep mine
+            </button>
+          </div>
+        </section>
+      )}
       {!editing && (
         <div className="card bot-job-card">
           <BotAsk project={project} view={view} card={card} scope={jobText} />

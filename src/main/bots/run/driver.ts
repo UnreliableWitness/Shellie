@@ -277,6 +277,7 @@ export function newRun(
     ...(o.shadow ? { shadow: true } : {}),
     id: d.newId(),
     botId: o.bot.id,
+    botName: o.bot.name,
     kind: o.bot.kind,
     itemId: o.itemId,
     // Kept only when there is one, so a run on Azure DevOps is recorded as it always was.

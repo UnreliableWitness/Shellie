@@ -6,7 +6,6 @@ import {
   type BotPage,
   type BotStart,
 } from '../../../shared/bots';
-import { botState } from '../../../shared/botState';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { eur, plural } from '../../format';
 import { HelpTip } from '../ui';
@@ -14,11 +13,9 @@ import { BotAvatar } from './BotAvatar';
 import {
   chipOf,
   doesWords,
-  holdWords,
-  PRACTISED_TODAY,
-  practisedToday,
   runsHere,
   trackerWords,
+  whyIdle,
   type TrackerWords,
 } from './botWords';
 
@@ -60,35 +57,20 @@ export const WEEK_COUNTS = (
 
 /** The line under a bot's name: what it does now, else why it cannot, else what it is for. */
 function Under({ view, card }: { view: BotsView; card: BotCard }): ReactNode {
-  const state = botState(view, card);
-  if (card.hold && (runsHere(view, card) || state === 'no-agent'))
+  const why = whyIdle(view, card);
+  if (why)
     return (
       <span
-        className={`bot-table-why ${card.hold.why === 'models-unread' ? 'muted' : 'text-warn'}`}
-        title={holdWords(card.hold, card)}
+        className={`bot-table-why ${why.tone === 'warn' ? 'text-warn' : 'muted'}`}
+        title={why.text}
       >
-        {holdWords(card.hold, card)}
-      </span>
-    );
-  if (runsHere(view, card) && card.lookFailed)
-    return (
-      <span
-        className="bot-table-why text-warn"
-        title={`Cannot look for work: ${card.lookFailed}`}
-      >
-        Cannot look for work: {card.lookFailed}
+        {why.text}
       </span>
     );
   if (runsHere(view, card) && card.notFor)
     return (
       <span className="bot-table-why text-warn" title={card.notFor}>
         {card.notFor}
-      </span>
-    );
-  if (runsHere(view, card) && practisedToday(card))
-    return (
-      <span className="bot-table-why muted" title={PRACTISED_TODAY}>
-        {PRACTISED_TODAY}
       </span>
     );
   return (

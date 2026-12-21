@@ -15,7 +15,7 @@ import {
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
 import { Figures } from '../components/bots/cockpit/Figures';
 import { HowItWorks } from '../components/bots/cockpit/HowItWorks';
-import { JobTab } from '../components/bots/cockpit/JobTab';
+import { JobTab, type JobEdit } from '../components/bots/cockpit/JobTab';
 import { MayTab } from '../components/bots/cockpit/MayTab';
 import { RunList } from '../components/bots/cockpit/RunList';
 import { StateCard } from '../components/bots/cockpit/StateCard';
@@ -120,7 +120,7 @@ function Cockpit({
   const head = useBotActions(project);
   const pause = useBotActions(project);
   const [tab, setTab] = useState<BotTab>(first);
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState<JobEdit | null>(null);
   const agent = useRef<HTMLLIElement>(null);
   /** "Choose an agent" was asked for: the focus goes there once the overview shows it. */
   const [toAgent, setToAgent] = useState(false);
@@ -134,6 +134,14 @@ function Cockpit({
   const bot = card.bot;
   const state = botState(view, card);
   const asksOk = state === 'needs-ok';
+  const asking = view.asking?.botId === bot.id ? view.asking : null;
+  const drafted = (card.draft?.text ?? null) !== null;
+  // What is under way on this computer is said where a person lands, not only where it is.
+  const tabs = TABS.map((t) =>
+    t.key === 'job' && (asking || drafted)
+      ? { ...t, label: `${t.label} · your ${asking ? 'ask' : 'draft'}` }
+      : t,
+  );
   const setOff = (off: boolean) =>
     void head.run(() => api().invoke('bot:botOff', project, bot.id, off));
   return (
@@ -163,7 +171,7 @@ function Cockpit({
                 Turn on here
               </button>
             ) : (
-              ['no-agent', 'practising', 'live'].includes(state) && (
+              ['all-off', 'no-agent', 'practising', 'live'].includes(state) && (
                 <>
                   <button
                     type="button"
@@ -190,7 +198,7 @@ function Cockpit({
                 className={asksOk ? 'btn' : 'btn btn-primary'}
                 onClick={() => go({ kind: 'bot-try', botId: bot.id })}
               >
-                Try it now
+                {drafted ? 'Try the team’s bot' : 'Try it now'}
               </button>
             )}
           </>
@@ -236,7 +244,7 @@ function Cockpit({
         )}
         <Pivots
           label="Parts of this bot"
-          items={TABS}
+          items={tabs}
           selected={tab}
           onSelect={setTab}
         />
@@ -247,6 +255,11 @@ function Cockpit({
         >
           {tab === 'overview' ? (
             <>
+              <UnderWay
+                asking={asking}
+                drafted={drafted}
+                onOpen={() => setTab('job')}
+              />
               <NeedsYou project={project} view={view} card={card} />
               <HowItWorks
                 project={project}
@@ -273,6 +286,46 @@ function Cockpit({
         </div>
       </div>
     </div>
+  );
+}
+
+/** The ask that is going and the draft on this computer, with the way to them. */
+function UnderWay({
+  asking,
+  drafted,
+  onOpen,
+}: {
+  asking: BotsView['asking'];
+  drafted: boolean;
+  onOpen: () => void;
+}) {
+  if (!asking && !drafted) return null;
+  const what = asking ? 'Your ask' : 'Your draft';
+  return (
+    <section aria-label={what} className="card bots-here">
+      <div className="bot-line is-warn">
+        <span className="bot-dot" aria-hidden="true" />
+        <div className="bot-line-words">
+          {asking && (
+            <span>
+              {asking.waits
+                ? 'Your ask waits for the run that is going'
+                : 'Shellie is working on your ask'}
+              : &ldquo;{asking.ask}&rdquo;
+            </span>
+          )}
+          {drafted && (
+            <span>
+              You have a draft of this bot that is not saved. Only you see it,
+              and the team&rsquo;s bot runs without it.
+            </span>
+          )}
+        </div>
+        <button type="button" className="btn" onClick={onOpen}>
+          {asking ? 'Go to your ask' : 'Go to your draft'}
+        </button>
+      </div>
+    </section>
   );
 }
 

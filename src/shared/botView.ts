@@ -75,14 +75,6 @@ export type BotCard = {
   judged: BotJudged;
   /** How many practice runs it began today on this computer: at `SHADOW_PER_DAY` it is not looked for until tomorrow. */
   practiceToday: number;
-  /** The last seven days on this computer. */
-  week: {
-    posted: number;
-    failed: number;
-    highRisk: number;
-    tokens: number;
-    eur: number | null;
-  };
   /** A Brain keeper's numbers: the week on this computer, and the team's answers as the brain has them. */
   keeper?: {
     checked: number;
@@ -136,6 +128,8 @@ export type BotOutcome =
 export type BotRunRow = {
   id: string;
   botId: string;
+  /** The bot's name as it was when it ran, for a bot that was removed since; absent on older runs. */
+  botName?: string;
   itemId: number;
   /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
   repo?: string | null;
@@ -371,6 +365,8 @@ export type BotTeamRun = {
 export type BotFixCard = FixResult & {
   runId: string;
   botId: string;
+  /** The bot's name as it was when it ran, for a bot that was removed since. */
+  botName?: string;
   /** When the run ended (ISO). */
   at: string;
 };
@@ -410,6 +406,8 @@ export const BOT_REFUSALS = {
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
   fixed: 'What this bot is made of is fixed; only its name and job can change',
+  newerJob:
+    'A colleague changed the job since you began. Nothing was saved. Read the newer job, take over what you need, then save again.',
   changed:
     'The bot changed since you read it. Read what it may do again before you allow it.',
 } as const;

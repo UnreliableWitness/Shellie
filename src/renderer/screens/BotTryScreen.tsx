@@ -298,6 +298,9 @@ function Try({
           {draft
             ? `It runs on this computer with your draft of the job, not the team’s. Nothing reaches ${words.tracker}: what a draft says cannot be posted.`
             : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}{' '}
+          {!draft &&
+            card.draft?.text &&
+            'Your draft is not used. Try that from The job on its page. '}
           {card.agent.model !== null &&
             `It runs with ${botModelLabel(card.agent.model)}.`}
         </p>

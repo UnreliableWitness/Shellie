@@ -51,7 +51,6 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   ...onDefault,
   ...noRuns(over),
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
-  week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
   ...over,
 });
 
@@ -95,7 +94,6 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   ...onDefault,
   ...noRuns(over),
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
-  week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
   keeper: {
     checked: 7,
     proposed: 2,
@@ -126,7 +124,6 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     ...onDefault,
     ...noRuns(over),
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
-    week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
     ...over,
   };
 };

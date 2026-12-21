@@ -743,15 +743,22 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       else break;
     const next: Queued | undefined = queue.splice(at, 1)[0];
     queues.set(project, queue);
-    const bot = step.run.find((b) => b.id === next?.botId);
-    if (!next || !bot) {
+    const looked = step.run.find((b) => b.id === next?.botId);
+    if (!next || !looked) {
       say('nothing-new');
       return false;
     }
     // Asked again, not as it was when the turn began: the look took a while, and the person may have switched bots
-    // off, paused them, taken back an OK or chosen another model. The team's pause first: from the settings on
-    // nothing waits, so nothing changes any more before the run starts.
+    // off, paused them, taken back an OK or chosen another model. The team's pause and the bot's page first: from
+    // the settings on nothing waits, so nothing changes any more before the run starts.
     const pausedNow = await teamPaused();
+    const { bots: pagesNow } = await pages(project);
+    const bot = pagesNow.find((b) => b.id === looked.id);
+    // Removed, let go live or put back to practising since: the next look finds what it is to do now.
+    if (!bot || (bot.shadow === true) !== (looked.shadow === true)) {
+      say('nothing-new');
+      return false;
+    }
     const fresh = botsOf(d.settings(), project);
     const still = stepFor({
       settings: fresh,

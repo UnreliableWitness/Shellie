@@ -176,7 +176,19 @@ describe('the Bots band on the project page', () => {
 
   it('a bot that runs here: chip, week, Open, Try it, and who is working', async () => {
     open(
-      botsView(),
+      botsView({
+        bots: [
+          botCard({
+            figures: {
+              ...botCard().figures,
+              runs: 5,
+              failed: 1,
+              eur: 0.12,
+              unpriced: 1,
+            },
+          }),
+        ],
+      }),
       botTeam({
         claims: [
           { itemId: 418, title: 'x', by: 'Anna Peeters', since: at(9, 41) },
@@ -187,9 +199,11 @@ describe('the Bots band on the project page', () => {
     expect(await screen.findByText('Live')).toBeVisible();
     expect(
       screen.getByText(
-        '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
+        'Last 7 days here: 5 runs, 1 failed, €0.12 and 1 run without a known cost.',
       ),
     ).toBeVisible();
+    await click('Help: Last 7 days, Triage');
+    expect(screen.getByText(/also while it practises/)).toBeVisible();
     expect(
       await screen.findByText('Anna’s computer is triaging #418'),
     ).toBeVisible();
@@ -417,6 +431,20 @@ describe('trying a bot', () => {
       ...extra,
     });
 
+  it('a try of the team’s bot says that your draft is not in it', async () => {
+    const text = { name: 'Triage', job: 'Shorter.' };
+    open(
+      botsView({ bots: [botCard({ draft: { text, base: null, asks: [] } })] }),
+      botTeam(),
+      {
+        'bot:items': () => [],
+      },
+    );
+    render(<BotTryScreen botId="triage" />);
+    expect(
+      await screen.findByText(/Your draft is not used\. Try that from The job/),
+    ).toBeVisible();
+  });
   it('a try of a draft runs the draft and can never be posted', async () => {
     const api = tried({
       'bot:try': () => ({ queued: false }),
@@ -1644,7 +1672,9 @@ describe('making a bot', () => {
 
   it('shows the drafted bot with what it may do, and adds it to the project', async () => {
     const added: unknown[][] = [];
-    open(botsView({ making: drafted() }), botTeam(), {
+    let view = botsView({ making: drafted() });
+    const api = open(view, botTeam(), {
+      'bot:get': () => view,
       'bot:addMade': (...a: unknown[]) => {
         added.push(a);
         return 'duplicate-finder';
@@ -1679,6 +1709,15 @@ describe('making a bot', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Add it, practising' }),
     );
+    // Its page opens once the view has it: before that it would say the bot is gone.
+    await waitFor(() => expect(added).toHaveLength(1));
+    expect(await screen.findByText('Adding your bot…')).toBeVisible();
+    expect(went()).toMatchObject({ kind: 'bot-try' });
+    view = botsView({
+      making: blank(),
+      bots: [botCard({ bot: { ...drafted().bot, id: 'duplicate-finder' } })],
+    });
+    act(() => api.emit('bot:changed', {}));
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({
         kind: 'bot',

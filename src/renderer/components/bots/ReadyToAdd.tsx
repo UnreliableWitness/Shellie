@@ -1,13 +1,10 @@
-import { useEffect, useState } from 'react';
 import { blocksOf, NEW_BOT, readyBot } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { BotAvatar } from './BotAvatar';
 import { doesWords, trackerWords } from './botWords';
+import { useArrival } from './useArrival';
 import { useBotActions } from './useBotActions';
-
-/** How long a bot that was added may take to show up before adding is offered again: its view may fail to load. */
-const ARRIVES_MS = 2500;
 
 /**
  * The bot that is being made here and waits as a draft, and the ready-made bots the project does not have. One that
@@ -23,15 +20,7 @@ export function ReadyToAdd({
   onOpen: (botId: string) => void;
 }) {
   const { run, busy, error } = useBotActions(project);
-  const [added, setAdded] = useState<string | null>(null);
-  const arrived = added !== null && view.bots.some((b) => b.bot.id === added);
-  useEffect(() => {
-    if (added === null) return;
-    if (arrived) return onOpen(added);
-    const late = setTimeout(() => setAdded(null), ARRIVES_MS);
-    return () => clearTimeout(late);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- onOpen is new each time the page is drawn
-  }, [added, arrived]);
+  const [added, setAdded] = useArrival(view, onOpen);
   const add = async (id: string) => {
     if (await run(() => api().invoke('bot:add', project, id))) setAdded(id);
   };

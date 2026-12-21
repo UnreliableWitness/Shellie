@@ -367,7 +367,6 @@ describe('live or practising is the team’s', () => {
         bots: [botCard({ hold: { why: 'agent-off', reason: 'x' } })],
       }),
     ],
-    ['live here', botsView()],
   ];
   it.each(cards)(
     'a live bot can be put back to practising where it is %s',
@@ -377,14 +376,33 @@ describe('live or practising is the team’s', () => {
       const t = await region('Live or practising');
       expect(t.getByText(new RegExp(live))).toBeVisible();
       expect(t.getByText('for the whole team')).toBeVisible();
+      expect(
+        t.getByText(/on a colleague’s computer may still post/),
+      ).toBeVisible();
       await userEvent.click(
         t.getByRole('button', { name: 'Back to practising' }),
       );
       expect(callsOf(api.calls, 'bot:shadow')).toEqual([['triage', true]]);
     },
   );
+  it('the button is there once: on top where the state has it, else under What it may do', async () => {
+    const buttons = () =>
+      screen.queryAllByRole('button', { name: 'Back to practising' });
+    show(botsView());
+    const r = render(<BotScreen botId="triage" tab="may" />);
+    const t = await region('Live or practising');
+    expect(t.getByText(new RegExp(live))).toBeVisible();
+    expect(t.queryByRole('button')).toBeNull();
+    expect(buttons()).toHaveLength(1);
+    r.unmount();
+    // At work the state has Stop in its place.
+    show(botsView({ running }));
+    render(<BotScreen botId="triage" tab="may" />);
+    await region('Live or practising');
+    expect(buttons()).toHaveLength(1);
+  });
   it('says so on top in the states that do not', async () => {
-    for (const [name, view] of cards.slice(0, 4)) {
+    for (const [name, view] of cards) {
       show(view);
       const r = render(<BotScreen botId="triage" />);
       expect(await screen.findByText(new RegExp(live)), name).toBeVisible();
@@ -490,6 +508,16 @@ describe('allowing a bot on this computer', () => {
       ),
     ).toBeVisible();
     expect(screen.queryByText(/being tried/)).toBeNull();
+  });
+
+  it('one bot can be turned off here while all of them are off, before the others start again', async () => {
+    const api = show(botsView({ off: 'It kept failing' }), {
+      'bot:botOff': () => defaultBots(),
+    });
+    render(<BotScreen botId="triage" />);
+    await screen.findByText('Bots are off here.');
+    await click('Turn off here');
+    expect(callsOf(api.calls, 'bot:botOff')).toEqual([['triage', true]]);
   });
 
   it('names the bots that start again with it, before the click', async () => {
@@ -1158,6 +1186,15 @@ describe('what it may do', () => {
       'The pages of the wiki of the pull request’s repository',
     );
     expect(screen.queryByText(/Read & write/)).toBeNull();
+    says(WHERE, /is merged, once per pull request/);
+    expect(document.body.textContent).not.toMatch(/completed|Abandoned/);
+    r.unmount();
+    r = await may(reviewerCard(), { provider: 'github' });
+    says('It can never', 'Change code, push or merge it');
+    r.unmount();
+    r = await may(fixerCard(), { provider: 'github' });
+    says(WHERE, /with a sign-in that can read builds/);
+    expect(screen.queryByText(/Build: Read/)).toBeNull();
     r.unmount();
     await may(fixerCard());
     says(
@@ -1261,11 +1298,44 @@ describe('the job', () => {
     await userEvent.click(save());
     await waitFor(() =>
       expect(callsOf(api.calls, 'bot:saveJob')).toEqual([
-        ['triage', 'Rate every item. Be brief.'],
+        ['triage', 'Rate every item. Be brief.', botCard().bot.job],
       ]),
     );
     // The field is gone; the box to ask for a change is back in its place.
     expect(field()).toHaveAccessibleName('Ask for a change to this bot');
+  });
+
+  it('a job a colleague changed meanwhile is shown beside, and saved over only after it was read', async () => {
+    const api = show(botsView(), { 'bot:saveJob': () => undefined });
+    render(<BotScreen botId="triage" tab="job" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Edit the job' }),
+    );
+    const field = () => screen.getByRole('textbox');
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'Mine.');
+    expect(screen.queryByRole('region', { name: 'The newer job' })).toBeNull();
+    const save = () =>
+      screen.getByRole('button', { name: 'Save for the team' });
+    api.update(
+      botsView({
+        bots: [botCard({ bot: { ...botCard().bot, job: 'Theirs.' } })],
+      }),
+    );
+    const newer = await region('The newer job');
+    expect(newer.getByText('Theirs.')).toBeVisible();
+    expect(newer.getByText(/The job changed since you began/)).toBeVisible();
+    expect(field()).toHaveValue('Mine.');
+    expect(save()).toBeDisabled();
+    await userEvent.click(
+      newer.getByRole('button', { name: 'I have read it, keep mine' }),
+    );
+    await userEvent.click(save());
+    await waitFor(() =>
+      expect(callsOf(api.calls, 'bot:saveJob')).toEqual([
+        ['triage', 'Mine.', 'Theirs.'],
+      ]),
+    );
   });
 
   it('a refused save keeps what was typed', async () => {
@@ -1397,6 +1467,51 @@ describe('asking for a change to a bot', () => {
     expect(callsOf(api.calls, 'bot:draftDrop')).toEqual([['triage']]);
     await userEvent.click(bar.getByRole('button', { name: 'Try it first' }));
     expect(went()).toEqual({ kind: 'bot-try', botId: 'triage', draft: true });
+  });
+
+  it('a draft is marked on the tab and said on the overview, which leads to it; Try says it is the team’s bot', async () => {
+    show(drafted());
+    render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByRole('tab', { name: 'The job · your draft' }),
+    ).toBeVisible();
+    const line = await region('Your draft');
+    expect(
+      line.getByText(/You have a draft of this bot that is not saved/),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try it now' })).toBeNull();
+    await click('Try the team’s bot');
+    expect(went()).toEqual({ kind: 'bot-try', botId: 'triage' });
+    await userEvent.click(
+      line.getByRole('button', { name: 'Go to your draft' }),
+    );
+    expect(screen.getByRole('button', { name: 'Try it first' })).toBeVisible();
+  });
+
+  it('an ask that is going is marked and said there too', async () => {
+    const asking = {
+      botId: 'triage',
+      ask: 'Shorter',
+      quote: null,
+      startedAt: 1,
+      waits: false,
+    };
+    show(botsView({ bots: [card()], asking }));
+    const { unmount } = render(<BotScreen botId="triage" />);
+    expect(
+      await screen.findByRole('tab', { name: 'The job · your ask' }),
+    ).toBeVisible();
+    const line = await region('Your ask');
+    expect(line.getByText(/Shellie is working on your ask/)).toHaveTextContent(
+      '“Shorter”',
+    );
+    await userEvent.click(line.getByRole('button', { name: 'Go to your ask' }));
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+    unmount();
+    // Of another bot: nothing here.
+    show(botsView({ bots: [card()], asking: { ...asking, botId: 'other' } }));
+    render(<BotScreen botId="triage" />);
+    expect(await screen.findByRole('tab', { name: 'The job' })).toBeVisible();
   });
 
   it('a new name shows as one, and a keeper’s draft has no try', async () => {

@@ -112,7 +112,15 @@ function ComputerLimit({ perDay }: { perDay: number }) {
         />
         <span className="muted small">
           tokens a day on this computer · every bot here stops for the day when
-          it is reached
+          it is reached{' '}
+          <HelpTip label="Limit for all projects">
+            <p>
+              This computer has one, for the bots of every project in Shellie
+              together, on top of each project&rsquo;s own. Changing it here
+              changes it for all of them. Your colleagues&rsquo; computers have
+              their own.
+            </p>
+          </HelpTip>
         </span>
       </div>
       {problem && (

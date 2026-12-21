@@ -7,10 +7,9 @@ import { api } from '../../../api';
 import { AgentPicker } from '../AgentPicker';
 import { Refused } from '../BotBits';
 import {
-  botNames,
   forTheTeam,
   offHere,
-  startAgain,
+  startAgainWords,
   trackerWords,
 } from '../botWords';
 import { useBotActions } from '../useBotActions';
@@ -34,7 +33,7 @@ export function AllowCard({
   const { act, run, busy, error } = useBotActions(project);
   const [read, setRead] = useState(false);
   const off = offHere(view);
-  const again = off ? startAgain(view) : [];
+  const again = startAgainWords(view, 'too');
   const ready = card.agent.model !== null && !needsPerson(card.hold);
   const before = view.settings.accepted[bot.id] !== undefined;
   // It can be tried without an OK, and a run may still go that began before it changed.
@@ -95,8 +94,7 @@ export function AllowCard({
       {off && (
         <p>
           Bots are off on this computer: your OK turns them on here.
-          {again.length > 0 &&
-            ` ${botNames(again)} ${again.length === 1 ? 'starts' : 'start'} again too.`}
+          {again && ` ${again}`}
         </p>
       )}
       <label className="checkbox">

@@ -16,7 +16,7 @@ import {
 import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
 import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
-import { compact, eur, hhmm, plural } from '../../format';
+import { eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -140,14 +140,6 @@ export const usageWords = (v: BotsView): string => {
   return v.usage.eur === null ? tokens : `${tokens} · ${eur(v.usage.eur)}`;
 };
 
-/** A week's tokens and, when known, euros: "31k tokens · €0.12"; null when nothing ran. */
-const weekCost = (w: BotsView['bots'][number]['week']): string | null =>
-  w.tokens > 0
-    ? [`${compact(w.tokens)} tokens`, w.eur !== null ? eur(w.eur) : null]
-        .filter(Boolean)
-        .join(' · ')
-    : null;
-
 /** What the bot screens call a project's tracker and its items. */
 export type TrackerWords = {
   tracker: string;
@@ -173,12 +165,32 @@ export const trackerWords = (o: { provider?: string } | null | undefined) =>
   o?.provider === 'github' ? GITHUB_WORDS : AZURE_WORDS;
 
 /** The bots that run again when bots are turned on here: `bot:switchOn`'s own rule, less those that are off by themselves. */
-export const startAgain = (v: BotsView): BotCard[] =>
+const startAgain = (v: BotsView): BotCard[] =>
   v.bots.filter((b) => b.allowed && !v.settings.off.includes(b.bot.id));
 
 /** The names of these bots, as a sentence has them: "Triage and Scope guard". */
-export const botNames = (cards: BotCard[]): string =>
+const botNames = (cards: BotCard[]): string =>
   names(cards.map((b) => b.bot.name));
+
+/**
+ * What turning bots on here starts again: "Triage starts again too. Scope guard needs a working agent first." Null when
+ * no bot has an OK from earlier.
+ */
+export function startAgainWords(v: BotsView, how: string): string | null {
+  const again = startAgain(v);
+  const held = again.filter((b) => needsPerson(b.hold));
+  const ready = again.filter((b) => !needsPerson(b.hold));
+  return (
+    [
+      ready.length > 0 &&
+        `${botNames(ready)} ${ready.length === 1 ? 'starts' : 'start'} again ${how}.`,
+      held.length > 0 &&
+        `${botNames(held)} ${held.length === 1 ? 'needs' : 'need'} a working agent first.`,
+    ]
+      .filter(Boolean)
+      .join(' ') || null
+  );
+}
 
 /** Whether bots are off on this computer: the person runs none, or Shellie switched them off. */
 export const offHere = (v: BotsView): boolean =>
@@ -223,7 +235,7 @@ function offWords(v: BotsView, reason: string): Pick<BotLine, 'text' | 'sub'> {
 
 /** Bots are off on this computer: whose doing it was, and which bots start again with Turn bots on here. */
 function offLine(v: BotsView): BotLine {
-  const again = startAgain(v);
+  const again = startAgainWords(v, 'when you turn bots on here');
   const byShellie = v.settings.enabled && v.off !== null;
   const elsewhere =
     others(v).length > 0
@@ -240,14 +252,12 @@ function offLine(v: BotsView): BotLine {
         sub: elsewhere,
       };
   const next =
-    again.length > 0
-      ? `${botNames(again)} ${again.length === 1 ? 'starts' : 'start'} again when you turn bots on here.`
-      : 'A bot starts here after you read what it may do and allow it.';
+    again ?? 'A bot starts here after you read what it may do and allow it.';
   return {
     tone: byShellie ? 'bad' : 'calm',
     text: said.text,
     sub: `${said.sub} ${next}`,
-    ...(again.length > 0 && v.brain
+    ...(again && v.brain
       ? { action: { kind: 'turn-on', label: 'Turn bots on here' } }
       : {}),
   };
@@ -326,7 +336,7 @@ export function placeLine(v: BotsView): string {
   return first ? STATE_WORDS[first].name : 'None yet';
 }
 
-/** What the Bots line in the left bar shows beside its name; null when all is quiet. `note` finishes "Bots, …". */
+/** What the Bots line in the left bar shows beside its name (`off`: quietly); null when all is quiet. `note` finishes "Bots, …". */
 export function navMark(
   v: BotsView | null,
 ): { kind: 'work' | 'wait' | 'off'; text: string; note: string } | null {
@@ -356,6 +366,13 @@ export function navMark(
         v.questions.length === 0
           ? `${plural(asks, 'proposal')} for the brain ${asks === 1 ? 'waits' : 'wait'} for an answer`
           : `${asks} from the Brain keeper wait for an answer`,
+    };
+  // Quiet, as the person runs no bots here, and in the words Home has for it.
+  if (!v.settings.enabled && needOk(v).length > 0)
+    return {
+      kind: 'off',
+      text: STATE_WORDS['needs-ok'].name,
+      note: 'a bot needs your OK',
     };
   if (v.bots.length > 0 && !v.settings.enabled)
     return { kind: 'off', text: 'Off here', note: 'off here' };
@@ -433,6 +450,8 @@ function onLine(v: BotsView): BotLine {
     sub,
   });
   if (v.running) return line('One is working now.');
+  if (v.bots.length === 0)
+    return line('This Shellie can run none of them: below is why.');
   if (startAgain(v).length === 0)
     return line(
       'None of them runs here now: each needs your OK, or is off here.',
@@ -483,9 +502,9 @@ export const forTheTeam = (card: BotCard): string =>
     : 'For the team it is live.';
 
 /** A practising bot that had its runs of the day here, which is not looked for until tomorrow. */
-export const practisedToday = (card: BotCard): boolean =>
+const practisedToday = (card: BotCard): boolean =>
   card.bot.shadow === true && card.practiceToday >= SHADOW_PER_DAY;
-export const PRACTISED_TODAY = `It had its ${SHADOW_PER_DAY} practice runs for today. It goes on tomorrow.`;
+const PRACTISED_TODAY = `It had its ${SHADOW_PER_DAY} practice runs for today. It goes on tomorrow.`;
 
 /** What makes every bot on this computer wait, in the words of `nowLine`. */
 const ALL_WAIT: readonly BotsView['wait'][] = [
@@ -497,6 +516,34 @@ const ALL_WAIT: readonly BotsView['wait'][] = [
   'battery',
   'dream-running',
 ];
+
+/**
+ * Why a bot that is on here does not get to work, whatever the others do: what holds it, else its runs of the day, else
+ * a look that failed. One order for the table and the bot's page. Null when nothing does, and past a hold also while
+ * bots are paused: then it does not go on tomorrow, and the page says the pause on top.
+ */
+export function whyIdle(v: BotsView, card: BotCard): BotLine | null {
+  const state = botState(v, card);
+  if (card.hold && ['no-agent', 'practising', 'live'].includes(state))
+    return {
+      tone: card.hold.why === 'models-unread' ? 'calm' : 'warn',
+      text: holdWords(card.hold, card),
+    };
+  if (!runsHere(v, card) || pauseLines(v).length > 0) return null;
+  // Before a failed look: it is not looked for at all.
+  if (practisedToday(card)) return { tone: 'calm', text: PRACTISED_TODAY };
+  if (card.lookFailed)
+    return {
+      tone: 'warn',
+      text: `It cannot look for work on this computer: ${card.lookFailed.replace(/\.$/, '')}.`,
+      sub: 'The other bots carry on.',
+    };
+  return null;
+}
+
+/** Whether the top of a bot's page has the button for live or practising: where the bot runs here, and is not at work. */
+export const switchedOnTop = (v: BotsView, card: BotCard): boolean =>
+  runsHere(v, card) && v.running?.botId !== card.bot.id;
 
 /**
  * What one bot does on this computer right now, or what it waits for; what holds this bot comes first. Null when its
@@ -514,20 +561,9 @@ export function nowOf(v: BotsView, card: BotCard, now: Date): BotLine | null {
   const state = botState(v, card);
   if (state === 'all-off' && v.settings.enabled)
     return { tone: 'bad', ...offWords(v, v.off ?? '') };
-  if (card.hold && ['no-agent', 'practising', 'live'].includes(state))
-    return {
-      tone: card.hold.why === 'models-unread' ? 'calm' : 'warn',
-      text: holdWords(card.hold, card),
-    };
+  const why = whyIdle(v, card);
+  if (why) return why;
   if (!runsHere(v, card) || pauseLines(v).length > 0) return null;
-  // Before the look and the waits: it is not looked for at all.
-  if (practisedToday(card)) return { tone: 'calm', text: PRACTISED_TODAY };
-  if (card.lookFailed)
-    return {
-      tone: 'warn',
-      text: `It cannot look for work on this computer: ${card.lookFailed.replace(/\.$/, '')}.`,
-      sub: 'The other bots carry on.',
-    };
   if (r)
     return {
       tone: 'calm',
@@ -544,9 +580,12 @@ export function nowOf(v: BotsView, card: BotCard, now: Date): BotLine | null {
   };
 }
 
-/** What all the project's bots did here in the last seven days: "48 runs, 2 failed, €3.70". */
-export function weekTotal(v: BotsView): string {
-  const all = v.bots.map((b) => b.figures);
+/** What all the project's bots did here in the last seven days. */
+export const weekTotal = (v: BotsView): string => weekOf(v.bots);
+
+/** What these bots did here in the last seven days: "48 runs, 2 failed, €3.70". */
+export function weekOf(cards: BotCard[]): string {
+  const all = cards.map((b) => b.figures);
   const sum = (of: 'runs' | 'failed' | 'unpriced') =>
     all.reduce((n, f) => n + f[of], 0);
   const cost = {
@@ -786,36 +825,6 @@ export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
       : starts === 'failed-build'
         ? 'Try it on a failed build'
         : 'Try it on an item';
-}
-
-/** What a bot did with `n` things, in its own noun: "3 pull requests read". */
-function weekDone(bot: Pick<BotPage, 'kind' | 'blocks'>, n: number): string {
-  if (bot.kind !== 'custom') return `${plural(n, 'item')} triaged`;
-  const starts = blocksOf(bot).starts;
-  return starts === 'pull-request'
-    ? `${plural(n, 'pull request')} read`
-    : starts === 'merged-pull-request'
-      ? `${plural(n, 'merged pull request')} read`
-      : starts === 'failed-build'
-        ? `${plural(n, 'failed build')} read`
-        : `${plural(n, 'item')} checked`;
-}
-
-/** A bot's week on this computer: "5 items triaged this week on this computer · 1 rated high risk". */
-export function weekWords(
-  w: BotsView['bots'][number]['week'],
-  bot: Pick<BotPage, 'kind' | 'blocks'>,
-): string {
-  const n = w.posted + w.failed;
-  if (n === 0) return 'Nothing on this computer this week';
-  return [
-    `${weekDone(bot, w.posted)} this week on this computer`,
-    w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
-    w.failed > 0 ? `${w.failed} failed` : null,
-    weekCost(w),
-  ]
-    .filter(Boolean)
-    .join(' · ');
 }
 
 /** What a posted run of a bot made of blocks came to, in a few words. */

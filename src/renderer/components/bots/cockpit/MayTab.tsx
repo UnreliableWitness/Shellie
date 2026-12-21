@@ -6,7 +6,7 @@ import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { ConfirmBar } from '../../ui';
 import { Refused } from '../BotBits';
-import { forTheTeam, trackerWords } from '../botWords';
+import { forTheTeam, switchedOnTop, trackerWords } from '../botWords';
 import { useBotActions } from '../useBotActions';
 import { LiveOrPractising } from './LiveOrPractising';
 
@@ -92,7 +92,7 @@ function mayOf(view: BotsView, card: BotCard): May {
       ],
       runs: [
         `When a build of a main branch in ${view.project}, or of a pull request by a member of the project’s team, fails, and no newer build of it is there`,
-        'On a computer that has the build’s repository in Shellie, with a token that can read builds and the project’s teams (Build: Read, Project and Team: Read)',
+        `On a computer that has the build’s repository in Shellie, with a ${github ? 'sign-in' : 'token'} that can read builds and ${github ? 'who is on the project’s team' : 'the project’s teams (Build: Read, Project and Team: Read)'}`,
         'The fix waits on the computer that made it, for that colleague only. Code never goes into the brain',
       ],
     };
@@ -111,7 +111,7 @@ function mayOf(view: BotsView, card: BotCard): May {
         'Run commands or use the web',
       ],
       runs: [
-        `When a pull request in ${view.project} is completed, once per pull request. Abandoned ones are left alone`,
+        `When a pull request in ${view.project} is ${github ? 'merged' : 'completed'}, once per pull request. ${github ? 'Ones closed without merging' : 'Abandoned ones'} are left alone`,
         `On a computer that has the pull request’s repository in Shellie, with a ${github ? 'sign-in' : 'token'} that can change the wiki and make the mark${github ? '' : ' (Wiki: Read & write, Code: Read & write)'}`,
         'The page’s history names the bot, the pull request and whose computer ran it, under that colleague’s name. A change can be taken back there',
       ],
@@ -127,7 +127,9 @@ function mayOf(view: BotsView, card: BotCard): May {
       ],
       never: [
         'Approve, reject or vote on the pull request',
-        'Change code, push, merge or complete it',
+        github
+          ? 'Change code, push or merge it'
+          : 'Change code, push, merge or complete it',
         'Run commands or use the web',
         'Read a version twice, or say the same thing again',
       ],
@@ -253,8 +255,19 @@ export function BotMay({
   );
 }
 
-/** Live or practising, which is the team's: said and changed here also where this computer does not run the bot. */
-function TeamState({ project, card }: { project: string; card: BotCard }) {
+/**
+ * Live or practising, which is the team's: said here, and changed here where the top of the page has no button for it,
+ * as when this computer does not run the bot.
+ */
+function TeamState({
+  project,
+  view,
+  card,
+}: {
+  project: string;
+  view: BotsView;
+  card: BotCard;
+}) {
   const actions = useBotActions(project);
   const shadow = card.bot.shadow === true;
   return (
@@ -265,13 +278,15 @@ function TeamState({ project, card }: { project: string; card: BotCard }) {
           ? 'It does the real work and posts nothing.'
           : 'It posts what it finds, on every computer that allowed it.'}
       </span>
-      <LiveOrPractising
-        key={String(shadow)}
-        project={project}
-        botId={card.bot.id}
-        shadow={shadow}
-        actions={actions}
-      />
+      {!switchedOnTop(view, card) && (
+        <LiveOrPractising
+          key={String(shadow)}
+          project={project}
+          botId={card.bot.id}
+          shadow={shadow}
+          actions={actions}
+        />
+      )}
       <Refused why={actions.error} />
     </section>
   );
@@ -337,7 +352,7 @@ export function MayTab({
   return (
     <>
       <BotMay view={view} card={card} cards />
-      <TeamState project={project} card={card} />
+      <TeamState project={project} view={view} card={card} />
       <Remove project={project} card={card} />
     </>
   );

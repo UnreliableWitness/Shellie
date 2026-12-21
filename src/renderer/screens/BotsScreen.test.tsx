@@ -591,6 +591,23 @@ describe('what needs the person, and what holds a bot', () => {
     ).toBeVisible();
   });
 
+  it('while bots are paused, no bot goes on tomorrow', async () => {
+    show(
+      botsView({
+        settings: { ...botsView().settings, paused: true },
+        bots: [
+          guardCard({
+            bot: { ...guardCard().bot, shadow: true },
+            practiceToday: 5,
+          }),
+        ],
+      }),
+    );
+    expect(
+      (await row(/Scope guard/)).queryByText(/It goes on tomorrow/),
+    ).toBeNull();
+  });
+
   it('a bot that cannot look for work, and one that is not for some repositories', async () => {
     const notFor = "Not for web: this repository's wiki has no pages yet.";
     show(
@@ -603,7 +620,7 @@ describe('what needs the person, and what holds a bot', () => {
     );
     expect(
       (await row(/Triage/)).getByText(
-        'Cannot look for work: needs Build: Read',
+        'It cannot look for work on this computer: needs Build: Read.',
       ),
     ).toBeVisible();
     expect((await row(/Scope guard/)).getByText(notFor)).toBeVisible();
@@ -942,6 +959,10 @@ describe('how bots run on this computer', () => {
       /switched bots on for this project/,
     );
     await userEvent.keyboard('{Escape}');
+    await click('Help: Limit for all projects');
+    expect(
+      screen.getByText(/This computer has one, for the bots of every project/),
+    ).toBeVisible();
     await click('Help: All projects');
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       /all your projects .* since midnight/,
@@ -1172,7 +1193,7 @@ describe('fixes for a failed build', () => {
     const { calls } = show(
       botsView({
         bots: [],
-        fixes: [fixCard()],
+        fixes: [fixCard({ botName: 'Build medic' })],
         proposals: [keeperProposal()],
         questions: [keeperQuestion()],
       }),
@@ -1185,13 +1206,25 @@ describe('fixes for a failed build', () => {
     expect(waiting.getByText(/^3 things wait for you/)).toBeVisible();
     expect(
       waiting.getByText(
-        'A bot · CI 20261206.3 failed at Run tests · a fix is ready',
+        'Build medic · CI 20261206.3 failed at Run tests · a fix is ready',
       ),
     ).toBeVisible();
     expect(waiting.getAllByText(/^Brain keeper · /)).toHaveLength(2);
     await userEvent.click(waiting.getAllByRole('button', { name: 'Show' })[0]);
     await userEvent.click(waiting.getByRole('button', { name: 'Discard' }));
     expect(callsOf(calls, 'bot:fix')).toEqual([['f1', 'discard']]);
+  });
+
+  it('a fix from before names were kept: a ready-made bot’s own name, else a removed bot', async () => {
+    show(
+      botsView({
+        bots: [],
+        fixes: [fixCard(), fixCard({ runId: 'f2', botId: 'mine' })],
+      }),
+    );
+    const waiting = within(await region('Needs you'));
+    expect(waiting.getByText(/^CI fixer · /)).toBeVisible();
+    expect(waiting.getByText(/^A removed bot · /)).toBeVisible();
   });
 
   it('a main branch’s fix is opened as a pull request, a refusal is said, and a stale one can only go', async () => {

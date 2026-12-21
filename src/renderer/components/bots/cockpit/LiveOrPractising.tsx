@@ -34,6 +34,10 @@ export function LiveOrPractising({
           Back to practising
         </button>
         <span className="muted small">for the whole team</span>
+        <span className="muted small bot-live-note">
+          A run that is going here stops. One on a colleague&rsquo;s computer
+          may still post.
+        </span>
       </span>
     );
   if (!asking)

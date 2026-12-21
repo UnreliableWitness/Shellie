@@ -25,7 +25,7 @@ import {
   tryLabel,
   usageWords,
   waitingForYou,
-  weekWords,
+  weekOf,
   AZURE_WORDS,
   GITHUB_WORDS,
   chipOf,
@@ -162,6 +162,35 @@ describe('how the bots are doing now, in the words of the boards', () => {
       },
     ]);
     expect(nowLine(stopped, null)).toEqual(hereLines(stopped)[0]);
+  });
+  it('off here: a bot without a working agent does not start again by itself', () => {
+    const held = keeperCard({
+      state: 'not-on',
+      allowed: true,
+      hold: { why: 'agent-off', reason: null },
+    });
+    const stopped = (...bots: BotCard[]) =>
+      hereLines(
+        botsOff({
+          settings: { ...botsView().settings, enabled: false },
+          bots,
+        }),
+      )[0].sub;
+    expect(
+      stopped(botCard({ state: 'not-on', allowed: true }), held),
+    ).toContain(
+      'Triage starts again when you turn bots on here. Brain keeper needs a working agent first.',
+    );
+    expect(stopped(held)).toBe(
+      'They run on 2 other computers. Brain keeper needs a working agent first.',
+    );
+  });
+  it('on, with only pages that cannot be run', () => {
+    expect(
+      hereLines(
+        botsView({ bots: [], broken: [{ id: 'x', reason: 'unreadable' }] }),
+      )[0].sub,
+    ).toBe('This Shellie can run none of them: below is why.');
   });
   it('the day’s limit is used', () => {
     expect(nowLine(botsView({ wait: 'limit' }), null)).toEqual({
@@ -340,6 +369,10 @@ describe('the facts', () => {
     expect(week({ runs: 1, eur: 0.5 }, { runs: 2, unpriced: 2 })).toBe(
       '3 runs, €0.50 and 2 runs without a known cost',
     );
+    // One bot, as the project's page says it.
+    expect(weekOf([botCard({ figures: { ...f, runs: 2, eur: 0.5 } })])).toBe(
+      '2 runs, €0.50',
+    );
     // Only tries: no run, and they did cost.
     expect(week({ eur: 0.1 })).toBe('0 runs, €0.10');
   });
@@ -355,7 +388,7 @@ describe('the facts', () => {
       theTeam(botsView({ runners: botsView().runners.slice(1, 2) })),
     ).toEqual({ text: '1 computer takes work', sub: 'Anna' });
   });
-  it('usage, limit, a week and an outcome', () => {
+  it('usage, limit and an outcome', () => {
     expect(usageWords(botsView())).toBe('41 200 of 500 000 tokens · €0.15');
     // A model without a price: the tokens only, never a made-up amount.
     expect(
@@ -363,25 +396,6 @@ describe('the facts', () => {
     ).toBe('41 200 of 500 000 tokens');
     expect(limitWords({ kind: 'none' })).toBe('no limit');
     expect(limitWords({ kind: 'eur', perDay: 2 })).toBe('€ 2.00');
-    expect(weekWords(botCard().week, botCard().bot)).toBe(
-      '5 items triaged this week on this computer · 1 rated high risk · 31k tokens · €0.12',
-    );
-    expect(weekWords({ ...botCard().week, eur: null }, botCard().bot)).toMatch(
-      /31k tokens$/,
-    );
-    // The card says what the bot's page says: a pull request bot reads pull requests, a fixer failed builds.
-    expect(weekWords(reviewerCard().week, reviewerCard().bot)).toMatch(
-      /^3 pull requests read this week/,
-    );
-    expect(weekWords(fixerCard().week, fixerCard().bot)).toMatch(
-      /^3 failed builds read this week/,
-    );
-    expect(
-      weekWords(
-        { posted: 0, failed: 0, highRisk: 0, tokens: 0, eur: null },
-        botCard().bot,
-      ),
-    ).toBe('Nothing on this computer this week');
     expect(outcomeWords({ outcome: 'failed', reason: 'No report' })).toBe(
       'No report',
     );
@@ -424,11 +438,15 @@ describe('the Bots line in the left bar', () => {
     expect(
       navMark(botsView({ bots: [botCard({ state: 'needs-tick' })] })),
     ).toEqual({ kind: 'wait', text: '', note: 'something waits for you' });
+    // As Home says it: the OK is the next step also where no bots run.
     expect(navMark(botsOff())).toEqual({
       kind: 'off',
-      text: 'Off here',
-      note: 'off here',
+      text: 'Needs your OK',
+      note: 'a bot needs your OK',
     });
+    expect(
+      navMark(botsOff({ bots: [botCard({ state: 'not-on', allowed: true })] })),
+    ).toEqual({ kind: 'off', text: 'Off here', note: 'off here' });
     expect(navMark(botsView({ off: 'x' }))?.kind).toBe('wait');
     // A project without bots has nothing to be off.
     expect(navMark(botsOff({ bots: [] }))).toBeNull();
@@ -752,6 +770,10 @@ describe('nowOf: what one bot does right now, on its own page', () => {
     expect(say({ bots: [practice(4)] })?.text).not.toBe(done);
     // Live since: it is looked for again.
     expect(say({ bots: [botCard({ practiceToday: 5 })] })?.text).not.toBe(done);
+    // Paused: it does not go on tomorrow. A look that failed is said after it.
+    const paused = { ...botsView().settings, paused: true };
+    expect(say({ bots: [practice(5)], settings: paused })).toBeNull();
+    expect(say({ bots: [practice(5, { lookFailed: 'x' })] })?.text).toBe(done);
     // What holds it says more.
     const hold = { why: 'bot-limit' as const, reason: null };
     expect(say({ bots: [practice(5, { hold })] })?.text).toContain(

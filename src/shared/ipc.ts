@@ -1585,8 +1585,9 @@ export type Channels = {
     args: [connectionId: string, id: string, answer: KeeperQuestionAnswer];
     result: 'ok' | 'answered';
   };
+  /** The job as written by hand. `from`: the job the edit began from; refused when the page has another one by now. */
   'bot:saveJob': {
-    args: [connectionId: string, botId: string, job: string];
+    args: [connectionId: string, botId: string, job: string, from: string];
     result: void;
   };
   /**
