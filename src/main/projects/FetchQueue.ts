@@ -360,6 +360,13 @@ export class FetchQueue {
 
   /** The folder name of the connection's project, chosen once; null when the connection is gone. */
   private async projectOf(connectionId: string): Promise<string | null> {
+    const slug = await this.projectName(connectionId);
+    if (slug !== null) this.projects[connectionId] = slug;
+    return slug;
+  }
+
+  /** The folder name of the connection's project: the one chosen, else the one it would get now (not kept). */
+  private async projectName(connectionId: string): Promise<string | null> {
     const name = this.d.projectName(connectionId);
     if (name === null) return null;
     const known = this.projects[connectionId];
@@ -367,12 +374,18 @@ export class FetchQueue {
     const onDisk = await fs
       .readdir(path.join(this.d.root, 'workspaces'))
       .catch(() => [] as string[]);
-    const slug = projectSlug(
+    return projectSlug(
       name,
       new Set([...Object.values(this.projects), ...onDisk]),
     );
-    this.projects[connectionId] = slug;
-    return slug;
+  }
+
+  /** The path projectFolder would give now, writing nothing and choosing no name (New task's Folder line). */
+  async projectFolderPath(connectionId: string): Promise<string | null> {
+    const project = await this.projectName(connectionId);
+    return project === null
+      ? null
+      : path.join(this.d.root, 'workspaces', project);
   }
 
   /**

@@ -430,6 +430,8 @@ export type Services = {
    * null when the connection is gone. Absent: new tasks keep the layout from before task folders.
    */
   projectFolder?: (connectionId: string) => Promise<string | null>;
+  /** The path `projectFolder` would give, writing nothing (main: `FetchQueue.projectFolderPath`); for previews. */
+  projectFolderPath?: (connectionId: string) => Promise<string | null>;
   /**
    * Why something else that runs git in a repository uses it now (main: a bot's run of its project), else null: a
    * removal of Shellie's copy and "Let Shellie keep it" are refused meanwhile.
@@ -1447,8 +1449,11 @@ export function createHandlers(s: Services): Handlers {
         if (t.status === 'done' || !t.workItem) continue;
         const connectionId = taskConnectionId(t, repos);
         if (!connectionId) continue;
+        // A GitHub item's place is its repository: its brain is the connection's project's (as taskBrainOf).
         const project =
-          t.workItem.project || s.connections.find(connectionId)?.project;
+          (!connectionIsGithub(s.connections, connectionId) &&
+            t.workItem.project) ||
+          s.connections.find(connectionId)?.project;
         if (project)
           out.push({
             connectionId,
@@ -1910,13 +1915,13 @@ export function createHandlers(s: Services): Handlers {
       );
   };
 
+  /** How long a tab's spawn waits for git to say which copy: entries a repository tracks. */
+  const LS_FILES_LIMIT_MS = 10_000;
   /**
    * The `copy:` entries of a task folder's repositories (untracked local files, secrets among them), so an agent tab
    * is kept from them in a worktree `shellie use` makes after it started. An entry any of those repositories tracks
    * is left out. Empty for a task made before task folders.
    */
-  /** How long a tab's spawn waits for git to say which copy: entries a repository tracks. */
-  const LS_FILES_LIMIT_MS = 10_000;
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
     const lists = await Promise.all(
@@ -3825,7 +3830,7 @@ export function createHandlers(s: Services): Handlers {
     connectionId: string | null,
     slug: string,
   ): Promise<{ folder: string; key: string } | null> => {
-    const folder = await freeTaskFolder(connectionId, slug);
+    const folder = await freeTaskFolder(connectionId, slug, s.projectFolder);
     if (!folder) return null;
     // No await since `freeTaskFolder` read what is taken: the reservation is seen by every create that reads it after.
     const key = `${TASK_FOLDER_KEY}${folder}`;
@@ -3833,13 +3838,17 @@ export function createHandlers(s: Services): Handlers {
     return { folder, key };
   };
 
-  /** The task folder a new task of `connectionId` would get now, reserving nothing; null for no project. */
+  /**
+   * The task folder a new task of `connectionId` would get now, reserving nothing; null for no project. `projectOf`
+   * gives the project folder (made on disk for a create, only named for a preview).
+   */
   const freeTaskFolder = async (
     connectionId: string | null,
     slug: string,
+    projectOf: Services['projectFolder'],
   ): Promise<string | null> => {
-    if (!connectionId || !s.projectFolder) return null;
-    const project = await s.projectFolder(connectionId);
+    if (!connectionId || !projectOf) return null;
+    const project = await projectOf(connectionId);
     if (!project) return null;
     const tasksDir = path.join(project, 'tasks');
     const onDisk = await fs.readdir(tasksDir).catch(() => [] as string[]);
@@ -5433,6 +5442,7 @@ export function createHandlers(s: Services): Handlers {
       const folder = await freeTaskFolder(
         taskConnectionFor({ connectionId }, repo),
         slug,
+        s.projectFolderPath,
       );
       if (folder)
         return repo

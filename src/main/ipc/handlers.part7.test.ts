@@ -101,6 +101,7 @@ async function useSetup(
       mkdirSync(folder, { recursive: true });
       return folder;
     },
+    projectFolderPath: async () => path.join(root, 'workspaces', 'shellie'),
   });
   routeHealthyOrg(hx.server);
   if (o.github)
@@ -324,6 +325,35 @@ describe('handlers: shellie use', () => {
     await hx.terminals.killAllForTask(t.id);
   });
 
+  it("puts a GitHub task's work item on the reading list of its connection's brain, not keyed by the issue's repository", async () => {
+    const { hx, c, create } = await useSetup({ github: true });
+    const brain = hx.services
+      .brain!.store.list()
+      .find((x) => x.connectionId === c.id)!;
+    mkdirSync(path.join(brain.path, 'reads'), { recursive: true });
+    writeFileSync(
+      path.join(brain.path, 'reads', 'login.md'),
+      '---\ntitle: Why login fails\nsummary: Login and its failures.\nwritten: 2026-11-09\n---\n\n# Why login fails\n\nLogin fails.\n',
+    );
+    const t = await create({
+      connectionId: c.id,
+      workItem: {
+        id: '4',
+        type: 'Issue',
+        title: 'Login fails',
+        url: null,
+        project: 'webshop',
+      },
+      branch: 'feature/4-login-fails',
+    });
+    const list = await hx.h['reading:get']();
+    expect(list.map((r) => r.brainId)).toEqual([brain.id]);
+    expect(list[0].reads.map((r) => r.work?.map((w) => w.title))).toEqual([
+      ['Login fails'],
+    ]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
   it('refuses a task made before task folders, and one with no project', async () => {
     const { hx, c, create, use } = await useSetup({ repoConnection: false });
     const t = await create();
@@ -423,6 +453,44 @@ describe('handlers: shellie use', () => {
     ).rejects.toThrow('A repository is being added to this task.');
     release();
     expect((await running.run).already).toBe(false);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it("makes a task for a work item with no repository in the task folder of the item's connection, with the item stored", async () => {
+    const { hx, c, task, root } = await useSetup();
+    const item = {
+      id: '48231',
+      type: 'User Story',
+      title: 'Show estimated delivery date',
+      url: null,
+      project: 'Shellie',
+    };
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](
+      hx.input({
+        repoId: null,
+        connectionId: c.id,
+        name: '',
+        workItem: item,
+        branch: '',
+        baseRef: '',
+        copy: false,
+        openShell: false,
+      }),
+    );
+    expect((await done).ok).toBe(true);
+    const tasks = path.join(root, 'workspaces', 'shellie', 'tasks');
+    expect(path.dirname(t.taskFolder!)).toBe(tasks);
+    expect(path.basename(t.taskFolder!)).toMatch(/^48231-/);
+    expect(task(t.id)).toMatchObject({
+      repoId: null,
+      connectionId: c.id,
+      workItem: item,
+      worktreePath: t.taskFolder,
+    });
+    expect(existsSync(path.join(t.taskFolder!, '.shellie', 'task.md'))).toBe(
+      true,
+    );
     await hx.terminals.killAllForTask(t.id);
   });
 
@@ -593,6 +661,11 @@ describe('handlers: the project repositories for the window', () => {
   it("previews New task's folder: the home in a new task folder for a project, else beside the repository", async () => {
     const { hx, c, create, task, root } = await useSetup();
     const project = path.join(root, 'workspaces', 'shellie');
+    // A preview writes nothing.
+    expect(await hx.h['tasks:folderPreview'](hx.added.id, null, '14-lcp')).toBe(
+      path.join(project, 'tasks', '14-lcp', 'webshop'),
+    );
+    expect(existsSync(project)).toBe(false);
     expect(await hx.h['tasks:folderPreview'](hx.added.id, null, '14-lcp')).toBe(
       path.join(project, 'tasks', '14-lcp', 'webshop'),
     );

@@ -2035,6 +2035,8 @@ async function boot(): Promise<void> {
       dataRoot: userData,
       projectFolder: (connectionId) =>
         fetchQueue?.projectFolder(connectionId) ?? Promise.resolve(null),
+      projectFolderPath: (connectionId) =>
+        fetchQueue?.projectFolderPath(connectionId) ?? Promise.resolve(null),
       repoBusy: (repo) => repoBusy(repo),
       repoPageIdentity: async (repo) => {
         const brain = repo.connectionId

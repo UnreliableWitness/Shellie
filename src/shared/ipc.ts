@@ -737,17 +737,17 @@ export type Channels = {
     result: { path: string; already: boolean; setupTab?: string };
   };
   /**
-   * The project's repositories for "Use another repository" on a task: role from the brain's pages, whether it is on
-   * this computer, and whether the task has it. Empty for a task with no project. Reads only.
-   */
-  /**
    * Where a new task would be made now, for New task's Folder line: the home worktree in a new task folder for a
-   * task of a project, else beside the repository (or the scratch folder for no repository). Reserves nothing.
+   * task of a project, else beside the repository (or the scratch folder for no repository). Writes and reserves nothing.
    */
   'tasks:folderPreview': {
     args: [repoId: string | null, connectionId: string | null, slug: string];
     result: string;
   };
+  /**
+   * The project's repositories for "Use another repository" on a task: role from the brain's pages, whether it is on
+   * this computer, and whether the task has it. Empty for a task with no project. Reads only.
+   */
   'tasks:projectRepositories': {
     args: [taskId: string];
     result: (ProjectRepository & { inTask: boolean })[];

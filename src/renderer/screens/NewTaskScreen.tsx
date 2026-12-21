@@ -296,12 +296,13 @@ export function NewTaskScreen({
     label.trim() || workItem?.id
       ? taskSlug(workItem && workItem.id ? workItem : null, label)
       : '...';
-  // Where main will make the task (a project's task folder, else beside the repository); the old layout until it answers.
+  // Where main will make the task (a project's task folder, else beside the repository). Its last answer stays while
+  // the next is on its way; nothing is shown before the first, or after the repository changed.
   const [placed, setPlaced] = useState<string | null>(null);
   const previewSlug = slug === '...' ? null : slug;
+  useEffect(() => setPlaced(null), [repoId]);
   useEffect(() => {
     let live = true;
-    setPlaced(null);
     if (!repoId || !previewSlug) return;
     void api()
       .invoke('tasks:folderPreview', repoId, null, previewSlug)
@@ -314,7 +315,7 @@ export function NewTaskScreen({
       live = false;
     };
   }, [repoId, previewSlug]);
-  const folder = placed ?? (config ? `${config.worktreeRoot}/${slug}` : '');
+  const folder = placed ?? '';
   const baseOptions = config
     ? [`origin/${config.config.base}`, config.config.base]
     : [];

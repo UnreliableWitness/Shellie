@@ -153,6 +153,21 @@ describe('FetchQueue', () => {
     expect(await t.queue.projectFolder('gone')).toBeNull();
   });
 
+  it('projectFolderPath names the folder projectFolder will give, writing nothing and fixing no name', async () => {
+    const t = setup();
+    await t.queue.start();
+    const folder = await t.queue.projectFolderPath('a');
+    expect(folder).toBe(path.join(t.root, 'workspaces', 'project-a'));
+    expect(existsSync(folder!)).toBe(false);
+    // Not kept: a folder of that name made meanwhile gives the project another name.
+    mkdirSync(folder!, { recursive: true });
+    expect(await t.queue.projectFolderPath('a')).not.toBe(folder);
+    expect(await t.queue.projectFolder('a')).toBe(
+      await t.queue.projectFolderPath('a'),
+    );
+    expect(await t.queue.projectFolderPath('gone')).toBeNull();
+  });
+
   it('fetches at most three at once across projects, and starts the next when one ends', async () => {
     const t = setup();
     await t.queue.start();

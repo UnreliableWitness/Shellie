@@ -50,7 +50,10 @@ beforeEach(() =>
 
 describe('NewTaskScreen', () => {
   it('prefills branch and folder from the work item and the repo template', async () => {
-    installFakeApi({ 'repos:config': () => config });
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) => `/src/webshop.worktrees/${slug}`,
+    });
     render(<NewTaskScreen />);
     await userEvent.type(screen.getByLabelText('Work item id'), '48231');
     await userEvent.type(
@@ -428,8 +431,37 @@ describe('NewTaskScreen', () => {
     });
   });
 
+  it('keeps the last folder main gave while the next answer is on its way, never the old layout', async () => {
+    let answer: (p: string) => void = () => {};
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) =>
+        slug === '7-fix'
+          ? `/data/workspaces/shop/tasks/${slug}/webshop`
+          : new Promise<string>((r) => (answer = r)),
+    });
+    render(<NewTaskScreen />);
+    await userEvent.type(screen.getByLabelText('Work item id'), '7');
+    await userEvent.type(screen.getByLabelText('Title'), 'Fix');
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix/webshop'),
+    ).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Title'), ' it');
+    expect(
+      screen.getByText('/data/workspaces/shop/tasks/7-fix/webshop'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/webshop\.worktrees/)).not.toBeInTheDocument();
+    act(() => answer('/data/workspaces/shop/tasks/7-fix-it/webshop'));
+    expect(
+      await screen.findByText('/data/workspaces/shop/tasks/7-fix-it/webshop'),
+    ).toBeInTheDocument();
+  });
+
   it('keeps Create outside the part of the panel that scrolls, and the folder whole in its title', async () => {
-    installFakeApi({ 'repos:config': () => config });
+    installFakeApi({
+      'repos:config': () => config,
+      'tasks:folderPreview': (_r, _c, slug) => `/src/webshop.worktrees/${slug}`,
+    });
     render(<NewTaskScreen />);
     await userEvent.type(screen.getByLabelText('Work item id'), '7');
     await userEvent.type(screen.getByLabelText('Title'), 'Fix it');
