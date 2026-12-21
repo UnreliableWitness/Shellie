@@ -3549,7 +3549,7 @@ describe('making a bot by hand', () => {
     ).rejects.toThrow('What this bot is made of is fixed');
   });
 
-  it('a custom bot of the crew keeps its face when its form is edited', async () => {
+  it('a custom bot’s face is part of its draft, and saving writes it, but only when the draft changed it', async () => {
     const a = await start();
     await a.handlers['bot:draftEdit'](P, NEW_BOT, {
       name: 'Closer',
@@ -3567,7 +3567,43 @@ describe('making a bot by hand', () => {
     )!;
     expect(card.draft?.text).toMatchObject({
       job: 'Say it briefly.',
-      blocks: { creature: 'crab' },
+      blocks: { creature: 'jelly' },
+    });
+    // Nothing of it is the team's before it is saved.
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { blocks: { creature: 'crab' } },
+    });
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'Say it briefly.', blocks: { creature: 'jelly' } },
+    });
+    // A face only, and the blocks as they were: the OK of a colleague still stands.
+    const saved = page('closer');
+    if (!saved.ok) throw new Error('No page');
+    expect(botGrant(saved.bot)).toBe(
+      botGrant({ kind: 'custom', blocks: BLOCKS }),
+    );
+
+    // A draft that leaves the face alone keeps the face a colleague gave it meanwhile.
+    await a.handlers['bot:draftEdit'](P, 'closer', {
+      name: 'Closer',
+      job: 'Say it in a line.',
+      blocks: { ...BLOCKS, creature: 'jelly' },
+    });
+    await saveBot(
+      {
+        git: new GitClient(),
+        person: { installId: 'other', name: 'Anna Peeters' },
+      },
+      brain!,
+      { ...saved.bot, blocks: { ...saved.bot.blocks!, creature: 'snail' } },
+    );
+    await a.handlers['bot:draftSave'](P, 'closer');
+    expect(page('closer')).toMatchObject({
+      ok: true,
+      bot: { job: 'Say it in a line.', blocks: { creature: 'snail' } },
     });
   });
 });

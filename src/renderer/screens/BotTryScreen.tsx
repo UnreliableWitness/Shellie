@@ -14,7 +14,7 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
-import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { BotBack, BotsLoading, botPage } from '../components/bots/BotsLoading';
 import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState, useTrackerWords } from '../components/bots/useBots';
@@ -84,7 +84,7 @@ export function BotTryScreen({
     (botId === NEW_BOT
       ? view?.making?.draft?.text?.name
       : view?.bots.find((b) => b.bot.id === botId)?.bot.name) || 'Bot';
-  const back = <BotBack to={{ kind: 'bot', botId }} label={backName} />;
+  const back = <BotBack to={botPage(botId)} label={backName} />;
   if (project === null || view === null)
     return (
       <BotsLoading
@@ -310,7 +310,7 @@ function Try({
             <button
               type="button"
               className="link"
-              onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+              onClick={() => go(botPage(card.bot.id))}
             >
               Choose one for {name || 'the bot'}
             </button>
@@ -530,9 +530,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() =>
-                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
-                    }
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -589,9 +587,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() =>
-                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
-                    }
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -695,9 +691,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() =>
-                      go({ kind: 'bot', botId: card.bot.id, tab: 'job' })
-                    }
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>

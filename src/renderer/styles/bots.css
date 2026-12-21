@@ -1107,69 +1107,121 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   border-left: 3px solid var(--warn);
 }
 
-/* Make a bot: the ask box, then the form with all a bot is made of. */
-.bot-rail-head {
-  padding: 12px 16px 0;
+/* New bot, or changing one: the questions beside the bot itself. */
+.bot-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 24px;
+}
+.bot-edit-qs,
+.bot-qs {
+  flex: 999 1 380px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bot-edit-side {
+  flex: 1 1 240px;
+  min-width: 0;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+.bot-q {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+}
+/* A legend sits on the card's edge unless it floats in the flow. */
+.bot-q > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+}
+.bot-q-title {
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
 }
-.bot-rail-head + .bot-rail-row {
-  border-top: 0;
+.bot-q-sub {
+  margin: 0;
 }
-.bot-form-ask {
+/* The options stand side by side where there is room. */
+.bot-q-opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  align-items: start;
+  gap: 2px 16px;
+}
+.bot-q-one {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
+  gap: 2px;
+  margin: 0;
 }
-.bot-form {
+.bot-fill {
   display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.bot-fill > p {
+  flex-basis: 100%;
+  margin: 0;
 }
 .bot-form-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.bot-form-field > .field {
-  max-width: 360px;
-}
-/* The options stand side by side where there is room; anything else in a section keeps the row. */
-.bot-form-sec {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
-  align-items: start;
-  gap: 2px 16px;
+.bot-form-face {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
-.bot-form-sec > :not(.bot-opt, .bot-opt-with) {
-  grid-column: 1 / -1;
-}
-.bot-form-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  padding: 0 0 6px;
-}
-.bot-form-n {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--bg-hover);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
+.bot-form-face > legend {
+  float: left;
+  padding: 0;
 }
 .bot-form-title {
   font-weight: 600;
+}
+.bot-sentence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+.bot-sentence h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.bot-sentence-text {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+.bot-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bot-step-change {
+  align-self: flex-start;
+  margin-top: auto;
 }
 .bot-opt {
   display: flex;
@@ -1196,15 +1248,6 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.bot-opt.is-off {
-  cursor: default;
-}
-.bot-opt.is-off:hover {
-  background: none;
-}
-.bot-opt.is-off .bot-opt-name {
-  color: var(--muted);
 }
 .bot-form-problem {
   margin: 4px 0 0;

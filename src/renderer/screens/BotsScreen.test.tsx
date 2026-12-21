@@ -721,7 +721,7 @@ describe('adding a bot', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'New bot' }),
     );
-    expect(went()).toEqual({ kind: 'bot', botId: NEW_BOT });
+    expect(went()).toEqual({ kind: 'bot-edit', botId: NEW_BOT });
     expect(screen.queryByText(/Your draft/)).toBeNull();
     unmount();
     const text = { name: 'Duplicate finder', job: 'Look.' };
@@ -737,7 +737,7 @@ describe('adding a bot', () => {
     );
     expect(await screen.findByText('Duplicate finder')).toBeVisible();
     await click('Open your draft');
-    expect(went()).toEqual({ kind: 'bot', botId: NEW_BOT });
+    expect(went()).toEqual({ kind: 'bot-edit', botId: NEW_BOT });
   });
 });
 

@@ -85,12 +85,15 @@ export function AgentPicker({
   view,
   botId,
   from,
+  onTest,
 }: {
   project: string;
   view: BotsView;
   /** Null: the default, for bots without a choice of their own. */
   botId: string | null;
   from: 'cockpit' | 'new-bot' | 'allow' | 'default';
+  /** A test began; it settles when the test is done, kept or not. */
+  onTest?: (going: Promise<void>) => void;
 }) {
   const go = useStore((s) => s.go);
   const id = useId();
@@ -141,8 +144,13 @@ export function AgentPicker({
     shown !== null && !list.includes(shown) ? [shown, ...list] : list;
 
   /** `own`: kept as this bot's own model; else as the default, which a bot that follows it goes on following. */
-  const test = async (model: string, own: boolean) => {
+  const test = (model: string, own: boolean) => {
     if (testing !== null) return;
+    const going = check(model, own);
+    onTest?.(going);
+    return going;
+  };
+  const check = async (model: string, own: boolean) => {
     setTesting({ model, own });
     setFailed(null);
     let problem: string | null = null;

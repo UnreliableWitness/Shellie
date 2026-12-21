@@ -160,6 +160,9 @@ export const DEFAULT_REVIEW_VIEW: ReviewView = {
 };
 
 /** Every screen is a full page next to the nav; `task` shows the selected task. */
+/** A question of the bot form that Change on the cockpit opens it on. */
+export type BotQuestion = 'starts' | 'reads' | 'writes';
+
 export type Screen =
   | { kind: 'home' }
   /** First run: the three setup steps. */
@@ -189,8 +192,13 @@ export type Screen =
     }
   /** The active project's bots. `panel`: opens how bots run on this computer, at that setting. */
   | { kind: 'bots'; panel?: 'limit' | 'when' }
-  /** One bot, or the one being made (`NEW_BOT`). `tab`: the part of its page shown first, the overview when left out. */
+  /** One bot's page. `tab`: the part of its page shown first, the overview when left out. */
   | { kind: 'bot'; botId: string; tab?: 'job' | 'may' }
+  /**
+   * New bot (`NEW_BOT`), or the same form to change a bot made of blocks. `at`: the question to open on, for Change
+   * on one of the cockpit's steps.
+   */
+  | { kind: 'bot-edit'; botId: string; at?: BotQuestion }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
   | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */

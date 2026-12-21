@@ -1861,15 +1861,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         // Triage's and the Brain keeper's parts are Shellie's: only a bot made of blocks has a form.
         if (bot.kind !== 'custom') throw new Error(BOT_REFUSALS.fixed);
         const page = textOf(bot);
-        const face = blocksOf(bot).creature;
+        // The face is the form's too: a person changes it there, and saving writes it.
         const edited: BotText = {
           name: parsed.data.name.replace(/\s+/g, ' ').slice(0, BOT_NAME_MAX),
           job: parsed.data.job.replaceAll('\r\n', '\n'),
-          blocks: {
-            ...(parsed.data.blocks ?? blocksOf(bot)),
-            // A bot in the crew keeps its face; one that is being made has the face its form shows.
-            ...(bot.id === NEW_BOT ? {} : { creature: face }),
-          },
+          blocks: parsed.data.blocks ?? blocksOf(bot),
         };
         await d.drafts.update(project, botId, (cur0) => {
           const cur = fitted(cur0, bot);
@@ -1922,15 +1918,29 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           if (job.length > JOB_MAX) throw new Error('The job is too long');
           nameFree(bots, bot.id, name);
           let blocks = bot.blocks;
-          // A draft that left the blocks as it found them changes none: what a colleague made of them since stays.
-          const untouched =
-            base !== null &&
-            sameText({ ...text, ...base, blocks: text.blocks }, base);
-          if (bot.kind === 'custom' && text.blocks && !untouched) {
-            // Checked once more: this is the page every colleague's computer will run.
-            const checked = checkBlocks(bot.id, text.blocks);
-            if (!checked.ok) throw new Error(checked.why);
-            blocks = { ...checked.blocks, creature: blocksOf(bot).creature };
+          if (bot.kind === 'custom' && text.blocks) {
+            // The face and the other blocks each stay as a colleague made them, unless the draft changed them.
+            const was = base?.blocks;
+            const face =
+              was && text.blocks.creature !== was.creature
+                ? text.blocks.creature
+                : blocksOf(bot).creature;
+            const untouched =
+              base !== null &&
+              sameText(
+                {
+                  ...base,
+                  blocks: { ...text.blocks, creature: was?.creature ?? face },
+                },
+                base,
+              );
+            if (untouched) blocks = { ...blocksOf(bot), creature: face };
+            else {
+              // Checked once more: this is the page every colleague's computer will run.
+              const checked = checkBlocks(bot.id, text.blocks);
+              if (!checked.ok) throw new Error(checked.why);
+              blocks = { ...checked.blocks, creature: face };
+            }
           }
           // Live or practising, and since when it looks, are not the draft's to change.
           return { ...bot, name, job, ...(blocks ? { blocks } : {}) };

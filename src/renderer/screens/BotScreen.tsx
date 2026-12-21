@@ -89,7 +89,7 @@ export function BotScreen({ botId, tab }: { botId: string; tab?: BotTab }) {
 }
 
 /** The bot is not there, or its page cannot be run by this Shellie: which, and why. */
-function NoBot({
+export function NoBot({
   view,
   botId,
   back,
@@ -332,7 +332,6 @@ function Cockpit({
                 card={card}
                 asksOk={asksOk}
                 agentRef={agent}
-                onAsk={() => setTab('job')}
               />
               <Figures project={project} view={view} card={card} />
               <RunList project={project} view={view} card={card} />

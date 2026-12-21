@@ -110,7 +110,7 @@ function ProjectBots() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => go({ kind: 'bot', botId: NEW_BOT })}
+              onClick={() => go({ kind: 'bot-edit', botId: NEW_BOT })}
             >
               New bot
             </button>
@@ -209,7 +209,13 @@ function ProjectBots() {
         <ReadyToAdd
           project={project}
           view={view}
-          onOpen={(botId) => go({ kind: 'bot', botId })}
+          onOpen={(botId) =>
+            go(
+              botId === NEW_BOT
+                ? { kind: 'bot-edit', botId }
+                : { kind: 'bot', botId },
+            )
+          }
         />
 
         {view.brain && <HowBotsRun project={project} view={view} at={at} />}

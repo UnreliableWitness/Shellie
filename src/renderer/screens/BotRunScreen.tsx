@@ -19,7 +19,7 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
-import { BotBack } from '../components/bots/BotsLoading';
+import { BotBack, botPage } from '../components/bots/BotsLoading';
 import { KEEPER_SAID } from '../components/bots/KeeperCards';
 import {
   customSaid,
@@ -320,11 +320,7 @@ function OwnRun({
         }
         before={
           <>
-            {bot ? (
-              <BotBack to={{ kind: 'bot', botId: bot.id }} label={bot.name} />
-            ) : (
-              back
-            )}
+            {bot ? <BotBack to={botPage(bot.id)} label={bot.name} /> : back}
             {bot && <BotAvatar creature={blocksOf(bot).creature} size={32} />}
           </>
         }

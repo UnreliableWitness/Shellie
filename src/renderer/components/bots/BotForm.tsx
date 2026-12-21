@@ -1,15 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
-  type RefObject,
+  type ReactNode,
 } from 'react';
-import {
-  BOT_JOB_MAX,
-  BOT_NAME_MAX,
-  type BotText,
-} from '../../../shared/botAsk';
+import { BOT_NAME_MAX, type BotText } from '../../../shared/botAsk';
 import {
   BOT_TAGS_MAX,
   MENU_READS,
@@ -21,21 +18,24 @@ import {
   menuFor,
   readMenu,
   tagOf,
-  whyNot,
   type DraftField,
   type DraftProblem,
   type MenuWrite,
 } from '../../../shared/botMenu';
 import {
   BOT_CREATURES,
+  blockChanges,
   blocksOf,
   type BotBlocks,
   type BotCreature,
   type BotRead,
+  type BotStart,
 } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
 import { api } from '../../api';
+import type { BotQuestion } from '../../store';
 import { BotAvatar } from './BotAvatar';
+import { inWords } from './botWords';
 import { botError } from './useBotActions';
 import { useTrackerWords } from './useBots';
 
@@ -126,17 +126,8 @@ export function useBotForm(project: string, card: BotCard) {
 const same = (a: BotText, b: BotText): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-const Step = ({ n, title, sub }: { n: number; title: string; sub: string }) => (
-  <legend className="bot-form-legend">
-    <span className="bot-form-n" aria-hidden="true">
-      {n}
-    </span>
-    <span className="bot-form-title">{title}</span>
-    <span className="muted small">{sub}</span>
-  </legend>
-);
-
-const Problem = ({
+/** What is wrong with a part of the form, said beside it. */
+export const Problem = ({
   problems,
   field,
 }: {
@@ -153,7 +144,40 @@ const Problem = ({
   );
 };
 
-/** One thing on the menu: ticked, free to tick, always there, or not for this start (and why). */
+/** One question of the form: its number and words as its name, and what it is about under them. */
+export function Question({
+  n,
+  title,
+  sub,
+  q,
+  className = '',
+  children,
+}: {
+  n: number;
+  title: string;
+  sub?: string;
+  /** The question Change on the cockpit opens the form on. */
+  q?: BotQuestion;
+  className?: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <fieldset
+      className={`card bot-q ${className}`}
+      aria-labelledby={id}
+      data-q={q}
+    >
+      <legend id={id} className="bot-q-title">
+        {n}. {title}
+      </legend>
+      {sub && <p className="muted small bot-q-sub">{sub}</p>}
+      {children}
+    </fieldset>
+  );
+}
+
+/** One thing on the menu: ticked, free to tick, or always there. */
 function Option({
   type,
   group,
@@ -161,7 +185,6 @@ function Option({
   what,
   checked,
   always = false,
-  off = null,
   disabled,
   onChange,
 }: {
@@ -172,19 +195,16 @@ function Option({
   checked: boolean;
   /** Part of every bot of this start: shown ticked, not to untick. */
   always?: boolean;
-  /** Why it cannot be chosen; null when it can. */
-  off?: string | null;
   disabled: boolean;
   onChange: (on: boolean) => void;
 }) {
-  const locked = always || off !== null;
   return (
-    <label className={`bot-opt${off !== null ? ' is-off' : ''}`}>
+    <label className="bot-opt">
       <input
         type={type}
         name={group}
         checked={checked}
-        disabled={disabled || locked}
+        disabled={disabled || always}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className="bot-opt-words">
@@ -192,7 +212,7 @@ function Option({
           {name}
           {always && <span className="tag tag-muted">Always</span>}
         </span>
-        <span className="muted small">{off ?? what}</span>
+        <span className="muted small">{what}</span>
       </span>
     </label>
   );
@@ -268,196 +288,253 @@ function Tags({
 }
 
 /**
- * Everything a bot is made of, to set by hand: its name, when it starts, what it may read, what it writes, its job
- * and its face. Each part shows the whole menu, with what a start always has and what it cannot have.
+ * Questions 2 to 4 of a bot's form: when it starts, what it may read and what it writes. Each shows what its start
+ * can have and nothing else: what the start always has is ticked and fixed, and a write that is the only one possible
+ * is said, not offered. `at`: the question that takes the focus first.
  */
 export function BotForm({
   text,
   onChange,
   problems,
   disabled,
-  facesTaken,
-  jobRef,
+  at,
 }: {
   text: BotText;
   onChange: (next: BotText) => void;
   problems: DraftProblem[];
   /** While an ask is being worked on: its answer would land on another text than the one typed. */
   disabled: boolean;
-  /** The faces the project's bots have. */
-  facesTaken: readonly BotCreature[];
-  jobRef: RefObject<HTMLDivElement | null>;
+  at?: BotQuestion;
 }) {
   const words = useTrackerWords();
   const blocks = text.blocks as BotBlocks;
   const menu = menuFor(blocks.starts);
+  const own = useRef<HTMLDivElement>(null);
+  /** What the last start picked here took away, for that start. */
+  const [fell, setFell] = useState<{ starts: BotStart; lines: string[] }>();
+  useEffect(() => {
+    if (!at) return;
+    const q = own.current?.querySelector<HTMLElement>(`[data-q="${at}"]`);
+    q?.scrollIntoView?.({ block: 'start' });
+    const input =
+      q?.querySelector<HTMLInputElement>('input:checked:not(:disabled)') ??
+      q?.querySelector<HTMLInputElement>('input:not(:disabled)');
+    input?.focus({ preventScroll: true });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- once, where the page opened
+  }, []);
   const set = (b: Partial<BotBlocks>) =>
     onChange({ ...text, blocks: { ...blocks, ...b } });
   const toggle = <T extends string>(list: readonly T[], x: T, on: boolean) =>
     on ? [...list.filter((y) => y !== x), x] : list.filter((y) => y !== x);
-  const allTaken = BOT_CREATURES.every((c) => facesTaken.includes(c));
+  // What the start always has comes first, then what may be added to it.
+  const first = (fit: string) => (fit === 'always' ? 0 : 1);
+  const reads = MENU_READS.filter((r) => menu.reads[r] !== 'no').sort(
+    (a, b) => first(menu.reads[a]) - first(menu.reads[b]),
+  );
+  const writes = MENU_WRITES.filter((w) => menu.writes[w] !== 'no').sort(
+    (a, b) => first(menu.writes[a]) - first(menu.writes[b]),
+  );
+  const lost = fell?.starts === blocks.starts ? fell.lines : [];
   return (
-    <form
-      className="bot-form"
-      aria-label="The bot"
-      onSubmit={(e) => e.preventDefault()}
-    >
-      <div className="bot-form-field">
-        <label htmlFor="bot-form-name" className="bot-form-title">
-          Name
-        </label>
-        <input
-          id="bot-form-name"
-          className="field"
-          value={text.name}
-          maxLength={BOT_NAME_MAX}
-          placeholder="Duplicate finder"
-          disabled={disabled}
-          onChange={(e) => onChange({ ...text, name: e.target.value })}
-        />
-        <span className="muted small">
-          Its comments are signed with this name.
-        </span>
-        <Problem problems={problems} field={['name']} />
-      </div>
-
-      <fieldset className="bot-form-sec">
-        <Step
-          n={1}
-          title="When it starts"
-          sub="A bot runs once on each thing it starts on."
-        />
-        {MENU_STARTS.map((s) => (
-          <Option
-            key={s}
-            type="radio"
-            group="bot-starts"
-            name={START_MENU[s].name}
-            what={START_MENU[s].when}
-            checked={blocks.starts === s}
-            disabled={disabled}
-            onChange={(on) => {
-              if (on) onChange({ ...text, blocks: fitBlocks(blocks, s) });
-            }}
-          />
-        ))}
-      </fieldset>
-
-      <fieldset className="bot-form-sec">
-        <Step
-          n={2}
-          title="What it may read"
-          sub="Give it no more than the job needs."
-        />
-        {MENU_READS.map((r: BotRead) => {
-          const m = readMenu(r, blocks.starts);
-          return (
+    <div className="bot-qs" ref={own}>
+      <Question
+        n={2}
+        q="starts"
+        title="When should it start?"
+        sub="A bot runs once on each thing it starts on."
+      >
+        <div className="bot-q-opts">
+          {MENU_STARTS.map((s) => (
             <Option
-              key={r}
-              type="checkbox"
-              group="bot-reads"
-              name={m.name}
-              what={m.what}
-              checked={menu.reads[r] !== 'no' && blocks.reads.includes(r)}
-              always={menu.reads[r] === 'always'}
-              off={whyNot(blocks.starts, { read: r })}
-              disabled={disabled}
-              onChange={(on) => set({ reads: toggle(blocks.reads, r, on) })}
-            />
-          );
-        })}
-      </fieldset>
-
-      <fieldset className="bot-form-sec">
-        <Step
-          n={3}
-          title="What it writes"
-          sub="All a bot ever changes. It never touches fields, state or code on a branch."
-        />
-        {MENU_WRITES.map((w: MenuWrite) => (
-          <div key={w} className="bot-opt-with">
-            <Option
-              type="checkbox"
-              group="bot-writes"
-              name={WRITE_MENU[w].name}
-              what={WRITE_MENU[w].what}
-              checked={menu.writes[w] !== 'no' && blocks.writes.includes(w)}
-              always={menu.writes[w] === 'always'}
-              off={whyNot(blocks.starts, { write: w })}
+              key={s}
+              type="radio"
+              group="bot-starts"
+              name={inWords(START_MENU[s].name, words)}
+              what={inWords(START_MENU[s].when, words)}
+              checked={blocks.starts === s}
               disabled={disabled}
               onChange={(on) => {
-                const writes = toggle(blocks.writes, w, on);
-                set({
-                  writes,
-                  tags: writes.includes('tags') ? blocks.tags : [],
+                if (!on) return;
+                const next = fitBlocks(blocks, s);
+                setFell({
+                  starts: s,
+                  lines: blockChanges(blocks, next)
+                    .filter((c) => !c.more)
+                    .map((c) => inWords(c.text, words)),
                 });
+                onChange({ ...text, blocks: next });
               }}
             />
-            {w === 'tags' && blocks.writes.includes('tags') && (
-              <>
-                <Tags
-                  tags={blocks.tags}
-                  disabled={disabled}
-                  onChange={(tags) => set({ tags })}
-                />
-                <Problem problems={problems} field={['tags']} />
-              </>
-            )}
-          </div>
-        ))}
-        <Problem problems={problems} field={['writes', 'blocks']} />
-      </fieldset>
-
-      <fieldset className="bot-form-sec">
-        <Step
-          n={4}
-          title="The job"
-          sub="In your own words: what to look for, what to say, and when to say nothing."
-        />
-        <div ref={jobRef}>
-          <textarea
-            className="field bot-job-field bot-form-job"
-            aria-label="The job"
-            rows={10}
-            maxLength={BOT_JOB_MAX}
-            placeholder={`Look at every new ${words.item}.\n\nSay whether another open item asks for the same thing, and which.\n\nIf none does, say nothing.`}
-            value={text.job}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...text, job: e.target.value })}
-          />
+          ))}
         </div>
-        <Problem problems={problems} field={['job']} />
-      </fieldset>
+        {lost.length > 0 && (
+          <div className="bot-form-problem small" role="status">
+            <span>What a bot of this start cannot have was taken out:</span>
+            <ul className="bot-form-todo">
+              {lost.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Question>
 
-      <fieldset className="bot-form-sec">
-        <Step
-          n={5}
-          title="Its face"
-          sub="How your team knows it on the Bots page."
-        />
-        <div className="bot-form-faces">
-          {BOT_CREATURES.map((c) => {
-            const taken = !allTaken && facesTaken.includes(c);
+      <Question
+        n={3}
+        q="reads"
+        title="What may it read?"
+        sub="Give it no more than the job needs. It cannot use the web or run commands."
+      >
+        <div className="bot-q-opts">
+          {reads.map((r: BotRead) => {
+            const m = readMenu(r, blocks.starts);
             return (
-              <label
-                key={c}
-                className={`bot-face${blocks.creature === c ? ' is-on' : ''}${taken ? ' is-off' : ''}`}
-                title={taken ? 'Another bot of this project has this face' : c}
-              >
-                <input
-                  type="radio"
-                  name="bot-face"
-                  aria-label={taken ? `${c}, taken` : c}
-                  checked={blocks.creature === c}
-                  disabled={disabled || taken}
-                  onChange={() => set({ creature: c })}
-                />
-                <BotAvatar creature={c} size={40} dim={taken} />
-              </label>
+              <Option
+                key={r}
+                type="checkbox"
+                group="bot-reads"
+                name={inWords(m.name, words)}
+                what={inWords(m.what, words)}
+                checked={blocks.reads.includes(r)}
+                always={menu.reads[r] === 'always'}
+                disabled={disabled}
+                onChange={(on) => set({ reads: toggle(blocks.reads, r, on) })}
+              />
             );
           })}
         </div>
-      </fieldset>
-    </form>
+      </Question>
+
+      <Question
+        n={4}
+        q="writes"
+        title="What does it write?"
+        sub="All a bot ever changes. It never touches fields, state or code on a branch."
+      >
+        {writes.length === 1 ? (
+          <p className="bot-q-one">
+            <strong>{inWords(WRITE_MENU[writes[0]].name, words)}</strong>
+            <span className="muted small">
+              {inWords(WRITE_MENU[writes[0]].what, words)}
+            </span>
+          </p>
+        ) : (
+          <div className="bot-q-opts">
+            {writes.map((w: MenuWrite) => (
+              <div key={w} className="bot-opt-with">
+                <Option
+                  type="checkbox"
+                  group="bot-writes"
+                  name={inWords(WRITE_MENU[w].name, words)}
+                  what={inWords(WRITE_MENU[w].what, words)}
+                  checked={blocks.writes.includes(w)}
+                  always={menu.writes[w] === 'always'}
+                  disabled={disabled}
+                  onChange={(on) => {
+                    const next = toggle(blocks.writes, w, on);
+                    set({
+                      writes: next,
+                      tags: next.includes('tags') ? blocks.tags : [],
+                    });
+                  }}
+                />
+                {w === 'tags' && blocks.writes.includes('tags') && (
+                  <>
+                    <Tags
+                      tags={blocks.tags}
+                      disabled={disabled}
+                      onChange={(tags) => set({ tags })}
+                    />
+                    <Problem problems={problems} field={['tags']} />
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <Problem problems={problems} field={['writes', 'blocks']} />
+      </Question>
+    </div>
+  );
+}
+
+/** The bot's name: its comments are signed with it. */
+export function NameField({
+  text,
+  onChange,
+  problems,
+  disabled,
+}: {
+  text: BotText;
+  onChange: (next: BotText) => void;
+  problems: DraftProblem[];
+  disabled: boolean;
+}) {
+  return (
+    <div className="bot-form-field">
+      <label htmlFor="bot-form-name" className="bot-form-title">
+        Name
+      </label>
+      <input
+        id="bot-form-name"
+        className="field"
+        value={text.name}
+        maxLength={BOT_NAME_MAX}
+        placeholder="Duplicate finder"
+        disabled={disabled}
+        onChange={(e) => onChange({ ...text, name: e.target.value })}
+      />
+      <span className="muted small">
+        Its comments are signed with this name.
+      </span>
+      <Problem problems={problems} field={['name']} />
+    </div>
+  );
+}
+
+/** The bot's face: how the team knows it. A face another bot of the project has is not offered. */
+export function FacePicker({
+  text,
+  onChange,
+  facesTaken,
+  disabled,
+}: {
+  text: BotText;
+  onChange: (next: BotText) => void;
+  /** The faces the project's other bots have. */
+  facesTaken: readonly BotCreature[];
+  disabled: boolean;
+}) {
+  const blocks = text.blocks as BotBlocks;
+  const allTaken = BOT_CREATURES.every((c) => facesTaken.includes(c));
+  return (
+    <fieldset className="bot-form-face" aria-label="Its face">
+      <legend className="bot-form-title">Its face</legend>
+      <div className="bot-form-faces">
+        {BOT_CREATURES.map((c) => {
+          const taken =
+            !allTaken && facesTaken.includes(c) && c !== blocks.creature;
+          return (
+            <label
+              key={c}
+              className={`bot-face${blocks.creature === c ? ' is-on' : ''}${taken ? ' is-off' : ''}`}
+              title={taken ? 'Another bot of this project has this face' : c}
+            >
+              <input
+                type="radio"
+                name="bot-face"
+                aria-label={taken ? `${c}, taken` : c}
+                checked={blocks.creature === c}
+                disabled={disabled || taken}
+                onChange={() =>
+                  onChange({ ...text, blocks: { ...blocks, creature: c } })
+                }
+              />
+              <BotAvatar creature={c} size={32} dim={taken} />
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }
