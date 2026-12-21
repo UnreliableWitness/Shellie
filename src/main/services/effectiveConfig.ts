@@ -4,10 +4,14 @@ import type {
   ShellieConfig,
   Task,
 } from '../../shared/types';
+import type { PageSettings } from '../../shared/projectPages';
 import {
   mergeConfig,
+  pageCommandsOf,
+  pageConfig,
   type ConfigSource,
   type OverrideKey,
+  type PageCommands,
 } from '../../shared/repoConfig';
 import { samePath } from '../paths';
 import {
@@ -22,12 +26,23 @@ export type EffectiveConfig = ShellieConfig & {
   file: Partial<RepoOverrides>;
   /** Why the file could not be read (lenient loads only); null when it was fine or absent. */
   fileError: string | null;
+  /** The settings come from the repository's page in the project; `.shellie.yml` was not read. */
+  fromPage: boolean;
+  /** The commands the page gives (before any override), for the yes per computer; null when not from the page. */
+  pageCommands: PageCommands | null;
 };
 
 type EffectiveConfigDeps = {
   repos: () => Repo[];
   tasks: () => Task[];
   load?: typeof loadShellieFile;
+  /**
+   * The settings on the brain's repository page of `repo` (matched by remote identity); null when the page has none,
+   * there is no page, or the repository has no project or brain here. Must be cheap: every config load asks.
+   */
+  pageSettings?: (
+    repo: Repo,
+  ) => PageSettings | null | Promise<PageSettings | null>;
 };
 
 /** The registered repo a path belongs to: its main checkout, or a task worktree (home or extra) of it. */
@@ -46,6 +61,8 @@ function repoFor(p: string, deps: EffectiveConfigDeps): Repo | undefined {
 
 /**
  * `.shellie.yml` at `p` with the overrides of the repo it belongs to on top; an unknown path gets the file only.
+ * A repository whose page in the project has settings reads the page instead, and its file is not read at all:
+ * per field the override, then the page, then the defaults.
  * A broken file throws unless `lenient` (Settings), which gets the defaults plus overrides and the error message.
  */
 export async function loadEffectiveConfig(
@@ -53,6 +70,29 @@ export async function loadEffectiveConfig(
   deps: EffectiveConfigDeps,
   opts: { lenient?: boolean } = {},
 ): Promise<EffectiveConfig> {
+  const repo = repoFor(p, deps);
+  const settings =
+    repo && deps.pageSettings ? await deps.pageSettings(repo) : null;
+  if (settings) {
+    const { config: base, keys } = pageConfig(
+      settings,
+      await shellieDefaults(p, true),
+    );
+    const { config, sources } = mergeConfig(base, {
+      overrides: repo?.overrides ?? {},
+      repoBase: null,
+      fileKeys: keys,
+      from: 'page',
+    });
+    return {
+      ...config,
+      sources,
+      file: {},
+      fileError: null,
+      fromPage: true,
+      pageCommands: pageCommandsOf(settings),
+    };
+  }
   const load = deps.load ?? loadShellieFile;
   let loaded: Awaited<ReturnType<typeof loadShellieFile>>;
   let fileError: string | null = null;
@@ -67,12 +107,18 @@ export async function loadEffectiveConfig(
       file: {},
     };
   }
-  const repo = repoFor(p, deps);
   const { config, sources } = mergeConfig(loaded.config, {
     overrides: repo?.overrides ?? {},
     // The stored base is refreshed only for repos without a file; with one, the live default branch stands.
     repoBase: loaded.config.found ? null : (repo?.baseBranch ?? null),
     fileKeys: loaded.fileKeys,
   });
-  return { ...config, sources, file: loaded.file, fileError };
+  return {
+    ...config,
+    sources,
+    file: loaded.file,
+    fileError,
+    fromPage: false,
+    pageCommands: null,
+  };
 }

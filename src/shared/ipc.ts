@@ -94,6 +94,7 @@ import type {
 import type { TrackerProvider } from './trackers';
 import type { TerminalFailure } from './terminalFailure';
 import type { ConfigSource, OverrideKey } from './repoConfig';
+import type { PageSettings } from './projectPages';
 import type { GitAuthHint } from './gitAuth';
 import type {
   AgentCommands,
@@ -1274,6 +1275,30 @@ export type Channels = {
     /** `seen`: the `KeepCheck.seen` of the question the person confirmed. */
     args: [connectionId: string, repoId: string, seen: string];
     result: void;
+  };
+  /**
+   * "Move .shellie.yml into the project": writes the fields the repository's `.shellie.yml` sets (not the defaults) on
+   * its page in the connection's brain, with the page's save (one commit, as the person), and accepts those commands
+   * on this computer. Refused with a sentence when the page has settings already, has no page, or the file is missing,
+   * does not parse (its error) or sets nothing. Never deletes the file.
+   */
+  'project:moveSettings': {
+    args: [connectionId: string, repoId: string];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * Saves a repository's settings on its page: `base` as the card showed them (null: the page had none), `next` as
+   * the person left them (empty: none). Merged per field with the page now (run commands per run); a field both
+   * changed differently refuses with a sentence. Accepts the commands of `next` on this computer.
+   */
+  'project:saveSettings': {
+    args: [
+      connectionId: string,
+      repoId: string,
+      base: PageSettings | null,
+      next: PageSettings,
+    ];
+    result: { ok: true } | { ok: false; reason: string };
   };
   /** Where each repository asked for since the app started is, by identity. */
   'project:fetchStates': {

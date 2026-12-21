@@ -252,6 +252,8 @@ const defaults: FakeHandlers = {
   'project:fetchCancel': () => undefined,
   'project:keepCheck': () => ({ refusal: null, work: null, seen: 'seen-1' }),
   'project:keep': () => undefined,
+  'project:moveSettings': () => ({ ok: true }),
+  'project:saveSettings': () => ({ ok: true }),
   'repos:removeCheck': () => ({
     deletesFolder: false,
     refusal: null,

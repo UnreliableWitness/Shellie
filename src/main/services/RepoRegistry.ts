@@ -11,7 +11,11 @@ import {
   type StartSettings,
 } from '../../shared/types';
 import type { GitClient } from './GitClient';
-import { OVERRIDE_KEYS, type OverrideKey } from '../../shared/repoConfig';
+import {
+  OVERRIDE_KEYS,
+  type OverrideKey,
+  type PageCommands,
+} from '../../shared/repoConfig';
 import { samePath } from '../paths';
 import { removeTree } from '../fsRetry';
 import { isInsideWorkspaces } from '../projects/projectFolder';
@@ -249,6 +253,22 @@ export class RepoRegistry {
     });
   }
 
+  /** Records the page's commands a person on this computer accepted for the repository (see `Repo.acceptedCommands`). */
+  acceptCommands(
+    repoId: string,
+    commands: PageCommands,
+    now: Date = new Date(),
+  ): Promise<Repo> {
+    return this.patch(repoId, (r) => {
+      r.acceptedCommands = {
+        setup: commands.setup,
+        run: commands.run,
+        apm: commands.apm,
+        at: now.toISOString(),
+      };
+    });
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {
@@ -432,6 +452,7 @@ export class RepoRegistry {
           | 'removing'
           | 'keptFrom'
           | 'acceptedRemote'
+          | 'acceptedCommands'
         >
       >,
   ): Promise<Repo> {
@@ -456,6 +477,9 @@ export class RepoRegistry {
       ...(base.removing && { removing: base.removing }),
       ...(base.keptFrom && { keptFrom: base.keptFrom }),
       ...(base.acceptedRemote && { acceptedRemote: base.acceptedRemote }),
+      ...(base.acceptedCommands && {
+        acceptedCommands: base.acceptedCommands,
+      }),
     };
   }
 

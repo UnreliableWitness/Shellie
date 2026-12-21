@@ -7,6 +7,11 @@ import { remoteIdentity } from '../../shared/remoteIdentity';
 import type { KeepCheck } from '../../shared/workAtRisk';
 import type { Repo, Task } from '../../shared/types';
 import { readShelliePages } from '../brain/project/pages';
+import {
+  moveSettings,
+  saveSettings,
+  type SettingsDeps,
+} from '../brain/project/settingsMove';
 import { readRemote, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
@@ -48,6 +53,8 @@ export type ProjectHandlerDeps = {
    * one, the connection's project brain (`projectBrainOf`).
    */
   reportBrainOf: (connectionId: string, brainId?: string) => string | null;
+  /** The settings move and save on repository pages; absent: both refuse. */
+  settings?: SettingsDeps;
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -79,6 +86,8 @@ export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
   }
   return out;
 }
+
+const NO_SETTINGS = 'Repository settings cannot be saved now.';
 
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
   /** What the keep questions showed, so a confirm is compared with the folder as it is then. */
@@ -184,6 +193,14 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
+    'project:moveSettings': async (connectionId, repoId) =>
+      d.settings
+        ? moveSettings(d.settings, connectionId, repoId)
+        : { ok: false, reason: NO_SETTINGS },
+    'project:saveSettings': async (connectionId, repoId, base, next) =>
+      d.settings
+        ? saveSettings(d.settings, connectionId, repoId, base, next)
+        : { ok: false, reason: NO_SETTINGS },
     'project:report': async (connectionId, o) => {
       const id = IdSchema.parse(connectionId);
       const ask = ReportAskSchema.parse(o ?? {});
@@ -217,6 +234,8 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:fetchStates': no,
     'project:keepCheck': no,
     'project:keep': no,
+    'project:moveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
+    'project:saveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     // No fetch queue, no report: as for a connection without a brain.
     'project:report': async () => null,
   };

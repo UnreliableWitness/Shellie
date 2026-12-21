@@ -16,6 +16,7 @@ const CategoryContext = createContext('');
 const SOURCE_LABEL: Record<ConfigSource, string> = {
   default: 'Default',
   file: 'From .shellie.yml',
+  page: 'From the project',
   override: 'Modified by you',
 };
 

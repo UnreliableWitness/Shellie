@@ -43,7 +43,12 @@ import { connectionProject, taskBrainOf } from './main/brain/context';
 import { brainAgentPlugin } from './main/brain/taskAgent';
 import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
-import { agentReady, brainTaskId, type Brain } from './shared/brain';
+import {
+  agentReady,
+  brainTaskId,
+  projectReady,
+  type Brain,
+} from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
 import { capturedSessionIds } from './main/brain/state';
 import { BrainStore } from './main/brain/BrainStore';
@@ -60,6 +65,7 @@ import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
+import { pageSettingsOf } from './main/projects/pageSettings';
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
 import { pageIdentityOf } from './main/projects/repoint';
@@ -1959,6 +1965,16 @@ async function boot(): Promise<void> {
       taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
+    /** What every effective config load reads: the repos, the tasks, and the settings on each repository's page. */
+    const configDeps = {
+      repos: () => repos.list(),
+      tasks: () => store.state.tasks,
+      pageSettings: pageSettingsOf({
+        brainDirOf: (connectionId) =>
+          brainOfConnection(connectionId)?.path ?? null,
+        remoteUrl: registeredRemoteUrl,
+      }),
+    };
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
     const reportBrain = (brainId: string) => {
       const b = brains.get(brainId);
@@ -2060,6 +2076,19 @@ async function boot(): Promise<void> {
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
         reports: projectReports,
+        settings: {
+          repo: (id) => repos.find(id),
+          brainOf: (connectionId) => {
+            const b = brainOfConnection(connectionId);
+            return b
+              ? { id: b.id, path: b.path, name: b.name, ready: projectReady(b) }
+              : null;
+          },
+          git,
+          remoteUrl: registeredRemoteUrl,
+          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          saved: (brainId) => broadcast('brain:changed', { brainId }),
+        },
         reportBrainOf: (connectionId, brainId) =>
           reportBrainOf(connectionId, brainId),
       }),
@@ -2269,12 +2298,7 @@ async function boot(): Promise<void> {
       runner: new SetupRunner(git, platform, (repoId) => [
         ...new Set(secrets.list({ repoId }).map((v) => v.name)),
       ]),
-      loadConfig: (p, opts) =>
-        loadEffectiveConfig(
-          p,
-          { repos: () => repos.list(), tasks: () => store.state.tasks },
-          opts,
-        ),
+      loadConfig: (p, opts) => loadEffectiveConfig(p, configDeps, opts),
       pickFolder: async () => {
         const r = await dialog.showOpenDialog({
           properties: ['openDirectory'],
@@ -2611,13 +2635,7 @@ async function boot(): Promise<void> {
         repos: () => repos.list(),
         sessionFile: (id) => claudeSessionFile(id),
         configBase: async (p) =>
-          (
-            await loadEffectiveConfig(
-              p,
-              { repos: () => repos.list(), tasks: () => store.state.tasks },
-              { lenient: true },
-            )
-          ).base,
+          (await loadEffectiveConfig(p, configDeps, { lenient: true })).base,
         pulse: () => pulseSnapshot(),
         brainDirs: () => brains.list().map((b) => b.path),
         brainOf: dreamBrainOf,
@@ -2662,13 +2680,7 @@ async function boot(): Promise<void> {
           return b && !shellieOutdated(b) ? { dir: b.path } : null;
         },
         configBase: async (p) =>
-          (
-            await loadEffectiveConfig(
-              p,
-              { repos: () => repos.list(), tasks: () => store.state.tasks },
-              { lenient: true },
-            )
-          ).base,
+          (await loadEffectiveConfig(p, configDeps, { lenient: true })).base,
         models: dreamModels,
         onBattery: () => powerMonitor.isOnBatteryPower(),
         agentWorking: () =>

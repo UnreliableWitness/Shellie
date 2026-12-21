@@ -297,6 +297,47 @@ describe('RepoRegistry', () => {
       (await reg.setAcceptedRemote(repo.id, null)).acceptedRemote,
     ).toBeUndefined();
   });
+
+  it('remembers the accepted commands with when, across a refresh and a reload', async () => {
+    const file = path.join(tempDir('shellie-reg-'), 'state.json');
+    const store = new TaskStore(file);
+    await store.load();
+    const reg = new RepoRegistry(store, new GitClient());
+    const repo = await reg.add(makeRepo('accepts'));
+    expect(repo.acceptedCommands).toBeUndefined();
+    const commands = {
+      setup: ['npm ci', 'make'],
+      run: { dev: 'npm run dev' },
+      apm: false as const,
+    };
+    const set = await reg.acceptCommands(
+      repo.id,
+      commands,
+      new Date('2026-12-21T10:00:00Z'),
+    );
+    expect(set.acceptedCommands).toEqual({
+      ...commands,
+      at: '2026-12-21T10:00:00.000Z',
+    });
+    expect((await reg.refresh(repo.id)).acceptedCommands).toEqual(
+      set.acceptedCommands,
+    );
+    const again = new TaskStore(file);
+    await again.load();
+    expect(
+      new RepoRegistry(again, new GitClient()).get(repo.id).acceptedCommands,
+    ).toEqual(set.acceptedCommands);
+    const none = await reg.acceptCommands(repo.id, {
+      setup: null,
+      run: null,
+      apm: null,
+    });
+    expect(none.acceptedCommands).toMatchObject({
+      setup: null,
+      run: null,
+      apm: null,
+    });
+  });
 });
 
 describe('RepoRegistry.add options', () => {
