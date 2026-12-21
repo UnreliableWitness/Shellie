@@ -277,6 +277,7 @@ export function newRun(
     ...(o.shadow ? { shadow: true } : {}),
     id: d.newId(),
     botId: o.bot.id,
+    botName: o.bot.name,
     kind: o.bot.kind,
     itemId: o.itemId,
     // Kept only when there is one, so a run on Azure DevOps is recorded as it always was.
@@ -473,7 +474,10 @@ export async function tryBot<T, F extends Folder, M extends Made>(
   if (job.shadow && (!target || (path.due && !path.due(target))))
     return { outcome: 'lost-claim', runId: null };
   if (!target) return { outcome: 'failed', reason: path.gone, runId: null };
-  const run = newRun(d, job, path.about(target));
+  const run: BotRun = {
+    ...newRun(d, job, path.about(target)),
+    ...(job.shadow ? {} : { try: true }),
+  };
   try {
     await d.store.start(job.project, run);
     const w = await work(d, path, job, target, run.id);

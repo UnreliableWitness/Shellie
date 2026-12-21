@@ -1,0 +1,159 @@
+import type { ReactNode, Ref } from 'react';
+import {
+  readMenu,
+  START_MENU,
+  WRITE_MENU,
+  type MenuWrite,
+} from '../../../../shared/botMenu';
+import { blocksOf, botModelLabel, type BotPage } from '../../../../shared/bots';
+import type { BotCard, BotsView } from '../../../../shared/botView';
+import { andList } from '../../../../shared/text';
+import { AgentPicker } from '../AgentPicker';
+import { startsWhen } from '../BotTable';
+import { inWords, trackerWords, type TrackerWords } from '../botWords';
+
+type Step = { what: string; more: string };
+
+/** What the four steps say of a bot; the third, its agent, is not among them. */
+export function stepsOf(
+  bot: Pick<BotPage, 'kind' | 'blocks'>,
+  w: TrackerWords,
+): { starts: Step; reads: Step; writes: Step } {
+  const b = blocksOf(bot);
+  const names = b.reads.map((r, i) => {
+    const name = readMenu(r, b.starts).name;
+    return i === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1);
+  });
+  const tags = `Its tags: ${b.tags.join(', ')}.`;
+  // What only Triage and the Brain keeper do is not on the menu.
+  const own =
+    bot.kind === 'triage'
+      ? {
+          more: START_MENU[b.starts].when,
+          writes: {
+            what: 'One comment and three tags',
+            more: 'The tags say how big it is, how risky, and that it was read.',
+          },
+        }
+      : bot.kind === 'keeper'
+        ? {
+            more: 'Once on every work item closed after the bot was added, when it has a merged pull request or a real discussion.',
+            writes: {
+              what: 'One proposal or one question for the brain',
+              more: 'It waits for a person to answer. The brain changes only when someone accepts it.',
+            },
+          }
+        : null;
+  const writes = b.writes as MenuWrite[];
+  const says = own ?? {
+    more: START_MENU[b.starts].when,
+    writes: {
+      what: andList(
+        writes.map((x, i) => {
+          const name = WRITE_MENU[x].name;
+          return i === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1);
+        }),
+      ),
+      more: writes
+        .map((x) => (x === 'tags' ? tags : WRITE_MENU[x].what))
+        .join(' '),
+    },
+  };
+  return {
+    starts: { what: startsWhen(bot, w), more: inWords(says.more, w) },
+    reads: {
+      what: inWords(andList(names), w),
+      more: 'Nothing else: it cannot use the web or run commands.',
+    },
+    writes: {
+      what: inWords(says.writes.what, w),
+      more: inWords(says.writes.more, w),
+    },
+  };
+}
+
+function StepCard({
+  n,
+  title,
+  step,
+}: {
+  n: number;
+  title: string;
+  step: Step;
+}) {
+  return (
+    <li className="card bot-step">
+      <span className="muted small">
+        {n}. {title}
+      </span>
+      <strong>{step.what}</strong>
+      <span className="muted small">{step.more}</span>
+    </li>
+  );
+}
+
+/** What the bot does from start to end, in four steps. The third is this computer's to choose; the rest is the team's. */
+export function HowItWorks({
+  project,
+  view,
+  card,
+  asksOk,
+  agentRef,
+  onAsk,
+}: {
+  project: string;
+  view: BotsView;
+  card: BotCard;
+  /** The card that asks for the OK has the pickers, so they are not here too. */
+  asksOk: boolean;
+  agentRef: Ref<HTMLLIElement>;
+  /** Leads to the box to ask for a change. */
+  onAsk: () => void;
+}) {
+  const bot = card.bot;
+  const steps = stepsOf(bot, trackerWords(view));
+  const agent: ReactNode = asksOk ? (
+    <>
+      <strong>
+        {card.agent.model ? botModelLabel(card.agent.model) : 'None yet'}
+      </strong>
+      <span className="muted small">You choose it above.</span>
+    </>
+  ) : (
+    <AgentPicker project={project} view={view} botId={bot.id} from="cockpit" />
+  );
+  return (
+    <section aria-label="How it works" className="bots-section">
+      <h2 className="home-band-title">How it works</h2>
+      <ol className="bot-steps">
+        <StepCard n={1} title="It starts when" step={steps.starts} />
+        <StepCard n={2} title="It reads" step={steps.reads} />
+        <li
+          ref={agentRef}
+          tabIndex={-1}
+          className="card bot-step is-yours"
+          aria-label="This agent does the job"
+        >
+          <span className="muted small">3. This agent does the job</span>
+          {agent}
+        </li>
+        <StepCard n={4} title="It writes" step={steps.writes} />
+      </ol>
+      <p className="muted small">
+        The agent is your choice, for this computer only. The rest is the same
+        for the whole team.{' '}
+        {bot.kind === 'custom' ? (
+          <>
+            To change when it starts, what it reads or what it writes,{' '}
+            <button type="button" className="link" onClick={onAsk}>
+              ask for it under The job
+            </button>
+            .
+          </>
+        ) : (
+          `When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`
+        )}
+      </p>
+    </section>
+  );
+}

@@ -499,6 +499,8 @@ describe('a try, and posting it', () => {
       reason: 'The bot handed back no report',
       runId: 'run-1',
     });
+    // Its record says it was a try: a failure alone would not.
+    expect(store.runs('c1')[0]).toMatchObject({ outcome: 'failed', try: true });
     expect(await tryBot(deps(), toy(), job({ itemId: 8 }))).toEqual({
       outcome: 'failed',
       reason: 'The note is gone',
@@ -529,6 +531,7 @@ describe('a try, and posting it', () => {
       shadow: true,
       comment: 'Hello',
     });
+    expect(store.run('c1', r.runId!)?.try).toBeUndefined();
     agent = {};
     expect(await tryBot(deps(), toy(), job({ shadow: true }))).toEqual({
       outcome: 'failed',

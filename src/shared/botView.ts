@@ -3,6 +3,7 @@ import type { PrResult } from './botPr';
 import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
+import type { BotFigures, BotJudged } from './botFigures';
 import type { KeeperProposal, KeeperQuestion } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
@@ -54,6 +55,8 @@ export type BotCard = {
   asId?: string;
   creature: BotCreature;
   state: BotCardState;
+  /** The person's OK stands for the bot as it is now, whether or not bots are on here. */
+  allowed: boolean;
   /** The model picked for this bot on this computer, null when it follows the default; and the one it runs with. */
   agent: { own: string | null; model: string | null };
   /** Why it starts nothing here while the others may, with the reason in a sentence; null when nothing holds it. */
@@ -66,16 +69,12 @@ export type BotCard = {
   notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
   changed: { by: string; at: string } | null;
-  /** How many runs it did in shadow on this computer (as far as runs are kept); 0 for a live bot that never was. */
-  shadowRuns: number;
-  /** The last seven days on this computer. */
-  week: {
-    posted: number;
-    failed: number;
-    highRisk: number;
-    tokens: number;
-    eur: number | null;
-  };
+  /** What it did and cost in the last seven days on this computer. */
+  figures: BotFigures;
+  /** What was said of its practice runs here, as far as runs are kept. */
+  judged: BotJudged;
+  /** How many practice runs it began today on this computer: at `SHADOW_PER_DAY` it is not looked for until tomorrow. */
+  practiceToday: number;
   /** A Brain keeper's numbers: the week on this computer, and the team's answers as the brain has them. */
   keeper?: {
     checked: number;
@@ -129,6 +128,8 @@ export type BotOutcome =
 export type BotRunRow = {
   id: string;
   botId: string;
+  /** The bot's name as it was when it ran, for a bot that was removed since; absent on older runs. */
+  botName?: string;
   itemId: number;
   /** The repository the item's number counts in (`BotTarget.repo`); absent or null on Azure DevOps. */
   repo?: string | null;
@@ -137,10 +138,16 @@ export type BotRunRow = {
   endedAt: string | null;
   outcome: BotOutcome;
   reason: string | null;
+  /** The model it ran with. */
+  model: string;
   tokens: number | null;
+  /** What it cost; null when that is not known. */
+  eur: number | null;
   size: BotSize | null;
   risk: BotRisk | null;
   feedback: { right: boolean; note: string } | null;
+  /** There on a failed run whose target a newer run took care of, or is at: it cannot be tried again. */
+  newer?: true;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
   /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
@@ -163,8 +170,6 @@ export type BotRunDetail = BotRunRow & {
   fixDiff: string | null;
   /** The wiki change with its passages. */
   wikiChange: WikiChange | null;
-  model: string;
-  eur: number | null;
   report: (BotReport & { dropped: number }) | null;
   /** The comment as it was, or would be, posted (markdown). */
   comment: string | null;
@@ -199,6 +204,8 @@ export type BotsView = {
   /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */
   euroLimitOffered: boolean;
   wait: BotWait;
+  /** Epoch ms: when this computer last looked for work for the project's bots; null when it never did. */
+  lastLook: number | null;
   /** Why bots switched themselves off on this computer; null when they did not. */
   off: string | null;
   /**
@@ -281,6 +288,8 @@ export type BotTeam = {
     at: string;
     size: BotSize | null;
     risk: BotRisk | null;
+    /** This computer triaged it: a run it keeps says the same. */
+    mine?: true;
   }[];
   /** New items no computer has taken for half an hour. */
   waiting: number;
@@ -304,6 +313,8 @@ export type BotTeamDid = {
   by: string | null;
   /** Where to open it in the browser. */
   url: string | null;
+  /** This computer did it: a run it keeps says the same. */
+  mine?: true;
 };
 
 /** What the bots did on every computer in the last seven days, read from Azure DevOps on demand. */
@@ -354,6 +365,8 @@ export type BotTeamRun = {
 export type BotFixCard = FixResult & {
   runId: string;
   botId: string;
+  /** The bot's name as it was when it ran, for a bot that was removed since. */
+  botName?: string;
   /** When the run ended (ISO). */
   at: string;
 };
@@ -379,7 +392,7 @@ export type BotSaved = Pick<BotsSettings, 'limit' | 'when' | 'mainsOnly'>;
 
 /** What a handler refuses with; the screens show these words as they are. */
 export const BOT_REFUSALS = {
-  tick: 'Tick the box first',
+  tick: 'Say first that you have read what the bot may do',
   model: 'Test the model first',
   euros:
     'Not every bot that is on here has a model with a price. Keep the limit in tokens.',
@@ -393,5 +406,8 @@ export const BOT_REFUSALS = {
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',
   fixed: 'What this bot is made of is fixed; only its name and job can change',
-  changed: 'The bot changed since you read it. Read it again and tick.',
+  newerJob:
+    'A colleague changed the job since you began. Nothing was saved. Read the newer job, take over what you need, then save again.',
+  changed:
+    'The bot changed since you read it. Read what it may do again before you allow it.',
 } as const;

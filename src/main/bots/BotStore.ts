@@ -13,6 +13,8 @@ export const SETUP_OFF_AFTER = 5;
 const RunSchema = z.object({
   id: z.string(),
   botId: z.string(),
+  /** The bot's name when it ran: what it made outlives a bot that is removed. Absent on older runs. */
+  botName: z.string().optional(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
   kind: z.enum(['triage', 'keeper', 'custom']).optional(),
   itemId: z.number().int(),
@@ -135,6 +137,8 @@ const RunSchema = z.object({
   /** What the agent opened, as the progress steps named it. */
   read: z.array(z.string()),
   posted: z.boolean(),
+  /** A person started it to see what the bot does; told by `outcome` alone for a try from before this was kept. */
+  try: z.boolean().optional(),
   /** A try with a draft of the bot, not the team's page: it is never posted. */
   draft: z.boolean().optional(),
   /** A run of a bot in shadow: on real work, found by its look, posting nothing (outcome `tried`). */

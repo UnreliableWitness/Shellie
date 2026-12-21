@@ -231,7 +231,11 @@ export function useLineFix(
             onClick={() => {
               counted('bots');
               setConnectionId(ctx.connectionId);
-              go({ kind: 'bot-setup' });
+              go(
+                fix.botId
+                  ? { kind: 'bot', botId: fix.botId }
+                  : { kind: 'bots' },
+              );
             }}
           >
             {fix.expected === 1 ? 'Look at it' : 'Look at them'}

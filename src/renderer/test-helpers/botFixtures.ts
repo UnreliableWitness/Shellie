@@ -5,6 +5,7 @@ import {
   defaultModelOf,
   readyBot,
 } from '../../shared/bots';
+import { botFigures, botJudged } from '../../shared/botFigures';
 import type { FixResult } from '../../shared/botFix';
 import type {
   BotCard,
@@ -26,6 +27,16 @@ const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
   limit: { perDay: null, used: 0 },
 };
 
+/** The OK a card's older state goes with, and no runs in its figures. */
+const noRuns = (
+  over: Partial<BotCard>,
+): Pick<BotCard, 'allowed' | 'figures' | 'judged' | 'practiceToday'> => ({
+  allowed: over.state !== 'needs-tick' && over.state !== 'not-on',
+  figures: botFigures([], Date.parse('2026-12-05T10:00:00.000Z')),
+  judged: botJudged([]),
+  practiceToday: 0,
+});
+
 export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   bot: {
     id: 'triage',
@@ -38,9 +49,8 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'octopus',
   state: 'on',
   ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
-  shadowRuns: 0,
-  week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
   ...over,
 });
 
@@ -53,7 +63,9 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   endedAt: '2026-12-05T09:12:00.000Z',
   outcome: 'posted',
   reason: null,
+  model: MODEL,
   tokens: 9400,
+  eur: 0.03,
   size: 'm',
   risk: 'high',
   feedback: null,
@@ -80,9 +92,8 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   creature: 'snail',
   state: 'on',
   ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
-  shadowRuns: 0,
-  week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
   keeper: {
     checked: 7,
     proposed: 2,
@@ -111,9 +122,8 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     creature: ready.blocks.creature,
     state: 'on',
     ...onDefault,
+    ...noRuns(over),
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
-    shadowRuns: 0,
-    week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
     ...over,
   };
 };
@@ -183,6 +193,7 @@ export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -201,6 +212,7 @@ export const wikiKeeperCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -219,6 +231,7 @@ export const fixerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -268,8 +281,6 @@ export const fixCard = (over: Partial<BotFixCard> = {}): BotFixCard => ({
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),
   wikiChange: null,
-  model: MODEL,
-  eur: 0.03,
   report: {
     size: 'm',
     risk: 'high',
@@ -302,13 +313,16 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...over,
 });
 
-/** A bot without a model of its own runs with the default of the settings, as main works it out. */
+/** The settings and the cards agree as main has them: a bot without a model of its own runs with the default. */
 const following = (v: BotsView): BotsView => {
   const model = defaultModelOf(v.settings);
   const of = (b: BotCard): BotCard =>
     b.agent.own !== null ? b : { ...b, agent: { own: null, model } };
+  // One that is off here by itself is in the settings as such.
+  const off = v.bots.filter((b) => b.state === 'off-here').map((b) => b.bot.id);
   return {
     ...v,
+    settings: { ...v.settings, off: [...new Set([...v.settings.off, ...off])] },
     bots: v.bots.map(of),
     making: v.making && of(v.making),
   };
@@ -329,6 +343,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
       accepted: { triage: botGrant('triage') },
     },
     wait: 'nothing-new',
+    lastLook: null,
     off: null,
     teamPause: null,
     broken: [],

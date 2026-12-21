@@ -70,6 +70,7 @@ import type { BotsSettings } from './bots';
 import type {
   BotPick,
   BotRunLog,
+  BotRunRow,
   BotRunView,
   BotSaved,
   BotsView,
@@ -1565,6 +1566,15 @@ export type Channels = {
   /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
+  /**
+   * Takes a bot out of the project for the whole team: its page leaves the brain, and this computer drops its draft,
+   * agent, limit and OK and stops its run. Its past runs, their cost, the fixes it left waiting and the marks on
+   * items stay. `expected`: the project's page in the brain still lists it, which a person changes there.
+   */
+  'bot:remove': {
+    args: [connectionId: string, botId: string];
+    result: { expected: boolean };
+  };
   /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
   'bot:proposal': {
     args: [connectionId: string, id: string, answer: KeeperAnswer];
@@ -1575,8 +1585,9 @@ export type Channels = {
     args: [connectionId: string, id: string, answer: KeeperQuestionAnswer];
     result: 'ok' | 'answered';
   };
+  /** The job as written by hand. `from`: the job the edit began from; refused when the page has another one by now. */
   'bot:saveJob': {
-    args: [connectionId: string, botId: string, job: string];
+    args: [connectionId: string, botId: string, job: string, from: string];
     result: void;
   };
   /**
@@ -1605,8 +1616,8 @@ export type Channels = {
   };
   /**
    * The only way this computer starts running a project's bots, also after Shellie switched them off here. `seen` is
-   * `botSeen` of every bot the colleague ticks for, each with a model to run with; a bot that no longer matches is
-   * not accepted and keeps waiting. What was accepted earlier stays so: with `{}` those bots run again.
+   * `botSeen` of every bot the colleague allows, each with a model to run with; when one of them changed since or is
+   * gone, all of it is refused and nothing is written. What was accepted earlier stays so: with `{}` those bots run again.
    */
   'bot:switchOn': {
     args: [connectionId: string, seen: Record<string, string>];
@@ -1697,6 +1708,15 @@ export type Channels = {
     result: void;
   };
   'bot:stop': { args: [connectionId: string]; result: void };
+  /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed, tries left out. */
+  'bot:runs': {
+    args: [
+      connectionId: string,
+      botId: string,
+      o: { failed?: boolean; skip: number },
+    ];
+    result: { rows: BotRunRow[]; more: boolean };
+  };
   'bot:run': {
     args: [connectionId: string, runId: string];
     result: BotRunView | null;

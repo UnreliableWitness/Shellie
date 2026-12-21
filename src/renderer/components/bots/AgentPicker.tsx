@@ -212,12 +212,11 @@ export function AgentPicker({
     return { tone: 'green', text: 'Tested, ready' };
   };
   const said = line();
-  // On the setup page the limit is a step further down.
-  const changeLimit: ReactNode = from !== 'default' && (
+  const changeLimit: ReactNode = (
     <button
       type="button"
       className="link"
-      onClick={() => go({ kind: 'bot-setup' })}
+      onClick={() => go({ kind: 'bots', panel: 'limit' })}
     >
       Change the limit
     </button>

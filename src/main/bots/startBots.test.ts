@@ -253,6 +253,37 @@ describe('one bot’s own agent and limit', () => {
     expect(changed).toBe(1);
     expect(hold()).toBeNull();
   });
+  it('what is kept for a bot that left the brain goes with the scheduler’s own look', async () => {
+    const kept = c1({ limits: { gone: 5 }, agents: { gone: MODEL } });
+    const c = kept.projects.c1;
+    bots = {
+      projects: {
+        c1: {
+          ...c,
+          enabled: true,
+          accepted: { ...c.accepted, gone: 'x' },
+          off: ['gone'],
+        },
+      },
+    };
+    await start({
+      git: new GitClient(),
+      brainOf: () => ({ dir: makeRepo('brain') }),
+      settings: {
+        get: () => ({ bots }),
+        updateBotsOf: async (id, fn) => {
+          bots = { projects: { [id]: fn(bots.projects[id]) } };
+        },
+      },
+    });
+    await tick();
+    expect(bots.projects.c1).toMatchObject({
+      limits: {},
+      agents: {},
+      accepted: {},
+      off: [],
+    });
+  });
   it('a run is held to what is left of its bot’s own limit when the agent starts', async () => {
     const brain = makeRepo('brain');
     fs.mkdirSync(path.join(brain, 'bots'));

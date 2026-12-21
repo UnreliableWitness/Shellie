@@ -7,6 +7,7 @@ import {
   NEW_BOT,
   unrecordedSince,
   waitingForTick,
+  withoutBot,
   type BotBlocks,
   type BotLimit,
   type BotPage,
@@ -21,7 +22,7 @@ import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
 import { dayWindow } from '../dreams/limit';
 import type { BotStore, ModelSetup } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
-import type { BotPages } from './pages';
+import { goneBots, isGone, type BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
 
@@ -269,6 +270,8 @@ export type BotSchedulerDeps = {
   changed: () => void;
   /** Records, per bot, the `since` the colleague accepted (`BotsSettings.acceptedSince`). */
   noteSince: (project: string, since: Record<string, string>) => Promise<void>;
+  /** Drops everything kept for these bots (`withoutBot`): they are no longer in the brain. */
+  forgetBots: (project: string, botIds: string[]) => Promise<void>;
   /** Records the place bots were switched on for (`BotsSettings.onFor`), for a switch-on from before it was kept. */
   notePlace: (project: string, onFor: string) => Promise<void>;
   /** Takes the switch-on and every tick back: the connection points at another project than they were given for. */
@@ -420,6 +423,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     repo: string | null;
     abort: AbortController;
     isTry: boolean;
+    /** A run of a bot that practises: it posts nothing. */
+    practice?: boolean;
+    /** A try of the bot that is being made here: the brain has no page of it. */
+    isMade?: boolean;
     /** An ask about a bot holds the turn: no item is being worked on. */
     isAsk?: boolean;
   } | null = null;
@@ -493,6 +500,21 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       ? await d.readPages(info.brainDir)
       : { bots: [], broken: [] };
     return { info, bots: read.bots };
+  }
+
+  /** Drops what is kept for bots that are no longer in the brain; gives their ids. */
+  async function forgetGone(
+    project: string,
+    before: BotsSettings,
+    read: BotPages | null,
+  ): Promise<string[]> {
+    const gone = goneBots(before, read);
+    if (gone.length > 0) {
+      // Tidying up is no reason to run nothing: what is left goes with the next look.
+      await d.forgetBots(project, gone).catch(() => undefined);
+      d.changed();
+    }
+    return gone;
   }
 
   /** What one bot finds to do: new work first, then claims other computers left. */
@@ -581,9 +603,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     }
     if (read.enabled && read.onFor === null)
       await d.notePlace(project, info.onFor);
+    const gone = await forgetGone(project, read, info.brainDir ? found : null);
     // A bot accepted before Shellie kept the since it was accepted with: its since as it is now, recorded once and
     // without a tick. From then on a since moved earlier waits for one.
-    let s = read;
+    let s = gone.reduce(withoutBot, read);
     const unrecorded = s.enabled ? unrecordedSince(s, bots) : {};
     if (Object.keys(unrecorded).length > 0) {
       await d.noteSince(project, unrecorded);
@@ -722,15 +745,22 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       else break;
     const next: Queued | undefined = queue.splice(at, 1)[0];
     queues.set(project, queue);
-    const bot = step.run.find((b) => b.id === next?.botId);
-    if (!next || !bot) {
+    const looked = step.run.find((b) => b.id === next?.botId);
+    if (!next || !looked) {
       say('nothing-new');
       return false;
     }
     // Asked again, not as it was when the turn began: the look took a while, and the person may have switched bots
-    // off, paused them, taken back an OK or chosen another model. The team's pause first: from the settings on
-    // nothing waits, so nothing changes any more before the run starts.
+    // off, paused them, taken back an OK or chosen another model. The team's pause and the bot's page first: from
+    // the settings on nothing waits, so nothing changes any more before the run starts.
     const pausedNow = await teamPaused();
+    const { bots: pagesNow } = await pages(project);
+    const bot = pagesNow.find((b) => b.id === looked.id);
+    // Removed, let go live or put back to practising since: the next look finds what it is to do now.
+    if (!bot || (bot.shadow === true) !== (looked.shadow === true)) {
+      say('nothing-new');
+      return false;
+    }
     const fresh = botsOf(d.settings(), project);
     const still = stepFor({
       settings: fresh,
@@ -757,6 +787,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       repo: next.repo ?? null,
       abort,
       isTry: false,
+      ...(bot.shadow === true ? { practice: true } : {}),
     };
     lastRan.set(project, now);
     say('running');
@@ -773,7 +804,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         : bot.kind === 'keeper'
           ? d.keeper
           : (wiring?.run ?? (bot.kind === 'custom' ? d.custom : d.triage));
-      if (!run) throw new Error('This bot cannot run in shadow here');
+      if (!run) throw new Error('This bot cannot practise here');
       result = await run({
         project,
         place: info.place,
@@ -855,8 +886,25 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     }
   }
 
+  /** A colleague's removal may arrive with a sync while the bot runs here: its run or try then stops. */
+  async function stopGone(): Promise<void> {
+    const now = current;
+    if (!now || now.isAsk) return;
+    const { project, botId } = now;
+    const before = botsOf(d.settings(), project);
+    const brainDir = d.project(project)?.brainDir;
+    if (!brainDir) return;
+    const read = await d.readPages(brainDir);
+    await forgetGone(project, before, read);
+    if (current === now && isGone(read, botId)) await dropBot(project, botId);
+  }
+
   const tick = (): Promise<void> => {
-    if (busy || closed) return chain;
+    if (closed) return chain;
+    if (busy) {
+      void stopGone().catch(() => undefined);
+      return chain;
+    }
     busy = true;
     chain = pass()
       .catch(() => undefined)
@@ -868,6 +916,29 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   const stopTimer = d.every(TICK_MS, tick);
 
   const abortRun = () => current?.abort.abort();
+
+  /**
+   * The bot was removed from the project: its run or try stops, and nothing waits for it any more. The other bots keep
+   * their line, and the item it was at is left alone for none of them.
+   */
+  async function dropBot(project: string, botId: string): Promise<void> {
+    const queue = queues.get(project) ?? [];
+    // In place: a turn that is going holds this line too.
+    queue.splice(0, queue.length, ...queue.filter((q) => q.botId !== botId));
+    for (const k of given)
+      if (k.startsWith(`${project}:${botId}:`)) given.delete(k);
+    for (const [k, s] of stopped)
+      if (s.project === project && s.botId === botId) stopped.delete(k);
+    botLooks.get(project)?.delete(botId);
+    if (
+      current?.project !== project ||
+      current.botId !== botId ||
+      current.isMade
+    )
+      return;
+    abortRun();
+    await chain;
+  }
 
   return {
     stop(): void {
@@ -906,6 +977,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       itemId: number;
       repo: string | null;
       runId: string | null;
+      /** There for a run of a bot that practises, which posts nothing. */
+      practice?: true;
     } | null {
       if (!current || current.isAsk) return null;
       const { project, botId, itemId, repo } = current;
@@ -917,7 +990,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             u.run.itemId === itemId &&
             (u.run.repo ?? null) === repo,
         );
-      return { project, botId, itemId, repo, runId: run?.run.id ?? null };
+      return {
+        project,
+        botId,
+        itemId,
+        repo,
+        runId: run?.run.id ?? null,
+        ...(current.practice ? { practice: true as const } : {}),
+      };
     },
     /** The person stops the run: its claim comes off and the item is left for an hour. */
     async stopRun(): Promise<void> {
@@ -926,6 +1006,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       abortRun();
       await chain;
     },
+    dropBot,
     /** The person gives a target back to the bots: it is not left alone for the rest of its hour. */
     forget(
       project: string,
@@ -1056,6 +1137,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           repo,
           abort,
           isTry: true,
+          isMade: fresh !== undefined,
         };
         d.changed();
         const tried = draft ? { ...bot, ...draft } : bot;

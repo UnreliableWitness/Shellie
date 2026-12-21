@@ -605,6 +605,7 @@ const BRAIN_ACTIVITY_KINDS = [
   'edited',
   'scrubbed',
   'bot',
+  'botRemoved',
   'changed',
   /** Shellie read the chosen Azure environments into sources/azure/. */
   'azure',
@@ -660,6 +661,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'scrubbed a value';
     case 'bot':
       return s ? `changed the ${s} bot` : 'changed a bot';
+    case 'botRemoved':
+      return s ? `removed the ${s} bot` : 'removed a bot';
     case 'changed':
       return 'changed pages';
     case 'ontologyProposed':

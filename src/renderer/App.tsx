@@ -32,7 +32,6 @@ import { BotRunScreen } from './screens/BotRunScreen';
 import { BotMakeScreen } from './screens/BotMakeScreen';
 import { BotScreen } from './screens/BotScreen';
 import { NEW_BOT } from '../shared/bots';
-import { BotSetupScreen } from './screens/BotSetupScreen';
 import { BotTeamWeekScreen } from './screens/BotTeamWeekScreen';
 import { BotsScreen } from './screens/BotsScreen';
 import { BotTryScreen } from './screens/BotTryScreen';
@@ -84,7 +83,7 @@ function Page() {
       return screen.botId === NEW_BOT ? (
         <BotMakeScreen />
       ) : (
-        <BotScreen key={screen.botId} botId={screen.botId} />
+        <BotScreen key={screen.botId} botId={screen.botId} tab={screen.tab} />
       );
     case 'bot-run':
       return (
@@ -104,8 +103,6 @@ function Page() {
           draft={screen.draft}
         />
       );
-    case 'bot-setup':
-      return <BotSetupScreen />;
     case 'bot-team':
       return <BotTeamWeekScreen />;
     case 'sprint':

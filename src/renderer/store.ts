@@ -187,16 +187,14 @@ export type Screen =
       /** The proposal to open on (a sign that its ask ended leads here). */
       proposalId?: string;
     }
-  /** The active project's bots: what they did and what waits. */
-  | { kind: 'bots' }
-  /** One bot: its job and what it may touch. */
-  | { kind: 'bot'; botId: string }
+  /** The active project's bots. `panel`: opens how bots run on this computer, at that setting. */
+  | { kind: 'bots'; panel?: 'limit' | 'when' }
+  /** One bot, or the one being made (`NEW_BOT`). `tab`: the part of its page shown first, the overview when left out. */
+  | { kind: 'bot'; botId: string; tab?: 'job' | 'may' }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
   | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */
   | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
-  /** "Let this computer run the project's bots": setting up and switching on. */
-  | { kind: 'bot-setup' }
   /** What the bots did on every computer this week, from Azure DevOps. */
   | { kind: 'bot-team' }
   | { kind: 'sprint' }
@@ -537,7 +535,6 @@ const TRANSIENT = new Set<Screen['kind']>([
   'computer',
   'brain-new',
   'dream-setup',
-  'bot-setup',
 ]);
 
 export const useStore = create<Store>((set, get) => ({

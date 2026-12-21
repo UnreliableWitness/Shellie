@@ -26,7 +26,7 @@ export function BotsLoading(p: {
   noProject?: boolean;
 }) {
   return (
-    <div className="page">
+    <div className="page bots">
       <PageHeader inline title={p.title} before={p.before} />
       <div className="page-body">
         {p.noProject ? (
