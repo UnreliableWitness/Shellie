@@ -12,7 +12,7 @@ export type Gate =
   | { state: 'waiting'; use: Commands; next: Commands }
   | { state: 'never'; next: Commands };
 
-type Overrides = { setup?: unknown; run?: unknown };
+type Overrides = { setup?: unknown; run?: unknown; apm?: unknown };
 
 function sameList(
   a: string[] | false | null,
@@ -38,7 +38,7 @@ function same(a: Commands, b: Commands, o: Overrides): boolean {
   return (
     (o.setup !== undefined || sameList(a.setup, b.setup)) &&
     (o.run !== undefined || sameRun(a.run, b.run)) &&
-    sameList(a.apm, b.apm)
+    (o.apm !== undefined || sameList(a.apm, b.apm))
   );
 }
 
@@ -50,14 +50,28 @@ export function commandsGate(o: {
 }): Gate & { autoAccept?: Commands } {
   const { page, accepted, fileNow, overrides } = o;
   if (!page) return { state: 'file' };
+  if (!accepted) {
+    // Nothing to gate: no command field of the page is in play on this computer.
+    const inPlay =
+      (overrides.setup === undefined && page.setup !== null) ||
+      (overrides.run === undefined && page.run !== null) ||
+      (overrides.apm === undefined && page.apm !== null);
+    if (!inPlay) return { state: 'accepted', use: page };
+  }
   if (accepted) {
     return same(page, accepted, overrides)
       ? { state: 'accepted', use: accepted }
       : { state: 'waiting', use: accepted, next: page };
   }
   // Nothing accepted yet: the same commands already in this computer's file are accepted.
+  // A field that was never compared (overridden) stores what the file has, not the page.
   if (fileNow && same(page, fileNow, overrides)) {
-    return { state: 'accepted', use: page, autoAccept: page };
+    const use: Commands = {
+      setup: overrides.setup !== undefined ? fileNow.setup : page.setup,
+      run: overrides.run !== undefined ? fileNow.run : page.run,
+      apm: overrides.apm !== undefined ? fileNow.apm : page.apm,
+    };
+    return { state: 'accepted', use, autoAccept: use };
   }
   return { state: 'never', next: page };
 }

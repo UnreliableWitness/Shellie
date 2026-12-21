@@ -177,4 +177,62 @@ describe('commandsGate', () => {
       }).state,
     ).toBe('waiting');
   });
+
+  it('nothing to gate: only non-command settings, or all commands overridden', () => {
+    expect(
+      commandsGate({ page: c(), accepted: null, fileNow: null, overrides: {} }),
+    ).toEqual({
+      state: 'accepted',
+      use: c(),
+    });
+    const page = c({ setup: ['a'], run: { d: 'x' }, apm: ['p'] });
+    const g = commandsGate({
+      page,
+      accepted: null,
+      fileNow: null,
+      overrides: { setup: [], run: {}, apm: [] },
+    });
+    expect(g).toEqual({ state: 'accepted', use: page });
+    expect(g.autoAccept).toBeUndefined();
+  });
+
+  it('an apm override skips the apm comparison', () => {
+    const old = c({ apm: ['a'] });
+    const page = c({ apm: ['b'] });
+    expect(
+      commandsGate({
+        page,
+        accepted: old,
+        fileNow: null,
+        overrides: { apm: [] },
+      }).state,
+    ).toBe('accepted');
+  });
+
+  it('auto-accept stores the file value for an overridden field, so removing the override waits', () => {
+    const page = c({ setup: ['page setup'], run: { d: 'x' } });
+    const file = c({ setup: ['file setup'], run: { d: 'x' } });
+    const g = commandsGate({
+      page,
+      accepted: null,
+      fileNow: file,
+      overrides: { setup: ['mine'] },
+    });
+    expect(g.autoAccept).toEqual(file);
+    expect(g).toMatchObject({ state: 'accepted', use: file });
+    const later = commandsGate({
+      page,
+      accepted: g.autoAccept!,
+      fileNow: file,
+      overrides: {},
+    });
+    expect(later.state).toBe('waiting');
+    const noFile = commandsGate({
+      page,
+      accepted: null,
+      fileNow: c({ run: { d: 'x' } }),
+      overrides: { setup: ['mine'] },
+    });
+    expect(noFile.autoAccept).toEqual(c({ run: { d: 'x' } }));
+  });
 });
