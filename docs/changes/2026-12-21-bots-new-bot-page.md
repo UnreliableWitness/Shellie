@@ -38,3 +38,4 @@ Pull request 3 of 3 of the bot cockpit (design `docs/superpowers/specs/2026-12-2
 - `whyNot` in `src/shared/botMenu.ts` is no longer used by a screen (only its test): the form shows no part a start cannot have.
 - What was typed in the name, the face and the blocks is not kept when the bot leaves the view (a colleague removed it); the job is.
 - A face two colleagues pick at once for two bots can be the same.
+- A draft of only the job, saved after a colleague changed the bot's start, reads or writes, keeps the colleague's blocks (the marks say so), while the form still shows the ticks the draft began from.
