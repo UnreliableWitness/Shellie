@@ -64,6 +64,7 @@
 .pagehead [role='tablist'],
 .pagehead [role='group'],
 .pagehead label,
+.pagehead span[title],
 .brain-lightbox,
 .helptip-pop,
 .leftnav > *,

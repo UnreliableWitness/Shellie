@@ -465,25 +465,26 @@ export function BrainScreen({
 
   return (
     <div className="page brain-page">
-      {/* The brain's own header: the name and its chips on one line, the tabs beside them or, when they do not fit,
-          on a line of their own under them; Share and ⋯ at the right of the first line. */}
+      {/* The brain's own header: the name, its chips beside it or, when they do not fit, on a line of their own under
+          it, and the tabs beside them or on a line of their own; Share and ⋯ at the right of the first line. */}
       <header className="pagehead pagehead-inline brain-head">
         <div className="pagehead-title">
           <div className="brain-head-main">
             <div className="brain-head-line">
               <h1>{brain.name}</h1>
-              {/* A brain named after its project (the default) does not say the name twice. */}
-              {brain.project.trim().toLowerCase() !==
-                brain.name.trim().toLowerCase() && (
-                <span className="muted" title={brain.project}>
-                  {brain.project}
-                </span>
-              )}
-              <SharedStatus brain={brain} />
-              <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
-              {view !== 'project' && projectOffer.offer && (
-                <ProjectOfferChip onOpen={() => choose('project')} />
-              )}
+              {/* Together: when they do not fit beside the name, they go under it as one line. */}
+              <div className="brain-head-chips">
+                {/* A brain named after its project (the default) does not say the name twice. */}
+                {brain.project.trim().toLowerCase() !==
+                  brain.name.trim().toLowerCase() && (
+                  <span className="muted">{brain.project}</span>
+                )}
+                <SharedStatus brain={brain} />
+                <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
+                {view !== 'project' && projectOffer.offer && (
+                  <ProjectOfferChip onOpen={() => choose('project')} />
+                )}
+              </div>
             </div>
             <div className="brain-switch" role="tablist" aria-label="View">
               {tab(

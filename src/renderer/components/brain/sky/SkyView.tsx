@@ -166,6 +166,7 @@ function SkyFlat({
   ringed,
   onPick,
   parts,
+  room,
 }: {
   sky: Sky;
   selected: SkyPick | null;
@@ -173,6 +174,8 @@ function SkyFlat({
   ringed: ReadonlySet<number>;
   onPick(pick: SkyPick): void;
   parts: ReactNode;
+  /** What lies over the view's top and bottom, which the map stays under and above; the stylesheet's without it. */
+  room?: { top: number; bottom: number };
 }) {
   const rows = useMemo(
     () =>
@@ -191,7 +194,10 @@ function SkyFlat({
     (selected?.kind === 'part' ? sky.parts[selected.index].links : null);
   const pages = sky.total - (sky.apart?.ages.length ?? 0);
   return (
-    <div className="sky-flat">
+    <div
+      className="sky-flat"
+      style={room && { top: `${room.top}px`, bottom: `${room.bottom}px` }}
+    >
       <p className="muted small">
         The 3D view is not available on this machine; this is the flat map.
         {pages > GRAPH_MAX_NODES &&
@@ -235,6 +241,7 @@ export function SkyView({
   loaded = true,
   onPick,
   onMore,
+  addParts,
   theme,
   offsetY = 0,
   room,
@@ -259,6 +266,8 @@ export function SkyView({
   onPick(pick: SkyPick | null): void;
   /** The parts there is no room for were asked for; without it their number is only said. */
   onMore?(): void;
+  /** For a sky without parts: a card in the middle that goes to add them, which the names stay off as off a part. */
+  addParts?(): void;
   theme: ColorScheme;
   /** How far the sky's middle is from the view's own, in px, y down. */
   offsetY?: number;
@@ -400,6 +409,8 @@ export function SkyView({
   );
 
   const hasParts = sky.parts.length > 0;
+  /** The middle has cards: the parts, or the one that adds them. */
+  const hasCards = hasParts || !!addParts;
   // The cards lie over the scene and not in it, so the wheel and a drag are passed on by hand.
   useEffect(() => {
     const box = cardBox.current;
@@ -446,7 +457,7 @@ export function SkyView({
         box.removeEventListener(type, listener as EventListener, true);
       for (const pointerId of held) scene.release({ pointerId });
     };
-  }, [scene, hasParts]);
+  }, [scene, hasCards]);
 
   const titles = useMemo(
     () => cardTitles(sky.parts.map((part) => part.title)),
@@ -454,7 +465,7 @@ export function SkyView({
   );
   useLayoutEffect(() => {
     cardSizes.current = null;
-  }, [sky, flat]);
+  }, [sky, flat, hasCards]);
 
   const at = selected ?? hovered;
   const near = useMemo(() => (at ? partsWith(sky, at) : null), [sky, at]);
@@ -490,6 +501,16 @@ export function SkyView({
           onHover={(on) => setHovered(on ? { kind: 'part', index } : null)}
         />
       ))}
+      {!hasParts && addParts && (
+        <button
+          type="button"
+          className="sky-part sky-add-parts"
+          style={place({ x: 0, y: 0 })}
+          onClick={addParts}
+        >
+          Add the parts of this project
+        </button>
+      )}
       {sky.moreParts > 0 &&
         (onMore ? (
           <button type="button" {...moreProps} onClick={onMore}>
@@ -510,8 +531,9 @@ export function SkyView({
         matches={matches}
         ringed={ringed}
         onPick={onPick}
+        room={room && { top, bottom }}
         parts={
-          hasParts && (
+          hasCards && (
             <div {...group} className="sky-flat-parts">
               {cards}
             </div>
@@ -528,7 +550,7 @@ export function SkyView({
         aria-label="The brain as a sky of pages. Drag to turn, scroll to zoom, click a star to choose its page."
       />
       <div ref={labelBox} className="sky-labels" aria-hidden="true" />
-      {hasParts && (
+      {hasCards && (
         <div className="sky-over">
           <div
             {...group}

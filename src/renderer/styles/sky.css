@@ -393,10 +393,12 @@ button.sky-part:hover,
   font-size: 16px;
   line-height: 24px;
 }
-.bhome-middle .sky-part {
+.sky-part.sky-add-parts {
   max-width: none;
   padding: 0 14px;
 }
+/* The flat map lies between the box and the legend: SkyView sets its top and bottom from the room Home gives it, so
+   a box that grows pushes it down; this is where it lies without that room. */
 .bhome-scene .sky-flat {
   inset: 124px 32px 116px;
 }

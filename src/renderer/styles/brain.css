@@ -48,10 +48,10 @@
   background: var(--accent);
   color: var(--on-accent);
 }
-/* The brain's header (BrainScreen): the name whole, the header's chips (shared, arrived, the project offer; each at
-   most 180 px, cut with an ellipsis, the whole text in its tooltip), then the tabs. Share and ⋯ stand at the right of
-   the first line. When the name, the chips and the tabs do not fit on one line, the tabs go to a line of their own
-   under the name and the chips; the chips shorten only when the name and they alone do not fit. */
+/* The brain's header (BrainScreen): the name, then the header's chips (the project, shared, arrived, the project
+   offer), then the tabs. Share and ⋯ stand at the right of the first line. Nothing is cut: when the chips do not fit
+   beside the name they go, together, to a line of their own under it; when the tabs do not fit beside them they go to
+   a line of their own under that. A name too long for the line wraps. */
 .page.brain-page > .brain-head .pagehead-title {
   align-items: flex-start;
 }
@@ -69,27 +69,29 @@
   min-width: 0;
   min-height: 32px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
 }
-.page.brain-page > .brain-head .brain-head-line > * {
-  flex: none;
-  white-space: nowrap;
-}
-.page.brain-page
-  > .brain-head
-  .brain-head-line
-  > :is(.muted, .brain-shared-warn, .brain-arrived, .brain-offer) {
+.page.brain-page > .brain-head .brain-head-line > h1 {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.page.brain-page > .brain-head .brain-head-line > .brain-arrived > span {
+.page.brain-page > .brain-head .brain-head-chips {
+  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.page.brain-page > .brain-head .brain-head-chips:empty {
+  display: none;
+}
+.page.brain-page > .brain-head .brain-head-chips > * {
+  flex: none;
   white-space: nowrap;
 }
 .page.brain-page > .brain-head .brain-switch {
@@ -118,7 +120,7 @@
 }
 /* A brain in a Teams folder: its line beside the name shortens first, up to 260 px wide (380 from 1280 px); under the
    header what is wrong. */
-.page.brain-page > .brain-head .brain-head-line > .folder-line {
+.page.brain-page > .brain-head .brain-head-chips > .folder-line {
   flex: 0 1000 auto;
   min-width: 0;
   max-width: 260px;
@@ -126,7 +128,7 @@
   text-overflow: ellipsis;
 }
 @media (min-width: 1280px) {
-  .page.brain-page > .brain-head .brain-head-line > .folder-line {
+  .page.brain-page > .brain-head .brain-head-chips > .folder-line {
     max-width: 380px;
   }
 }
@@ -134,7 +136,7 @@
 @media (max-width: 1099px) {
   .page.brain-page
     > .brain-head
-    .brain-head-line:has(> .brain-arrived)
+    .brain-head-chips:has(> .brain-arrived)
     > .folder-line {
     position: absolute;
     clip-path: inset(50%);

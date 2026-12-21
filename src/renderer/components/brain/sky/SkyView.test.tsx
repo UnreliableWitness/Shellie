@@ -481,6 +481,24 @@ describe('SkyView', () => {
       expect(reads).toBe(1);
     });
 
+    it('a sky without parts has Add the parts in its middle, and the names stay off it', async () => {
+      const onAdd = vi.fn();
+      await show({ sky: skyOf([row('Checkout')]), addParts: onAdd });
+      act(() =>
+        scene().handlers.onFrame({
+          labels: [page(0, 288, 310)],
+          size: SIZE,
+          middle: { x: 350, y: 310 },
+        }),
+      );
+      const name = document.querySelector<HTMLElement>('.sky-label')!;
+      expect(name.style.transform).toBe('translate(300px, 334px)');
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add the parts of this project' }),
+      );
+      expect(onAdd).toHaveBeenCalled();
+    });
+
     it('knows the cards once they show, when the brain changed while they were away', async () => {
       const { rerender } = await show();
       const frame = (middle: { x: number; y: number } | null) =>
@@ -558,6 +576,21 @@ describe('SkyView', () => {
       await screen.findByRole('region', { name: 'How pages link' }),
     ).toBeInTheDocument();
     expect(cards()).toHaveLength(5);
+  });
+
+  it('the flat map keeps clear of what the caller lays over the view', async () => {
+    FakeScene.fail = true;
+    const { rerender } = await show({ room: { top: 180, bottom: 96 } });
+    await screen.findByRole('region', { name: 'How pages link' });
+    const flat = document.querySelector<HTMLElement>('.sky-flat')!;
+    expect(flat.style.top).toBe('180px');
+    expect(flat.style.bottom).toBe('96px');
+    // A box that grew pushes it down.
+    rerender({ room: { top: 240, bottom: 96 } });
+    expect(flat.style.top).toBe('240px');
+    // Without room, the stylesheet places it.
+    rerender({ room: undefined });
+    expect(flat.style.top).toBe('');
   });
 
   it('shows the cards before the scene is there', () => {

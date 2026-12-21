@@ -430,6 +430,7 @@ export function BrainHome({
                       : close()
                   }
                   onMore={onProject}
+                  addParts={undescribed ? onProject : undefined}
                   theme={scheme}
                   offsetY={narrow ? 0 : SKY_UP}
                   room={
@@ -470,13 +471,6 @@ export function BrainHome({
                     </button>
                   </>
                 )}
-              </div>
-            )}
-            {undescribed && (
-              <div className="bhome-middle">
-                <button type="button" className="sky-part" onClick={onProject}>
-                  Add the parts of this project
-                </button>
               </div>
             )}
           </div>

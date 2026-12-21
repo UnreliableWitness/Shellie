@@ -65,7 +65,7 @@ export function ProjectOfferChip({ onOpen }: { onOpen: () => void }) {
     <button
       type="button"
       className="brain-offer"
-      title="See what Shellie found of the project"
+      title="Describe the project"
       onClick={onOpen}
     >
       Describe the project
