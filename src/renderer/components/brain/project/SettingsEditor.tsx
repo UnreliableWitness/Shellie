@@ -20,6 +20,15 @@ const FIRST: Required<SettingsDraft> = {
   reviewCollapse: [''],
 };
 
+/** Under a field whose text holds a character that cannot be seen: the text with it shown. */
+function AsWritten({ text }: { text: string }) {
+  return hasHidden(text) ? (
+    <span className="small">
+      As written: <PlainText text={text} />
+    </span>
+  ) : null;
+}
+
 /** A command as text over as many lines as it has; a character that cannot be seen is shown under it. */
 function CommandInput({
   label,
@@ -40,11 +49,7 @@ function CommandInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
-      {hasHidden(value) && (
-        <span className="small">
-          As written: <PlainText text={value} />
-        </span>
-      )}
+      <AsWritten text={value} />
     </div>
   );
 }
@@ -147,13 +152,16 @@ function FieldControl({
         <div className="project-settings-rows" role="group" aria-label={label}>
           {rows.map((r, i) => (
             <div key={i} className="project-settings-row is-run">
-              <input
-                className="field"
-                aria-label={`Run command name ${i + 1}`}
-                placeholder="Name, such as dev"
-                value={r.name}
-                onChange={(e) => change(i, { name: e.target.value })}
-              />
+              <div className="project-settings-command">
+                <input
+                  className="field"
+                  aria-label={`Run command name ${i + 1}`}
+                  placeholder="Name, such as dev"
+                  value={r.name}
+                  onChange={(e) => change(i, { name: e.target.value })}
+                />
+                <AsWritten text={r.name} />
+              </div>
               <CommandInput
                 label={`Run command ${i + 1}`}
                 value={r.command}

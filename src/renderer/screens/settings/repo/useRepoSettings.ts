@@ -8,18 +8,15 @@ import { useActiveBrains } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 
 export type RepoSettings = {
-  /**
-   * The effective config; null until the first load. A command field from the project holds the page's own value here,
-   * never the one that may run on this computer until a person accepts the page's.
-   */
+  /** The config to show (`shownConfig`); null until the first load. */
   config: ShellieConfig | null;
   sources: Record<OverrideKey, ConfigSource> | null;
   file: Partial<RepoOverrides>;
   fileError: string | null;
   /** The settings come from the repository's page in the project; `.shellie.yml` is not read. */
   fromProject: boolean;
-  /** The page's commands wait for a yes on this computer. */
-  commandsWait: boolean;
+  /** The command fields whose page value waits for a yes on this computer. */
+  commandsWait: OverrideKey[];
   /** Opens the repository's card in the Project view; null when its project has no brain here. */
   openCard: (() => void) | null;
   /** Stores an override (null resets it to the file's or the default value). */
@@ -30,20 +27,27 @@ export type RepoSettings = {
   reload(): Promise<void>;
 };
 
-/** The config to show: the page's own commands where the page gives them, in place of the ones that may run here. */
+/**
+ * The config to show: for settings from the project, each command field this computer does not override is the page's
+ * own or, when the page does not set it, Shellie's default; never the ones that may run here until a yes.
+ */
 function shownConfig({
   config,
   sources,
   page,
 }: Channels['repos:config']['result']): ShellieConfig {
   if (!page) return config;
-  const { setup, run, apm } = page.commands;
-  return {
-    ...config,
-    ...(sources.setup === 'page' && setup !== null && { setup }),
-    ...(sources.run === 'page' && run !== null && { run }),
-    ...(sources.apm === 'page' && apm !== null && { apm }),
-  };
+  const { commands, defaults } = page;
+  const out = { ...config };
+  if (sources.setup !== 'override')
+    out.setup = commands.setup ?? defaults.setup ?? [];
+  if (sources.run !== 'override') out.run = commands.run ?? defaults.run ?? {};
+  if (sources.apm !== 'override') {
+    const apm = commands.apm ?? defaults.apm;
+    if (apm === null) delete out.apm;
+    else out.apm = apm;
+  }
+  return out;
 }
 
 /**
@@ -58,14 +62,14 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
     file: Partial<RepoOverrides>;
     fileError: string | null;
     fromProject: boolean;
-    commandsWait: boolean;
+    commandsWait: OverrideKey[];
   }>({
     config: null,
     sources: null,
     file: {},
     fileError: null,
     fromProject: false,
-    commandsWait: false,
+    commandsWait: [],
   });
   const go = useStore((s) => s.go);
   const connectionId = useStore(
@@ -88,7 +92,7 @@ export function useRepoSettings(repoId: string, enabled = true): RepoSettings {
         file: result.file,
         fileError: result.fileError,
         fromProject: !!result.page,
-        commandsWait: !!result.page?.waits,
+        commandsWait: result.page?.waits ?? [],
       });
   }, [repoId, notify]);
 

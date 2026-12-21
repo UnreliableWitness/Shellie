@@ -863,6 +863,7 @@ export function BrainProject({
                   brainId={brainId}
                   repoId={r.repoId}
                   name={r.name}
+                  hidden={hidden}
                 />
               ) : undefined
             }

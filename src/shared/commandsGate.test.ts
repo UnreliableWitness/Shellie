@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandsGate, type Commands } from './commandsGate';
+import { commandsGate, fieldsWaiting, type Commands } from './commandsGate';
 
 const c = (o: Partial<Commands> = {}): Commands => ({
   setup: null,
@@ -234,5 +234,38 @@ describe('commandsGate', () => {
       overrides: { setup: ['mine'] },
     });
     expect(noFile.autoAccept).toEqual(c({ run: { d: 'x' } }));
+  });
+
+  it('a field nobody accepted waits, now or once the page sets it', () => {
+    const accepted = { setup: ['a'] };
+    const at = (page: Commands) =>
+      commandsGate({ page, accepted, fileNow: null, overrides: {} });
+    expect(at(c({ setup: ['a'], run: { dev: 'x' } }))).toEqual({
+      state: 'waiting',
+      use: c({ setup: ['a'] }),
+      next: c({ setup: ['a'], run: { dev: 'x' } }),
+    });
+    // The page sets no runs: nothing of it to accept. Set later, it waits.
+    expect(at(c({ setup: ['a'] })).state).toBe('accepted');
+    expect(at(c({ setup: ['a'], run: {} })).state).toBe('waiting');
+  });
+
+  it('names the fields that wait, without the overridden ones', () => {
+    const page = c({ setup: ['b'], run: { dev: 'x' }, apm: false });
+    const waiting = commandsGate({
+      page,
+      accepted: c({ setup: ['a'], run: { dev: 'x' } }),
+      fileNow: null,
+      overrides: { apm: 'auto' },
+    });
+    expect(fieldsWaiting(waiting, { apm: 'auto' })).toEqual(['setup']);
+    const never = commandsGate({
+      page: c({ run: {} }),
+      accepted: null,
+      fileNow: null,
+      overrides: {},
+    });
+    expect(fieldsWaiting(never, {})).toEqual(['run']);
+    expect(fieldsWaiting({ state: 'file' }, {})).toEqual([]);
   });
 });

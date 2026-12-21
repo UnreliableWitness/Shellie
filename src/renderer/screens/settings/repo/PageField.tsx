@@ -24,20 +24,26 @@ export function PageField({
     if (source === 'override') setOwn(false);
   }, [source]);
   const { config } = settings;
-  if (!config || source !== 'page' || own) return <>{children}</>;
-  const command = k === 'setup' || k === 'run' || k === 'apm';
+  const waits = settings.commandsWait.includes(k) && (
+    <div className="small text-warn">
+      The project&rsquo;s commands wait for someone to accept them on this
+      computer. Review them in the Project view.
+    </div>
+  );
+  if (!config || source !== 'page' || own)
+    return (
+      <>
+        {children}
+        {waits}
+      </>
+    );
   return (
     <div className="settings-page-value">
       <SettingValue
         k={PAGE_FIELD[k]}
         value={config[k] === 'auto' ? null : config[k]}
       />
-      {command && settings.commandsWait && (
-        <div className="small text-warn">
-          The project&rsquo;s commands wait for someone to accept them on this
-          computer. Review them in the Project view.
-        </div>
-      )}
+      {waits}
       <div className="actions actions-start">
         {settings.openCard && (
           <button

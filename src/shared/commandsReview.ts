@@ -16,7 +16,7 @@ export type CommandsReview = {
   name: string;
   /** `never`: nothing of this page was accepted here yet, so there is no old side. */
   state: 'waiting' | 'never';
-  /** What runs on this computer now (`waiting`); null for `never`. */
+  /** What was accepted here (`waiting`; a field nobody accepted is absent); null for `never`. */
   old: ShownCommands | null;
   /** The page's commands: what Accept accepts. */
   next: ShownCommands;

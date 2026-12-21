@@ -256,14 +256,15 @@ export class RepoRegistry {
   /** Records the page's commands a person on this computer accepted for the repository (see `Repo.acceptedCommands`). */
   acceptCommands(
     repoId: string,
-    commands: PageCommands,
+    commands: Partial<PageCommands>,
     now: Date = new Date(),
   ): Promise<Repo> {
     return this.patch(repoId, (r) => {
       r.acceptedCommands = {
-        setup: commands.setup,
-        run: commands.run,
-        apm: commands.apm,
+        // A field that is absent was not accepted: it stays absent.
+        ...(commands.setup !== undefined && { setup: commands.setup }),
+        ...(commands.run !== undefined && { run: commands.run }),
+        ...(commands.apm !== undefined && { apm: commands.apm }),
         at: now.toISOString(),
       };
     });

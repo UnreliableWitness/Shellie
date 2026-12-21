@@ -20,11 +20,11 @@ const NEW: PageCommands = {
 /** One repository whose page holds `page`, gated by the real rule. */
 function world(o: {
   page: PageCommands | null;
-  accepted?: PageCommands;
+  accepted?: Partial<PageCommands>;
   overrides?: Repo['overrides'];
 }) {
   const state = { ...o };
-  const stored: PageCommands[] = [];
+  const stored: Partial<PageCommands>[] = [];
   let told = 0;
   const repo = () =>
     RepoSchema.parse({
@@ -81,6 +81,13 @@ describe('commandsReviewOf', () => {
     expect(await commandsReviewOf(world({ page: NEW }).d, 'gone')).toBeNull();
   });
 
+  it('the old side leaves out a field nobody accepted here', async () => {
+    const { d } = world({ page: NEW, accepted: { setup: ['npm ci'] } });
+    expect((await commandsReviewOf(d, 'r1'))?.old).toEqual({
+      setup: ['npm ci'],
+    });
+  });
+
   it('leaves out a field this computer overrides', async () => {
     const { d } = world({
       page: NEW,
@@ -135,6 +142,13 @@ describe('acceptReviewed', () => {
     // Without the override the page's setup asks again.
     w.state.overrides = {};
     expect((await commandsReviewOf(w.d, 'r1'))?.state).toBe('waiting');
+  });
+
+  it('an overridden field nobody accepted stays never accepted', async () => {
+    const w = world({ page: NEW, overrides: { setup: ['mine'] } });
+    const shown = (await commandsReviewOf(w.d, 'r1'))!.next;
+    await acceptReviewed(w.d, 'r1', shown);
+    expect(w.stored).toEqual([{ run: NEW.run, apm: null }]);
   });
 
   it('refuses when an override was removed since the Review', async () => {

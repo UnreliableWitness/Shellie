@@ -99,7 +99,12 @@ export function SettingsList({ settings }: { settings: PageSettings }) {
   );
 }
 
-export type Side = { title: string; settings: Partial<PageSettings> };
+export type Side = {
+  title: string;
+  settings: Partial<PageSettings>;
+  /** What to say for a field this side has nothing about; without it, that the default stands. */
+  absent?: string;
+};
 
 /** The same settings on two sides (or one), each side whole; `note` says a word beside a setting's name. */
 export function SettingsBeside({
@@ -123,7 +128,11 @@ export function SettingsBeside({
             {sides.map((s) => (
               <div key={s.title} role="group" aria-label={s.title}>
                 <span className="muted">{s.title}</span>
-                <SettingValue k={k} value={s.settings[k] ?? null} />
+                {s.absent && s.settings[k] === undefined ? (
+                  <span className="muted">{s.absent}</span>
+                ) : (
+                  <SettingValue k={k} value={s.settings[k] ?? null} />
+                )}
               </div>
             ))}
           </div>

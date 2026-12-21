@@ -1,7 +1,7 @@
 /**
  * A repository's `.shellie.yml` settings on its page in the project: the move (the file's fields written to the page
- * once) and the card's save of them. Both are the page's own save (one commit, made as the person), and both accept
- * the commands they wrote on this computer: the person saw them.
+ * once) and the card's save of them. Both are the page's own save (one commit, made as the person). The move accepts on
+ * this computer every command it wrote (the person saw them); the card's save only the ones the person changed.
  */
 import { errorMessage } from '../../../shared/errors';
 import { fieldOf } from './pages';
@@ -21,6 +21,7 @@ import {
 } from '../../services/ShellieConfig';
 import {
   repositoryPageOf,
+  type ReadPages,
   type RepositoryPage,
 } from '../../projects/pageSettings';
 import type { RemoteUrl } from '../../projects/remotes';
@@ -36,8 +37,10 @@ export type SettingsDeps = {
   /** Main's cached remote reads. */
   remoteUrl: RemoteUrl;
   load?: typeof loadShellieFile;
-  /** `RepoRegistry.acceptCommands`. */
-  accept: (repoId: string, commands: PageCommands) => Promise<unknown>;
+  /** `RepoRegistry.acceptCommands`: a field left out is one nobody accepted here. */
+  accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
+  /** How the pages are read for a card, where many cards ask at once; a write always reads them itself. */
+  pages?: ReadPages;
   /** The brain changed (`brain:changed`). */
   saved?: (brainId: string) => void;
   now?: () => Date;
@@ -68,6 +71,7 @@ async function targetOf(
   d: SettingsDeps,
   connectionId: unknown,
   repoId: unknown,
+  pages?: ReadPages,
 ): Promise<Target | string> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo) return 'This repository is no longer in Shellie.';
@@ -77,9 +81,59 @@ async function targetOf(
   if (!brain) return 'This project has no brain on this computer.';
   if (!brain.ready)
     return 'Update skills to describe the project in this brain.';
-  const page = await repositoryPageOf(repo, brain.path, d.remoteUrl);
+  const page = await repositoryPageOf(repo, brain.path, d.remoteUrl, pages);
   if (!page) return `${repo.name} has no page in the project’s brain.`;
   return { repo, brain, page };
+}
+
+/**
+ * The commands accepted on this computer after a save: only what the person changed between `base` and `next`, the rest
+ * as accepted `before` (a field nobody accepted stays absent). Runs go by name, as the page's merge does. Null when
+ * the person changed no command.
+ */
+export function acceptedAfterSave(
+  before: Partial<PageCommands>,
+  base: PageCommands,
+  next: PageCommands,
+): Partial<PageCommands> | null {
+  const out: Partial<PageCommands> = {
+    ...(before.setup !== undefined && { setup: before.setup }),
+    ...(before.run !== undefined && { run: before.run }),
+    ...(before.apm !== undefined && { apm: before.apm }),
+  };
+  let changed = false;
+  if (!sameExact(base.setup, next.setup)) {
+    out.setup = next.setup;
+    changed = true;
+  }
+  if (!sameExact(base.apm, next.apm)) {
+    out.apm = next.apm;
+    changed = true;
+  }
+  if (!sameExact(base.run, next.run)) {
+    if (next.run === null || Object.keys(next.run).length === 0) {
+      // No runs at all: nothing of a run is left to accept.
+      out.run = next.run;
+      changed = true;
+    } else {
+      const was = new Map(Object.entries(base.run ?? {}));
+      const runs = new Map(Object.entries(before.run ?? {}));
+      const now = new Map(Object.entries(next.run));
+      let touched = false;
+      for (const [name, command] of now)
+        if (was.get(name) !== command) {
+          runs.set(name, command);
+          touched = true;
+        }
+      for (const name of was.keys())
+        if (!now.has(name) && runs.delete(name)) touched = true;
+      if (touched) {
+        out.run = Object.fromEntries(runs);
+        changed = true;
+      }
+    }
+  }
+  return changed ? out : null;
 }
 
 /** The page's save with these settings: the other fields as the page has them now, the settings merged from `base`. */
@@ -88,6 +142,8 @@ async function write(
   t: Target,
   base: PageSettings | null,
   next: PageSettings | null,
+  /** The commands accepted here after the save, from the ones accepted before; null: no change. */
+  accepts: (before: Partial<PageCommands>) => Partial<PageCommands> | null,
 ): Promise<SettingsResult> {
   const summary = fieldOf(t.page.text, 'summary');
   try {
@@ -114,9 +170,10 @@ async function write(
     return { ok: false, reason: errorMessage(e) };
   }
   try {
-    // What this person wrote; a colleague's field kept by the merge is theirs to accept. Before the brain is said to
-    // have changed, so that no screen asks for a yes in between.
-    await d.accept(t.repo.id, pageCommandsOf(next ?? {}));
+    // Before the brain is said to have changed, so that no screen asks for a yes in between. The record as it is now:
+    // a yes given while the page was written stands.
+    const now = accepts(d.repo(t.repo.id)?.acceptedCommands ?? {});
+    if (now) await d.accept(t.repo.id, now);
   } finally {
     d.saved?.(t.brain.id);
   }
@@ -163,7 +220,8 @@ export async function moveSettings(
       ok: false,
       reason: `${name}'s .shellie.yml changed. Look again.`,
     };
-  return write(d, t, null, settings);
+  // The person saw every field the page gets.
+  return write(d, t, null, settings, () => pageCommandsOf(settings));
 }
 
 /**
@@ -176,7 +234,7 @@ export async function repositorySettings(
   repoId: unknown,
   brainId: unknown,
 ): Promise<RepositorySettings | null> {
-  const t = await targetOf(d, connectionId, repoId);
+  const t = await targetOf(d, connectionId, repoId, d.pages);
   if (typeof t === 'string' || t.brain.id !== brainId) return null;
   const page = t.page.facts.settings;
   let file: RepositorySettings['file'];
@@ -203,7 +261,8 @@ export async function repositorySettings(
 
 /**
  * The card's save of a repository's settings: `base` as the card showed them, `next` as the person left them. Merged
- * per field with what the page has now (run commands per run); a field both changed differently refuses.
+ * per field with what the page has now (run commands per run); a field both changed differently refuses. Only the
+ * commands the person changed are accepted here (`acceptedAfterSave`).
  */
 export async function saveSettings(
   d: SettingsDeps,
@@ -220,5 +279,9 @@ export async function saveSettings(
   if (typeof t === 'string') return { ok: false, reason: t };
   const empty = (s: PageSettings | null) =>
     s === null || Object.keys(s).length === 0 ? null : s;
-  return write(d, t, empty(b.data), empty(n.data));
+  const was = pageCommandsOf(b.data ?? {});
+  const now = pageCommandsOf(n.data);
+  return write(d, t, empty(b.data), empty(n.data), (before) =>
+    acceptedAfterSave(before, was, now),
+  );
 }

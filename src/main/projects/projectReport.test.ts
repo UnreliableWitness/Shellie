@@ -23,6 +23,7 @@ import {
   type BotHere,
   type ProjectReportDeps,
 } from './projectReport';
+import { REMOTE_READS_AT_ONCE } from './remotes';
 
 const CONN = 'c1';
 const BRAIN = 'b1';
@@ -2150,6 +2151,35 @@ describe('the commands that wait for a yes', () => {
     });
     await here(ask, { leftOut: [API_ID] });
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('hands on the pages it read, a few repositories at a time', async () => {
+    const pages = pagesOf(projectFacts(), {
+      'wiki/shellie-repo-api.md': repoPage(API),
+    });
+    const folders = Array.from({ length: 20 }, (_, i) => `api${i}`);
+    let now = 0;
+    let most = 0;
+    const given = new Set<unknown>();
+    const { r } = await here(
+      async (_repo, _brain, p) => {
+        given.add(p);
+        most = Math.max(most, ++now);
+        await new Promise((done) => setTimeout(done, 1));
+        now--;
+        return 'waiting';
+      },
+      {
+        pages: async () => pages,
+        repos: await Promise.all(
+          folders.map(async (f) => repo({ id: f, path: await folder(f) })),
+        ),
+        remotes: Object.fromEntries(folders.map((f) => [f, `${API}.git`])),
+      },
+    );
+    expect(r?.lines.filter((l) => l.about === 'commands')).toHaveLength(20);
+    expect([...given]).toEqual([pages]);
+    expect(most).toBe(REMOTE_READS_AT_ONCE);
   });
 
   it('says when it could not be checked', async () => {

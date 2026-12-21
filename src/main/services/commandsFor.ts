@@ -17,6 +17,8 @@ export type GatedConfig = {
   gate: Gate;
   /** Null: nothing from the page may run (`never`); otherwise the commands to use. */
   commands: Commands | null;
+  /** Settings from the page only: what Shellie does by itself for a command field nothing sets. */
+  defaults?: Commands;
 };
 
 export type CommandsForDeps = {
@@ -90,13 +92,7 @@ export async function commandsFor(
       },
     };
   const overrides = repo.overrides ?? {};
-  const accepted = repo.acceptedCommands
-    ? {
-        setup: repo.acceptedCommands.setup,
-        run: repo.acceptedCommands.run,
-        apm: repo.acceptedCommands.apm,
-      }
-    : null;
+  const accepted = repo.acceptedCommands ?? null;
   // The file is only compared while nothing is accepted yet.
   const fileNow = accepted
     ? null
@@ -134,5 +130,10 @@ export async function commandsFor(
     commands: use
       ? { setup: out.setup, run: out.run, apm: out.apm ?? null }
       : null,
+    defaults: {
+      setup: defaults.setup,
+      run: defaults.run,
+      apm: defaults.apm ?? null,
+    },
   };
 }

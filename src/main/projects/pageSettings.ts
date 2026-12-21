@@ -10,9 +10,46 @@ import {
 } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
 import type { Repo } from '../../shared/types';
-import { readShelliePages } from '../brain/project/pages';
+import { readShelliePages, type ShelliePages } from '../brain/project/pages';
 import { readRemote, type RemoteUrl } from './remotes';
 import { pageIdentityOf } from './repoint';
+
+/** How a brain folder's pages are read: `readShelliePages`, or a read several repositories share. */
+export type ReadPages = (dir: string) => Promise<ShelliePages>;
+
+/** How long `PagesShare` keeps a read: the asks of one moment. */
+const PAGES_SHARED_MS = 250;
+
+/**
+ * One read of a brain's pages for the asks that come together (each repository card asks for itself). `clear` when the
+ * brain changed: the next ask reads it as it is then. Only for what is shown, never for a write or an accept.
+ */
+export class PagesShare {
+  private readonly kept = new Map<
+    string,
+    { at: number; pages: Promise<ShelliePages> }
+  >();
+
+  constructor(
+    private readonly from: ReadPages = readShelliePages,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  readonly read: ReadPages = (dir) => {
+    const hit = this.kept.get(dir);
+    if (hit && this.now() - hit.at < PAGES_SHARED_MS) return hit.pages;
+    const entry = { at: this.now(), pages: this.from(dir) };
+    this.kept.set(dir, entry);
+    entry.pages.catch(() => {
+      if (this.kept.get(dir) === entry) this.kept.delete(dir);
+    });
+    return entry.pages;
+  };
+
+  clear(): void {
+    this.kept.clear();
+  }
+}
 
 export type RepositoryPage = {
   /** `wiki/shellie-repo-<name>.md`. */
@@ -30,10 +67,11 @@ export async function repositoryPageOf(
   repo: Repo,
   dir: string,
   remoteUrl: RemoteUrl,
+  pages: ReadPages = readShelliePages,
 ): Promise<RepositoryPage | null> {
   const remote = await readRemote({ remoteUrl }, repo.path);
   if (!remote.ok) return null;
-  const { repositories } = await readShelliePages(dir);
+  const { repositories } = await pages(dir);
   const byIdentity = new Map<string, RepositoryPage>();
   for (const [rel, text] of repositories) {
     const read = readRepositoryPage(text);
@@ -56,12 +94,14 @@ export async function repositoryPageOf(
 export function pageSettingsOf(d: {
   brainDirOf: (connectionId: string) => string | null;
   remoteUrl: RemoteUrl;
+  pages?: ReadPages;
 }): (repo: Repo) => Promise<PageSettings | null> {
   return async (repo) => {
     const dir = repo.connectionId ? d.brainDirOf(repo.connectionId) : null;
     if (!dir) return null;
     return (
-      (await repositoryPageOf(repo, dir, d.remoteUrl))?.facts.settings ?? null
+      (await repositoryPageOf(repo, dir, d.remoteUrl, d.pages))?.facts
+        .settings ?? null
     );
   };
 }

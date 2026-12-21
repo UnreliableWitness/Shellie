@@ -166,6 +166,7 @@ import {
   runnableOf,
   setupWaitOf,
 } from '../services/commandsFor';
+import { fieldsWaiting } from '../../shared/commandsGate';
 import {
   activeHome,
   activeWorkspaces,
@@ -5493,7 +5494,11 @@ export function createHandlers(s: Services): Handlers {
         ? s.repos.get(repoId)
         : await s.repos.refresh(repoId);
       // New task, quick start, the run tabs and the palette offer only the commands that may run here.
-      const { config: gated, gate } = await commandsFor(repo, {
+      const {
+        config: gated,
+        gate,
+        defaults,
+      } = await commandsFor(repo, {
         lenient: true,
       });
       const { sources, file, fileError, fromPage, pageCommands, ...config } =
@@ -5505,8 +5510,13 @@ export function createHandlers(s: Services): Handlers {
         file,
         fileError,
         ...(fromPage &&
-          pageCommands && {
-            page: { commands: pageCommands, waits: refusesAgents(gate) },
+          pageCommands &&
+          defaults && {
+            page: {
+              commands: pageCommands,
+              defaults,
+              waits: fieldsWaiting(gate, repo.overrides),
+            },
           }),
       };
     },

@@ -29,8 +29,10 @@ import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
-import { CommandsWaitLine } from '../components/brain/project/CommandsReviewPanel';
-import { NewTaskComputerLine } from '../components/brain/project/NewTaskComputerLine';
+import {
+  NewTaskCommandsLine,
+  NewTaskComputerLine,
+} from '../components/brain/project/NewTaskComputerLine';
 import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
@@ -659,10 +661,10 @@ export function NewTaskScreen({
                 />
               )}
               {!noRepo && repo && (
-                <CommandsWaitLine
+                <NewTaskCommandsLine
                   key={repo.id}
+                  connectionId={repo.connectionId}
                   repoId={repo.id}
-                  className="form-grid-full"
                 />
               )}
               {!noRepo && config?.fileError != null && (

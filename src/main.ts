@@ -65,7 +65,11 @@ import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
-import { pageSettingsOf } from './main/projects/pageSettings';
+import {
+  PagesShare,
+  pageSettingsOf,
+  type ReadPages,
+} from './main/projects/pageSettings';
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
 import { pageIdentityOf } from './main/projects/repoint';
@@ -634,9 +638,13 @@ function brainFilesChanged(brainId: string): void {
   readerBrainChanged();
 }
 
+/** The brains' pages as the repository cards ask for them, one read for the asks of one moment. */
+const shownPages = new PagesShare();
+
 function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
   if (event === 'repos:changed') remoteCache?.clear();
+  if (event === 'brain:changed') shownPages.clear();
   // After the cache is cleared: a report built again reads the remotes anew.
   if (projectReports) reportsHear(projectReports, event, payload);
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
@@ -1966,28 +1974,38 @@ async function boot(): Promise<void> {
       taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
+    const settingsFrom = (pages?: ReadPages) =>
+      pageSettingsOf({
+        brainDirOf: (connectionId) =>
+          brainOfConnection(connectionId)?.path ?? null,
+        remoteUrl: registeredRemoteUrl,
+        pages,
+      });
     /** What every effective config load reads: the repos, the tasks, and the settings on each repository's page. */
     const configDeps = {
       repos: () => repos.list(),
       tasks: () => store.state.tasks,
-      pageSettings: pageSettingsOf({
-        brainDirOf: (connectionId) =>
-          brainOfConnection(connectionId)?.path ?? null,
-        remoteUrl: registeredRemoteUrl,
-      }),
+      pageSettings: settingsFrom(),
     };
     /** A repository's commands as they may run here, for the report's line, the Review and its Accept. */
-    const gatedCommands = (repo: Repo) =>
+    const gatedCommands = (repo: Repo, pages?: ReadPages) =>
       commandsFor(
         repo,
         {
-          loadConfig: (p, o) => loadEffectiveConfig(p, configDeps, o),
+          loadConfig: (p, o) =>
+            loadEffectiveConfig(
+              p,
+              pages
+                ? { ...configDeps, pageSettings: settingsFrom(pages) }
+                : configDeps,
+              o,
+            ),
           accept: (id, commands) => repos.acceptCommands(id, commands),
         },
         { lenient: true },
       );
-    /** A person's yes, stored; every screen that shows or runs the commands reads them again. */
-    const commandsAccepted = () => broadcast('repos:changed', repos.list());
+    /** A person's yes or a page's settings, stored; every screen that shows or runs the commands reads them again. */
+    const settingsChanged = () => broadcast('repos:changed', repos.list());
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
     const reportBrain = (brainId: string) => {
       const b = brains.get(brainId);
@@ -2032,14 +2050,14 @@ async function boot(): Promise<void> {
           readBotPages(git, brain.path),
         ),
       recheckSetup: (id) => reportSources.recheck(id),
-      commandsWait: async (repo, brainId) => {
+      commandsWait: async (repo, brainId, pages) => {
         // The settings are read from the connection's own brain; another brain's report says nothing of them.
         if (
           !repo.connectionId ||
           brainOfConnection(repo.connectionId)?.id !== brainId
         )
           return null;
-        const { state } = (await gatedCommands(repo)).gate;
+        const { state } = (await gatedCommands(repo, async () => pages)).gate;
         return state === 'waiting' || state === 'never' ? state : null;
       },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
@@ -2109,17 +2127,20 @@ async function boot(): Promise<void> {
           },
           git,
           remoteUrl: registeredRemoteUrl,
-          accept: async (repoId, commands) => {
-            await repos.acceptCommands(repoId, commands);
-            commandsAccepted();
+          pages: shownPages.read,
+          accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          saved: (brainId) => {
+            broadcast('brain:changed', { brainId });
+            // The settings every config load reads changed, whether a command was accepted or not.
+            settingsChanged();
           },
-          saved: (brainId) => broadcast('brain:changed', { brainId }),
         },
         commands: {
           repo: (id) => repos.find(id),
-          gated: gatedCommands,
+          gated: (repo) => gatedCommands(repo),
+          shown: (repo) => gatedCommands(repo, shownPages.read),
           accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
-          changed: commandsAccepted,
+          changed: settingsChanged,
         },
         reportBrainOf: (connectionId, brainId) =>
           reportBrainOf(connectionId, brainId),

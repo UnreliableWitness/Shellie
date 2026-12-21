@@ -311,13 +311,17 @@ const RepoObjectSchema = z.object({
   acceptedRemote: z.string().optional(),
   /**
    * The commands from the repository's page in the project that a person on this computer last accepted (null: the
-   * page did not set that field), and when. Only commands accepted here run here; the old ones until a new yes.
+   * page did not set that field; absent: nobody accepted that field here), and when. Only commands accepted here run
+   * here; the old ones until a new yes.
    */
   acceptedCommands: z
     .object({
-      setup: z.array(z.string()).nullable(),
-      run: z.record(z.string(), z.string()).nullable(),
-      apm: z.union([z.literal(false), z.array(z.string())]).nullable(),
+      setup: z.array(z.string()).nullable().optional(),
+      run: z.record(z.string(), z.string()).nullable().optional(),
+      apm: z
+        .union([z.literal(false), z.array(z.string())])
+        .nullable()
+        .optional(),
       at: z.string(),
     })
     .optional(),

@@ -16,8 +16,10 @@ export type CommandsReviewDeps = {
   repo: (id: string) => Repo | undefined;
   /** `commandsFor`: the page's commands as they are now, and the gate's answer. */
   gated: (repo: Repo) => Promise<GatedConfig>;
+  /** The same for what is only shown, where many cards ask at once; absent: `gated`. An accept never uses it. */
+  shown?: (repo: Repo) => Promise<GatedConfig>;
   /** `RepoRegistry.acceptCommands`. */
-  accept: (repoId: string, commands: PageCommands) => Promise<unknown>;
+  accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
   /** Accepted: every screen that shows or runs the commands reads them again (`repos:changed`). */
   changed: () => void;
 };
@@ -25,9 +27,10 @@ export type CommandsReviewDeps = {
 const KEYS = ['setup', 'run', 'apm'] as const;
 
 /** The fields a person sees: without those this computer overrides, whose value is its own choice. */
-function shownOf(c: PageCommands, repo: Repo): ShownCommands {
+function shownOf(c: Partial<PageCommands>, repo: Repo): ShownCommands {
   const out: Record<string, unknown> = {};
-  for (const k of KEYS) if (repo.overrides[k] === undefined) out[k] = c[k];
+  for (const k of KEYS)
+    if (repo.overrides[k] === undefined && c[k] !== undefined) out[k] = c[k];
   return out as ShownCommands;
 }
 
@@ -38,12 +41,15 @@ export async function commandsReviewOf(
 ): Promise<CommandsReview | null> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo) return null;
-  const { gate } = await d.gated(repo);
+  const { gate } = await (d.shown ?? d.gated)(repo);
   if (gate.state !== 'waiting' && gate.state !== 'never') return null;
   return {
     name: repo.name,
     state: gate.state,
-    old: gate.state === 'waiting' ? shownOf(gate.use, repo) : null,
+    old:
+      gate.state === 'waiting'
+        ? shownOf(repo.acceptedCommands ?? {}, repo)
+        : null,
     next: shownOf(gate.next, repo),
   };
 }
@@ -68,13 +74,9 @@ export async function acceptReviewed(
     !sameExact(shownOf(page, repo), seen)
   )
     return { ok: false, reason: CHANGED_AGAIN };
-  const before = repo.acceptedCommands;
-  // The page's own values are stored, never the ones the window sent.
-  await d.accept(repo.id, {
-    setup: 'setup' in seen ? page.setup : (before?.setup ?? null),
-    run: 'run' in seen ? page.run : (before?.run ?? null),
-    apm: 'apm' in seen ? page.apm : (before?.apm ?? null),
-  });
+  // The page's own values are stored, never the ones the window sent; a field nobody accepted stays absent.
+  const { at: _, ...before } = repo.acceptedCommands ?? { at: '' };
+  await d.accept(repo.id, { ...before, ...shownOf(page, repo) });
   d.changed();
   return { ok: true };
 }

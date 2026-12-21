@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { RepositorySettings } from '../../../../shared/commandsReview';
 import { errorMessage } from '../../../../shared/errors';
 import {
@@ -6,7 +6,7 @@ import {
   type PageSettings,
 } from '../../../../shared/projectPages';
 import { api } from '../../../api';
-import { useLiveQuery } from '../../../hooks/useLiveQuery';
+import { Failed } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { CommandsWaitLine } from './CommandsReviewPanel';
 import { LOAD_AGAIN, SaveRefused } from './ProjectRepository';
@@ -18,6 +18,7 @@ import {
   type SettingsDraft,
 } from './settingsDraft';
 import { SettingsEditor } from './SettingsEditor';
+import { useProjectRead } from './useProjectRead';
 import {
   settingKeys,
   SettingsBeside,
@@ -29,43 +30,43 @@ const COMMANDS = ['setupCommands', 'runCommands', 'agentPackages'] as const;
 const hasCommands = (s: PageSettings) =>
   COMMANDS.some((k) => s[k] !== undefined);
 
+/** Whether the edit changes a command: only those are accepted by the save. */
+const changesCommands = (base: PageSettings | null, next: PageSettings) =>
+  !sameSettings(only(base), only(next));
+const only = (s: PageSettings | null): PageSettings =>
+  Object.fromEntries(COMMANDS.map((k) => [k, s?.[k]]));
+
 type Props = {
   connectionId: string;
   brainId: string;
   repoId: string;
   name: string;
+  /** The view is kept mounted but not shown: nothing is read until it shows again. */
+  hidden?: boolean;
 };
 
 /**
  * A repository's settings on its card in the Project view: moved here once from its `.shellie.yml`, then edited here.
- * They have a save of their own, apart from the card's facts, since saving commands also accepts them on this computer.
+ * They have a save of their own, apart from the card's facts, since saving a changed command also accepts it on this
+ * computer.
  */
 export function RepositorySettingsSection(props: Props) {
   // Another repository, another section: no edit or preview is carried over.
   return <Section key={`${props.connectionId} ${props.repoId}`} {...props} />;
 }
 
-function Section({ connectionId, brainId, repoId, name }: Props) {
+function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
   const read = () =>
     api().invoke('project:settings', connectionId, repoId, brainId);
-  const { value, reload } = useLiveQuery(
-    // A box: no settings to show (null) is an answer too.
+  // A box: no settings to show (null) is an answer too. `.shellie.yml` changes outside Shellie: read on focus too.
+  const {
+    value,
+    error: unread,
+    reload,
+  } = useProjectRead(
     () => read().then((settings) => ({ settings })),
-    (refetch) => {
-      const offs = [
-        api().on('repos:changed', refetch),
-        api().on('brain:changed', (e) => {
-          if (e.brainId === brainId) refetch();
-        }),
-      ];
-      // `.shellie.yml` changes outside Shellie: read again when the person comes back.
-      window.addEventListener('focus', refetch);
-      return () => {
-        offs.forEach((off) => off());
-        window.removeEventListener('focus', refetch);
-      };
-    },
-    [connectionId, brainId, repoId],
+    { brainId, hidden, focus: true },
+    [connectionId, repoId],
   );
   // The fields the person is asked to move, as they were read when the preview opened.
   const [preview, setPreview] = useState<PageSettings | null>(null);
@@ -73,14 +74,26 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
     base: PageSettings | null;
     draft: SettingsDraft;
   } | null>(null);
+  const lastRead = useRef<RepositorySettings | null>(null);
   const [showDifference, setShowDifference] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const settings = value?.settings;
+  if (unread && !value)
+    return (
+      <Failed
+        what={`The settings of ${name} could not be read.`}
+        onRetry={reload}
+      />
+    );
+  // A page that cannot be read while the person edits: what they typed stays, over the last settings read.
+  const last = lastRead.current;
+  if (value?.settings) lastRead.current = value.settings;
+  const settings = value?.settings ?? (edit || preview ? last : null);
   if (!settings) return null;
   const { page, file, differs } = settings;
 
+  const notRead = `${name}'s page in the project could not be read.`;
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -120,6 +133,7 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
   const lookAgain = () =>
     run(async () => {
       const now = await read();
+      if (!now) throw new Error(notRead);
       setPreview(
         now && !now.page && now.file.state === 'found'
           ? now.file.settings
@@ -149,7 +163,8 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
   const loadAgain = () =>
     run(async () => {
       const now = await read();
-      if (!edit || !parsed?.ok || !now) return;
+      if (!edit || !parsed?.ok) return;
+      if (!now) throw new Error(notRead);
       setEdit({
         base: now.page,
         draft: draftOfSettings(
@@ -171,7 +186,7 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
   return (
     <section className="project-settings" aria-label={`Settings of ${name}`}>
       <h4>Settings</h4>
-      <CommandsWaitLine repoId={repoId} />
+      <CommandsWaitLine repoId={repoId} brainId={brainId} hidden={hidden} />
 
       {edit ? (
         <>
@@ -180,10 +195,10 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
             start={edit.base}
             onChange={(draft) => setEdit({ ...edit, draft })}
           />
-          {parsed?.ok && hasCommands(parsed.settings) && (
+          {parsed?.ok && changesCommands(edit.base, parsed.settings) && (
             <p className="muted small">
-              Saving also accepts the commands above on this computer.
-              Colleagues are asked on theirs.
+              Saving also accepts the commands you changed here on this
+              computer. Colleagues are asked on theirs.
             </p>
           )}
           {parsed && !parsed.ok && (
@@ -220,7 +235,9 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
             <SaveRefused
               text={error}
               onLoadAgain={
-                LOAD_AGAIN.test(error) ? () => void loadAgain() : undefined
+                LOAD_AGAIN.test(error) || error === notRead
+                  ? () => void loadAgain()
+                  : undefined
               }
             />
           )}
@@ -258,7 +275,7 @@ function Section({ connectionId, brainId, repoId, name }: Props) {
                 Move .shellie.yml into the project
               </button>
             )}
-            {(page || file.state === 'none') && (
+            {(page || (file.state !== 'broken' && !canMove)) && (
               <button type="button" className="btn btn-sm" onClick={startEdit}>
                 {page ? 'Edit settings' : 'Add settings'}
               </button>

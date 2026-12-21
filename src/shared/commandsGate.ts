@@ -44,11 +44,18 @@ function same(a: Commands, b: Commands, o: Overrides): boolean {
 
 export function commandsGate(o: {
   page: Commands | null;
-  accepted: Commands | null;
+  /** What a person accepted here; a field that is absent was never accepted, so whatever the page sets there waits. */
+  accepted: Partial<Commands> | null;
   fileNow: Commands | null;
   overrides: Overrides;
 }): Gate & { autoAccept?: Commands } {
-  const { page, accepted, fileNow, overrides } = o;
+  const { page, fileNow, overrides } = o;
+  // A field nobody accepted has no value to use, and equals only a page that does not set it.
+  const accepted: Commands | null = o.accepted && {
+    setup: o.accepted.setup ?? null,
+    run: o.accepted.run ?? null,
+    apm: o.accepted.apm ?? null,
+  };
   if (!page) return { state: 'file' };
   if (!accepted) {
     // Nothing to gate: no command field of the page is in play on this computer.
@@ -74,4 +81,22 @@ export function commandsGate(o: {
     return { state: 'accepted', use, autoAccept: use };
   }
   return { state: 'never', next: page };
+}
+
+/** The command fields whose page value waits for a yes; a field this computer overrides never does. */
+export function fieldsWaiting(
+  gate: Gate,
+  overrides: Overrides,
+): (keyof Commands)[] {
+  if (gate.state !== 'waiting' && gate.state !== 'never') return [];
+  const use = gate.state === 'waiting' ? gate.use : null;
+  const { next } = gate;
+  const waits = {
+    setup: !sameList(next.setup, use?.setup ?? null),
+    run: !sameRun(next.run, use?.run ?? null),
+    apm: !sameList(next.apm, use?.apm ?? null),
+  };
+  return (['setup', 'run', 'apm'] as const).filter(
+    (k) => overrides[k] === undefined && waits[k],
+  );
 }

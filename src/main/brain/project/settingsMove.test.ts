@@ -8,7 +8,8 @@ import {
   type PageSettings,
   type RepositoryFacts,
 } from '../../../shared/projectPages';
-import type { PageCommands } from '../../../shared/repoConfig';
+import { commandsGate } from '../../../shared/commandsGate';
+import { pageCommandsOf, type PageCommands } from '../../../shared/repoConfig';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { RepoSchema, type Repo } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
@@ -28,7 +29,9 @@ const ADDRESS = 'https://github.com/acme/api.git';
 const API = repositoryPageName(remoteIdentity(ADDRESS)!, new Map());
 let brain: string;
 let folder: string;
-let accepted: { repoId: string; commands: PageCommands }[];
+let accepted: { repoId: string; commands: Partial<PageCommands> }[];
+/** What this computer accepted before, as the repository record holds it. */
+let before: Partial<PageCommands> | undefined;
 let saved: string[];
 
 const facts = (over: Partial<RepositoryFacts> = {}): RepositoryFacts => ({
@@ -56,13 +59,21 @@ const repo = (over: Partial<Repo> = {}): Repo =>
   }) as Repo;
 
 const deps = (over: Partial<SettingsDeps> = {}): SettingsDeps => ({
-  repo: (id) => (id === 'r1' ? repo() : undefined),
+  repo: (id) =>
+    id === 'r1'
+      ? repo(
+          before && {
+            acceptedCommands: { ...before, at: '2026-12-20T10:00:00Z' },
+          },
+        )
+      : undefined,
   brainOf: (c) =>
     c === 'c1' ? { id: 'b1', path: brain, name: 'Acme', ready: true } : null,
   git,
   remoteUrl: async () => ADDRESS,
   accept: async (repoId, commands) => {
     accepted.push({ repoId, commands });
+    before = commands;
   },
   saved: (id) => saved.push(id),
   now: () => new Date('2026-12-21T12:00:00'),
@@ -106,6 +117,7 @@ beforeEach(async () => {
     new Date('2026-12-20T12:00:00'),
   );
   accepted = [];
+  before = undefined;
   saved = [];
 });
 afterEach(async () => {
@@ -245,15 +257,101 @@ describe('saveSettings', () => {
       runCommands: { dev: 'npm run dev', test: 'npm test' },
       copyFiles: ['.env'],
     });
-    // Each save accepts what that person wrote.
+    // Each save accepts only what that person changed, a run by its name; the rest stays as accepted before.
     expect(accepted.map((a) => a.commands)).toEqual([
       { setup: ['pnpm i'], run: { dev: 'npm run dev' }, apm: null },
       {
-        setup: ['npm ci'],
+        setup: ['pnpm i'],
         run: { dev: 'npm run dev', test: 'npm test' },
         apm: null,
       },
     ]);
+  });
+
+  const gateNow = async () =>
+    commandsGate({
+      page: pageCommandsOf((await page()).settings ?? {}),
+      accepted: before ?? null,
+      fileNow: null,
+      overrides: {},
+    });
+
+  it('an unrelated save while commands wait accepts nothing', async () => {
+    before = { setup: ['old'], run: null, apm: null };
+    expect(
+      await saveSettings(deps(), 'c1', 'r1', start, {
+        ...start,
+        baseBranch: 'develop',
+      }),
+    ).toEqual({ ok: true });
+    expect(accepted).toEqual([]);
+    expect((await gateNow()).state).toBe('waiting');
+    // Every screen still hears of the save.
+    expect(saved).toContain('b1');
+  });
+
+  it('a stale form does not undo a newer accept, of a list or of one run', async () => {
+    // A colleague changed setup and dev; this computer accepted both after the form was opened.
+    const newer = {
+      setupCommands: ['pnpm i'],
+      runCommands: { dev: 'pnpm dev' },
+    };
+    await saveSettings(deps(), 'c1', 'r1', start, newer);
+    expect(before).toEqual({
+      setup: ['pnpm i'],
+      run: { dev: 'pnpm dev' },
+      apm: null,
+    });
+    await saveSettings(deps(), 'c1', 'r1', start, {
+      ...start,
+      runCommands: { ...start.runCommands, test: 'npm test' },
+    });
+    expect(before).toEqual({
+      setup: ['pnpm i'],
+      run: { dev: 'pnpm dev', test: 'npm test' },
+      apm: null,
+    });
+    expect((await gateNow()).state).toBe('accepted');
+  });
+
+  it('nothing accepted yet and one field changed: the others still wait', async () => {
+    before = undefined;
+    await saveSettings(deps(), 'c1', 'r1', start, {
+      ...start,
+      setupCommands: ['mine'],
+    });
+    expect(accepted.at(-1)?.commands).toEqual({ setup: ['mine'] });
+    const gate = await gateNow();
+    expect(gate).toMatchObject({
+      state: 'waiting',
+      use: { setup: ['mine'], run: null },
+      next: { run: { dev: 'npm run dev' } },
+    });
+  });
+
+  it('nothing accepted yet and one run added: the other runs still wait', async () => {
+    before = undefined;
+    await saveSettings(deps(), 'c1', 'r1', start, {
+      ...start,
+      runCommands: { ...start.runCommands, test: 'npm test' },
+    });
+    expect(before).toEqual({ run: { test: 'npm test' } });
+    expect(await gateNow()).toMatchObject({
+      state: 'waiting',
+      use: { run: { test: 'npm test' } },
+    });
+  });
+
+  it('a run taken off the page is taken off the accepted ones; none accepted stays none', async () => {
+    const two = { ...start, runCommands: { dev: 'npm run dev', b: 'x' } };
+    await saveSettings(deps(), 'c1', 'r1', start, two);
+    await saveSettings(deps(), 'c1', 'r1', two, start);
+    expect(before?.run).toEqual({ dev: 'npm run dev' });
+    await saveSettings(deps(), 'c1', 'r1', start, two);
+    before = undefined;
+    accepted = [];
+    await saveSettings(deps(), 'c1', 'r1', two, start);
+    expect(accepted).toEqual([]);
   });
 
   it('a real clash refuses with the sentence and accepts nothing', async () => {

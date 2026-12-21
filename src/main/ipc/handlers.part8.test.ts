@@ -60,7 +60,12 @@ describe('handlers: the commands gate', () => {
       apm: null,
     };
     const waiting = await hx.h['repos:config'](hx.added.id);
-    expect(waiting.page).toEqual({ commands: page, waits: true });
+    const defaults = { setup: [], run: {}, apm: null };
+    expect(waiting.page).toEqual({
+      commands: page,
+      defaults,
+      waits: ['setup', 'run'],
+    });
     expect(waiting.config).not.toHaveProperty('pageCommands');
     await hx.services.repos.acceptCommands(hx.added.id, {
       setup: PAGE.setupCommands!,
@@ -69,7 +74,8 @@ describe('handlers: the commands gate', () => {
     });
     expect((await hx.h['repos:config'](hx.added.id)).page).toEqual({
       commands: page,
-      waits: false,
+      defaults,
+      waits: [],
     });
     const file = await gated(null);
     expect(

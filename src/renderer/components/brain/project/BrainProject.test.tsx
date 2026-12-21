@@ -111,7 +111,7 @@ describe('BrainProject', () => {
     expect(text).not.toMatch(/callsRepository|dependsOnRepository/);
   });
 
-  it('says what Needs means and that nothing runs from these pages yet', async () => {
+  it('says what Needs means and that commands run only after a person accepts them', async () => {
     setup(projectView({ repositories: [viewRepo()] }));
     await card('api');
     expect(

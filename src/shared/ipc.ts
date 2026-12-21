@@ -309,9 +309,14 @@ export type Channels = {
       fileError: string | null;
       /**
        * Present when the settings come from the repository's page in the project. `config` then holds the commands
-       * that may run here; `commands` are the page's own, and `waits` says they wait for a yes on this computer.
+       * that may run here; `commands` are the page's own (null: the page does not set it), `defaults` what Shellie does
+       * by itself for such a field, and `waits` the fields that wait for a yes on this computer.
        */
-      page?: { commands: PageCommands; waits: boolean };
+      page?: {
+        commands: PageCommands;
+        defaults: PageCommands;
+        waits: (keyof PageCommands)[];
+      };
     };
   };
   /** Masked views only; a repo id also returns the All repositories ones. */
@@ -1300,7 +1305,7 @@ export type Channels = {
   /**
    * Saves a repository's settings on its page: `base` as the card showed them (null: the page had none), `next` as
    * the person left them (empty: none). Merged per field with the page now (run commands per run); a field both
-   * changed differently refuses with a sentence. Accepts the commands of `next` on this computer.
+   * changed differently refuses with a sentence. Accepts on this computer only the commands `next` changed.
    */
   'project:saveSettings': {
     args: [

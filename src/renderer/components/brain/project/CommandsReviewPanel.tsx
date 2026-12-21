@@ -8,10 +8,10 @@ import { errorMessage } from '../../../../shared/errors';
 import type { PageSettings } from '../../../../shared/projectPages';
 import { PAGE_FIELD } from '../../../../shared/repoConfig';
 import { api } from '../../../api';
-import { useLiveQuery } from '../../../hooks/useLiveQuery';
 import { Loading } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { SettingsBeside, type SettingKey } from './SettingValue';
+import { useProjectRead } from './useProjectRead';
 
 /** The commands as the page's settings fields; a field that is not shown is absent. */
 const asSettings = (c: ShownCommands) =>
@@ -27,28 +27,6 @@ const COMMAND_KEYS: SettingKey[] = [
   'runCommands',
   'agentPackages',
 ];
-
-/** What waits for a yes for a repository on this computer, read again when the project or the repositories change. */
-export function useCommandsWait(repoId: string | null): CommandsReview | null {
-  const { value } = useLiveQuery(
-    repoId
-      ? () =>
-          api()
-            .invoke('project:commands', repoId)
-            // A box: nothing waiting (null) is an answer too.
-            .then((review) => ({ review }))
-      : null,
-    (refetch) => {
-      const offs = [
-        api().on('repos:changed', refetch),
-        api().on('brain:changed', refetch),
-      ];
-      return () => offs.forEach((off) => off());
-    },
-    [repoId],
-  );
-  return value?.review ?? null;
-}
 
 /**
  * The Review: a repository's commands from the project, whole and as plain text, beside the ones this computer uses
@@ -134,7 +112,13 @@ export function CommandsReviewPanel({
             keys={keys}
             sides={[
               ...(old
-                ? [{ title: 'On this computer now', settings: old }]
+                ? [
+                    {
+                      title: 'On this computer now',
+                      settings: old,
+                      absent: 'Nothing accepted yet',
+                    },
+                  ]
                 : []),
               { title: 'In the project', settings: next },
             ]}
@@ -188,12 +172,26 @@ export function CommandsReviewPanel({
  */
 export function CommandsWaitLine({
   repoId,
+  brainId,
+  hidden,
   className = '',
 }: {
   repoId: string;
+  /** The brain the repository's settings are in, when the screen knows it: other brains' changes are not read for. */
+  brainId?: string;
+  hidden?: boolean;
   className?: string;
 }) {
-  const waits = useCommandsWait(repoId);
+  // A box: nothing waiting (null) is an answer too.
+  const { value } = useProjectRead(
+    () =>
+      api()
+        .invoke('project:commands', repoId)
+        .then((review) => ({ review })),
+    { brainId, hidden },
+    [repoId],
+  );
+  const waits = value?.review ?? null;
   const [open, setOpen] = useState(false);
   if (!waits) return null;
   return (

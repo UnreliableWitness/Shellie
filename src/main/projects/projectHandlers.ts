@@ -18,7 +18,8 @@ import {
   commandsReviewOf,
   type CommandsReviewDeps,
 } from './commandsReview';
-import { readRemote, type RemoteUrl } from './remotes';
+import { limiter } from '../async';
+import { readRemote, REMOTE_READS_AT_ONCE, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import type { ProjectReports } from './projectReport';
@@ -99,6 +100,8 @@ const NO_SETTINGS = 'Repository settings cannot be saved now.';
 const NO_ACCEPT = 'Commands cannot be accepted now.';
 
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
+  /** The cards ask one by one: as many at a time as remotes are read. */
+  const forCard = limiter(REMOTE_READS_AT_ONCE);
   /** What the keep questions showed, so a confirm is compared with the folder as it is then. */
   const shown = new ShownWork();
   /** What the person's folder holds that Shellie's copy will not have; null when it cannot be read. */
@@ -202,12 +205,16 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       ),
     'project:fetchStates': async (connectionId) =>
       d.queue.states(IdSchema.parse(connectionId)),
-    'project:settings': async (connectionId, repoId, brainId) =>
-      d.settings
-        ? repositorySettings(d.settings, connectionId, repoId, brainId)
-        : null,
-    'project:commands': async (repoId) =>
-      d.commands ? commandsReviewOf(d.commands, repoId) : null,
+    'project:settings': async (connectionId, repoId, brainId) => {
+      const s = d.settings;
+      return s
+        ? forCard(() => repositorySettings(s, connectionId, repoId, brainId))
+        : null;
+    },
+    'project:commands': async (repoId) => {
+      const c = d.commands;
+      return c ? forCard(() => commandsReviewOf(c, repoId)) : null;
+    },
     'project:acceptCommands': async (repoId, seen) =>
       d.commands
         ? acceptReviewed(d.commands, repoId, seen)

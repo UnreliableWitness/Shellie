@@ -59,6 +59,7 @@ import {
 } from './signIns';
 import {
   REMOTE_LATE,
+  REMOTE_READS_AT_ONCE,
   REMOTE_UNREAD,
   remotesOf,
   type RemoteRead,
@@ -103,11 +104,13 @@ export type ProjectReportDeps = {
   recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
   /**
    * Whether a registered repository's commands from the project wait for a yes here (the commands gate), when the
-   * brain is the one its settings are read from; null when nothing waits. Absent: never said.
+   * brain is the one its settings are read from; null when nothing waits. `pages`: the brain's pages as this report
+   * read them. Absent: never said.
    */
   commandsWait?: (
     repo: Repo,
     brainId: string,
+    pages: ShelliePages,
   ) => Promise<CommandsReview['state'] | null>;
   /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
   connections?: () => readonly SignInConnection[];
@@ -634,6 +637,7 @@ async function commandLines(
   brain: ReportBrain,
   rows: { p: PageRepo; repoIds?: string[] }[],
   repos: readonly Repo[],
+  pages: ShelliePages,
   partMs: number,
 ): Promise<ReportLine[]> {
   const ask = d.commandsWait;
@@ -645,8 +649,11 @@ async function commandLines(
       )
       .map((repo) => ({ p, repo })),
   );
-  const lines = await Promise.all(
-    asked.map(async ({ p, repo }): Promise<ReportLine | null> => {
+  // Each may read its folder's remote again.
+  const lines = await mapLimit(
+    asked,
+    REMOTE_READS_AT_ONCE,
+    async ({ p, repo }): Promise<ReportLine | null> => {
       const base = {
         id: `commands:${repo.id}`,
         about: 'commands' as const,
@@ -655,7 +662,7 @@ async function commandLines(
         repoIds: [repo.id],
       };
       const read = await timed(
-        async () => ({ state: await ask(repo, brain.id) }),
+        async () => ({ state: await ask(repo, brain.id, pages) }),
         partMs,
       );
       if (!read)
@@ -673,7 +680,7 @@ async function commandLines(
           fix: { kind: 'review-commands', repoId: repo.id },
         }
       );
-    }),
+    },
   );
   return lines.filter((l) => l !== null);
 }
@@ -1036,6 +1043,7 @@ async function build(
       brain,
       repoLines.filter((r) => r.here),
       ordered,
+      pages,
       partMs,
     ),
     recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),

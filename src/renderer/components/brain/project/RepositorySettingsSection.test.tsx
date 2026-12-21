@@ -176,7 +176,9 @@ describe('a repository’s settings: the edit', () => {
       'develop',
     );
     expect(
-      screen.getByText(/Saving also accepts the commands above/),
+      screen.getByText(
+        /Saving also accepts the commands you changed here on this computer/,
+      ),
     ).toBeTruthy();
     await userEvent.click(button('Save settings'));
     expect(t.calls('project:saveSettings')).toEqual([
@@ -241,6 +243,85 @@ describe('a repository’s settings: the edit', () => {
     expect(screen.getByText('<U+202E>')).toBeTruthy();
   });
 
+  it('an edit that changes no command says nothing of accepting', async () => {
+    const t = setup(moved);
+    await t.section();
+    await userEvent.click(button('Edit settings'));
+    await userEvent.click(screen.getByLabelText('Base branch'));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Base branch' }),
+      'develop',
+    );
+    expect(button('Save settings')).toBeEnabled();
+    expect(screen.queryByText(/Saving also accepts/)).toBeNull();
+  });
+
+  it('shows a character that cannot be seen in a run’s name', async () => {
+    const t = setup({
+      page: { runCommands: { 'dev\u200B': 'x' } },
+      file: { state: 'none' },
+      differs: [],
+    });
+    await t.section();
+    await userEvent.click(button('Edit settings'));
+    expect(screen.getByText('<U+200B>')).toBeTruthy();
+  });
+
+  it('settings can be added beside a file that sets nothing', async () => {
+    const t = setup({
+      page: null,
+      file: { state: 'found', settings: {} },
+      differs: [],
+    });
+    await t.section();
+    expect(button('Add settings')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Move/ })).toBeNull();
+  });
+
+  it('Load again that cannot read the page says so and keeps the edit', async () => {
+    let gone = false;
+    setup(moved, {
+      'project:settings': () => (gone ? null : moved),
+      'project:saveSettings': () => {
+        gone = true;
+        return {
+          ok: false,
+          reason: "api's setup commands changed while you were editing.",
+        };
+      },
+    });
+    await screen.findByRole('region', { name: 'Settings of api' });
+    await userEvent.click(button('Edit settings'));
+    await userEvent.type(screen.getByLabelText('Run command 1'), ' --x');
+    await userEvent.click(button('Save settings'));
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Load again' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "api's page in the project could not be read.",
+    );
+    expect(screen.getByLabelText('Run command 1')).toHaveValue(
+      'npm run dev --x',
+    );
+    expect(button('Load again')).toBeTruthy();
+  });
+
+  it('a first read that fails says so, with a way to try again', async () => {
+    let fail = true;
+    setup(moved, {
+      'project:settings': () => {
+        if (fail) throw new Error('busy');
+        return moved;
+      },
+    });
+    expect(
+      await screen.findByText(/The settings of api could not be read/),
+    ).toBeTruthy();
+    fail = false;
+    await userEvent.click(button(/again/i));
+    expect(await screen.findByText(GONE)).toBeTruthy();
+  });
+
   it('settings can be added to a repository with no file', async () => {
     const t = setup({ page: null, file: { state: 'none' }, differs: [] });
     await t.section();
@@ -251,5 +332,51 @@ describe('a repository’s settings: the edit', () => {
     expect(t.calls('project:saveSettings')).toEqual([
       ['c1', 'r1', null, { setupCommands: ['make'] }],
     ]);
+  });
+});
+
+describe('a repository’s settings: how often they are read', () => {
+  it('reads once for a burst, not for another brain, and while hidden only when shown again', async () => {
+    const fake = installFakeApi({ 'project:settings': () => moved });
+    const props = {
+      connectionId: 'c1',
+      brainId: 'b1',
+      repoId: 'r1',
+      name: 'api',
+    };
+    const reads = (c: string) =>
+      fake.calls.filter((x) => x.channel === c).length;
+    const { rerender } = render(<RepositorySettingsSection {...props} />);
+    await screen.findByText(GONE);
+    const settle = () =>
+      act(async () => {
+        await new Promise((r) => setTimeout(r, 300));
+      });
+    await settle();
+    const first = [reads('project:settings'), reads('project:commands')];
+    const heard = (brainId: string) =>
+      act(() => fake.emit('brain:changed', { brainId }));
+    heard('other');
+    await settle();
+    expect([reads('project:settings'), reads('project:commands')]).toEqual(
+      first,
+    );
+    for (let i = 0; i < 5; i++) heard('b1');
+    await settle();
+    const second = first.map((n) => n + 1);
+    expect([reads('project:settings'), reads('project:commands')]).toEqual(
+      second,
+    );
+    rerender(<RepositorySettingsSection {...props} hidden />);
+    heard('b1');
+    await settle();
+    expect([reads('project:settings'), reads('project:commands')]).toEqual(
+      second,
+    );
+    rerender(<RepositorySettingsSection {...props} />);
+    await settle();
+    expect([reads('project:settings'), reads('project:commands')]).toEqual(
+      second.map((n) => n + 1),
+    );
   });
 });
