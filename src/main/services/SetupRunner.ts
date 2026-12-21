@@ -68,6 +68,8 @@ export type SetupPlan = {
   brain?: { id: string; name: string; path: string };
   /** A task without a repo (#225): `worktreePath` is a plain folder, made without git; no fetch, copy or commands. */
   noRepo?: boolean;
+  /** One sentence per repository whose page commands nobody accepted on this computer: shown as a warning step. */
+  commandsWait?: string[];
 };
 
 export type ExtraRestore = {
@@ -220,6 +222,13 @@ export function planSteps(plan: SetupPlan): SetupStepDef[] {
       label:
         plan.restore || plan.skipHome ? 'Restore terminals' : 'Start terminals',
       detail: terminalsDetail(plan.startTerminalsLabel, commands),
+    });
+  // Last: it goes away after an accept, and a retry counts the steps before it.
+  for (const sentence of plan.commandsWait ?? [])
+    steps.push({
+      kind: 'commands-wait',
+      label: sentence,
+      detail: 'Review them in the Project view',
     });
   return steps;
 }
@@ -576,6 +585,9 @@ export class SetupRunner {
       }
       case 'apm':
         return this.installAgentPackages(plan, log);
+      case 'commands-wait':
+        log(step.label);
+        return { warn: true };
       case 'terminals': {
         const commands = await this.withoutNeedlessNpmCi(
           homeCommands(plan),

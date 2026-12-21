@@ -17,6 +17,7 @@ import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import { sleepCmd, testPlatform, writeLineCmd } from '../test-helpers/shell';
 import { GitClient } from '../services/GitClient';
+import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { SetupRunner } from '../services/SetupRunner';
 import type { Services } from './handlers';
 import { UseFailed } from '../workspaces/useRepository';
@@ -612,6 +613,77 @@ describe('handlers: shellie use', () => {
     git(api, 'worktree', 'remove', '--force', wt);
     expect((await use(t.id, 'api').run).path).toBe(wt);
     expect(git(wt, 'branch', '--show-current').trim()).toBe(t.branch);
+    await hx.terminals.killAllForTask(t.id);
+  });
+});
+
+describe('handlers: shellie use and the commands gate', () => {
+  /** The api repository's page in the project names its own setup command. */
+  const gatedApi = async () => {
+    const u = await useSetup();
+    u.hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => u.hx.services.repos.list(),
+          tasks: () => u.hx.store.state.tasks,
+          pageSettings: (r) =>
+            r.id === u.apiRepo.id
+              ? { setupCommands: [writeLineCmd('from the page', 'page.txt')] }
+              : null,
+        },
+        opts,
+      );
+    return u;
+  };
+  const SENTENCE =
+    "api's commands changed in the project. A person must accept them in Shellie first.";
+
+  it('never: an agent is refused with the sentence, and no worktree is made', async () => {
+    const { hx, create, use, task, tel } = await gatedApi();
+    const t = await create();
+    await expect(use(t.id, 'api').run).rejects.toThrow(SENTENCE);
+    expect(task(t.id).extraWorkspaces).toEqual([]);
+    expect(tel.named('task.useRepository').at(-1)?.[1]).toEqual({
+      outcome: 'refused',
+      via: 'agent',
+    });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('waiting: an agent is refused; a person gets the accepted old commands', async () => {
+    const { hx, apiRepo, create, use, task } = await gatedApi();
+    const old = writeLineCmd('old', 'old.txt');
+    await hx.services.repos.acceptCommands(apiRepo.id, {
+      setup: [old],
+      run: null,
+      apm: null,
+    });
+    const t = await create();
+    await expect(use(t.id, 'api').run).rejects.toThrow(SENTENCE);
+    const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+    expect(r.already).toBe(false);
+    const tab = task(t.id).terminals.find((d) => d.label === 'setup · api');
+    expect(tab?.setupCommands).toEqual([old]);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('never: a person adds it without the page commands, and the setup says why', async () => {
+    const { hx, apiRepo, create, task } = await gatedApi();
+    const t = await create();
+    const r = await hx.h['tasks:useRepository'](t.id, apiRepo.id);
+    expect(r.already).toBe(false);
+    expect(task(t.id).terminals.some((d) => d.label === 'setup · api')).toBe(
+      false,
+    );
+    expect(existsSync(path.join(r.path, 'page.txt'))).toBe(false);
+    expect(hx.broadcasts).toContainEqual({
+      event: 'notice',
+      payload: {
+        level: 'warn',
+        message: "api's commands wait for someone to accept them in Shellie.",
+      },
+    });
     await hx.terminals.killAllForTask(t.id);
   });
 });

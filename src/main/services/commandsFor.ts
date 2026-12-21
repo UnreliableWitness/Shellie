@@ -1,0 +1,141 @@
+// The one place that decides which setup, run and apm commands a repository may run on this computer. Every reader
+// that runs them (task setup, reopen, `shellie use`, `shellie run`, New task, quick start, the palette) goes through
+// `commandsFor`, so a command from the project's brain never runs here before a person accepted it.
+import type { Repo, ShellieConfig } from '../../shared/types';
+import {
+  commandsGate,
+  type Commands,
+  type Gate,
+} from '../../shared/commandsGate';
+import type { OverrideKey } from '../../shared/repoConfig';
+import type { EffectiveConfig } from './effectiveConfig';
+import { loadShellieFile, shellieDefaults } from './ShellieConfig';
+
+export type GatedConfig = {
+  /** The effective config with setup, run and apm replaced by what may run here. */
+  config: EffectiveConfig;
+  gate: Gate;
+  /** Null: nothing from the page may run (`never`); otherwise the commands to use. */
+  commands: Commands | null;
+};
+
+export type CommandsForDeps = {
+  loadConfig: (
+    repoPath: string,
+    opts?: { lenient?: boolean },
+  ) => Promise<EffectiveConfig>;
+  /** `RepoRegistry.acceptCommands`: the "nothing changed" accept is stored the first time it is met. */
+  accept: (repoId: string, commands: Commands) => Promise<unknown>;
+  loadFile?: typeof loadShellieFile;
+  /** Shellie's own defaults for a repository (`npm ci` with a lock file, no run commands, apm's own file). */
+  defaults?: (repoPath: string) => Promise<ShellieConfig>;
+};
+
+/** What `shellie use` and `shellie run` answer an agent while a repository's commands wait for a yes. */
+export const agentRefusalOf = (repoName: string): string =>
+  `${repoName}'s commands changed in the project. A person must accept them in Shellie first.`;
+
+/** The setup's line for a repository whose page commands were never accepted on this computer. */
+export const setupWaitOf = (repoName: string): string =>
+  `${repoName}'s commands wait for someone to accept them in Shellie.`;
+
+/** True when an agent asking by name must be refused: the page's commands wait for a person's yes. */
+export const refusesAgents = (gate: Gate): boolean =>
+  gate.state === 'waiting' || gate.state === 'never';
+
+/** `commands` a task stored, without the page's setup commands that wait for a yes (`config` is the gated one). */
+export const runnableOf = (
+  gate: Gate,
+  config: Pick<ShellieConfig, 'setup'>,
+  commands: string[],
+): string[] => {
+  if (gate.state !== 'waiting' && gate.state !== 'never') return commands;
+  const waiting = gate.next.setup ?? [];
+  return commands.filter(
+    (c) => config.setup.includes(c) || !waiting.includes(c),
+  );
+};
+
+/** The command fields `.shellie.yml` sets in `repoPath` right now; null when absent or unparsable. */
+async function fileNowOf(
+  repoPath: string,
+  load: typeof loadShellieFile,
+): Promise<Commands | null> {
+  try {
+    const { config, fileKeys } = await load(repoPath);
+    if (!config.found) return null;
+    return {
+      setup: fileKeys.has('setup') ? config.setup : null,
+      run: fileKeys.has('run') ? config.run : null,
+      apm: fileKeys.has('apm') && config.apm !== undefined ? config.apm : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const COMMAND_KEYS = ['setup', 'run', 'apm'] as const satisfies OverrideKey[];
+
+export async function commandsFor(
+  repo: Repo,
+  d: CommandsForDeps,
+  opts: { lenient?: boolean } = {},
+): Promise<GatedConfig> {
+  const config = await d.loadConfig(repo.path, opts);
+  if (!config.fromPage || !config.pageCommands)
+    return {
+      config,
+      gate: { state: 'file' },
+      commands: {
+        setup: config.setup,
+        run: config.run,
+        apm: config.apm ?? null,
+      },
+    };
+  const overrides = repo.overrides ?? {};
+  const accepted = repo.acceptedCommands
+    ? {
+        setup: repo.acceptedCommands.setup,
+        run: repo.acceptedCommands.run,
+        apm: repo.acceptedCommands.apm,
+      }
+    : null;
+  // The file is only compared while nothing is accepted yet.
+  const fileNow = accepted
+    ? null
+    : await fileNowOf(repo.path, d.loadFile ?? loadShellieFile);
+  const gate = commandsGate({
+    page: config.pageCommands,
+    accepted,
+    fileNow,
+    overrides,
+  });
+  if (gate.autoAccept)
+    // A store that cannot be written now is tried again on the next read; the commands are accepted either way.
+    await d.accept(repo.id, gate.autoAccept).catch(() => undefined);
+  const { autoAccept: _, ...plain } = gate;
+  const use =
+    gate.state === 'accepted' || gate.state === 'waiting' ? gate.use : null;
+  const defaults = await (d.defaults ?? ((p) => shellieDefaults(p, true)))(
+    repo.path,
+  );
+  const out: EffectiveConfig = { ...config };
+  for (const k of COMMAND_KEYS) {
+    // The person's own override on this computer needs no yes; else the accepted value, else Shellie's default.
+    if (overrides[k] !== undefined) continue;
+    const v = use?.[k] ?? null;
+    if (k === 'setup') out.setup = (v as string[] | null) ?? defaults.setup;
+    else if (k === 'run')
+      out.run = (v as Record<string, string> | null) ?? defaults.run;
+    else if (v !== null) out.apm = v as false | string[];
+    else if (defaults.apm === undefined) delete out.apm;
+    else out.apm = defaults.apm;
+  }
+  return {
+    config: out,
+    gate: plain,
+    commands: use
+      ? { setup: out.setup, run: out.run, apm: out.apm ?? null }
+      : null,
+  };
+}

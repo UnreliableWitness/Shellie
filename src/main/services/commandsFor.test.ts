@@ -1,0 +1,149 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RepoSchema, type Repo } from '../../shared/types';
+import type { PageSettings } from '../../shared/projectPages';
+import { loadEffectiveConfig } from './effectiveConfig';
+import { commandsFor, refusesAgents } from './commandsFor';
+
+const tmpDirs: string[] = [];
+const dir = () => {
+  const d = realpathSync.native(
+    mkdtempSync(path.join(os.tmpdir(), 'shellie-cmds-')),
+  );
+  tmpDirs.push(d);
+  return d;
+};
+
+afterEach(() => {
+  for (const d of tmpDirs.splice(0))
+    rmSync(d, { recursive: true, force: true });
+});
+
+const repoAt = (p: string, over: Partial<Repo> = {}): Repo =>
+  RepoSchema.parse({
+    id: 'r1',
+    name: 'webshop',
+    path: p,
+    baseBranch: 'main',
+    connectionId: null,
+    configFound: true,
+    ...over,
+  }) as Repo;
+
+const PAGE: PageSettings = {
+  setupCommands: ['make bootstrap'],
+  runCommands: { dev: 'make dev' },
+  agentPackages: ['claude'],
+};
+
+function setUp(page: PageSettings | null, over: Partial<Repo> = {}) {
+  const r = dir();
+  const repo = repoAt(r, over);
+  const accept = vi.fn(async () => undefined);
+  const deps = {
+    loadConfig: (p: string, opts?: { lenient?: boolean }) =>
+      loadEffectiveConfig(
+        p,
+        { repos: () => [repo], tasks: () => [], pageSettings: () => page },
+        opts,
+      ),
+    accept,
+  };
+  return { r, repo, deps, accept };
+}
+
+describe('commandsFor', () => {
+  it('a repository without page settings reads .shellie.yml as today', async () => {
+    const { r, repo, deps, accept } = setUp(null);
+    writeFileSync(
+      path.join(r, '.shellie.yml'),
+      'setup: [npm i]\nrun:\n  dev: npm run dev\n',
+    );
+    const g = await commandsFor(repo, deps);
+    expect(g.gate).toEqual({ state: 'file' });
+    expect(g.config.setup).toEqual(['npm i']);
+    expect(g.config.run).toEqual({ dev: 'npm run dev' });
+    expect(g.commands).toEqual({
+      setup: ['npm i'],
+      run: { dev: 'npm run dev' },
+      apm: null,
+    });
+    expect(refusesAgents(g.gate)).toBe(false);
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it('never: none of the page commands, only Shellie defaults', async () => {
+    const { r, repo, deps } = setUp(PAGE);
+    writeFileSync(path.join(r, 'package-lock.json'), '{}');
+    const g = await commandsFor(repo, deps);
+    expect(g.gate.state).toBe('never');
+    expect(g.commands).toBeNull();
+    expect(g.config.setup).toEqual(['npm ci']);
+    expect(g.config.run).toEqual({});
+    expect(g.config.apm).toBeUndefined();
+    expect(refusesAgents(g.gate)).toBe(true);
+  });
+
+  it('waiting: the accepted old commands, defaults for a field they leave null', async () => {
+    const { repo, deps } = setUp(PAGE, {
+      acceptedCommands: {
+        setup: ['old setup'],
+        run: null,
+        apm: false,
+        at: '2026-12-20T00:00:00.000Z',
+      },
+    });
+    const g = await commandsFor(repo, deps);
+    expect(g.gate.state).toBe('waiting');
+    expect(g.config.setup).toEqual(['old setup']);
+    expect(g.config.run).toEqual({});
+    expect(g.config.apm).toBe(false);
+    expect(g.commands).toEqual({ setup: ['old setup'], run: {}, apm: false });
+    expect(refusesAgents(g.gate)).toBe(true);
+  });
+
+  it('accepted: the page commands run', async () => {
+    const { repo, deps } = setUp(PAGE, {
+      acceptedCommands: {
+        setup: ['make bootstrap'],
+        run: { dev: 'make dev' },
+        apm: ['claude'],
+        at: '2026-12-20T00:00:00.000Z',
+      },
+    });
+    const g = await commandsFor(repo, deps);
+    expect(g.gate.state).toBe('accepted');
+    expect(g.config.setup).toEqual(['make bootstrap']);
+    expect(g.config.run).toEqual({ dev: 'make dev' });
+    expect(g.config.apm).toEqual(['claude']);
+    expect(refusesAgents(g.gate)).toBe(false);
+  });
+
+  it('stores the "nothing changed" accept the first time it meets it', async () => {
+    const { r, repo, deps, accept } = setUp(PAGE);
+    writeFileSync(
+      path.join(r, '.shellie.yml'),
+      'setup: [make bootstrap]\nrun:\n  dev: make dev\napm: [claude]\n',
+    );
+    const g = await commandsFor(repo, deps);
+    expect(g.gate.state).toBe('accepted');
+    expect(g.config.setup).toEqual(['make bootstrap']);
+    expect(accept).toHaveBeenCalledWith('r1', {
+      setup: ['make bootstrap'],
+      run: { dev: 'make dev' },
+      apm: ['claude'],
+    });
+  });
+
+  it('a local override wins over the page and needs no yes', async () => {
+    const { repo, deps } = setUp(PAGE, {
+      overrides: { setup: ['my setup'] },
+    });
+    const g = await commandsFor(repo, deps);
+    expect(g.gate.state).toBe('never');
+    expect(g.config.setup).toEqual(['my setup']);
+    expect(g.config.run).toEqual({});
+  });
+});

@@ -538,7 +538,9 @@ type SetupStepKind =
   | 'terminals'
   | 'work-item'
   /** The project's brain: its index appended to task.md. */
-  | 'brain';
+  | 'brain'
+  /** A repository's commands from the project wait for a person's yes on this computer: none of them run. */
+  | 'commands-wait';
 export type SetupStepDef = {
   kind: SetupStepKind;
   label: string;

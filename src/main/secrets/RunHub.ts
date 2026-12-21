@@ -54,8 +54,13 @@ type Filter = (
 /** Main's side (handlers): the task, its config, the tabs, leak watch and the renderer. */
 export type RunBackend = {
   task(taskId: string): RunTask | null;
-  /** The repo's .shellie.yml (from its main checkout). */
-  config(repoPath: string): Promise<ShellieConfig>;
+  /**
+   * The repo's settings (from its main checkout) as they may run here. `refusal`: the repository's commands wait for a
+   * person's yes, and an agent asking by name gets this sentence and nothing runs.
+   */
+  config(
+    repoPath: string,
+  ): Promise<ShellieConfig & { refusal?: string | null }>;
   /**
    * Opens (or reuses) the visible run tab `agent · <name>` and spawns the command with the task environment's
    * secrets. Calls `attach` with the tab's id right before the spawn, so no output is missed; `attach` returns
@@ -206,7 +211,11 @@ export class RunHub {
           "Tests do not run through shellie run: run the repo's test command (dotnet test, npm test) directly in your shell, without this project's secrets.",
         code: 2,
       };
-    const { names, ws, run, setupCommands } = await this.catalog(task, folder);
+    const { names, ws, run, setupCommands, refusal } = await this.catalog(
+      task,
+      folder,
+    );
+    if (refusal) return { error: refusal, code: 1 };
     const list =
       names.length > 0
         ? `Commands for shellie run: ${names.join(', ')}`
@@ -505,12 +514,15 @@ export class RunHub {
             .find((w) => inside(w.worktreePath, folder))
         : undefined) ?? home;
     const config = await this.backend!.config(ws.repoPath);
+    const refusal = config.refusal ?? null;
+    if (refusal)
+      return { names: [] as string[], ws, run: {}, setupCommands: [], refusal };
     const { [TESTS_NAME]: _tests, ...run } = config.run;
     // The home runs the task's own setup commands; another workspace its repo's `setup:`.
     const setupCommands = ws === home ? task.setupCommands : config.setup;
     const names = Object.keys(run);
     if (setupCommands.length > 0 && !names.includes('setup'))
       names.push('setup');
-    return { names, ws, run, setupCommands };
+    return { names, ws, run, setupCommands, refusal };
   }
 }

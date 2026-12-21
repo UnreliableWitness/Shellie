@@ -34,6 +34,8 @@ function setup(
     gate?: Promise<void>;
     home?: string;
     platform?: NodeJS.Platform;
+    /** The home repository's commands wait for a person's yes (the commands gate). */
+    refusal?: string;
   } = {},
 ) {
   const task: RunTask = {
@@ -64,7 +66,10 @@ function setup(
     task: (id) => (id === task.id ? task : null),
     config: async (repoPath) =>
       repoPath === '/r/app'
-        ? config(o.run ?? { dev: 'npm run dev' })
+        ? {
+            ...config(o.run ?? { dev: 'npm run dev' }),
+            ...(o.refusal ? { refusal: o.refusal } : {}),
+          }
         : { ...config({ serve: 'dotnet run' }), setup: ['dotnet restore'] },
     openTab: async (taskId, spec, attach) => {
       if (o.failOpen) throw new Error(o.failOpen);
@@ -355,6 +360,28 @@ describe('RunHub setup in another workspace', () => {
       workspaceId: 'home',
       setupCommands: ['npm ci'],
     });
+  });
+});
+
+describe('RunHub: a repository whose commands wait for a yes', () => {
+  const SENTENCE =
+    "app's commands changed in the project. A person must accept them in Shellie first.";
+  it('refuses every name with the sentence and exit 1, and starts nothing', async () => {
+    const { hub, tabs, run } = setup({ refusal: SENTENCE });
+    expect(await hub.names('task-1')).toEqual([]);
+    for (const name of ['dev', 'setup', 'deploy']) {
+      const r = run(name);
+      expect(await r.done).toBe(1);
+      expect(r.text()).toBe(`${SENTENCE}\n`);
+    }
+    expect(tabs).toEqual([]);
+  });
+  it("another workspace's repository is not held back by it", async () => {
+    const { hub } = setup({ refusal: SENTENCE });
+    expect(await hub.names('task-1', path.join(OTHER, 'src'))).toEqual([
+      'serve',
+      'setup',
+    ]);
   });
 });
 

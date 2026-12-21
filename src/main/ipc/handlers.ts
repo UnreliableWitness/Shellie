@@ -159,6 +159,13 @@ import {
 } from '../../shared/setupSummary';
 import type { EffectiveConfig } from '../services/effectiveConfig';
 import {
+  agentRefusalOf,
+  commandsFor as gatedCommands,
+  refusesAgents,
+  runnableOf,
+  setupWaitOf,
+} from '../services/commandsFor';
+import {
   activeHome,
   activeWorkspaces,
   hasNoRepo,
@@ -904,6 +911,19 @@ export function createHandlers(s: Services): Handlers {
     s.broadcast('connections:changed', s.connections.list());
   const discovery = new DiscoveryHold();
   const statusRuns = new Map<string, Promise<SecretsStatus>>();
+  /**
+   * The repository's config with setup, run and apm as they may run on this computer (the commands gate): every
+   * reader that runs them takes them from here, never from `loadConfig` alone.
+   */
+  const commandsFor = (repo: Repo, opts?: { lenient?: boolean }) =>
+    gatedCommands(
+      repo,
+      {
+        loadConfig: (p, o) => s.loadConfig(p, o),
+        accept: (id, commands) => s.repos.acceptCommands(id, commands),
+      },
+      opts,
+    );
   const copyOf = (repoPath: string) =>
     s
       .loadConfig(repoPath)
@@ -2452,7 +2472,15 @@ export function createHandlers(s: Services): Handlers {
             .map((d) => d.id),
         };
       },
-      config: (repoPath) => s.loadConfig(repoPath),
+      config: async (repoPath) => {
+        const repo = s.repos.list().find((r) => samePath(r.path, repoPath));
+        if (!repo) return s.loadConfig(repoPath);
+        // An agent asking by name never acts on commands a person has not accepted, old ones included.
+        const { config, gate } = await commandsFor(repo);
+        return refusesAgents(gate)
+          ? { ...config, refusal: agentRefusalOf(repo.name) }
+          : config;
+      },
       openTab: openRunTab,
       kill: (id) => void stopTab(id),
       // The agent reads what comes back masked: it never sees a value, so no notice and no Production pause.
@@ -2731,12 +2759,16 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /** The other repos a reopen makes again, each with its own .shellie.yml copies and setup commands. */
-  const extraRestores = async (task: Task): Promise<ExtraRestore[]> => {
+  const extraRestores = async (
+    task: Task,
+    waits: string[],
+  ): Promise<ExtraRestore[]> => {
     const out: ExtraRestore[] = [];
     for (const w of task.extraWorkspaces) {
       if (w.dropped || w.reopen === null) continue;
       const repo = s.repos.get(w.repoId);
-      const config = await s.loadConfig(repo.path);
+      const { config, gate } = await commandsFor(repo);
+      if (gate.state === 'never') waits.push(setupWaitOf(repo.name));
       out.push({
         workspaceId: w.id,
         repoId: repo.id,
@@ -3093,8 +3125,8 @@ export function createHandlers(s: Services): Handlers {
     const reopening = isReopening(task);
     const startSettings = startSettingsFor(task, repo);
     // Side by side, so Start waits for the slowest read and not for all of them.
-    const [config, details, read, repositories] = await Promise.all([
-      s.loadConfig(repo.path),
+    const [{ config, gate }, details, read, repositories] = await Promise.all([
+      commandsFor(repo),
       workItemDetails(task, repo),
       reopening ? undefined : startRead(task, repo, startSettings),
       listing,
@@ -3114,6 +3146,12 @@ export function createHandlers(s: Services): Handlers {
       }),
     );
     const updateDetail = read?.detail;
+    // The repositories whose page commands nobody accepted here: setup says so, and runs none of them.
+    const homeRuns = !(reopening && task.reopen === null);
+    const commands = runnableOf(gate, config, task.setup.commands);
+    const waits =
+      homeRuns && gate.state === 'never' ? [setupWaitOf(repo.name)] : [];
+    const restores = reopening ? await extraRestores(task, waits) : undefined;
     const taskMdOf = (d: ItemDetails | undefined = details) =>
       renderTaskMd(task, repoPaths, d, repositories);
     const plan: SetupPlan = {
@@ -3125,10 +3163,10 @@ export function createHandlers(s: Services): Handlers {
       baseRef: task.baseRef,
       copy: task.setup.copy ? config.copy : [],
       copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
-      commands: task.setup.commands,
+      commands,
       cloneNodeModules:
         Boolean(s.platform.cloneDir) &&
-        task.setup.commands.some((c) => c.trim() === 'npm ci'),
+        commands.some((c) => c.trim() === 'npm ci'),
       apmTargets: hasApm
         ? config.apm
           ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
@@ -3158,9 +3196,10 @@ export function createHandlers(s: Services): Handlers {
         ? {
             // Only workspaces Reopen marked are made again; the home's mark is absent when dropped or kept.
             skipHome: task.reopen === null,
-            extraRestores: await extraRestores(task),
+            extraRestores: restores,
           }
         : {}),
+      ...(waits.length > 0 ? { commandsWait: waits } : {}),
       ...(brainOfTask ? { brain: brainOfTask } : {}),
     };
     return read ? { plan, read } : { plan };
@@ -3529,6 +3568,12 @@ export function createHandlers(s: Services): Handlers {
       const why = useRefusal(task, target);
       if (why) refuse(why);
     }
+    // An agent never sets up a repository whose commands wait for a person's yes, not even with the old ones.
+    if (
+      via === 'agent' &&
+      refusesAgents((await commandsFor(s.repos.get(target.repoId))).gate)
+    )
+      refuse(agentRefusalOf(target.name));
     if (signal?.aborted) throw new Error('Cancelled');
     // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
     if (inFlight.has(taskId))
@@ -3537,6 +3582,15 @@ export function createHandlers(s: Services): Handlers {
     try {
       const made = await makeUsed(taskId, target, repos, out, have ?? null);
       outcome('made');
+      // The button has no setup page of its own to say it on.
+      const { gate } = await commandsFor(s.repos.get(target.repoId)).catch(
+        () => ({ gate: null }),
+      );
+      if (via === 'button' && gate?.state === 'never')
+        s.broadcast('notice', {
+          level: 'warn',
+          message: setupWaitOf(target.name),
+        });
       return made;
     } catch (e) {
       outcome('failed');
@@ -3566,7 +3620,7 @@ export function createHandlers(s: Services): Handlers {
     const task = taskById(taskId);
     const taskFolder = task.taskFolder!;
     const repo = s.repos.get(target.repoId);
-    const config = await s.loadConfig(repo.path);
+    const { config } = await commandsFor(repo);
     const promote = !resume && hasNoRepo(task);
     const isHome = promote || resume?.id === HOME_ID;
     let worktreePath: string;
@@ -5424,10 +5478,10 @@ export function createHandlers(s: Services): Handlers {
       const repo = s.repos.get(repoId).configFound
         ? s.repos.get(repoId)
         : await s.repos.refresh(repoId);
-      const { sources, file, fileError, ...config } = await s.loadConfig(
-        repo.path,
-        { lenient: true },
-      );
+      // New task, quick start, the run tabs and the palette offer only the commands that may run here.
+      const { sources, file, fileError, ...config } = (
+        await commandsFor(repo, { lenient: true })
+      ).config;
       return {
         config,
         worktreeRoot: worktreeRoot(repo.path),
@@ -5513,15 +5567,20 @@ export function createHandlers(s: Services): Handlers {
       if (reserved) keys.push(reserved.key);
       for (const k of keys) creating.add(k);
       let summary: SetupSummary | null = null;
+      // A config that cannot be read keeps what New task sent: the setup plan goes through the gate again.
+      let commands = input.commands;
       try {
-        const config = await s.loadConfig(repo.path, { lenient: true });
+        const { config, gate } = await commandsFor(repo, { lenient: true });
+        // From the page: only commands that may run here, whatever a stale screen sent.
+        if (gate.state !== 'file')
+          commands = commands.filter((c) => config.setup.includes(c));
         summary = buildSetupSummary({
           repoId: repo.id,
           branch,
           base: input.baseRef,
           config,
           copy: input.copy,
-          commands: input.commands,
+          commands,
           tabs: setupTabLabels(input, s.platform.shellLabel),
           agents: setupAgents(input),
           workItem: input.workItem,
@@ -5543,7 +5602,7 @@ export function createHandlers(s: Services): Handlers {
         worktreePath,
         baseRef: input.baseRef,
         copy: input.copy,
-        commands: input.commands,
+        commands,
         summary,
         connectionId: taskFolder ? connectionId : repo.connectionId,
         environment,
@@ -6650,6 +6709,11 @@ export function createHandlers(s: Services): Handlers {
     'repos:createConfigFile': async (repoId) => {
       const repo = await s.repos.refresh(repoId);
       const effective = await s.loadConfig(repo.path, { lenient: true });
+      // Written to the file, the page's commands would count as this computer's own and be accepted unseen.
+      if (effective.fromPage)
+        throw new Error(
+          `${repo.name}'s settings are in the project. Shellie does not read .shellie.yml for it.`,
+        );
       const text = configDiffYaml(
         effective,
         await shellieDefaults(repo.path, false, s.git),
