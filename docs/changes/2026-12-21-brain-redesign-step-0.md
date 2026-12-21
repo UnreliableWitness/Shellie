@@ -22,8 +22,13 @@ Date: 2026-12-21. Spec: `docs/superpowers/specs/2026-12-21-brain-redesign-design
 - On a shared brain any member can choose the first wiki, as `brain:update` allowed already. It is then read on the keeper's computer only: read here, the keeper's own refresh
   would find nothing new and "Sync after a refresh" would never run for the first copy.
 
+## Verified
+
+- `npm run typecheck`, `npm run lint`, the full `npm test`. A fresh reviewer read the change; its six findings are fixed, the main one being that an archived brain would have started its queue by itself.
+- In the dev app on a scratch copy of the demo brain (macOS, stand-in agents, a made-up connection): the panel without a connection, and with one whose wikis cannot be read, at 1440 × 900 light and 960 × 600 dark.
+
 ## Known gaps
 
 - Changing or removing a wiki that is set, and renaming a brain, come with step 5 of the redesign.
 - The queue is kept in memory: a restart while paused still loses it (the passes and the shared brains' pick-up find most of it again).
-- Not run for real: a queue left paused over a real midnight; Windows.
+- Not run for real: following a real wiki from this panel (the list is the create form's own), a queue left paused over a real midnight; Windows.
