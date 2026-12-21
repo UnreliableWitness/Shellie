@@ -64,6 +64,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
+import { neededLocalFiles } from './main/projects/localFiles';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import {
   PagesShare,
@@ -306,6 +307,7 @@ import {
 import { schemeOf } from './shared/theme';
 import { TITLE_BAR_HEIGHT, titleBarKind } from './shared/titleBar';
 import { errorMessage } from './shared/errors';
+import { visibleText } from './shared/visibleText';
 import { HtmlViews, serveView, VIEW_SCHEME } from './main/htmlView';
 import { applyProjectScopeMigration } from './main/migrate/projectScope';
 import { migrateOnboarding } from './main/onboardingMigration';
@@ -2004,6 +2006,8 @@ async function boot(): Promise<void> {
         },
         { lenient: true },
       );
+    const copyListOf = async (folder: string) =>
+      (await loadEffectiveConfig(folder, configDeps)).copy;
     /** A person's yes or a page's settings, stored; every screen that shows or runs the commands reads them again. */
     const settingsChanged = () => broadcast('repos:changed', repos.list());
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
@@ -2060,6 +2064,20 @@ async function boot(): Promise<void> {
         const { state } = (await gatedCommands(repo, async () => pages)).gate;
         return state === 'waiting' || state === 'never' ? state : null;
       },
+      localFiles: async (repo, brainId, pages) => {
+        if (
+          !repo.managed ||
+          repo.removing ||
+          !repo.connectionId ||
+          brainOfConnection(repo.connectionId)?.id !== brainId
+        )
+          return [];
+        const { copy } = await loadEffectiveConfig(repo.path, {
+          ...configDeps,
+          pageSettings: settingsFrom(async () => pages),
+        });
+        return neededLocalFiles(repo, copy);
+      },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
@@ -2113,6 +2131,7 @@ async function boot(): Promise<void> {
           remoteUrl: registeredRemoteUrl,
           dreams: (repo) => dreamApi.holding(repo),
           busy: (repo) => repoBusy(repo),
+          copySources: (folder) => copyListOf(folder).catch(() => []),
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
@@ -2140,6 +2159,24 @@ async function boot(): Promise<void> {
           gated: (repo) => gatedCommands(repo),
           shown: (repo) => gatedCommands(repo, shownPages.read),
           accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
+          changed: settingsChanged,
+        },
+        localFiles: {
+          repo: (id) => repos.find(id),
+          copy: (repo) => copyListOf(repo.path),
+          pick: async ({ kind, entry, name, from }) => {
+            const words = `Choose the ${kind} ${visibleText(entry)} for ${name}`;
+            const r = await dialog.showOpenDialog({
+              title: words,
+              message: words,
+              ...(from && existsSync(from) ? { defaultPath: from } : {}),
+              properties: [
+                kind === 'folder' ? 'openDirectory' : 'openFile',
+                'showHiddenFiles',
+              ],
+            });
+            return r.canceled ? null : (r.filePaths[0] ?? null);
+          },
           changed: settingsChanged,
         },
         reportBrainOf: (connectionId, brainId) =>

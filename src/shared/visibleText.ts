@@ -39,5 +39,12 @@ export function visibleParts(text: string): VisiblePart[] {
   return out;
 }
 
+/** `text` on one line, for a sentence: hidden characters by their number, a line break as its mark. */
+export const visibleText = (text: string): string =>
+  visibleParts(text)
+    .map((p) => p.text)
+    .join('')
+    .replace(/\n/g, '');
+
 /** Whether the text holds a character a person cannot see. */
 export const hasHidden = (text: string): boolean => [...text].some(isHidden);

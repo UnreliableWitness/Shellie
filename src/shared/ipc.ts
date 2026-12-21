@@ -256,7 +256,13 @@ export type Channels = {
      * `fork`: the folder's address, when it looks like a fork of the repository; call again with `acceptFork` set to
      * it to use the folder anyway (main accepts only while the folder still has that address).
      */
-    result: { ok: true } | { ok: false; reason: string; fork?: string };
+    result:
+      | {
+          ok: true;
+          /** The local files Shellie kept for its own copy, and where they stay. */
+          kept?: { folder: string; files: string[] };
+        }
+      | { ok: false; reason: string; fork?: string };
   };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
   'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
@@ -1336,6 +1342,15 @@ export type Channels = {
   'project:acceptCommands': {
     args: [repoId: string, seen: ShownCommands];
     result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * Asks the person for the file or folder of a `copy` entry a repository Shellie keeps still needs, and keeps a copy of
+   * it on this computer for the repository's tasks. Main opens the picker and reads the choice: no path or content
+   * reaches the window. Null when cancelled; `links`: the links inside a chosen folder that were left out.
+   */
+  'project:chooseLocalFile': {
+    args: [repoId: string, entry: string, kind: 'file' | 'folder'];
+    result: { ok: true; links: number } | { ok: false; reason: string } | null;
   };
   /** Where each repository asked for since the app started is, by identity. */
   'project:fetchStates': {

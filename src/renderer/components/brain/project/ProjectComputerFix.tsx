@@ -4,6 +4,8 @@ import { isUnderWay, type FetchState } from '../../../../shared/projectFetch';
 import { KNOWN_TOOLS } from '../../../../shared/projectNeeds';
 import { repositoryDisplayName } from '../../../../shared/projectPages';
 import type { ReportFix, ReportLine } from '../../../../shared/projectReport';
+import { plural } from '../../../../shared/text';
+import { visibleText } from '../../../../shared/visibleText';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { connectionSection } from '../../GitAuthNotice';
@@ -96,6 +98,80 @@ function ForkQuestion({
         }
       >
         Add the folder that has the address of {name}
+      </button>
+      {error && (
+        <span className="brain-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The file or folder a repository's tasks copy, chosen in the system's picker (main opens it and keeps the copy).
+ * Shellie guesses which of the two it is, so the other is offered too.
+ */
+function LocalFileChoice({
+  line,
+  fix,
+}: {
+  line: ReportLine;
+  fix: Extract<ReportFix, { kind: 'choose-file' }>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [links, setLinks] = useState<number | null>(null);
+  const choose = async (kind: 'file' | 'folder') => {
+    counted('choose-file');
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api().invoke(
+        'project:chooseLocalFile',
+        fix.repoId,
+        fix.entry,
+        kind,
+      );
+      if (r?.ok) setLinks(r.links);
+      else if (r) setError(r.reason);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Until main's next report, which no longer has the line.
+  if (links !== null)
+    return (
+      <div className="setup-line-fix small muted" role="status">
+        Kept on this computer.
+        {links > 0 &&
+          ` ${plural(links, 'link', 'links')} in it ${links === 1 ? 'was' : 'were'} left out.`}
+      </div>
+    );
+  const guess = fix.folder ? 'folder' : 'file';
+  const other = fix.folder ? 'file' : 'folder';
+  const what = `${visibleText(fix.entry)} for ${line.repository ?? 'the repository'}`;
+  return (
+    <div className="setup-line-fix small">
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        aria-label={`Choose the ${guess} ${what}`}
+        onClick={() => void choose(guess)}
+      >
+        Choose the {guess}
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={busy}
+        aria-label={`It is a ${other}: choose ${what}`}
+        onClick={() => void choose(other)}
+      >
+        It is a {other}
       </button>
       {error && (
         <span className="brain-error" role="alert">
@@ -262,6 +338,11 @@ export function useLineFix(
             onClose={() => setReviewing(false)}
           />
         ) : null,
+      };
+    case 'choose-file':
+      return {
+        action: null,
+        below: <LocalFileChoice line={line} fix={fix} />,
       };
     case 'confirm-fork':
       return {

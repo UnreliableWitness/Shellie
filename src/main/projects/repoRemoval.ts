@@ -13,8 +13,9 @@ import { activeWorkspaces, usesRepo } from '../../shared/workspaces';
 import { removeTree } from '../fsRetry';
 import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
+import { keptFiles, localFilesOf, removeKept } from './localFiles';
 import { isInsideWorkspaces } from './projectFolder';
-import { workAtRisk, type ShownWork } from './workAtRisk';
+import { seenRefusal, workAtRisk, type ShownWork } from './workAtRisk';
 
 export type RemovalDeps = {
   /** The data folder: only a folder inside `<root>/workspaces` is ever deleted. */
@@ -93,6 +94,30 @@ export const removalWork = (d: RemovalDeps, repo: Repo) =>
     return null;
   });
 
+/** The local files kept for `repo`, by path; none for an own folder. */
+export const removalFiles = async (
+  repo: Pick<Repo, 'managed' | 'path'>,
+): Promise<string[]> => {
+  const local = localFilesOf(repo);
+  return local ? keptFiles(local) : [];
+};
+
+/** Why a confirmed removal must not go on: the question (`seen`) did not show all it would lose now; else null. */
+export async function removalSeenRefusal(
+  d: RemovalDeps,
+  repo: Repo,
+  shown: ShownWork,
+  seen: string | undefined,
+): Promise<string | null> {
+  const key = `remove:${repo.id}`;
+  const refusal = seenRefusal(shown.get(seen, key), await removalWork(d, repo));
+  if (refusal) return refusal;
+  const files = shown.files(seen, key);
+  return (await removalFiles(repo)).some((f) => !files.includes(f))
+    ? `Shellie keeps more local files for ${repo.name} than it showed. Look at it again.`
+    : null;
+}
+
 /** What removing `repo` would do and lose, and what refuses it now; what is shown is remembered in `shown`. Reads only. */
 export async function removalCheck(
   d: RemovalDeps,
@@ -108,6 +133,8 @@ export async function removalCheck(
       work: null,
       seen: shown.remember(key, null),
     };
+  const files = await removalFiles(repo);
+  const localFiles = files.length > 0 && { localFiles: files };
   // A removal that stopped half way: part of the folder is gone, so git cannot say what is in it.
   if (repo.removing)
     return {
@@ -115,7 +142,8 @@ export async function removalCheck(
       refusal,
       work: null,
       unfinished: true,
-      seen: shown.remember(key, null),
+      ...localFiles,
+      seen: shown.remember(key, null, files),
     };
   const work = await removalWork(d, repo);
   return {
@@ -123,7 +151,8 @@ export async function removalCheck(
     refusal,
     work,
     ...(work === null && { unreadable: true }),
-    seen: shown.remember(key, work),
+    ...localFiles,
+    seen: shown.remember(key, work, files),
   };
 }
 
@@ -148,4 +177,16 @@ export async function removeWorktreeFolder(
   const realRoot = await fs.realpath(root).catch(() => root);
   if (!isInsideWorkspaces(realRoot, real)) throw outside;
   await removeTree(real);
+}
+
+/** Deletes the local files kept for a clone (`localFilesOf`), only inside the workspaces folder. */
+export async function removeLocalFiles(
+  root: string,
+  repo: Pick<Repo, 'managed' | 'path'>,
+): Promise<void> {
+  const local = localFilesOf(repo);
+  if (!local) return;
+  const realRoot = await fs.realpath(root).catch(() => root);
+  if (isInsideWorkspaces(root, local) || isInsideWorkspaces(realRoot, local))
+    await removeKept(local);
 }

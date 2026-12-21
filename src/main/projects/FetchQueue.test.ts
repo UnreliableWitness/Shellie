@@ -570,6 +570,18 @@ describe('FetchQueue', () => {
     expect(names(t.calls)).toEqual(['acme-api', 'acme-web', 'first']);
   });
 
+  it('a name whose local files another repository left is taken, so they never go to this one', async () => {
+    const t = setup();
+    await t.queue.start();
+    await t.queue.fetch('a', [item('first')]);
+    mkdirSync(path.join(t.root, 'workspaces', 'project-a', 'local', 'api'), {
+      recursive: true,
+    });
+    await t.queue.fetch('a', [item('api')]);
+    await until(() => expect(t.calls).toHaveLength(2));
+    expect(names(t.calls)).toEqual(['acme-api', 'first']);
+  });
+
   it('keeps the note of a fetch that says how it went', async () => {
     const t = setup();
     await t.queue.start();

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
+import { fileNames } from '../../../../shared/workAtRisk';
 import { api } from '../../../api';
 import { trackBrain } from '../brainActions';
 
@@ -17,7 +18,7 @@ export function UseAnotherFolder({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   /** A folder that looks like a fork: asked about, and used when the person says so. */
   const [fork, setFork] = useState<{ folder: string; identity: string } | null>(
     null,
@@ -31,7 +32,14 @@ export function UseAnotherFolder({
     );
     trackBrain(r.ok ? 'use-folder' : 'use-folder-refused');
     setFork(null);
-    if (r.ok) setDone(true);
+    if (r.ok)
+      setDone(
+        `${name} now uses that folder.${
+          r.kept
+            ? ` The local files Shellie kept for its own copy (${fileNames(r.kept.files)}) stay in ${r.kept.folder}.`
+            : ''
+        }`,
+      );
     else {
       setError(r.reason);
       if (r.fork) setFork({ folder, identity: r.fork });
@@ -40,7 +48,7 @@ export function UseAnotherFolder({
   const pick = async () => {
     setBusy(true);
     setError(null);
-    setDone(false);
+    setDone(null);
     setFork(null);
     try {
       const folder = await api().invoke('repos:pickFolder');
@@ -79,7 +87,7 @@ export function UseAnotherFolder({
           Use it anyway
         </button>
       )}
-      {done && <span className="muted">{name} now uses that folder.</span>}
+      {done && <span className="muted">{done}</span>}
       {error && (
         <span className="brain-error" role="alert">
           {error}

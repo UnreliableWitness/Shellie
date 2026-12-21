@@ -49,9 +49,28 @@ export type RemovalCheck = {
   unreadable?: boolean;
   /** An earlier removal stopped half way (a file was in use): Remove finishes it. */
   unfinished?: boolean;
+  /** The local files Shellie keeps for its clone, by path: deleted with it. Absent when nothing is deleted or kept. */
+  localFiles?: string[];
   /** What was shown, for `repos:remove`: main refuses when it then finds more than this. */
   seen: string;
 };
+
+/** How many local files are named. */
+const FILES_SHOWN = 5;
+
+/** The first few file names, and how many more there are. */
+export function fileNames(files: readonly string[]): string {
+  const more = files.length - FILES_SHOWN;
+  return `${files.slice(0, FILES_SHOWN).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** The local files a removal deletes, in one sentence; null when there are none. */
+export const localFilesWords = (
+  files: readonly string[] | undefined,
+): string | null =>
+  files?.length
+    ? `The local files Shellie keeps for it are deleted too: ${fileNames(files)}.`
+    : null;
 
 /** What "Let Shellie keep it" would do with an own folder. */
 export type KeepCheck = {

@@ -109,6 +109,23 @@ export function opencodeEditPermission(
   return edit;
 }
 
+/** Claude Code deny rules for everything in a folder (absolute): `Read` on it, and the print commands. */
+export function folderDenyRules(folder: string): string[] {
+  const shown = posix(bare(folder));
+  return [
+    `Read(/${gitignoreEscape(shown)}/**)`,
+    ...PRINTERS.map((c) => `Bash(${c} ${quoted(`${shown}/*`)}:*)`),
+  ];
+}
+
+/** OpenCode `bash` entries for the same folder. */
+export const opencodeFolderBash = (folder: string): string[] =>
+  PRINTERS.map((c) => {
+    const inside = `${bare(folder).replace(/\\/g, '/')}/*`;
+    // The closing quote is part of what the star matches.
+    return /\s/.test(inside) ? `${c} "${inside}` : `${c} ${inside}`;
+  });
+
 /** A `copy:` entry of a repository's `.shellie.yml`; `dir` when it is a folder. */
 export type CopyEntry = { path: string; dir: boolean };
 

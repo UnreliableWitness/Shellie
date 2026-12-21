@@ -135,6 +135,7 @@ type Setup = {
   bots?: Record<string, BotHere>;
   recheck?: (id: string) => Promise<SetupReport>;
   commands?: ProjectReportDeps['commandsWait'];
+  localFiles?: ProjectReportDeps['localFiles'];
   outputs?: Outputs;
   brain?: { id: string; path: string; connectionId: string } | null;
 };
@@ -179,6 +180,7 @@ function deps(s: Setup = {}) {
     bots: vi.fn(async () => s.bots ?? {}),
     ...(s.recheck && { recheckSetup: s.recheck }),
     ...(s.commands && { commandsWait: s.commands }),
+    ...(s.localFiles && { localFiles: s.localFiles }),
     tools: {
       run,
       platform: fakePlatform,
@@ -2083,6 +2085,84 @@ describe('reportsHear', () => {
     expect(r.changedAll).toHaveBeenCalledTimes(2);
     expect(r.setupChanged).toHaveBeenCalledWith(setupWith());
     expect(r.botsChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the local files a repository still needs', () => {
+  const linesOf = async (localFiles: ProjectReportDeps['localFiles']) => {
+    const api = await folder('api');
+    const { d } = deps({
+      repos: [repo({ id: 'r1', path: api, managed: true })],
+      remotes: { api: `${API}.git` },
+      localFiles,
+    });
+    const r = await buildProjectReport(d, BRAIN);
+    return r!.lines.filter((l) => l.about === 'local-file');
+  };
+
+  it('has a line per missing file or folder, each with its choice', async () => {
+    const lines = await linesOf(async () => [
+      { entry: '.env', state: 'missing', folder: false },
+      { entry: 'certs', state: 'missing', folder: true },
+    ]);
+    expect(lines).toEqual([
+      {
+        id: 'local-file:r1:.env',
+        about: 'local-file',
+        repository: 'api',
+        identity: API_ID,
+        repoIds: ['r1'],
+        state: 'missing',
+        text: 'api needs .env: choose the file',
+        fix: {
+          kind: 'choose-file',
+          repoId: 'r1',
+          entry: '.env',
+          folder: false,
+        },
+      },
+      expect.objectContaining({
+        text: 'api needs certs: choose the folder',
+        fix: {
+          kind: 'choose-file',
+          repoId: 'r1',
+          entry: 'certs',
+          folder: true,
+        },
+      }),
+    ]);
+  });
+
+  it('says what cannot be kept, with no way to choose it, and shows hidden characters', async () => {
+    const lines = await linesOf(async () => [
+      { entry: '../\u202Ex', state: 'outside', folder: false },
+      { entry: 'conf', state: 'link', folder: true },
+    ]);
+    expect(lines.map((l) => [l.state, l.text, l.fix])).toEqual([
+      [
+        'refused',
+        'api needs ../<U+202E>x, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of api.',
+        null,
+      ],
+      [
+        'refused',
+        'api needs conf, but a link is in its place and Shellie does not follow it. Remove the link.',
+        null,
+      ],
+    ]);
+  });
+
+  it('says when it could not be checked', async () => {
+    expect(
+      await linesOf(async () => {
+        throw new Error('broken');
+      }),
+    ).toMatchObject([
+      {
+        state: 'unknown',
+        text: 'Which local files api needs could not be checked.',
+      },
+    ]);
   });
 });
 

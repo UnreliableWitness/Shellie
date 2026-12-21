@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -693,6 +694,143 @@ describe('handlers: shellie use and the commands gate', () => {
       await hx.terminals.killAllForTask(t.id);
     },
   );
+});
+
+describe('handlers: the local files of a clone Shellie keeps', () => {
+  /** The api repository as Shellie's own clone, its `.env` kept in the project's local folder. */
+  async function clonedApi() {
+    const u = await useSetup();
+    await u.hx.h['repos:remove'](u.apiRepo.id);
+    const project = path.join(u.root, 'workspaces', 'shellie');
+    const repos = path.join(project, 'repos');
+    mkdirSync(repos, { recursive: true });
+    git(
+      repos,
+      'clone',
+      '-q',
+      path.join(path.dirname(u.api), 'origin.git'),
+      'api',
+    );
+    const clone = path.join(repos, 'api');
+    const apiRepo = await u.hx.services.repos.addManaged(clone, u.c.id);
+    await u.hx.services.repos.setWorkItemOnStart(apiRepo.id, {
+      moveToInProgress: false,
+      assignToMe: false,
+      stateOverrides: {},
+    });
+    const local = path.join(project, 'local', 'api');
+    mkdirSync(local, { recursive: true });
+    writeFileSync(path.join(local, '.env'), 'KEPT=1');
+    return { ...u, apiRepo, clone, local };
+  }
+
+  it('a task in it, its use and its reopen all copy from there', async () => {
+    const { hx, apiRepo, create, use, task } = await clonedApi();
+    const envIn = (folder: string) =>
+      readFileSync(path.join(folder, '.env'), 'utf8');
+    const home = await create({ repoId: apiRepo.id });
+    expect(envIn(home.worktreePath)).toBe('KEPT=1');
+    await hx.terminals.killAllForTask(home.id);
+    const t = await create({ branch: 'feature/other' });
+    const { path: wt } = await use(t.id, 'api').run;
+    expect(envIn(wt)).toBe('KEPT=1');
+    // Finished with work on the branch, then reopened.
+    commitFile(t.worktreePath, 'home.txt', 'a\n');
+    commitFile(wt, 'work.txt', 'a\n');
+    await hx.terminals.killAllForTask(t.id);
+    await hx.h['tasks:finish'](t.id, {
+      closeTerminals: true,
+      removeWorktree: true,
+      deleteBranch: false,
+      confirmDiscardUnsaved: true,
+      workspaces: [
+        { workspaceId: 'home', action: 'keep' },
+        { workspaceId: task(t.id).extraWorkspaces[0].id, action: 'keep' },
+      ],
+    });
+    expect(existsSync(wt)).toBe(false);
+    const done = hx.setupDone();
+    await hx.h['tasks:reopen'](t.id);
+    expect((await done).ok).toBe(true);
+    expect(envIn(wt)).toBe('KEPT=1');
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('Settings and the secrets status read the kept files, not the clone', async () => {
+    const { hx, apiRepo, clone, local } = await clonedApi();
+    const entry = async () =>
+      (await hx.h['repos:copyEntries'](apiRepo.id)).entries[0];
+    expect(await entry()).toMatchObject({ path: '.env', size: 6 });
+    await hx.services.secrets.save({
+      scope: { repoId: apiRepo.id },
+      name: 'KEPT',
+      givenTo: ['run'],
+      values: { development: { value: 'a-stored-value' } },
+    });
+    expect((await hx.h['secrets:status'](apiRepo.id)).reasons).toContainEqual({
+      kind: 'copy',
+      files: ['.env'],
+      count: 1,
+    });
+    expect(await entry()).toMatchObject({ path: '.env', state: 'notIgnored' });
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), '.env\n');
+    expect(await entry()).toMatchObject({ state: 'holdsSecrets' });
+    rmSync(path.join(local, '.env'));
+    expect(await entry()).toMatchObject({ path: '.env', state: 'missing' });
+  });
+
+  it('the removal question names them, refuses new ones, and deletes them once confirmed', async () => {
+    const { hx, apiRepo, clone, local } = await clonedApi();
+    const first = await hx.h['repos:removeCheck'](apiRepo.id);
+    expect(first.localFiles).toEqual(['.env']);
+    writeFileSync(path.join(local, 'later.pem'), 'x');
+    await expect(
+      hx.h['repos:remove'](apiRepo.id, {
+        deleteFolder: true,
+        seen: first.seen,
+      }),
+    ).rejects.toThrow(
+      'Shellie keeps more local files for api than it showed. Look at it again.',
+    );
+    expect(existsSync(path.join(local, '.env'))).toBe(true);
+    const { seen } = await hx.h['repos:removeCheck'](apiRepo.id);
+    await hx.h['repos:remove'](apiRepo.id, { deleteFolder: true, seen });
+    expect(existsSync(clone)).toBe(false);
+    expect(existsSync(local)).toBe(false);
+  });
+
+  it('names the ignored files the project page lists, not the ones .shellie.yml does', async () => {
+    const { hx, apiRepo, clone } = await clonedApi();
+    hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => hx.services.repos.list(),
+          tasks: () => hx.store.state.tasks,
+          pageSettings: () => ({ copyFiles: ['app.local'] }),
+        },
+        opts,
+      );
+    writeFileSync(path.join(clone, '.git', 'info', 'exclude'), 'app.*\n');
+    writeFileSync(path.join(clone, 'app.local'), 'x');
+    const { work } = await hx.h['repos:removeCheck'](apiRepo.id);
+    expect(work?.ignored.names).toEqual(['app.local']);
+  });
+
+  it('Use another folder leaves them, and says where they are', async () => {
+    const { hx, api, apiRepo, clone, local } = await clonedApi();
+    for (const folder of [api, clone])
+      git(folder, 'remote', 'set-url', 'origin', 'https://github.com/acme/api');
+    expect(await hx.h['repos:usePath'](apiRepo.id, api)).toEqual({
+      ok: true,
+      kept: { folder: local, files: ['.env'] },
+    });
+    expect(existsSync(path.join(local, '.env'))).toBe(true);
+    // An own folder has none.
+    expect(
+      (await hx.h['repos:removeCheck'](apiRepo.id)).localFiles,
+    ).toBeUndefined();
+  });
 });
 
 describe('handlers: the project repositories for the window', () => {

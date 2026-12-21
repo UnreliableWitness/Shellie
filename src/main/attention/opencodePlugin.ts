@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { BRAIN_AGENT } from '../../shared/brainAgent';
 import { isRecord } from '../../shared/guards';
-import { opencodeEditPermission, opencodePermission } from '../secrets/deny';
+import {
+  opencodeEditPermission,
+  opencodeFolderBash,
+  opencodePermission,
+} from '../secrets/deny';
 
 /**
  * The OpenCode plugin Shellie writes to `<userData>/opencode/shellie-attention.js` and loads through
@@ -130,8 +134,15 @@ function withBrain(
   };
 }
 
-/** A task-folder task's folders: those its agents may read, and those they may not edit. */
-export type OpencodeFolders = { read: string[]; denyEdit: string[] };
+/**
+ * A task-folder task's folders: those its agents may read, those they may not edit, and those they may not read
+ * (Shellie's local files, wherever an allowed folder holds them).
+ */
+export type OpencodeFolders = {
+  read: string[];
+  denyEdit: string[];
+  denyRead?: string[];
+};
 
 /**
  * `permission` with a task folder's folders readable from outside the project, and edit denied in `denyEdit` as the
@@ -158,12 +169,33 @@ function withFolders(
       ...Object.keys(opencodeEditPermission(denied)),
     ]),
   ];
+  const secret = folders.denyRead ?? [];
+  // From the tab's folder, as OpenCode matches `edit`, and absolute, as it matches a file outside the project.
+  const readGlobs = [
+    ...new Set([
+      ...secret.flatMap((d) =>
+        worktrees.map((w) => `${slashes(pathFor(d).relative(w, d))}/**`),
+      ),
+      ...secret.map(glob),
+    ]),
+  ];
+  const denyAll = (rules: unknown, patternsToDeny: string[]) =>
+    patternsToDeny.reduce<unknown>((r, g) => last(r, g, 'deny'), rules);
   return {
     ...permission,
-    external_directory: folders.read.reduce<unknown>(
-      (rules, d) => last(rules, glob(d), 'allow'),
-      permission.external_directory,
+    external_directory: denyAll(
+      folders.read.reduce<unknown>(
+        (rules, d) => last(rules, glob(d), 'allow'),
+        permission.external_directory,
+      ),
+      secret.map(glob),
     ),
+    ...(secret.length
+      ? {
+          read: denyAll(permission.read, readGlobs),
+          bash: denyAll(permission.bash, secret.flatMap(opencodeFolderBash)),
+        }
+      : {}),
     ...(editGlobs.length
       ? {
           edit: editGlobs.reduce<unknown>(

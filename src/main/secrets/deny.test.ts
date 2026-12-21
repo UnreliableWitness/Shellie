@@ -4,12 +4,25 @@ import {
   denyRulesFor,
   denyTargets,
   editDenyRulesFor,
+  folderDenyRules,
   inWorktree,
   opencodeEditPermission,
   opencodePermission,
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
 } from './deny';
+
+describe('folderDenyRules', () => {
+  it('keeps Claude from everything in a folder, also printed', () => {
+    expect(folderDenyRules('/data/My App/local')).toEqual([
+      'Read(//data/My App/local/**)',
+      'Bash(cat "/data/My App/local/*":*)',
+      'Bash(type "/data/My App/local/*":*)',
+      'Bash(Get-Content "/data/My App/local/*":*)',
+    ]);
+    expect(folderDenyRules('C:\\d\\local')[0]).toBe('Read(//c/d/local/**)');
+  });
+});
 
 describe('denyTargets', () => {
   it('lists untracked files once, each secrets folder as a glob, and skips tracked files', () => {

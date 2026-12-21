@@ -15,6 +15,8 @@ import type { SecretStore } from './SecretStore';
 type StatusDeps = {
   repoId: string;
   repoPath: string;
+  /** Where those copies come from when that is not `repoPath`: the local folder of a clone Shellie keeps. */
+  copyFrom?: string | null;
   /** The repo's `copy:` entries (files or folders). */
   copy: string[];
   store: SecretStore;
@@ -186,7 +188,13 @@ export async function computeStatus(deps: StatusDeps): Promise<SecretsStatus> {
   const tracked = await trackedIn(deps.git, deps.repoPath);
   let unchecked = tracked === null;
   if (tracked) {
-    const copied = await holding(deps.repoPath, deps.copy, names, tracked);
+    const copied = await holding(
+      deps.copyFrom ?? deps.repoPath,
+      deps.copy,
+      names,
+      // What git tracks in the clone says nothing about the files kept beside it.
+      deps.copyFrom ? new Set() : tracked,
+    );
     if (copied.files.length > 0)
       reasons.push({ kind: 'copy', files: copied.files, count: copied.count });
   }

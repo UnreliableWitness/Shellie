@@ -1,6 +1,8 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -65,7 +67,11 @@ const NO_KEEP: ProjectHandlerDeps['keep'] = {
   remoteUrl: async () => null,
 };
 
-function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
+function setup(
+  dir: string | null,
+  keep: ProjectHandlerDeps['keep'] = NO_KEEP,
+  localFiles?: ProjectHandlerDeps['localFiles'],
+) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
@@ -73,6 +79,7 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
   let keptNow: ProjectReport | null = null;
   const handlers = createProjectHandlers({
     keep,
+    localFiles,
     queue: {
       fetch: async (connectionId, items) => {
         asked.push({ connectionId, items });
@@ -116,6 +123,83 @@ function setup(dir: string | null, keep: ProjectHandlerDeps['keep'] = NO_KEEP) {
     keep: (r: ProjectReport | null) => (keptNow = r),
   };
 }
+
+describe('project:chooseLocalFile', () => {
+  function choosing(o: { copy?: string[]; pick?: string | null } = {}) {
+    const root = realpathSync.native(
+      mkdtempSync(path.join(os.tmpdir(), 'shellie-choose-')),
+    );
+    scratch.push(root);
+    const clone = path.join(root, 'workspaces', 'shop', 'repos', 'api');
+    mkdirSync(clone, { recursive: true });
+    const chosen = path.join(root, 'mine.env');
+    writeFileSync(chosen, 'SECRET=1');
+    const asked: unknown[] = [];
+    let changed = 0;
+    const repo = {
+      id: 'r1',
+      name: 'api',
+      path: clone,
+      managed: true,
+      keptFrom: '/code/api',
+    } as Repo;
+    const t = setup(null, NO_KEEP, {
+      repo: (id) =>
+        id === 'r1'
+          ? repo
+          : id === 'own'
+            ? { ...repo, id, managed: false }
+            : undefined,
+      copy: async () => o.copy ?? ['.env'],
+      pick: async (x) => {
+        asked.push(x);
+        return o.pick === undefined ? chosen : o.pick;
+      },
+      changed: () => {
+        changed++;
+      },
+    });
+    return {
+      choose: t.handlers['project:chooseLocalFile'],
+      kept: path.join(root, 'workspaces', 'shop', 'local', 'api', '.env'),
+      asked,
+      changed: () => changed,
+    };
+  }
+
+  it('asks for the file in main and keeps it', async () => {
+    const t = choosing();
+    expect(await t.choose('r1', '.env', 'file')).toEqual({
+      ok: true,
+      links: 0,
+    });
+    expect(readFileSync(t.kept, 'utf8')).toBe('SECRET=1');
+    expect(t.asked).toEqual([
+      { kind: 'file', entry: '.env', name: 'api', from: '/code/api' },
+    ]);
+    expect(t.changed()).toBe(1);
+  });
+
+  it('cancelled: nothing happens', async () => {
+    const t = choosing({ pick: null });
+    expect(await t.choose('r1', '.env', 'folder')).toBeNull();
+    expect(existsSync(t.kept)).toBe(false);
+    expect(t.changed()).toBe(0);
+  });
+
+  it('asks nothing for an entry the repository does not copy or that leaves it, or an own folder', async () => {
+    const t = choosing({ copy: ['.env', '../x'] });
+    for (const [id, entry] of [
+      ['r1', 'other'],
+      ['r1', '../x'],
+      ['own', '.env'],
+      ['gone', '.env'],
+    ])
+      expect(await t.choose(id, entry, 'file')).toMatchObject({ ok: false });
+    expect(t.asked).toEqual([]);
+    expect(t.changed()).toBe(0);
+  });
+});
 
 describe('project handlers', () => {
   it('asks the reports for a connection’s report, fresh when the person asks again', async () => {

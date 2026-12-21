@@ -58,6 +58,7 @@ import {
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
   type CopyEntry,
+  folderDenyRules,
   denyTargets,
   editDenyRulesFor,
   inWorktree,
@@ -409,11 +410,14 @@ import {
   deletesFolder,
   removalCheck,
   removalRefusal,
-  removalWork,
+  removalFiles,
+  removalSeenRefusal,
+  removeLocalFiles,
   removeWorktreeFolder,
   type RemovalDeps,
 } from '../projects/repoRemoval';
-import { seenRefusal, ShownWork } from '../projects/workAtRisk';
+import { localFilesOf } from '../projects/localFiles';
+import { ShownWork } from '../projects/workAtRisk';
 
 export type Services = {
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
@@ -508,7 +512,7 @@ export type Services = {
       brainDir?: string;
       worktrees?: string[];
       /** A task-folder task's folders: those its agents may read, and those they may not edit. */
-      folders?: { read: string[]; denyEdit: string[] };
+      folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
       context?: string;
       /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
       brainAgent?: OpencodeBrainAgent;
@@ -961,6 +965,7 @@ export function createHandlers(s: Services): Handlers {
     tasks: () => s.store.state.tasks,
     terminalCwds: () => s.terminals.cwds(),
     busy: (repo) => s.repoBusy?.(repo) ?? null,
+    copySources: copyOf,
   });
   /** What the removal questions showed, so a confirm is compared with the folder as it is then. */
   const shownRemovals = new ShownWork();
@@ -1948,6 +1953,11 @@ export function createHandlers(s: Services): Handlers {
    */
   const taskFolderCopyEntries = async (task: Task): Promise<CopyEntry[]> => {
     if (!task.taskFolder) return [];
+    const isFolder = (p: string) =>
+      fs.stat(p).then(
+        (st) => st.isDirectory(),
+        () => false,
+      );
     const lists = await Promise.all(
       taskFolderRepos(task).map(async (r) =>
         Promise.all(
@@ -1955,10 +1965,9 @@ export function createHandlers(s: Services): Handlers {
             path: entry,
             dir:
               /[\\/]$/.test(entry) ||
-              (await fs
-                .stat(path.join(r.path, entry))
-                .then((st) => st.isDirectory())
-                .catch(() => false)),
+              (await isFolder(path.join(r.path, entry))) ||
+              // A clone Shellie keeps never has it: its local folder does.
+              (await isFolder(path.join(localFilesOf(r) ?? r.path, entry))),
           })),
         ),
       ),
@@ -2008,25 +2017,41 @@ export function createHandlers(s: Services): Handlers {
    * read the task folder (a worktree `shellie use` makes later is inside it), the project's `repos/` folder and
    * each repository's own folder of the project, and may not edit the last two. A worktree joined from outside the
    * task folder stays readable. A folder that holds the task folder is never denied (a data folder inside a checkout).
+   * The local files Shellie keeps for its clones (`localFilesOf`) they may neither read nor edit, whether the folder is
+   * there yet or not: of the project, and of another project's clone the task works in.
    */
   const taskFolderAccess = (
     task: Task,
-  ): { read: string[]; denyEdit: string[] } | null => {
+  ): { read: string[]; denyEdit: string[]; denyRead: string[] } | null => {
     const folder = task.taskFolder;
     if (!folder) return null;
-    const own = taskFolderRepos(task).map((r) => r.path);
+    const repos = taskFolderRepos(task);
+    const own = repos.map((r) => r.path);
     const unique = (list: string[]) =>
       list.filter((p, i) => list.findIndex((q) => samePath(p, q)) === i);
-    const denyEdit = unique([
-      path.join(path.dirname(path.dirname(folder)), 'repos'),
-      ...own,
-    ]).filter((d) => !isInside(d, folder));
+    const project = path.dirname(path.dirname(folder));
+    const denyRead = unique(
+      [
+        project,
+        ...repos.flatMap((r) => {
+          const local = localFilesOf(r);
+          return local ? [path.dirname(path.dirname(local))] : [];
+        }),
+      ]
+        // Its real path too: agents ask with either.
+        .flatMap(folderPaths)
+        .map((p) => path.join(p, 'local')),
+    );
+    const readOnly = unique([path.join(project, 'repos'), ...own]).filter(
+      (d) => !isInside(d, folder),
+    );
     const outside = activeWorkspaces(task)
       .map((w) => w.worktreePath)
       .filter((p) => !isInside(folder, p) && existsSync(p));
     return {
-      read: unique([folder, ...denyEdit.filter(existsSync), ...outside]),
-      denyEdit,
+      read: unique([folder, ...readOnly.filter(existsSync), ...outside]),
+      denyEdit: [...readOnly, ...denyRead],
+      denyRead,
     };
   };
 
@@ -2072,6 +2097,7 @@ export function createHandlers(s: Services): Handlers {
                 deny: [
                   ...deny,
                   ...taskFolderCopyDenyRules(task.taskFolder!, copyEntries),
+                  ...folders.denyRead.flatMap(folderDenyRules),
                   ...editDenyRulesFor(folders.denyEdit),
                 ],
                 additionalDirectories: folders.read,
@@ -2789,6 +2815,7 @@ export function createHandlers(s: Services): Handlers {
         from: w.reopen.from,
         copy: task.setup.copy ? config.copy : [],
         copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
+        localFiles: localFilesOf(repo),
         commands: config.setup,
       });
     }
@@ -3173,6 +3200,7 @@ export function createHandlers(s: Services): Handlers {
       baseRef: task.baseRef,
       copy: task.setup.copy ? config.copy : [],
       copyAgentConfig: task.setup.copy && config.copyAgentConfig !== false,
+      localFiles: localFilesOf(repo),
       commands,
       cloneNodeModules:
         Boolean(s.platform.cloneDir) &&
@@ -3683,6 +3711,7 @@ export function createHandlers(s: Services): Handlers {
           worktreePath,
           copy: copy ? config.copy : [],
           copyAgentConfig: copy && config.copyAgentConfig !== false,
+          localFiles: localFilesOf(repo),
           cloneNodeModules:
             Boolean(s.platform.cloneDir) &&
             commands.some((c) => c.trim() === 'npm ci'),
@@ -5369,9 +5398,11 @@ export function createHandlers(s: Services): Handlers {
         if (refusal) throw new Error(refusal);
         // What the folder holds now against what the person saw; a removal that stopped half way was confirmed then.
         if (!repo.removing) {
-          const seen = seenRefusal(
-            shownRemovals.get(options.seen, `remove:${repo.id}`),
-            await removalWork(d, repo),
+          const seen = await removalSeenRefusal(
+            d,
+            repo,
+            shownRemovals,
+            options.seen,
           );
           if (seen) throw new Error(seen);
         }
@@ -5383,7 +5414,10 @@ export function createHandlers(s: Services): Handlers {
         await s.repos.remove(id, {
           deleteFolder: true,
           root,
-          alsoDelete: () => removeWorktreeFolder(root, repo),
+          alsoDelete: async () => {
+            await removeWorktreeFolder(root, repo);
+            await removeLocalFiles(root, repo);
+          },
         });
       } else await s.repos.remove(id);
       reposChanged();
@@ -5437,6 +5471,7 @@ export function createHandlers(s: Services): Handlers {
         .max(500)
         .optional()
         .parse(o?.acceptFork);
+      const before = s.repos.find(repoId);
       const result = await repointRepo(
         {
           repo: (x) => s.repos.find(x),
@@ -5460,8 +5495,13 @@ export function createHandlers(s: Services): Handlers {
         { acceptFork },
       );
       if (result.ok) reposChanged();
+      // What Shellie kept for its own copy stays where it is: said, never deleted unasked.
+      const keptIn = result.ok && before ? localFilesOf(before) : null;
+      const files = keptIn ? await removalFiles(before!) : [];
       tel.event('repo.usePath', { ok: result.ok });
-      return result;
+      return keptIn && files.length > 0
+        ? { ok: true, kept: { folder: keptIn, files } }
+        : result;
     },
     'repos:pickFolder': () => s.pickFolder(),
     'agents:detect': (force) => detectAgentsCached(!!force),
@@ -6426,6 +6466,7 @@ export function createHandlers(s: Services): Handlers {
         return computeStatus({
           repoId,
           repoPath: repo.path,
+          copyFrom: localFilesOf(repo),
           copy: await copyOf(repo.path),
           store: s.secrets,
           git: s.git,
@@ -6681,17 +6722,19 @@ export function createHandlers(s: Services): Handlers {
       const repo = s.repos.find(repoId);
       if (!repo) return { entries: [], suggestions: [] };
       const copy = await copyOf(repo.path);
+      const copyFrom = localFilesOf(repo);
       const result = await inspectCopyEntries(repo.path, copy, {
         git: s.git,
+        copyFrom,
         secretFiles: async (repoPath) => {
           const tracked = await trackedIn(s.git, repoPath);
           if (!tracked) return [];
           return (
             await holding(
-              repoPath,
+              copyFrom ?? repoPath,
               copy,
               storedNames(s.secrets, repoId),
-              tracked,
+              copyFrom ? new Set() : tracked,
             )
           ).files;
         },
@@ -6707,7 +6750,15 @@ export function createHandlers(s: Services): Handlers {
     },
     'repos:reveal': async (repoId, rel) => {
       const repo = s.repos.get(repoId);
-      const target = rel === null ? repo.path : insideDir(repo.path, rel);
+      // A copied file of a clone Shellie keeps is in its local folder.
+      const local = rel === null ? null : localFilesOf(repo);
+      const kept = local && insideDir(local, rel!);
+      const target =
+        rel === null
+          ? repo.path
+          : kept && existsSync(kept)
+            ? kept
+            : insideDir(repo.path, rel);
       if (target === null) throw new Error('That path is outside the repo');
       if (rel === null && s.openPath) {
         await openFolder(target);

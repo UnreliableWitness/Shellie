@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { SetupEvent, SetupStepDef } from '../../shared/types';
 import { pathExists } from '../fsRetry';
 import { isInside } from '../paths';
+import { copyKept, isKeptFolder, linkInTheWay } from '../projects/localFiles';
 import type { Command, Platform } from '../platform/Platform';
 import { GitAuthError, type GitClient } from './GitClient';
 import { nodeModulesMatch } from './nodeModules';
@@ -23,6 +24,13 @@ const AGENT_CONFIG_PATHS = [
   '.vscode/mcp.json',
 ];
 
+/** Why nothing was copied for an entry of a clone Shellie keeps. */
+const NOT_KEPT = {
+  missing: 'not on this computer yet, choose it in the Project view',
+  outside: 'outside the repository',
+  link: 'a link, not followed',
+} as const;
+
 export type SetupPlan = {
   taskId: string;
   /** Whose stored secret names are stripped from copied env files; absent strips nothing. */
@@ -34,6 +42,8 @@ export type SetupPlan = {
   copy: string[];
   /** Also copy untracked agent config files (see AGENT_CONFIG_PATHS). */
   copyAgentConfig?: boolean;
+  /** Where Shellie keeps a clone's local files (`localFilesOf`): copies come from there, not from `repoPath`. */
+  localFiles?: string | null;
   /** Run in the task's Setup tab once the terminals start, not by the setup itself. */
   commands: string[];
   taskMd: string;
@@ -82,6 +92,8 @@ export type ExtraRestore = {
   from: string | null;
   copy: string[];
   copyAgentConfig?: boolean;
+  /** As `SetupPlan.localFiles`. */
+  localFiles?: string | null;
   commands: string[];
 };
 
@@ -96,6 +108,8 @@ export type ExtraNew = {
   worktreePath: string;
   copy: string[];
   copyAgentConfig?: boolean;
+  /** As `SetupPlan.localFiles`. */
+  localFiles?: string | null;
   cloneNodeModules: boolean;
   /** Run in the workspace's own setup tab (`startWorkspaceSetup`), not by the setup itself. */
   commands: string[];
@@ -750,7 +764,12 @@ export class SetupRunner {
   }
 
   private async copyFiles(
-    w: { repoId?: string; repoPath: string; worktreePath: string },
+    w: {
+      repoId?: string;
+      repoPath: string;
+      worktreePath: string;
+      localFiles?: string | null;
+    },
     copy: string[],
     log: (l: string) => void,
     agentConfig = false,
@@ -758,20 +777,32 @@ export class SetupRunner {
     const names = w.repoId ? this.strippedNames(w.repoId) : [];
     const copied = { files: 0, bytes: 0 };
     for (const rel of copy) {
-      const src = insideDir(w.repoPath, rel);
-      const dest = insideDir(w.worktreePath, rel);
-      if (src === null || dest === null) {
-        log(`skipped ${rel} (outside the repository)`);
-        continue;
-      }
-      if (!(await pathExists(src))) {
-        log(`skipped ${rel} (not present in ${path.basename(w.repoPath)})`);
-        continue;
-      }
       const started = Date.now();
-      await fs.cp(src, dest, {
-        recursive: true,
-      });
+      let dest: string | null;
+      if (w.localFiles) {
+        const kept = await copyKept(w.localFiles, rel, w.worktreePath);
+        if (kept.state !== 'copied') {
+          log(`skipped ${rel} (${NOT_KEPT[kept.state]})`);
+          continue;
+        }
+        dest = kept.dest;
+        if (kept.links > 0)
+          log(
+            `left ${plural(kept.links, 'link', 'links')} out of ${rel} (not followed)`,
+          );
+      } else {
+        const src = insideDir(w.repoPath, rel);
+        dest = insideDir(w.worktreePath, rel);
+        if (src === null || dest === null) {
+          log(`skipped ${rel} (outside the repository)`);
+          continue;
+        }
+        if (!(await pathExists(src))) {
+          log(`skipped ${rel} (not present in ${path.basename(w.repoPath)})`);
+          continue;
+        }
+        await fs.cp(src, dest, { recursive: true });
+      }
       if (names.length > 0) await stripCopied(w.worktreePath, dest, names, log);
       const ms = Date.now() - started;
       const size = await treeSize(dest);
@@ -786,13 +817,16 @@ export class SetupRunner {
   }
 
   /**
-   * Copies agent config files the main checkout has but git does not track (tracked ones reach the
-   * worktree through git). Symlinks are never followed, and an existing file in the worktree is kept.
+   * Copies agent config files the main checkout has but git does not track (tracked ones reach the worktree through
+   * git); for a clone Shellie keeps, those in its local folder. Symlinks are never followed, and an existing file in
+   * the worktree is kept.
    */
   private async copyAgentConfigFiles(
-    w: { repoPath: string; worktreePath: string },
+    w: { repoPath: string; worktreePath: string; localFiles?: string | null },
     log: (l: string) => void,
   ): Promise<void> {
+    if (w.localFiles && !(await isKeptFolder(w.localFiles))) return;
+    const from = w.localFiles ?? w.repoPath;
     const tracked = new Set(
       (
         await this.git.run(w.repoPath, [
@@ -806,7 +840,7 @@ export class SetupRunner {
         .filter(Boolean),
     );
     const visit = async (rel: string): Promise<void> => {
-      const src = path.join(w.repoPath, rel);
+      const src = path.join(from, rel);
       const dest = path.join(w.worktreePath, rel);
       let st;
       try {
@@ -827,7 +861,13 @@ export class SetupRunner {
       await fs.copyFile(src, dest);
       log(`copied ${rel} (agent config)`);
     };
-    for (const rel of AGENT_CONFIG_PATHS) await visit(rel);
+    for (const rel of AGENT_CONFIG_PATHS)
+      if (
+        w.localFiles &&
+        (await linkInTheWay(w.localFiles, rel, w.worktreePath))
+      )
+        log(`skipped ${rel} (${NOT_KEPT.link})`);
+      else await visit(rel);
   }
 
   /**

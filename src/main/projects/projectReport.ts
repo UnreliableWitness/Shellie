@@ -49,8 +49,10 @@ import {
   type SetupReport,
 } from '../../shared/setup';
 import type { Repo } from '../../shared/types';
+import { visibleText } from '../../shared/visibleText';
 import { readShelliePages, type ShelliePages } from '../brain/project/pages';
 import { nodeVersion } from '../setup/probes';
+import type { LocalFileNeed } from './localFiles';
 import { sameName, trackerSentence } from './projectTracker';
 import {
   checkedSignInLine,
@@ -112,6 +114,15 @@ export type ProjectReportDeps = {
     brainId: string,
     pages: ShelliePages,
   ) => Promise<CommandsReview['state'] | null>;
+  /**
+   * The local files a repository Shellie keeps still needs here (`neededLocalFiles`), asked as `commandsWait` is; none
+   * for an own folder. Absent: never said.
+   */
+  localFiles?: (
+    repo: Repo,
+    brainId: string,
+    pages: ShelliePages,
+  ) => Promise<LocalFileNeed[]>;
   /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
   connections?: () => readonly SignInConnection[];
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
@@ -631,27 +642,95 @@ function needLines(
   });
 }
 
-/** A line per folder of the connection whose repository's commands wait for a yes; none when nothing waits. */
-async function commandLines(
-  d: ProjectReportDeps,
+/** The connection's own folders of the repositories in `rows`, each with its page. */
+const foldersOf = (
   brain: ReportBrain,
   rows: { p: PageRepo; repoIds?: string[] }[],
   repos: readonly Repo[],
-  pages: ShelliePages,
-  partMs: number,
-): Promise<ReportLine[]> {
-  const ask = d.commandsWait;
-  if (!ask) return [];
-  const asked = rows.flatMap(({ p, repoIds }) =>
+): { p: PageRepo; repo: Repo }[] =>
+  rows.flatMap(({ p, repoIds }) =>
     repos
       .filter(
         (r) => repoIds?.includes(r.id) && r.connectionId === brain.connectionId,
       )
       .map((repo) => ({ p, repo })),
   );
+
+/** A line per local file a repository's tasks copy and this computer does not have. */
+async function localFileLines(
+  d: ProjectReportDeps,
+  brain: ReportBrain,
+  folders: { p: PageRepo; repo: Repo }[],
+  pages: ShelliePages,
+  partMs: number,
+): Promise<ReportLine[]> {
+  const ask = d.localFiles;
+  if (!ask) return [];
+  const lines = await mapLimit(
+    folders,
+    REMOTE_READS_AT_ONCE,
+    async ({ p, repo }): Promise<ReportLine[]> => {
+      const base = {
+        about: 'local-file' as const,
+        repository: p.name,
+        identity: p.identity,
+        repoIds: [repo.id],
+      };
+      const needs = await timed(() => ask(repo, brain.id, pages), partMs);
+      if (!needs)
+        return [
+          {
+            ...base,
+            id: `local-file:${repo.id}`,
+            state: 'unknown',
+            text: `Which local files ${repo.name} needs could not be checked.`,
+            fix: null,
+          },
+        ];
+      return needs.map(({ entry, state, folder }) => {
+        // The name comes from the project's page: what cannot be seen in it is shown.
+        const shown = visibleText(entry);
+        const line = { ...base, id: `local-file:${repo.id}:${entry}` };
+        if (state === 'missing')
+          return {
+            ...line,
+            state: 'missing' as const,
+            text: `${repo.name} needs ${shown}: choose the ${folder ? 'folder' : 'file'}`,
+            fix: {
+              kind: 'choose-file' as const,
+              repoId: repo.id,
+              entry,
+              folder,
+            },
+          };
+        return {
+          ...line,
+          state: 'refused' as const,
+          text:
+            state === 'outside'
+              ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
+              : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
+          fix: null,
+        };
+      });
+    },
+  );
+  return lines.flat();
+}
+
+/** A line per folder of the connection whose repository's commands wait for a yes; none when nothing waits. */
+async function commandLines(
+  d: ProjectReportDeps,
+  brain: ReportBrain,
+  folders: { p: PageRepo; repo: Repo }[],
+  pages: ShelliePages,
+  partMs: number,
+): Promise<ReportLine[]> {
+  const ask = d.commandsWait;
+  if (!ask) return [];
   // Each may read its folder's remote again.
   const lines = await mapLimit(
-    asked,
+    folders,
     REMOTE_READS_AT_ONCE,
     async ({ p, repo }): Promise<ReportLine | null> => {
       const base = {
@@ -1030,24 +1109,25 @@ async function build(
     setup: setupRead.then((r) => ({ setup: r.setup, notYet: r.notYet })),
     partMs,
   });
-  const [versions, read, bots, otherSigns, commands] = await Promise.all([
-    readTools(d, present, {
-      fresh: !!o.fresh,
-      atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
-    }),
-    setupRead,
-    facts.bots.length ? botStates(d, brain) : null,
-    otherSignsRead,
-    commandLines(
-      d,
-      brain,
-      repoLines.filter((r) => r.here),
-      ordered,
-      pages,
-      partMs,
-    ),
-    recheck && Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
-  ]);
+  const folders = foldersOf(
+    brain,
+    repoLines.filter((r) => r.here),
+    ordered,
+  );
+  const [versions, read, bots, otherSigns, commands, localFiles] =
+    await Promise.all([
+      readTools(d, present, {
+        fresh: !!o.fresh,
+        atOnce: o.oneAtATime ? 1 : TOOL_READS_AT_ONCE,
+      }),
+      setupRead,
+      facts.bots.length ? botStates(d, brain) : null,
+      otherSignsRead,
+      commandLines(d, brain, folders, pages, partMs),
+      localFileLines(d, brain, folders, pages, partMs),
+      recheck &&
+        Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
+    ]);
   const { signIn, notYet } = read;
   const setup = rechecked.last ?? read.setup;
   const lines: ReportLine[] = [
@@ -1056,6 +1136,7 @@ async function build(
     ...otherSigns,
     ...repoLines.map((r) => withRepo(r.line, r.repoIds)),
     ...commands,
+    ...localFiles,
     ...repoLines
       .filter((r) => r.here)
       .flatMap((r) =>

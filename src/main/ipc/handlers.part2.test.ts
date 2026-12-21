@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -34,6 +35,7 @@ import {
 } from '../test-helpers/shell';
 import {
   editDenyRulesFor,
+  folderDenyRules,
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
 } from '../secrets/deny';
@@ -2219,7 +2221,7 @@ describe('handlers: task folders (project step 3)', () => {
       [];
     const envCtx: {
       kind: string;
-      folders?: { read: string[]; denyEdit: string[] };
+      folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
       denyPaths?: string[];
     }[] = [];
     const setup = await folderSetup({
@@ -2271,9 +2273,57 @@ describe('handlers: task folders (project step 3)', () => {
     const oc = envCtx.filter((c) => c.kind === 'opencode').at(-1);
     expect(oc?.folders).toEqual({
       read: [t.taskFolder, repos, own],
-      denyEdit: [repos, own],
+      denyEdit: [repos, own, ...localFolders(root)],
+      denyRead: localFolders(root),
     });
     expect(envCtx.find((c) => c.kind === 'shell')?.folders).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  /** The project's `local` folder, as given and as the disk has it. */
+  const localFolders = (root: string) => {
+    const project = path.join(root, 'workspaces', 'shellie');
+    return [...new Set([project, realpathSync(project)])].map((p) =>
+      path.join(p, 'local'),
+    );
+  };
+
+  it('keeps agents out of the files Shellie keeps for its clones', async () => {
+    const { hx, root, create, settings } = await agentSetup();
+    const { t } = await create({ startClaude: true });
+    const asked = settings.at(-1)!;
+    // Also before the folder is there: a file may be chosen while the agent runs.
+    for (const local of localFolders(root)) {
+      expect(existsSync(local)).toBe(false);
+      expect(asked.deny).toEqual(
+        expect.arrayContaining([
+          ...folderDenyRules(local),
+          ...editDenyRulesFor([local]),
+        ]),
+      );
+      expect(asked.additionalDirectories).not.toContain(local);
+    }
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a folder entry kept only in the local folder is denied as a folder', async () => {
+    const { hx, root, c, create, settings } = await agentSetup();
+    const project = path.join(root, 'workspaces', 'shellie');
+    mkdirSync(path.join(project, 'repos'), { recursive: true });
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [conf]\n');
+    git(path.join(project, 'repos'), 'clone', '-q', api, 'api');
+    await hx.services.repos.addManaged(
+      path.join(project, 'repos', 'api'),
+      c.id,
+    );
+    mkdirSync(path.join(project, 'local', 'api', 'conf'), { recursive: true });
+    const { t } = await create({ startClaude: true });
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [{ path: 'conf', dir: true }]),
+      ),
+    );
     await hx.terminals.killAllForTask(t.id);
   });
 

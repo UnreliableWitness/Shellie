@@ -23,6 +23,7 @@ import { readRemote, REMOTE_READS_AT_ONCE, type RemoteUrl } from './remotes';
 import type { GitClient } from '../services/GitClient';
 import type { FetchQueue } from './FetchQueue';
 import type { ProjectReports } from './projectReport';
+import { entrySegments, keepChosen, localFilesOf } from './localFiles';
 import { isInsideWorkspaces } from './projectFolder';
 import { openTasksRefusal } from './repoRemoval';
 import { seenRefusal, ShownWork, workAtRisk } from './workAtRisk';
@@ -64,6 +65,21 @@ export type ProjectHandlerDeps = {
   settings?: SettingsDeps;
   /** The Review of a repository's commands and its Accept; absent: nothing waits, and an accept refuses. */
   commands?: CommandsReviewDeps;
+  /** Choosing the local files a clone Shellie keeps needs; absent: refused. */
+  localFiles?: {
+    repo: (id: string) => Repo | undefined;
+    /** The repository's `copy` list, wherever its settings come from. */
+    copy: (repo: Repo) => Promise<string[]>;
+    /** The person's choice in the system's picker, null when cancelled; `from`: where it opens, when known. */
+    pick: (o: {
+      kind: 'file' | 'folder';
+      entry: string;
+      name: string;
+      from?: string;
+    }) => Promise<string | null>;
+    /** A file was kept: the reports read them again. */
+    changed: () => void;
+  };
 };
 
 const IdSchema = z.string().min(1).max(200);
@@ -97,6 +113,7 @@ export async function pageItems(dir: string): Promise<Map<string, FetchItem>> {
 }
 
 const NO_SETTINGS = 'Repository settings cannot be saved now.';
+const NO_FILES = 'Local files cannot be chosen now.';
 const NO_ACCEPT = 'Commands cannot be accepted now.';
 
 export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
@@ -219,6 +236,40 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       d.commands
         ? acceptReviewed(d.commands, repoId, seen)
         : { ok: false, reason: NO_ACCEPT },
+    'project:chooseLocalFile': async (repoId, entry, kind) => {
+      const l = d.localFiles;
+      const no = (reason: string) => ({ ok: false as const, reason });
+      if (!l) return no(NO_FILES);
+      const id = IdSchema.parse(repoId);
+      const asked = z.string().min(1).max(4000).parse(entry);
+      const folder = z.enum(['file', 'folder']).parse(kind);
+      const localOf = () => {
+        const repo = l.repo(id);
+        return repo && !repo.removing ? localFilesOf(repo) : null;
+      };
+      const repo = l.repo(id);
+      const local = localOf();
+      if (!repo || !local)
+        return no('Shellie does not keep this repository here.');
+      if (!(await l.copy(repo)).includes(asked))
+        return no(`${repo.name} no longer copies ${asked}.`);
+      // Before the picker: it is never written, whatever is chosen.
+      if (!entrySegments(asked))
+        return no(`${asked} is outside the repository.`);
+      const chosen = await l.pick({
+        kind: folder,
+        entry: asked,
+        name: repo.name,
+        ...(repo.keptFrom && { from: repo.keptFrom }),
+      });
+      if (chosen === null) return null;
+      // Removed or pointed at another folder while the picker was open.
+      if (localOf() !== local)
+        return no('Shellie does not keep this repository here.');
+      const kept = await keepChosen(local, asked, chosen);
+      if (kept.ok) l.changed();
+      return kept;
+    },
     'project:moveSettings': async (connectionId, repoId, seen) =>
       d.settings
         ? moveSettings(d.settings, connectionId, repoId, seen)
@@ -263,6 +314,7 @@ export function noProjectHandlers(): ProjectHandlers {
     'project:settings': async () => null,
     'project:commands': async () => null,
     'project:acceptCommands': async () => ({ ok: false, reason: NO_ACCEPT }),
+    'project:chooseLocalFile': async () => ({ ok: false, reason: NO_FILES }),
     'project:moveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     'project:saveSettings': async () => ({ ok: false, reason: NO_SETTINGS }),
     // No fetch queue, no report: as for a connection without a brain.

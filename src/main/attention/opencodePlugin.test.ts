@@ -457,6 +457,31 @@ describe('opencodeConfigContent task folder', () => {
     ]);
   });
 
+  it('denies reading a folder last, over every allow and the developer’s own rules', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        JSON.stringify({ permission: { read: 'allow', '*': 'allow' } }),
+        null,
+        undefined,
+        [],
+        undefined,
+        ['/d/p/tasks/t1/web'],
+        undefined,
+        { read: ['/d'], denyEdit: [], denyRead: ['/d/p/local'] },
+      )!,
+    );
+    expect(Object.entries(c.permission.external_directory)).toEqual([
+      ['/d/**', 'allow'],
+      ['/d/p/local/**', 'deny'],
+    ]);
+    expect(Object.entries(c.permission.read)).toEqual([
+      ['*', 'allow'],
+      ['../../../local/**', 'deny'],
+      ['/d/p/local/**', 'deny'],
+    ]);
+    expect(c.permission.bash).toMatchObject({ 'cat /d/p/local/*': 'deny' });
+  });
+
   it('writes Windows folders with forward slashes', () => {
     const c = JSON.parse(
       opencodeConfigContent(

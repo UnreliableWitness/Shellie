@@ -399,6 +399,7 @@ describe('RepoScope categories', () => {
           detached: 1,
           worktrees: [{ name: 'fix-login', uncommitted: 3 }],
         },
+        localFiles: ['.env', 'a', 'b', 'c', 'd', 'e', 'f'],
         seen: 'seen-3',
       }),
     });
@@ -420,6 +421,9 @@ describe('RepoScope categories', () => {
       'Branches fix, feature/y have commits that are not pushed.',
     );
     expect(bar).toHaveTextContent('2 stashes are kept in it.');
+    expect(bar).toHaveTextContent(
+      'The local files Shellie keeps for it are deleted too: .env, a, b, c, d and 2 more.',
+    );
     expect(bar).toHaveTextContent('1 commit is on no branch and not pushed.');
     expect(bar).toHaveTextContent(
       'The finished task folder fix-login has 3 files with changes that are not committed.',
