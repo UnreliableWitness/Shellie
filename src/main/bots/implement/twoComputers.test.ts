@@ -74,6 +74,7 @@ async function computer(
     tracker,
     store,
     me: null,
+    github: false,
     brain: true,
     hasTask: () => false,
     workRepositories: async () => [

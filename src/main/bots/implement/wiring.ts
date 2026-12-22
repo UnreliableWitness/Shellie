@@ -62,6 +62,8 @@ function placeOf(conn: Connection, identity: string): string {
 export function createImplementWiring(d: ImplementWiringDeps) {
   /** When a repository was last told to be private, for the look only. */
   const privateAt = new Map<string, number>();
+  /** The connections whose sign-in was checked and has no name: the next look would get the same answer. */
+  const nameless = new Set<string>();
 
   const workOf = async (
     project: string,
@@ -107,12 +109,12 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     const t = d.tracker(project);
     if (!conn || !t) throw new Error('The project’s connection is not there');
     // Not known, items of the person's own would be left as somebody else's.
-    const me =
-      conn.userUniqueName ||
-      (await d
-        .verify(project)
-        .then((c) => c.userUniqueName)
-        .catch(() => null));
+    let me = conn.userUniqueName || null;
+    if (me === null && !nameless.has(project)) {
+      const checked = await d.verify(project).catch(() => null);
+      me = checked?.userUniqueName || null;
+      if (checked && me === null) nameless.add(project);
+    }
     const isPublic = async (place: string, repo: string) => {
       if (place === '') return null;
       // The place decides, and an item's comes as the tracker writes it, a folder's in lower case.
@@ -136,6 +138,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       tracker: { items: t.items, marks: t.marks, repos: { isPublic } },
       // As Start names the person to the tracker.
       me,
+      github: conn.provider === 'github',
       brain: d.brainOf(project) !== null,
       hasTask: (repo, itemId) =>
         d.tasks().some((task) => {

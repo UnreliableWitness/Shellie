@@ -129,6 +129,7 @@ function setup(
     me: over.me === undefined ? ME : over.me,
     brain: over.brain ?? true,
     hasTask: over.hasTask ?? (() => false),
+    github: items.some((i) => i.repo !== null),
     workRepositories:
       over.workRepositories ??
       (async () => [{ name: 'web', here: true, place: PLACE }]),
@@ -417,15 +418,35 @@ describe('an item that anyone could have written', () => {
     },
   );
 
-  it('on Azure DevOps its project decides, wherever the code is', async () => {
-    const { d, tracker } = setup([{ id: 7 }], {
-      workRepositories: elsewhere,
-      isPublic: (name) => name === PLACE,
-    });
-    expect(await look(d)).toEqual({ found: [] });
-    expect(tracker.repos.isPublic).toHaveBeenCalledWith(PLACE, PLACE);
-    expect(tracker.items.forStart).not.toHaveBeenCalled();
-  });
+  it.each<[string, () => boolean | null, string]>([
+    [
+      'public',
+      () => true,
+      'The project is public, so anyone could give this bot work. It does not run here.',
+    ],
+    [
+      'of unknown visibility',
+      () => null,
+      'Shellie cannot tell whether the project is public, so this bot does not run here.',
+    ],
+    [
+      'not found',
+      missing,
+      'Shellie cannot tell whether the project is public, so this bot does not run here.',
+    ],
+  ])(
+    'on Azure DevOps its project decides, wherever the code is, and the look says why: %s',
+    async (_name, project, note) => {
+      const { d, tracker } = setup([{ id: 7 }], {
+        workRepositories: elsewhere,
+        isPublic: (name) => (name === PLACE ? project() : false),
+      });
+      expect(await look(d)).toEqual({ found: [], note });
+      expect(tracker.repos.isPublic).toHaveBeenCalledWith(PLACE, PLACE);
+      // It is said also when the project has no items for the bot, so none are asked for.
+      expect(tracker.marks.taggedItems).not.toHaveBeenCalled();
+    },
+  );
 
   it('stops the look when the tracker does not answer', async () => {
     const error = new TrackerRateLimited('no requests left', 403);

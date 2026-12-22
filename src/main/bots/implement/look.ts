@@ -45,6 +45,8 @@ export type ImplementLookDeps = {
   };
   /** Who is signed in, as a work item names its assignee; null when not known. */
   me: string | null;
+  /** The project is on GitHub: an issue is in a repository there, a work item in the Azure DevOps project itself. */
+  github: boolean;
   /** The project has a brain. */
   brain: boolean;
   /** A Shellie task on this computer has the item: somebody is on it. */
@@ -200,6 +202,23 @@ export async function lookBlocked(
   return null;
 }
 
+/**
+ * Why no item of the Azure DevOps project is the bot's, wherever the code is; null when nothing stands in the way. On
+ * GitHub the items are not all in one place: those of a public repository are passed over, and the look goes on.
+ */
+async function projectBlocked(
+  d: ImplementLookDeps,
+  place: string,
+): Promise<string | null> {
+  if (d.github) return null;
+  const isPublic = await publicOf(d, homeOf(place, null));
+  if (isPublic === true)
+    return 'The project is public, so anyone could give this bot work. It does not run here.';
+  return isPublic === false
+    ? null
+    : 'Shellie cannot tell whether the project is public, so this bot does not run here.';
+}
+
 const oldestFirst = (a: BotItem, b: BotItem) =>
   Date.parse(a.createdDate) - Date.parse(b.createdDate);
 const bugsFirst = (a: BotItem, b: BotItem) => {
@@ -229,7 +248,7 @@ export async function lookTriaged(
     seen: Map<string, number>;
   },
 ): Promise<{ found: BotFound[]; note?: string }> {
-  const note = await lookBlocked(d);
+  const note = (await lookBlocked(d)) ?? (await projectBlocked(d, o.place));
   if (note) return { found: [], note };
 
   const { since } = o.bot;

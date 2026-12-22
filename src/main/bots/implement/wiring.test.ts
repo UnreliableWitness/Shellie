@@ -421,6 +421,30 @@ describe('who is signed in', () => {
     expect(await look(wiring())).toEqual(FOUND);
   });
 
+  it('is asked once when the check of the sign-in gives no name', async () => {
+    let checks = 0;
+    verify = async () => {
+      checks += 1;
+      return { ...ado, userUniqueName: null };
+    };
+    const w = wiring();
+    expect(await look(w)).toEqual({ found: [] });
+    expect(await look(w)).toEqual({ found: [] });
+    expect(checks).toBe(1);
+  });
+
+  it('is asked again after a check that failed', async () => {
+    let checks = 0;
+    verify = async () => {
+      checks += 1;
+      if (checks === 1) throw new Error('offline');
+      return ado;
+    };
+    const w = wiring();
+    expect(await look(w)).toEqual({ found: [] });
+    expect(await look(w)).toEqual(FOUND);
+  });
+
   it('stays unknown when that fails', async () => {
     verify = async () => {
       throw new Error('offline');

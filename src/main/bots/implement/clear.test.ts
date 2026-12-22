@@ -90,6 +90,7 @@ const deps = (over: Partial<ImplementDeps> = {}): ImplementDeps => ({
   ),
   store,
   me: ME,
+  github: false,
   brain: true,
   hasTask: () => taskHere,
   workRepositories: async () => [{ name: 'web', here: true, place: 'Shellie' }],
