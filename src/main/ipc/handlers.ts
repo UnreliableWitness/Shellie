@@ -5545,15 +5545,10 @@ export function createHandlers(s: Services): Handlers {
     },
     'repos:pageState': (folder, connectionId) =>
       pageStateOf({ folder, connectionId }),
-    'repos:pageStates': async (connectionId) => {
+    'repos:pageStates': async () => {
       const states = await Promise.all(
         s.repos
           .list()
-          .filter(
-            (r) =>
-              typeof connectionId !== 'string' ||
-              r.connectionId === connectionId,
-          )
           .map(
             async (r) =>
               [
