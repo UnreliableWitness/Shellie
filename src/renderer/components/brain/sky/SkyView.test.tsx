@@ -201,6 +201,33 @@ describe('SkyView', () => {
     expect(card('web, we work on it')).toHaveAttribute('title', 'web');
   });
 
+  it('writes each name whole, with the start it shares, else its role, on a small line', async () => {
+    await show({
+      sky: skyOf([
+        repo('LCNX.Platform.Template', 'work'),
+        repo('LCNX.Platform.Configuration', null),
+        repo('DXP', 'work'),
+      ]),
+    });
+    const lines = (name: string) =>
+      [...card(name).querySelectorAll('.sky-part-name, .sky-part-sub')].map(
+        (el) => el.textContent,
+      );
+    expect(lines('LCNX.Platform.Template, we work on it')).toEqual([
+      'Template',
+      'LCNX Platform',
+    ]);
+    expect(lines('LCNX.Platform.Configuration')).toEqual([
+      'Configuration',
+      'LCNX Platform',
+    ]);
+    expect(lines('DXP, we work on it')).toEqual(['DXP', 'we work on it']);
+    expect(card('LCNX.Platform.Template, we work on it')).toHaveAttribute(
+      'title',
+      'LCNX.Platform.Template',
+    );
+  });
+
   it('draws one icon per role, and one for a part others depend on', async () => {
     await show();
     const icon = (name: string) =>
@@ -307,6 +334,7 @@ describe('SkyView', () => {
     });
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [],
         size: SIZE,
         middle: { x: 300, y: 200.4 },
@@ -315,11 +343,17 @@ describe('SkyView', () => {
     expect(group.style.left).toBe('300px');
     expect(group.style.top).toBe('200px');
     act(() =>
-      scene().handlers.onFrame({ labels: [], size: SIZE, middle: null }),
+      scene().handlers.onFrame({
+        clusters: [],
+        labels: [],
+        size: SIZE,
+        middle: null,
+      }),
     );
     expect(group.hidden).toBe(true);
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [],
         size: SIZE,
         middle: { x: 1, y: 1 },
@@ -332,6 +366,7 @@ describe('SkyView', () => {
     await show();
     act(() =>
       scene().handlers.onFrame({
+        clusters: [],
         labels: [
           { kind: 'page', index: 0, x: 10, y: 10, alpha: 1, up: false },
           { kind: 'chapter', index: 0, x: 99, y: 90, alpha: 0.9, up: true },
@@ -342,17 +377,209 @@ describe('SkyView', () => {
     );
     expect(screen.getByText('Checkout')).toHaveClass('sky-label-page');
     expect(
-      screen.getByText(scene().sky!.clusters[0].title, {
-        selector: '.sky-label',
-      }),
+      screen
+        .getByText(scene().sky!.clusters[0].title, {
+          selector: '.sky-label-name',
+        })
+        .closest('.sky-label'),
     ).toHaveClass('sky-label-chapter');
+  });
+
+  it('keeps the cards in place while the middle only wobbles inside a pixel', async () => {
+    await show();
+    const group = screen.getByRole('group', {
+      name: 'The parts of the project',
+    });
+    const frame = (x: number, y: number) =>
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [],
+          labels: [],
+          size: SIZE,
+          middle: { x, y },
+        }),
+      );
+    frame(300.5, 200.5);
+    const at = [group.style.left, group.style.top];
+    // A window of an odd size puts the middle on half a pixel: the turning camera's rounding lands either side.
+    for (const d of [-1e-6, 1e-6, -1e-6, 1e-6]) {
+      frame(300.5 + d, 200.5 - d);
+      expect([group.style.left, group.style.top]).toEqual(at);
+    }
+    // A real move is followed.
+    frame(320, 240);
+    expect([group.style.left, group.style.top]).toEqual(['320px', '240px']);
+  });
+
+  it('names a chapter outside its stars, away from the middle, with its pages counted', async () => {
+    await show();
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: [{ x: 500, y: 200, r: 30 }],
+        labels: [
+          {
+            kind: 'chapter',
+            index: 0,
+            x: 530,
+            y: 200,
+            alpha: 1,
+            up: false,
+            side: 'right',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 200 },
+      }),
+    );
+    const label = screen
+      .getByText(scene().sky!.clusters[0].title, {
+        selector: '.sky-label-name',
+      })
+      .closest('.sky-label') as HTMLElement;
+    expect(label.querySelector('.sky-label-sub')!.textContent).toBe('2 pages');
+    // Just right of its edge, 6 px past it.
+    expect(label.style.transform).toMatch(/^translate\(536px, /);
+  });
+
+  it('puts a side name under its stars when the window has no room beside them', async () => {
+    await show();
+    // jsdom gives no size: a chapter's name of 40 x 20 px stands in, so it would end past the 800 px window.
+    const of = (n: number) =>
+      function (this: HTMLElement) {
+        return this.classList.contains('sky-label-chapter') ? n : 0;
+      };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(
+      of(40),
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+      of(20),
+    );
+    try {
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [{ x: 780, y: 300, r: 15 }],
+          labels: [
+            {
+              kind: 'chapter',
+              index: 0,
+              x: 795,
+              y: 300,
+              alpha: 1,
+              up: false,
+              side: 'right',
+            },
+          ],
+          size: SIZE,
+          middle: { x: 400, y: 300 },
+        }),
+      );
+      const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+      // Centred on its stars, under them.
+      expect(label.style.transform).toBe('translate(760px, 319px)');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('draws a thread from a pointed-at part to each chapter its pages are in, and says how many', async () => {
+    await show();
+    const frame = () =>
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [{ x: 500, y: 120, r: 30 }],
+          labels: [
+            {
+              kind: 'chapter',
+              index: 0,
+              x: 500,
+              y: 90,
+              alpha: 1,
+              up: true,
+              side: 'up',
+            },
+          ],
+          size: SIZE,
+          middle: { x: 300, y: 300 },
+        }),
+      );
+    frame();
+    const threads = () => [...document.querySelectorAll('.sky-threads path')];
+    expect(threads()).toHaveLength(0);
+    await userEvent.hover(card('web, we work on it'));
+    frame();
+    expect(threads()).toHaveLength(1);
+    expect(threads()[0].getAttribute('d')).toMatch(/^M[\d.-]+ [\d.-]+ Q/);
+    expect(Number(threads()[0].getAttribute('stroke-width'))).toBeCloseTo(1.8);
+    expect(document.querySelector('.sky-label-sub')!.textContent).toBe(
+      '2 pages · 1 about web',
+    );
+    await userEvent.unhover(card('web, we work on it'));
+    frame();
+    expect(threads()).toHaveLength(0);
+  });
+
+  it('fades the name of a chapter the pointed-at part is not in', async () => {
+    // Without a book a chapter is a kind of page: web's page is a component, the decision is not about it.
+    const sky = skyOf([...ROWS, row('Pay later', { type: 'decision' })]);
+    const other = sky.stars.find((s) => s.type === 'decision')!.cluster;
+    await show({ sky });
+    await userEvent.hover(card('web, we work on it'));
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: sky.clusters.map(() => ({ x: 500, y: 120, r: 30 })),
+        labels: [
+          {
+            kind: 'chapter',
+            index: other,
+            x: 500,
+            y: 90,
+            alpha: 1,
+            up: true,
+            side: 'up',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 300 },
+      }),
+    );
+    const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+    expect(Number(label.style.opacity)).toBeLessThan(0.5);
+  });
+
+  it('fades nothing for a part no page is about yet', async () => {
+    await show();
+    await userEvent.hover(card('api, we work on it'));
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: [{ x: 500, y: 120, r: 30 }],
+        labels: [
+          {
+            kind: 'chapter',
+            index: 0,
+            x: 500,
+            y: 90,
+            alpha: 1,
+            up: true,
+            side: 'up',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 300 },
+      }),
+    );
+    const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+    expect(Number(label.style.opacity)).toBe(1);
+    expect(document.querySelectorAll('.sky-threads path')).toHaveLength(0);
   });
 
   it('says on the cards only what tells them apart, and the whole name elsewhere', async () => {
     await show({
       sky: skyOf([repo('acme-shop-web', null), repo('acme-shop-worker', null)]),
     });
-    expect(cards().map((c) => c.textContent)).toEqual(['web', 'worker']);
+    expect(cards().map((c) => c.textContent)).toEqual([
+      'webacme shop',
+      'workeracme shop',
+    ]);
     expect(card('acme-shop-web')).toHaveAttribute('title', 'acme-shop-web');
   });
 
@@ -449,6 +676,7 @@ describe('SkyView', () => {
       act(() => scene().handlers.onHover(2));
       act(() =>
         scene().handlers.onFrame({
+          clusters: [],
           labels: [page(0), page(1), page(2)],
           // Room for one line.
           size: { w: 800, h: 20 },
@@ -473,6 +701,7 @@ describe('SkyView', () => {
       for (let i = 0; i < 3; i++)
         act(() =>
           scene().handlers.onFrame({
+            clusters: [],
             labels: [page(0), page(1, 10, 200)],
             size: SIZE,
             middle: null,
@@ -486,6 +715,7 @@ describe('SkyView', () => {
       await show({ sky: skyOf([row('Checkout')]), addParts: onAdd });
       act(() =>
         scene().handlers.onFrame({
+          clusters: [],
           labels: [page(0, 288, 310)],
           size: SIZE,
           middle: { x: 350, y: 310 },
@@ -504,6 +734,7 @@ describe('SkyView', () => {
       const frame = (middle: { x: number; y: number } | null) =>
         act(() =>
           scene().handlers.onFrame({
+            clusters: [],
             labels: [page(0, 288, 310)],
             size: SIZE,
             middle,

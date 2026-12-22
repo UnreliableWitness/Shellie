@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainBook, BrainPageRow } from '../../../../shared/brain';
 import { newPathsSince } from '../newPaths';
-import { skyFacts, skyLayout, skyMatches } from './skyLayout';
+import { CARD_HALF } from './skyCamera';
+import { partThreads, skyFacts, skyLayout, skyMatches } from './skyLayout';
 
 const TODAY = Date.parse('2026-11-26');
 const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
@@ -157,6 +158,7 @@ describe('skyLayout', () => {
     expect(s).toEqual({
       stars: [],
       links: [],
+      innerLinks: [],
       clusters: [],
       parts: [],
       partLinks: [],
@@ -329,10 +331,10 @@ describe('skyLayout with repository pages', () => {
     ]);
     // In column order, top to bottom.
     expect(s.parts.map((x) => [x.title, x.at.x, x.at.y])).toEqual([
-      ['admin', -145, -37],
-      ['web', -145, 37],
+      ['admin', -188, -37],
+      ['web', -188, 37],
       ['api', 0, 0],
-      ['kit', 145, 0],
+      ['kit', 188, 0],
     ]);
     expect(s.parts.filter((x) => x.needed).map((x) => x.title)).toEqual([
       'api',
@@ -346,7 +348,7 @@ describe('skyLayout with repository pages', () => {
       { x: 0, y: 37 },
     ]);
     const two = sky([repo('a'), repo('kit', 'reference')]);
-    expect(two.parts.map((x) => x.at.x)).toEqual([-72.5, 72.5]);
+    expect(two.parts.map((x) => x.at.x)).toEqual([-94, 94]);
   });
 
   it('stands more than four parts of a column in card columns side by side', () => {
@@ -354,14 +356,14 @@ describe('skyLayout with repository pages', () => {
       s.parts.map((x) => [x.title, x.at.x, x.at.y]);
     const eight = ['1', '2', '3', '4', '5', '6', '7', '8'];
     expect(places(sky(eight.map((n) => repo(n))))).toEqual([
-      ['1', -72.5, -111],
-      ['2', -72.5, -37],
-      ['3', -72.5, 37],
-      ['4', -72.5, 111],
-      ['5', 72.5, -111],
-      ['6', 72.5, -37],
-      ['7', 72.5, 37],
-      ['8', 72.5, 111],
+      ['1', -94, -111],
+      ['2', -94, -37],
+      ['3', -94, 37],
+      ['4', -94, 111],
+      ['5', 94, -111],
+      ['6', 94, -37],
+      ['7', 94, 37],
+      ['8', 94, 111],
     ]);
     // Five on the left as three and two, beside the one in the middle.
     const six = sky([
@@ -370,12 +372,12 @@ describe('skyLayout with repository pages', () => {
       repo('api'),
     ]);
     expect(places(six)).toEqual([
-      ['1', -145, -74],
-      ['2', -145, 0],
-      ['3', -145, 74],
+      ['1', -188, -74],
+      ['2', -188, 0],
+      ['3', -188, 74],
       ['4', 0, -37],
       ['5', 0, 37],
-      ['api', 145, 0],
+      ['api', 188, 0],
     ]);
     // Four stay one column.
     const four = sky(eight.slice(0, 4).map((n) => repo(n)));
@@ -421,7 +423,7 @@ describe('skyLayout with repository pages', () => {
       repo('kit', 'reference', {}, [['callsRepository', '1']]),
     ]);
     // The only part that calls "1" is not shown, so nothing says why it would stand apart.
-    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([-72.5, 72.5]));
+    expect(new Set(s.parts.map((x) => x.at.x))).toEqual(new Set([-94, 94]));
   });
 
   const chapters = (n: number, pages: number) => {
@@ -566,5 +568,101 @@ describe('newPathsSince', () => {
 
   it('names none without a last visit', () => {
     expect(newPathsSince(log, rows, null).size).toBe(0);
+  });
+});
+
+describe('part cards', () => {
+  it.each([2, 6, 8])('never overlap, with %i parts', (n) => {
+    const rows = Array.from({ length: n }, (_, i) =>
+      repo(
+        `part-${i}`,
+        i % 3 === 0 ? 'reference' : 'work',
+        {},
+        i % 2 ? [['callsRepository', 'part-0']] : [],
+      ),
+    );
+    const at = sky(rows).parts.map((x) => x.at);
+    expect(at).toHaveLength(n);
+    at.forEach((a, i) =>
+      at
+        .slice(i + 1)
+        .forEach((b) =>
+          expect(
+            Math.abs(a.x - b.x) >= 2 * CARD_HALF.x + 8 ||
+              Math.abs(a.y - b.y) >= 2 * CARD_HALF.y + 8,
+          ).toBe(true),
+        ),
+    );
+  });
+});
+
+describe('innerLinks', () => {
+  /** A chapter of `n` pages, each linked with the next and with the first. */
+  const chapter = (name: string, n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      row(`${name}${i}`, {
+        linkedFrom: [
+          ...(i > 0 ? [p(`${name}${i - 1}`)] : []),
+          ...(i > 1 ? [p(`${name}0`)] : []),
+        ],
+      }),
+    );
+  const twoChapters = () => {
+    const rows = [...chapter('a', 6), ...chapter('b', 1)];
+    // A link across the chapters is no constellation line.
+    rows[0].linkedFrom.push(p('b0'));
+    return sky(
+      rows,
+      book(['A', [0, 1, 2, 3, 4, 5].map((i) => `a${i}`)], ['B', ['b0']]),
+    );
+  };
+
+  it('joins the stars of a chapter with at most one line fewer than it has stars', () => {
+    const s = twoChapters();
+    const of = (c: number) =>
+      s.innerLinks.filter(([a]) => s.stars[a].cluster === c);
+    expect(of(0)).toHaveLength(5);
+    // One star alone has none.
+    expect(of(1)).toHaveLength(0);
+  });
+
+  it('uses only real links between two stars of the same chapter', () => {
+    const s = twoChapters();
+    const real = new Set(
+      s.links.map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`),
+    );
+    for (const [a, b] of s.innerLinks) {
+      expect(s.stars[a].cluster).toBe(s.stars[b].cluster);
+      expect(real.has(`${Math.min(a, b)}-${Math.max(a, b)}`)).toBe(true);
+    }
+  });
+
+  it('has none for a chapter without links inside it', () => {
+    const s = sky([row('x'), row('y')], book(['One', ['x', 'y']]));
+    expect(s.innerLinks).toEqual([]);
+  });
+});
+
+describe('partThreads', () => {
+  it('counts per chapter the pages linked with a part, only chapters that have some', () => {
+    const s = sky(
+      [
+        repo('web'),
+        repo('api'),
+        row('a', { repositories: [p('web')] }),
+        row('b', { repositories: [p('web')] }),
+        row('c', { repositories: [p('web'), p('api')] }),
+        row('d'),
+      ],
+      book(['One', ['a', 'b']], ['Two', ['c']], ['Three', ['d']]),
+    );
+    const web = s.parts.findIndex((x) => x.title === 'web');
+    const api = s.parts.findIndex((x) => x.title === 'api');
+    expect(partThreads(s, web)).toEqual([
+      { cluster: 0, pages: 2 },
+      { cluster: 1, pages: 1 },
+    ]);
+    expect(partThreads(s, api)).toEqual([{ cluster: 1, pages: 1 }]);
+    expect(partThreads(s, 99)).toEqual([]);
   });
 });
