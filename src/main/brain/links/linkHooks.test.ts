@@ -20,7 +20,7 @@ import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import { createLinkActions, RUNNING_ELSEWHERE } from './linkActions';
 import { createLinkHooks } from './linkHooks';
-import { readPageLinks } from './record';
+import { readPageLinks, writePageLinks } from './record';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -691,6 +691,35 @@ describe('a link pass with a stand-in agent', () => {
     expect(view.last).toMatchObject({ canUndo: false, undone: true });
     // Twice is nothing more.
     await expect(t.actions.undo('b1', dir, 'pass1')).resolves.toBe(0);
+  });
+
+  it('Undo touches only the brain’s own wiki pages, whatever the record names', async () => {
+    const t = setup(async () => answer(GOOD));
+    await t.start();
+    await t.done(1);
+    const outsideName = `${path.basename(dir)}-outside.md`;
+    const outside = path.join(dir, '..', outsideName);
+    const text = page('Outside', 'Not a page.', `livesInRepository: [${API}]`);
+    await fs.writeFile(outside, text);
+    await write('notes.md', text);
+    await commitAll('a note');
+    try {
+      const rec = await readPageLinks(dir);
+      rec.passes[0].linked.push(
+        { page: `../${outsideName}`, repository: API },
+        { page: 'notes.md', repository: API },
+        { page: 'wiki/../notes.md', repository: API },
+      );
+      await writePageLinks(dir, rec);
+      await commitAll('a record a colleague changed');
+      expect(await t.actions.undo('b1', dir, 'pass1')).toBe(2);
+      expect(await fs.readFile(outside, 'utf8')).toBe(text);
+      expect(await read('notes.md')).toBe(text);
+      expect(relationOf(await read('wiki/orders.md'))).toBeNull();
+      expect(await status()).toBe('');
+    } finally {
+      await fs.rm(outside, { force: true });
+    }
   });
 
   it('Remove takes one link out and remembers it; a later pass never links the pair again', async () => {

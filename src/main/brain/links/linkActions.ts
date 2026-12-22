@@ -214,12 +214,15 @@ export function createLinkActions(d: {
               : RUNNING_ELSEWHERE,
           );
         if (pass.undone) return 0;
+        // The record is merged from colleagues' copies: only the brain's own wiki pages are changed, as Remove and
+        // Answer do, never a path that names something else or climbs out of the brain.
+        const read = await readLinkPages(dir);
         const changed: string[] = [];
         let taken = 0;
         for (const { page, repository } of pass.linked) {
-          const r = await editPage(dir, page, (t) =>
-            removeRepository(t, repository),
-          );
+          const r = pageIn(read, page)
+            ? await editPage(dir, page, (t) => removeRepository(t, repository))
+            : 'same';
           if (r === 'changed') {
             taken++;
             if (!changed.includes(page)) changed.push(page);
