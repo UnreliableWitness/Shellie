@@ -25,6 +25,9 @@ jobs:
   # Lint and typecheck (the same on both systems, so once is enough) and the packaged app on macOS.
   macos-build:
     name: test (macos-latest, build)
+    # A release run skips the tests when the push to main already passed them on this commit (release-needed).
+    needs: release-needed
+    if: ${{ !cancelled() && needs.release-needed.outputs.tested != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -56,6 +59,9 @@ jobs:
   # turns into the timings the parts are split by.
   test-macos:
     name: test (macos-latest, part ${{ matrix.shard }}/2)
+    # A release run skips the tests when the push to main already passed them on this commit (release-needed).
+    needs: release-needed
+    if: ${{ !cancelled() && needs.release-needed.outputs.tested != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,8 +87,8 @@ jobs:
   # One check named like the old single macOS job, so required checks and the agents' merge rule keep working.
   test:
     name: test (macos-latest)
-    needs: [macos-build, test-macos]
-    if: ${{ !cancelled() }}
+    needs: [macos-build, test-macos, release-needed]
+    if: ${{ !cancelled() && needs.release-needed.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -92,6 +98,9 @@ jobs:
   # Whether a pull request needs the Windows tests: not when it only changes renderer code or docs
   # (tools/ci/windows-tests-needed.mjs). Not a paths filter, so test (windows-latest) still reports.
   changes:
+    # A release run skips the tests when the push to main already passed them on this commit (release-needed).
+    needs: release-needed
+    if: ${{ !cancelled() && needs.release-needed.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -145,8 +154,8 @@ jobs:
   # One check named like the old Windows job, so required checks and the agents' merge rule keep working.
   test-windows-result:
     name: test (windows-latest)
-    needs: [changes, test-windows]
-    if: ${{ !cancelled() }}
+    needs: [changes, test-windows, release-needed]
+    if: ${{ !cancelled() && needs.release-needed.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -199,6 +208,8 @@ jobs:
 
   # Whether main changed anything that goes into the app since the newest release (tools/release/needs-release.mjs):
   # a merge that only touches the agent pipeline, docs, art sources, tests or dev tools makes no new version.
+  # Whether the push to main already passed CI on this commit (tools/release/tested-run.mjs, waiting while that run is
+  # still going): then the tests are not run again. And the version, so both release builds start at once.
   release-needed:
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     # In the release queue: it runs after a release still being made has been tagged, so it compares with the
@@ -207,9 +218,14 @@ jobs:
       group: windows-release
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
     outputs:
       app: ${{ steps.check.outputs.app }}
+      tested: ${{ steps.tested.outputs.tested }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -223,14 +239,33 @@ jobs:
           echo "app=$app" >> "$GITHUB_OUTPUT"
           if [ "$app" = true ]; then echo "App files changed since the last release: releasing." >> "$GITHUB_STEP_SUMMARY"
           else echo "Only non-app files (agents, docs, tests, tools) changed since the last release: **no new version**." >> "$GITHUB_STEP_SUMMARY"; fi
+      # Asked whether or not there is a release: a run that skips its tests is green only on a commit CI passed.
+      - id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tested=$(node tools/release/tested-run.mjs "$GITHUB_SHA" 40)
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          if [ "$tested" = true ]; then echo "The push to main passed CI on this commit: **tests not run again**." >> "$GITHUB_STEP_SUMMARY"
+          else echo "No passed push run on this commit: the tests run here." >> "$GITHUB_STEP_SUMMARY"; fi
+      # The highest vX.Y.Z tag on the remote, minor + 1 and patch 0: v1.0.2 -> v1.1.0. windows-release checks it is
+      # still free when it makes the release.
+      - id: version
+        if: steps.check.outputs.app == 'true'
+        run: |
+          version=$(node tools/release/next-version.mjs)
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Release: **v$version**" >> "$GITHUB_STEP_SUMMARY"
 
   windows-release:
     # The scheduled (or "Release now") run on main with app changes since the last release, or a v* tag. Runs in the
     # "release" environment, which holds the OIDC trust for signing. It publishes the next minor version with every
     # app change merged since the last release; a v* tag pushed by hand publishes exactly that version, always.
+    # The tests passed in this run, or in the push run on this commit (release-needed's tested).
     if: >-
       always() &&
-      needs.test.result == 'success' && needs.test-windows-result.result == 'success' &&
+      ((needs.test.result == 'success' && needs.test-windows-result.result == 'success') ||
+      needs.release-needed.outputs.tested == 'true') &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' && needs.release-needed.outputs.app == 'true'))
@@ -315,12 +350,17 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "RELEASE_TAG=$env:TAG" >> $env:GITHUB_ENV
       - name: Next minor version (main)
-        # The highest vX.Y.Z tag on the remote, minor + 1 and patch 0: v1.0.2 -> v1.1.0.
+        # release-needed's version, which macos-release builds too. Still the next one? Another release run may have
+        # taken it since (this job waits in the release queue): then this run stops, and its changes go out with the
+        # next release.
         if: github.ref == 'refs/heads/main'
         shell: pwsh
+        env:
+          PLANNED: ${{ needs.release-needed.outputs.tag }}
         run: |
           $version = node tools/release/next-version.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ("v$version" -ne $env:PLANNED) { throw "release-needed planned $env:PLANNED, but the next version is now v$version: another release run took it" }
           npm version $version --no-git-tag-version --allow-same-version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "RELEASE_TAG=v$version" >> $env:GITHUB_ENV
@@ -388,23 +428,31 @@ jobs:
           "tag=$env:TAG" >> $env:GITHUB_OUTPUT
 
   macos-release:
-    # Adds the signed, notarized Apple Silicon build to the release windows-release just made. It runs
-    # after that release and only reads its tag, so a failure here never blocks or changes the Windows
-    # release. Without all Apple secrets the build is unsigned and stays a run artifact only.
+    # Builds the signed, notarized Apple Silicon app beside windows-release (same condition, same version) and adds
+    # it to the release windows-release makes, once that exists at this commit (tools/release/wait-for-release.mjs).
+    # It only reads the release, so a failure here never blocks or changes the Windows release. Without all Apple
+    # secrets the build is unsigned and stays a run artifact only.
     # always(): on a v* tag pushed by hand release-needed is skipped, and a skipped job further up would
     # otherwise skip this one too (v1.183.0 came out without the macOS build).
-    if: always() && needs.windows-release.result == 'success' && needs.windows-release.outputs.tag != ''
-    needs: windows-release
-    concurrency:
-      group: macos-release
-      cancel-in-progress: false
+    # No concurrency group: each run adds to its own release only, and a group's waiting job is replaced by a newer
+    # one, which would leave a release without its macOS build.
+    if: >-
+      always() &&
+      ((needs.test.result == 'success' && needs.test-windows-result.result == 'success') ||
+      needs.release-needed.outputs.tested == 'true') &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && needs.release-needed.outputs.app == 'true'))
+    needs: [test, test-windows-result, release-needed]
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     environment: release
     permissions:
       contents: write
+      actions: read
     env:
-      TAG: ${{ needs.windows-release.outputs.tag }}
+      # a hand-pushed tag is the version; on main release-needed picked it
+      TAG: ${{ needs.release-needed.outputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -514,6 +562,8 @@ jobs:
           test -f "$dmg" || { echo "No DMG at $dmg"; exit 1; }
           test -f "$zip" || { echo "No zip at $zip"; exit 1; }
           cp "$dmg" "$RUNNER_TEMP/Shellie.dmg"
+          # windows-release makes the release; wait for it, and only add to a release of this commit
+          node tools/release/wait-for-release.mjs "$TAG" "$GITHUB_SHA" 45
           gh release upload "$TAG" "$RUNNER_TEMP/Shellie.dmg" "$zip" --clobber
       - name: Remove the signing keychain and keys
         if: always()
