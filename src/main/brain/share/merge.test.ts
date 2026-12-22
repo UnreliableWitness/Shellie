@@ -221,6 +221,46 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  it('a clash in the mail decisions keeps both computers’ pages, the later one for a page both noted', async () => {
+    const file = (decisions: unknown[]) =>
+      `${JSON.stringify({ version: 1, decisions }, null, 2)}\n`;
+    const d = (page: string, by: string, at: string) => ({
+      page,
+      by,
+      source: 'sources/m.md',
+      at,
+    });
+    await write(
+      a,
+      'brain/mail-decisions.json',
+      file([
+        d('wiki/decision-a.md', 'a@example.com', '2026-12-20T10:00:00Z'),
+        d('wiki/decision-both.md', 'a@example.com', '2026-12-21T10:00:00Z'),
+      ]),
+    );
+    await commit(a, 'Brain: mail decisions noted');
+    await write(
+      b,
+      'brain/mail-decisions.json',
+      file([
+        d('wiki/decision-b.md', 'b@example.com', '2026-12-20T10:00:00Z'),
+        d('wiki/decision-both.md', 'b@example.com', '2026-12-20T10:00:00Z'),
+      ]),
+    );
+    await commit(b, 'Brain: mail decisions noted');
+    const r = await serverThenMerge();
+    expect(r).toEqual({ merged: true, rerun: [], notes: [] });
+    const merged = (await json(a, 'brain/mail-decisions.json')) as {
+      decisions: { page: string; by: string }[];
+    };
+    expect(merged.decisions.map((x) => [x.page, x.by])).toEqual([
+      ['wiki/decision-a.md', 'a@example.com'],
+      ['wiki/decision-b.md', 'b@example.com'],
+      ['wiki/decision-both.md', 'a@example.com'],
+    ]);
+    await expectCleanTree(a);
+  });
+
   it('(a) merges two new sources cleanly', async () => {
     await write(a, 'sources/a.md', 'from A\n');
     await commit(a, 'Brain: add source a.md');

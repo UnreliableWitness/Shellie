@@ -14,6 +14,7 @@ import {
 } from '../../../shared/brainShare';
 import type { PageLinksFile } from '../../../shared/pageLinks';
 import type { ConflictsFile } from '../conflicts';
+import type { MailDecision, MailDecisionsFile } from '../mailDecisions';
 
 /** True when `later` is strictly after `earlier`; a missing time is the earliest. */
 const after = (
@@ -283,5 +284,24 @@ export function mergePageLinks(
     answered: [...new Set([...theirs.answered, ...ours.answered])],
     unsure: [...unsure.values()],
     passes: [...passes.values()],
+  };
+}
+
+/** brain/mail-decisions.json: union by page, the later `at` wins (theirs on a tie); sorted by page, as Shellie writes it. */
+export function mergeMailDecisions(
+  ours: MailDecisionsFile,
+  theirs: MailDecisionsFile,
+): MailDecisionsFile {
+  const byPage = new Map<string, MailDecision>();
+  for (const d of theirs.decisions) byPage.set(d.page, d);
+  for (const d of ours.decisions) {
+    const have = byPage.get(d.page);
+    if (!have || after(d.at, have.at)) byPage.set(d.page, d);
+  }
+  return {
+    version: 1,
+    decisions: [...byPage.values()].sort((a, b) =>
+      a.page < b.page ? -1 : a.page > b.page ? 1 : 0,
+    ),
   };
 }

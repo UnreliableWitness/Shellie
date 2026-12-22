@@ -39,7 +39,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(21);
+    expect(TEMPLATES_VERSION).toBe(22);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -67,6 +67,7 @@ describe('templates v8', () => {
       'brain/tidy.json',
       'brain/ontology.json',
       'brain/page-links.json',
+      'brain/mail-decisions.json',
       'brain/project-relations.json',
       'ontology/core.yaml',
       'ontology/shellie-project.yaml',
@@ -75,6 +76,7 @@ describe('templates v8', () => {
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -714,7 +716,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(21);
+    expect(TEMPLATES_VERSION).toBe(22);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -773,6 +775,83 @@ describe('templates v21: which repository a page is about', () => {
     );
     expect(brainOpencodePermission().edit['brain/page-links.json']).toBe(
       'deny',
+    );
+  });
+});
+
+describe('templates v22: mails', () => {
+  const schema = content('SCHEMA.md');
+  const mails = schema.split('\n## Mails\n')[1].split('\n## ')[0];
+  const capture = content('.claude/skills/capture/SKILL.md');
+  const forMail = capture.split('For a mail (`content_type: mail`)')[1];
+
+  it('the schema has a Mails section with the front matter and the rules', () => {
+    for (const key of [
+      'from',
+      'to',
+      'cc',
+      'sent',
+      'subject',
+      'attachments',
+      'attached_to',
+    ])
+      expect(mails).toContain(`\`${key}\``);
+    expect(mails).toContain('Only the newest message');
+    expect(mails).toContain('`## Earlier in this thread`');
+    expect(mails).toContain(
+      'credited only to the sender its own header shows, and as an earlier mail',
+    );
+    expect(mails).toContain(
+      'Being in copy (`cc`) is not knowing about something',
+    );
+    expect(mails).toContain('Never write a name or a mail address on a page');
+    expect(mails).toContain("write the sender's role as text");
+    // The rule for every person stays as it was.
+    expect(schema).toContain(
+      "Refer to people by role (the customer's product owner), not by name.",
+    );
+  });
+
+  it("names brain/mail-decisions.json as Shellie's: never touch", () => {
+    expect(schema).toContain(
+      "- `brain/mail-decisions.json`: Shellie's record of who sent each decision taken from a mail, written from `/capture`'s closing line. Only Shellie writes it: never touch it.",
+    );
+  });
+
+  it('denies the file to every agent', () => {
+    const deny = (
+      JSON.parse(content('.claude/settings.json')) as {
+        permissions: { deny: string[] };
+      }
+    ).permissions.deny;
+    for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+      expect(deny).toContain(`${tool}(brain/mail-decisions.json)`);
+    expect(brainOpencodePermission().edit['brain/mail-decisions.json']).toBe(
+      'deny',
+    );
+  });
+
+  it('capture reads the attachments already captured, records decisions and requests, and ends with the line', () => {
+    expect(forMail).toContain('whose `attached_to` is this mail');
+    expect(forMail).toContain('left to its own capture');
+    expect(forMail).toContain('on a `decision-*` page citing the mail');
+    expect(forMail).toContain("with the mail's date in the text");
+    expect(forMail).toContain('`decidedIn` is for meetings only');
+    expect(forMail).toContain('as a `request` record');
+    expect(forMail).toContain(
+      'At the very end, after the takeaways, print one line',
+    );
+    expect(forMail).toContain(
+      '`{"decisions": [{"page": "wiki/decision-….md", "by": "<sender address of the message the decision is in>"}]}`',
+    );
+    expect(forMail).toContain('Print `{"decisions": []}` when there are none');
+    expect(forMail).toContain('Print it only for a mail.');
+    // The steps for every source come first: the mail part is the end of the skill.
+    expect(capture.indexOf('9. End by printing the takeaways')).toBeLessThan(
+      capture.indexOf('For a mail'),
+    );
+    expect(content('.opencode/command/capture.md')).toContain(
+      'Load the `capture` skill',
     );
   });
 });

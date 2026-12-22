@@ -14,8 +14,12 @@ import {
  * only (Shellie writes `brain/project-relations.json` from its answer).
  * v21: which repository a page is about: the schema's section on `livesInRepository`, the writing skills point at it,
  * and `/link` (no tools, one JSON answer) for the one-time pass over earlier pages; `brain/page-links.json` is Shellie's.
+ * v22: mails: the schema's Mails section (a mail source's front matter, only the newest message is said by its sender,
+ * being in copy is not knowing, never a name or address on a page); `/capture` reads a mail's attachments, records its
+ * decisions and requests, and ends with a `{"decisions": [...]}` line from which Shellie writes
+ * `brain/mail-decisions.json`, Shellie's and denied to both agents.
  */
-export const TEMPLATES_VERSION = 21;
+export const TEMPLATES_VERSION = 22;
 
 /** `path` is relative to the brain folder, with forward slashes. */
 type TemplateFile = {
@@ -46,6 +50,7 @@ This file is the contract for everything that writes in this brain. Read it firs
 - \`brain/ontology.json\`: Shellie's record of the ontologies it proposed and of the pages \`/ontology apply\` was unsure about. Only Shellie writes it: never touch it.
 - \`brain/ontology-proposal.json\`: the module Shellie suggests for this brain, written by \`/ontology propose\` and nothing else, described in that skill. A proposal is not a module: nothing reads it as one until a person accepts it.
 - \`brain/page-links.json\`: Shellie's record of why a page was linked to a repository, and of the links a person took back. Only Shellie writes it: never touch it. The links themselves are \`livesInRepository\` on the pages.
+- \`brain/mail-decisions.json\`: Shellie's record of who sent each decision taken from a mail, written from \`/capture\`'s closing line. Only Shellie writes it: never touch it.
 - \`brain/project-relations.json\`: what Shellie's agent suggested about the project's repositories. Only Shellie writes it, from \`/relate\`'s answer: never touch it. Suggestions are not facts: nothing reads them as facts until a person uses them on the Project view.
 - \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A job never edits a file here; a module of this brain is changed only when a person asks for it (for example in the brain terminal).
 - \`reads/\`: long reads and, under \`reads/letters/\`, letters: prose written from the wiki for a person to read from start to end, described below. Only \`/write\` reads or edits them. They are never evidence: no other skill reads them, cites them or answers from them.
@@ -86,6 +91,14 @@ A page may say which repository (or repositories) it is about: \`livesInReposito
 - Keep the values already there, whoever wrote them; never remove one. Add to the list; a single value that is not a list becomes a list holding it.
 - Name each one you added in your closing lines, with one sentence saying why (what the source says).
 - \`brain/page-links.json\` is Shellie's record of why pages were linked: never touch it.
+
+## Mails
+
+A source with \`content_type: mail\` is a mail. Its front matter adds \`from\` (the sender, \`Name <address>\` or the bare address), \`to\` and \`cc\` (lists, the same way), \`sent\` (when it was sent, ISO), \`subject\` and \`attachments\` (each by \`name\`, \`added\` true or false, and a \`reason\` when it was left out). An attachment that was added is a source of its own whose front matter has \`attached_to\`: the path of the mail's source.
+
+- Only the newest message, the part above \`## Earlier in this thread\`, is said by its sender. The messages under \`## Earlier in this thread\` are context. A decision in one of them is credited only to the sender its own header shows, and as an earlier mail, with that header's date; a message whose header shows no sender is credited to no one.
+- Being in copy (\`cc\`) is not knowing about something: never write that a person or role knew, agreed or was told because they were in copy.
+- Never write a name or a mail address on a page, not even the sender's: write the sender's role as text (the customer's product owner), as for every person.
 
 ## Ontology
 
@@ -320,6 +333,12 @@ Capture the source named in the argument into the wiki.
 7. Do not touch \`brain/state.json\`: Shellie records captures itself.
 8. Do not edit anything in \`sources/\`. Do not create a \`CLAUDE.md\`.
 9. End by printing the takeaways: 3 to 6 bullets, plus the pages you touched.
+
+For a mail (\`content_type: mail\`), follow the schema's Mails section, and:
+- Read the sources of its attachments (the sources whose \`attached_to\` is this mail) when they are already captured (listed in \`captured\` in \`brain/state.json\`), so the mail is read with what it sent. An attachment not captured yet is left to its own capture: do not capture it here.
+- Record each decision on a \`decision-*\` page citing the mail as its source, with the mail's date in the text ("decided by mail on 14 December 2026"). \`decidedIn\` is for meetings only: never set it to a mail.
+- Record what someone asked for as a \`request\` record.
+- At the very end, after the takeaways, print one line and nothing after it: \`{"decisions": [{"page": "wiki/decision-….md", "by": "<sender address of the message the decision is in>"}]}\`, one entry per decision page you wrote or changed from this mail, \`by\` the address (not the name) from that message's own header, exactly as the mail shows it; a decision whose message shows no sender address is left out of the line. Print \`{"decisions": []}\` when there are none. Shellie reads this line; it is never written on a page. Print it only for a mail.
 `;
 
 const PICTURES = `---
@@ -762,6 +781,10 @@ const SETTINGS = `${JSON.stringify(
         'Write(brain/page-links.json)',
         'MultiEdit(brain/page-links.json)',
         'NotebookEdit(brain/page-links.json)',
+        'Edit(brain/mail-decisions.json)',
+        'Write(brain/mail-decisions.json)',
+        'MultiEdit(brain/mail-decisions.json)',
+        'NotebookEdit(brain/mail-decisions.json)',
         'Edit(brain/project-relations.json)',
         'Write(brain/project-relations.json)',
         'MultiEdit(brain/project-relations.json)',
@@ -820,6 +843,7 @@ export function brainOpencodePermission(): {
       'brain/tidy.json': 'deny',
       'brain/ontology.json': 'deny',
       'brain/page-links.json': 'deny',
+      'brain/mail-decisions.json': 'deny',
       'brain/project-relations.json': 'deny',
       'ontology/core.yaml': 'deny',
       ...Object.fromEntries(

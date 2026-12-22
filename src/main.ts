@@ -86,6 +86,7 @@ import {
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
 import { createLinkHooks } from './main/brain/links/linkHooks';
+import { createMailDecisionsHooks } from './main/brain/mailDecisions';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
@@ -1530,6 +1531,12 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // Who decided, from a mail: a done capture of a mail has its closing line kept in brain/mail-decisions.json.
+    const mailDecisionsHooks = createMailDecisionsHooks({
+      git,
+      brainDir: (id) => brains.get(id)?.path ?? null,
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     const ontologyPass = createOntologyPass({
       brains,
       runner: () => brainRunner,
@@ -1693,6 +1700,7 @@ async function boot(): Promise<void> {
         void tidyHooks
           .afterJob(j)
           .catch((err) => console.error('[brain] tidy record', err));
+        void mailDecisionsHooks.afterJob(j);
         ontologyHooks.afterJob(j);
         const relateEvent = relateHooks.afterJob(j);
         if (relateEvent) telemetry.event('brain.project', relateEvent);

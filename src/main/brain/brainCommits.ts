@@ -69,6 +69,14 @@ export const LINK_REMOVED_MESSAGE = 'Brain: link removed';
 /** A person answered one of the questions Shellie was unsure about. */
 export const LINK_ANSWERED_MESSAGE = 'Brain: link answered';
 
+/**
+ * Who decided, from a mail: Shellie's own commit of `brain/mail-decisions.json` after a mail's capture, from the
+ * capture's closing line. `Brain: …` so Health and /sync never take it for a hand edit; not a job subject
+ * `parseJobSubject` reads back (`mail` is no job kind), so a clash never runs anything again. Housekeeping: not shown
+ * in History.
+ */
+export const MAIL_DECISIONS_MESSAGE = 'Brain: mail decisions noted';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */
@@ -201,6 +209,8 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   LINKS_TAKEN_BACK_MESSAGE,
   LINK_REMOVED_MESSAGE,
   LINK_ANSWERED_MESSAGE,
+  // Who decided, from a mail: Shellie's record, merged by its own rule.
+  MAIL_DECISIONS_MESSAGE,
   MERGE_MESSAGE,
   REDONE_MESSAGE,
   SHARED_FACTS_MESSAGE,
