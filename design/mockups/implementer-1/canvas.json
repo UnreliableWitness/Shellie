@@ -1,0 +1,54 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T19:00:00Z"
+ },
+ "title": "Implementer bot, release 1",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 860,
+   "title": "1. Asked: waiting for a reply",
+   "expand": "fill"
+  },
+  "Practising.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 900,
+   "title": "2. Practising: you decide to post",
+   "expand": "fill"
+  },
+  "Clear.dc.html": {
+   "x": 0,
+   "y": 1020,
+   "w": 1280,
+   "h": 760,
+   "title": "3. Clear",
+   "expand": "fill"
+  },
+  "Person.dc.html": {
+   "x": 1360,
+   "y": 1020,
+   "w": 1280,
+   "h": 400,
+   "title": "4. Left to a person",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Practising.dc.html",
+  "Clear.dc.html",
+  "Person.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

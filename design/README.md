@@ -67,6 +67,16 @@ spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
 | `bot-cockpit/Wide.dc.html` | A: the cockpit on a 1920 window, full width |
 | `bot-cockpit/OneScreen.dc.html` | B, not chosen: list and cockpit on one screen |
 
+**Implementer bot, release 1** (2026-12-22), canvas "Implementer bot, release 1": https://claude.ai/artifact/LeEVGhDcQkRZUznmBA4vu7. Approved.
+Snapshot in `mockups/implementer-1/`, same format, with its own `canvas.json` and a picture of each board; spec `docs/superpowers/specs/2026-12-22-implementer-bot-design.md`.
+
+| File | Screen |
+|---|---|
+| `implementer-1/Main.dc.html` | The run page: it asked, and waits for a reply |
+| `implementer-1/Practising.dc.html` | The run page while practising: Post these questions |
+| `implementer-1/Clear.dc.html` | The run page: the item is clear |
+| `implementer-1/Person.dc.html` | The run page: left to a person |
+
 **The brain, redesigned** (2026-12-21), canvas "Shellie brain, redesigned": https://claude.ai/artifact/3dJfFtNa3htnc9Hs15dvr4. Snapshot in
 `mockups/brain-redesign/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-21-brain-redesign-design.md`.
 
