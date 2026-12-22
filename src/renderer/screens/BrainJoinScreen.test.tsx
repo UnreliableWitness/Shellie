@@ -386,6 +386,31 @@ describe('BrainJoinScreen, a GitHub repo nothing on the machine opens', () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers Shellie's sign-in when the project's account may only read", async () => {
+    const a = installFakeApi({
+      'brain:previewJoin': () =>
+        stuck({
+          repo: 'acme/brain',
+          user: 'anna-x',
+          problem: { kind: 'readOnly' },
+          canSignIn: true,
+        }),
+      'brain:githubSignIn:start': () => CODE,
+    });
+    render(<BrainJoinScreen link="l" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    expect(await screen.findByLabelText('Code')).toHaveValue('AB12-CD34');
+    // Back on the same page, it says why the sign-in did not finish.
+    act(() => a.emit('brain:githubSignIn', { state: 'expired' }));
+    expect(await screen.findByText(/The code expired/)).toBeInTheDocument();
+    // There is no account of Shellie's own to leave.
+    expect(
+      screen.queryByRole('button', { name: 'Use another account' }),
+    ).toBeNull();
+  });
+
   it('offers the button again when the code expired', async () => {
     const a = installFakeApi({
       'brain:previewJoin': () => nobody,

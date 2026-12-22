@@ -2,7 +2,10 @@ import { joinScreenOf, useTeamBrains } from '../../hooks/useTeamBrains';
 import { useStore } from '../../store';
 import { channelOf } from './guide/TeamsParts';
 
-/** "Your team has a brain": a shared brain in the project's Azure DevOps or a Teams folder that this person has not joined. */
+/**
+ * "Your team has a brain": a shared brain in the project's Azure DevOps or GitHub, or in a Teams
+ * folder, that this person has not joined.
+ */
 export function JoinCard({
   connectionId,
   project,

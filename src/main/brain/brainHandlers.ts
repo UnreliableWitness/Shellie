@@ -51,6 +51,14 @@ import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
+import {
+  brainAccessList,
+  brainReaders,
+  giveBrainAccess,
+} from '../trackers/github/brainAccess';
+import { createBrainRepo } from '../trackers/github/brainRepo';
+import type { GitHubClient } from '../trackers/github/GitHubClient';
+import type { GitHubScope } from '../trackers/github/items';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
@@ -87,14 +95,21 @@ import {
   takeOverFolder,
 } from './share/keeper';
 import { SERVER, succeeds, unsentCount } from './share/gitUtil';
+import { readOrigin } from './share/files';
 import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
-  joinLink,
-  repoJoinLink,
+  isKeeper,
+  linkOf,
+  parseRepoJoin,
+  parseRepoUrl,
+  orgName,
   SCRUB_AGAIN,
+  sharedOnGithub,
   type FolderShareResult,
+  hostKind,
 } from '../../shared/brainShare';
+import { githubRepoName } from '../../shared/githubRepoName';
 import type { Platform } from '../platform/Platform';
 import { joinBrainFromFolder } from './share/folder/joinFromFolder';
 import { MARKER_MS, type MarkerReads } from './share/folder/markers';
@@ -345,6 +360,9 @@ type BrainChannels =
   | 'brain:project:leftOut'
   | 'brain:project:setLeftOut'
   | 'brain:discover'
+  | 'brain:readers'
+  | 'brain:access'
+  | 'brain:giveAccess'
   | 'brain:pendingJoin'
   | 'brain:githubSignIn:start'
   | 'brain:githubSignIn:cancel'
@@ -427,6 +445,11 @@ export type BrainHandlerDeps = {
   tracker: (connectionId: string) => {
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
   };
+  /** A GitHub connection's client and scope (the tracker registry), to make and find brains' repos; absent: neither. */
+  githubProject?: (connectionId: string) => {
+    client: GitHubClient;
+    scope: GitHubScope;
+  };
   connections: {
     get(id: string): Pick<
       Connection,
@@ -434,7 +457,10 @@ export type BrainHandlerDeps = {
     > & {
       provider?: TrackerProvider;
     };
-    list(): Pick<Connection, 'id' | 'organizationUrl' | 'project' | 'user'>[];
+    list(): (Pick<
+      Connection,
+      'id' | 'organizationUrl' | 'project' | 'user' | 'github'
+    > & { provider?: TrackerProvider })[];
     token(id: string): Promise<string>;
   };
   task: (taskId: string) => Task;
@@ -946,6 +972,7 @@ export function createBrainHandlers(
     userData: d.userData,
     installId: myInstall,
     ado: d.ado,
+    githubProject: d.githubProject,
     signIn: d.signIn,
     github: d.github,
     now: d.now,
@@ -983,6 +1010,11 @@ export function createBrainHandlers(
     if (joining) throw new Error('Sign in with GitHub first.');
     return null;
   };
+  /** A join that fails names the repo of its link in its message, which telemetry gets: these are redacted from it. */
+  const rememberRepoOf = (link: string) => {
+    const at = parseRepoJoin(link);
+    if (at) d.remember([at.owner, at.name]);
+  };
   /** Shellie's GitHub sign-in, or the words for a build that has none. */
   const github = (): GithubSignIn => {
     if (!d.github) throw new Error("Shellie's GitHub sign-in is not set up");
@@ -996,6 +1028,15 @@ export function createBrainHandlers(
     runner: d.runner,
     installId: myInstall,
     ado: d.ado,
+    github:
+      d.githubProject &&
+      ((connectionId) => {
+        const { client, scope } = d.githubProject!(connectionId);
+        return {
+          create: (name) => createBrainRepo(client, scope, name),
+          board: scope.board?.number ?? null,
+        };
+      }),
     signIn: d.signIn,
     progress: (brainId, step, percent) =>
       d.broadcast('brain:shareProgress', {
@@ -1174,6 +1215,31 @@ export function createBrainHandlers(
     const sharing = b.sharing;
     if (!sharing) throw new Error('This brain is not shared');
     return { ...b, sharing };
+  };
+  /**
+   * The GitHub repo of a brain that others may be given access to, for its keeper alone. Everything comes from main's
+   * own records: the window names the brain and nothing else.
+   */
+  const brainRepoToGive = async (brainId: string) => {
+    const b = sharedBrain(z.string().min(1).parse(brainId), { live: true });
+    if (!sharedOnGithub(b.sharing))
+      throw new Error('This brain does not live with a GitHub project');
+    const origin = await readOrigin(b.path);
+    if (!origin || !isKeeper(origin, await myInstall()))
+      throw new Error(
+        'Only the keeper of this brain can give others access to it',
+      );
+    if (!d.githubProject) throw new Error('GitHub is not set up here');
+    const { client, scope } = d.githubProject(b.connectionId);
+    const owner = orgName(b.sharing.homeOrganizationUrl);
+    const repo = b.sharing.homeProject;
+    // The calls go to the connection's owner: under another one they would be about another repo.
+    if (owner.toLowerCase() !== scope.owner.toLowerCase())
+      throw new Error(
+        `The brain's repo belongs to ${owner}, and this project is connected to ${scope.owner} now. Give access on GitHub instead.`,
+      );
+    d.remember([owner, repo]);
+    return { client, scope, repo };
   };
   const projectOf = (id: string) => connectionProject(d.connections, id);
   const isGithub = (id: string) => connectionIsGithub(d.connections, id);
@@ -2321,14 +2387,42 @@ export function createBrainHandlers(
           ? input.home
           : 'customer';
       let outcome: ShareResult['status'] | 'failed' = 'failed';
+      // Said from the chosen home, as most shares end before the repo has an address. Company brain homes are in
+      // Azure DevOps.
+      let host =
+        home === 'company'
+          ? 'azure'
+          : home === 'repo'
+            ? hostKind(input.repoUrl ?? '')
+            : 'other';
       try {
-        live(input.brainId);
+        const { connectionId } = live(input.brainId);
+        if (home === 'customer')
+          try {
+            host = azureOnly(d.connections.get(connectionId))
+              ? 'azure'
+              : 'github';
+          } catch {
+            // No such connection: the share says so itself.
+          }
+        // A share that fails names the repo in its message, which telemetry gets: these are redacted from it. The
+        // name as typed and as GitHub spells it, and whose repo a pasted address names (git says both).
+        const pasted =
+          input.home === 'repo' ? parseRepoUrl(input.repoUrl ?? '') : null;
+        d.remember(
+          [
+            input.repoName.trim(),
+            githubRepoName(input.repoName),
+            pasted?.owner,
+            pasted?.name,
+          ].filter((v): v is string => !!v),
+        );
         const r = await shareBrain(shareDeps, input);
         outcome = r.status;
         changed(input.brainId);
         return r;
       } finally {
-        d.event('brain.share', { home, outcome });
+        d.event('brain.share', { home, outcome, host });
       }
     },
     'brain:teams:look': teamsLook,
@@ -2450,13 +2544,7 @@ export function createBrainHandlers(
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
       // A Teams folder has no link: the colleague finds the folder in Teams.
-      if (sharing.home === 'folder') return null;
-      if (sharing.home === 'repo') return repoJoinLink(sharing.remoteUrl);
-      return joinLink({
-        organizationUrl: sharing.homeOrganizationUrl,
-        project: sharing.homeProject,
-        repositoryId: sharing.repositoryId,
-      });
+      return linkOf(sharing);
     },
     'brain:activity': async (id) => {
       const b = brainOf(id);
@@ -2517,6 +2605,7 @@ export function createBrainHandlers(
           : takeOver(d.git, dir, me, now());
       }),
     'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
+      rememberRepoOf(link);
       const p = await previewJoin(joinDeps, link, {
         pat,
         joinKey: z.string().max(100).optional().parse(joinKey),
@@ -2545,6 +2634,7 @@ export function createBrainHandlers(
       const mine = !runningJoins.has(runKey);
       if (mine) runningJoins.set(runKey, { project: !!choice?.seen });
       try {
+        rememberRepoOf(link);
         b = await joinBrain(joinDeps, link, {
           pat,
           project: choice && {
@@ -2590,6 +2680,48 @@ export function createBrainHandlers(
         cache: discovered,
         refresh,
       }),
+    'brain:readers': async (connectionId) => {
+      const id = z.string().parse(connectionId);
+      let c: ReturnType<typeof d.connections.get>;
+      try {
+        c = d.connections.get(id);
+      } catch {
+        return { unknown: '' };
+      }
+      if (azureOnly(c))
+        return { everyone: `${orgName(c.organizationUrl)}/${c.project}` };
+      const owner = c.github?.owner ?? orgName(c.organizationUrl);
+      let github: ReturnType<NonNullable<typeof d.githubProject>> | undefined;
+      try {
+        github = d.githubProject?.(id);
+      } catch {
+        // A project that has to be connected again: the screen that asks says nothing of it.
+      }
+      return github
+        ? brainReaders(github.client, github.scope)
+        : { unknown: owner };
+    },
+    'brain:access': async (brainId) => {
+      const { client, scope, repo } = await brainRepoToGive(brainId);
+      return brainAccessList(client, scope, repo, d.remember);
+    },
+    'brain:giveAccess': async (brainId, ids) => {
+      const asked = z.array(z.string().max(200)).max(1000).parse(ids);
+      const { client, scope, repo } = await brainRepoToGive(brainId);
+      const results = await giveBrainAccess(
+        client,
+        scope,
+        repo,
+        asked,
+        d.remember,
+      );
+      // Counts only: who was given access is nobody's business but the keeper's.
+      const count = { given: 0, invited: 0, failed: 0 };
+      for (const r of results)
+        count[r.ok ? (r.invited ? 'invited' : 'given') : 'failed']++;
+      d.event('brain.access', count);
+      return results;
+    },
     'brain:counts': async (id) => {
       const b = brainOf(id);
       // Counted, not read: no state, no page parsing.

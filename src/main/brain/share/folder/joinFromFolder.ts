@@ -9,7 +9,7 @@ import { JOIN_MESSAGE } from '../../brainCommits';
 import { withBrainGit } from '../../gitMutex';
 import { readShared, upsertMember } from '../files';
 import {
-  connectionFor,
+  connectionNamed,
   haveBrain,
   joinOnce,
   NoConnectionError,
@@ -82,7 +82,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
     throw new Error(
       'This folder has two brain files. Ask the person who shared it to remove the copy.',
     );
-  const connection = connectionFor(d, marker);
+  const connection = connectionNamed(d, marker);
   if (!connection) throw new NoConnectionError(marker.project);
   if (haveBrain(d, connection.id, marker.project)) throw new Error(HAVE);
 

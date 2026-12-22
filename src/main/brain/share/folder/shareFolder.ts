@@ -21,7 +21,8 @@ import { withBrainLock } from '../../state';
 import { PRE_SHARE_REF } from '../BrainSync';
 import { readOrigin } from '../files';
 import { headOf, lines } from '../gitUtil';
-import { sameName, sameOrg, type JoinDeps } from '../join';
+import type { JoinDeps } from '../join';
+import { sameName, sameOrg } from '../projectMatch';
 import { treeSecretFiles } from '../secretScan';
 import {
   BUSY,

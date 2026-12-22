@@ -4279,8 +4279,12 @@ button.brain-reads-row:hover {
   list-style: none;
 }
 
-/* The Share and Join link cards sit above the view, in line with it. */
+/* The Share and Join link cards sit above the view, in line with it. One taller than the page scrolls by itself: the
+   view under it gives up its height first, and nothing else on the page scrolls. */
 .brain-share {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
   margin: 16px 32px 0;
 }
 .brain-share-where {
@@ -4294,6 +4298,66 @@ button.brain-reads-row:hover {
 .brain-share-where > legend {
   padding: 0;
   margin-bottom: 4px;
+}
+
+/* What "Somewhere else" holds, under its own line. */
+.brain-share-elsewhere {
+  margin-left: 24px;
+}
+/* A choice or a person with what goes with it: beside the name, or under it when there is no room. */
+.share-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brain-share-where .checkbox > input,
+.share-access .checkbox > input {
+  flex: none;
+}
+
+/* Who gets access to a brain on GitHub; a long list scrolls, so the button under it stays near. */
+.share-access {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.share-access h3,
+.share-access p {
+  margin: 0;
+}
+.share-access h3:focus {
+  outline: none;
+}
+/* In Settings, under the buttons that opened it; in the guide the card's own gap does this. */
+.row + .share-access {
+  margin-top: 10px;
+}
+/* On the line of the name, also when what the person may do wraps under it. */
+.share-access-list .checkbox {
+  align-items: flex-start;
+}
+.share-access-list .checkbox > input {
+  margin-top: 3.5px;
+}
+.share-access-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* The names for a screen reader are absolute: they scroll with their row. */
+  position: relative;
+  max-height: min(320px, 35vh);
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+.share-access-result {
+  margin-left: 24px;
+  overflow-wrap: anywhere;
 }
 
 /* The two ways to share, side by side; one under the other when there is no room. */

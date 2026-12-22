@@ -675,10 +675,6 @@
   max-width: 240px;
   min-width: 120px;
 }
-/* A long name must not push the other commands out; the open list shows it whole. */
-.sprint-filter {
-  max-width: 180px;
-}
 .sprint-search svg {
   position: absolute;
   left: 8px;

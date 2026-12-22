@@ -106,6 +106,22 @@ export function GithubSignIn({
     </p>
   );
 
+  const signIn = (
+    <button
+      type="button"
+      className="btn btn-primary"
+      disabled={busy !== null}
+      onClick={() =>
+        void run(async () => {
+          const code = await api().invoke('brain:githubSignIn:start');
+          setWaiting({ state: 'waiting', ...code });
+        })
+      }
+    >
+      Sign in with GitHub
+    </button>
+  );
+
   if (checking)
     return (
       <div className="github-sign-in">
@@ -166,21 +182,7 @@ export function GithubSignIn({
       <div className="github-sign-in">
         <p>You need to sign in to GitHub to open {repo}.</p>
         {note && <p className="small">{note}</p>}
-        <div className="actions actions-start">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy !== null}
-            onClick={() =>
-              void run(async () => {
-                const code = await api().invoke('brain:githubSignIn:start');
-                setWaiting({ state: 'waiting', ...code });
-              })
-            }
-          >
-            Sign in with GitHub
-          </button>
-        </div>
+        <div className="actions actions-start">{signIn}</div>
         <p className="small muted">
           Your browser opens a GitHub page where you type a short code. Shellie
           asks GitHub for access to your repositories (GitHub has no narrower
@@ -200,6 +202,7 @@ export function GithubSignIn({
   return (
     <div className="github-sign-in">
       <p>{problemText(problem, user, repo)}</p>
+      {note && <p className="small">{note}</p>}
       <div className="actions actions-start">
         {problem.kind === 'invited' && (
           <button
@@ -239,19 +242,23 @@ export function GithubSignIn({
             Check again
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={busy !== null}
-          onClick={() =>
-            void run(async () => {
-              await api().invoke('brain:githubSignIn:signOut');
-              onChanged();
-            })
-          }
-        >
-          Use another account
-        </button>
+        {github.canSignIn ? (
+          signIn
+        ) : (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy !== null}
+            onClick={() =>
+              void run(async () => {
+                await api().invoke('brain:githubSignIn:signOut');
+                onChanged();
+              })
+            }
+          >
+            Use another account
+          </button>
+        )}
       </div>
       <p className="small muted">
         Another account? Switch to it on github.com in your browser first:

@@ -90,13 +90,18 @@ export const BrainSharingSchema = z.object({
   /**
    * `repo`: a git repo the person made themselves on any host (GitHub, …), named by its address; no `repositoryId`.
    * `folder`: a OneDrive-synced Teams channel folder (no git remote: `remoteUrl` and `repositoryId` are empty).
+   * `customer`: with the project the brain is for. In a GitHub project (`sharedOnGithub`) there is no
+   * `repositoryId`, and `homeProject` is the repo's name.
    */
   home: z.enum(['customer', 'company', 'repo', 'folder']),
   remoteUrl: z.string(),
   repositoryId: z.string(),
   homeOrganizationUrl: z.string(),
   homeProject: z.string(),
-  /** A `repo` home's sign-in; absent or null: git as it is on the machine. */
+  /**
+   * A `repo` home's sign-in. Null: git as it is on the machine, which opened the repo at the share or the join. Absent
+   * (from before that was recorded): a GitHub project's token for the repo's owner when there is one, else the same.
+   */
   signIn: BrainRepoSignInSchema.nullable().optional(),
   /**
    * With `unauthorized` on a brain signed in through Shellie's GitHub sign-in: whether GitHub no longer takes that

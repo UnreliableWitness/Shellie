@@ -1,3 +1,4 @@
+export { CheckMenu } from './CheckMenu';
 export { ConfirmBar } from './ConfirmBar';
 export { HelpTip } from './HelpTip';
 export { IconButton, modKey } from './IconButton';

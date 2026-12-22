@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import type { BrainSharing, BrainView } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
-import { isFolderHome } from '../../../shared/brainShare';
+import { isFolderHome, sharedOnGithub } from '../../../shared/brainShare';
 import { api } from '../../api';
+import { ShareAccess } from './share/ShareAccess';
 import { orgName } from './sharing';
 
-type Step = null | 'ask' | 'stop' | 'take' | 'leave';
+type Step = null | 'ask' | 'stop' | 'take' | 'leave' | 'access';
 
 /** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
 const signedInAs = (sharing: BrainSharing): string =>
-  sharing.home !== 'repo' // Azure DevOps homes and a Teams folder sign in nowhere
+  sharing.home !== 'repo' // a project's or company's home and a Teams folder have no sign-in of their own
     ? ''
     : sharing.signIn?.kind === 'gh'
       ? `, signed in as ${sharing.signIn.user} (GitHub CLI)`
@@ -19,6 +20,14 @@ const signedInAs = (sharing: BrainSharing): string =>
         : sharing.signIn?.kind === 'token'
           ? ', signed in with the token you entered'
           : ', signed in as git is on this machine';
+
+/** Where the person deletes a shared brain's repo. */
+const repoPlace = (sharing: BrainSharing): string =>
+  sharing.home === 'repo'
+    ? 'on its host'
+    : sharedOnGithub(sharing)
+      ? 'on GitHub'
+      : 'in Azure DevOps';
 
 export const asksHandOver = (brain: BrainView): boolean =>
   !!brain.sharing && !!brain.keeper?.me && brain.keeper.members.length > 0;
@@ -140,6 +149,8 @@ export function HandOverFirst({
  */
 export function SharingControls({ brain }: { brain: BrainView }) {
   const [step, setStep] = useState<Step>(null);
+  /** Access is being given: the list stays until it shows how that went. */
+  const [giving, setGiving] = useState(false);
   const [member, setMember] = useState('');
   const [withFolder, setWithFolder] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -163,6 +174,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
   };
   const id = `keeper-${brain.id}`;
   const teams = isFolderHome(sharing);
+  const givesAccess = keeper.me && sharedOnGithub(sharing);
   return (
     <div className="small">
       <div>
@@ -189,7 +201,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={busy || !member}
+              disabled={busy || giving || !member}
               onClick={() =>
                 void run(() => api().invoke('brain:handOver', brain.id, member))
               }
@@ -197,6 +209,15 @@ export function SharingControls({ brain }: { brain: BrainView }) {
               Hand over
             </button>
           </>
+        )}
+        {givesAccess && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setStep('access')}
+          >
+            Give people access
+          </button>
         )}
         {!keeper.me && (
           <button
@@ -211,6 +232,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
           <button
             type="button"
             className="btn btn-ghost btn-sm"
+            disabled={giving}
             onClick={() => setStep(asksHandOver(brain) ? 'ask' : 'stop')}
           >
             Stop sharing
@@ -225,6 +247,13 @@ export function SharingControls({ brain }: { brain: BrainView }) {
           </button>
         )}
       </div>
+      {step === 'access' && givesAccess && (
+        <ShareAccess
+          brainId={brain.id}
+          onGiving={setGiving}
+          onDone={() => setStep(null)}
+        />
+      )}
       {step === 'ask' && (
         <HandOverFirst
           brain={brain}
@@ -240,7 +269,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
             colleagues already have stays with them.{' '}
             {teams
               ? 'The Teams folder stays; delete it in Teams to end it for everyone.'
-              : `The repo stays; delete it ${sharing.home === 'repo' ? 'on its host' : 'in Azure DevOps'} to end it for everyone.`}
+              : `The repo stays; delete it ${repoPlace(sharing)} to end it for everyone.`}
           </span>
           <button
             type="button"

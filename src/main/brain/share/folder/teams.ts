@@ -9,7 +9,7 @@ import type {
 } from '../../../../shared/brainShare';
 import type { OneDriveState } from '../../../platform/Platform';
 import type { BrainStore } from '../../BrainStore';
-import { connectionFor, haveBrain, type JoinDeps } from '../join';
+import { connectionNamed, haveBrain, type JoinDeps } from '../join';
 import { NEWER_SHELLIE, TWO_BRAIN_FILES } from '../../../../shared/brainShare';
 import { DAMAGED, gitAge } from './checks';
 import {
@@ -49,7 +49,7 @@ export function teamsBrain(
   marker: SharedFolderInfo | null,
   ready = true,
 ): TeamsBrain {
-  const connectionId = marker ? (connectionFor(d, marker)?.id ?? null) : null;
+  const connectionId = marker ? (connectionNamed(d, marker)?.id ?? null) : null;
   return {
     path: at.path,
     name: marker?.name ?? at.name,

@@ -7,6 +7,7 @@ import type { AdoWiki, BrainView } from '../../../shared/brain';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
+import { SharingControls } from '../../components/brain/SharingControls';
 import { BrainsForConnection, CreateBrainForm } from './BrainsSection';
 
 const conn: Connection = {
@@ -682,6 +683,113 @@ describe('BrainsForConnection, shared brains', () => {
         name: 'Write a weekly digest on Mondays while the app is open',
       }),
     ).not.toBeInTheDocument();
+  });
+  it('says where to delete the repo of a brain shared with a GitHub project', async () => {
+    const b = shared(true);
+    installFakeApi({
+      'brain:list': () => [
+        {
+          ...b,
+          sharing: {
+            ...b.sharing!,
+            home: 'customer',
+            homeOrganizationUrl: 'https://github.com/acme',
+          },
+          keeper: { ...b.keeper!, members: [] },
+        },
+      ],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Stop sharing' }),
+    );
+    expect(
+      screen.getByText(
+        /The repo stays; delete it on GitHub to end it for everyone\./,
+      ),
+    ).toBeInTheDocument();
+  });
+  it.each([
+    ['the keeper, on GitHub', true, 'customer', 'https://github.com/acme', 1],
+    ['a member', false, 'customer', 'https://github.com/acme', 0],
+    ['Azure DevOps', true, 'customer', 'https://dev.azure.com/acme', 0],
+    ['a pasted address', true, 'repo', 'https://github.com/acme', 0],
+  ] as const)(
+    'Give people access opens the list of people: %s',
+    async (_, me, home, homeOrganizationUrl, shown) => {
+      const b = shared(me);
+      const a = installFakeApi({
+        'brain:list': () => [
+          { ...b, sharing: { ...b.sharing!, home, homeOrganizationUrl } },
+        ],
+      });
+      render(<BrainsForConnection connection={conn} />);
+      await screen.findByRole('button', {
+        name: me ? 'Stop sharing' : 'Leave',
+      });
+      const give = screen.queryAllByRole('button', {
+        name: 'Give people access',
+      });
+      expect(give).toHaveLength(shown);
+      expect(a.calls.some((c) => c.channel === 'brain:access')).toBe(false);
+      if (!shown) return;
+      await userEvent.click(give[0]);
+      expect(
+        await screen.findByText('Who can use this brain'),
+      ).toBeInTheDocument();
+      expect(a.calls).toContainEqual({ channel: 'brain:access', args: ['b1'] });
+      await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+      expect(screen.queryByText('Who can use this brain')).toBeNull();
+    },
+  );
+  const onGithub = (me: boolean) => {
+    const b = shared(me);
+    return {
+      ...b,
+      sharing: {
+        ...b.sharing!,
+        home: 'customer' as const,
+        homeOrganizationUrl: 'https://github.com/acme',
+      },
+    };
+  };
+  it('the list of people closes when a colleague takes over', async () => {
+    installFakeApi({});
+    const { rerender } = render(<SharingControls brain={onGithub(true)} />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Give people access' }),
+    );
+    expect(screen.getByText('Who can use this brain')).toBeInTheDocument();
+    rerender(<SharingControls brain={onGithub(false)} />);
+    expect(screen.queryByText('Who can use this brain')).toBeNull();
+  });
+  it('nothing beside the list of people closes it while access is being given', async () => {
+    installFakeApi({
+      'brain:access': () => ({
+        status: 'ok',
+        rows: [
+          {
+            id: 'user:anna',
+            kind: 'person',
+            name: 'anna-k',
+            writes: ['shop'],
+            reads: [],
+            has: null,
+          },
+        ],
+        partial: false,
+        pageUrl: '',
+      }),
+      'brain:giveAccess': () => new Promise(() => undefined),
+    });
+    render(<SharingControls brain={onGithub(true)} />);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Give people access' }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Give access to 1' }),
+    );
+    expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeDisabled();
   });
   it('lets the keeper hand over to a member and stop sharing', async () => {
     const a = installFakeApi({
