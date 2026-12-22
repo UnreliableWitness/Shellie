@@ -50,8 +50,8 @@ export type ProjectHandlerDeps = {
     dreams?: (repo: Repo) => string | null;
     /** Why something else that runs git in it uses it now (a bot's run), else null. */
     busy?: (repo: Repo) => string | null;
-    /** The `copy:` sources of a folder's `.shellie.yml` (tests pass their own). */
-    copySources?: (folder: string) => Promise<string[]>;
+    /** The `copy:` sources of a folder's effective settings. */
+    copySources: (folder: string) => Promise<string[]>;
   };
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;

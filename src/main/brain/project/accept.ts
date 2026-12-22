@@ -24,6 +24,7 @@ import {
 } from '../../../shared/projectPages';
 import type { ProjectSave } from '../../../shared/projectView';
 import { checkAddress } from '../../../shared/remoteIdentity';
+import { sameExact } from '../../../shared/settingsEdit';
 import type { GitClient } from '../../services/GitClient';
 import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
@@ -247,19 +248,6 @@ function mergeFacts<F extends object>(
 }
 
 const withoutSettings = ({ settings: _s, ...rest }: RepositoryFacts) => rest;
-
-/** A setting compared exactly: the order of commands counts, a run's name and command both count. */
-export function sameExact(a: unknown, b: unknown): boolean {
-  const norm = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(norm)
-      : v && typeof v === 'object'
-        ? Object.keys(v)
-            .sort()
-            .map((k) => [k, norm((v as Record<string, unknown>)[k])])
-        : (v ?? null);
-  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
-}
 
 /** One value merged three ways: the person's where only they changed it, the page's where only a colleague did. */
 function merge3<T>(

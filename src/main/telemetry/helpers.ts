@@ -301,3 +301,12 @@ export function sensitiveValues(src: {
   out.push(...(src.extra ?? []));
   return out.filter((v) => v.trim().length > 0);
 }
+
+/** Sends a telemetry event (`send`); one that throws never fails the action it reports. */
+export function safeEvent(send: () => void): void {
+  try {
+    send();
+  } catch {
+    // Telemetry never fails the action.
+  }
+}

@@ -7,8 +7,9 @@ import {
   type Commands,
   type Gate,
 } from '../../shared/commandsGate';
-import type { OverrideKey } from '../../shared/repoConfig';
+import { PAGE_COMMAND_KEYS } from '../../shared/repoConfig';
 import type { EffectiveConfig } from './effectiveConfig';
+import { safeEvent } from '../telemetry/helpers';
 import { loadShellieFile, shellieDefaults } from './ShellieConfig';
 
 export type GatedConfig = {
@@ -130,8 +131,6 @@ async function fileNowOf(
   }
 }
 
-const COMMAND_KEYS = ['setup', 'run', 'apm'] as const satisfies OverrideKey[];
-
 export async function commandsFor(
   repo: Repo,
   d: CommandsForDeps,
@@ -165,12 +164,7 @@ export async function commandsFor(
     await d
       .accept(repo.id, gate.autoAccept)
       .then((stored) => {
-        if (!stored) return;
-        try {
-          d.autoAccepted?.();
-        } catch {
-          // Telemetry never fails a read.
-        }
+        if (stored) safeEvent(() => d.autoAccepted?.());
       })
       .catch(() => undefined);
   const { autoAccept: _, ...plain } = gate;
@@ -180,7 +174,7 @@ export async function commandsFor(
     repo.path,
   );
   const out: EffectiveConfig = { ...config };
-  for (const k of COMMAND_KEYS) {
+  for (const k of PAGE_COMMAND_KEYS) {
     // The person's own override on this computer needs no yes; else the accepted value, else Shellie's default.
     if (overrides[k] !== undefined) continue;
     const v = use?.[k] ?? null;

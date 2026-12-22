@@ -31,8 +31,8 @@ export type RemovalDeps = {
   terminalCwds: () => readonly string[];
   /** Why something else running uses the repository now (a bot's run of its project), else null. */
   busy?: (repo: Repo) => string | null;
-  /** The `copy:` sources of a folder's `.shellie.yml` (tests pass their own). */
-  copySources?: (folder: string) => Promise<string[]>;
+  /** The `copy:` sources of a folder's effective settings. */
+  copySources: (folder: string) => Promise<string[]>;
 };
 
 /** A removal deletes this repository's folder: Shellie fetched it, and it is inside the workspaces folder. */
@@ -170,18 +170,26 @@ export async function removeWorktreeFolder(
   repo: Pick<Repo, 'name' | 'path'>,
 ): Promise<void> {
   const beside = worktreeRoot(repo.path);
-  const outside = new Error(
-    `The worktrees of ${repo.name} are outside Shellie's workspaces folder; they are left as they are`,
-  );
-  if (!isInsideWorkspaces(root, beside)) throw outside;
+  const outside = `The worktrees of ${repo.name} are outside Shellie's workspaces folder; they are left as they are`;
+  if (!isInsideWorkspaces(root, beside)) throw new Error(outside);
   const real = await fs.realpath(beside).catch((e: unknown) => {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw e;
   });
   if (real === null) return;
+  await removeInsideWorkspaces(root, real, outside, () => removeTree(real));
+}
+
+/** `remove()`, only when `real` is inside the workspaces folder as the disk has it now; else throws `outside`. */
+async function removeInsideWorkspaces(
+  root: string,
+  real: string,
+  outside: string,
+  remove: () => Promise<void>,
+): Promise<void> {
   const realRoot = await fs.realpath(root).catch(() => root);
-  if (!isInsideWorkspaces(realRoot, real)) throw outside;
-  await removeTree(real);
+  if (!isInsideWorkspaces(realRoot, real)) throw new Error(outside);
+  await remove();
 }
 
 /**
@@ -194,10 +202,10 @@ export async function removeLocalFiles(
 ): Promise<void> {
   const local = localFilesOf(repo);
   if (!local || !(await isKeptFolder(local))) return;
-  const realRoot = await fs.realpath(root).catch(() => root);
-  if (!isInsideWorkspaces(realRoot, await fs.realpath(local)))
-    throw new Error(
-      `The local files of ${repo.name} are outside Shellie's workspaces folder; they are left as they are`,
-    );
-  await removeKept(local);
+  await removeInsideWorkspaces(
+    root,
+    await fs.realpath(local),
+    `The local files of ${repo.name} are outside Shellie's workspaces folder; they are left as they are`,
+    () => removeKept(local),
+  );
 }

@@ -27,6 +27,7 @@ import {
   REMOTE_UNREAD,
   type RemoteUrl,
 } from './remotes';
+import { sleep } from '../async';
 import { pageIdentityOf } from './repoint';
 
 /** How a brain folder's pages are read: `readShelliePages`, or a read several repositories share. */
@@ -86,20 +87,32 @@ export async function repositoryPageOf(
 ): Promise<RepositoryPage | null> {
   const remote = await readRemote({ remoteUrl }, repo.path);
   if (!remote.ok) return null;
-  const { repositories } = await pages(dir);
+  const read = await pages(dir);
+  const byIdentity = pagesByIdentity(read);
+  const page = byIdentity.get(remote.identity);
+  if (page) return page;
+  if (repo.acceptedRemote !== remote.identity) return null;
+  const named = pageIdentityOf(read.repositories.values(), repo.name);
+  return named ? (byIdentity.get(named) ?? null) : null;
+}
+
+/** The pages read once, parsed once: a shared read (`PagesShare`) is asked by every repository card. */
+const parsedPages = new WeakMap<ShelliePages, Map<string, RepositoryPage>>();
+
+/** The readable repository pages by the identity of their address, the first by path when several have one. */
+function pagesByIdentity(pages: ShelliePages): Map<string, RepositoryPage> {
+  const kept = parsedPages.get(pages);
+  if (kept) return kept;
   const byIdentity = new Map<string, RepositoryPage>();
-  for (const [rel, text] of repositories) {
+  for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
     if (!read.ok) continue;
     const identity = remoteIdentity(read.facts.address);
     if (identity && !byIdentity.has(identity))
       byIdentity.set(identity, { rel, text, facts: read.facts });
   }
-  const page = byIdentity.get(remote.identity);
-  if (page) return page;
-  if (repo.acceptedRemote !== remote.identity) return null;
-  const named = pageIdentityOf(repositories.values(), repo.name);
-  return named ? (byIdentity.get(named) ?? null) : null;
+  parsedPages.set(pages, byIdentity);
+  return byIdentity;
 }
 
 /** The settings may be on a page Shellie could not read: a plain sentence that names the repository and says why. */
@@ -128,8 +141,18 @@ function identityOfBroken(text: string): string | null {
   return line ? remoteIdentity(line) : null;
 }
 
-/** Every repository page, in path order, with its settings or why they cannot be read. */
+const parsedCandidates = new WeakMap<ShelliePages, Candidate[]>();
+
+/** Every repository page, in path order, with its settings or why they cannot be read; parsed once per read. */
 function candidatesOf(pages: ShelliePages): Candidate[] {
+  const kept = parsedCandidates.get(pages);
+  if (kept) return kept;
+  const out = parseCandidates(pages);
+  parsedCandidates.set(pages, out);
+  return out;
+}
+
+function parseCandidates(pages: ShelliePages): Candidate[] {
   const out: Candidate[] = [];
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
@@ -188,7 +211,7 @@ export function pageSettingsOf(d: {
     const first = await readOnce(repo, false);
     if (first !== AGAIN) return first;
     // git may be replacing the page in a sync: one more read after a moment, past `PagesShare`'s shared read.
-    await new Promise((r) => setTimeout(r, againMs));
+    await sleep(againMs);
     const last = await readOnce(repo, true);
     return last === AGAIN ? null : last;
   };

@@ -1396,7 +1396,7 @@ describe('NewTaskScreen: from a dream', () => {
     expect(
       await screen.findByText("webshop's commands changed."),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByLabelText('npm ci'));
+    await userEvent.click(await screen.findByLabelText('npm ci'));
     await userEvent.type(screen.getByLabelText('Title'), 'Kept');
     await userEvent.click(
       screen.getByRole('button', { name: "Review webshop's commands" }),
@@ -1484,8 +1484,15 @@ describe('NewTaskScreen: where the setup comes from', () => {
   });
 
   it('reads the setup again when the brain changed, so a page broken or repaired in a sync shows', async () => {
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: 'c1' }],
+      connections: [
+        { id: 'c1', provider: 'ado', name: 'acme', project: 'Shellie' },
+      ] as never,
+    });
     let unread = true;
     const { emit } = installFakeApi({
+      'brain:list': () => [brainView({ id: 'b1', connectionId: 'c1' })],
       'repos:config': () =>
         unread
           ? {
@@ -1505,6 +1512,47 @@ describe('NewTaskScreen: where the setup comes from', () => {
     await waitFor(() =>
       expect(screen.queryByText(/Setup commands must be a list/)).toBeNull(),
     );
+  });
+
+  it('reads the setup again only for its own brain, once for a burst, keeping the ticks and the branch', async () => {
+    useStore.setState({
+      repos: [{ ...webshop, connectionId: 'c1' }],
+      connections: [
+        { id: 'c1', provider: 'ado', name: 'acme', project: 'Shellie' },
+      ] as never,
+    });
+    const { calls, emit } = installFakeApi({
+      'repos:config': () => config,
+      'brain:list': () => [brainView({ id: 'b1', connectionId: 'c1' })],
+    });
+    const reads = () =>
+      calls.filter((c) => c.channel === 'repos:config').length;
+    const settle = () =>
+      act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    render(<NewTaskScreen />);
+    await waitFor(() =>
+      expect(screen.getByLabelText('npm run build')).toBeChecked(),
+    );
+    await settle();
+    const before = reads();
+    await userEvent.click(screen.getByLabelText('npm run build'));
+    await userEvent.selectOptions(screen.getByLabelText('From'), 'main');
+
+    act(() => emit('brain:changed', { brainId: 'other' }));
+    await settle();
+    expect(reads()).toBe(before);
+
+    act(() => {
+      emit('brain:changed', { brainId: 'b1' });
+      emit('repos:changed', useStore.getState().repos);
+      emit('brain:changed', { brainId: 'b1' });
+    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await settle();
+    expect(reads()).toBe(before + 1);
+    expect(screen.getByLabelText('npm run build')).not.toBeChecked();
+    expect(screen.getByLabelText('npm ci')).toBeChecked();
+    expect(screen.getByLabelText('From')).toHaveValue('main');
   });
 });
 
