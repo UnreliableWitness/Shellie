@@ -128,7 +128,8 @@ jobs:
   test-windows:
     name: test (windows-latest, part ${{ matrix.shard }}/6)
     needs: changes
-    if: needs.changes.outputs.windows == 'true'
+    # !cancelled(): without it a skipped release-needed further up would skip this job too
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.windows == 'true' }}
     strategy:
       fail-fast: false
       matrix:
