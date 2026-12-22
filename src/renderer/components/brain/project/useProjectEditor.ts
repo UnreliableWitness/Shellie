@@ -488,9 +488,13 @@ export function useProjectEditor({
   const save = async (
     key: string,
     body: ProjectSave,
-    props?: Record<string, string>,
+    o: {
+      props?: Record<string, string>;
+      /** Other keys whose edits this save carried: dropped too once the new view shows them. */
+      also?: string[];
+    } = {},
   ): Promise<boolean> => {
-    trackBrain('project-save', props);
+    trackBrain('project-save', o.props);
     setBusy(key);
     setProblems((e) => without(e, key));
     setNotes((n) => without(n, key));
@@ -498,7 +502,8 @@ export function useProjectEditor({
       const r = await api().invoke('brain:project:save', brainId, body);
       if (r.note) setNotes((n) => ({ ...n, [key]: r.note! }));
       // The edit stays until the new view shows what was saved.
-      waiting.current[key] = { kind: 'saved' };
+      for (const k of [key, ...(o.also ?? [])])
+        waiting.current[k] = { kind: 'saved' };
       reload();
       if (body.suggestions) reloadRelate();
       return true;
@@ -567,9 +572,13 @@ export function useProjectEditor({
         repositories,
       },
       {
-        from: 'first-time',
-        added: String(repositories.length),
-        leftOut: String(unticked.length),
+        props: {
+          from: 'first-time',
+          added: String(repositories.length),
+          leftOut: String(unticked.length),
+        },
+        // The project's edit and each saved part's edit are saved with it.
+        also: [PROJECT, ...repositories.map((r) => r.path)],
       },
     );
     if (!ok) return;

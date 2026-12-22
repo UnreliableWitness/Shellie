@@ -12,6 +12,12 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
+import { partOf, projectForm } from '../../../test-helpers/projectScreen';
+import {
+  pages,
+  reportOf,
+  signIn,
+} from '../../../test-helpers/projectReportFixture';
 import { BrainProject } from './BrainProject';
 
 const found = (name: string, role: 'work' | 'reference' | null) =>
@@ -264,6 +270,93 @@ describe('BrainProject the first time', () => {
       from: 'settings',
       connectionId: 'c1',
       returnTo: { kind: 'brain', brainId: 'b1', focus: 'project' },
+    });
+  });
+
+  it('drops a relation to a repository not ticked from the saved facts', async () => {
+    const view = firstView({
+      repositories: [
+        viewRepo({
+          ...found('api', 'work'),
+          facts: repoFacts({
+            dependsOnRepository: ['wiki/shellie-repo-web.md'],
+            callsRepository: ['wiki/shellie-repo-design-kit.md'],
+          }),
+        }),
+        found('web', 'work'),
+        found('design-kit', 'reference'),
+      ],
+    });
+    const t = setup(view);
+    await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
+    await userEvent.click(tick('web'));
+    await userEvent.click(addButton());
+    await waitFor(() => expect(t.saves()).toHaveLength(1));
+    const api = t.saves()[0][1].repositories.find((r) => r.label === 'api')!;
+    expect(api.facts.dependsOnRepository).toEqual([]);
+    // A relation to a ticked one stays.
+    expect(api.facts.callsRepository).toEqual([
+      'wiki/shellie-repo-design-kit.md',
+    ]);
+  });
+
+  it('shows this computer’s to-dos above it', async () => {
+    setup(firstView(), {
+      'project:report': () =>
+        reportOf([
+          pages,
+          {
+            ...signIn,
+            state: 'signed-out',
+            text: 'The sign-in for acme/Shop is refused.',
+            fix: { kind: 'sign-in', connectionId: 'c1' },
+          },
+        ]),
+    });
+    await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
+    const card = await screen.findByRole('group', {
+      name: 'Sign in to Azure DevOps',
+    });
+    // Above the first time, in the page's order.
+    expect(
+      card.compareDocumentPosition(
+        screen.getByRole('heading', { name: 'Which code belongs to Shop?' }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('part by part: the every-day screen, the project saved alone, and Leave out without a save', async () => {
+    const view = firstView();
+    const t = setup(view);
+    await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Add only the project, or set it up part by part',
+      }),
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'What Shop is made of' }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /Which code/ })).toBeNull();
+    expect(JSON.stringify(t.fake.tracked)).toContain('project-first-time-skip');
+
+    const web = within(await partOf('web'));
+    await userEvent.click(web.getByRole('button', { name: 'Leave out' }));
+    await waitFor(() =>
+      expect(t.leftOutCalls()).toEqual([
+        ['b1', 'dev.azure.com/acme/shop/web', true],
+      ]),
+    );
+    expect(t.saves()).toEqual([]);
+
+    const project = await projectForm();
+    await userEvent.click(
+      within(project).getByRole('button', { name: 'Add to the brain' }),
+    );
+    await waitFor(() => expect(t.saves()).toHaveLength(1));
+    expect(t.saves()[0][1]).toEqual({
+      project: { facts: view.project.facts, base: null },
+      repositories: [],
     });
   });
 

@@ -116,6 +116,10 @@ export function BrainProject({
     loadAgainFor,
   } = editor;
   const [showLeftOut, setShowLeftOut] = useState(false);
+  // "Add only the project, or set it up part by part": the every-day screen for this brain, in memory until the screen
+  // is mounted again. A save that succeeds ends the first time by itself (something is in the brain then); a refused
+  // one keeps the every-day screen and the form that holds the edit.
+  const [everyDayFor, setEveryDayFor] = useState<string | null>(null);
   const repos = useStore((s) => s.repos);
   const tasks = useStore((s) => s.tasks);
   const go = useStore((s) => s.go);
@@ -247,10 +251,15 @@ export function BrainProject({
   };
 
   // Nothing of the project in the brain yet: what Shellie found, ticked, and one save for all of it.
-  if (isFirstTime(view))
+  if (isFirstTime(view) && everyDayFor !== brainId)
     return (
       <div className="brain-project" ref={root}>
         {failed && <Stale what="the project" at={at} onRetry={reload} />}
+        <ComputerTodos
+          connectionId={shownOnce ? connectionId : null}
+          brainId={brainId}
+          fetches={fetches}
+        />
         <ProjectFirstTime
           view={view}
           repositories={repositories}
@@ -259,6 +268,10 @@ export function BrainProject({
           error={problems[FIRST_TIME] ?? null}
           onSave={editor.saveAll}
           onAddRepository={addPart}
+          onPartByPart={() => {
+            trackBrain('project-first-time-skip');
+            setEveryDayFor(brainId);
+          }}
         />
       </div>
     );

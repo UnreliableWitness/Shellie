@@ -123,6 +123,7 @@ export type BrainAction =
   | 'project-computer-open'
   | 'project-start-task'
   | 'project-add-part'
+  | 'project-first-time-skip'
   /**
    * The Ontology map: a kind looked inside (a second click, Enter or Look inside), a question chosen (never its
    * text), a page opened from inside a kind, the tab opened from a Health finding on a module file.

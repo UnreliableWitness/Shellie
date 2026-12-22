@@ -51,6 +51,7 @@ export function ProjectFirstTime({
   error,
   onSave,
   onAddRepository,
+  onPartByPart,
 }: {
   view: ProjectView;
   /** The repositories as they are shown, with the names that tell two alike apart. */
@@ -61,6 +62,8 @@ export function ProjectFirstTime({
   error: string | null;
   onSave: (picks: FirstTimePick[], unticked: ProjectViewRepository[]) => void;
   onAddRepository: () => void;
+  /** The every-day screen instead: the project page alone, a repository left out or added one by one, the suggest pass. */
+  onPartByPart: () => void;
 }) {
   // What the person changed, by page path; the rest follows the view and the list left out (read after the first render).
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
@@ -189,6 +192,16 @@ export function ProjectFirstTime({
           </span>
         )}
       </div>
+      <p className="brain-first-time-skip small">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={busy}
+          onClick={onPartByPart}
+        >
+          Add only the project, or set it up part by part
+        </button>
+      </p>
       {error && <SaveRefused text={`${error} Nothing was saved.`} />}
       {view.notProposed.length > 0 && (
         <section className="brain-project-card" aria-label="Not proposed">
