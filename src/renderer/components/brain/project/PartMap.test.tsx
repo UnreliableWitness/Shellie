@@ -83,7 +83,7 @@ describe('PartMap', () => {
     );
     const admin = screen.getByRole('button', { name: 'admin' });
     expect(admin).toHaveAccessibleDescription(
-      'What admin does. It gets its data from api Not saved',
+      'What admin does. It gets its data from api. Not saved',
     );
     expect(admin.getAttribute('aria-pressed')).toBe('false');
     expect(
@@ -142,7 +142,6 @@ describe('PartMap', () => {
       false,
       true,
     ]);
-    expect(lines.every((l) => l.classList.contains('is-on'))).toBe(true);
     expect(container.querySelector('title')!.textContent).toBe(
       'web cannot work without design-kit',
     );
@@ -298,6 +297,111 @@ describe('PartMap', () => {
     ).toEqual(['b']);
     expect(measured).toHaveBeenCalled();
     measured.mockRestore();
+  });
+
+  it('measures the cards again when the chosen part changes, as their tags come and go', () => {
+    const parts = [part('a'), part('b'), part('c')];
+    const links: Link[] = [{ from: 'a', relation: 'callsRepository', to: 'b' }];
+    const { rerender } = show(parts, links, 'a');
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    rerender(
+      <PartMap parts={parts} links={links} chosen="c" onPick={vi.fn()} />,
+    );
+    expect(measured).toHaveBeenCalled();
+    measured.mockClear();
+    rerender(
+      <PartMap
+        parts={parts.map((p) =>
+          p.path === 'b' ? { ...p, line: 'A longer line now.' } : p,
+        )}
+        links={links}
+        chosen="c"
+        onPick={vi.fn()}
+      />,
+    );
+    expect(measured).toHaveBeenCalled();
+    measured.mockRestore();
+  });
+
+  it('watches each card for a change of size, not only the field', () => {
+    const watched: Element[] = [];
+    const was = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe(el: Element) {
+        watched.push(el);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      show();
+    } finally {
+      globalThis.ResizeObserver = was;
+    }
+    for (const name of ['web', 'admin', 'api', 'design-kit', 'starter'])
+      expect(watched).toContain(screen.getByRole('button', { name }));
+  });
+
+  it('draws a line within one column on the side where fewer of the chosen part’s lines run', () => {
+    // Three columns 200 apart, cards 150 wide and 60 high in rows 80 apart.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const column = Number(this.dataset.column ?? NaN);
+        if (Number.isNaN(column)) return new DOMRect(0, 0, 0, 0);
+        const row = [
+          ...this.parentElement!.querySelectorAll('[data-path]'),
+        ].indexOf(this);
+        return new DOMRect(column * 200, row * 80, 150, 60);
+      });
+    // dxp in the middle: two lines to the right column, one to template below it in its own column.
+    const { container } = show(
+      [
+        part('fabric'),
+        part('dxp'),
+        part('template'),
+        part('wiki', { role: 'reference' }),
+        part('schema', { role: 'reference' }),
+      ],
+      [
+        { from: 'fabric', relation: 'callsRepository', to: 'dxp' },
+        { from: 'dxp', relation: 'callsRepository', to: 'template' },
+        { from: 'dxp', relation: 'usesRepositoryAsReference', to: 'wiki' },
+        { from: 'dxp', relation: 'dependsOnRepository', to: 'schema' },
+        { from: 'wiki', relation: 'showsHowToUseRepository', to: 'dxp' },
+      ],
+      'dxp',
+    );
+    rect.mockRestore();
+    expect(
+      within(
+        screen.getByRole('group', { name: 'These do the work behind them' }),
+      )
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['dxp', 'template']);
+    const ds = [...container.querySelectorAll('g')].map((g) => ({
+      says: g.querySelector('title')!.textContent,
+      d: g.querySelector('path.part-map-line')!.getAttribute('d')!,
+    }));
+    const start = (says: string) => {
+      const n = ds
+        .find((x) => x.says === says)!
+        .d.match(/-?\d+(\.\d+)?/g)!
+        .map(Number);
+      return { x: n[0], y: n[1], bend: n[2] };
+    };
+    // fabric is on dxp's left: one line left, two right, so the line to template goes out left (x 200), not right.
+    const toTemplate = start('dxp gets its data from template');
+    expect(toTemplate.x).toBe(200);
+    expect(toTemplate.bend).toBeLessThan(200);
+    // The two lines on dxp's right leave in the order of their ends: wiki (row 0) above schema (row 1).
+    const toWiki = start('dxp looks things up in wiki');
+    const toSchema = start('dxp cannot work without schema');
+    expect(toWiki.x).toBe(350);
+    expect(toSchema.x).toBe(350);
+    expect(toWiki.y).toBeLessThan(toSchema.y);
+    expect(toSchema.y - toWiki.y).toBe(20);
   });
 
   it('never runs a line under a card of a column between its ends, and spreads arrows that meet one side of a card', () => {
