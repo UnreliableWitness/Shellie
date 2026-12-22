@@ -1,0 +1,423 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { blocksOf, botModelLabel } from '../../../shared/bots';
+import type { BotRunDetail, BotRunView } from '../../../shared/botView';
+import { api } from '../../api';
+import { compact, duration, eur } from '../../format';
+import { useStore } from '../../store';
+import { HelpTip, PageHeader } from '../ui';
+import { BotAvatar } from './BotAvatar';
+import { ItemId, Refused } from './BotBits';
+import { BotComment } from './BotComment';
+import {
+  implementSaid,
+  outcomeWords,
+  whenWords,
+  wouldAsk,
+  type BotLine,
+} from './botWords';
+import { useBotActions } from './useBotActions';
+
+type Shown = Pick<BotRunView, 'run' | 'askedBefore'>;
+
+/** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
+export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
+  run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
+
+/** What the check came to, in a sentence; null for questions that are not on the item. */
+function why({ run, askedBefore }: Shown): string | null {
+  switch (run.implement?.result) {
+    case 'clear':
+      return 'It is clear. Building it comes with the next release.';
+    case 'feature':
+      return 'This asks for something new. I only take bugs and small changes to what is already there.';
+    case 'gave-up':
+      return 'Asked three times without a clear answer.';
+    case 'person':
+      return run.implement.round > 0 || askedBefore
+        ? 'Somebody answered that a person does this.'
+        : 'A comment says that a person does this, or that it can be closed.';
+    default:
+      return wouldAsk(run)
+        ? null
+        : 'Waiting for a reply on the item. When someone answers, I read the whole item again.';
+  }
+}
+
+/** That nothing was posted, and why not; null where the page need not say it. */
+function notPosted(run: BotRunDetail): string | null {
+  if (run.outcome !== 'tried')
+    return run.implement?.result === 'feature' ? 'Nothing was posted.' : null;
+  if (run.draft)
+    return 'This was a try with a draft of the bot, so it cannot be posted.';
+  return run.shadow
+    ? 'The bot is practising, so nothing was posted.'
+    : 'This was a try, so nothing was posted.';
+}
+
+/** The outcome of a run without a check to show: it failed, was stopped, or left the item as it was. */
+function cameToNothing(run: BotRunDetail): { head: string; words?: string } {
+  if (run.outcome === 'lost-claim' && run.reason) return { head: run.reason };
+  const head = outcomeWords({ ...run, triage: false });
+  if (run.outcome === 'running') return { head };
+  return {
+    head,
+    words:
+      run.outcome === 'failed'
+        ? 'Nothing was posted. The item is tried once more, then left alone.'
+        : 'Nothing was posted.',
+  };
+}
+
+function toneOf(run: BotRunDetail): BotLine['tone'] {
+  if (!run.implement) return run.outcome === 'failed' ? 'bad' : 'calm';
+  if (run.implement.result === 'clear') return 'on';
+  if (wouldAsk(run)) return 'calm';
+  return implementSaid(run) === 'Asked' ? 'warn' : 'bad';
+}
+
+/** What came of the run, in words, before everything else; `children` is what can be done about it. */
+export function ImplementOutcome({
+  children,
+  ...shown
+}: Shown & { children?: ReactNode }) {
+  const { run } = shown;
+  const { head, words } = run.implement
+    ? {
+        head: implementSaid(run),
+        words: [why(shown), notPosted(run)].filter(Boolean).join(' '),
+      }
+    : cameToNothing(run);
+  return (
+    <section aria-label="What came of it" className="card bot-state">
+      <div className={`bot-line is-${toneOf(run)}`}>
+        <span className="bot-dot" aria-hidden="true" />
+        <div className="bot-line-words">
+          <h2>{head}</h2>
+          {words && <span>{words}</span>}
+          {children}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Whether what the run would say can go on the item; a draft's words are not the team's bot's. */
+export const isPostable = (run: BotRunDetail): boolean =>
+  run.outcome === 'tried' && !run.draft && run.comment !== null;
+
+/** The words of the button that posts, and what follows from it. */
+export const postWords = (run: BotRunDetail): { post: string; after: string } =>
+  wouldAsk(run)
+    ? {
+        post: 'Post these questions',
+        after:
+          'They go on the item in your name. A reply is then looked at, also while the bot practises.',
+      }
+    : { post: 'Post this comment', after: 'It goes on the item in your name.' };
+
+const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section aria-label={title} className="bot-part">
+    <span className="bot-rail-label">{title}</span>
+    {children}
+  </section>
+);
+
+/** What the check found: the comment with its questions, what done means and how the bot would do it. */
+export function ImplementFound({ run }: { run: BotRunDetail }) {
+  const said = run.implement;
+  if (!said) return null;
+  return (
+    <>
+      {run.comment !== null && (
+        <Part
+          title={
+            run.posted
+              ? 'The comment, as your colleagues see it'
+              : 'What it would have posted'
+          }
+        >
+          <div className="card bot-comment-card">
+            <BotComment text={run.comment} />
+          </div>
+        </Part>
+      )}
+      {said.criteria.length > 0 && (
+        <Part title="What done means">
+          <ul className="card bot-done">
+            {said.criteria.map((c, i) => (
+              <li key={i}>
+                <span>{c.text}</span>
+                <span className="muted small">{c.from}</span>
+              </li>
+            ))}
+          </ul>
+        </Part>
+      )}
+      {said.approach && (
+        <Part title="How it would do it">
+          <p className="card bot-failed">{said.approach}</p>
+        </Part>
+      )}
+    </>
+  );
+}
+
+const Rail = ({
+  title,
+  tip,
+  children,
+}: {
+  title: string;
+  tip?: ReactNode;
+  children: ReactNode;
+}) => (
+  <section aria-label={title} className="card bot-rail">
+    <div className="bot-rail-row">
+      <span className="bot-rail-label">
+        {title}
+        {tip && (
+          <>
+            {' '}
+            <HelpTip label={title}>{tip}</HelpTip>
+          </>
+        )}
+      </span>
+      {children}
+    </div>
+  </section>
+);
+
+/** The item's tags as the tracker has them now; `stamp` changes when this page may have changed them. */
+function ItemTags({
+  project,
+  run,
+  stamp,
+}: {
+  project: string;
+  run: BotRunDetail;
+  stamp: string;
+}) {
+  const { itemId } = run;
+  const repo = run.repo ?? null;
+  const [tags, setTags] = useState<string[] | 'failed' | null>(null);
+  useEffect(() => {
+    let live = true;
+    api()
+      .invoke('bot:teamRun', project, itemId, repo)
+      .then(
+        (r) => live && setTags(r.tags),
+        () => live && setTags('failed'),
+      );
+    return () => {
+      live = false;
+    };
+  }, [project, itemId, repo, stamp]);
+  return (
+    <Rail title="On the item">
+      {tags === null ? (
+        <span className="muted small">Loading&hellip;</span>
+      ) : tags === 'failed' ? (
+        <span className="muted small">The tags could not be read.</span>
+      ) : tags.length === 0 ? (
+        <span className="muted small">No tags.</span>
+      ) : (
+        <span className="bot-tags">
+          {tags.map((t) => (
+            <span key={t} className="tag tag-muted">
+              {t}
+            </span>
+          ))}
+        </span>
+      )}
+    </Rail>
+  );
+}
+
+/** Where Try again is offered; questions that wait to be posted have a button of their own. */
+const canTryAgain = ({ run, newer }: BotRunView): boolean =>
+  run.outcome === 'failed'
+    ? !newer
+    : run.implement !== undefined && !run.draft && !wouldAsk(run);
+
+/** One run of the Implementer: its outcome first, then what it found, with the item and the figures beside it. */
+export function ImplementResult({
+  project,
+  view,
+  back,
+  open,
+  log,
+  feedback,
+  onChanged,
+}: {
+  project: string;
+  view: BotRunView;
+  back: ReactNode;
+  /** The button that opens the item in the tracker. */
+  open: ReactNode;
+  /** The parts every run page has. */
+  log: ReactNode;
+  feedback: ReactNode;
+  onChanged: () => void;
+}) {
+  const { run, bot, newer } = view;
+  const said = run.implement;
+  const again = useBotActions(project);
+  const post = useBotActions(project);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [given, setGiven] = useState(false);
+  const repo = run.repo ?? null;
+  const tryAgain = () =>
+    void again.run(async () => {
+      // The look would not take an item only a person picked, so it is given to the bot as it was then.
+      if (said?.picked) {
+        await api().invoke(
+          'bot:try',
+          project,
+          run.botId,
+          run.itemId,
+          undefined,
+          repo,
+        );
+        // Where the try and what it comes to are shown.
+        useStore
+          .getState()
+          .go({ kind: 'bot-try', botId: run.botId, itemId: run.itemId });
+        return;
+      }
+      await api().invoke('bot:retry', project, run.itemId, run.botId, repo);
+      setGiven(true);
+    });
+  const postIt = () =>
+    void post.run(async () => {
+      setRefused(null);
+      const r = await api().invoke('bot:postTry', project, run.id);
+      if (r.ok) onChanged();
+      else setRefused(r.reason);
+    });
+  const used = [
+    run.tokens ? `${compact(run.tokens)} tokens` : null,
+    run.eur !== null ? eur(run.eur) : null,
+  ].filter(Boolean);
+  const words = postWords(run);
+  return (
+    <div className="page bots">
+      <PageHeader
+        inline
+        title={
+          <>
+            <ItemId id={run.itemId} repo={run.repo} /> {run.itemTitle}
+          </>
+        }
+        before={
+          <>
+            {back}
+            {bot && <BotAvatar creature={blocksOf(bot).creature} size={32} />}
+          </>
+        }
+        commands={
+          <>
+            {canTryAgain(view) && (
+              <button
+                type="button"
+                className="btn"
+                disabled={again.busy || given}
+                onClick={tryAgain}
+              >
+                {given ? 'Given to the bots again' : 'Try again'}
+              </button>
+            )}
+            {open}
+          </>
+        }
+      />
+      <div className="page-body bots-body">
+        {newer && <p className="muted small">{newer}</p>}
+        <Refused why={again.error} />
+        <p className="muted small bot-where">
+          {[
+            `${
+              run.outcome === 'posted'
+                ? 'Checked'
+                : run.outcome !== 'tried'
+                  ? 'Started'
+                  : run.shadow
+                    ? 'Practised'
+                    : 'Tried'
+            } ${whenWords(run.outcome === 'posted' || run.outcome === 'tried' ? (run.endedAt ?? run.startedAt) : run.startedAt)} on this computer`,
+            botModelLabel(run.model),
+            run.endedAt ? duration(run.startedAt, run.endedAt) : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+        <ImplementOutcome run={run} askedBefore={view.askedBefore}>
+          {isPostable(run) && (
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={post.busy}
+                onClick={postIt}
+              >
+                {words.post}
+              </button>
+              <span className="muted small">{words.after}</span>
+            </div>
+          )}
+          <Refused why={refused ?? post.error} />
+        </ImplementOutcome>
+        <div className="bot-cols">
+          <div className="bot-main">
+            <ImplementFound run={run} />
+            {run.notes.map((n) => (
+              <p key={n} className="muted small">
+                {n}
+              </p>
+            ))}
+            {/* Without a check to show, the log is what somebody comes for. */}
+            {!said && log}
+            {feedback}
+          </div>
+          <aside className="bot-side">
+            <ItemTags
+              project={project}
+              run={run}
+              stamp={`${run.outcome}:${given}`}
+            />
+            {said && said.repositories.length > 0 && (
+              <Rail title="Where it would change">
+                <span>{said.repositories.join(', ')}</span>
+              </Rail>
+            )}
+            <Rail
+              title="What this check used"
+              tip={
+                <>
+                  <p>
+                    <strong>Tokens</strong> are everything the agent read and
+                    wrote in this check.
+                  </p>
+                  <p>
+                    <strong>Cost</strong> is those tokens at Shellie&rsquo;s own
+                    prices. It is left out when Shellie has no price for the
+                    model, or the run was cut off.
+                  </p>
+                  <p>
+                    Earlier and later checks of the same item are runs of their
+                    own and are not in it.
+                  </p>
+                </>
+              }
+            >
+              <span>{used.length > 0 ? used.join(' · ') : 'Not known.'}</span>
+              <span className="muted small">
+                Tokens and cost of this check only. Building is not in it.
+              </span>
+            </Rail>
+            {said && log}
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}

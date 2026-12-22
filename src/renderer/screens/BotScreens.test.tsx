@@ -24,6 +24,8 @@ import {
   botsOff,
   botsView,
   botTeam,
+  implementerCard,
+  implementRun,
   keeperCard,
   keeperProposal,
   keeperQuestion,
@@ -215,6 +217,14 @@ describe('the Bots band on the project page', () => {
     expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
     await click('All bots');
     expect(went()).toEqual({ kind: 'bots' });
+  });
+
+  it('the Implementer says what it does and does not do yet', async () => {
+    open(botsView({ bots: [implementerCard()] }));
+    band();
+    expect(
+      await screen.findByText(/^Takes each small.*It builds nothing yet\.$/),
+    ).toBeVisible();
   });
 
   it('says what waits for an answer, with the way to it', async () => {
@@ -1267,6 +1277,68 @@ describe('a bot made of blocks', () => {
       screen.getByText(/^checked on .* · try it again without posting$/),
     ).toBeVisible();
     expect(callsOf(api.calls, 'bot:items').at(-1)).toEqual(['', 'scope-guard']);
+  });
+});
+
+describe('trying the Implementer', () => {
+  const pick = (id: number, state: BotPick['state']): BotPick => ({
+    id,
+    title: `Item ${id}`,
+    type: 'Bug',
+    state,
+    changedAt: '2026-12-05T09:00:00.000Z',
+    by: 'Anna Peeters',
+    size: null,
+    risk: null,
+  });
+  const show = async (
+    run: Parameters<typeof implementRun>,
+    extra: Extra = {},
+  ) => {
+    const view = botsView({
+      bots: [implementerCard()],
+      tried: { itemId: 1423, runId: 'im1', reason: null },
+    });
+    const api = open(view, botTeam(), {
+      'bot:items': () => [pick(1423, 'new'), pick(9, 'left')],
+      'bot:run': () => ({
+        run: implementRun(...run),
+        bot: implementerCard().bot,
+        itemUrl: null,
+      }),
+      ...extra,
+    });
+    render(<BotTryScreen botId="implementer" />);
+    await screen.findByRole('region', { name: 'What came of it' });
+    return api;
+  };
+  const tried = { outcome: 'tried', posted: false } as const;
+
+  it('shows what it came to and its questions, which can be posted', async () => {
+    const api = await show([{ asked: false }, tried], {
+      'bot:postTry': () => ({ ok: true }),
+    });
+    expect(
+      screen.getByRole('heading', { name: 'It would ask two questions' }),
+    ).toBeVisible();
+    expect(screen.getByText('What done means')).toBeVisible();
+    expect(screen.queryByText('Tags it would add')).toBeNull();
+    // An item it asked about looks new here, so nothing is said of what was done with it.
+    expect(await screen.findByText('Bug')).toBeVisible();
+    expect(screen.getByText('left to a person')).toBeVisible();
+    expect(screen.queryByText(/checked before is a good test/)).toBeNull();
+    await click('Post these questions');
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([['im1']]);
+  });
+
+  it('has nothing to post when it is clear', async () => {
+    await show([
+      { result: 'clear', questions: [], round: 0, asked: false },
+      tried,
+    ]);
+    expect(screen.getByRole('heading', { name: 'Clear' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeVisible();
   });
 });
 

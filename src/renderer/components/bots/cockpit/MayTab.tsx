@@ -1,6 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { blocksOf } from '../../../../shared/bots';
-import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../../../shared/botTags';
+import {
+  BOT_TAGS,
+  customTags,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_TAGS,
+  KEEPER_TAGS,
+} from '../../../../shared/botTags';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
@@ -161,6 +167,27 @@ function mayOf(view: BotsView, card: BotCard): May {
       runs: [
         `When a closed ${words.item} in ${view.project} has a merged pull request or a real discussion, and this bot has not read it yet`,
         'In the name of whoever’s computer ran it: the proposal names them, and the tag is set in their name',
+      ],
+    };
+  if (bot.kind === 'implementer')
+    return {
+      reads,
+      writes: [
+        `One comment on the ${words.item} with up to five questions, when something is not clear. At most three times, and then one that leaves it to a person`,
+        <>
+          Its tags: <Tag>{IMPLEMENTER_TAGS.claim}</Tag> while it reads,{' '}
+          <Tag>{IMPLEMENTER_MARKS.asked}</Tag> while it waits for a reply,{' '}
+          <Tag>{IMPLEMENTER_MARKS.clear}</Tag> when it can be built, and{' '}
+          <Tag>{IMPLEMENTER_TAGS.failed}</Tag> when it is left to a person
+        </>,
+        'Nothing else: it builds nothing yet. That comes with the next release',
+      ],
+      never: never('Ask again while its questions wait for a reply'),
+      runs: [
+        `When a bug, task or issue in ${view.project}, made after the bot was added, is triaged as size S or M, without a high risk, and nobody is working on it`,
+        'Again when somebody replies to its questions, once they are quiet for 5 minutes',
+        `On a computer that has all of the project’s repositories to work in, and only when they and ${github ? 'the repository of the issue' : 'the project'} are private`,
+        'In the name of whoever’s computer ran it: the comments and the tags are set in their name',
       ],
     };
   const when =

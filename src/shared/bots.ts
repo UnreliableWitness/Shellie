@@ -632,7 +632,7 @@ export const READY_BOTS: readonly {
     name: BOT_KINDS.implementer.name,
     kind: 'implementer',
     job: IMPLEMENTER_JOB,
-    does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not.',
+    does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not. It builds nothing yet.',
   },
   {
     id: 'keeper',

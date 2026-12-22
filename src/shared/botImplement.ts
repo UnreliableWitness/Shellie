@@ -134,7 +134,8 @@ export type ImplementResult = {
   };
 };
 
-const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];
+/** A number of questions as a word: a check asks at most five. */
+export const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];
 
 /**
  * The comment that asks. Shellie writes it, and the model's words go in as plain text only. The approach stays on the

@@ -7,6 +7,7 @@ import {
 } from '../../shared/bots';
 import { botFigures, botJudged } from '../../shared/botFigures';
 import type { FixResult } from '../../shared/botFix';
+import { renderQuestions } from '../../shared/botImplement';
 import type {
   BotCard,
   BotFixCard,
@@ -178,6 +179,58 @@ export const keeperQuestion = (
   ...over,
 });
 
+/** The Implementer, live; `shadow` on its page makes it practise. */
+export const implementerCard = (over: Partial<BotCard> = {}): BotCard => ({
+  bot: {
+    id: 'implementer',
+    name: 'Implementer',
+    kind: 'implementer',
+    since: '2026-12-22T09:00:00.000Z',
+    job: BOT_KINDS.implementer.defaultJob,
+  },
+  draft: null,
+  creature: 'jelly',
+  state: 'on',
+  ...onDefault,
+  ...noRuns(over),
+  changed: { by: 'Dries Hoebeke', at: '2026-12-22T09:00:00.000Z' },
+  ...over,
+});
+
+/** What a check came to: by default two questions, on the item. */
+export const implementSaid = (
+  over: Partial<NonNullable<BotRunRow['implement']>> = {},
+): NonNullable<BotRunRow['implement']> => ({
+  result: 'asked',
+  criteria: [
+    {
+      text: 'Changing a quantity keeps the discount and recalculates the total',
+      from: 'the item',
+    },
+    {
+      text: 'An expired code is taken off, with the message the checkout uses',
+      from: 'Discounts (brain page)',
+    },
+  ],
+  repositories: ['shop-api', 'shop-web'],
+  approach: 'Keep the code with the basket, as the checkout does.',
+  questions: [
+    {
+      question: 'Should a discount code stay on the basket?',
+      why: 'It decides where the code is kept.',
+      otherwise: 'I keep it, as the checkout already does.',
+    },
+    {
+      question: 'Does this also hold for baskets saved before today?',
+      why: 'If so, saved baskets need a one-time update.',
+      otherwise: 'Only new baskets.',
+    },
+  ],
+  round: 1,
+  asked: true,
+  ...over,
+});
+
 /** The ready-made Pull request reviewer, on on this computer. */
 export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
   const ready = readyBot('pr-reviewer');
@@ -312,6 +365,32 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   fixDiff: null,
   ...over,
 });
+
+/** A run of the Implementer; the comment follows from what it came to, as main makes it. */
+export const implementRun = (
+  said: Partial<NonNullable<BotRunRow['implement']>> = {},
+  over: Partial<BotRunDetail> = {},
+): BotRunDetail => {
+  const implement = implementSaid(said);
+  return botRun({
+    id: 'im1',
+    botId: 'implementer',
+    itemId: 1423,
+    itemTitle: 'Discount is lost when the basket is edited',
+    size: null,
+    risk: null,
+    tokens: 84_000,
+    eur: 0.06,
+    report: null,
+    read: [],
+    comment:
+      implement.result === 'asked' || implement.result === 'too-big'
+        ? renderQuestions(implement)
+        : null,
+    implement,
+    ...over,
+  });
+};
 
 /** The settings and the cards agree as main has them: a bot without a model of its own runs with the default. */
 const following = (v: BotsView): BotsView => {

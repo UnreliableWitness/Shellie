@@ -13,6 +13,7 @@ import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
+import { postedHere } from './implement/clear';
 import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
@@ -2137,8 +2138,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               repo: run.repo ?? null,
             })
           : null;
+      const askedBefore =
+        run.implement !== undefined &&
+        postedHere(
+          d.store.runs(project).filter((r) => r.startedAt < run.startedAt),
+        ).has(jobKey({ itemId: run.itemId, repo: run.repo ?? null }));
       return {
         ...(newer ? { newer } : {}),
+        ...(askedBefore ? { askedBefore } : {}),
         run: detailOf(
           run,
           steps.get(run.id)?.read ?? [],

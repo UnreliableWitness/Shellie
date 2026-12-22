@@ -11,6 +11,8 @@ import {
   botTeam,
   fixerCard,
   guardCard,
+  implementerCard,
+  implementSaid,
   keeperCard,
   MODEL,
 } from '../../test-helpers/botFixtures';
@@ -169,6 +171,32 @@ describe('the runs as rows', () => {
     const old = botRow({ id: 'o', startedAt: at(8, 0) });
     const newer = botRow({ id: 'n', startedAt: at(9, 0) });
     expect(knownRuns([old], [newer, old]).map((r) => r.id)).toEqual(['n', 'o']);
+  });
+
+  it('says what a run of the Implementer came to', () => {
+    const said = (run: Partial<BotRunRow>) =>
+      rowsOf([botRow({ ...none, botId: 'implementer', ...run })], {
+        bots: [implementerCard()],
+      })[0].said;
+    const came = (over: Parameters<typeof implementSaid>[0]) =>
+      said({ implement: implementSaid(over) });
+    expect(came({})).toBe('Asked');
+    expect(came({ result: 'too-big' })).toBe('Asked');
+    expect(came({ result: 'clear' })).toBe('Clear');
+    expect(came({ result: 'feature' })).toBe('Left to a person');
+    const practice = { outcome: 'tried', shadow: true } as const;
+    expect(
+      said({ ...practice, implement: implementSaid({ asked: false }) }),
+    ).toBe('Practice run: it would ask two questions');
+    expect(
+      said({ ...practice, implement: implementSaid({ result: 'clear' }) }),
+    ).toBe('Practice run: Clear');
+    expect(said({ outcome: 'tried', implement: implementSaid() })).toBe(
+      'Tried, nothing posted',
+    );
+    const reason = 'The item changed during the run, so nothing was posted';
+    expect(said({ outcome: 'lost-claim', reason })).toBe(reason);
+    expect(said({ outcome: 'running' })).toBe('Reading…');
   });
 
   it('says what a run came to in its bot’s own words', () => {

@@ -1,9 +1,18 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
 import { removedBotName, type BotCreature } from '../../../shared/bots';
-import type { BotsView } from '../../../shared/botView';
+import { itemName } from '../../../shared/botPr';
+import { jobKey } from '../../../shared/botTracker';
+import type { BotRunRow, BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
+import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
-import type { BotAction, BotLine } from './botWords';
+import {
+  implementSaid,
+  inSentence,
+  wouldAsk,
+  type BotAction,
+  type BotLine,
+} from './botWords';
 import { FixCard } from './FixCards';
 import { pageName, ProposalCard, QuestionCard } from './KeeperCards';
 
@@ -17,9 +26,27 @@ type Waiting = {
   /** A safe one-click step; a row with a card has none (a fix is pushed, a proposal accepted, only with it open). */
   action?: BotLine['action'];
   card?: ReactNode;
+  /** The page where it is read and answered, for what is too much for a row. */
+  open?: Screen;
 };
 
-/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's. */
+/**
+ * The practising runs with questions a person can post, newest first and one per item. A newer run that asked, or was
+ * posted, has the item; one somebody called off is answered.
+ */
+function questionsToPost(runs: BotRunRow[]): BotRunRow[] {
+  const seen = new Set<string>();
+  return runs.filter((r) => {
+    // A person's own try is shown where they started it.
+    if (!r.implement || (r.outcome === 'tried' && !r.shadow)) return false;
+    const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return wouldAsk(r) && !r.draft && r.feedback?.right !== false;
+  });
+}
+
+/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's. */
 export function waitingItems(
   project: string,
   view: BotsView,
@@ -73,6 +100,16 @@ export function waitingItems(
       text: `${keeperName} · a question about #${q.itemId}`,
       card: <QuestionCard project={project} q={q} inRow />,
     });
+  const asker = view.bots.find((b) => b.bot.kind === 'implementer');
+  for (const r of asker ? questionsToPost(view.runs) : [])
+    out.push({
+      key: `questions:${r.id}`,
+      creature: asker?.creature ?? null,
+      tone: 'warn',
+      text: `${asker?.bot.name} · ${inSentence(implementSaid(r))} on ${itemName(r.itemId, null, r.repo)} ${r.itemTitle}`,
+      sub: 'The bot is practising, so nothing was posted.',
+      open: { kind: 'bot-run', runId: r.id },
+    });
   if (view.keeperUnreadable)
     out.push({
       key: 'keeper-unreadable',
@@ -102,6 +139,7 @@ export function WaitingList({
   busy: boolean;
 }) {
   const base = useId();
+  const go = useStore((s) => s.go);
   // undefined: nothing chosen yet, so a single thing is open; null: the person closed it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const open =
@@ -147,6 +185,15 @@ export function WaitingList({
                   onClick={() => onAction(w.action!.kind, w.action!.botId)}
                 >
                   {w.action.label}
+                </button>
+              )}
+              {w.open && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => go(w.open!)}
+                >
+                  Open
                 </button>
               )}
               {w.card && (

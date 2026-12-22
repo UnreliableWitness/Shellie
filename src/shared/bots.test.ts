@@ -784,7 +784,7 @@ describe('the Implementer', () => {
     expect(readyBot('implementer')).toMatchObject({
       name: 'Implementer',
       kind: 'implementer',
-      does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not.',
+      does: 'Takes each small, low-risk bug or task that was triaged, checks that it is clear, and asks on the item when it is not. It builds nothing yet.',
     });
   });
 

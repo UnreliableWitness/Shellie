@@ -711,6 +711,38 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-comment-card {
   overflow: hidden;
 }
+/* A run of the Implementer: a label over each part, and what done means with where that stands beside it. */
+.bot-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.bot-part > * {
+  margin: 0;
+}
+.bot-done {
+  list-style: none;
+  padding: 4px 16px;
+}
+.bot-done > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.bot-done > li + li {
+  border-top: 1px solid var(--line);
+}
+.bot-done > li > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.bot-done > li > span:first-child {
+  flex: 3 1 300px;
+}
 /* A pull request bot's comments on lines, under its summary. */
 .bot-findings {
   list-style: none;
@@ -1428,6 +1460,10 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 }
 .bot-state .bot-line-words {
   gap: 4px;
+}
+.bot-state h2 {
+  margin: 0;
+  font-size: 16px;
 }
 .bot-state > .bot-live-back {
   flex: none;

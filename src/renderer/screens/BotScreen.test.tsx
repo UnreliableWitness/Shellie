@@ -23,6 +23,8 @@ import {
   MODEL,
   reviewerCard,
   wikiKeeperCard,
+  implementerCard,
+  implementSaid,
 } from '../test-helpers/botFixtures';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
@@ -635,6 +637,12 @@ describe('how it works', () => {
         '4. It writesOne proposal or one question for the brain',
       ],
       [
+        implementerCard(),
+        '1. It starts whenA work item was triaged',
+        '2. It readsThe brain, the code and work items',
+        '4. It writesQuestions and tags',
+      ],
+      [
         reviewerCard(),
         '1. It starts whenA pull request is opened or changed',
         '2. It readsPull requests, the code, the brain and work items',
@@ -1186,6 +1194,35 @@ describe('what it may do', () => {
     says('It may read', 'The merged pull requests linked to the work item');
     says('It may write', /One proposal or one question/);
     says(WHERE, /closed work item .* has a merged pull request/);
+  });
+
+  it('the Implementer: what it takes, its tags by name, and that it builds nothing yet', async () => {
+    const first = await may(implementerCard());
+    says(
+      'It may write',
+      /^One comment on the work item with up to five questions/,
+      'implementer-checking',
+      'implementer-asked',
+      'implementer-clear',
+      'implementer-check-failed',
+      'Nothing else: it builds nothing yet. That comes with the next release',
+    );
+    says(
+      'It can never',
+      'Change code, fields, state or who it is assigned to',
+      'Run commands or use the web',
+    );
+    says(
+      WHERE,
+      /bug, task or issue .* triaged as size S or M, without a high risk/,
+      /when somebody replies to its questions/,
+      /only when they and the project are private/,
+    );
+    noOwnWords();
+    first.unmount();
+    await may(implementerCard(), { provider: 'github' });
+    says('It may write', /^One comment on the issue/);
+    says(WHERE, /the repository of the issue are private/);
   });
 
   it('a bot made of blocks, from its own blocks', async () => {
@@ -1887,5 +1924,50 @@ describe('asking for a change to a bot', () => {
       ),
     ).not.toHaveClass('bot-block-more');
     expect(screen.queryByText(/gives the bot more/)).toBeNull();
+  });
+});
+
+describe('the Implementer', () => {
+  const bot = { ...implementerCard().bot, shadow: true };
+  const waits = botRow({
+    id: 'im1',
+    botId: 'implementer',
+    outcome: 'tried',
+    shadow: true,
+    implement: implementSaid({ asked: false }),
+  });
+
+  it('says that it builds nothing yet, why it does not look, and what waits', async () => {
+    show(
+      botsView({
+        bots: [
+          implementerCard({
+            bot,
+            lookFailed:
+              'The project is public, so anyone could give this bot work. It does not run here.',
+          }),
+        ],
+        runs: [waits],
+      }),
+    );
+    render(<BotScreen botId="implementer" />);
+    expect(
+      await screen.findByText(/^Takes each small.*It builds nothing yet\.$/),
+    ).toBeVisible();
+    expect(
+      (await stands()).getByText(/The project is public, so anyone could/),
+    ).toBeVisible();
+    expect(
+      (await region('Needs you')).getByText(/it would ask two questions on/),
+    ).toBeVisible();
+  });
+
+  it('its questions do not wait on another bot’s page', async () => {
+    show(
+      botsView({ bots: [botCard(), implementerCard({ bot })], runs: [waits] }),
+    );
+    render(<BotScreen botId="triage" />);
+    await region('How it works');
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 });

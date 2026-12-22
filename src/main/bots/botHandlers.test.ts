@@ -2849,6 +2849,54 @@ describe('the Brain keeper on the screens', () => {
     expect((await h()['bot:team'](P)).triaged[0].mine).toBeUndefined();
   });
 
+  it('a run of the Implementer says when it asked about the item before', async () => {
+    const checked = (id: string, at: string, over: Partial<BotRun> = {}) =>
+      run({
+        id,
+        botId: 'implementer',
+        kind: 'implementer',
+        itemId: 23,
+        startedAt: at,
+        ...over,
+      });
+    const came = (result: 'asked' | 'person') => ({
+      implement: {
+        result,
+        criteria: [],
+        repositories: [],
+        approach: null,
+        questions: [],
+        round: result === 'asked' ? 1 : 0,
+        asked: result === 'asked',
+      },
+    });
+    await store.start(
+      P,
+      checked('first', '2026-12-05T08:00:00.000Z', came('person')),
+    );
+    await store.start(
+      P,
+      checked('ask', '2026-12-05T09:00:00.000Z', came('asked')),
+    );
+    await store.start(
+      P,
+      checked('other', '2026-12-05T10:00:00.000Z', {
+        ...came('person'),
+        itemId: 24,
+      }),
+    );
+    await store.start(
+      P,
+      checked('last', '2026-12-05T10:00:00.000Z', came('person')),
+    );
+    const before = async (id: string) =>
+      (await h()['bot:run'](P, id))?.askedBefore;
+    expect(await before('last')).toBe(true);
+    expect(await before('first')).toBeUndefined();
+    expect(await before('other')).toBeUndefined();
+    expect(await before('ask')).toBeUndefined();
+  });
+
   it('shows what waits, with the page’s title and whether it still fits', async () => {
     await note(proposal(), true);
     const v = await h()['bot:get'](P);

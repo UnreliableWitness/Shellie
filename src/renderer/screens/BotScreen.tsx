@@ -409,7 +409,7 @@ function UnderWay({
   );
 }
 
-/** What this bot made that waits for a person: its fixes, or the Brain keeper's proposals and questions. */
+/** What this bot made that waits for a person: its fixes, the Brain keeper's proposals and questions, or the Implementer's questions. */
 function NeedsYou({
   project,
   view,
@@ -427,6 +427,7 @@ function NeedsYou({
       fixes: view.fixes.filter((f) => f.botId === card.bot.id),
       proposals: keeper ? view.proposals : [],
       questions: keeper ? view.questions : [],
+      runs: view.runs.filter((r) => r.botId === card.bot.id),
       keeperUnreadable: keeper && view.keeperUnreadable,
     },
     [],

@@ -16,8 +16,11 @@ import type { Screen } from '../../store';
 import {
   computerOf,
   customSaid,
+  implementSaid,
+  inSentence,
   keeperAnswerWords,
   outcomeWords,
+  wouldAsk,
 } from './botWords';
 import { KEEPER_SAID } from './KeeperCards';
 
@@ -59,27 +62,32 @@ export const knownRuns = (...lists: BotRunRow[][]): BotRunRow[] =>
 
 /** What a run came to; null for a Triage run that posted, whose tags say it. */
 function saidOf(r: BotRunRow): string | null {
-  const result = r.keeper
-    ? KEEPER_SAID[r.keeper]
-    : !r.custom
-      ? null
-      : r.fix
-        ? fixSaid(r.fix)
-        : r.wiki
-          ? wikiSaid(r.wiki.change)
-          : r.pr
-            ? prSaid({
-                nothing: r.custom.nothing,
-                findings: r.pr.findings.length,
-              })
-            : customSaid(r.custom);
+  // The item changed while the Implementer read it: no other computer was involved.
+  if (r.botId === 'implementer' && r.outcome === 'lost-claim' && r.reason)
+    return r.reason;
+  const result = r.implement
+    ? implementSaid(r)
+    : r.keeper
+      ? KEEPER_SAID[r.keeper]
+      : !r.custom
+        ? null
+        : r.fix
+          ? fixSaid(r.fix)
+          : r.wiki
+            ? wikiSaid(r.wiki.change)
+            : r.pr
+              ? prSaid({
+                  nothing: r.custom.nothing,
+                  findings: r.pr.findings.length,
+                })
+              : customSaid(r.custom);
   if (r.outcome === 'posted')
     return r.keeperAnswer
       ? `${result} · ${keeperAnswerWords(r.keeperAnswer)}`
       : result;
   // Practice is there to be judged: the list says what it would have done.
   if (r.outcome === 'tried' && r.shadow && result !== null)
-    return `Practice run: ${result}`;
+    return `Practice run: ${wouldAsk(r) ? inSentence(result) : result}`;
   return outcomeWords({ ...r, triage: !r.keeper && !r.custom });
 }
 
