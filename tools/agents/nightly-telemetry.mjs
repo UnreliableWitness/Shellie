@@ -70,6 +70,22 @@ export const QUERIES = [
 | take 20`,
   },
   {
+    name: 'stall-causes',
+    about:
+      'main.stall and renderer.stall: what blocked the main process or the page for 1 s or more; cpuMs near 0 means it waited',
+    kql: `customEvents | where name in ("main.stall", "renderer.stall")
+| extend ms = todouble(customMeasurements.ms), cpu = todouble(customMeasurements.cpuMs), up = todouble(customMeasurements.uptimeS), ${OS},
+    what = iff(name == "main.stall", replace_regex(tostring(customDimensions.stack), @":\\d+:\\d+", ""),
+      strcat(tostring(customDimensions.function), " ", tostring(customDimensions.invokerType)))
+| where ms <= ${SLEEP_MS}
+| summarize last24h = countif(timestamp > recent), before = countif(timestamp <= recent), sessions = dcount(session_Id),
+    p50ms = percentile(ms, 50), worstMs = max(ms), cpuMs_p50 = percentile(cpu, 50), inFirstMinute = countif(up < 60),
+    running = make_set(tostring(customDimensions.running), 4), versions = make_set(application_Version, 6), lastSeen = max(timestamp)
+    by name, what, os
+| order by last24h desc, sessions desc
+| take 20`,
+  },
+  {
     name: 'operations',
     about:
       'ipc.ms and git.ms per op from the pre-aggregated 10-minute metrics: calls, failed calls, mean and max ms (both leave out 10-minute buckets that held a sleep)',

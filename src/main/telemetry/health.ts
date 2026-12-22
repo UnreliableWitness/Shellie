@@ -16,6 +16,8 @@ type HealthDeps = {
   terminals: () => number;
   /** The renderer's last known JS heap in bytes; undefined when it has not answered. */
   rendererHeap?: () => number | undefined;
+  /** The longest the stall watchdog itself held main since the last report, in ms. */
+  watchdogMs?: () => number;
   stats?: PerfStats;
   intervalMs?: number;
 };
@@ -83,10 +85,8 @@ export function startHealthReports(d: HealthDeps): {
     try {
       const t = d.telemetry();
       stats.report(t);
-      t.event(
-        'app.health',
-        undefined,
-        healthMeasurements(
+      t.event('app.health', undefined, {
+        ...healthMeasurements(
           d.appMetrics(),
           {
             p50: ms(loop.percentile(50)),
@@ -96,7 +96,8 @@ export function startHealthReports(d: HealthDeps): {
           d.terminals(),
           d.rendererHeap?.(),
         ),
-      );
+        ...(d.watchdogMs ? { watchdogMs: d.watchdogMs() } : {}),
+      });
     } catch {
       // A failed health report is not worth failing anything else for.
     }

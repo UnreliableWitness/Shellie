@@ -91,6 +91,63 @@ export class LongTasks {
   }
 }
 
+/** A frame that held the page this long is reported by itself, with the script that held it. */
+export const RENDERER_STALL_MS = 1000;
+
+/** The parts of a `long-animation-frame` entry used here (Chromium only, not in TypeScript's DOM types). */
+export type LongFrame = {
+  startTime: number;
+  duration: number;
+  blockingDuration: number;
+  scripts: {
+    duration: number;
+    invokerType: string;
+    sourceURL: string;
+    sourceFunctionName: string;
+  }[];
+};
+
+/**
+ * `renderer.stall` for a frame that blocked the page for a second or more. Of the script only its function, its file's
+ * name and what kind of call it was: `invoker` itself can name an element or an address, so it is left out.
+ */
+export function reportLongFrame(f: LongFrame): void {
+  if (f.blockingDuration < RENDERER_STALL_MS) return;
+  const top = f.scripts.reduce<LongFrame['scripts'][number] | null>(
+    (a, s) => (a === null || s.duration > a.duration ? s : a),
+    null,
+  );
+  trackMeasured(
+    'renderer.stall',
+    {
+      ms: Math.round(f.duration),
+      blockingMs: Math.round(f.blockingDuration),
+      scriptMs: Math.round(top?.duration ?? 0),
+      pageS: Math.round(f.startTime / 1000),
+    },
+    {
+      function: (top?.sourceFunctionName || '(none)').slice(0, 100),
+      file: (
+        top?.sourceURL.split(/[?#]/)[0].split('/').pop() || '(none)'
+      ).slice(0, 100),
+      invokerType: top?.invokerType ?? '(none)',
+    },
+  );
+}
+
+/** Reports every frame that froze the page (`renderer.stall`). Does nothing where the browser does not support it. */
+export function installStallTracking(): void {
+  if (
+    typeof PerformanceObserver === 'undefined' ||
+    !PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')
+  )
+    return;
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries())
+      reportLongFrame(e as unknown as LongFrame);
+  }).observe({ type: 'long-animation-frame', buffered: true });
+}
+
 /**
  * Sends `renderer.longTasks` every 10 minutes, and when the page hides, if the main thread stalled.
  * Call once at startup; does nothing where the browser does not report long tasks (tests).

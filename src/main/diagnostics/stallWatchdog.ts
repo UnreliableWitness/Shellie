@@ -1,6 +1,7 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { Session } from 'node:inspector';
 import path from 'node:path';
+import { heaviestStack } from './stallStack';
 
 /** How often the event loop proves it is alive. */
 export const BEAT_MS = 250;
@@ -18,7 +19,13 @@ export type CpuProfile = {
   nodes: {
     id: number;
     hitCount?: number;
-    callFrame: { functionName: string };
+    callFrame: {
+      functionName: string;
+      url?: string;
+      lineNumber?: number;
+      columnNumber?: number;
+    };
+    children?: number[];
   }[];
   startTime: number;
   endTime: number;
@@ -83,9 +90,25 @@ export function inspectorProfiler(): Profiler {
   };
 }
 
+/** One stall, for telemetry: what blocked the main process, without the profile itself. */
+export type Stall = {
+  ms: number;
+  /** CPU time the process used meanwhile, all threads: near 0 means it waited, near `ms` or more that it computed. */
+  cpuMs: number;
+  /** The call stack that held the main thread longest, innermost first; empty when the profile has no samples. */
+  stack: string;
+  /** How much of the stall that stack accounts for. */
+  stackMs: number;
+};
+
 type StallWatchdogDeps = {
   profiler: Profiler;
-  /** Where the `.cpuprofile` files go. They stay on this machine: nothing here is sent anywhere. */
+  /** Called as soon as a stall is noticed, before the profiler is touched; what it returns goes to `onStall`. */
+  context?: () => unknown;
+  onStall?: (stall: Stall, context: unknown) => void;
+  /** The process's CPU time so far, in ms. */
+  cpu?: () => number;
+  /** Where the `.cpuprofile` files go. They stay on this machine. */
   dir: string;
   now?: () => number;
   log?: (message: string, error: unknown) => void;
@@ -102,11 +125,20 @@ export class StallWatchdog {
   private startedAt = 0;
   private busy = false;
   private suspended = false;
+  private lastCpu = 0;
+  private maxRestartMs = 0;
   private readonly now: () => number;
+  private readonly cpu: () => number;
   private readonly log: (message: string, error: unknown) => void;
 
   constructor(private readonly d: StallWatchdogDeps) {
     this.now = d.now ?? (() => performance.now());
+    this.cpu =
+      d.cpu ??
+      (() => {
+        const c = process.cpuUsage();
+        return (c.user + c.system) / 1000;
+      });
     this.log = d.log ?? ((m, e) => console.warn(`[stall] ${m}`, e));
   }
 
@@ -119,6 +151,7 @@ export class StallWatchdog {
       return;
     }
     this.last = this.startedAt = this.now();
+    this.lastCpu = this.cpu();
     this.timer = setInterval(() => this.beat(), BEAT_MS);
     this.timer.unref?.();
   }
@@ -127,6 +160,13 @@ export class StallWatchdog {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.d.profiler.dispose();
+  }
+
+  /** The longest the watchdog itself held the main process to restart the profiler since the last call, in ms. */
+  takeRestartMs(): number {
+    const ms = Math.round(this.maxRestartMs);
+    this.maxRestartMs = 0;
+    return ms;
   }
 
   /** The machine is going to sleep: the gap until `resume` is not a stall. */
@@ -143,20 +183,30 @@ export class StallWatchdog {
     const t = this.now();
     const late = t - this.last - BEAT_MS;
     this.last = t;
+    const cpu = this.cpu();
+    const cpuMs = Math.round(cpu - this.lastCpu);
+    this.lastCpu = cpu;
     if (this.busy || this.suspended) return;
-    if (late >= STALL_MS) void this.cycle(Math.round(late));
+    if (late >= STALL_MS) void this.cycle({ ms: Math.round(late), cpuMs });
     else if (t - this.startedAt >= ROTATE_MS) void this.cycle(null);
   }
 
-  /** Restarts the profiler before touching the disk, so a slow write leaves no gap in the next profile. */
-  private async cycle(stalledMs: number | null) {
+  /**
+   * Restarts the profiler before touching the disk, so a slow write leaves no gap in the next profile. The restart
+   * blocks the main process itself (about 0.1 s, seconds on a busy computer): that time is not taken for a stall.
+   */
+  private async cycle(stall: Pick<Stall, 'ms' | 'cpuMs'> | null) {
     this.busy = true;
+    const from = this.now();
+    let context: unknown;
     let profile: CpuProfile;
     try {
+      if (stall) context = this.contextNow();
       profile = await this.d.profiler.stop();
       if (!this.timer) return;
       await this.d.profiler.start();
-      this.startedAt = this.now();
+      this.last = this.startedAt = this.now();
+      this.maxRestartMs = Math.max(this.maxRestartMs, this.last - from);
     } catch (e) {
       this.log('the profiler failed, stopping the watchdog', e);
       this.stop();
@@ -164,7 +214,31 @@ export class StallWatchdog {
     } finally {
       this.busy = false;
     }
-    if (stalledMs !== null) await this.save(profile, stalledMs);
+    if (!stall) return;
+    this.report(profile, stall, context);
+    await this.save(profile, stall.ms);
+  }
+
+  private contextNow(): unknown {
+    try {
+      return this.d.context?.();
+    } catch (e) {
+      this.log('could not read what was going on', e);
+      return undefined;
+    }
+  }
+
+  private report(
+    profile: CpuProfile,
+    stall: Pick<Stall, 'ms' | 'cpuMs'>,
+    context: unknown,
+  ) {
+    try {
+      const { stack, ms } = heaviestStack(trimToLast(profile, stall.ms));
+      this.d.onStall?.({ ...stall, stack, stackMs: ms }, context);
+    } catch (e) {
+      this.log('could not report a stall', e);
+    }
   }
 
   private async save(profile: CpuProfile, stalledMs: number) {

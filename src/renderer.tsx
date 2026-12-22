@@ -7,6 +7,7 @@ import { App } from './renderer/App';
 import {
   installErrorTracking,
   installLongTaskTracking,
+  installStallTracking,
 } from './renderer/telemetry';
 import { installWindowChrome } from './renderer/windowChrome';
 import './renderer/styles/app.css';
@@ -14,5 +15,6 @@ import './renderer/styles/review.css';
 
 installErrorTracking();
 installLongTaskTracking();
+installStallTracking();
 if (window.shellie) installWindowChrome(window.shellie);
 createRoot(document.getElementById('root')!).render(<App />);
