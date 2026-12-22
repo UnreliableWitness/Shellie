@@ -27,14 +27,36 @@ Git processes per file, counted with a PATH shim (macOS, current main against th
 | BrainSync.test.ts | 1,803 | 1,065 |
 | exchange.test.ts | 7,249 | 4,789 |
 | brainHandlers.test.ts | 4,308 | 3,598 |
+| dreamHandlers.test.ts | 4,755 | 3,820 |
+| handlers.part2.test.ts | 3,052 | 2,415 |
+| FolderSync.test.ts (now three files) | 10,973 | 8,366 (2,112 + 2,219 + 4,035) |
 | src/main/brain/share/folder (22 files) | 38,303 | 32,190 |
 
-CI per-file times: see the pull request.
+FolderSync on macOS, alone on a loaded machine: one file of 177 s became three of 27, 46 and 54 s that run side by side.
+
+CI, one run each (main at 8975c8a against this branch; per-file times are wall times beside other files, so they move with what shares the runner):
+
+| | main | this branch |
+| --- | ---: | ---: |
+| macOS `npm test` (vitest Duration) | 1,118 s | 870 s |
+| Windows parts 1 / 2 / 3 (vitest Duration) | 652 / 1,595 / 841 s | 640 / 1,276 / 927 s |
+| Slowest Windows job | 29.9 min | 22.9 min |
+
+| File | Windows main | Windows branch | macOS main | macOS branch |
+| --- | ---: | ---: | ---: | ---: |
+| FolderSync (now three files) | 522 | 143 + 211 + 118 | 155 | 20 + 38 + 38 |
+| merge | 515 | 327 | 80 | 48 |
+| brainHandlers | 503 | 340 | 66 | 43 |
+| exchange | 498 | 283 | 74 | 45 |
+| handlers.part2 | 482 | 449 | 41 | 28 |
+| BrainSync | 279 | 136 | 44 | 27 |
+
+The Windows parts are split by file count, not time: part 2 still carries the most (the plan's CI layout change balances them by measured time).
 
 ## Verified
 
 - Every test of the main project passes on macOS (in four runs: ipc/dreams/test-helpers, brain, the folder tests, the rest); lint and typecheck.
-- CI on Windows and macOS (see the pull request).
+- CI green on Windows (three parts) and macOS.
 
 ## Known gaps
 
