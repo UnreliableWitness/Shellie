@@ -69,6 +69,7 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
       remoteUrl: git,
       timeoutMs: 20,
       known,
+      againMs: 1,
       pages: async () => ({
         project: null,
         repositories: new Map(Object.entries(now.pages)),
@@ -202,6 +203,39 @@ describe('pageSettingsOf: settings, none or unreadable', () => {
     w.now.pages = { [API]: page(ADDRESS) };
     expect(await w.of(marked())).toBeNull();
     expect(w.seen.at(-1)).toBeNull();
+  });
+
+  it('a page that had settings and is gone is read once more after a moment before it counts as none', async () => {
+    const w = world({});
+    const back = page(ADDRESS, SET);
+    // git replaces the file in a sync: gone on the first read, back on the next.
+    const read = vi
+      .fn<() => Promise<ShelliePages>>()
+      .mockResolvedValueOnce({ project: null, repositories: new Map() })
+      .mockResolvedValue({
+        project: null,
+        repositories: new Map([[API, back]]),
+      });
+    const of = pageSettingsOf({
+      brainDirOf: () => '/brain',
+      seen: async (_repo, copy) => void w.seen.push(copy),
+      remoteUrl: async () => ADDRESS,
+      againMs: 1,
+      pages: read,
+    });
+    expect(await of(marked())).toEqual({ setupCommands: ['make'] });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(w.seen).toEqual([[]]);
+    // Gone for good: none on the second read, and only then forgotten.
+    read.mockReset();
+    read.mockResolvedValue({ project: null, repositories: new Map() });
+    expect(await of(marked())).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(w.seen.at(-1)).toBeNull();
+    // A repository that never had settings is not read twice.
+    read.mockClear();
+    expect(await of(repo())).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('pages that cannot be listed are unreadable for a repository that had settings, else none', async () => {

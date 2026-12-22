@@ -179,9 +179,24 @@ export function pageSettingsOf(d: {
   known?: KnownRemotes;
   /** `RepoRegistry.setPageSeen`: the page's `copy` list when it has settings, null when it is sure there are none. */
   seen?: (repo: Repo, copy: string[] | null) => Promise<unknown>;
+  /** How long to wait before reading the pages once more when a page that had settings is gone (`AGAIN_MS`). */
+  againMs?: number;
 }): (repo: Repo) => Promise<PageSettingsRead> {
   const known = d.known ?? new KnownRemotes();
+  const againMs = d.againMs ?? AGAIN_MS;
   return async (repo) => {
+    const first = await readOnce(repo, false);
+    if (first !== AGAIN) return first;
+    // git may be replacing the page in a sync: one more read after a moment, past `PagesShare`'s shared read.
+    await new Promise((r) => setTimeout(r, againMs));
+    const last = await readOnce(repo, true);
+    return last === AGAIN ? null : last;
+  };
+  /** One read; `AGAIN` instead of none for a repository that had settings, unless `last`. */
+  async function readOnce(
+    repo: Repo,
+    last: boolean,
+  ): Promise<PageSettingsRead | typeof AGAIN> {
     const dir = repo.connectionId ? d.brainDirOf(repo.connectionId) : null;
     if (!dir) return null;
     const unread = (why: string): PageUnread => ({
@@ -200,6 +215,7 @@ export function pageSettingsOf(d: {
       return unsure("The brain's pages could not be opened.");
     const all = candidatesOf(pages);
     if (!all.some((c) => c.settings || c.why)) {
+      if (marked && !last) return AGAIN;
       await remember(null);
       return null;
     }
@@ -248,10 +264,16 @@ export function pageSettingsOf(d: {
             endsWithName(repositoryPageStem(c.rel), repo.name))),
     );
     if (lost?.why) return unread(lost.why);
+    if (marked && !last) return AGAIN;
     if (remote.ok) await remember(null);
     return null;
-  };
+  }
 }
+
+/** A read of a repository that had settings found none: read once more before believing it. */
+const AGAIN = Symbol('again');
+/** Longer than `PAGES_SHARED_MS`, so the second read is a new one. */
+const AGAIN_MS = 300;
 
 /** `acme-my-api` ends with the repository name `my-api`. */
 const endsWithName = (stem: string, name: string) =>
