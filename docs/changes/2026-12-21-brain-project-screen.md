@@ -112,6 +112,9 @@ Not seen: the real Electron app, a real brain and its IPC, the form's Save and r
 
 ## Known gaps
 
+- The pages listed under "What the brain knows about it" do not yet show why a page belongs to the part (the reason the brain links, #601, keep per page). #601 merged after this screen was built; the redesign session can add the line.
+- Home cannot yet open a chosen part: `BrainProject` takes `part?: string` (a page path), and Home passing it is the redesign session's follow-up.
+
 Parked on purpose by the reviews:
 
 - Sign-in provider on the to-do card is read from the report's sentence (`/github/i`); a sentence for single sign-on that does not say GitHub gets "Sign in to Azure DevOps".
