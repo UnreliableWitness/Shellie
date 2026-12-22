@@ -2148,34 +2148,30 @@ async function boot(): Promise<void> {
           },
         ),
       recheckSetup: (id) => reportSources.recheck(id),
-      commandsWait: async (repo, brainId, pages) => {
+      repoSettings: async (repo, brainId, pages) => {
         // The settings are read from the connection's own brain; another brain's report says nothing of them.
         if (
           !repo.connectionId ||
           brainOfConnection(repo.connectionId)?.id !== brainId
         )
-          return null;
-        const { state } = (
-          await gatedCommands(
-            repo,
-            async () => pages,
-            () => reportConfig(repo, pages),
-          )
-        ).gate;
-        return state === 'waiting' || state === 'never' ? state : null;
-      },
-      localFiles: async (repo, brainId, pages) => {
-        if (
-          !repo.managed ||
-          repo.removing ||
-          !repo.connectionId ||
-          brainOfConnection(repo.connectionId)?.id !== brainId
-        )
-          return [];
-        // Shared with the commands line, so read leniently: what a strict load refuses fails here too.
-        const { copy, fileError } = await reportConfig(repo, pages);
-        if (fileError !== null) throw new Error(fileError);
-        return neededLocalFiles(repo, copy);
+          return { wait: null, localFiles: [] };
+        // One config load for both: the gate's config keeps the copy list as loaded.
+        const { config, gate } = await gatedCommands(
+          repo,
+          async () => pages,
+          () => reportConfig(repo, pages),
+        );
+        const { state } = gate;
+        const kept = repo.managed && !repo.removing;
+        return {
+          wait: state === 'waiting' || state === 'never' ? state : null,
+          // The gate loads leniently: a file or page that could not be read leaves the local files unknown.
+          localFiles: !kept
+            ? []
+            : config.fileError === null
+              ? await neededLocalFiles(repo, config.copy)
+              : null,
+        };
       },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
