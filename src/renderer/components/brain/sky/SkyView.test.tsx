@@ -519,6 +519,34 @@ describe('SkyView', () => {
   });
 
   it('fades the name of a chapter the pointed-at part is not in', async () => {
+    // Without a book a chapter is a kind of page: web's page is a component, the decision is not about it.
+    const sky = skyOf([...ROWS, row('Pay later', { type: 'decision' })]);
+    const other = sky.stars.find((s) => s.type === 'decision')!.cluster;
+    await show({ sky });
+    await userEvent.hover(card('web, we work on it'));
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: sky.clusters.map(() => ({ x: 500, y: 120, r: 30 })),
+        labels: [
+          {
+            kind: 'chapter',
+            index: other,
+            x: 500,
+            y: 90,
+            alpha: 1,
+            up: true,
+            side: 'up',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 300 },
+      }),
+    );
+    const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+    expect(Number(label.style.opacity)).toBeLessThan(0.5);
+  });
+
+  it('fades nothing for a part no page is about yet', async () => {
     await show();
     await userEvent.hover(card('api, we work on it'));
     act(() =>
@@ -540,7 +568,7 @@ describe('SkyView', () => {
       }),
     );
     const label = document.querySelector('.sky-label-chapter') as HTMLElement;
-    expect(Number(label.style.opacity)).toBeLessThan(0.5);
+    expect(Number(label.style.opacity)).toBe(1);
     expect(document.querySelectorAll('.sky-threads path')).toHaveLength(0);
   });
 

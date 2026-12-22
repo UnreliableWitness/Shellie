@@ -33,14 +33,16 @@ const relatedParts = (sky: Sky, part: number): End[] =>
     a === part ? [partEnd(b)] : b === part ? [partEnd(a)] : [],
   );
 
-/** With a part in focus: per chapter, how many of its pages go with that part. Null with anything else in focus. */
+/** With a part in focus: per chapter, how many of its pages go with that part. Null with anything else in focus, or for a part without pages. */
 export function chapterLights(sky: Sky, focus: SkyFocus): number[] | null {
   if (focus.matches) return null;
   const at = focusedEnd(sky, focus);
   if (at === null || at >= 0) return null;
   const counts = sky.clusters.map(() => 0);
-  for (const { cluster, pages } of partThreads(sky, -1 - at))
-    counts[cluster] = pages;
+  const threads = partThreads(sky, -1 - at);
+  // A part no page is about yet: fading the whole sky would only look broken.
+  if (threads.length === 0) return null;
+  for (const { cluster, pages } of threads) counts[cluster] = pages;
   return counts;
 }
 
@@ -57,7 +59,8 @@ export function starLights(sky: Sky, focus: SkyFocus): number[] {
     if (matches) v = matches.has(i) ? 1.7 : 0.1;
     // A part lights the chapters it is in, whole, so they read as places and not as loose stars.
     else if (chapters) v = chapters[star.cluster] > 0 ? 1 : FADED;
-    else if (at !== null)
+    // A star lights itself and what it goes with; a part lights chapters, above, and none for a part without pages.
+    else if (at !== null && at >= 0)
       v = i === at ? 1.9 : near.has(i) ? 1.35 : chosen ? 0.2 : 0.5;
     if (i === hovered) v = Math.max(v, 1.9);
     return v;

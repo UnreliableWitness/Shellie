@@ -164,3 +164,18 @@ describe('lineOpacity', () => {
     });
   });
 });
+
+describe('a part without pages', () => {
+  it('fades nothing, as there is nothing of it to show', () => {
+    const lone = skyLayout(
+      [repo('web'), repo('new'), row('a', { repositories: [p('web')] })],
+      book,
+      new Set(),
+      0,
+    );
+    const fresh = lone.parts.findIndex((x) => x.title === 'new');
+    const at = focus({ hoveredPart: fresh });
+    expect(chapterLights(lone, at)).toBeNull();
+    expect(new Set(starLights(lone, at))).toEqual(new Set([1]));
+  });
+});

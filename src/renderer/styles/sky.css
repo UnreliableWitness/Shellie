@@ -68,6 +68,7 @@
   fill: none;
   stroke-linecap: round;
   stroke-opacity: 0.55;
+  z-index: 1;
 }
 
 /* Clipped and not hidden, so Tab to a card past the edge does not scroll the sky away under its names. */
@@ -120,6 +121,11 @@
 }
 button.sky-part {
   cursor: pointer;
+}
+/* Over its threads, which pass over the other cards: they come out of this one. */
+.sky-parts > .sky-part.is-lit,
+.sky-parts > .sky-part[aria-pressed='true'] {
+  z-index: 2;
 }
 .sky-part svg {
   flex: none;
