@@ -1,6 +1,20 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  promises as fsp,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -297,5 +311,54 @@ describe('includesOf', () => {
     expect(
       includesOf(file, '[includeIf "onbranch:main"]\n\tpath = a\n'),
     ).toBeNull();
+  });
+});
+
+describe('a home drive on a network that does not answer', () => {
+  const drive = path.resolve('/no-such-home-drive');
+  let looks: string[];
+
+  beforeEach(() => {
+    vi.stubEnv('HOMEDRIVE', drive);
+    vi.stubEnv('HOMEPATH', `${path.sep}me`);
+    looks = [];
+    const real = fsp.stat;
+    vi.spyOn(fsp, 'stat').mockImplementation(((
+      ...args: Parameters<typeof fsp.stat>
+    ) => {
+      if (!String(args[0]).startsWith(drive)) return real(...args);
+      looks.push(String(args[0]));
+      return new Promise(() => {});
+    }) as typeof fsp.stat);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it('is not looked at when HOME says where the home folder is, as git does not either', async () => {
+    const repo = makeRepo();
+    vi.stubEnv('HOME', path.dirname(repo));
+    expect(await client.remotes(repo)).toEqual([]);
+    ran();
+    expect(await client.remotes(repo)).toEqual([]);
+    expect(ran()).toEqual([]);
+    expect(looks).toEqual([]);
+  });
+
+  it('is looked at once, not by every question, and git is asked meanwhile', async () => {
+    const repo = makeRepo();
+    vi.stubEnv('HOME', '');
+    const answers = await Promise.all([
+      client.remotes(repo),
+      client.remoteUrl(repo, 'origin'),
+      client.run(repo, ['config', '--get', 'core.bare']),
+    ]);
+    expect(answers[0]).toEqual([]);
+    ran();
+    expect(await client.remotes(repo)).toEqual([]);
+    expect(ran()).toEqual(['remote']);
+    expect(looks).toHaveLength(1);
   });
 });

@@ -14,6 +14,7 @@ import {
   remoteIdentity,
 } from '../../shared/remoteIdentity';
 import { GitError, type GitClient } from '../services/GitClient';
+import { homeDriveAnswers, homeOnDrive } from '../services/gitHomes';
 
 /**
  * The `origin` remote of a folder, null when it has none; a rejection when it cannot be read. `signal` aborts when
@@ -130,12 +131,9 @@ export function personalGitConfigs(
   if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
   const home = env.HOME || os.homedir();
   // Git for Windows without HOME looks on the home drive first, which a company network may put elsewhere.
-  const drive =
-    !env.HOME && env.HOMEDRIVE && env.HOMEPATH
-      ? [path.join(env.HOMEDRIVE + env.HOMEPATH, '.gitconfig')]
-      : [];
+  const drive = homeOnDrive(env);
   return [
-    ...drive,
+    ...(drive ? [path.join(drive, '.gitconfig')] : []),
     path.join(home, '.gitconfig'),
     path.join(
       env.XDG_CONFIG_HOME || path.join(home, '.config'),
@@ -254,8 +252,12 @@ export class RemoteCache {
 
   /** The folder's settings file and the person's own as they are now; null when the folder's cannot be read. */
   private async stamp(file: string | null): Promise<string | null> {
+    const reachable = await homeDriveAnswers();
     const [own, ...personal] = await Promise.all(
-      [file, ...(this.o.personal ?? personalGitConfigs())].map(stampOf),
+      [
+        file,
+        ...(reachable ? (this.o.personal ?? personalGitConfigs()) : []),
+      ].map(stampOf),
     );
     // A personal file that is not there counts too: one made later changes the stamp.
     return own === null ? null : [own, ...personal].join(' ');
