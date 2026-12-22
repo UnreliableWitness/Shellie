@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { taskWaitSentence, type CommandsReview } from './commandsReview';
+import {
+  setupByHandSentence,
+  taskWaitSentence,
+  type CommandsReview,
+} from './commandsReview';
 
 const review = (
   over: Partial<CommandsReview> & Pick<CommandsReview, 'state'>,
@@ -64,5 +68,26 @@ describe('taskWaitSentence', () => {
         }),
       ),
     ).toBe("api's commands changed. This task uses the ones accepted before.");
+  });
+});
+
+describe('setupByHandSentence', () => {
+  const END = 'ask the agent to run shellie run setup.';
+  it('offers the Setup tab only where the tasks have one', () => {
+    expect(setupByHandSentence([{ name: 'Fix it', setupTab: true }])).toBe(
+      `Setup did not run in a task that is already open: Fix it. Run it there by hand: restart the Setup tab, or ${END}`,
+    );
+    expect(setupByHandSentence([{ name: 'Fix it', setupTab: false }])).toBe(
+      `Setup did not run in a task that is already open: Fix it. Run it there by hand: ${END}`,
+    );
+    expect(
+      setupByHandSentence([
+        { name: 'Fix it', setupTab: true },
+        { name: 'Ship it', setupTab: false },
+      ]),
+    ).toBe(
+      `Setup did not run in tasks that are already open: Fix it, Ship it. Run it there by hand: restart the Setup tab where there is one, or ${END}`,
+    );
+    expect(setupByHandSentence([])).toBeNull();
   });
 });

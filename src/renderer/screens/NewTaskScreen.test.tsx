@@ -1445,6 +1445,26 @@ describe('NewTaskScreen: where the setup comes from', () => {
         },
       },
     ],
+    // A setup set in Settings on this computer.
+    [
+      'this computer',
+      {
+        config: { ...config.config, found: false, setup: ['make mine'] },
+        sources: { ...noOverrides.sources, setup: 'override' as const },
+      },
+    ],
+    [
+      'this computer',
+      {
+        config: { ...config.config, setup: ['make mine'] },
+        sources: { ...noOverrides.sources, setup: 'override' as const },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: [],
+        },
+      },
+    ],
     // An older accepted setup is the project's.
     [
       'the project',

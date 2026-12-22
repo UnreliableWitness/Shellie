@@ -79,12 +79,21 @@ export type RepositorySettings = {
 
 /** After an accept: the open tasks that were set up without the commands, and what to do there. */
 export const setupByHandSentence = (
-  tasks: readonly string[],
+  tasks: readonly { name: string; setupTab: boolean }[],
 ): string | null => {
   if (tasks.length === 0) return null;
+  const all = tasks.map((t) => t.name);
   const names =
-    tasks.length <= 3
-      ? tasks.join(', ')
-      : `${tasks.slice(0, 3).join(', ')} and ${tasks.length - 3} more`;
-  return `Setup did not run in ${tasks.length === 1 ? 'a task that is' : 'tasks that are'} already open: ${names}. Run it there by hand: restart the Setup tab, or ask the agent to run shellie run setup.`;
+    all.length <= 3
+      ? all.join(', ')
+      : `${all.slice(0, 3).join(', ')} and ${all.length - 3} more`;
+  // A task where nothing ran has no Setup tab to restart.
+  const tabs = tasks.filter((t) => t.setupTab).length;
+  const restart =
+    tabs === 0
+      ? ''
+      : tabs === tasks.length
+        ? 'restart the Setup tab, or '
+        : 'restart the Setup tab where there is one, or ';
+  return `Setup did not run in ${tasks.length === 1 ? 'a task that is' : 'tasks that are'} already open: ${names}. Run it there by hand: ${restart}ask the agent to run shellie run setup.`;
 };

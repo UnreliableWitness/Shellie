@@ -22,8 +22,11 @@ export type CommandsReviewDeps = {
   shown?: (repo: Repo) => Promise<GatedConfig>;
   /** `RepoRegistry.acceptCommands`. */
   accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
-  /** The names of the open tasks set up while the repository's setup waited (`Task.setup.waitedRepos`). */
-  waited?: (repoId: string) => string[];
+  /**
+   * The open tasks set up while the repository's setup waited (`Task.setup.waitedRepos`): their names, and whether
+   * each has a Setup tab of the repository to restart.
+   */
+  waited?: (repoId: string) => { name: string; setupTab: boolean }[];
   /** Accepted: every screen that shows or runs the commands reads them again (`repos:changed`). */
   changed: () => void;
   /** Telemetry (`commands.accepted`); a failing call never fails the accept. */

@@ -178,7 +178,16 @@ describe('tasks that are open already', () => {
   const accept = async (accepted?: Partial<PageCommands>, page = NEW) => {
     const w = world({ page, accepted });
     return acceptReviewed(
-      { ...w.d, waited: (id) => (id === 'r1' ? ['Fix it', 'Ship it'] : []) },
+      {
+        ...w.d,
+        waited: (id) =>
+          id === 'r1'
+            ? [
+                { name: 'Fix it', setupTab: true },
+                { name: 'Ship it', setupTab: true },
+              ]
+            : [],
+      },
       'r1',
       page,
     );

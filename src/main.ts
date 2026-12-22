@@ -2187,7 +2187,17 @@ async function boot(): Promise<void> {
                 (t) =>
                   t.status !== 'done' && t.setup.waitedRepos?.includes(repoId),
               )
-              .map((t) => t.workItem?.title ?? t.name),
+              .map((t) => ({
+                name: t.workItem?.title ?? t.name,
+                // A tab whose workspace is gone runs in the home, as `terminalWorkspace` has it.
+                setupTab: t.terminals.some(
+                  (d) =>
+                    !!d.setupCommands &&
+                    (taskWorkspaces(t).find(
+                      (w) => w.id === d.workspaceId && !w.dropped,
+                    )?.repoId ?? t.repoId) === repoId,
+                ),
+              })),
           event: (n, p) => telemetry.event(n, p),
           changed: settingsChanged,
         },

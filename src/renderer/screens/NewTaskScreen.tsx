@@ -41,17 +41,21 @@ type Mode = 'pick' | 'typed' | 'blank';
 const TYPES: WorkItemType[] = ['Issue', 'User Story', 'Bug', 'Task', 'Epic'];
 
 /**
- * Where a repository's setup comes from: its page in the project, its `.shellie.yml`, or Shellie's own defaults. A
- * page whose setup waits for a yes here lists Shellie's default; an older accepted setup is still the project's.
+ * Where a repository's setup comes from: this computer's own setting, its page in the project, its `.shellie.yml`, or
+ * Shellie's own defaults. A page whose setup waits for a yes here lists Shellie's default; an older accepted setup is
+ * still the project's.
  */
 const setupSourceOf = (
   c: {
     config: { found: boolean; setup: string[] };
+    sources?: { setup: string };
     page?: { defaults: { setup: string[] | null }; waits: string[] };
     pageUnread?: true;
   } | null,
 ): string => {
   if (!c) return 'the repository';
+  // Settings › Repository says "From this computer" for it.
+  if (c.sources?.setup === 'override') return 'this computer';
   if (c.pageUnread) return 'the project';
   if (c.page) {
     const defaults = c.page.defaults.setup ?? [];

@@ -26,6 +26,7 @@ import {
 import {
   readProjectPage,
   readRepositoryPage,
+  isPageNameOf,
   repositoryDisplayName,
   repositoryPageStem,
   trackerSignIn,
@@ -225,6 +226,33 @@ function pagesLine(
     text,
     fix: { kind: 'open-project-view' },
   };
+}
+
+/**
+ * The broken repository pages by the name of their repository on this computer (matched by the page's address, or by
+ * its file name when the address cannot be read); else by the address, else by the page's own name. Each once, sorted.
+ */
+function brokenNames(
+  pages: { rel: string; identity: string | null }[],
+  read: { repo: Repo; remote: RemoteRead | null }[],
+): string[] {
+  const names = pages.map(({ rel, identity }) => {
+    const mine = read.find(
+      (x) =>
+        x.remote?.ok &&
+        (identity
+          ? x.remote.identity === identity
+          : isPageNameOf(x.remote.identity, rel)),
+    );
+    return visibleText(
+      mine
+        ? mine.repo.name
+        : identity
+          ? repositoryDisplayName(identity)
+          : repositoryPageStem(rel),
+    );
+  });
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b));
 }
 
 // --- Sign-in --------------------------------------------------------------------------------------------------
@@ -1052,18 +1080,13 @@ async function build(
   const facts = project.ok ? project.facts : null;
   const repos: PageRepo[] = [];
   const identities = new Set<string>();
-  const broken: string[] = [];
+  /** The repository pages that do not fit their form: where they are, and their address when it can be read. */
+  const brokenPages: { rel: string; identity: string | null }[] = [];
   for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
     const identity = read.ok ? remoteIdentity(read.facts.address) : null;
     if (!read.ok || !identity) {
-      // Named by its address when that can be read, else by the page's own name.
-      const named = identityOfPageText(text);
-      broken.push(
-        visibleText(
-          named ? repositoryDisplayName(named) : repositoryPageStem(rel),
-        ),
-      );
+      brokenPages.push({ rel, identity: identityOfPageText(text) });
       continue;
     }
     // Two pages for one repository: the first counts (the Project view asks the person to keep one).
@@ -1075,7 +1098,13 @@ async function build(
       needs: read.facts.needs,
     });
   }
-  broken.sort((a, b) => a.localeCompare(b));
+  // The connection's own folders first: one of them stands for an identity two folders share.
+  const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
+  const remotesRead =
+    repos.length || brokenPages.length
+      ? timed(() => remotesOf(ordered, d.remotes), partMs)
+      : Promise.resolve([]);
+  const broken = brokenNames(brokenPages, (await remotesRead) ?? []);
   const pagesFit = pagesLine(project.ok, broken, repos.length);
   // The project page does not fit: nothing that depends on it is said. A repository page that does not fit is named
   // there; the other repositories' lines stay.
@@ -1093,11 +1122,9 @@ async function build(
     );
   }
 
-  // The connection's own folders first: one of them stands for an identity two folders share.
-  const ordered = ownFirst(tried(() => d.repos()) ?? [], connectionId);
   const [leftOut, remotes] = await Promise.all([
     timed(() => d.leftOut(brain.id), partMs),
-    repos.length ? timed(() => remotesOf(ordered, d.remotes), partMs) : [],
+    remotesRead,
   ]);
   const here = remotes && hereOf(connectionId, remotes, identities);
   const fetches = tried(() => d.fetchStates(connectionId)) ?? {};

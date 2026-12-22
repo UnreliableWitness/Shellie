@@ -387,7 +387,18 @@ function keyAt(front: string, line: number): string | null {
 
 /** A YAML error as a plain sentence that names the key and the line of the page (the `---` line is line 1). */
 function yamlProblem(front: string, e: YAMLError): FormProblem {
-  const at = e.linePos?.[0]?.line ?? 1;
+  let at = e.linePos?.[0]?.line ?? 1;
+  // A list or mapping left open is found only at the line after it: name the line that opened it.
+  const open = /^Flow (sequence|map) .*end with a ([\]}])/.exec(e.message);
+  if (open) {
+    const bracket = open[2] === ']' ? '[' : '{';
+    const lines = front.split('\n');
+    for (let i = Math.min(at, lines.length) - 1; i >= 0; i--)
+      if (lines[i].includes(bracket)) {
+        at = i + 1;
+        break;
+      }
+  }
   const line = at + 1;
   const key = keyAt(front, at);
   const field = key ?? 'front matter';

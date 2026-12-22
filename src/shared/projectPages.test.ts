@@ -1262,3 +1262,19 @@ describe('a repository page holds .shellie.yml settings', () => {
     ).toThrow(PageNotWritten);
   });
 });
+
+describe('a list or mapping left open in the front matter', () => {
+  it('is said at the line that opened it, not the key after it', () => {
+    const page = (rest: string) =>
+      `---\ntype: shellieRepository\naddress: https://github.com/acme/api\nrole: work\nbaseBranch: [main\n${rest}---\n\n# x\n`;
+    for (const rest of ['copyFiles:\n  - .env\n', ''])
+      expect(problemsOf(readRepositoryPage(page(rest)))).toEqual([
+        {
+          field: 'baseBranch',
+          message: expect.stringMatching(
+            /^The top of the page is broken at line 5, near base branch: /,
+          ),
+        },
+      ]);
+  });
+});

@@ -313,6 +313,25 @@ describe('buildProjectReport', () => {
       expect(r?.summary.text).toBe('1 thing needs you.');
     });
 
+    it("names a broken page by the repository it belongs to on this computer, else by the page's name", async () => {
+      const mine = await folder('my-api');
+      const broken = `---\ntype: shellieRepository\naddress: ${API}\nrole: work\nbaseBranch: [main\ncopyFiles:\n  - .env\n---\n`;
+      const r = await buildProjectReport(
+        deps({
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-acme-api.md': broken,
+            'wiki/shellie-repo-acme-tool.md': broken.replace('/api', '/tool'),
+          }),
+          repos: [repo({ id: 'r1', path: mine })],
+          remotes: { 'my-api': `${API}.git` },
+        }).d,
+        BRAIN,
+      );
+      expect(line(r, 'pages').text).toBe(
+        'The repository pages of acme-tool and my-api do not fit their form.',
+      );
+    });
+
     it('names every repository page that does not fit, the project page first', async () => {
       const broken = '---\ntype: shellieRepository\n---\n';
       const two = await buildProjectReport(
