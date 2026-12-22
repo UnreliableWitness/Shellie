@@ -1700,9 +1700,7 @@ export function createBrainHandlers(
         );
       }
       if (relatePending(id))
-        throw new Error(
-          'Shellie is already working out how these repositories relate.',
-        );
+        throw new Error('Shellie is already working out how the parts fit.');
       const { view, folders } = await projectViewOf(b);
       const input = relateRepositories(
         view,

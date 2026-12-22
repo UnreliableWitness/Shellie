@@ -774,6 +774,7 @@ export function BrainScreen({
               jobs={brain.jobs}
               hidden={view !== 'project'}
               showRepoId={repoId}
+              pageRows={pages.rows}
             />
           </div>
         )}

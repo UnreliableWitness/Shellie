@@ -51,6 +51,18 @@ export type ReportFix =
  */
 export type ReportState = SetupState | 'self-check' | 'fetching' | 'checking';
 
+/** What a need line is about, so the window can group the lines of one tool. */
+export type ReportNeed = {
+  /** The tool's display name (the table's, else as the page wrote it). */
+  tool: string;
+  /** Its id in `KNOWN_TOOLS`; null for a tool Shellie does not know. */
+  toolId: string | null;
+  /** The range as the page wrote it. */
+  range: string;
+  /** The version found on this computer (the newest that holds, else the newest), when one was read. */
+  found: string | null;
+};
+
 export type ReportLine = {
   /** Stable per line: `pages`, `sign-in`, `repo:<identity>`, `need:<identity>:<tool>`,
    * `commands:<repository id>`, `local-file:<repository id>:<entry>`, `agent`, `bots`. */
@@ -66,6 +78,8 @@ export type ReportLine = {
    */
   repoIds?: string[];
   state: ReportState;
+  /** For a need line: the tool and range it is about, and the version found here (null: none or not read). */
+  need?: ReportNeed;
   /** One plain sentence. */
   text: string;
   fix: ReportFix | null;

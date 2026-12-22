@@ -28,6 +28,8 @@ export function RepositoryFetch({
   leftOut = false,
   onLeaveOut,
   keepHeld,
+  download = false,
+  primary = false,
 }: {
   /** The repository's own name. */
   name: string;
@@ -47,7 +49,14 @@ export function RepositoryFetch({
   onLeaveOut?: (out: boolean) => void;
   /** Why "Let Shellie keep it" is not offered now (an open task), said in one quiet line; absent: nothing to say. */
   keepHeld?: string;
+  /** The Project screen's words: Download, not Fetch (the join and Settings keep Fetch). */
+  download?: boolean;
+  /** Download and Try again get the primary look: the one button of a to-do card. */
+  primary?: boolean;
 }) {
+  const verb = download ? 'Download' : 'Fetch';
+  const ing = download ? 'downloading' : 'fetching';
+  const look = primary ? 'btn btn-primary btn-sm' : 'btn btn-sm';
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +106,7 @@ export function RepositoryFetch({
     <button
       type="button"
       className="btn btn-ghost btn-sm"
-      aria-label={`Cancel fetching ${name}`}
+      aria-label={`Cancel ${ing} ${name}`}
       onClick={() => {
         trackBrain('project-fetch-cancel');
         void call(async () =>
@@ -112,16 +121,16 @@ export function RepositoryFetch({
   const tryAgain = (
     <button
       type="button"
-      className="btn btn-sm"
+      className={look}
       disabled={busy}
-      aria-label={`Try again to fetch ${name}`}
+      aria-label={`Try again to ${verb.toLowerCase()} ${name}`}
       onClick={() => {
         if (notHere) fetchIt(true);
         else if (keepRepoId) askKeep(true);
         // The card can no longer be kept (an open task, a removal, Shellie's copy already): said, never asked.
         else
           setError(
-            `Shellie cannot keep its own copy of ${name} now. Finish its open tasks first, or look at the repository in Settings.`,
+            `Shellie cannot keep its own copy of ${name} now. Finish its open tasks first, or look at it in Settings.`,
           );
       }}
     >
@@ -148,13 +157,13 @@ export function RepositoryFetch({
             type="button"
             className="btn btn-sm"
             disabled={busy}
-            aria-label={`Fetch ${name} after all`}
+            aria-label={`${verb} ${name} after all`}
             onClick={() => {
               onLeaveOut(false);
               fetchIt(false);
             }}
           >
-            Fetch after all
+            {verb} after all
           </button>
         </>
       );
@@ -163,12 +172,12 @@ export function RepositoryFetch({
         <>
           <button
             type="button"
-            className="btn btn-sm"
+            className={look}
             disabled={busy}
-            aria-label={`Fetch ${name}`}
+            aria-label={`${verb} ${name}`}
             onClick={() => fetchIt(false)}
           >
-            Fetch
+            {verb}
           </button>
           {leaveOutButton}
         </>
@@ -193,7 +202,7 @@ export function RepositoryFetch({
       case 'waiting':
         return (
           <>
-            <span className="muted small">Waiting to fetch</span>
+            <span className="muted small">Waiting to {verb.toLowerCase()}</span>
             {cancel}
           </>
         );
@@ -216,7 +225,11 @@ export function RepositoryFetch({
           </>
         );
       case 'done':
-        return notHere ? <span className="muted small">Fetched</span> : null;
+        return notHere ? (
+          <span className="muted small">
+            {download ? 'Downloaded' : 'Fetched'}
+          </span>
+        ) : null;
       case 'cancelled':
         return (
           <>
@@ -239,11 +252,12 @@ export function RepositoryFetch({
           message={`Let Shellie keep its own copy of ${name}?`}
           details={
             asking === 'reading' ? (
-              'Shellie fetches a copy into the project’s folder and uses it from then on. Your folder stays as it is.'
+              `Shellie ${download ? 'downloads' : 'fetches'} a copy into the project’s folder and uses it from then on. Your folder stays as it is.`
             ) : (
               <>
-                Shellie fetches a copy into the project’s folder and uses it
-                from then on. Your folder stays as it is.
+                Shellie {download ? 'downloads' : 'fetches'} a copy into the
+                project’s folder and uses it from then on. Your folder stays as
+                it is.
                 {asking.unreadable &&
                   ' Shellie could not check what is only in your folder.'}
                 {workWords(asking.work, 'keep').length > 0 && (

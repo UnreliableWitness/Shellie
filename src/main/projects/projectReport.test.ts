@@ -243,7 +243,7 @@ describe('buildProjectReport', () => {
     });
     expect(r?.at).toBe('2026-12-21T12:00:00.000Z');
     expect(line(r, 'pages').text).toBe(
-      'The project page and its repository page fit their form.',
+      'The project page and its part page fit their form.',
     );
     expect(line(r, 'sign-in').text).toBe(
       'Signed in to contoso/Shop on Azure DevOps.',
@@ -303,7 +303,7 @@ describe('buildProjectReport', () => {
       ]);
       expect(line(r, 'pages')).toMatchObject({
         state: 'refused',
-        text: "web's repository page does not fit its form.",
+        text: "web's page does not fit its form.",
         fix: { kind: 'open-project-view' },
       });
       expect(line(r, `repo:${API_ID}`).text).toBe('api is here.');
@@ -328,7 +328,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(r, 'pages').text).toBe(
-        'The repository pages of acme-tool and my-api do not fit their form.',
+        'The pages of acme-tool and my-api do not fit their form.',
       );
     });
 
@@ -344,7 +344,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(two, 'pages').text).toBe(
-        'The repository pages of tool and web do not fit their form.',
+        'The pages of tool and web do not fit their form.',
       );
       const withProject = await buildProjectReport(
         deps({
@@ -355,7 +355,7 @@ describe('buildProjectReport', () => {
         BRAIN,
       );
       expect(line(withProject, 'pages').text).toBe(
-        "The project page and web's repository page do not fit their form.",
+        "The project page and web's page do not fit their form.",
       );
       // The project page does not fit: nothing that depends on it is said.
       expect(withProject?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
@@ -677,14 +677,14 @@ describe('buildProjectReport', () => {
         }).d,
         CONN,
       );
-      // Pinned whole: the window's tests (ProjectComputerFix.test.tsx) use these very lines with these fetch states.
+      // Pinned whole: the window's tests (ComputerTodos.test.tsx) use these very lines with these fetch states.
       expect(line(b, `repo:${API_ID}`)).toEqual({
         id: `repo:${API_ID}`,
         about: 'repository',
         repository: 'api',
         identity: API_ID,
         state: 'fetching',
-        text: 'api is being fetched.',
+        text: 'api is being downloaded.',
         fix: null,
       });
       expect(line(b, `repo:${WEB_ID}`)).toEqual({
@@ -693,7 +693,7 @@ describe('buildProjectReport', () => {
         repository: 'web',
         identity: WEB_ID,
         state: 'fetching',
-        text: 'web waits to be fetched.',
+        text: 'web waits to be downloaded.',
         fix: null,
       });
       expect(b!.summary.text).toBe('2 repositories are being fetched.');
@@ -955,6 +955,57 @@ describe('buildProjectReport', () => {
         state: 'missing',
         text: 'api needs Python 3.10 or newer. This computer has 3.9.18.',
       });
+    });
+
+    it('every need line carries its tool: ok, missing, too old, self-check', async () => {
+      const api = await folder('api');
+      const { d } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'node', range: '>=22' },
+            { tool: 'go', range: '1.22' },
+            { tool: 'python', range: '3.10' },
+            { tool: 'maven', range: '3.9' },
+            { tool: 'Zig', range: '0.11' },
+          ]),
+        }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: API },
+        outputs: {
+          'go version': { code: 1, stdout: '', stderr: 'not recognized' },
+          'py -3 --version': { code: 0, stdout: 'Python 3.9.18', stderr: '' },
+        },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:node`).need).toMatchObject({
+        tool: 'Node',
+        toolId: 'node',
+        range: '>=22',
+      });
+      expect(line(r, `need:${API_ID}:go`).need).toEqual({
+        tool: 'Go',
+        toolId: 'go',
+        range: '1.22',
+        found: null,
+      });
+      expect(line(r, `need:${API_ID}:python`).need).toEqual({
+        tool: 'Python',
+        toolId: 'python',
+        range: '3.10',
+        found: '3.9.18',
+      });
+      expect(line(r, `need:${API_ID}:maven`).need).toMatchObject({
+        tool: 'maven',
+        range: '3.9',
+        found: null,
+      });
+      expect(line(r, `need:${API_ID}:zig`).need).toEqual({
+        tool: 'Zig',
+        toolId: null,
+        range: '0.11',
+        found: null,
+      });
+      expect(line(r, 'agent').need).toBeUndefined();
     });
 
     it('a need with shell characters in its range runs nothing: the person checks it', async () => {

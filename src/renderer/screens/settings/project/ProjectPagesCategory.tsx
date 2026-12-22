@@ -19,7 +19,7 @@ import {
 import { useActiveBrains, useBrainQuery } from '../../../hooks/useBrains';
 import { useStore } from '../../../store';
 import { Failed } from '../../../components/ui/LoadState';
-import { ComputerSummary } from '../../../components/brain/project/ProjectComputer';
+import { ComputerSummary } from '../../../components/brain/project/ComputerSummary';
 
 /** One page of the brain, in any state: in the brain (opens), not yet (only the Project view adds it) or not fitting. */
 function PageRow({

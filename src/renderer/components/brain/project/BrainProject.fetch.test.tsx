@@ -15,6 +15,7 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
+import { partMap, partOf } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 
 const API = 'dev.azure.com/acme/shop/api';
@@ -78,8 +79,7 @@ function setup(
       .map((t) => (t as { props?: { action?: string } }).props?.action);
   return { fake, push, reads: () => reads, actions };
 }
-const card = (name: string) =>
-  screen.findByRole('region', { name: `Repository ${name}` });
+const card = (name: string) => partOf(name);
 const callsOf = (fake: ReturnType<typeof installFakeApi>, channel: string) =>
   fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
 
@@ -88,18 +88,16 @@ describe('BrainProject: fetching', () => {
     const user = userEvent.setup();
     const t = setup(projectView({ repositories: [notHere] }));
     const api = await card('api');
-    await user.click(within(api).getByRole('button', { name: 'Fetch api' }));
+    await user.click(within(api).getByRole('button', { name: 'Download api' }));
     expect(callsOf(t.fake, 'project:fetch')).toEqual([['c1', [API]]]);
 
     await t.push({
       [API]: { state: 'fetching', step: 'receiving', percent: 40 },
     });
     expect(await within(api).findByText('Downloading 40%')).toBeTruthy();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Fetching 1 repository',
-    );
+    expect(screen.getByRole('status')).toHaveTextContent('Downloading 1 part');
     await user.click(
-      within(api).getByRole('button', { name: 'Cancel fetching api' }),
+      within(api).getByRole('button', { name: 'Cancel downloading api' }),
     );
     expect(callsOf(t.fake, 'project:fetchCancel')).toEqual([['c1', API]]);
 
@@ -113,9 +111,9 @@ describe('BrainProject: fetching', () => {
     expect(
       await within(api).findByText('The sign-in cannot read api.'),
     ).toBeTruthy();
-    expect(screen.queryByText(/Fetching \d/)).toBeNull();
+    expect(screen.queryByText(/Downloading \d/)).toBeNull();
     await user.click(
-      within(api).getByRole('button', { name: 'Try again to fetch api' }),
+      within(api).getByRole('button', { name: 'Try again to download api' }),
     );
     expect(callsOf(t.fake, 'project:fetch')).toHaveLength(2);
 
@@ -156,9 +154,13 @@ describe('BrainProject: fetching', () => {
       [API]: { state: 'waiting' },
       [WEB]: { state: 'fetching', step: 'connecting', percent: null },
     });
-    expect(await screen.findByText('Fetching 2 repositories')).toBeTruthy();
-    expect(screen.getByText('Waiting to fetch')).toBeTruthy();
-    expect(screen.getByText('Connecting')).toBeTruthy();
+    expect(await screen.findByText('Downloading 2 parts')).toBeTruthy();
+    expect(screen.getByText('Waiting to download')).toBeTruthy();
+    // Each part on the map says it is downloading; the chosen one says how far.
+    expect(
+      within(await partMap()).getByRole('button', { name: 'web' }),
+    ).toHaveAccessibleDescription(expect.stringContaining('Downloading'));
+    expect(within(await card('web')).getByText('Connecting')).toBeTruthy();
   });
 
   it('lets Shellie keep the person’s own repository: asks in place naming the work its copy will not have, then keeps it', async () => {
@@ -178,7 +180,9 @@ describe('BrainProject: fetching', () => {
       }),
     });
     const w = await card('web');
-    expect(within(w).queryByRole('button', { name: 'Fetch web' })).toBeNull();
+    expect(
+      within(w).queryByRole('button', { name: 'Download web' }),
+    ).toBeNull();
     // Outlined, like Use another folder beside it.
     expect(
       within(w).getByRole('button', { name: 'Let Shellie keep it' }),
@@ -226,7 +230,9 @@ describe('BrainProject: fetching', () => {
       },
     });
     await user.click(
-      await within(w).findByRole('button', { name: 'Try again to fetch web' }),
+      await within(w).findByRole('button', {
+        name: 'Try again to download web',
+      }),
     );
     const again = await within(w).findByRole('alertdialog');
     await waitFor(() =>
@@ -303,9 +309,11 @@ describe('BrainProject: fetching', () => {
     expect(
       await within(api).findByText('Left out on this computer'),
     ).toBeVisible();
-    expect(within(api).queryByRole('button', { name: 'Fetch api' })).toBeNull();
+    expect(
+      within(api).queryByRole('button', { name: 'Download api' }),
+    ).toBeNull();
     await user.click(
-      within(api).getByRole('button', { name: 'Fetch api after all' }),
+      within(api).getByRole('button', { name: 'Download api after all' }),
     );
     await waitFor(() =>
       expect(callsOf(t.fake, 'brain:project:setLeftOut')).toEqual([
@@ -343,7 +351,7 @@ describe('BrainProject: fetching', () => {
     const api = await card('api');
     expect(
       await within(api).findByRole('button', {
-        name: 'Try again to fetch api',
+        name: 'Try again to download api',
       }),
     ).toBeVisible();
     await user.click(
@@ -370,7 +378,9 @@ describe('BrainProject: fetching', () => {
     });
     const w = await card('web');
     await user.click(
-      await within(w).findByRole('button', { name: 'Try again to fetch web' }),
+      await within(w).findByRole('button', {
+        name: 'Try again to download web',
+      }),
     );
     expect(await within(w).findByRole('alert')).toHaveTextContent(
       'Shellie cannot keep its own copy of web now.',
@@ -382,7 +392,9 @@ describe('BrainProject: fetching', () => {
     useStore.setState({ repos: [ownRepo({ managed: true })], tasks: [] });
     const first = setup(projectView({ repositories: [web] }));
     let w = await card('web');
-    expect(within(w).queryByRole('button', { name: /keep|Fetch/ })).toBeNull();
+    expect(
+      within(w).queryByRole('button', { name: /keep|Download/ }),
+    ).toBeNull();
     first.fake.calls.length = 0;
 
     useStore.setState({
@@ -403,7 +415,7 @@ describe('BrainProject: fetching', () => {
     document.body.innerHTML = '';
     setup(projectView({ repositories: [notHere] }), {}, null);
     const api = await card('api');
-    expect(within(api).queryByRole('button', { name: /Fetch/ })).toBeNull();
+    expect(within(api).queryByRole('button', { name: /Download/ })).toBeNull();
   });
 });
 
@@ -451,13 +463,146 @@ describe('BrainProject: This computer', () => {
       name: 'This computer',
     });
     expect(
-      await within(computer).findByText('1 thing needs you.'),
+      await within(computer).findByText(
+        '1 thing left to set up on this computer',
+      ),
     ).toBeTruthy();
-    // Above the project card.
-    const project = screen.getByRole('region', { name: 'Project' });
+    // On top: above the map of the parts.
+    const map = screen.getByRole('region', {
+      name: 'How the parts fit together',
+    });
     expect(
-      computer.compareDocumentPosition(project) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+      computer.compareDocumentPosition(map) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('Leave out on a failed download to-do reaches the map and the part: Left out here, no Download, the header told', async () => {
+    const user = userEvent.setup();
+    let out: string[] = [];
+    const onView = vi.fn();
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [notHere] }),
+      'brain:project:leftOut': () => out,
+      'brain:project:setLeftOut': (_b, id, o) => {
+        out = o ? [...out, id as string] : out;
+        return out;
+      },
+      'project:fetchStates': () => ({
+        [API]: { state: 'failed', reason: 'denied', message: 'Refused.' },
+      }),
+      'project:report': () => ({
+        connectionId: 'c1',
+        brainId: 'b1',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
+        lines: [
+          {
+            id: `repo:${API}`,
+            about: 'repository',
+            repository: 'api',
+            identity: API,
+            state: 'missing',
+            text: 'api is not on this computer.',
+            fix: { kind: 'fetch', identity: API },
+          },
+        ],
+      }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        connectionId="c1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+        onView={onView}
+      />,
+    );
+    const computer = await screen.findByRole('region', {
+      name: 'This computer',
+    });
+    const todo = await within(computer).findByRole('group', {
+      name: 'Download api',
+    });
+    const map = await partMap();
+    expect(within(map).getByText('Not downloaded')).toBeTruthy();
+    onView.mockClear();
+    await user.click(
+      await within(todo).findByRole('button', {
+        name: 'Leave api out on this computer',
+      }),
+    );
+    await waitFor(() =>
+      expect(within(map).getByText('Left out here')).toBeTruthy(),
+    );
+    expect(within(map).queryByText('Not downloaded')).toBeNull();
+    expect(onView).toHaveBeenCalled();
+    const api = await partOf('api', { change: false });
+    expect(
+      within(api).queryByRole('button', { name: 'Download api' }),
+    ).toBeNull();
+    expect(callsOf(fake, 'brain:project:setLeftOut')).toEqual([
+      ['b1', API, true],
+    ]);
+  });
+
+  const withBots = (fix: {
+    kind: 'bots';
+    expected: number;
+    botId?: string;
+  }) => {
+    const go = vi.fn();
+    useStore.setState({ go });
+    installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [web] }),
+      'project:report': () => ({
+        connectionId: 'c1',
+        brainId: 'b1',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: { text: 'Ready.', open: false, toLookAt: false },
+        lines: [
+          {
+            id: 'bots',
+            about: 'bots',
+            state: 'ok',
+            text: 'The bot the project expects waits for you to look at it.',
+            fix,
+          },
+        ],
+      }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        connectionId="c1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+      />,
+    );
+    return go;
+  };
+
+  it('says under good to know that a bot waits, never as a to-do, and Look at it opens the bot', async () => {
+    const go = withBots({ kind: 'bots', expected: 1, botId: 'triage' });
+    const good = await screen.findByRole('region', { name: 'Good to know' });
+    expect(await within(good).findByText('1 bot waits for you.')).toBeTruthy();
+    const computer = screen.getByRole('region', { name: 'This computer' });
+    expect(within(computer).queryByText(/bot/)).toBeNull();
+    await userEvent.click(
+      within(good).getByRole('button', { name: 'Look at it' }),
+    );
+    expect(useStore.getState().connectionId).toBe('c1');
+    expect(go).toHaveBeenCalledWith({ kind: 'bot', botId: 'triage' });
+  });
+
+  it('says Look at them when more than one bot waits, and opens the bots', async () => {
+    const go = withBots({ kind: 'bots', expected: 2 });
+    const good = await screen.findByRole('region', { name: 'Good to know' });
+    expect(await within(good).findByText('2 bots wait for you.')).toBeTruthy();
+    await userEvent.click(
+      within(good).getByRole('button', { name: 'Look at them' }),
+    );
+    expect(go).toHaveBeenCalledWith({ kind: 'bots' });
   });
 });

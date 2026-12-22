@@ -260,7 +260,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        '"What api is for" changed while you were editing. Choose Load again to see it with your changes.',
+        '"What api is for" changed while you were editing. Choose Load their version, keep my changes.',
       );
       expect(await commits()).toHaveLength(n);
       expect(await summaryNow()).toBe('The shop API.');
@@ -320,7 +320,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Choose Load again to see it with your changes.",
+        "api's what we do with it changed while you were editing. Choose Load their version, keep my changes.",
       );
       expect(await commits()).toHaveLength(n);
       expect(await read(API)).toBe(was);
@@ -368,7 +368,7 @@ describe('saveProjectPages', () => {
           repositories: [{ name: 'api', facts: facts({ role: 'reference' }) }],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Choose Load again to see it with your changes.",
+        "api's what we do with it changed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -383,7 +383,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's page was removed while you were editing. Choose Load again to see it with your changes.",
+        "api's page was removed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -448,7 +448,7 @@ describe('saveProjectPages', () => {
           repositories: [],
         }),
       ).rejects.toThrow(
-        "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
+        "The project's tracker changed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -659,7 +659,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: API, facts: facts({ address: GITLAB }) },
           ],
         }),
-      ).rejects.toThrow(/Choose Load again to see it with your changes\.$/);
+      ).rejects.toThrow(/Choose Load their version, keep my changes\.$/);
     });
   });
 
@@ -889,7 +889,7 @@ describe('saveProjectPages', () => {
           project: { facts: project, base: null },
           repositories: [{ name: 'api', facts: facts({ role: null }) }],
         },
-        'Choose a role for api: work, reference or sample.',
+        'Choose what we do with api: we work on it, we only look things up in it, or it is an example.',
       ));
 
     it('an address with credentials, without repeating them', async () => {
@@ -928,7 +928,7 @@ describe('saveProjectPages', () => {
             },
           ],
         },
-        'api\'s "Depends on" names a repository the brain has no page for. Add that repository to the brain first, or untick it under "Depends on".',
+        'api\'s "cannot work without" names a part the brain has no page for. Add that part first, or take that line out.',
       ));
 
     it('a repository the view showed at another path: its relations would point elsewhere', () =>
@@ -938,7 +938,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: 'wiki/shellie-repo-api.md', facts: facts() },
           ],
         },
-        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Choose Load again to see it with your changes.",
+        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Choose Load their version, keep my changes.",
       ));
 
     it('the same repository twice', () =>
@@ -979,7 +979,7 @@ describe('saveProjectPages', () => {
         ],
       }).catch((x: unknown) => x as Error);
       expect((e as Error).message).toMatch(
-        /^The address of this repository must be written as https:\/\/github.com\/acme\/api.git/,
+        /^The address of this part must be written as https:\/\/github.com\/acme\/api.git/,
       );
       expect((e as Error).message).not.toContain('hunter2');
       expect((e as Error).message).not.toContain('bob');
@@ -1111,7 +1111,7 @@ describe('saveProjectPages with the settings', () => {
     await expect(
       saveSettings(start, { ...start, setupCommands: ['yarn'] }),
     ).rejects.toThrow(
-      "api's setup commands changed while you were editing. Choose Load again to see it with your changes.",
+      "api's setup commands changed while you were editing. Choose Load their version, keep my changes.",
     );
     await saveSettings(start, {
       ...start,
@@ -1235,7 +1235,7 @@ describe('saveProjectPages with the agent’s suggestions', () => {
         },
         NOW,
       ),
-    ).rejects.toThrow('Choose a role');
+    ).rejects.toThrow('Choose what we do with');
     expect(await read(FILE)).toBe(before);
     expect(await status()).toBe('');
   });

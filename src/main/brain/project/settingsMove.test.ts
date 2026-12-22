@@ -412,7 +412,7 @@ describe('saveSettings', () => {
     ).toEqual({
       ok: false,
       reason:
-        "api's setup commands changed while you were editing. Choose Load again to see it with your changes.",
+        "api's setup commands changed while you were editing. Choose Load their version, keep my changes.",
     });
     expect(accepted).toEqual([]);
   });

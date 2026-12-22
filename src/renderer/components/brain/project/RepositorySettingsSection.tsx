@@ -10,7 +10,8 @@ import { api } from '../../../api';
 import { Failed } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { CommandsWaitLine } from './CommandsReviewPanel';
-import { LOAD_AGAIN, SaveRefused } from './ProjectRepository';
+import { LOAD_AGAIN } from './partDraft';
+import { SaveRefused } from './SaveRefused';
 import {
   draftOfSettings,
   relaySettings,

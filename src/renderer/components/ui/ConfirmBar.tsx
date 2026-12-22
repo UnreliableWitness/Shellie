@@ -10,6 +10,7 @@ export function ConfirmBar({
   message,
   details,
   confirmLabel,
+  cancelLabel = 'Cancel',
   busy = false,
   confirmDisabled = false,
   onConfirm,
@@ -19,6 +20,8 @@ export function ConfirmBar({
   /** More about what the action does, under the question. */
   details?: ReactNode;
   confirmLabel: string;
+  /** The way back's words; Cancel by default. */
+  cancelLabel?: string;
   busy?: boolean;
   /** The action waits (Cancel stays usable), e.g. while what it would lose is being checked. */
   confirmDisabled?: boolean;
@@ -67,7 +70,7 @@ export function ConfirmBar({
           disabled={busy}
           onClick={onCancel}
         >
-          Cancel
+          {cancelLabel}
         </button>
       </span>
     </div>

@@ -1,3 +1,4 @@
+import { partOf } from '../test-helpers/projectScreen';
 import {
   act,
   cleanup,
@@ -1777,15 +1778,18 @@ describe('BrainScreen Project', () => {
     await userEvent.click(tab);
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(names(a)).toContain('brain:project:get');
-    const card = within(
-      await screen.findByRole('region', { name: 'Repository api' }),
+    const card = within(await partOf('api'));
+    await userEvent.click(
+      card.getByRole('radio', { name: /^It is an example/ }),
     );
-    await userEvent.click(card.getByRole('radio', { name: /^Sample/ }));
     await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
     await userEvent.click(screen.getByRole('tab', { name: 'Project' }));
     expect(
-      (card.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement)
-        .checked,
+      (
+        card.getByRole('radio', {
+          name: /^It is an example/,
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
   });
 
@@ -1810,7 +1814,7 @@ describe('BrainScreen Project', () => {
     expect(names(a).filter((c) => c === 'brain:project:get')).toHaveLength(1);
     await userEvent.click(chip);
     // The Project view takes the offer's read: still one request.
-    await screen.findAllByRole('region', { name: /^Repository / });
+    await screen.findAllByRole('region', { name: /^Part / });
     expect(names(a).filter((c) => c === 'brain:project:get')).toHaveLength(1);
     expect(screen.getByRole('tab', { name: 'Project' })).toHaveAttribute(
       'aria-selected',

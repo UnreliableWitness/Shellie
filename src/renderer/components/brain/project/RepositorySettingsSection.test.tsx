@@ -222,7 +222,7 @@ describe('a repository’s settings: the edit', () => {
     await userEvent.click(button('Save settings'));
     expect(await screen.findByRole('alert')).toHaveTextContent('changed while');
     refuse = false;
-    await userEvent.click(button('Load again'));
+    await userEvent.click(button('Load their version, keep my changes'));
     await waitFor(() =>
       expect(screen.getByLabelText('Setup commands 1')).toHaveValue('theirs'),
     );
@@ -322,7 +322,9 @@ describe('a repository’s settings: the edit', () => {
     await userEvent.type(screen.getByLabelText('Run command 1'), ' --x');
     await userEvent.click(button('Save settings'));
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Load again' }),
+      await screen.findByRole('button', {
+        name: 'Load their version, keep my changes',
+      }),
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "api's page in the project could not be read.",
@@ -330,7 +332,7 @@ describe('a repository’s settings: the edit', () => {
     expect(screen.getByLabelText('Run command 1')).toHaveValue(
       'npm run dev --x',
     );
-    expect(button('Load again')).toBeTruthy();
+    expect(button('Load their version, keep my changes')).toBeTruthy();
   });
 
   it('a first read that fails says so, with a way to try again', async () => {

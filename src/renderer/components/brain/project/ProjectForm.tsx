@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   trackerSignIn,
   trackerWords,
@@ -10,26 +10,27 @@ import {
   TOKEN_LIKE_NAME,
 } from '../../../../shared/remoteIdentity';
 import { trackBrain } from '../brainActions';
-import { SaveRefused } from './ProjectRepository';
+import { SaveRefused } from './SaveRefused';
 
-/** Why a sign-in's name cannot be added, in the form's words; null when it can. */
-export function signInProblem(name: string, listed: string[]): string | null {
+/** Why an account's name cannot be added, in the form's words; null when it can. */
+export function accountProblem(name: string, listed: string[]): string | null {
   const n = name.trim();
   if (!n) return null;
   // The page's own rule (`signIns` in projectPages): a name, never a token.
   if (looksLikeToken(n))
-    return "That looks like a token; write the sign-in's name only.";
+    return "That looks like a token. Write the account's name only.";
   if (listed.some((s) => s.toLowerCase() === n.toLowerCase()))
-    return 'That sign-in is listed already.';
+    return 'That account is listed already.';
   return null;
 }
 
 /**
- * The project card of the Project view: its tracker (read-only: it follows the project the brain belongs to), the
- * sign-ins a computer needs (added by name, removed) and the brain's bots the project expects (ticked by name). Saved
- * like a repository card: Save changes and Undo changes once edited, Add to the brain for a proposal.
+ * The project's form, opened with Change these under Good to know: where its work items come from (read-only: it
+ * follows the project the brain belongs to), the accounts a computer needs (the page's sign-ins, added by name, never a
+ * token) and the brain's bots that help (ticked by name; one the brain no longer has can be removed). Save, or Add to
+ * the brain for a proposal; Cancel drops the change and closes. The focus goes to its heading when it opens.
  */
-export function ProjectCard({
+export function ProjectForm({
   project,
   bots,
   draft,
@@ -42,6 +43,7 @@ export function ProjectCard({
   onSave,
   onOpenPage,
   onLoadAgain,
+  onClose,
 }: {
   project: ProjectView['project'];
   /** The brain's bots, by name. */
@@ -57,11 +59,15 @@ export function ProjectCard({
   onSave: () => void;
   onOpenPage: () => void;
   onLoadAgain?: () => void;
+  /** Closes the form (after Cancel drops its change). */
+  onClose: () => void;
 }) {
   const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => heading.current?.focus(), []);
   const [adding, setAdding] = useState('');
   const proposed = project.state === 'proposed';
-  const problem = draft && signInProblem(adding, draft.signIns);
+  const problem = draft && accountProblem(adding, draft.signIns);
   const canAdd = !!draft && !!adding.trim() && !problem;
 
   const addSignIn = () => {
@@ -99,16 +105,16 @@ export function ProjectCard({
   return (
     <section className="brain-project-card" aria-label="Project">
       <div className="brain-project-card-head">
-        <h3>{project.facts?.name ?? 'Project'}</h3>
+        <h2 ref={heading} tabIndex={-1}>
+          Work items, accounts and bots
+        </h2>
         {proposed && (
           <span className="brain-project-mark is-proposed">
             Not in the brain yet
           </span>
         )}
         {project.state === 'broken' && (
-          <span className="brain-project-mark is-broken">
-            Does not fit the form
-          </span>
+          <span className="brain-project-mark is-broken">Needs fixing</span>
         )}
         <span className="brain-project-spacer" />
         {!proposed && (
@@ -124,7 +130,7 @@ export function ProjectCard({
       {draft && (
         <>
           <dl className="brain-project-facts small">
-            <dt>Tracker</dt>
+            <dt>Work items come from</dt>
             <dd>
               {trackerWords(draft.tracker, project.boardTitle)}
               <span className="muted">
@@ -135,7 +141,7 @@ export function ProjectCard({
           </dl>
 
           <div className="brain-project-needs">
-            <span className="small">Sign-ins this project needs</span>
+            <span className="small">Accounts you need</span>
             {draft.signIns.length ? (
               <ul className="brain-project-list brain-project-names small">
                 {draft.signIns.map((s) => {
@@ -149,7 +155,7 @@ export function ProjectCard({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        aria-label={`Remove sign-in ${shown}`}
+                        aria-label={`Remove account ${shown}`}
                         onClick={() => removeSignIn(s)}
                       >
                         Remove
@@ -165,7 +171,7 @@ export function ProjectCard({
               <input
                 id={`${id}-sign-in`}
                 className="field"
-                aria-label="A sign-in to add"
+                aria-label="An account to add"
                 aria-describedby={problem ? `${id}-sign-in-problem` : undefined}
                 placeholder={`A name, such as ${trackerSignIn(draft.tracker)}`}
                 value={adding}
@@ -194,7 +200,7 @@ export function ProjectCard({
           </div>
 
           <fieldset className="brain-project-roles">
-            <legend className="small">Bots this project expects</legend>
+            <legend className="small">Bots that help</legend>
             {bots.map((b) => (
               <label key={b.id} className="brain-project-role">
                 <input
@@ -243,9 +249,10 @@ export function ProjectCard({
           ))}
         </ul>
       )}
-      {draft && (proposed || edited) && (
-        <div className="actions actions-start">
-          {proposed ? (
+      {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
+      <div className="actions actions-start">
+        {draft &&
+          (proposed ? (
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -255,33 +262,32 @@ export function ProjectCard({
               Add to the brain
             </button>
           ) : (
-            <>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={busy}
-                onClick={onSave}
-              >
-                Save changes
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={busy}
-                onClick={onUndo}
-              >
-                Undo changes
-              </button>
-            </>
-          )}
-        </div>
-      )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || !edited}
+              onClick={onSave}
+            >
+              Save
+            </button>
+          ))}
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() => {
+            if (edited) onUndo();
+            onClose();
+          }}
+        >
+          {edited ? 'Cancel' : 'Close'}
+        </button>
+      </div>
       {note && (
         <p className="brain-project-note muted small" role="status">
           {note}
         </p>
       )}
-      {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
     </section>
   );
 }

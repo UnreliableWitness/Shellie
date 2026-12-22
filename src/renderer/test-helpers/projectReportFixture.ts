@@ -108,14 +108,17 @@ const need = (
     ...over,
   });
 export const apiNode = need('node', {
+  need: { tool: 'Node', toolId: 'node', range: '>=20', found: null },
   text: 'api needs Node 20 or newer. Node is not on this computer.',
   fix: { kind: 'setup-fix', checkId: 'node' },
 });
 export const apiGo = need('go', {
+  need: { tool: 'Go', toolId: 'go', range: '>=1.22', found: null },
   text: 'api needs Go 1.22 or newer. Go is not on this computer.',
   fix: { kind: 'get-tool', toolId: 'go' },
 });
 export const apiMaven = need('maven', {
+  need: { tool: 'maven', toolId: null, range: '3.9', found: null },
   state: 'self-check',
   text: 'Check this yourself: maven 3.9.',
 });

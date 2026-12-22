@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -10,6 +10,7 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
+import { partOf } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 
 const web = viewRepo({
@@ -44,7 +45,7 @@ describe('Use another folder', () => {
   it('picks a folder and points the repository at it', async () => {
     const user = userEvent.setup();
     const fake = setup({ 'repos:pickFolder': () => '/code/web2' });
-    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const card = await partOf('web');
     await user.click(
       within(card).getByRole('button', { name: 'Use another folder for web' }),
     );
@@ -67,7 +68,7 @@ describe('Use another folder', () => {
         kept: { folder: '/d/local/web', files: ['.env', 'certs/a.pem'] },
       }),
     });
-    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const card = await partOf('web');
     await user.click(
       within(card).getByRole('button', { name: 'Use another folder for web' }),
     );
@@ -90,7 +91,7 @@ describe('Use another folder', () => {
         reason: 'web is used by open tasks: Fix login. Finish them first.',
       }),
     });
-    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const card = await partOf('web');
     const button = within(card).getByRole('button', {
       name: 'Use another folder for web',
     });
@@ -119,7 +120,7 @@ describe('Use another folder', () => {
       'repos:pickFolder': () => '/code/fork',
       'repos:usePath': usePath,
     });
-    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const card = await partOf('web');
     await user.click(
       within(card).getByRole('button', { name: 'Use another folder for web' }),
     );
@@ -140,7 +141,7 @@ describe('Use another folder', () => {
 
   it('is a bordered button, not a ghost one', async () => {
     setup({});
-    const card = await screen.findByRole('region', { name: 'Repository web' });
+    const card = await partOf('web');
     const button = within(card).getByRole('button', {
       name: 'Use another folder for web',
     });
@@ -149,7 +150,7 @@ describe('Use another folder', () => {
 
   it('is not offered for a repository that is not here', async () => {
     setup({}, [notHere]);
-    const card = await screen.findByRole('region', { name: 'Repository api' });
+    const card = await partOf('api');
     expect(
       within(card).queryByRole('button', { name: /Use another folder/ }),
     ).toBeNull();

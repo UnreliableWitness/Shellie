@@ -204,22 +204,22 @@ function pagesLine(
       text:
         fitting === 0
           ? 'The project page fits its form.'
-          : `The project page and its ${fitting === 1 ? 'repository page' : `${fitting} repository pages`} fit their form.`,
+          : `The project page and its ${fitting === 1 ? 'part page' : `${fitting} part pages`} fit their form.`,
       fix: null,
     };
   const repos =
     broken.length === 0
       ? null
       : broken.length === 1
-        ? `${broken[0]}'s repository page`
-        : `the repository pages of ${andList(broken)}`;
+        ? `${broken[0]}'s page`
+        : `the pages of ${andList(broken)}`;
   const text = !projectFits
     ? repos
       ? `The project page and ${repos} do not fit their form.`
       : 'The project page does not fit its form.'
     : broken.length === 1
-      ? `${broken[0]}'s repository page does not fit its form.`
-      : `The repository pages of ${andList(broken)} do not fit their form.`;
+      ? `${broken[0]}'s page does not fit its form.`
+      : `The pages of ${andList(broken)} do not fit their form.`;
   return {
     ...base,
     state: 'refused',
@@ -511,12 +511,12 @@ function repositoryLine(
   // be checked".
   if (o.fetch?.state === 'waiting')
     return {
-      line: make('fetching', `${p.name} waits to be fetched.`),
+      line: make('fetching', `${p.name} waits to be downloaded.`),
       here: false,
     };
   if (o.fetch?.state === 'fetching')
     return {
-      line: make('fetching', `${p.name} is being fetched.`),
+      line: make('fetching', `${p.name} is being downloaded.`),
       here: false,
     };
   if (o.here.unsure)
@@ -629,6 +629,12 @@ function needLines(
       const any = range === '' || range === '*';
       return {
         ...base,
+        need: {
+          tool,
+          toolId: knownTool(n.tool)?.id ?? null,
+          range: n.range,
+          found: null,
+        },
         state: 'self-check' as const,
         // In words when the range can be read ("1.5 or newer"); as written only when it cannot.
         text: `Check this yourself: ${tool}${any ? '' : ` ${rangeWords(range)}`}.`,
@@ -642,6 +648,12 @@ function needLines(
       ? setupVersion(setup, tool.id)
       : versions.get(tool.id);
     const link = { kind: 'get-tool' as const, toolId: tool.id };
+    const needOf = (found: string | null) => ({
+      tool: tool.name,
+      toolId: tool.id,
+      range: n.range,
+      found,
+    });
     if (v?.state === 'ok') {
       // Several side by side (the .NET SDKs): it holds when any does, and names the newest that does; else the newest.
       const holding = (v.versions ?? [v.version])
@@ -650,6 +662,7 @@ function needLines(
       const holds = holding.length > 0;
       return {
         ...base,
+        need: needOf(holds ? holding.at(-1)! : v.version),
         state: holds ? ('ok' as const) : ('missing' as const),
         text: `${needs} This computer has ${holds ? holding.at(-1) : v.version}.`,
         fix: holds ? null : link,
@@ -660,6 +673,7 @@ function needLines(
       const installs = lineOf(setup, tool.id);
       return {
         ...base,
+        need: needOf(null),
         state: 'missing' as const,
         text: `${needs} ${tool.name} is not on this computer.`,
         fix:
@@ -670,6 +684,7 @@ function needLines(
     }
     return {
       ...base,
+      need: needOf(null),
       state: 'unknown' as const,
       text: `${needs} Its version here could not be checked.`,
       fix: null,

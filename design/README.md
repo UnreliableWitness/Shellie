@@ -80,3 +80,12 @@ spec `docs/superpowers/specs/2026-12-14-brain-system-map-design.md`.
 | `brain-redesign/FirstTime.dc.html`, `FirstPages.dc.html`, `DayOne.dc.html` | No brain yet; the first document being read; an existing brain on day one |
 | `brain-redesign/Task.dc.html`, `Help.dc.html` | The Brain tab of a task; How this works |
 | `brain-redesign/Where.dc.html`, `SettingsMap.dc.html`, `Words.dc.html` | Tables: where every feature, setting and word of today goes |
+
+**The brain's Project screen in plain words** (2026-12-21), canvas "Shellie brain project screen": https://claude.ai/artifact/MhRCKLVKtWA5tBkhoBFyiu.
+Snapshot in `mockups/brain-project/`, same format, with its own `canvas.json`; spec `docs/superpowers/specs/2026-12-21-brain-project-screen-design.md`.
+
+| File | Screen |
+|---|---|
+| `brain-project/Main.dc.html` | 1. Every day: what is left to set up on this computer, the parts of the project, the chosen part with its picture |
+| `brain-project/Edit.dc.html` | 2. Change a part: the form in the same place, a suggestion as a yes/no question |
+| `brain-project/FirstTime.dc.html` | 3. First time: tick the repositories that belong, say what you do with each, one button |
