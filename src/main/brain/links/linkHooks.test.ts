@@ -85,7 +85,13 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   runners.forEach((r) => r.stop());
-  await fs.rm(dir, { recursive: true, force: true });
+  // A failed job puts the folder back in the background: on Windows its git may still hold the folder a moment.
+  await fs.rm(dir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 200,
+  });
 });
 
 const answer = (o: unknown) =>
