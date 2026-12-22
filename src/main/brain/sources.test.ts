@@ -154,6 +154,26 @@ describe('brain sources', () => {
       message: `Already in the brain as ${r.path}`,
     });
     expect((await listSources(dir, null)).map((s) => s.type)).toEqual(['mail']);
+
+    // Activity names a mail by its sender and subject, and an attachment by its mail.
+    const att = path.join(root, 'kickoff.vtt');
+    await fs.writeFile(att, VTT);
+    const a = await addSource(
+      git,
+      dir,
+      { file: att, attachedTo: r.path },
+      'transcript',
+      now,
+    );
+    if (!a.ok) throw new Error(a.message);
+    const rows = await listSources(dir, null);
+    expect(rows.find((s) => s.path === r.path)).toMatchObject({
+      from: 'Bob Example <bob@example.com>',
+      subject: 'RE: Quote for the new portal',
+    });
+    const attRow = rows.find((s) => s.path === a.path);
+    expect(attRow?.attachedTo).toBe(r.path);
+    expect(attRow).not.toHaveProperty('from');
   });
 
   it("refuses Outlook's page with the plain words and writes nothing", async () => {

@@ -419,6 +419,9 @@ export async function listSources(
       original: sibling ? `${path.posix.dirname(s.path)}/${sibling}` : null,
       contents: s.fm.contents ?? null,
       note: s.fm.note ?? null,
+      ...(s.fm.from ? { from: s.fm.from } : {}),
+      ...(s.fm.subject ? { subject: s.fm.subject } : {}),
+      ...(s.fm.attached_to ? { attachedTo: s.fm.attached_to } : {}),
     });
   }
   return rows.sort(

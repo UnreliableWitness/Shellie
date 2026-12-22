@@ -122,3 +122,32 @@ export function activityRows(
   // A stable sort keeps newest first within each group.
   return rows.sort((a, b) => rank[a.group] - rank[b.group]);
 }
+
+/** The address in `Name <address>`, or the whole when it is an address; null for a name alone. */
+export function bareAddress(from: string): string | null {
+  const inBrackets = /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim();
+  const addr = inBrackets ?? from.trim();
+  return addr.includes('@') ? addr : null;
+}
+
+/**
+ * What Activity calls a source of a mail: "Mail from <address> · <subject>" (never the sender's name), and for an
+ * attachment the mail it came with. Nulls for a source that is neither.
+ */
+export function mailWords(
+  row: BrainSourceRow,
+  sources: BrainSourceRow[],
+): { title: string | null; attachmentOf: string | null } {
+  let title: string | null = null;
+  if (row.type === 'mail' && (row.from || row.subject)) {
+    const addr = row.from ? bareAddress(row.from) : null;
+    const head = addr ? `Mail from ${addr}` : 'Mail';
+    title = row.subject ? `${head} · ${row.subject}` : head;
+  }
+  let attachmentOf: string | null = null;
+  if (row.attachedTo) {
+    const subject = sources.find((s) => s.path === row.attachedTo)?.subject;
+    attachmentOf = `Attachment of ${subject || 'a mail'}`;
+  }
+  return { title, attachmentOf };
+}

@@ -59,6 +59,56 @@ describe('useComposerDraft', () => {
     });
   });
 
+  it('loads a draft kept before mails, and keeps what a mail peek found', () => {
+    const mail = {
+      name: 'q3.eml',
+      path: '/dl/q3.eml',
+      bytes: 900,
+      type: 'mail' as const,
+      ownNote: null,
+    };
+    // Written by a build without mails: no `mail` on any file.
+    localStorage.setItem(
+      DRAFT_KEY('b1'),
+      JSON.stringify({
+        title: '',
+        text: '',
+        textType: 'note',
+        note: '',
+        files: [file, mail],
+      }),
+    );
+    expect(
+      renderHook(() => useComposerDraft('b1')).result.current.draft.files,
+    ).toEqual([file, mail]);
+
+    const peeked = {
+      ...mail,
+      mail: {
+        from: 'Ann Example <ann@customer.example>',
+        sent: '2026-12-01T09:30:00.000Z',
+        subject: 'Q3 numbers',
+        attachments: [
+          { name: 'q3.pdf', bytes: 2048, ticked: true },
+          {
+            name: 'photo.png',
+            bytes: 90000,
+            ticked: false,
+            reason: "Pictures can't go in on their own yet",
+          },
+        ],
+      },
+    };
+    const failed = { ...mail, path: '/dl/x.msg', mail: { error: 'Nope' } };
+    const a = renderHook(() => useComposerDraft('b2'));
+    act(() => a.result.current.update({ files: [peeked, failed] }));
+    act(() => vi.advanceTimersByTime(400));
+    useStore.setState({ brainDrafts: {} });
+    expect(
+      renderHook(() => useComposerDraft('b2')).result.current.draft.files,
+    ).toEqual([peeked, failed]);
+  });
+
   it('starts empty when what was stored is not a draft', () => {
     localStorage.setItem(DRAFT_KEY('b1'), '{"text": 3');
     expect(

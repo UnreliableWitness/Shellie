@@ -520,6 +520,90 @@
   width: 100%;
   box-sizing: border-box;
 }
+/* A mail: a file chip with who sent it and when, and its attachments as small chips to tick. */
+.brain-mail-meta {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.brain-mail-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-mail-meta-own {
+  flex: none;
+}
+.brain-mail-problem {
+  margin: 0;
+  color: var(--red);
+}
+.brain-mail-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brain-mail-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+  font-size: 12px;
+  line-height: 16px;
+}
+.brain-mail-file:not(.is-off):hover {
+  border-color: var(--line-strong);
+}
+.brain-mail-file:has(input:focus-visible) {
+  border-color: var(--accent);
+}
+/* A greyed attachment takes the whole row, so its reason reads on one or two lines. */
+.brain-mail-file.is-off {
+  grid-column: 1 / -1;
+  background: transparent;
+  color: var(--disabled);
+}
+.brain-mail-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+.brain-mail-file.is-off .brain-mail-file-row,
+.brain-mail-file-row:has(input:disabled) {
+  cursor: default;
+}
+.brain-mail-file-row input {
+  flex: none;
+  margin: 0;
+}
+.brain-mail-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-mail-file-size {
+  flex: none;
+  color: var(--muted);
+}
+.brain-mail-file.is-off .brain-mail-file-size,
+.brain-mail-file-reason {
+  color: var(--muted);
+}
+.brain-mail-file-reason {
+  padding-left: 19px;
+}
 .field.brain-pill {
   height: 28px;
   padding: 0 8px;

@@ -674,6 +674,11 @@ export type BrainSourceRow = {
   contents: string | null;
   /** What the person who added it said about it, or null. */
   note: string | null;
+  /** A mail's sender as written in it (`Name <address>`), and its subject; absent for other sources. */
+  from?: string;
+  subject?: string;
+  /** An attachment's mail: the path of the mail's source. */
+  attachedTo?: string;
 };
 export type BrainHealth = {
   state: BrainState | null;

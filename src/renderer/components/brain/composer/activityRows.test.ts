@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BrainSourceRow } from '../../../../shared/brain';
 import { brainJob } from '../../../test-helpers/brainFixture';
-import { activityRows } from './activityRows';
+import { activityRows, mailWords } from './activityRows';
 
 const src = (path: string, captured = false): BrainSourceRow => ({
   path,
@@ -160,5 +160,59 @@ describe('activityRows', () => {
       'e1',
     ]);
     expect(rows[0].reason?.text).toBe('paused: daily token cap');
+  });
+});
+
+describe('mailWords', () => {
+  const row = (over: Partial<BrainSourceRow>): BrainSourceRow => ({
+    path: 'sources/2026-12-01-q3.md',
+    type: 'mail',
+    ingestedAt: '2026-12-01T10:00:00Z',
+    captured: false,
+    original: null,
+    contents: null,
+    note: null,
+    ...over,
+  });
+
+  it('names a mail by its address and subject, never the display name', () => {
+    expect(
+      mailWords(
+        row({
+          from: 'Ann Example <ann@customer.example>',
+          subject: 'Q3 numbers',
+        }),
+        [],
+      ),
+    ).toEqual({
+      title: 'Mail from ann@customer.example · Q3 numbers',
+      attachmentOf: null,
+    });
+    expect(
+      mailWords(row({ from: 'ann@customer.example', subject: 'Q3' }), []).title,
+    ).toBe('Mail from ann@customer.example · Q3');
+    expect(
+      mailWords(row({ from: 'Ann Example', subject: 'Q3' }), []).title,
+    ).toBe('Mail · Q3');
+    expect(mailWords(row({ from: 'ann@customer.example' }), []).title).toBe(
+      'Mail from ann@customer.example',
+    );
+    // A note typed as a mail has no header: its file name stays.
+    expect(mailWords(row({}), []).title).toBeNull();
+    expect(mailWords(row({ type: 'doc' }), []).title).toBeNull();
+  });
+
+  it('says which mail an attachment came with', () => {
+    const mail = row({ from: 'ann@customer.example', subject: 'Q3 numbers' });
+    const att = row({
+      path: 'sources/2026-12-01-q3-pdf.md',
+      type: 'doc',
+      attachedTo: mail.path,
+    });
+    expect(mailWords(att, [mail, att])).toEqual({
+      title: null,
+      attachmentOf: 'Attachment of Q3 numbers',
+    });
+    expect(mailWords(att, [att]).attachmentOf).toBe('Attachment of a mail');
   });
 });

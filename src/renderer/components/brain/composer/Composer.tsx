@@ -11,15 +11,21 @@ import { STEPS } from '../HowItWorks';
 import { AddedNotes } from '../PendingFiles';
 import { SOURCE_TYPES } from '../useBrainDrop';
 import { FileChip } from './FileChip';
+import { MailCard } from './MailCard';
 import { MarkdownEditor, type EditorView } from './MarkdownEditor';
 import { ModelPicker } from './ModelPicker';
 import { suggestStronger } from './text';
-import type { ComposerState } from './useComposer';
+import {
+  isMailFile,
+  mailFailed,
+  tickedAttachments,
+  type ComposerState,
+} from './useComposer';
 
 export const NOTE_HINT =
   'Goes with the text and every file. What is this, what matters, what is outdated?';
 export const FORMATS =
-  'PDF, Word, PowerPoint, Excel, draw.io, VTT, Markdown, text, pictures';
+  'PDF, Word, PowerPoint, Excel, draw.io, VTT, Markdown, text, pictures, Outlook mails';
 const PLACEHOLDER =
   'Write or paste here. Markdown works.\nRich text pastes as Markdown.\nDrop files anywhere on this page.';
 
@@ -39,25 +45,55 @@ const readView = (): EditorView => {
     : 'write';
 };
 
-/** Add, Add text, Add 2 files, Add text and 1 file. */
-function addLabel(text: boolean, files: number): string {
-  const f = files === 1 ? '1 file' : `${files} files`;
-  if (text && files) return `Add text and ${f}`;
-  if (text) return 'Add text';
-  if (files) return `Add ${f}`;
-  return 'Add';
+const count = (n: number, one: string, many: string) =>
+  n === 1 ? `1 ${one}` : `${n} ${many}`;
+
+/** a / a and b / a, b and c. */
+const joined = (parts: string[]) =>
+  parts.length < 2
+    ? (parts[0] ?? '')
+    : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+/**
+ * What goes in, in words: the text (or its title), the mails, and the files. A mail's ticked attachments are named
+ * attachments when only mails go in, else they count as files.
+ */
+function what(
+  text: string | null,
+  files: number,
+  mails: number,
+  attachments: number,
+): string {
+  const parts = text !== null ? [text] : [];
+  if (mails) parts.push(count(mails, 'mail', 'mails'));
+  const onlyMails = mails > 0 && text === null && files === 0;
+  if (onlyMails && attachments)
+    parts.push(count(attachments, 'attachment', 'attachments'));
+  else if (files + attachments || (!mails && text === null))
+    parts.push(count(files + attachments, 'file', 'files'));
+  return joined(parts);
 }
 
-/** Added Steerco and 2 files. / Added 2 files. / Added Steerco. */
-function addedLine(title: string | null, files: number): string {
-  const f = files === 1 ? '1 file' : `${files} files`;
-  const what =
-    title !== null
-      ? files
-        ? `${title || 'the text'} and ${f}`
-        : title || 'the text'
-      : f;
-  return `Added ${what}. Capturing now; you can keep adding.`;
+/** Add, Add text, Add 2 files, Add text and 1 file, Add 1 mail and 2 attachments, Add text, 1 mail and 2 files. */
+function addLabel(
+  text: boolean,
+  files: number,
+  mails = 0,
+  attachments = 0,
+): string {
+  if (!text && !files && !mails) return 'Add';
+  return `Add ${what(text ? 'text' : null, files, mails, attachments)}`;
+}
+
+/** Added Steerco and 2 files. / Added 2 files. / Added Steerco. / Added 1 mail and 2 attachments. */
+function addedLine(
+  title: string | null,
+  files: number,
+  mails: number,
+  attachments: number,
+): string {
+  const text = title === null ? null : title || 'the text';
+  return `Added ${what(text, files, mails, attachments)}. Capturing now; you can keep adding.`;
 }
 
 /**
@@ -101,7 +137,12 @@ export function Composer({
 
   const hasText = draft.text.trim() !== '';
   const busy = c.adding;
-  const nothing = !hasText && draft.files.length === 0;
+  // A mail that could not be read is left out of Add; a mail still being read goes with the ticks Shellie offers.
+  const going = draft.files.filter((f) => !mailFailed(f));
+  const mails = going.filter(isMailFile);
+  const plainFiles = going.length - mails.length;
+  const ticked = mails.reduce((n, f) => n + tickedAttachments(f).length, 0);
+  const nothing = !hasText && going.length === 0;
   const opencode = brain.options.agent === 'opencode';
   const stronger = suggestStronger(
     draft.files.map((f) => ({ name: f.name, bytes: f.bytes })),
@@ -157,7 +198,12 @@ export function Composer({
       {c.added && (
         <div className="brain-added" role="status">
           <span className="grow">
-            {addedLine(c.added.title, c.added.files)}
+            {addedLine(
+              c.added.title,
+              c.added.files,
+              c.added.mails,
+              c.added.attachments,
+            )}
           </span>
           <button
             type="button"
@@ -263,16 +309,27 @@ export function Composer({
           autoFocus={focusEditor}
         />
         <div className="brain-chips">
-          {draft.files.map((f) => (
-            <FileChip
-              key={f.path}
-              file={f}
-              disabled={busy}
-              onType={(type) => c.setFile(f.path, { type })}
-              onOwnNote={(ownNote) => c.setFile(f.path, { ownNote })}
-              onRemove={() => c.removeFile(f.path)}
-            />
-          ))}
+          {draft.files.map((f) =>
+            isMailFile(f) ? (
+              <MailCard
+                key={f.path}
+                file={f}
+                disabled={busy}
+                onTick={(name, on) => c.tickAttachment(f.path, name, on)}
+                onOwnNote={(ownNote) => c.setFile(f.path, { ownNote })}
+                onRemove={() => c.removeFile(f.path)}
+              />
+            ) : (
+              <FileChip
+                key={f.path}
+                file={f}
+                disabled={busy}
+                onType={(type) => c.setFile(f.path, { type })}
+                onOwnNote={(ownNote) => c.setFile(f.path, { ownNote })}
+                onRemove={() => c.removeFile(f.path)}
+              />
+            ),
+          )}
           {attach}
         </div>
         <label className="brain-composer-note">
@@ -358,7 +415,9 @@ export function Composer({
             disabled={nothing || busy}
             onClick={() => void add()}
           >
-            {busy ? 'Adding…' : addLabel(hasText, draft.files.length)}
+            {busy
+              ? 'Adding…'
+              : addLabel(hasText, plainFiles, mails.length, ticked)}
           </button>
         </div>
         {dropping && (
@@ -371,7 +430,7 @@ export function Composer({
             </strong>
             <span className="small">
               Markdown and text open in the editor; other files are attached as
-              they are.
+              they are. Mails go in with the attachments you pick.
             </span>
             <span className="muted small">{FORMATS}</span>
           </div>

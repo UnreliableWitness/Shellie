@@ -6,6 +6,8 @@ export {
   EMPTY_DRAFT,
   type ComposerDraft,
   type DraftFile,
+  type DraftMail,
+  type DraftMailAttachment,
 } from './draftStorage';
 
 /** Nothing worth keeping: no text, title, note or file (the model alone is not a draft). */
