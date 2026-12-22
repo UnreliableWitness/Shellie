@@ -2,7 +2,6 @@
  * Connecting pages to the parts: which pages a pass asks about, in which batches, and what it is about to cost. Files
  * only, no git, no model.
  */
-import fs from 'node:fs/promises';
 import type { PageLinksFile, PageLinksView } from '../../../shared/pageLinks';
 import {
   isShelliePage,
@@ -10,7 +9,7 @@ import {
   REPOSITORY_TYPE,
 } from '../../../shared/shelliePages';
 import { pageType } from '../browse';
-import { mapAtOnce } from '../fileCache';
+import { fileCache, mapAtOnce } from '../fileCache';
 import { pageSummaryOrEmpty, pageTitle } from '../indexPage';
 import { listPageFiles, parsePage, type WikiPage } from '../pages';
 import { absPath } from '../paths';
@@ -52,20 +51,20 @@ const ROLES = new Set(['work', 'reference', 'sample']);
 export const isRepositoryPage = (p: Pick<WikiPage, 'path' | 'type'>) =>
   p.type === REPOSITORY_TYPE && REPOSITORY_PAGE_PATH.test(p.path);
 
+/** Each page as last read, by its file: Home asks for its links every time the brain changes. Callers only read it. */
+const linkPages = fileCache<LinkPageText>();
+
 /** Every wiki page with its text, and the repository pages, sorted by path. */
 export async function readLinkPages(dir: string): Promise<LinkPages> {
   const files = await listPageFiles(dir);
-  const read = await mapAtOnce(files, async (rel) => {
-    const text = await fs
-      .readFile(absPath(dir, `wiki/${rel}`), 'utf8')
+  const read = await mapAtOnce(files, (rel) => {
+    return linkPages
+      .read(absPath(dir, `wiki/${rel}`), (text) => ({
+        parsed: parsePage(`wiki/${rel}`, text),
+        text,
+        body: bodyOf(text),
+      }))
       .catch(() => null);
-    return text === null
-      ? null
-      : {
-          parsed: parsePage(`wiki/${rel}`, text),
-          text,
-          body: bodyOf(text),
-        };
   });
   const pages = new Map<string, LinkPageText>();
   for (const p of read

@@ -1,5 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { brainJobKey, NO_PROGRESS } from '../../shared/askProgress';
 import type { BrainView } from '../../shared/brain';
 import { useStore } from '../store';
@@ -7,9 +13,11 @@ import { brainJob, brainView } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import {
   useActiveBrainsLoaded,
+  useBrainChanged,
   useBrainQuery,
   useBrainState,
   useBrains,
+  useTaskBrain,
   watchBrainList,
 } from './useBrains';
 
@@ -179,5 +187,151 @@ describe('useBrainQuery', () => {
     await waitFor(() =>
       expect(screen.getByTestId('log')).toHaveTextContent('one'),
     );
+  });
+});
+
+describe('useBrainChanged', () => {
+  function Reader({ run, shown }: { run: () => unknown; shown?: boolean }) {
+    useBrainChanged('b1', run, shown);
+    return null;
+  }
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  let hidden = false;
+  const setHidden = (next: boolean) => {
+    hidden = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  beforeEach(() => {
+    hidden = false;
+    vi.useFakeTimers();
+    vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('changes during a slow read are one more read when it is done', async () => {
+    const { emit } = installFakeApi();
+    const ends: (() => void)[] = [];
+    const run = vi.fn(() => new Promise<void>((done) => ends.push(done)));
+    render(<Reader run={run} />);
+    for (let i = 0; i < 5; i++) {
+      emit('brain:changed', { brainId: 'b1' });
+      await wait(300);
+    }
+    expect(run).toHaveBeenCalledTimes(1);
+    ends[0]();
+    await wait(0);
+    expect(run).toHaveBeenCalledTimes(2);
+    ends[1]();
+    await wait(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed read does not stop the next', async () => {
+    const { emit } = installFakeApi();
+    const run = vi.fn(() => Promise.reject(new Error('no')));
+    render(<Reader run={run} />);
+    for (let i = 1; i <= 2; i++) {
+      emit('brain:changed', { brainId: 'b1' });
+      await wait(300);
+      expect(run).toHaveBeenCalledTimes(i);
+    }
+  });
+
+  it('what is only looked at waits for its view and the window, then reads once', async () => {
+    const { emit } = installFakeApi();
+    const run = vi.fn();
+    const { rerender } = render(<Reader run={run} shown={false} />);
+    const change = async () => {
+      emit('brain:changed', { brainId: 'b1' });
+      await wait(300);
+    };
+    await change();
+    await change();
+    expect(run).not.toHaveBeenCalled();
+    rerender(<Reader run={run} shown />);
+    expect(run).toHaveBeenCalledTimes(1);
+    setHidden(true);
+    await change();
+    await change();
+    expect(run).toHaveBeenCalledTimes(1);
+    setHidden(false);
+    expect(run).toHaveBeenCalledTimes(2);
+    setHidden(false);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('without `shown` it reads also while the window is away', async () => {
+    const { emit } = installFakeApi();
+    const run = vi.fn();
+    render(<Reader run={run} />);
+    setHidden(true);
+    emit('brain:changed', { brainId: 'b1' });
+    await wait(300);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useTaskBrain', () => {
+  it('a change during the first read is not lost when the task is hidden by then', async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    const { emit } = installFakeApi({
+      'brain:forTask': () => new Promise((r) => answers.push(r)) as never,
+    });
+    const { result, rerender } = renderHook(
+      ({ shown }) => useTaskBrain('t1', shown),
+      { initialProps: { shown: true } },
+    );
+    rerender({ shown: false });
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await act(() => new Promise((r) => setTimeout(r, 260)));
+    await act(async () => answers[0]!(brainView({ id: 'b1', name: 'old' })));
+    expect(answers).toHaveLength(1);
+    rerender({ shown: true });
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1]!(brainView({ id: 'b1', name: 'new' })));
+    expect(result.current?.name).toBe('new');
+  });
+
+  it('reads a change once when its task shows again, and the same answer renders nothing', async () => {
+    let name = 'Docs';
+    const { calls, emit } = installFakeApi({
+      'brain:forTask': () => brainView({ id: 'b1', name }),
+    });
+    let renders = 0;
+    function TaskBrain({ shown }: { shown: boolean }) {
+      renders++;
+      return <p data-testid="of">{useTaskBrain('t1', shown)?.name ?? '-'}</p>;
+    }
+    const asks = () =>
+      calls.filter((c) => c.channel === 'brain:forTask').length;
+    const changed = async () => {
+      emit('brain:changed', { brainId: 'b1' } as never);
+      await act(() => new Promise((r) => setTimeout(r, 260)));
+    };
+    const { rerender } = render(<TaskBrain shown />);
+    await waitFor(() =>
+      expect(screen.getByTestId('of')).toHaveTextContent('Docs'),
+    );
+    const before = renders;
+    await changed();
+    expect(asks()).toBe(2);
+    expect(renders).toBe(before);
+
+    rerender(<TaskBrain shown={false} />);
+    name = 'Handbook';
+    await changed();
+    await changed();
+    expect(asks()).toBe(2);
+    rerender(<TaskBrain shown />);
+    await waitFor(() =>
+      expect(screen.getByTestId('of')).toHaveTextContent('Handbook'),
+    );
+    expect(asks()).toBe(3);
   });
 });

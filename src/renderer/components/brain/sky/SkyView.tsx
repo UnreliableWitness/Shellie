@@ -555,7 +555,6 @@ export function SkyView({
     () => scene?.setRoom({ right, top, bottom, offsetY }),
     [scene, right, top, bottom, offsetY],
   );
-  useEffect(() => scene?.setRunning(active), [scene, active]);
   // The sky follows the app's theme, also when it changes while the page is open.
   useEffect(() => scene?.setTheme(skyTheme(host.current)), [scene, theme]);
 
@@ -584,6 +583,8 @@ export function SkyView({
   const hasParts = sky.parts.length > 0;
   /** The middle has cards: the parts, or the one that adds them. */
   const hasCards = hasParts || !!addParts;
+  // Also when the cards come or go: a still sky writes no names by itself, and they stay off the cards.
+  useEffect(() => scene?.setRunning(active), [scene, active, hasCards]);
   // The cards lie over the scene and not in it, so the wheel and a drag are passed on by hand.
   useEffect(() => {
     const box = cardBox.current;

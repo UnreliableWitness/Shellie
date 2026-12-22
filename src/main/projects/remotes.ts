@@ -3,6 +3,7 @@
  * at a time. Used by the Project view, the fetch queue, the join and "Let Shellie keep it".
  */
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { mapLimit, TIMED_OUT, withTimeout } from '../async';
 import { pathExists } from '../fsRetry';
@@ -115,8 +116,34 @@ export function remotesOf<R extends { path: string }>(
   }));
 }
 
-/** The longest a folder's remote read is kept, even when its git settings file did not change. */
-export const REMOTE_KEPT_MS = 30_000;
+/**
+ * The longest a folder's remote read is kept while no settings file it depends on changed: only for what the stamps do
+ * not see (the machine-wide git settings, a file one of them includes). Every config load may ask for a remote, so a
+ * short time here means a git process per repository each time it is over.
+ */
+export const REMOTE_KEPT_MS = 10 * 60_000;
+
+/** The person's own git settings, which can rewrite an address (`url.<base>.insteadOf`): where git looks for them. */
+export function personalGitConfigs(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (env.GIT_CONFIG_GLOBAL) return [env.GIT_CONFIG_GLOBAL];
+  const home = env.HOME || os.homedir();
+  // Git for Windows without HOME looks on the home drive first, which a company network may put elsewhere.
+  const drive =
+    !env.HOME && env.HOMEDRIVE && env.HOMEPATH
+      ? [path.join(env.HOMEDRIVE + env.HOMEPATH, '.gitconfig')]
+      : [];
+  return [
+    ...drive,
+    path.join(home, '.gitconfig'),
+    path.join(
+      env.XDG_CONFIG_HOME || path.join(home, '.config'),
+      'git',
+      'config',
+    ),
+  ];
+}
 
 /**
  * Where a folder's git settings file is, found without starting git: `<folder>/.git/config`, or for a linked worktree
@@ -148,7 +175,7 @@ async function stampOf(config: string | null): Promise<string | null> {
 
 type Kept = {
   url: Promise<string | null>;
-  /** The settings file's stamp when the read started; null: never served from the cache. */
+  /** The stamps of the settings files when the read started; null: never served from the cache. */
   stamp: string | null;
   at: number;
   /** While the read runs: its git's abort, and how many readers still wait for it. */
@@ -159,8 +186,8 @@ type Kept = {
 /**
  * The remotes of the registered repositories' folders, read once and kept: the Project view, the fetch queue, the join
  * and "Let Shellie keep it" all read them, often at the same moment. A kept read is served only while the folder's git
- * settings file is the one it was read from (where `origin` lives: a `git remote set-url` rewrites it) and for at most
- * `REMOTE_KEPT_MS`; a folder whose settings file cannot be found or read (gone, moved) is read again each time. A read
+ * settings file (where `origin` lives: a `git remote set-url` rewrites it) and the person's own git settings are the
+ * ones it was read with, and for at most `REMOTE_KEPT_MS`; a folder whose settings file cannot be found or read (gone, moved) is read again each time. A read
  * under way is shared: each reader keeps its own time limit, and the git is stopped only when every reader waiting for
  * it has given up. A read that fails is not kept. `clear` forgets everything: the registered folders changed
  * (`repos:changed`).
@@ -171,7 +198,12 @@ export class RemoteCache {
 
   constructor(
     private readonly read: RemoteUrl,
-    private readonly o: { keptMs?: number; now?: () => number } = {},
+    private readonly o: {
+      keptMs?: number;
+      now?: () => number;
+      /** The person's own git settings files (`personalGitConfigs`). */
+      personal?: string[];
+    } = {},
   ) {}
 
   /** A `RemoteUrl` through the cache. */
@@ -185,7 +217,7 @@ export class RemoteCache {
     const file = await config;
     // Not found: maybe the folder moved or is not cloned yet; looked for again next time.
     if (file === null) this.configs.delete(key);
-    const stamp = await stampOf(file);
+    const stamp = await this.stamp(file);
     const now = (this.o.now ?? Date.now)();
     let entry = this.kept.get(key);
     const fresh =
@@ -219,6 +251,15 @@ export class RemoteCache {
     }
     return this.wait(key, entry, signal);
   };
+
+  /** The folder's settings file and the person's own as they are now; null when the folder's cannot be read. */
+  private async stamp(file: string | null): Promise<string | null> {
+    const [own, ...personal] = await Promise.all(
+      [file, ...(this.o.personal ?? personalGitConfigs())].map(stampOf),
+    );
+    // A personal file that is not there counts too: one made later changes the stamp.
+    return own === null ? null : [own, ...personal].join(' ');
+  }
 
   /** One reader's wait for a read: it ends when the reader gives up; the read stops when no reader waits any more. */
   private wait(

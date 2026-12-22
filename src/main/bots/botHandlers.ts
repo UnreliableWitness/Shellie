@@ -13,6 +13,7 @@ import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
+import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
 import { botFigures, botJudged, isTry } from '../../shared/botFigures';
@@ -605,21 +606,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     }
   });
 
-  const lastChange = async (dir: string, id: string) => {
-    const out = await d.git
-      .run(dir, [
-        '--literal-pathspecs',
-        'log',
-        '-1',
-        '--format=%an%x00%aI',
-        '--',
-        `bots/${id}.md`,
-      ])
-      .catch(() => '');
-    const [by, at] = out.trim().split('\0');
-    return by && at ? { by, at: new Date(at).toISOString() } : null;
-  };
-
   /** What the bot's last look has to say on its card. */
   const lookOf = (
     project: string,
@@ -677,7 +663,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       judged: botJudged(runs),
       practiceToday: shadowDone(d.store, project, bot.id, d.now()).today,
       ...lookOf(project, bot.id),
-      changed: await lastChange(dir, bot.id),
+      // The bot being made has no page, so nobody changed it.
+      changed:
+        bot.id === NEW_BOT ? null : await lastBotChange(d.git, dir, bot.id),
       ...(bot.kind === 'keeper'
         ? {
             keeper: {
@@ -773,7 +761,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           )),
           ...(made ? { asId: made.id } : {}),
           state: 'not-on',
-          changed: null,
           draft: fitted(drafts[NEW_BOT], blankBot(bots)) ?? null,
         }
       : null;
@@ -1180,14 +1167,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const t = trackerOf(project);
       const { bots } = await pagesOf(project);
       const mine = runningOf(project);
-      const recent = await t.items.recent(c.project, RECENT);
       const since = d.now() - TEAM_DAYS_MS;
       const first = bots.map((b) => b.since).sort()[0];
-      const waiting = first
-        ? (await t.marks.botCandidates(c.project, first)).filter(
-            (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
-          ).length
-        : 0;
+      const [recent, candidates] = await Promise.all([
+        t.items.recent(c.project, RECENT),
+        first ? t.marks.botCandidates(c.project, first) : [],
+      ]);
+      const waiting = candidates.filter(
+        (i) => Date.parse(i.createdDate) <= d.now() - WAITING_AFTER_MS,
+      ).length;
       const triagedHere = new Set(
         d.store
           .runs(project)

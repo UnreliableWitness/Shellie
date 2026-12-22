@@ -1,7 +1,6 @@
 /** What tells, without git, whether a folder brain has anything to sync: the shared folder's files and HEAD. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readTextIfExists } from '../../../fsRetry';
 import { CHANGES_DIR, listChangeFiles, MARKER } from './layout';
 
 /** Every change file with its size, and the marker; null when the folder cannot be listed (gone, no access). */
@@ -55,26 +54,3 @@ export const settled = (
   )
     ? after
     : before;
-
-/** HEAD's commit as the git dir's files say it; null when they do not (another way of keeping refs). */
-export async function headOnDisk(gitDir: string): Promise<string | null> {
-  const text = async (file: string) =>
-    (await readTextIfExists(file).catch(() => null))?.trim() ?? null;
-  const id = (s: string | null | undefined) =>
-    s && /^[0-9a-f]{40,64}$/.test(s) ? s : null;
-  const head = await text(path.join(gitDir, 'HEAD'));
-  const ref = /^ref: (.+)$/.exec(head ?? '')?.[1];
-  if (!ref) return id(head);
-  // a worktree keeps its HEAD to itself and shares its branches
-  const common = await text(path.join(gitDir, 'commondir'));
-  const refs = common ? path.resolve(gitDir, common) : gitDir;
-  const loose = await text(path.join(refs, ref));
-  if (loose !== null) return id(loose);
-  const packed = (await text(path.join(refs, 'packed-refs'))) ?? '';
-  return id(
-    packed
-      .split('\n')
-      .find((l) => l.trimEnd().endsWith(` ${ref}`))
-      ?.split(' ')[0],
-  );
-}

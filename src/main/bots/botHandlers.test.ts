@@ -1322,6 +1322,47 @@ describe('an agent per bot', () => {
   });
 });
 
+describe('what a view costs', () => {
+  beforeEach(() => h()['bot:add'](P));
+  it('starts no git for a brain nobody committed to since the last view', async () => {
+    let started = 0;
+    const real = new GitClient();
+    const counting = Object.assign(Object.create(real), {
+      run: (dir: string, args: string[]) => {
+        started += 1;
+        return real.run(dir, args);
+      },
+    }) as GitClient;
+    const handlers = h({ git: counting });
+    const first = await handlers['bot:get'](P);
+    // The list, the page and who changed it; nothing for the bot that is being made.
+    expect(first.bots.map((b) => b.changed?.by)).toEqual([expect.any(String)]);
+    expect(started).toBe(3);
+    expect(await handlers['bot:get'](P)).toEqual(first);
+    expect(started).toBe(3);
+  });
+  it('the team’s two questions to the tracker go out together', async () => {
+    const asked: string[] = [];
+    let answer = () => undefined as void;
+    const both = new Promise<void>((resolve) => (answer = resolve));
+    const ask = (what: string) => async () => {
+      asked.push(what);
+      if (asked.length === 2) answer();
+      await both;
+      return [];
+    };
+    const tracker = {
+      items: { recent: ask('recent') },
+      marks: { botCandidates: ask('candidates') },
+    } as unknown as ReturnType<BotHandlerDeps['tracker']>;
+    expect(await h({ tracker: () => tracker })['bot:team'](P)).toEqual({
+      claims: [],
+      triaged: [],
+      waiting: 0,
+    });
+  });
+});
+
 describe('removing a bot from the project', () => {
   const head = () => git(brain!, 'rev-parse', 'HEAD').trim();
   const remove = (over: Partial<BotHandlerDeps> = {}) =>

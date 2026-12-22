@@ -24,6 +24,21 @@ describe('stem', () => {
 });
 
 describe('rankPages', () => {
+  it('counts the words of one list of pages once, however many pieces of work it is ranked for', () => {
+    let counted = 0;
+    const docs = ['Orders', 'Returns'].map((title) => ({
+      path: `wiki/${title}.md`,
+      title,
+      get summary() {
+        counted++;
+        return `About ${title}`;
+      },
+    }));
+    expect(rankPages(docs, ['orders'], 5)).toEqual(['wiki/Orders.md']);
+    expect(rankPages(docs, ['returns'], 5)).toEqual(['wiki/Returns.md']);
+    expect(counted).toBe(2);
+  });
+
   it('gives nothing without words or pages', () => {
     expect(rankPages([], ['billing'], 5)).toEqual([]);
     expect(rankPages([doc('wiki/a.md', 'Billing')], [], 5)).toEqual([]);

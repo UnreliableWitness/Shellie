@@ -12,6 +12,7 @@ import {
   type UsageRecord,
 } from '../../shared/usage';
 import { buildUsageTree } from '../../shared/usageViews';
+import { tick } from '../async';
 import { monthFiles } from '../fsRetry';
 import { priceBook } from '../pricing/priceBook';
 import {
@@ -62,9 +63,12 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
     billableBackup: string | null;
   }> {
     let damaged = 0;
+    let n = 0;
     for (const f of await monthFiles(this.dir)) {
       const text = await fs.readFile(path.join(this.dir, f), 'utf8');
       for (const line of text.split('\n')) {
+        // Read during the launch, while the window loads: let the event loop run between batches.
+        if (++n % 2000 === 0) await tick();
         if (!line.trim()) continue;
         try {
           const rec = JSON.parse(line) as UsageRecord;

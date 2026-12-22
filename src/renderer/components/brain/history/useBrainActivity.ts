@@ -28,9 +28,13 @@ function writeSeen(brainId: string, ids: string[]) {
 
 /**
  * The brain's history, read again whenever the brain changes, and the entries colleagues made that this person has
- * not looked at yet (kept per brain in localStorage). `markSeen` is the look.
+ * not looked at yet (kept per brain in localStorage). `markSeen` is the look. While not `shown` a change is read once
+ * it is again.
  */
-export function useBrainActivity(brainId: string): {
+export function useBrainActivity(
+  brainId: string,
+  shown = true,
+): {
   entries: BrainActivityEntry[] | null;
   unseen: BrainActivityEntry[];
   markSeen: () => void;
@@ -41,26 +45,28 @@ export function useBrainActivity(brainId: string): {
   const [entries, setEntries] = useState<BrainActivityEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [seen, setSeen] = useState<Set<string> | null>(() => readSeen(brainId));
-  const load = useCallback(() => {
-    api()
-      .invoke('brain:activity', brainId)
-      .then(
-        (list) => {
-          setEntries(list);
-          setFailed(false);
-          // The first look at this brain: everything it holds counts as seen.
-          setSeen((s) => {
-            if (s) return s;
-            const ids = withSeen(list, null);
-            writeSeen(brainId, ids);
-            return new Set(ids);
-          });
-        },
-        () => setFailed(true),
-      );
-  }, [brainId]);
-  useEffect(load, [load]);
-  useBrainChanged(brainId, load);
+  const load = useCallback(
+    () =>
+      api()
+        .invoke('brain:activity', brainId)
+        .then(
+          (list) => {
+            setEntries(list);
+            setFailed(false);
+            // The first look at this brain: everything it holds counts as seen.
+            setSeen((s) => {
+              if (s) return s;
+              const ids = withSeen(list, null);
+              writeSeen(brainId, ids);
+              return new Set(ids);
+            });
+          },
+          () => setFailed(true),
+        ),
+    [brainId],
+  );
+  useEffect(() => void load(), [load]);
+  useBrainChanged(brainId, load, shown);
   const unseen = useMemo(
     () => unseenFromColleagues(entries ?? [], seen),
     [entries, seen],
@@ -73,5 +79,5 @@ export function useBrainActivity(brainId: string): {
       return new Set(ids);
     });
   }, [brainId, entries]);
-  return { entries, unseen, markSeen, failed, reload: load };
+  return { entries, unseen, markSeen, failed, reload: () => void load() };
 }

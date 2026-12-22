@@ -192,7 +192,10 @@ export class LedgerService {
     return this.running;
   }
 
-  /** A pass that starts after this call (a running one is waited for), so it sees what changed before it. */
+  /**
+   * A pass that starts after this call (a running one is waited for), so it sees what changed before it. Only a
+   * transcript line written in the last 0.1 s may wait for the next pass (`listTranscripts`).
+   */
   async freshPass(): Promise<void> {
     if (this.running) await this.running;
     await this.pass();

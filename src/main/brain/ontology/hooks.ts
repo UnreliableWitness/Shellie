@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import { OWNED_KEYS, type OntologyRecord } from '../../../shared/brainOntology';
 import type { GitClient } from '../../services/GitClient';
+import { keptAtHead } from '../atHead';
 import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { listPageFiles, splitFrontmatter } from '../pages';
@@ -52,10 +53,7 @@ const isPagePath = (f: string) =>
   f.startsWith('wiki/') && f.toLowerCase().endsWith('.md');
 
 /** The pages added found per brain folder, by the HEAD and time they were found for: read again only when either moved. */
-const keptAdded = new Map<
-  string,
-  { head: string; secs: number; added: ReadonlySet<string> }
->();
+const keptAdded = keptAtHead<ReadonlySet<string>>();
 
 /**
  * Wiki pages first committed after `at` (the record's `acceptedAt`): a skill that already follows the module wrote
@@ -71,23 +69,18 @@ export async function pagesAddedSince(
   const from = at ? Date.parse(at) : NaN;
   if (!Number.isFinite(from)) return new Set();
   const secs = Math.floor(from / 1000);
-  // No HEAD (an empty repo, a missing folder): nothing is kept.
-  const head = (
-    await git.run(dir, ['rev-parse', 'HEAD']).catch(() => '')
-  ).trim();
-  const last = keptAdded.get(dir);
-  if (head && last?.head === head && last.secs === secs)
-    return new Set(last.added);
-  const added = await readPagesAddedSince(git, dir, secs);
-  if (head) keptAdded.set(dir, { head, secs, added: new Set(added) });
-  else keptAdded.delete(dir);
-  return added;
+  return new Set(
+    await keptAdded.get(git, dir, String(secs), (rev) =>
+      readPagesAddedSince(git, dir, secs, rev),
+    ),
+  );
 }
 
 async function readPagesAddedSince(
   git: Git,
   dir: string,
   secs: number,
+  rev: string,
 ): Promise<Set<string>> {
   const out = await git.run(dir, [
     '-c',
@@ -98,6 +91,7 @@ async function readPagesAddedSince(
     '--format=%x00%at',
     '--name-only',
     `--since=@${secs}`,
+    rev,
     '--',
     'wiki',
   ]);

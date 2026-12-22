@@ -14,22 +14,61 @@ import { useLiveQuery } from './useLiveQuery';
 /** Bursts of `brain:changed` (a capture writes many files) collapse into one refetch. */
 const DEBOUNCE_MS = 200;
 
-/** Calls `run` (debounced) when the brain `brainId` changes, or any brain when it is null. */
-export function useBrainChanged(brainId: string | null, run: () => void): void {
-  const latest = useRef(run);
-  latest.current = run;
+/**
+ * Calls `run` (debounced) when the brain `brainId` changes, or any brain when it is null. A `run` that returns a
+ * promise is not called again while it is under way: changes in the meantime are one more call when it is done, so
+ * slow reads do not pile up. With `shown` (for a read that is only looked at) it is called only while that is true
+ * and the window is visible; a change in the meantime is one call once it is.
+ */
+export function useBrainChanged(
+  brainId: string | null,
+  run: () => unknown,
+  shown?: boolean,
+): void {
+  const latest = useRef({ run, shown });
+  latest.current = { run, shown };
+  const catchUp = useRef<() => void>(() => undefined);
+  // Outlives a change of `brainId`: a task's brain is known only after its first read, and a change during it counts.
+  const stale = useRef(false);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    let running = false;
+    const go = () => {
+      const now = latest.current;
+      if (!live || !stale.current || running) return;
+      if (now.shown === false || (now.shown && document.hidden)) return;
+      stale.current = false;
+      running = true;
+      const done = () => {
+        running = false;
+        go();
+      };
+      Promise.resolve(now.run()).then(done, done);
+    };
+    catchUp.current = go;
     const off = api().on('brain:changed', (e) => {
       if (brainId !== null && e.brainId !== brainId) return;
       clearTimeout(timer);
-      timer = setTimeout(() => latest.current(), DEBOUNCE_MS);
+      timer = setTimeout(() => {
+        timer = undefined;
+        stale.current = true;
+        go();
+      }, DEBOUNCE_MS);
     });
+    document.addEventListener('visibilitychange', go);
+    go();
     return () => {
+      live = false;
       off();
+      if (timer !== undefined) stale.current = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', go);
     };
   }, [brainId]);
+  useEffect(() => {
+    if (shown) catchUp.current();
+  }, [shown]);
 }
 
 /**
@@ -196,24 +235,26 @@ export function useBrainState(brainId: string): {
 } {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [failed, setFailed] = useState(false);
-  const load = useCallback(() => {
-    api()
-      .invoke('brain:get', brainId)
-      .then(
-        (b) => {
-          // The steps of a job that ended are not shown again.
-          if (b)
-            useStore
-              .getState()
-              .dropJobProgress(
-                b.jobs.filter((j) => j.status !== 'running').map((j) => j.id),
-              );
-          setBrain(b);
-          setFailed(false);
-        },
-        () => setFailed(true),
-      );
-  }, [brainId]);
+  const load = useCallback(
+    () =>
+      api()
+        .invoke('brain:get', brainId)
+        .then(
+          (b) => {
+            // The steps of a job that ended are not shown again.
+            if (b)
+              useStore
+                .getState()
+                .dropJobProgress(
+                  b.jobs.filter((j) => j.status !== 'running').map((j) => j.id),
+                );
+            setBrain(b);
+            setFailed(false);
+          },
+          () => setFailed(true),
+        ),
+    [brainId],
+  );
   useEffect(() => {
     let live = true;
     api()
@@ -226,25 +267,41 @@ export function useBrainState(brainId: string): {
         },
         () => undefined,
       );
-    load();
+    void load();
     return () => {
       live = false;
     };
   }, [brainId, load]);
+  // Also while the window is away: a share that waits on its sync goes on when this says the sync ended.
   useBrainChanged(brainId, load);
-  return { brain, failed, reload: load };
+  const reload = useCallback(() => void load(), [load]);
+  return { brain, failed, reload };
 }
 
-/** The brain of a task's project, null when it has none; fetched on mount and again when that brain changes. */
-export function useTaskBrain(taskId: string): BrainView | null {
+/**
+ * The brain of a task's project, null when it has none; fetched on mount and again when that brain changes. Not
+ * `shown` (a task kept mounted behind another page): a change is read once, when it shows again.
+ */
+export function useTaskBrain(taskId: string, shown = true): BrainView | null {
   const [brain, setBrain] = useState<BrainView | null>(null);
-  const load = useCallback(() => {
-    api()
-      .invoke('brain:forTask', taskId)
-      // A failed refetch keeps what was shown; only a successful answer (null: no brain) clears it.
-      .then(setBrain, () => undefined);
-  }, [taskId]);
-  useEffect(load, [load]);
-  useBrainChanged(brain?.id ?? null, load);
+  const latest = useRef(brain);
+  const load = useCallback(
+    () =>
+      api()
+        .invoke('brain:forTask', taskId)
+        .then(
+          (next) => {
+            // The same answer again: the task's tabs do not render for it.
+            if (JSON.stringify(latest.current) === JSON.stringify(next)) return;
+            latest.current = next;
+            setBrain(next);
+          },
+          // A failed refetch keeps what was shown; only a successful answer (null: no brain) clears it.
+          () => undefined,
+        ),
+    [taskId],
+  );
+  useEffect(() => void load(), [load]);
+  useBrainChanged(brain?.id ?? null, load, shown);
   return brain;
 }

@@ -89,6 +89,38 @@ describe('DocsWatcher', () => {
     expect(stopped.sort()).toEqual(['t', 't#w2']);
     w.stopAll();
   });
+  it('says where the watcher of a folder stands: moved by any change but one in .git', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const w = new DocsWatcher(() => undefined, 10);
+    expect(w.seen(dir)).toBeNull();
+    w.start('t', dir);
+    const emit = (name: string | null) =>
+      (
+        w as unknown as {
+          entries: Map<string, { w: { emit(...a: unknown[]): void } }>;
+        }
+      ).entries
+        .get('t')!
+        .w.emit('change', 'rename', name);
+    const at = () => w.seen(dir)!;
+    let was = at();
+    emit('.git/index.lock');
+    expect(at()).toBe(was);
+    // A burst Windows could not name, and a folder `emit` leaves out.
+    for (const name of [null, 'node_modules/a.js', 'src\\a.ts']) {
+      was = at();
+      emit(name);
+      expect(at()).toBeGreaterThan(was);
+    }
+    was = at();
+    w.stop('t');
+    expect(w.seen(dir)).toBeNull();
+    // Started again: changes in between were not seen.
+    w.start('t', dir);
+    expect(at()).toBeGreaterThan(was);
+    w.stopAll();
+  });
+
   it('is reference-counted, and stopTask closes regardless', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
     const w = new DocsWatcher(() => undefined, 10);

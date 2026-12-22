@@ -82,6 +82,30 @@ type Queued =
   | { pty: Pty; make(n: number): ToTermHost };
 
 /**
+ * The frames of one read with a terminal's consecutive output as one message. A busy terminal sends many small chunks,
+ * and each is scanned, kept and sent to the window on its own; what arrived together goes on together, none later.
+ */
+function joinData(frames: unknown[]): unknown[] {
+  if (frames.length < 2) return frames;
+  const out: unknown[] = [];
+  let last = null as { t: 'data'; n: number; data: string } | null;
+  for (const f of frames) {
+    const m = f as FromTermHost;
+    if (m?.t !== 'data') last = null;
+    else if (last?.n === m.n) {
+      last.data += m.data;
+      continue;
+    } else {
+      last = { t: 'data', n: m.n, data: m.data };
+      out.push(last);
+      continue;
+    }
+    out.push(f);
+  }
+  return out;
+}
+
+/**
  * Main's side of the terminal host: connects to a host that outlived the previous app (`connect`, then `attach`), or
  * launches one on the first spawn. When the host goes away (`gone()`), every terminal exits with `hostLost` and
  * pending spawns fail; `detach` only closes the socket, leaving the terminals running in the host.
@@ -413,7 +437,7 @@ export class TerminalHostClient implements TerminalHost {
           socket.destroy();
           return;
         }
-        for (const f of frames) {
+        for (const f of stage === 'ready' ? joinData(frames) : frames) {
           if (socket.destroyed) return;
           const m = f as FromTermHost;
           if (stage === 'ready') {

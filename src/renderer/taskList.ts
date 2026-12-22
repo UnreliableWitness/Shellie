@@ -21,3 +21,7 @@ export function listTasks(
     );
   return { open, done: tasks.filter((t) => t.status === 'done') };
 }
+
+/** Tasks whose terminals are shown: everything between setup and done. */
+export const hasTerminals = (t: TaskView) =>
+  t.status === 'ready' || t.status === 'finishing';

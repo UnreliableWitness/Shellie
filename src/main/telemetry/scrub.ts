@@ -10,41 +10,59 @@ function forms(dir: string): string[] {
   return [...out].filter((f) => f.length > 1);
 }
 
-/** The patterns of the last set of sensitive values: the same values are scrubbed from every event, so they are built once. */
-let cached: { key: string; patterns: RegExp[] } | null = null;
+/** A literal to look for, in any casing. A text shorter than it cannot hold it, so it is not searched then. */
+type Pattern = { length: number; re: RegExp };
 
-function sensitivePatterns(secrets: string[]): RegExp[] {
+/** The patterns of the last set of sensitive values: the same values are scrubbed from every event, so they are built once. */
+let cached: { key: string; patterns: Pattern[] } | null = null;
+
+function sensitivePatterns(sensitive: Iterable<string> = []): Pattern[] {
+  const secrets = [...sensitive]
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3)
+    // Longest first, so a repo path is replaced before the repo name inside it.
+    .sort((a, b) => b.length - a.length);
   const key = secrets.join('\0');
   if (cached?.key !== key)
     cached = {
       key,
       patterns: secrets.flatMap((s) =>
-        forms(s).map((f) => new RegExp(escape(f), 'gi')),
+        forms(s).map((f) => ({
+          length: f.length,
+          re: new RegExp(escape(f), 'gi'),
+        })),
       ),
     };
   return cached.patterns;
 }
+
+type ScrubOptions = { home?: string; sensitive?: Iterable<string> };
 
 /**
  * Makes a stack trace or message safe to send: the home folder becomes `~`, any other user
  * folder (`/Users/x`, `/home/x`, `C:\Users\x`) becomes `~` too, and every sensitive value
  * (repo names and paths, branch names, task and work item titles, organization URLs) becomes `<redacted>`.
  */
-export function scrub(
-  text: string,
-  opts: { home?: string; sensitive?: Iterable<string> } = {},
-): string {
+export function scrub(text: string, opts: ScrubOptions = {}): string {
+  return scrubber(opts)(text);
+}
+
+/**
+ * `scrub` for many texts at one moment: the sensitive values are read once, here. With a hundred tasks there are
+ * hundreds of them, and gathering them again for each of a report's hundreds of names held the main process.
+ */
+export function scrubber(opts: ScrubOptions = {}): (text: string) => string {
+  const patterns = sensitivePatterns(opts.sensitive);
+  return (text) => scrubWith(text, patterns, opts.home);
+}
+
+function scrubWith(text: string, patterns: Pattern[], home?: string): string {
   let out = text;
-  const secrets = [...(opts.sensitive ?? [])]
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 3)
-    // Longest first, so a repo path is replaced before the repo name inside it.
-    .sort((a, b) => b.length - a.length);
-  for (const re of sensitivePatterns(secrets))
-    out = out.replace(re, '<redacted>');
+  for (const p of patterns)
+    if (p.length <= out.length) out = out.replace(p.re, '<redacted>');
   out = out.replace(/([A-Za-z]:)?[\\/](Users|home)[\\/][^\\/\s'"`:)]+/gi, '~');
-  if (opts.home)
-    for (const f of forms(opts.home))
+  if (home)
+    for (const f of forms(home))
       out = out.replace(new RegExp(`([A-Za-z]:)?${escape(f)}`, 'gi'), '~');
   out = out
     .replace(/\b(?:https?|ssh|git):\/\/[^\s'")]+/gi, '<url>')

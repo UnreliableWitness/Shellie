@@ -393,6 +393,29 @@ describe('cost from the ledger', () => {
     ).toEqual({ t1: 5 });
   });
 
+  it('walks the ledger once for every screen that asks, per range, until its records change', () => {
+    let walks = 0;
+    const store = (): Iterable<CostRecord> => ({
+      [Symbol.iterator]: () => {
+        walks++;
+        return ledger[Symbol.iterator]();
+      },
+    });
+    const records = store();
+    expect(ledgerEurByTask(records, ['t1'])).toEqual({ t1: 55 });
+    expect(ledgerEurByTask(records, ['t2', 't1'])).toEqual({ t1: 55 });
+    expect(walks).toBe(1);
+    const range = {
+      from: new Date(2026, 9, 15).toISOString(),
+      to: new Date(2026, 9, 30).toISOString(),
+    };
+    expect(ledgerEurByTask(records, ['t1'], range)).toEqual({ t1: 5 });
+    expect(ledgerEurByTask(records, ['t1'], range)).toEqual({ t1: 5 });
+    expect(walks).toBe(2);
+    expect(ledgerEurByTask(store(), ['t1'])).toEqual({ t1: 55 });
+    expect(walks).toBe(3);
+  });
+
   describe('the connection of a gone task’s cost', () => {
     const ado = {
       id: 'ado',

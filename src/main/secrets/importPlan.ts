@@ -15,7 +15,7 @@ import {
 } from '../../shared/secrets';
 import { isInside, toRel } from '../paths';
 import type { GitClient } from '../services/GitClient';
-import { fileEnvironment, type DiscoveryHold } from './discover';
+import { fileEnvironment, trackedIn, type DiscoveryHold } from './discover';
 import { DEFAULT_GIVEN_TO, strippableKind, stripKeys } from './inject';
 import { replaceFile } from './replaceFile';
 import type { SecretStore } from './SecretStore';
@@ -213,7 +213,7 @@ export async function importSecrets(
       .filter(([, values]) => env === null || values[env] !== undefined)
       .map(([name]) => name);
   // Without git's list a tracked file cannot be told apart, so no file is rewritten at all.
-  const tracked = await trackedFiles(deps.git, deps.repoPath);
+  const tracked = await trackedIn(deps.git, deps.repoPath);
   let worktreesRewritten = 0;
   if (tracked && req.rewriteWorktreeCopies && byName.size > 0)
     for (const w of await deps.worktrees()) {
@@ -255,18 +255,6 @@ export async function importSecrets(
 
   deps.hold.drop(req.repoId);
   return { values: req.picks.length, worktreesRewritten, filesChanged };
-}
-
-async function trackedFiles(
-  git: GitClient,
-  repoPath: string,
-): Promise<Set<string> | null> {
-  try {
-    const out = await git.run(repoPath, ['ls-files', '-z']);
-    return new Set(out.split('\0').filter(Boolean));
-  } catch {
-    return null;
-  }
 }
 
 /** Strips the names from a copied file, or the files of a copied folder; true when one changed. Never a tracked file. */

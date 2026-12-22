@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { AZURE_DIR } from '../../../shared/brainAzure';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -213,6 +214,105 @@ afterEach(async () => {
 });
 
 describe('BrainSync', () => {
+  /** The git commands started while `fn` ran, by name. */
+  const gitsOf = async (fn: () => Promise<void>): Promise<string[]> => {
+    const run = vi.spyOn(git, 'run');
+    try {
+      await fn();
+      return run.mock.calls.map(([, args]) =>
+        args.find((x) => /^[a-z]/.test(x) && !x.includes('='))!,
+      );
+    } finally {
+      run.mockRestore();
+    }
+  };
+
+  it('a pull that finds nothing new asks git only for edits and the fetch, and a push after it nothing', async () => {
+    const s = sync({ installId: 'keeper-1' });
+    offs.push(onBrainGitIdle((dir) => s.afterGit(dir)));
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await s.pull('a');
+    await s.push('a');
+    // The first look after a commit goes the whole way; the second finds HEAD where the first left it.
+    await s.pull('a');
+    await new Promise((r) => setTimeout(r, 100));
+    await s.push('a');
+    const before = sharing()?.lastPullAt;
+    await new Promise((r) => setTimeout(r, 5));
+    const gits = await gitsOf(async () => {
+      await s.pull('a');
+      await s.push('a');
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    // The fetch: the remotes, the address, the ssh command, the fetch itself.
+    expect(gits).toEqual(['status', 'remote', 'remote', 'config', 'fetch']);
+    expect(sharing()?.status).toBe('ok');
+    expect(sharing()?.lastPullAt).not.toBe(before);
+  });
+
+  it('a git turn that committed nothing starts no git for its push', async () => {
+    const s = sync();
+    expect(await gitsOf(() => s.push('a'))).toEqual([]);
+  });
+
+  it('an outside edit is committed and sent also after pulls that found nothing', async () => {
+    const s = sync();
+    await s.pull('a');
+    await s.push('a');
+    await s.pull('a');
+    await write(a, 'wiki/new.md', PAGE('by hand'));
+    await s.pull('a');
+    await s.push('a');
+    expect(await git.run(a, ['status', '--porcelain'])).toBe('');
+    expect(await git.run(a, ['show', 'HEAD:index.md'])).toContain('new');
+    expect(await serverHead()).toBe(await head(a));
+  });
+
+  it('an edited Azure overview, which the index lists, is looked at in full again', async () => {
+    const s = sync();
+    await s.pull('a');
+    await s.push('a');
+    await s.pull('a');
+    const pull = async () => void (await s.pull('a'));
+    const idle = await gitsOf(pull);
+    await write(a, 'not-in-the-index.txt', 'x\n');
+    expect(await gitsOf(pull)).toEqual(idle);
+    await write(a, `${AZURE_DIR}/prod/overview.md`, '# Prod\n');
+    expect((await gitsOf(pull)).length).toBeGreaterThan(idle.length);
+  });
+
+  it('the keeper still finds a source that arrives after pulls that found nothing', async () => {
+    const s = sync({ installId: 'keeper-1' });
+    await s.pull('a');
+    await s.push('a');
+    await s.pull('a');
+    expect(fake.queued).toEqual([]);
+    await git.run(b, ['pull', '-q', 'origin', 'main']);
+    await write(b, 'sources/late.md', 'from B\n');
+    const old = '2026-01-01T09:00:00Z';
+    await commit(b, 'Brain: add source late.md', {
+      GIT_AUTHOR_DATE: old,
+      GIT_COMMITTER_DATE: old,
+    });
+    await pushB();
+    await s.pull('a');
+    expect(fake.queued).toEqual([
+      ['capture', 'sources/late.md', { background: true }],
+    ]);
+  });
+
+  it('a pull clears its unreachable status when nothing is new', async () => {
+    const s = sync();
+    await s.pull('a');
+    await s.push('a');
+    await brains.patch('a', {
+      sharing: { ...sharing()!, status: 'unreachable' },
+    });
+    await s.pull('a');
+    expect(sharing()?.status).toBe('ok');
+  });
+
   it('pushes a commit to the server within the debounce', async () => {
     const s = sync();
     offs.push(onBrainGitIdle((dir) => s.afterGit(dir)));

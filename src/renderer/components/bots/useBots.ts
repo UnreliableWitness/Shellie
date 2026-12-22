@@ -64,7 +64,7 @@ const TEAM_EVERY_MS = 60_000;
 
 /**
  * What every computer's bots did, from Azure DevOps: asked on mount, after a change on this computer and every
- * minute. `failed` when Azure DevOps could not be asked; what was shown before stays.
+ * minute, while the window is seen: a hidden one asks when it shows again. `failed` when Azure DevOps could not be asked; what was shown before stays.
  */
 export function useBotTeam(project: string | null): {
   team: BotTeam | null;
@@ -79,8 +79,11 @@ export function useBotTeam(project: string | null): {
     if (project === null) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () =>
-      api()
+    let missed = false;
+    const load = () => {
+      missed = document.visibilityState === 'hidden';
+      if (missed) return;
+      void api()
         .invoke('bot:team', project)
         .then(
           (team) => live && setState({ project, team, failed: false }),
@@ -92,15 +95,21 @@ export function useBotTeam(project: string | null): {
               failed: true,
             })),
         );
-    void load();
-    const every = setInterval(() => void load(), TEAM_EVERY_MS);
+    };
+    const shown = () => {
+      if (missed) load();
+    };
+    load();
+    const every = setInterval(load, TEAM_EVERY_MS);
+    document.addEventListener('visibilitychange', shown);
     const off = api().on('bot:changed', () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void load(), 1500);
+      timer = setTimeout(load, 1500);
     });
     return () => {
       live = false;
       clearInterval(every);
+      document.removeEventListener('visibilitychange', shown);
       clearTimeout(timer);
       off();
     };

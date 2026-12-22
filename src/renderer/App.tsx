@@ -9,82 +9,68 @@ import { invalidateRepoConfig } from './hooks/useRepoConfig';
 import { useAttention } from './hooks/useAttention';
 import { useTimeFocus } from './hooks/useTimeFocus';
 import { useShortcuts } from './hooks/useShortcuts';
-import { AddRepoScreen } from './screens/AddRepoScreen';
-import { AgentsScreen } from './screens/AgentsScreen';
 import { dreamAskEnded } from './dreamAskEnded';
-import { DreamScreen } from './screens/DreamScreen';
-import { DreamsScreen } from './screens/DreamsScreen';
-import { DreamSetupScreen } from './screens/DreamSetupScreen';
-import { BrainNewScreen } from './screens/BrainNewScreen';
 import { followJoins } from './components/brain/join/joinRun';
-import { BrainJoinScreen } from './screens/BrainJoinScreen';
-import { BrainScreen } from './screens/BrainScreen';
 import { useReadingFeed } from './hooks/useReadingFeed';
 import { useAskThreads } from './hooks/useAskThreads';
-import { ConnectScreen } from './screens/ConnectScreen';
-import { FinishScreen } from './screens/FinishScreen';
 import { GetStartedScreen } from './screens/GetStartedScreen';
-import { NewTaskScreen } from './screens/NewTaskScreen';
-import { SecretsImportScreen } from './screens/SecretsImportScreen';
-import { SecretsScreen } from './screens/SecretsScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
-import { BotRunScreen } from './screens/BotRunScreen';
-import { BotEditScreen } from './screens/BotEditScreen';
-import { BotScreen } from './screens/BotScreen';
-import { BotTeamWeekScreen } from './screens/BotTeamWeekScreen';
-import { BotsScreen } from './screens/BotsScreen';
-import { BotTryScreen } from './screens/BotTryScreen';
-import { ComputerScreen } from './screens/ComputerScreen';
+import { Failed } from './components/ui/LoadState';
 import { HomeScreen } from './screens/HomeScreen';
-import { ProjectScreen } from './screens/ProjectScreen';
-import { SetupScreen } from './screens/SetupScreen';
-import { SprintScreen } from './screens/SprintScreen';
-import { hasTerminals, TaskScreen, TaskTerminals } from './screens/TaskScreen';
-import { WeekScreen } from './screens/WeekScreen';
-import { CostScreen } from './screens/CostScreen';
+import { type Pages, usePages } from './pagesLoader';
 import { useStore } from './store';
+import { hasTerminals } from './taskList';
 import { useWorkItemTypes } from './workItemTypes';
 
-function Page() {
+function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
   const screen = useStore((s) => s.screen);
+  if (screen.kind === 'home') return <HomeScreen />;
+  if (screen.kind === 'get-started') return <GetStartedScreen />;
+  // Only in the moment after the launch, before their chunk is there.
+  if (!pages)
+    return failed ? (
+      <Failed
+        what="Shellie could not load this page."
+        onRetry={() => window.location.reload()}
+      />
+    ) : null;
   switch (screen.kind) {
-    case 'home':
-      return <HomeScreen />;
     case 'brain-new':
       return (
-        <BrainNewScreen
+        <pages.BrainNewScreen
           key={`${screen.way ?? ''}/${screen.connectionId ?? ''}`}
           way={screen.way}
           connectionId={screen.connectionId}
         />
       );
-    case 'get-started':
-      return <GetStartedScreen />;
     case 'agents':
-      return <AgentsScreen />;
+      return <pages.AgentsScreen />;
     case 'computer':
-      return <ComputerScreen />;
+      return <pages.ComputerScreen />;
     case 'dreams':
-      return <DreamsScreen />;
+      return <pages.DreamsScreen />;
     case 'dream':
       return (
-        <DreamScreen
+        <pages.DreamScreen
           key={screen.repoId}
           repoId={screen.repoId}
           proposalId={screen.proposalId}
         />
       );
     case 'dream-setup':
-      return <DreamSetupScreen />;
+      return <pages.DreamSetupScreen />;
     case 'bots':
-      return <BotsScreen />;
+      return <pages.BotsScreen />;
     case 'bot':
       return (
-        <BotScreen key={screen.botId} botId={screen.botId} tab={screen.tab} />
+        <pages.BotScreen
+          key={screen.botId}
+          botId={screen.botId}
+          tab={screen.tab}
+        />
       );
     case 'bot-edit':
       return (
-        <BotEditScreen
+        <pages.BotEditScreen
           key={`${screen.botId}:${screen.at ?? ''}`}
           botId={screen.botId}
           at={screen.at}
@@ -92,7 +78,7 @@ function Page() {
       );
     case 'bot-run':
       return (
-        <BotRunScreen
+        <pages.BotRunScreen
           key={`${screen.runId ?? ''}:${screen.repo ?? ''}#${screen.itemId ?? ''}`}
           runId={screen.runId}
           itemId={screen.itemId}
@@ -101,7 +87,7 @@ function Page() {
       );
     case 'bot-try':
       return (
-        <BotTryScreen
+        <pages.BotTryScreen
           key={`${screen.botId}:${screen.draft ? 'draft' : 'page'}`}
           botId={screen.botId}
           itemId={screen.itemId}
@@ -109,18 +95,18 @@ function Page() {
         />
       );
     case 'bot-team':
-      return <BotTeamWeekScreen />;
+      return <pages.BotTeamWeekScreen />;
     case 'sprint':
-      return <SprintScreen />;
+      return <pages.SprintScreen />;
     case 'week':
-      return <WeekScreen />;
+      return <pages.WeekScreen />;
     case 'cost':
-      return <CostScreen />;
+      return <pages.CostScreen />;
     case 'project':
-      return <ProjectScreen />;
+      return <pages.ProjectScreen />;
     case 'brain':
       return (
-        <BrainScreen
+        <pages.BrainScreen
           key={`${screen.brainId}:${screen.focus ?? ''}:${screen.source ?? ''}`}
           brainId={screen.brainId}
           focus={screen.focus}
@@ -131,7 +117,7 @@ function Page() {
       );
     case 'brain-join':
       return (
-        <BrainJoinScreen
+        <pages.BrainJoinScreen
           link={screen.link}
           folder={screen.folder}
           way={screen.way}
@@ -140,28 +126,34 @@ function Page() {
         />
       );
     case 'task':
-      return <TaskScreen />;
+      return <pages.TaskScreen />;
     case 'new-task':
       return (
-        <NewTaskScreen
+        <pages.NewTaskScreen
           key={`${screen.connectionId ?? ''}:${screen.repoId ?? ''}:${screen.workItem?.id ?? ''}:${screen.dream?.id ?? ''}`}
           initial={screen}
         />
       );
     case 'setup':
-      return <SetupScreen taskId={screen.taskId} />;
+      return <pages.SetupScreen taskId={screen.taskId} />;
     case 'finish':
-      return <FinishScreen key={screen.taskId} taskId={screen.taskId} />;
+      return <pages.FinishScreen key={screen.taskId} taskId={screen.taskId} />;
     case 'add-repo':
-      return <AddRepoScreen key={screen.folder ?? ''} folder={screen.folder} />;
+      return (
+        <pages.AddRepoScreen key={screen.folder ?? ''} folder={screen.folder} />
+      );
     case 'connect':
-      return <ConnectScreen key={screen.connectionId ?? ''} />;
+      return <pages.ConnectScreen key={screen.connectionId ?? ''} />;
     case 'settings':
-      return <SettingsScreen />;
+      return <pages.SettingsScreen />;
     case 'secrets':
-      return <SecretsScreen key={screen.repoId ?? ''} repoId={screen.repoId} />;
+      return (
+        <pages.SecretsScreen key={screen.repoId ?? ''} repoId={screen.repoId} />
+      );
     case 'secrets-import':
-      return <SecretsImportScreen key={screen.repoId} repoId={screen.repoId} />;
+      return (
+        <pages.SecretsImportScreen key={screen.repoId} repoId={screen.repoId} />
+      );
   }
 }
 
@@ -184,6 +176,12 @@ export function Shell() {
       s.tasks.find((t) => t.id === s.selectedTaskId);
     return !!task && hasTerminals(task);
   });
+  // Every page but the two the app opens on comes in a chunk of its own, just after the first paint.
+  const { pages, failed } = usePages(
+    useStore(
+      (s) => s.screen.kind !== 'home' && s.screen.kind !== 'get-started',
+    ),
+  );
   useShortcuts();
   return (
     <div className={inFocus ? 'app in-focus' : 'app'}>
@@ -191,8 +189,8 @@ export function Shell() {
         {(!inFocus || navCollapsed) && <TaskNav />}
         <main className="content">
           {!taskBar && <div className="titlestrip" />}
-          <Page />
-          <TaskTerminals />
+          <Page pages={pages} failed={failed} />
+          {pages && <pages.TaskTerminals />}
         </main>
       </div>
       <Notices />

@@ -19,7 +19,7 @@ import { BrainAnswers, EarlierQuestions } from './BrainAnswers';
 import { openBrainTerminal, trackBrain } from './brainActions';
 import { BrainPage } from './BrainPage';
 import { BrainSearch } from './BrainSearch';
-import { useBrainPages } from './BrainWiki';
+import { useBrainRows } from './BrainWiki';
 import { HelpTip } from '../ui/HelpTip';
 import { PageCard, PageSections } from './PageCards';
 import { AddedNotes, PendingFiles } from './PendingFiles';
@@ -68,7 +68,7 @@ export function BrainTab({
   const setBrainAskOpen = useStore((s) => s.setBrainAskOpen);
   const drop = useBrainDrop(brain.id);
   const { over, problems, added, dropProps, addFiles } = drop;
-  const { rows, sources, loaded } = useBrainPages(brain.id);
+  const { rows, sources, loaded } = useBrainRows(brain.id);
   const nav = useBrainNav();
   const reads = useReadsForTask(taskId);
   const [searching, setSearching] = useState(false);
@@ -77,13 +77,15 @@ export function BrainTab({
   const [allOpen, setAllOpen] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const [relevant, setRelevant] = useState<string[]>([]);
-  const loadRelevant = useCallback(() => {
-    api()
-      .invoke('brain:relevant', brain.id, taskId)
-      .then(setRelevant, () => setRelevant([]));
-  }, [brain.id, taskId]);
-  useEffect(loadRelevant, [loadRelevant]);
-  useBrainChanged(brain.id, loadRelevant);
+  const loadRelevant = useCallback(
+    () =>
+      api()
+        .invoke('brain:relevant', brain.id, taskId)
+        .then(setRelevant, () => setRelevant([])),
+    [brain.id, taskId],
+  );
+  useEffect(() => void loadRelevant(), [loadRelevant]);
+  useBrainChanged(brain.id, loadRelevant, true);
   // How much the task's agent used the brain so far; read when the tab opens, not kept up to date while it shows.
   const [use, setUse] = useState<BrainUse | null>(null);
   useEffect(() => {

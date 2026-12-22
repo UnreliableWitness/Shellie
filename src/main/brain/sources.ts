@@ -337,22 +337,30 @@ export async function listSources(
   state: BrainState | null,
 ): Promise<BrainSourceRow[]> {
   const rows: BrainSourceRow[] = [];
-  // Each folder is listed once, not once per source in it.
-  const listed = new Map<string, Promise<string[]>>();
-  const namesIn = (dir: string) => {
-    let names = listed.get(dir);
-    if (!names) listed.set(dir, (names = fs.readdir(dir)));
-    return names;
+  // Each folder is listed once, not once per source in it: its files that are no `.md`, the first by name without extension.
+  const listed = new Map<string, Promise<Map<string, string>>>();
+  const originalsIn = (dir: string) => {
+    let originals = listed.get(dir);
+    if (!originals)
+      listed.set(
+        dir,
+        (originals = fs.readdir(dir).then((names) => {
+          const byStem = new Map<string, string>();
+          for (const n of names) {
+            const ext = path.extname(n);
+            if (!ext || ext.toLowerCase() === '.md') continue;
+            const stem = n.slice(0, -ext.length);
+            if (!byStem.has(stem)) byStem.set(stem, n);
+          }
+          return byStem;
+        })),
+      );
+    return originals;
   };
   for (const s of await readSources(brainDir)) {
     const stem = s.path.replace(/\.md$/, '');
     const dir = path.dirname(path.join(brainDir, s.path));
-    const sibling = (await namesIn(dir)).find(
-      (n) =>
-        path.extname(n).toLowerCase() !== '.md' &&
-        n.startsWith(`${path.basename(stem)}.`) &&
-        path.extname(n) === n.slice(path.basename(stem).length),
-    );
+    const sibling = (await originalsIn(dir)).get(path.basename(stem));
     rows.push({
       path: s.path,
       type: s.fm.content_type,

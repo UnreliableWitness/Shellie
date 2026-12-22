@@ -21,7 +21,8 @@ export const refreshReading = () => again();
 
 /**
  * Keeps the reading list of every brain in the store: fetched at launch and again when a brain's files, a mark,
- * Home's snapshot or the open tasks' work items change. What a fetch brings that is news becomes the notice
+ * Home's snapshot or the open tasks' work items change; while the window is not visible such a change waits, and is one
+ * fetch when it is. One fetch at a time: it reads every brain's pages. What a fetch brings that is news becomes the notice
  * (`readingNudge`), unless the nudges are off.
  */
 export function useReadingFeed(): void {
@@ -49,12 +50,31 @@ export function useReadingFeed(): void {
           }
         })
         .catch(() => undefined);
+    let stale = true;
+    let running = false;
+    const fetchStale = () => {
+      if (!live || !stale || running) return;
+      stale = false;
+      running = true;
+      void load().then(() => {
+        running = false;
+        whenVisible();
+      });
+    };
+    const whenVisible = () => {
+      if (!document.hidden) fetchStale();
+    };
     const soon = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void load(), SETTLE_MS);
+      timer = setTimeout(() => {
+        stale = true;
+        whenVisible();
+      }, SETTLE_MS);
     };
     again = soon;
-    void load();
+    // The first one also while the window is still on its way.
+    fetchStale();
+    document.addEventListener('visibilitychange', whenVisible);
     let work = workKey(useStore.getState().tasks);
     const offStore = useStore.subscribe((s) => {
       const now = workKey(s.tasks);
@@ -71,6 +91,7 @@ export function useReadingFeed(): void {
       live = false;
       again = () => {};
       if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', whenVisible);
       offStore();
       offs.forEach((off) => off());
     };

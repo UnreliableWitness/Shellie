@@ -10,6 +10,7 @@ import { CONFLICT_KINDS, conflictIdOf, TIDY_KINDS } from '../../shared/brain';
 import { isAzureFile } from '../../shared/brainAzure';
 import type { CostRecord } from '../../shared/ledger';
 import type { GitClient } from '../services/GitClient';
+import { keptAtHead } from './atHead';
 import { CREATED_MESSAGE } from './brainCommits';
 import { checkBrain, SHELLIE_FINDING_KINDS } from './check';
 import { listConflicts, readConflicts } from './conflicts';
@@ -78,39 +79,40 @@ export async function uncommittedWikiEdits(
   return found;
 }
 
-/**
- * Files under wiki/ changed by commits other than Shellie's since the last /sync commit (or the whole history when
- * there is none), plus uncommitted changes there. Outside edits a job start commits ('Edited outside a capture')
- * stay listed until a /sync.
- */
-export async function outsideEdits(brainDir: string, git: GitClient) {
+/** The committed part of `outsideEdits` per brain folder, by the HEAD it was read at. */
+const keptEdits = keptAtHead<string[]>();
+
+/** Files under wiki/ changed by commits other than Shellie's up to `rev`, since the last /sync commit before it. */
+async function committedEdits(
+  brainDir: string,
+  git: GitClient,
+  rev: string,
+): Promise<string[]> {
   const found = new Set<string>();
   // The last sync is found first, over every commit and without file names: a /sync that changed no page (only
   // state.json and the log) still ends the list. --grep also matches body lines, so the subject is checked here.
-  const syncs = await git
-    .run(brainDir, [
-      'log',
-      '--format=%H%x01%s',
-      '-E',
-      '--grep=^Brain: sync( |$)',
-    ])
-    .catch(() => '');
+  const syncs = await git.run(brainDir, [
+    'log',
+    '--format=%H%x01%s',
+    '-E',
+    '--grep=^Brain: sync( |$)',
+    rev,
+    '--',
+  ]);
   const sync = syncs
     .split('\n')
     .map((line) => line.split(SUBJECT))
     .find(([, subject]) => subject !== undefined && isSyncCommit(subject))?.[0];
   // Then only the commits after it that touched wiki/, so the cost does not grow with the history.
-  const log = await git
-    .run(brainDir, [
-      ...RAW,
-      'log',
-      ...(sync ? [`${sync}..HEAD`] : []),
-      `--format=${SUBJECT}%s`,
-      '--name-only',
-      '--',
-      'wiki/',
-    ])
-    .catch(() => '');
+  const log = await git.run(brainDir, [
+    ...RAW,
+    'log',
+    `--format=${SUBJECT}%s`,
+    '--name-only',
+    sync ? `${sync}..${rev}` : rev,
+    '--',
+    'wiki/',
+  ]);
   for (const block of log.split(SUBJECT).slice(1)) {
     const [subject, ...files] = block.split('\n');
     if (isBrainCommit(subject)) continue;
@@ -119,8 +121,22 @@ export async function outsideEdits(brainDir: string, git: GitClient) {
       if (file.startsWith('wiki/')) found.add(file);
     }
   }
-  for (const f of await uncommittedWikiEdits(brainDir, git)) found.add(f);
-  return [...found].sort();
+  return [...found];
+}
+
+/**
+ * Files under wiki/ changed by commits other than Shellie's since the last /sync commit (or the whole history when
+ * there is none), plus uncommitted changes there. Outside edits a job start commits ('Edited outside a capture')
+ * stay listed until a /sync. The history is read again only when HEAD moved; what is not committed, each time.
+ */
+export async function outsideEdits(brainDir: string, git: GitClient) {
+  const [committed, uncommitted] = await Promise.all([
+    keptEdits
+      .get(git, brainDir, '', (rev) => committedEdits(brainDir, git, rev))
+      .catch(() => []),
+    uncommittedWikiEdits(brainDir, git),
+  ]);
+  return [...new Set([...committed, ...uncommitted])].sort();
 }
 
 /** The lint's findings worth showing: the kinds Shellie does not compute itself (its live result replaces those). */

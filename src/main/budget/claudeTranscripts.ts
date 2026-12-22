@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 import type { BudgetRecord } from '../../shared/budget';
 import { tick } from '../async';
@@ -85,6 +85,42 @@ async function* jsonlFiles(dir: string): AsyncGenerator<string> {
   }
 }
 
+type Listed = { file: string; st: Stats };
+
+/** How long a running listing can be joined: the budget and the ledger start their passes in the same moment. */
+const JOIN_MS = 100;
+const listings = new Map<string, { at: number; files: Promise<Listed[]> }>();
+
+/**
+ * Every transcript under `root` with its size and time. The budget and the ledger each follow all of them, and
+ * asking for thousands of files is most of a pass that finds nothing new, so two passes that start together share one
+ * listing. What is written after it is read by the next pass.
+ */
+function listTranscripts(root: string): Promise<Listed[]> {
+  const known = listings.get(root);
+  if (known && performance.now() - known.at < JOIN_MS) return known.files;
+  const files = (async () => {
+    const out: Listed[] = [];
+    for await (const file of jsonlFiles(root)) {
+      try {
+        out.push({ file, st: await fs.stat(file) });
+      } catch {
+        // Gone since its folder was read.
+      }
+    }
+    return out;
+  })();
+  const entry = { at: performance.now(), files };
+  listings.set(root, entry);
+  // Never kept once made: the next pass has to see what was written since.
+  void files
+    .finally(() => {
+      if (listings.get(root) === entry) listings.delete(root);
+    })
+    .catch(() => undefined);
+  return files;
+}
+
 /** Follows every Claude Code transcript under `root`, reading only bytes appended since the last pass. */
 export class ClaudeTranscriptReader {
   private readonly chunkBytes: number;
@@ -107,13 +143,7 @@ export class ClaudeTranscriptReader {
     }
     const next: Record<string, FileCursor> = {};
     const records: BudgetRecord[] = [];
-    for await (const file of jsonlFiles(this.root)) {
-      let st;
-      try {
-        st = await fs.stat(file);
-      } catch {
-        continue;
-      }
+    for (const { file, st } of await listTranscripts(this.root)) {
       const prev = cursors[file];
       if (
         !prev &&

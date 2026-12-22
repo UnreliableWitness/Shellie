@@ -48,4 +48,12 @@ it('reads each page’s front matter once to tell which pages a pass would ask a
     'wiki/c.md',
   ]);
   expect(parsed.n).toBe(5);
+  // Asked again, as Home does on every change of the brain: only the page that changed is parsed.
+  await fs.writeFile(
+    path.join(dir, 'wiki', 'a.md'),
+    '---\ntitle: Another a\nsummary: About it.\n---\n# a\n',
+  );
+  const again = await readLinkPages(dir);
+  expect(again.pages.get('wiki/a.md')?.parsed.title).toBe('Another a');
+  expect(parsed.n).toBe(6);
 });

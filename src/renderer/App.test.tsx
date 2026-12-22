@@ -7,11 +7,12 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskView } from '../shared/types';
 import { useStore } from './store';
 import { installFakeApi, noOverrides } from './test-helpers/fakeApi';
 import { App, Shell } from './App';
+import { loadPages } from './pagesLoader';
 
 vi.mock('./components/TerminalView', () => ({ TerminalView: () => null }));
 
@@ -80,6 +81,9 @@ const repo = {
     stateOverrides: {},
   },
 };
+
+// The pages come just after the launch; these tests are about the app once they are there.
+beforeAll(loadPages);
 
 beforeEach(() =>
   useStore.setState({

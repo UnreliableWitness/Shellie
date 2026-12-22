@@ -199,4 +199,18 @@ describe('gitOperation', () => {
     expect(gitOperation(['/weird/path'])).toBe('other');
     expect(gitOperation([])).toBe('other');
   });
+
+  it('reports all its operations together, so what must be scrubbed is gathered once', () => {
+    const p = new PerfStats();
+    p.record('ipc.ms', 'a', 1);
+    p.record('ipc.ms', 'b', 1);
+    const { t, metric } = fake();
+    const together = vi.fn((send: () => void) => {
+      expect(metric).not.toHaveBeenCalled();
+      send();
+    });
+    p.report({ ...t, together });
+    expect(together).toHaveBeenCalledTimes(1);
+    expect(metric).toHaveBeenCalledTimes(2);
+  });
 });

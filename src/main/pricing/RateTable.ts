@@ -2,7 +2,21 @@ import type { Rate, RateSnapshot, UsageEvent } from '../../shared/usage';
 
 export const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
+/** Names already normalized: pricing one request compares its model with every name of the rate table. */
+const normalized = new Map<string, string>();
+/** Far more than there are models; only keeps a stream of odd names from growing it forever. */
+const NORMALIZED_MAX = 2000;
+
 export function normalizeModel(model: string): string {
+  const known = normalized.get(model);
+  if (known !== undefined) return known;
+  const id = normalize(model);
+  if (normalized.size >= NORMALIZED_MAX) normalized.clear();
+  normalized.set(model, id);
+  return id;
+}
+
+function normalize(model: string): string {
   let m = model.trim().toLowerCase();
   m = m.replace(/\[[^\]]*\]$/, '');
   m = m.replace(

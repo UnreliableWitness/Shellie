@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isRecord } from '../../../shared/guards';
 import type { GitClient } from '../../services/GitClient';
 import { EMPTY_TREE } from '../../review/reviewGit';
+import { JOB_OUTPUT } from '../paths';
 
 /** What the helpers here need of git: running a command (so a test can pass a stub). */
 export type GitRun = Pick<GitClient, 'run'>;
@@ -48,6 +49,28 @@ export const isAncestor = (
   b: string,
 ): Promise<boolean> =>
   succeeds(git, dir, ['merge-base', '--is-ancestor', a, b]);
+
+/**
+ * Whether a file a job writes (what `commitOutsideEdits` commits), or one under `also`, differs from the last commit,
+ * new files included.
+ */
+export const jobOutputChanged = async (
+  git: GitRun,
+  dir: string,
+  also: readonly string[] = [],
+): Promise<boolean> =>
+  (
+    await git.run(dir, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      // whatever the person's own git settings say of new files
+      '--untracked-files=normal',
+      '--',
+      ...JOB_OUTPUT,
+      ...also,
+    ])
+  ).trim() !== '';
 
 /** What the brain is compared with: the server's main, or the empty tree before it has one. */
 export const serverBase = async (

@@ -16,6 +16,7 @@ import { PENDING } from './bookPass';
 import type { GitClient } from '../services/GitClient';
 import { localTarget } from './check';
 import { convertFile, type ConvertOptions, type Rasterize } from './convert';
+import { mapAtOnce } from './fileCache';
 import { withBrainGit } from './gitMutex';
 import { NOTHING_TO_REEVALUATE } from './jobResults';
 import type { BrainJobRunner, JobPrompt } from './jobs';
@@ -289,16 +290,14 @@ export async function brainCoverage(
     readSkipped(brainDir),
     readDropped(brainDir),
   ]);
-  const out: SourcePictures[] = [];
   const paths = sources
     .map((s) => s.path)
     .filter((p) => !p.startsWith(`${MIRROR_SOURCE}/`));
-  for (const source of [...paths, MIRROR_SOURCE]) {
-    const c = await coverageOn(brainDir, pages, source, skipped, dropped, opts);
-    // An empty drop record only says the source was checked: no pictures, nothing to list.
-    if (c.rows.length || c.counts.tiny) out.push(c);
-  }
-  return out;
+  const all = await mapAtOnce([...paths, MIRROR_SOURCE], (source) =>
+    coverageOn(brainDir, pages, source, skipped, dropped, opts),
+  );
+  // An empty drop record only says the source was checked: no pictures, nothing to list.
+  return all.filter((c) => c.rows.length || c.counts.tiny);
 }
 
 /** The prompt for a pictures job: null when the source has no picture left to interpret. */

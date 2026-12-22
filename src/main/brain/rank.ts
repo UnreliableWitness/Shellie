@@ -240,8 +240,31 @@ const size = (c: Map<string, number>) => {
   return n;
 };
 
+type Fields = Record<
+  'title' | 'summary' | 'headings' | 'body',
+  Map<string, number>
+>;
+/** The counted fields of a list of pages: the reading list ranks one list for each work item in front of the reader. */
+const fieldsOf = new WeakMap<RankDoc[], Fields[]>();
+
+function countedFields(docs: RankDoc[]): Fields[] {
+  let fields = fieldsOf.get(docs);
+  // A list that grew or shrank since is counted again.
+  if (fields?.length !== docs.length) {
+    fields = docs.map((d) => ({
+      title: counts(d.title),
+      summary: counts(d.summary),
+      headings: counts((d.headings ?? []).join('\n')),
+      body: countsKept((d.body ?? '').slice(0, BODY_CHARS)),
+    }));
+    fieldsOf.set(docs, fields);
+  }
+  return fields;
+}
+
 /**
- * The pages closest to the words, best first, at most `max`. `words` are lower-case words as `rankWords` gives
+ * The pages closest to the words, best first, at most `max`. The same array ranked again is not counted again, so its
+ * pages must not be changed in place. `words` are lower-case words as `rankWords` gives
  * them. A page is listed only when it holds one of the brain's own terms (a word of some title or heading) in its title,
  * summary or a heading, or several of them in its body, and scores near the best page: a page that merely shares a common word is not listed.
  */
@@ -252,12 +275,7 @@ export function rankPages(
 ): string[] {
   const query = [...new Set(words.map((w) => stem(w.toLowerCase())))];
   if (!query.length || !docs.length) return [];
-  const fields = docs.map((d) => ({
-    title: counts(d.title),
-    summary: counts(d.summary),
-    headings: counts((d.headings ?? []).join('\n')),
-    body: countsKept((d.body ?? '').slice(0, BODY_CHARS)),
-  }));
+  const fields = countedFields(docs);
   const bodySizes = fields.map((f) => size(f.body));
   const average = bodySizes.reduce((a, b) => a + b, 0) / docs.length || 1;
   // In how many pages each of the work's words is.

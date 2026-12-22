@@ -6,24 +6,66 @@ import type {
   BrainSourceRow,
 } from '../../../shared/brain';
 import { api } from '../../api';
-import { useBrainChanged } from '../../hooks/useBrains';
+import { useBrainChanged, useBrainQuery } from '../../hooks/useBrains';
 import { isAfter, shortDay, type RecentEntry } from './recent';
 
 const NO_READS: BrainReads = { reads: [], letters: [] };
 
-/** The rows the Read view and the task tab share, refetched when the brain changes. */
-export function useBrainPages(brainId: string): BrainPages {
+/** `next`, or `prev` when it says the same: a brain changes for its jobs too, and the views keep their work then. */
+const keepSame = <T,>(prev: T, next: T): T =>
+  JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+
+/** The brain's pages and sources, for a view that shows no more than those. */
+export function useBrainRows(
+  brainId: string,
+): Pick<BrainPages, 'rows' | 'sources' | 'loaded'> {
+  const [rows, setRows] = useState<BrainPageRow[]>([]);
+  const [sources, setSources] = useState<BrainSourceRow[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const load = useCallback(
+    () =>
+      Promise.all([
+        api()
+          .invoke('brain:pages', brainId)
+          .then(
+            (next) => setRows((prev) => keepSame(prev, next)),
+            () => undefined,
+          )
+          .then(() => setLoaded(true)),
+        api()
+          .invoke('brain:sources', brainId)
+          .then(
+            (next) => setSources((prev) => keepSame(prev, next)),
+            () => undefined,
+          ),
+      ]),
+    [brainId],
+  );
+  useEffect(() => void load(), [load]);
+  useBrainChanged(brainId, load, true);
+  return { rows, sources, loaded };
+}
+
+/**
+ * What the brain's screen shows of its pages, refetched when the brain changes. The long reads are only for the Read
+ * view: while that is not in front (`readShown`), a change is read once it is.
+ */
+export function useBrainPages(brainId: string, readShown = true): BrainPages {
   const [rows, setRows] = useState<BrainPageRow[]>([]);
   const [sources, setSources] = useState<BrainSourceRow[]>([]);
   const [log, setLog] = useState('');
   const [book, setBook] = useState<BrainBook | null>(null);
-  const [reads, setReads] = useState<BrainReads>(NO_READS);
+  const { value: reads, reload: reloadReads } = useBrainQuery(
+    () => api().invoke('brain:reads', brainId),
+    brainId,
+    !readShown,
+  );
   /** Whether `brain:pages` and `brain:book` have answered once, so an empty list means an empty brain. */
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
     // Set together: pages known before the book would flash today's tree and landing for a brain that has a book.
-    void Promise.all([
+    const pages = Promise.all([
       api()
         .invoke('brain:pages', brainId)
         .then(
@@ -40,26 +82,39 @@ export function useBrainPages(brainId: string): BrainPages {
         .invoke('brain:book', brainId)
         .catch(() => null),
     ]).then(([r, b]) => {
-      if (r) setRows(r);
-      setBook(b);
+      if (r) setRows((prev) => keepSame(prev, r));
+      setBook((prev) => keepSame(prev, b));
       setLoaded(true);
     });
-    api()
+    const files = api()
       .invoke('brain:sources', brainId)
-      .then(setSources, () => undefined);
-    api()
-      .invoke('brain:reads', brainId)
-      .then(setReads, () => undefined);
-    api()
+      .then(
+        (next) => setSources((prev) => keepSame(prev, next)),
+        () => undefined,
+      );
+    const entries = api()
       .invoke('brain:read', brainId, 'log.md')
       .then(
         (r) => setLog(r.text),
         () => setLog(''),
       );
+    return Promise.all([pages, files, entries]);
   }, [brainId]);
-  useEffect(load, [load]);
-  useBrainChanged(brainId, load);
-  return { rows, sources, log, book, reads, loaded, failed, reload: load };
+  useEffect(() => void load(), [load]);
+  useBrainChanged(brainId, load, true);
+  return {
+    rows,
+    sources,
+    log,
+    book,
+    reads: reads ?? NO_READS,
+    loaded,
+    failed,
+    reload: () => {
+      void load();
+      reloadReads();
+    },
+  };
 }
 
 /** A brain's pages, sources, log and book, as useBrainPages loads them. */

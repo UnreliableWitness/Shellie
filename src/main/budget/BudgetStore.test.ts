@@ -689,4 +689,30 @@ describe('BudgetStore.apply', () => {
     await s.markAlert('claude:2026-10-01', 'at80');
     expect(s.value.alerts['claude:2026-10-01']).toEqual(['at80']);
   });
+
+  it('a new record leaves the version before it as it was', async () => {
+    const s = await store();
+    await s.apply({ ...base, records: [rec({ at: recent })] });
+    await s.apply({
+      ...base,
+      records: [rec({ id: 'cc:other', at: recent })],
+    });
+    const before = s.value;
+    const kept = structuredClone(before);
+    await s.apply({
+      ...base,
+      records: [
+        rec({ at: recent, inputTokens: 2_000_000 }),
+        rec({ id: 'cc:m2', at: recent }),
+      ],
+    });
+    expect(before).toEqual(kept);
+    expect(recentDay(s)[0]).toMatchObject({
+      requests: 3,
+      inputTokens: 4_000_000,
+    });
+    // What the update did not touch is shared, not copied: there are tens of thousands.
+    expect(typeof before.seen['cc:other']).toBe('object');
+    expect(s.value.seen['cc:other']).toBe(before.seen['cc:other']);
+  });
 });

@@ -28,8 +28,12 @@ export function useLiveQuery<T>(
     let timer: ReturnType<typeof setTimeout> | null = null;
     // Only the latest request's answer counts: an older read that lands after a newer one is ignored.
     let latest = 0;
+    let running = 0;
+    // A change during a read: one more read follows it, however many changes there were.
+    let again = false;
     const run = () => {
       const n = ++latest;
+      running++;
       return load()
         .then((v) => {
           if (!live || n !== latest) return;
@@ -38,16 +42,26 @@ export function useLiveQuery<T>(
         })
         .catch(() => {
           if (live && n === latest) setError(true);
+        })
+        .finally(() => {
+          running--;
+          if (!live || running > 0 || !again) return;
+          again = false;
+          void run();
         });
+    };
+    const changed = () => {
+      if (running > 0) again = true;
+      else void run();
     };
     const refetch = throttleMs
       ? () => {
           timer ??= setTimeout(() => {
             timer = null;
-            void run();
+            changed();
           }, throttleMs);
         }
-      : () => void run();
+      : changed;
     void run();
     runRef.current = () => void run();
     const off = subscribe(refetch);

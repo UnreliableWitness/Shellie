@@ -84,18 +84,40 @@ const taskCost = (
   attribution: Extract<CostRecord['attribution'], { level: 'task' }>;
 } => r.attribution.level === 'task' && r.billable && r.costEur !== null;
 
+/**
+ * Every task's cost per range, kept with the records it was added up from: each screen that shows a cost asks again
+ * after a ledger pass, and one walk over the whole ledger answers them all. The ledger's store hands out other
+ * records (`LedgerStore.values`) once one changed.
+ */
+const taskCosts = new WeakMap<
+  Iterable<CostRecord>,
+  Map<string, Map<string, number>>
+>();
+
 /** Each task's billable cost from the ledger, in `range` (ISO, `to` exclusive) when given; tasks without any are absent. */
 export function ledgerEurByTask(
   records: Iterable<CostRecord>,
   taskIds: string[],
   range?: { from: string; to: string },
 ): Record<string, number> {
-  const ids = new Set(taskIds);
+  let ranges = taskCosts.get(records);
+  if (!ranges) taskCosts.set(records, (ranges = new Map()));
+  const key = range ? `${range.from}/${range.to}` : '';
+  let costs = ranges.get(key);
+  if (!costs) {
+    costs = new Map();
+    for (const r of records) {
+      if (!taskCost(r)) continue;
+      if (range && (r.at < range.from || r.at >= range.to)) continue;
+      const { taskId } = r.attribution;
+      costs.set(taskId, (costs.get(taskId) ?? 0) + r.costEur);
+    }
+    ranges.set(key, costs);
+  }
   const out: Record<string, number> = {};
-  for (const r of records) {
-    if (!taskCost(r) || !ids.has(r.attribution.taskId)) continue;
-    if (range && (r.at < range.from || r.at >= range.to)) continue;
-    out[r.attribution.taskId] = (out[r.attribution.taskId] ?? 0) + r.costEur;
+  for (const id of taskIds) {
+    const eur = costs.get(id);
+    if (eur !== undefined) out[id] = eur;
   }
   return out;
 }

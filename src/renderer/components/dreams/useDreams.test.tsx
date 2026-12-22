@@ -51,7 +51,7 @@ describe('useDreamsState', () => {
     expect(getCalls(calls)).toBe(1);
   });
 
-  it('a change during a pending dream:get leads to a second one, and its answer wins', async () => {
+  it('a change during a pending dream:get leads to a second one after it, and its answer wins', async () => {
     const first = deferred();
     const second = deferred();
     const queue = [first, second];
@@ -61,14 +61,15 @@ describe('useDreamsState', () => {
     render(<Probe name="a" />);
     await waitFor(() => expect(getCalls(calls)).toBe(1));
     emit('dream:changed', undefined as never);
+    // Past the debounce: the second waits for the first, so slow reads do not pile up.
+    await new Promise((r) => setTimeout(r, 150));
+    expect(getCalls(calls)).toBe(1);
+    await act(async () => first.resolve(withTokens(1)));
     await waitFor(() => expect(getCalls(calls)).toBe(2));
     await act(async () => second.resolve(withTokens(2)));
     await waitFor(() =>
       expect(screen.getByTestId('a')).toHaveTextContent('tokens 2'),
     );
-    // The older answer arriving later does not replace the newer one.
-    await act(async () => first.resolve(withTokens(1)));
-    expect(screen.getByTestId('a')).toHaveTextContent('tokens 2');
   });
 
   it('an unmount of one consumer leaves the others updating', async () => {

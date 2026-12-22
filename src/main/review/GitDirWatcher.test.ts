@@ -34,6 +34,23 @@ describe('GitDirWatcher', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it('says where the watcher of a worktree stands, moved by a commit', async () => {
+    const repo = makeRepo();
+    const w = new GitDirWatcher(
+      (wt) => client.gitDir(wt),
+      () => undefined,
+    );
+    expect(w.seen(repo)).toBeNull();
+    await w.start('t1', repo);
+    const was = w.seen(repo)!;
+    commitFile(repo, 'a.txt', 'a\n');
+    await vi.waitFor(() => expect(w.seen(repo)).toBeGreaterThan(was), {
+      timeout: 3000,
+    });
+    w.stopAll();
+    expect(w.seen(repo)).toBeNull();
+  });
+
   it('is false for a folder that is not a git worktree', async () => {
     const w = new GitDirWatcher(
       (wt) => client.gitDir(wt),

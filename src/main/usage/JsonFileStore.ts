@@ -15,6 +15,11 @@ export class JsonFileStore<T> {
     private readonly empty: () => T,
     /** JSON.stringify indent; 0 writes compact JSON. */
     private readonly indent = 2,
+    /**
+     * The copy an update changes. A large document whose updates replace most parts whole can copy only what they
+     * change in place.
+     */
+    private readonly copy: (v: T) => T = structuredClone,
   ) {
     this.current = empty();
   }
@@ -71,7 +76,7 @@ export class JsonFileStore<T> {
     opts: { writeWithinMs?: number } = {},
   ): Promise<T> {
     const run = async () => {
-      const draft = structuredClone(this.current);
+      const draft = this.copy(this.current);
       const out = mutate(draft) ?? draft;
       if (opts.writeWithinMs !== undefined) {
         this.current = out;

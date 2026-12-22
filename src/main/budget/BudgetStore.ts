@@ -158,6 +158,17 @@ const empty = (): BudgetFile => ({
   scanned: false,
 });
 
+/**
+ * What an update may change: day rows are added up in place, so they are copied; an entry of `seen` (tens of
+ * thousands) and a file's cursor are only ever replaced, so those are shared with the version before.
+ */
+const copyFile = (f: BudgetFile): BudgetFile => ({
+  ...f,
+  days: structuredClone(f.days),
+  seen: { ...f.seen },
+  alerts: structuredClone(f.alerts),
+});
+
 const sameCursors = (
   a: Record<string, FileCursor>,
   b: Record<string, FileCursor>,
@@ -225,7 +236,7 @@ export class BudgetStore {
     readonly file: string,
     private readonly rates: () => Rate[],
   ) {
-    this.store = new JsonFileStore(file, FileSchema, empty, 0);
+    this.store = new JsonFileStore(file, FileSchema, empty, 0, copyFile);
     priceBook.onChange((c) => {
       if (c.rates) this.reprice.rates = true;
       for (const m of c.models) this.reprice.models.add(m);
@@ -435,7 +446,9 @@ export class BudgetStore {
             }
           }
         }
-        for (const [id, s] of maintain ? Object.entries(f.seen) : []) {
+        // By key, not by entries: this walks tens of thousands of ids on every pass that has a new record.
+        for (const id in maintain ? f.seen : {}) {
+          const s = f.seen[id]!;
           const d = typeof s === 'string' ? s : s.day;
           if (d < keepFrom) {
             delete f.seen[id];

@@ -3880,8 +3880,14 @@ describe('brain handlers', () => {
     ]);
     expect((await h['brain:get'](v.id)).sharing?.ahead).toBe(1);
 
-    // The list refetches on every brain change: it names the keeper but starts no git to count.
     const run = vi.spyOn(git, 'run');
+    // Opened again with nothing committed: only what is not committed yet costs git.
+    expect((await h['brain:get'](v.id)).sharing?.ahead).toBe(1);
+    expect(run.mock.calls.map(([, args]) => args.includes('status'))).toEqual([
+      true,
+    ]);
+    run.mockClear();
+    // The list refetches on every brain change: it names the keeper but starts no git to count.
     const listed = (await h['brain:list']()).find((b) => b.id === v.id);
     expect(listed?.sharing?.ahead).toBeUndefined();
     expect(listed?.keeper).toMatchObject({ name: 'Dries' });

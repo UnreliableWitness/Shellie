@@ -10,6 +10,8 @@ import {
   installStallTracking,
 } from './renderer/telemetry';
 import { installWindowChrome } from './renderer/windowChrome';
+// The terminal's code comes later (pagesLoader.ts); its styles stay here, ahead of ours, which override some.
+import '@xterm/xterm/css/xterm.css';
 import './renderer/styles/app.css';
 import './renderer/styles/review.css';
 

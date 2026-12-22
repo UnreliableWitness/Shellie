@@ -175,7 +175,10 @@ function DocsPane({
           const next = (await api().invoke('docs:session', tid)).files;
           const prev = sessionRef.current;
           sessionRef.current = next;
-          setSession(next);
+          // Asked every few seconds: an unchanged list keeps its object, so the tree is not built again.
+          setSession((had) =>
+            JSON.stringify(had) === JSON.stringify(next) ? had : next,
+          );
           const open = currentRef.current;
           const outside = (l: SessionDoc[] | null) =>
             l?.find((d) => d.workspaceId === null && d.path === open);

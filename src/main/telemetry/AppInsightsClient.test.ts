@@ -286,4 +286,30 @@ describe('AppInsightsClient', () => {
       'fatal: Could not read from remote repository <url> and <url> (mail <email>)',
     );
   });
+
+  it('gathers what must be scrubbed once for calls made together, and scrubs them all', async () => {
+    let reads = 0;
+    let names = ['customer-shop'];
+    const { client, posts } = setup({
+      sensitive: () => {
+        reads++;
+        return names;
+      },
+    });
+    client.together(() => {
+      for (let i = 0; i < 20; i++)
+        client.metric('git.ms', 1, { op: `show Customer-Shop ${i}`, at: 'x' });
+    });
+    expect(reads).toBe(1);
+    // Read anew afterwards: a name learned since is scrubbed too.
+    names = [...names, 'new-client'];
+    client.event('e', { op: 'new-client' });
+    await client.flush();
+    const props = posts[0].body.map(
+      (e) => e.data.baseData.properties as Record<string, string>,
+    );
+    expect(props[0].op).toBe('show <redacted> 0');
+    expect(props[19].op).toBe('show <redacted> 19');
+    expect(props[20].op).toBe('<redacted>');
+  });
 });
