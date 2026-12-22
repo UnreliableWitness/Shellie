@@ -45,8 +45,11 @@ import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
 import type {
+  AccessGiven,
+  AccessList,
   BrainActivityEntry,
   BrainHome,
+  BrainReaders,
   BrainHomeInput,
   DiscoveredBrain,
   FolderInspect,
@@ -1667,6 +1670,21 @@ export type Channels = {
   'brain:discover': {
     args: [connectionId: string, refresh?: boolean];
     result: DiscoveredBrain[];
+  };
+  /** Who can open a brain shared with this connection's project without being given access; before a share. */
+  'brain:readers': { args: [connectionId: string]; result: BrainReaders };
+  /**
+   * The teams and people of a GitHub project's repos, and what each has on the brain's repo. For the keeper of a brain
+   * that lives with a GitHub project; refused for any other.
+   */
+  'brain:access': { args: [brainId: string]; result: AccessList };
+  /**
+   * Gives these of `brain:access`'s rows (`AccessRow.id`) the right to write in the brain's repo, one result each.
+   * Main reads the list anew: an id that is not in it gets nothing.
+   */
+  'brain:giveAccess': {
+    args: [brainId: string, ids: string[]];
+    result: AccessGiven[];
   };
   /** The brain's sources (the wiki mirror's pages included), newest first, with whether each was captured. */
   'brain:sources': { args: [brainId: string]; result: BrainSourceRow[] };

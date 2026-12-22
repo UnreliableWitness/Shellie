@@ -364,6 +364,39 @@ export const sharedOnGithub = (s: BrainSharing): boolean =>
   s.home === 'customer' && isGithubUrl(s.homeOrganizationUrl);
 
 /**
+ * Who can open the brain a project's repo would hold, without being given access: `everyone` of the organization or
+ * project named; `unknown`: of the owner named ('' when not known) it could not be read; `invited`: nobody.
+ */
+export type BrainReaders =
+  | { everyone: string }
+  | { unknown: string }
+  | { invited: true };
+
+/** A team or person of a GitHub project's repos, to give access to its brain. */
+export type AccessRow = {
+  /** `team:<org>/<slug>` or `user:<login>`. */
+  id: string;
+  kind: 'team' | 'person';
+  name: string;
+  /** Names of the project's repos they may write in, and only read. */
+  writes: string[];
+  reads: string[];
+  /** On the brain's repo now; null: nothing, or GitHub did not say. */
+  has: 'write' | 'read' | 'invited' | null;
+};
+
+/** `pageUrl`: GitHub's own page of who has access to the brain's repo. */
+export type AccessList =
+  | { status: 'ok'; rows: AccessRow[]; pageUrl: string }
+  | { status: 'noRepos'; pageUrl: string }
+  | { status: 'cannotList'; pageUrl: string };
+
+/** How giving one of them access went; `invited`: they have to accept on GitHub first. */
+export type AccessGiven =
+  | { id: string; ok: true; invited: boolean }
+  | { id: string; ok: false; message: string };
+
+/**
  * The join link of a shared brain, whatever its home: by address for a repo of the person's own and for GitHub, which
  * an Azure DevOps link cannot name; by id in Azure DevOps. Null for a Teams folder: the colleague finds it in Teams.
  */

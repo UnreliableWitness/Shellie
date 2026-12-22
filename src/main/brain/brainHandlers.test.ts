@@ -3471,6 +3471,212 @@ describe('brain handlers', () => {
     expect(asked).toEqual(['g1']);
   });
 
+  describe("a GitHub brain's readers and access", () => {
+    const sharing = {
+      home: 'customer' as const,
+      remoteUrl: 'https://github.com/acme/acme-brain.git',
+      repositoryId: '',
+      homeOrganizationUrl: 'https://github.com/acme',
+      homeProject: 'acme-brain',
+      joinedAt: '2026-12-22T00:00:00.000Z',
+      lastPullAt: null,
+      lastPushAt: null,
+      status: 'ok' as const,
+      heldFile: null,
+    };
+
+    /** The handlers for a shared brain on acme, kept by `keeper`; `calls` is what went to GitHub. */
+    const kept = async (
+      o: {
+        sharing?: object;
+        keeper?: string;
+        owner?: string;
+      } = {},
+    ) => {
+      const calls: string[] = [];
+      h = createBrainHandlers({
+        ...deps,
+        installId: 'me-1',
+        connections: {
+          ...deps.connections,
+          get: () => ({
+            organizationUrl: 'https://github.com/acme',
+            project: 'Roadmap',
+            user: null,
+            provider: 'github',
+          }),
+        },
+        githubProject: () => ({
+          client: {
+            restAll: async (at: string) => {
+              calls.push(at);
+              return at ===
+                '/repos/acme/webshop/collaborators?affiliation=direct'
+                ? [{ login: 'bert', permissions: { push: true } }]
+                : [];
+            },
+            rest: async (method: string, at: string) => {
+              calls.push(method === 'GET' ? at : `${method} ${at}`);
+              return method === 'GET' ? { login: 'me' } : undefined;
+            },
+          } as unknown as GitHubClient,
+          scope: {
+            owner: o.owner ?? 'acme',
+            ownerKind: 'organization',
+            board: null,
+            repos: async () => ['webshop'],
+          },
+        }),
+      });
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { sharing: { ...sharing, ...o.sharing } });
+      await writeOrigin(v.path, {
+        format: 1,
+        name: 'Acme brain',
+        organizationUrl: 'https://github.com/acme',
+        project: 'Roadmap',
+        keeper: { installId: o.keeper ?? 'me-1', name: 'Dries' },
+        sharedAt: '2026-12-22T00:00:00.000Z',
+      });
+      return { id: v.id, calls };
+    };
+
+    it("lists the project's people for the keeper, and has telemetry know them", async () => {
+      const { id } = await kept();
+      expect(await h['brain:access'](id)).toMatchObject({
+        status: 'ok',
+        rows: [{ id: 'user:bert', writes: ['webshop'], has: null }],
+        pageUrl: 'https://github.com/acme/acme-brain/settings/access',
+      });
+      expect(remembered).toEqual(
+        expect.arrayContaining(['acme', 'acme-brain', 'bert']),
+      );
+    });
+
+    it('gives access on the brain repo to an id of a list read anew', async () => {
+      const { id, calls } = await kept();
+      await h['brain:access'](id);
+      calls.length = 0;
+      expect(
+        await h['brain:giveAccess'](id, [
+          'user:mallory',
+          'user:bert',
+          'user:bert',
+        ]),
+      ).toEqual([
+        {
+          id: 'user:mallory',
+          ok: false,
+          message: "Not one of this project's people any more",
+        },
+        { id: 'user:bert', ok: true, invited: false },
+      ]);
+      expect(calls).toContain(
+        '/repos/acme/webshop/collaborators?affiliation=direct',
+      );
+      expect(calls.filter((c) => c.startsWith('PUT '))).toEqual([
+        'PUT /repos/acme/acme-brain/collaborators/bert',
+      ]);
+    });
+
+    it.each([
+      [
+        'anyone but the keeper',
+        { keeper: 'someone-else' },
+        'Only the keeper of this brain can give others access to it',
+      ],
+      [
+        'a brain in a repo of its own',
+        { sharing: { home: 'repo' } },
+        'This brain does not live with a GitHub project',
+      ],
+      [
+        'a brain in Azure DevOps',
+        {
+          sharing: {
+            homeOrganizationUrl: 'https://dev.azure.com/contoso',
+          },
+        },
+        'This brain does not live with a GitHub project',
+      ],
+      [
+        'a brain of another owner than the project is connected to',
+        { owner: 'globex' },
+        "The brain's repo belongs to acme, and this project is connected to globex now. Give access on GitHub instead.",
+      ],
+    ])('refuses %s, and asks GitHub nothing', async (_, o, message) => {
+      const { id, calls } = await kept(o);
+      await expect(h['brain:access'](id)).rejects.toThrow(message);
+      await expect(h['brain:giveAccess'](id, ['user:bert'])).rejects.toThrow(
+        message,
+      );
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses ids that are not a short list of short texts', async () => {
+      const { id, calls } = await kept();
+      for (const ids of ['user:bert', [7], ['x'.repeat(300)]])
+        await expect(
+          h['brain:giveAccess'](id, ids as string[]),
+        ).rejects.toThrow();
+      expect(calls).toEqual([]);
+    });
+
+    it('says who can read a brain before it is shared', async () => {
+      await kept();
+      expect(await h['brain:readers']('c1')).toEqual({ unknown: 'acme' });
+    });
+
+    it('names everyone of an Azure DevOps project', async () => {
+      h = createBrainHandlers({
+        ...deps,
+        connections: {
+          ...deps.connections,
+          get: () => ({
+            organizationUrl: 'https://dev.azure.com/contoso',
+            project: 'Webshop',
+            user: null,
+          }),
+        },
+      });
+      expect(await h['brain:readers']('c1')).toEqual({
+        everyone: 'contoso/Webshop',
+      });
+    });
+
+    it.each([
+      [
+        'is gone',
+        () => {
+          throw new Error('Unknown connection c1');
+        },
+        '',
+      ],
+      [
+        'has to be connected again',
+        () => ({
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          user: null,
+          provider: 'github' as const,
+        }),
+        'acme',
+      ],
+    ])(
+      'does not know who can read it when the connection %s',
+      async (_, get, owner) => {
+        h = createBrainHandlers({
+          ...deps,
+          connections: { ...deps.connections, get },
+          githubProject: () => {
+            throw new TrackerError('http', 'Connect this project again.');
+          },
+        });
+        expect(await h['brain:readers']('c1')).toEqual({ unknown: owner });
+      },
+    );
+  });
+
   it("has telemetry know the repo of a join's address before the join can fail with it", async () => {
     const link = 'https://github.com/contoso/webshop-brain.git';
     const refused = {
