@@ -37,7 +37,10 @@ The owner asked to share a brain on the environment its project lives on, with S
 
 - The automated tests, typecheck and lint. GitHub is faked in the tests.
 - Two read-only checks on real GitHub: the write check (`git push --dry-run`) lets a writer through and is refused for a reader; collaborators carry the rights the code reads, a repo one may not write to or administer refuses the lists (403, 404), and an organization that does not tell its setting leaves it empty. The lists of teams and invitations were empty there, so their contents are not confirmed.
-- The running app: **not done yet** (share, find and join on `unreliablewitness/Shellie` and under `UnreliableWitness`, light and dark, 960 × 600 and full screen).
+- The running app on macOS, two copies with their own data folders, on `unreliablewitness/Shellie` and under `UnreliableWitness` (before the last fixes of the final review):
+  - Share on both hosts. On GitHub the repo was private, with the topic and the board's number; a taken name was refused in plain words and that repo was left alone.
+  - The second copy found both brains, joined them, and changes went both ways. No token was in the data folders or the logs.
+  - The guide at 960 × 600 and in a large window, in light and dark. On the test project nobody else is on the repositories, so the list of people was looked at with made-up rows.
 
 ## Known gaps
 
