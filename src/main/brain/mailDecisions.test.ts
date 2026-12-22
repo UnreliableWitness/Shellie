@@ -176,7 +176,13 @@ describe('noting a mail’s decisions after its capture', () => {
     await git.run(dir, ['commit', '-q', '-m', 'Brain: capture sources/x.md']);
   });
   afterEach(async () => {
-    await fs.rm(dir, { recursive: true, force: true });
+    // Windows' git can still hold the folder for a moment after the runner's job: retry, as the other git tests do.
+    await fs.rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 200,
+    });
   });
 
   it('keeps the entries whose sender is in the mail and whose page is a decision page, and commits the file alone', async () => {
