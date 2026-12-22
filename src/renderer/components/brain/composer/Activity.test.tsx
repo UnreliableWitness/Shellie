@@ -91,6 +91,8 @@ describe('Activity', () => {
       'Mail from ann@customer.example · Q3 numbers',
     );
     expect(rows[0]).not.toHaveTextContent('Ann Example');
+    expect(rows[0]).not.toHaveTextContent('· mail');
+    expect(rows[1]).toHaveTextContent('· doc');
     expect(rows[1]).toHaveTextContent('2026-12-01-q3.md');
     expect(rows[1]).toHaveTextContent('Attachment of Q3 numbers');
   });

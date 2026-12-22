@@ -340,7 +340,8 @@ function ActivityLine({
           {job?.kind === 'write' && job.target && (
             <span className="muted"> · {writeLabel(job.target)}</span>
           )}
-          {sourceRow && (
+          {/* A mail's row already says Mail from: its type would say it twice. */}
+          {sourceRow && !mail.title && (
             <span className="muted small"> · {sourceRow.type}</span>
           )}
           {job?.model && (

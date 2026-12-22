@@ -1,4 +1,5 @@
 import { Dismiss16Regular } from '@fluentui/react-icons';
+import { useId } from 'react';
 import type { DraftFile, DraftMailAttachment } from './draft';
 import { formatBytes } from './FileChip';
 
@@ -14,7 +15,14 @@ export function sentLabel(sent: string | null): string | null {
   return Number.isNaN(t.getTime()) ? null : SENT.format(t);
 }
 
-/** The attachments that can go in first, then the greyed ones (each a full row, so its reason reads in one go). */
+/** Who sent the mail, as the card shows it: the name in `Name <address>`, else the whole value. */
+export function senderLabel(from: string): string {
+  const m = /^(.*?)\s*<([^<>]*)>\s*$/.exec(from);
+  const name = m?.[1]?.trim().replace(/^"(.*)"$/, '$1');
+  return name || m?.[2]?.trim() || from.trim();
+}
+
+/** The attachments that can go in first, then the greyed ones. */
 const inOrder = (list: DraftMailAttachment[]) => [
   ...list.filter((a) => !a.reason),
   ...list.filter((a) => a.reason),
@@ -38,24 +46,22 @@ export function MailCard({
   onOwnNote(note: string | null): void;
   onRemove(): void;
 }) {
+  const id = useId();
   const mail = file.mail;
   const read = mail && !('error' in mail) ? mail : null;
   const error = mail && 'error' in mail ? mail.error : null;
   const subject = read?.subject.trim() || file.name;
-  const meta = read
-    ? [read.from && `From ${read.from}`, sentLabel(read.sent)]
-        .filter(Boolean)
-        .join(' · ') || formatBytes(file.bytes)
-    : mail
-      ? formatBytes(file.bytes)
-      : 'Reading the mail…';
+  const sent = read ? sentLabel(read.sent) : null;
   const attachments = read ? inOrder(read.attachments) : [];
+  const going = attachments.filter((a) => a.ticked && !a.reason).length;
+  const problemId = `${id}-problem`;
   return (
     <div
       className="brain-chip brain-mail"
       role="group"
       aria-label={file.name}
       aria-busy={!mail || undefined}
+      aria-describedby={error ? problemId : undefined}
     >
       <div className="brain-chip-row">
         <span className="brain-chip-kind is-mail" aria-hidden="true">
@@ -69,11 +75,28 @@ export function MailCard({
             {subject}
           </span>
           <span className="muted small brain-mail-meta">
-            <span className="brain-mail-meta-text" title={meta}>
-              {meta}
-            </span>
+            {!mail ? (
+              <span className="brain-mail-meta-from">Reading the mail…</span>
+            ) : (
+              <>
+                {read?.from && (
+                  <>
+                    <span className="brain-mail-meta-from" title={read.from}>
+                      From {senderLabel(read.from)}
+                    </span>
+                    <span className="brain-mail-meta-fixed"> · </span>
+                  </>
+                )}
+                {sent && (
+                  <span className="brain-mail-meta-fixed">{sent} · </span>
+                )}
+                <span className="brain-mail-meta-fixed">
+                  {formatBytes(file.bytes)}
+                </span>
+              </>
+            )}
             {file.ownNote === null && !error && (
-              <span className="brain-mail-meta-own">
+              <span className="brain-mail-meta-fixed">
                 {' · '}
                 <button
                   type="button"
@@ -91,44 +114,57 @@ export function MailCard({
           type="button"
           className="btn btn-ghost btn-sm brain-chip-remove"
           aria-label={`Remove ${file.name}`}
+          aria-describedby={error ? problemId : undefined}
           disabled={disabled}
           onClick={onRemove}
         >
           <Dismiss16Regular />
         </button>
       </div>
-      {error && <p className="brain-mail-problem small">{error}</p>}
+      {error && (
+        <p id={problemId} className="brain-mail-problem small">
+          {error}
+        </p>
+      )}
       {attachments.length > 0 && (
-        <ul
-          className="brain-mail-files"
-          aria-label={`Attachments of ${subject}`}
-        >
-          {attachments.map((a) => (
-            <li
-              key={a.name}
-              className={`brain-mail-file${a.reason ? ' is-off' : ''}`}
-            >
-              <label className="brain-mail-file-row">
-                <input
-                  type="checkbox"
-                  aria-label={a.name}
-                  checked={a.ticked && !a.reason}
-                  disabled={disabled || !!a.reason}
-                  onChange={(e) => onTick(a.name, e.target.checked)}
-                />
-                <span className="brain-mail-file-name" title={a.name}>
-                  {a.name}
-                </span>
-                <span className="brain-mail-file-size">
-                  {formatBytes(a.bytes)}
-                </span>
-              </label>
-              {a.reason && (
-                <span className="brain-mail-file-reason">{a.reason}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="brain-mail-attachments">
+          <span id={`${id}-files`} className="muted small">
+            Attachments · {going} of {attachments.length} go in
+          </span>
+          <ul className="brain-mail-files" aria-labelledby={`${id}-files`}>
+            {attachments.map((a, i) => {
+              const reasonId = `${id}-reason-${i}`;
+              return (
+                <li
+                  key={a.name}
+                  className={`brain-mail-file${a.reason ? ' is-off' : ''}`}
+                >
+                  <label className="brain-mail-file-row">
+                    <input
+                      type="checkbox"
+                      aria-label={a.name}
+                      aria-describedby={a.reason ? reasonId : undefined}
+                      checked={a.ticked && !a.reason}
+                      disabled={disabled || !!a.reason}
+                      onChange={(e) => onTick(a.name, e.target.checked)}
+                    />
+                    <span className="brain-mail-file-name" title={a.name}>
+                      {a.name}
+                    </span>
+                    <span className="brain-mail-file-size">
+                      {formatBytes(a.bytes)}
+                    </span>
+                  </label>
+                  {a.reason && (
+                    <span id={reasonId} className="brain-mail-file-reason">
+                      {a.reason}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
       {file.ownNote !== null && (
         <div className="brain-chip-note">

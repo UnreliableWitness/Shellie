@@ -346,7 +346,7 @@ describe('Composer', () => {
         'brain:addFiles': () => mailOk('sources/q3.md', 2),
       });
       render(<Host />);
-      attach(file('q3.eml'));
+      attach(file('q3.eml', 'x', 900));
       const card = await screen.findByRole('group', { name: 'q3.eml' });
       expect(
         await within(card).findByText('Q3 numbers for the steering committee'),
@@ -355,10 +355,16 @@ describe('Composer', () => {
         dateStyle: 'medium',
         timeStyle: 'short',
       }).format(new Date(SENT));
+      const from = within(card).getByText('From Ann Example');
+      expect(from).toHaveAttribute(
+        'title',
+        'Ann Example <ann@customer.example>',
+      );
+      expect(from.parentElement).toHaveTextContent(
+        `From Ann Example · ${when} · 900 B · Own note`,
+      );
       expect(
-        within(card).getByText(
-          `From Ann Example <ann@customer.example> · ${when}`,
-        ),
+        within(card).getByText('Attachments · 2 of 3 go in'),
       ).toBeInTheDocument();
       expect(
         within(card).getByRole('checkbox', { name: 'q3.pdf' }),
@@ -373,6 +379,9 @@ describe('Composer', () => {
       expect(
         within(card).getByText("Pictures can't go in on their own yet"),
       ).toBeVisible();
+      expect(photo).toHaveAccessibleDescription(
+        "Pictures can't go in on their own yet",
+      );
       // A mail has no type to pick: it goes in as a mail.
       expect(within(card).queryByRole('combobox')).toBeNull();
       await userEvent.click(
@@ -414,6 +423,9 @@ describe('Composer', () => {
       const plan = await screen.findByRole('checkbox', { name: 'plan.xlsx' });
       await userEvent.click(plan);
       expect(plan).not.toBeChecked();
+      expect(
+        screen.getByText('Attachments · 1 of 3 go in'),
+      ).toBeInTheDocument();
       expect(
         screen.getByRole('button', { name: 'Add 1 mail and 2 files' }),
       ).toBeInTheDocument();
@@ -462,6 +474,14 @@ describe('Composer', () => {
           'This file is not a mail Shellie can read.',
         ),
       ).toBeInTheDocument();
+      expect(card).toHaveAccessibleDescription(
+        'This file is not a mail Shellie can read.',
+      );
+      expect(
+        within(card).getByRole('button', { name: 'Remove broken.msg' }),
+      ).toHaveAccessibleDescription(
+        'This file is not a mail Shellie can read.',
+      );
       expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
       attach(file('a.pdf'));
       await userEvent.click(
