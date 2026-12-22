@@ -487,6 +487,66 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(screen.getByRole('region', { name: 'Part api' })).toBeTruthy();
   });
 
+  it('asks before Add a part or Start a task leaves a change that is not saved: Stay keeps it, Leave goes', async () => {
+    const t = setup(
+      projectView({ repositories: [api, { ...kit, repoId: 'r-kit' }] }),
+    );
+    const a = await partOf('api');
+    const what = within(a).getByLabelText('What is api for?');
+    await userEvent.type(what, ' More.');
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
+    let ask = screen.getByRole('alertdialog');
+    expect(ask).toHaveTextContent(
+      'api has a change that is not saved. Leave it?',
+    );
+    expect(document.activeElement).toBe(
+      within(ask).getByRole('button', { name: 'Stay' }),
+    );
+    await userEvent.click(within(ask).getByRole('button', { name: 'Stay' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(t.go).not.toHaveBeenCalled();
+    expect(
+      (within(a).getByLabelText('What is api for?') as HTMLInputElement).value,
+    ).toBe('The shop backend. More.');
+
+    const k = await partOf('design-kit', { change: false });
+    await userEvent.click(
+      within(k).getByRole('button', { name: 'Start a task on design-kit' }),
+    );
+    ask = within(k).getByRole('alertdialog');
+    expect(ask).toHaveTextContent(
+      'api has a change that is not saved. Leave it?',
+    );
+    expect(t.go).not.toHaveBeenCalled();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Leave' }));
+    expect(t.go).toHaveBeenCalledWith({
+      kind: 'new-task',
+      repoId: 'r-kit',
+      connectionId: 'c1',
+    });
+  });
+
+  it('says "Your changes" when more than one thing is not saved', async () => {
+    const t = setup(projectView({ repositories: [api, kit] }));
+    await userEvent.type(
+      within(await partOf('api')).getByLabelText('What is api for?'),
+      '!',
+    );
+    await userEvent.type(
+      within(await partOf('design-kit')).getByLabelText(
+        'What is design-kit for?',
+      ),
+      '!',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
+    const ask = screen.getByRole('alertdialog');
+    expect(ask).toHaveTextContent('Your changes are not saved. Leave them?');
+    await userEvent.click(within(ask).getByRole('button', { name: 'Leave' }));
+    expect(t.go).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'add-repo' }),
+    );
+  });
+
   it('heads the map with the project’s name, and Add a part opens the add screen and comes back', async () => {
     const t = setup(projectView({ repositories: [kit, api, web] }));
     expect(

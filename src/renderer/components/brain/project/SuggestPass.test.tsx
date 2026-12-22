@@ -453,6 +453,14 @@ describe('Work out how they fit', () => {
     const pass = await screen.findByRole('region', {
       name: 'How the parts fit',
     });
+    // Folded, so the map comes up: one line opens it.
+    expect(within(pass).queryByText(/README, manifest files/)).toBeNull();
+    const fold = within(pass).getByRole('button', {
+      name: 'What it reads and costs',
+    });
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await userEvent.click(fold);
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
     expect(
       within(pass).getByText(
         /README, manifest files and top-level folders, from the folders on this computer/,
@@ -499,6 +507,9 @@ describe('Work out how they fit', () => {
         lastPass: { tokens: 120_000, costEur: 0.42 },
       },
     });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'What it reads and costs' }),
+    );
     expect(
       await screen.findByText(
         /The last one on this brain cost €0\.42 \(120k tokens\)\./,

@@ -26,13 +26,14 @@ function mount(
     ...handlers,
   });
   const go = vi.fn();
+  const onLeaveOut = vi.fn();
   useStore.setState({
     go,
     connections: [{ id: 'c1', project: 'Shop' }] as unknown as ReturnType<
       typeof useStore.getState
     >['connections'],
   });
-  const props = { connectionId: 'c1', brainId: 'b1', fetches };
+  const props = { connectionId: 'c1', brainId: 'b1', fetches, onLeaveOut };
   const view = render(<Section {...props} />);
   const section = () => screen.findByRole('region', { name: 'This computer' });
   /** Main built the report again. */
@@ -52,5 +53,15 @@ function mount(
       .map((t) => (t as { props?: Record<string, string> }).props);
   const calls = (channel: string) =>
     fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
-  return { fake, go, section, rebuilt, actions, calls, view, props };
+  return {
+    fake,
+    go,
+    onLeaveOut,
+    section,
+    rebuilt,
+    actions,
+    calls,
+    view,
+    props,
+  };
 }

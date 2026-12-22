@@ -80,11 +80,93 @@ export const linkSentence = (l: Link, nameOf: (path: string) => string) =>
   `${nameOf(l.from)} ${RELATION_PHRASE[l.relation]} ${nameOf(l.to)}`;
 
 type Box = { x: number; y: number; w: number; h: number; column: number };
+type Point = { x: number; y: number };
 
-/** The curve of a line between two cards: side to side, or around a side within one column. */
-function curve(a: Box, b: Box, last: number): string {
-  const ay = a.y + a.h / 2;
-  const by = b.y + b.h / 2;
+/** A path through `points` with rounded corners. */
+export function roundedPath(points: readonly Point[], r = 8): string {
+  const pts = points.filter(
+    (p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y,
+  );
+  let d = `M${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [p0, p, p1] = [pts[i - 1], pts[i], pts[i + 1]];
+    const din = Math.hypot(p.x - p0.x, p.y - p0.y);
+    const dout = Math.hypot(p1.x - p.x, p1.y - p.y);
+    const rr = Math.min(r, din / 2, dout / 2);
+    const before = {
+      x: p.x - ((p.x - p0.x) / din) * rr,
+      y: p.y - ((p.y - p0.y) / din) * rr,
+    };
+    const after = {
+      x: p.x + ((p1.x - p.x) / dout) * rr,
+      y: p.y + ((p1.y - p.y) / dout) * rr,
+    };
+    d += ` L${before.x} ${before.y} Q${p.x} ${p.y} ${after.x} ${after.y}`;
+  }
+  if (pts.length > 1) d += ` L${pts.at(-1)!.x} ${pts.at(-1)!.y}`;
+  return d;
+}
+
+/** Where a column's cards stand: its left and right edge, and each card's top and bottom. */
+type ColumnSpan = { left: number; right: number; rows: [number, number][] };
+
+/** The columns' spans from the measured cards, by column index. */
+function spansOf(boxes: readonly Box[]): Map<number, ColumnSpan> {
+  const spans = new Map<number, ColumnSpan>();
+  for (const b of boxes) {
+    const s = spans.get(b.column) ?? {
+      left: b.x,
+      right: b.x + b.w,
+      rows: [],
+    };
+    s.left = Math.min(s.left, b.x);
+    s.right = Math.max(s.right, b.x + b.w);
+    s.rows.push([b.y, b.y + b.h]);
+    spans.set(b.column, s);
+  }
+  return spans;
+}
+
+/** Room around a card that a line keeps free. */
+const CLEAR = 6;
+
+/**
+ * The height at which a line crosses the columns between its ends: above their cards, below them, or through a gap
+ * between two cards, whichever bends the line least.
+ */
+function crossingY(spans: ColumnSpan[], ay: number, by: number): number {
+  const rows = spans
+    .flatMap((s) => s.rows)
+    .map(([t, b]) => [t - CLEAR, b + CLEAR] as [number, number])
+    .sort((x, y) => x[0] - y[0]);
+  const merged: [number, number][] = [];
+  for (const r of rows) {
+    const last = merged.at(-1);
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([...r]);
+  }
+  if (merged.length === 0) return (ay + by) / 2;
+  const ys = [merged[0][0], merged.at(-1)![1]];
+  for (let i = 1; i < merged.length; i++)
+    ys.push((merged[i - 1][1] + merged[i][0]) / 2);
+  const cost = (y: number) => Math.abs(y - ay) + Math.abs(y - by);
+  return ys.reduce((best, y) => (cost(y) < cost(best) ? y : best));
+}
+
+/**
+ * The curve of a line between two cards: side to side, or around a side within one column. A line whose ends are
+ * not in neighbouring columns never runs under a card: it goes into the gap beside its first column, crosses the
+ * columns between above, below or between their cards, and comes down the gap beside the last one. `ay`, `by`: the
+ * heights where it leaves and reaches its cards, spread so arrows on one side of a card do not meet.
+ */
+function curve(
+  a: Box,
+  b: Box,
+  last: number,
+  spans: Map<number, ColumnSpan>,
+  ay = a.y + a.h / 2,
+  by = b.y + b.h / 2,
+): string {
   if (a.column === b.column) {
     // Out into the gap beside the column: left of the last one, right of the others.
     const left = a.column === last && last > 0;
@@ -95,8 +177,77 @@ function curve(a: Box, b: Box, last: number): string {
   const right = b.column > a.column;
   const ax = right ? a.x + a.w : a.x;
   const bx = right ? b.x : b.x + b.w;
-  const mid = (ax + bx) / 2;
-  return `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`;
+  const between: ColumnSpan[] = [];
+  for (
+    let c = Math.min(a.column, b.column) + 1;
+    c < Math.max(a.column, b.column);
+    c++
+  ) {
+    const s = spans.get(c);
+    if (s) between.push(s);
+  }
+  if (between.length === 0) {
+    const mid = (ax + bx) / 2;
+    return `M${ax} ${ay} C${mid} ${ay} ${mid} ${by} ${bx} ${by}`;
+  }
+  // The gaps beside the first and the last column crossed.
+  const first = right ? between[0] : between.at(-1)!;
+  const end = right ? between.at(-1)! : between[0];
+  const g1 = right ? (ax + first.left) / 2 : (ax + first.right) / 2;
+  const g2 = right ? (end.right + bx) / 2 : (end.left + bx) / 2;
+  const y = crossingY(between, ay, by);
+  return roundedPath([
+    { x: ax, y: ay },
+    { x: g1, y: ay },
+    { x: g1, y },
+    { x: g2, y },
+    { x: g2, y: by },
+    { x: bx, y: by },
+  ]);
+}
+
+/** The side of a card a line leaves or reaches it by, as `curve` draws it. */
+function sideOf(self: Box, other: Box, last: number): 'left' | 'right' {
+  if (self.column === other.column)
+    return self.column === last && last > 0 ? 'left' : 'right';
+  return other.column > self.column ? 'right' : 'left';
+}
+
+/**
+ * The heights where each line leaves and reaches its cards: lines on one side of a card are spread around its middle,
+ * so two arrowheads never land on one point.
+ */
+function endHeights(
+  links: readonly Link[],
+  at: Record<string, Box>,
+  last: number,
+): Map<Link, { ay: number; by: number }> {
+  const groups = new Map<string, { link: Link; end: 'a' | 'b' }[]>();
+  const add = (key: string, link: Link, end: 'a' | 'b') =>
+    groups.set(key, [...(groups.get(key) ?? []), { link, end }]);
+  for (const l of links) {
+    const a = at[l.from] ?? NO_BOX;
+    const b = at[l.to] ?? NO_BOX;
+    add(`${l.from} ${sideOf(a, b, last)}`, l, 'a');
+    add(`${l.to} ${sideOf(b, a, last)}`, l, 'b');
+  }
+  const out = new Map<Link, { ay: number; by: number }>();
+  for (const l of links)
+    out.set(l, {
+      ay: (at[l.from] ?? NO_BOX).y + (at[l.from] ?? NO_BOX).h / 2,
+      by: (at[l.to] ?? NO_BOX).y + (at[l.to] ?? NO_BOX).h / 2,
+    });
+  for (const [key, ends] of groups) {
+    if (ends.length < 2) continue;
+    const box = at[key.slice(0, key.lastIndexOf(' '))] ?? NO_BOX;
+    const step = Math.min(14, Math.max(0, box.h - 16) / (ends.length - 1));
+    ends.forEach(({ link, end }, i) => {
+      const y = box.y + box.h / 2 + (i - (ends.length - 1) / 2) * step;
+      const o = out.get(link)!;
+      out.set(link, end === 'a' ? { ...o, ay: y } : { ...o, by: y });
+    });
+  }
+  return out;
 }
 
 const NO_BOX: Box = { x: 0, y: 0, w: 0, h: 0, column: 0 };
@@ -132,6 +283,12 @@ export function PartMap({
 
   // Where each card stands in the field, measured after layout and again on each resize.
   const field = useRef<HTMLDivElement>(null);
+  // Many parts: whether more of the field is below what shows (a fade at its bottom says so).
+  const [more, setMore] = useState(false);
+  const seeMore = () => {
+    const f = field.current;
+    if (f) setMore(f.scrollTop + f.clientHeight < f.scrollHeight - 4);
+  };
   const [boxes, setBoxes] = useState<{
     w: number;
     h: number;
@@ -156,11 +313,18 @@ export function PartMap({
       const next = { w: f.scrollWidth, h: f.scrollHeight, at };
       return JSON.stringify(was) === JSON.stringify(next) ? was : next;
     });
+    seeMore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `seeMore` reads only the field
   }, []);
-  const shape = parts.map((p) => `${p.path} ${p.name} ${p.flag}`).join('|');
+  // What moves the cards: their names and flags, the column each stands in, and the lines (which decide the columns).
+  const shape = [
+    parts.map((p) => `${p.path} ${p.name} ${p.flag}`).join('|'),
+    columns.map((c) => `${c.key}:${c.paths.join(',')}`).join('|'),
+    links.map((l) => `${l.from} ${l.relation} ${l.to}`).join('|'),
+  ].join('#');
   useLayoutEffect(() => {
     measure();
-  }, [measure, shape, links.length]);
+  }, [measure, shape]);
   useLayoutEffect(() => {
     const f = field.current;
     if (!f || typeof ResizeObserver === 'undefined') return;
@@ -168,6 +332,9 @@ export function PartMap({
     watch.observe(f);
     return () => watch.disconnect();
   }, [measure]);
+
+  const spans = spansOf(Object.values(boxes.at));
+  const heights = endHeights(drawn, boxes.at, columns.length - 1);
 
   /** The arrow keys: up and down in a column, left and right to the card at about the same height beside it. */
   const move = (e: KeyboardEvent, column: number, row: number) => {
@@ -190,8 +357,10 @@ export function PartMap({
   };
 
   return (
-    <div className={`part-map${many ? ' is-many' : ''}`}>
-      <div className="part-map-field" ref={field}>
+    <div
+      className={`part-map${many ? ' is-many' : ''}${many && more ? ' has-more' : ''}`}
+    >
+      <div className="part-map-field" ref={field} onScroll={seeMore}>
         <svg
           className="part-map-lines"
           aria-hidden="true"
@@ -217,10 +386,14 @@ export function PartMap({
           </defs>
           {drawn.map((l) => {
             const on = l.from === chosen || l.to === chosen;
+            const end = heights.get(l)!;
             const d = curve(
               boxes.at[l.from] ?? NO_BOX,
               boxes.at[l.to] ?? NO_BOX,
               columns.length - 1,
+              spans,
+              end.ay,
+              end.by,
             );
             return (
               <g key={`${l.from} ${l.relation} ${l.to}`}>

@@ -476,6 +476,76 @@ describe('BrainProject: This computer', () => {
     ).toBeTruthy();
   });
 
+  it('Leave out on a failed download to-do reaches the map and the part: Left out here, no Download, the header told', async () => {
+    const user = userEvent.setup();
+    let out: string[] = [];
+    const onView = vi.fn();
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [notHere] }),
+      'brain:project:leftOut': () => out,
+      'brain:project:setLeftOut': (_b, id, o) => {
+        out = o ? [...out, id as string] : out;
+        return out;
+      },
+      'project:fetchStates': () => ({
+        [API]: { state: 'failed', reason: 'denied', message: 'Refused.' },
+      }),
+      'project:report': () => ({
+        connectionId: 'c1',
+        brainId: 'b1',
+        at: '2026-12-21T10:00:00.000Z',
+        summary: { text: '1 thing needs you.', open: true, toLookAt: true },
+        lines: [
+          {
+            id: `repo:${API}`,
+            about: 'repository',
+            repository: 'api',
+            identity: API,
+            state: 'missing',
+            text: 'api is not on this computer.',
+            fix: { kind: 'fetch', identity: API },
+          },
+        ],
+      }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        connectionId="c1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+        onView={onView}
+      />,
+    );
+    const computer = await screen.findByRole('region', {
+      name: 'This computer',
+    });
+    const todo = await within(computer).findByRole('group', {
+      name: 'Download api',
+    });
+    const map = await partMap();
+    expect(within(map).getByText('Not downloaded')).toBeTruthy();
+    onView.mockClear();
+    await user.click(
+      await within(todo).findByRole('button', {
+        name: 'Leave api out on this computer',
+      }),
+    );
+    await waitFor(() =>
+      expect(within(map).getByText('Left out here')).toBeTruthy(),
+    );
+    expect(within(map).queryByText('Not downloaded')).toBeNull();
+    expect(onView).toHaveBeenCalled();
+    const api = await partOf('api', { change: false });
+    expect(
+      within(api).queryByRole('button', { name: 'Download api' }),
+    ).toBeNull();
+    expect(callsOf(fake, 'brain:project:setLeftOut')).toEqual([
+      ['b1', API, true],
+    ]);
+  });
+
   const withBots = (fix: {
     kind: 'bots';
     expected: number;

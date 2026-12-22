@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { RelateStatus } from '../../../../shared/projectRelations';
 import { compact, eur } from '../../../format';
 import { HelpTip } from '../../ui';
@@ -22,7 +22,6 @@ export const lastPassWords = (last: RelateStatus['lastPass']): string =>
 type PassProps = {
   status: RelateStatus | null;
   running: boolean;
-  asking: boolean;
   /** A refusal of the pass's own, or why asking failed: shown as it is. */
   error: string | null;
   /** The last pass's job when it failed otherwise: shown by its reason, with its fix. */
@@ -32,7 +31,6 @@ type PassProps = {
   connectionId?: string | null;
   /** How many parts have suggestions waiting. */
   waiting: number;
-  onAsk: () => void;
   onDismissAll: () => void;
 };
 
@@ -41,7 +39,11 @@ export function SuggestButton({
   running,
   asking,
   onAsk,
-}: Pick<PassProps, 'running' | 'asking' | 'onAsk'>) {
+}: {
+  running: boolean;
+  asking: boolean;
+  onAsk: () => void;
+}) {
   return (
     <button
       type="button"
@@ -55,8 +57,8 @@ export function SuggestButton({
 }
 
 /**
- * What the suggest pass says under the map's header: that it is working, what it reads and costs, a refusal or failure,
- * and Dismiss all while suggestions wait.
+ * What the suggest pass says under the map's header: that it is working, what it reads and costs (folded behind one
+ * line, so the map comes up on a small window), a refusal or failure, and Dismiss all while suggestions wait.
  */
 export function SuggestPass({
   status,
@@ -70,24 +72,41 @@ export function SuggestPass({
 }: PassProps) {
   // Dismiss all asks once, in place.
   const [sure, setSure] = useState(false);
+  const [open, setOpen] = useState(false);
+  const foldId = useId();
   return (
-    <section
-      className="brain-project-card brain-project-relate"
-      aria-label="How the parts fit"
-    >
+    <section className="brain-project-relate" aria-label="How the parts fit">
       {running && (
         <p className="muted small" role="status">
           Working it out. Suggestions appear on the parts below.
         </p>
       )}
       {!running && <AgentSetupLine agent={agent} />}
-      <p className="muted small">{RELATE_READS}</p>
-      <p className="muted small">
-        {status && `What a pass costs: ${lastPassWords(status.lastPass)} `}
-        <HelpTip label="what the tokens and cost are made of">
-          {RELATE_COST_HELP}
-        </HelpTip>
+      <p className="small">
+        <button
+          type="button"
+          className="link"
+          aria-expanded={open}
+          aria-controls={foldId}
+          onClick={() => setOpen((v) => !v)}
+        >
+          What it reads and costs
+        </button>
       </p>
+      <div id={foldId} hidden={!open} className="brain-project-relate-fold">
+        {open && (
+          <>
+            <p className="muted small">{RELATE_READS}</p>
+            <p className="muted small">
+              {status &&
+                `What a pass costs: ${lastPassWords(status.lastPass)} `}
+              <HelpTip label="what the tokens and cost are made of">
+                {RELATE_COST_HELP}
+              </HelpTip>
+            </p>
+          </>
+        )}
+      </div>
       {error ? (
         <p className="brain-error small" role="alert">
           {error}

@@ -133,6 +133,30 @@ describe('todosOf', () => {
     ]);
   });
 
+  it("says main's refusal for a file Shellie cannot keep, not that it is missing", () => {
+    const outside = line({
+      ...apiEnv,
+      id: 'local-file:r-api:../x',
+      state: 'refused',
+      text: 'api needs ../x, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of api.',
+      fix: null,
+    });
+    const link = line({
+      ...apiEnv,
+      id: 'local-file:r-api:conf',
+      state: 'refused',
+      text: 'api needs conf, but a link is in its place and Shellie does not follow it. Remove the link.',
+      fix: null,
+    });
+    expect(todosOf([outside, link], {}).map((t) => [t.title, t.why])).toEqual([
+      ['api needs ../x', outside.text],
+      ['api needs conf', link.text],
+    ]);
+    expect(todosOf([apiEnv], {})[0].why).toBe(
+      'Shellie copies it into each task, and it is not on this computer yet.',
+    );
+  });
+
   it('orders sign-in, pages, parts, tools, commands, files, agent', () => {
     const bad = (l: ReportLine, over: Partial<ReportLine> = {}) => ({
       ...l,

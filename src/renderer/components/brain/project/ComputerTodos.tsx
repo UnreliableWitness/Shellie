@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { errorMessage } from '../../../../shared/errors';
 import type { FetchState } from '../../../../shared/projectFetch';
 import type { ReportLine } from '../../../../shared/projectReport';
 import { useStore } from '../../../store';
@@ -8,7 +7,6 @@ import { useSetup } from '../../setup/useSetup';
 import { useSetupFix } from '../../setup/useSetupFix';
 import { Loading } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
-import { setLeftOut } from './leftOut';
 import { AGAIN_FAILED, NO_REPORT, NOT_CHECKED } from './projectComputerLines';
 import { useLineFix, type FixContext } from './ProjectComputerFix';
 import { heading, restOf, todosOf, type Todo } from './projectTodos';
@@ -30,6 +28,10 @@ type Props = {
   brainId: string;
   /** The fetch queue's states of the connection's repositories, by identity. */
   fetches: Record<string, FetchState>;
+  /** Leave out on a failed download's card: the screen's editor does it, so the map and the part follow. */
+  onLeaveOut: (identity: string) => void;
+  /** The project is still being set up (the first time): a ready computer does not invite a task yet. */
+  settingUp?: boolean;
 };
 
 /**
@@ -47,7 +49,13 @@ export function ComputerTodos(props: Props) {
 const isDownload = (t: Todo) =>
   t.lines[0].about === 'repository' && t.lines[0].fix?.kind !== 'confirm-fork';
 
-function Todos({ connectionId, brainId, fetches }: Props) {
+function Todos({
+  connectionId,
+  brainId,
+  fetches,
+  onLeaveOut,
+  settingUp = false,
+}: Props) {
   const { report, failed, checking, againFailed, again } = useProjectReport(
     connectionId,
     brainId,
@@ -84,7 +92,7 @@ function Todos({ connectionId, brainId, fetches }: Props) {
       ? DOWNLOAD_LEAD
       : todos.length > 0
         ? `Do these and you can work on every part of ${name}.`
-        : title === 'This computer is ready'
+        : title === 'This computer is ready' && !settingUp
           ? `You can start a task on ${name}.`
           : null;
   const open =
@@ -96,14 +104,7 @@ function Todos({ connectionId, brainId, fetches }: Props) {
     brainId,
     fetches,
     setup: setupFix,
-    card: {
-      leaveOut: (identity) => {
-        trackBrain('project-leave-out');
-        void setLeftOut(brainId, identity, true).catch((e: unknown) =>
-          console.error('[brain] leave out failed', errorMessage(e)),
-        );
-      },
-    },
+    card: { leaveOut: onLeaveOut },
   };
   const checkAgain = () => {
     trackBrain('project-computer-again');
@@ -134,26 +135,28 @@ function Todos({ connectionId, brainId, fetches }: Props) {
             {lead && <p className="muted">{lead}</p>}
           </div>
         )}
-        {report && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            aria-expanded={open}
-            aria-controls={restId}
-            onClick={() => setShown(!open)}
-          >
-            {open ? 'Hide what was checked' : 'Show what was checked'}
-          </button>
-        )}
         {(report || failed) && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={checking}
-            onClick={checkAgain}
-          >
-            {checking ? 'Checking…' : 'Check again'}
-          </button>
+          <div className="computer-todos-actions">
+            {report && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-expanded={open}
+                aria-controls={restId}
+                onClick={() => setShown(!open)}
+              >
+                {open ? 'Hide what was checked' : 'Show what was checked'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={checking}
+              onClick={checkAgain}
+            >
+              {checking ? 'Checking…' : 'Check again'}
+            </button>
+          </div>
         )}
       </div>
       {againFailed && report && (

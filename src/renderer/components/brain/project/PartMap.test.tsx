@@ -168,6 +168,74 @@ describe('PartMap', () => {
     );
   });
 
+  it('measures the cards again when a line changes the columns, with as many lines as before', () => {
+    const two = [part('a'), part('b')];
+    const { rerender } = show(
+      two,
+      [{ from: 'a', relation: 'callsRepository', to: 'b' }],
+      'a',
+    );
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    rerender(
+      <PartMap
+        parts={two}
+        links={[{ from: 'b', relation: 'callsRepository', to: 'a' }]}
+        chosen="a"
+        onPick={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'People use these' }))
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['b']);
+    expect(measured).toHaveBeenCalled();
+    measured.mockRestore();
+  });
+
+  it('never runs a line under a card of a column between its ends, and spreads arrows that meet one side of a card', () => {
+    // Cards 150 wide in columns 200 apart, 60 high in rows 80 apart.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const column = Number(this.dataset.column ?? NaN);
+        if (Number.isNaN(column)) return new DOMRect(0, 0, 0, 0);
+        const row = [
+          ...this.parentElement!.querySelectorAll('[data-path]'),
+        ].indexOf(this);
+        return new DOMRect(column * 200, row * 80, 150, 60);
+      });
+    const { container } = show(
+      [part('web'), part('api'), part('kit', { role: 'reference' })],
+      [
+        { from: 'web', relation: 'callsRepository', to: 'api' },
+        { from: 'web', relation: 'dependsOnRepository', to: 'kit' },
+      ],
+      'web',
+    );
+    rect.mockRestore();
+    const [toApi, toKit] = [
+      ...container.querySelectorAll('path.part-map-line'),
+    ].map((l) => l.getAttribute('d')!);
+    const points = (d: string) => {
+      const n = d.match(/-?\d+(\.\d+)?/g)!.map(Number);
+      return n.flatMap((_, i) => (i % 2 ? [] : [{ x: n[i], y: n[i + 1] }]));
+    };
+    // api's card: x 200 to 350, y 0 to 60. No piece of web → kit crosses it.
+    const p = points(toKit);
+    for (let i = 1; i < p.length; i++) {
+      const [a, b] = [p[i - 1], p[i]];
+      const acrossX = Math.max(a.x, b.x) > 200 && Math.min(a.x, b.x) < 350;
+      const acrossY = Math.max(a.y, b.y) > 0 && Math.min(a.y, b.y) < 60;
+      expect(acrossX && acrossY).toBe(false);
+    }
+    // It ends on kit's left edge; both lines leave web's right edge at different heights.
+    expect(p.at(-1)).toEqual({ x: 400, y: 30 });
+    expect(points(toApi)[0].x).toBe(150);
+    expect(p[0].x).toBe(150);
+    expect(points(toApi)[0].y).not.toBe(p[0].y);
+  });
+
   it('moves between the cards with the arrow keys', async () => {
     show();
     screen.getByRole('button', { name: 'web' }).focus();

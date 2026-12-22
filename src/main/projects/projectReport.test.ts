@@ -677,7 +677,7 @@ describe('buildProjectReport', () => {
         }).d,
         CONN,
       );
-      // Pinned whole: the window's tests (ProjectComputerFix.test.tsx) use these very lines with these fetch states.
+      // Pinned whole: the window's tests (ComputerTodos.test.tsx) use these very lines with these fetch states.
       expect(line(b, `repo:${API_ID}`)).toEqual({
         id: `repo:${API_ID}`,
         about: 'repository',
@@ -2253,7 +2253,7 @@ describe('the local files a repository still needs', () => {
     expect(lines.map((l) => [l.state, l.text, l.fix])).toEqual([
       [
         'refused',
-        'api needs ../<U+202E>x, which is not inside the part, so Shellie cannot keep it. Change it in the settings of api.',
+        'api needs ../<U+202E>x, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of api.',
         null,
       ],
       [

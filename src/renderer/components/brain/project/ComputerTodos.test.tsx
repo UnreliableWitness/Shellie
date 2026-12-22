@@ -344,7 +344,12 @@ describe('ComputerTodos', () => {
   it('reads nothing without a connection', () => {
     const fake = installFakeApi({});
     const { container } = render(
-      <ComputerTodos connectionId={null} brainId="b1" fetches={{}} />,
+      <ComputerTodos
+        connectionId={null}
+        brainId="b1"
+        fetches={{}}
+        onLeaveOut={vi.fn()}
+      />,
     );
     expect(container.textContent).toBe('');
     expect(fake.calls.some((c) => c.channel === 'project:report')).toBe(false);
@@ -401,7 +406,7 @@ describe('ComputerTodos: downloads', () => {
     const user = userEvent.setup();
     const t = setupTodos(
       reportOf([pages, webFailed]),
-      { 'brain:project:setLeftOut': () => [WEB] },
+      {},
       {
         [WEB]: {
           state: 'failed',
@@ -428,10 +433,8 @@ describe('ComputerTodos: downloads', () => {
         name: 'Leave web out on this computer',
       }),
     );
-    await waitFor(() =>
-      expect(t.calls('brain:project:setLeftOut')).toEqual([['b1', WEB, true]]),
-    );
-    expect(t.actions()).toContainEqual({ action: 'project-leave-out' });
+    // The screen's editor leaves it out (BrainProject.fetch.test.tsx), so the map and the part follow.
+    expect(t.onLeaveOut).toHaveBeenCalledWith(WEB);
   });
 });
 

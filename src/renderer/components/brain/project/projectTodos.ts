@@ -134,7 +134,11 @@ export function todosOf(
         add({
           id: l.id,
           title: `${l.repository} needs ${entry}`,
-          why: 'Shellie copies it into each task, and it is not on this computer yet.',
+          // Missing: Shellie's own words. Refused (outside the repository, a link in its place): main's sentence.
+          why:
+            l.fix?.kind === 'choose-file'
+              ? 'Shellie copies it into each task, and it is not on this computer yet.'
+              : l.text,
           lines: [l],
         });
         break;

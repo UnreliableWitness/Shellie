@@ -10,6 +10,7 @@ import type {
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
+import { ConfirmBar } from '../../ui/ConfirmBar';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { lastPart } from '../guide/TeamsParts';
@@ -133,6 +134,13 @@ export function BrainProject({
   // The parts whose form was opened with Change.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const order = useRef<string[]>([]);
+  // Add a part or Start a task asked while something is not saved: where its question shows, its words and the way
+  // out. Leave goes; Stay keeps everything as it is.
+  const [leaving, setLeaving] = useState<{
+    at: string;
+    text: string;
+    go: () => void;
+  } | null>(null);
   useEffect(() => {
     if (part) {
       setChosen(part);
@@ -249,6 +257,42 @@ export function BrainProject({
       returnTo: { kind: 'brain', brainId, focus: 'project' },
     });
   };
+  /** What is not saved, as the question before leaving says it; null when nothing is. */
+  const unsavedWords = (firstTimeChanged = false): string | null => {
+    const parts = Object.keys(edits);
+    const count = parts.length + (projectEdit ? 1 : 0);
+    if (firstTimeChanged || count > 1)
+      return 'Your changes are not saved. Leave them?';
+    if (count === 0) return null;
+    const who =
+      parts.length === 1
+        ? (repositories.find((r) => r.path === parts[0])?.name ?? parts[0])
+        : (view.project.facts?.name ?? 'The project');
+    return `${who} has a change that is not saved. Leave it?`;
+  };
+  /** Runs `then` at once, or asks first (under the button at `at`) when something is not saved. */
+  const leaveThen = (
+    at: string,
+    then: () => void,
+    firstTimeChanged = false,
+  ) => {
+    const text = unsavedWords(firstTimeChanged);
+    if (!text) then();
+    else setLeaving({ at, text, go: then });
+  };
+  const askAt = (at: string) =>
+    leaving?.at === at && (
+      <ConfirmBar
+        message={leaving.text}
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        onConfirm={() => {
+          setLeaving(null);
+          leaving.go();
+        }}
+        onCancel={() => setLeaving(null)}
+      />
+    );
 
   // Nothing of the project in the brain yet: what Shellie found, ticked, and one save for all of it.
   if (isFirstTime(view) && everyDayFor !== brainId)
@@ -259,6 +303,8 @@ export function BrainProject({
           connectionId={shownOnce ? connectionId : null}
           brainId={brainId}
           fetches={fetches}
+          onLeaveOut={(id) => editor.leaveById(id, true)}
+          settingUp
         />
         <ProjectFirstTime
           view={view}
@@ -267,7 +313,8 @@ export function BrainProject({
           busy={busy !== null}
           error={problems[FIRST_TIME] ?? null}
           onSave={editor.saveAll}
-          onAddRepository={addPart}
+          onAddRepository={(changed) => leaveThen('add', addPart, changed)}
+          addAsk={askAt('add')}
           onPartByPart={() => {
             trackBrain('project-first-time-skip');
             setEveryDayFor(brainId);
@@ -479,16 +526,18 @@ export function BrainProject({
         onOpenOwnPage={() => open(r.path)}
         onStartTask={
           startable
-            ? () => {
-                trackBrain('project-start-task');
-                go({
-                  kind: 'new-task',
-                  repoId: r.repoId,
-                  ...(connectionId ? { connectionId } : {}),
-                });
-              }
+            ? () =>
+                leaveThen(`start:${r.path}`, () => {
+                  trackBrain('project-start-task');
+                  go({
+                    kind: 'new-task',
+                    repoId: r.repoId,
+                    ...(connectionId ? { connectionId } : {}),
+                  });
+                })
             : undefined
         }
+        startAsk={askAt(`start:${r.path}`)}
       />
     );
   };
@@ -503,6 +552,7 @@ export function BrainProject({
         connectionId={shownOnce ? connectionId : null}
         brainId={brainId}
         fetches={fetches}
+        onLeaveOut={(id) => editor.leaveById(id, true)}
       />
 
       <div className="brain-project-head">
@@ -519,7 +569,11 @@ export function BrainProject({
           </p>
         </div>
         <div className="actions actions-start">
-          <button type="button" className="btn btn-sm" onClick={addPart}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => leaveThen('add', addPart)}
+          >
             Add a part
           </button>
           {repositories.some((r) => r.facts) && (
@@ -531,6 +585,7 @@ export function BrainProject({
           )}
         </div>
       </div>
+      {askAt('add')}
 
       {fetchingCount(fetches) > 0 && (
         <p className="brain-project-note muted small" role="status">
@@ -544,7 +599,6 @@ export function BrainProject({
         <SuggestPass
           status={relate.status}
           running={relate.running}
-          asking={relate.asking}
           error={
             relate.error ??
             (failure && 'refusal' in failure ? failure.refusal : null)
@@ -555,7 +609,6 @@ export function BrainProject({
           agent={agent}
           connectionId={connectionId}
           waiting={relate.waiting}
-          onAsk={relate.ask}
           onDismissAll={() => relate.dismiss('all')}
         />
       )}

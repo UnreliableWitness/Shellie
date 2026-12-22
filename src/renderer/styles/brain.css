@@ -3262,11 +3262,29 @@ button.brain-reads-row:hover {
   column-gap: 44px;
   align-items: start;
 }
-/* More than twelve parts: the columns scroll as one. */
+/* More than twelve parts: the columns scroll as one, with a scrollbar that stays visible, the column headings kept in
+   view and a fade at the bottom while more is below. */
 .part-map.is-many .part-map-field {
   max-height: min(70vh, 640px);
   overflow: auto;
   padding-right: 8px;
+}
+.part-map.is-many .part-map-field::-webkit-scrollbar {
+  width: 8px;
+}
+.part-map.is-many .part-map-field::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+}
+.part-map.is-many.has-more .part-map-field {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.part-map.is-many .part-map-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 2px 0 6px;
+  background: var(--bg-card);
 }
 .part-map-lines {
   position: absolute;
@@ -3277,7 +3295,9 @@ button.brain-reads-row:hover {
 }
 .part-map-line {
   fill: none;
-  stroke: var(--line-strong);
+  /* Visible in both themes (about 3:1 on the card), quieter than the chosen part's lines. */
+  stroke: var(--muted);
+  stroke-opacity: 0.6;
   stroke-width: 1.5;
 }
 .part-map-line.is-looks {
@@ -3285,6 +3305,7 @@ button.brain-reads-row:hover {
 }
 .part-map-line.is-on {
   stroke: var(--accent);
+  stroke-opacity: 1;
   stroke-width: 2;
 }
 .part-map-hit {
@@ -3294,10 +3315,12 @@ button.brain-reads-row:hover {
   pointer-events: stroke;
 }
 .part-map-arrow path {
-  fill: var(--line-strong);
+  fill: var(--muted);
+  fill-opacity: 0.6;
 }
 .part-map-arrow.is-on path {
   fill: var(--accent);
+  fill-opacity: 1;
 }
 .part-map-column {
   display: flex;
@@ -3502,6 +3525,13 @@ button.brain-reads-row:hover {
 .part-form-roles legend {
   padding: 0 0 6px;
 }
+/* In the form the choices stand one under another, each explained on the line under its name. */
+.part-form-roles .brain-project-role {
+  flex: none;
+}
+.part-form-roles .brain-project-role .muted {
+  display: block;
+}
 .part-form-row {
   display: flex;
   flex-wrap: wrap;
@@ -3599,6 +3629,13 @@ button.brain-reads-row:hover {
   flex: 1 1 360px;
   min-width: 0;
 }
+/* Show what was checked and Check again: one group that wraps as a unit. */
+.computer-todos-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
 .computer-todos-words h2 {
   margin: 0;
   font-size: 22px;
@@ -3650,6 +3687,40 @@ button.brain-reads-row:hover {
 }
 .computer-todos-all {
   align-self: flex-start;
+}
+/* Below 900 px the to-dos are a compact list, each with its button on the right, so the map shows in the first screen. */
+@container (max-width: 900px) {
+  .computer-todos-words h2 {
+    font-size: 18px;
+    line-height: 24px;
+  }
+  .computer-todos-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .computer-todo {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 10px 16px;
+  }
+  .computer-todo > * {
+    grid-column: 1 / -1;
+  }
+  .computer-todo > .computer-todo-words {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .computer-todo > .computer-todo-action,
+  .computer-todo:not(:has(> .computer-todo-action)) > :nth-child(2):last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .computer-todo-words h3 {
+    font-size: 14px;
+    line-height: 20px;
+  }
 }
 .computer-todos-checked:not([hidden]) {
   display: grid;
@@ -3842,6 +3913,9 @@ button.brain-reads-row:hover {
 }
 .brain-project-address {
   font-family: var(--font-code);
+  /* It breaks after a "/" (PartDetail puts a break chance there), inside a piece only when one is too long. */
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .brain-project-list {
   margin: 0;
@@ -4841,4 +4915,26 @@ button.brain-reads-row:hover {
   width: auto;
   overflow: visible;
   padding: 16px 32px 24px;
+}
+
+/* The Project screen's link-like actions (Change, Open its page, No): a link that is off reads as off. */
+.brain-project .link:disabled {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+}
+/* The suggest pass's lines under the map's header: plain lines, no card, so the map comes up. */
+.brain-project-relate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.brain-project-relate p {
+  margin: 0;
+}
+.brain-project-relate-fold:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }

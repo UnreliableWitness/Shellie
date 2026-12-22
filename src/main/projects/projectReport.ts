@@ -758,7 +758,7 @@ async function localFileLines(
           state: 'refused' as const,
           text:
             state === 'outside'
-              ? `${repo.name} needs ${shown}, which is not inside the part, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
+              ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
               : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
           fix: null,
         };

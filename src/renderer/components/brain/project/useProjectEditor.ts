@@ -307,6 +307,8 @@ export type ProjectEditor = {
   loadAgainFor: (key: string) => (() => void) | undefined;
   /** Leave out (or propose or fetch again) a repository on this computer. */
   leave: (r: ProjectViewRepository, out: boolean) => void;
+  /** The same, by the repository's identity: a to-do card on top knows only that. */
+  leaveById: (identity: string, out: boolean) => void;
   /** Identities left out on this computer. */
   leftOut: Set<string>;
   /** The fetch queue's states, by identity. */
@@ -531,9 +533,7 @@ export function useProjectEditor({
     return (id && file?.repositories.find((x) => x.repository === id)) || null;
   };
 
-  const leave = (r: ProjectViewRepository, out: boolean) => {
-    const id = r.identity;
-    if (!id) return;
+  const leaveById = (id: string, out: boolean) => {
     trackBrain(out ? 'project-leave-out' : 'project-propose-again');
     void setLeftOut(brainId, id, out).then(
       (ids) => {
@@ -544,6 +544,9 @@ export function useProjectEditor({
       (e: unknown) =>
         console.error('[brain] leave out failed', errorMessage(e)),
     );
+  };
+  const leave = (r: ProjectViewRepository, out: boolean) => {
+    if (r.identity) leaveById(r.identity, out);
   };
 
   const saveAll = async (
@@ -685,7 +688,12 @@ export function useProjectEditor({
     problems,
     notes,
     editPart,
-    undoPart: (path) => setEdits((e) => without(e, path)),
+    // Cancel drops the edit and what its last save said: opened again, the form starts clean.
+    undoPart: (path) => {
+      setEdits((e) => without(e, path));
+      setProblems((p) => without(p, path));
+      setNotes((n) => without(n, path));
+    },
     savePart: (r, label) => {
       const edit = edits[r.path];
       const from = edit ?? startOf(r);
@@ -729,7 +737,11 @@ export function useProjectEditor({
         // Back to where it started: the form follows the view again.
         return changed(next, was.start) ? { ...was, draft: next } : null;
       }),
-    undoProject: () => setProjectEdit(null),
+    undoProject: () => {
+      setProjectEdit(null);
+      setProblems((p) => without(p, PROJECT));
+      setNotes((n) => without(n, PROJECT));
+    },
     saveProject: () => {
       if (!view) return;
       const from = projectEdit ?? projectStartOf(view.project);
@@ -756,6 +768,7 @@ export function useProjectEditor({
           }
         : undefined,
     leave,
+    leaveById,
     leftOut,
     fetches,
     shownOnce,

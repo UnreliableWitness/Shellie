@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useId,
   useLayoutEffect,
   useRef,
@@ -68,6 +69,7 @@ export function PartDetail({
   onOpenPage,
   onOpenOwnPage,
   onStartTask,
+  startAsk,
 }: {
   /** The part, with the name it is shown by. */
   part: ProjectViewRepository;
@@ -94,6 +96,8 @@ export function PartDetail({
   onOpenOwnPage: () => void;
   /** Absent when no task can start on it here. */
   onStartTask?: () => void;
+  /** The question asked before Start a task leaves a change that is not saved, under its button. */
+  startAsk?: ReactNode;
 }) {
   const id = useId();
   const [allPages, setAllPages] = useState(false);
@@ -160,7 +164,7 @@ export function PartDetail({
             {onChange && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="link"
                 data-change
                 onClick={() => {
                   requested.current = true;
@@ -184,6 +188,7 @@ export function PartDetail({
               >
                 Start a task on {part.name}
               </button>
+              {startAsk}
             </div>
           )}
 
@@ -246,7 +251,16 @@ export function PartDetail({
               <dt>Here</dt>
               <dd>{HERE_WORDS[part.here]}</dd>
               <dt>Address</dt>
-              <dd className="brain-project-address">{facts.address}</dd>
+              <dd className="brain-project-address">
+                {facts.address.split('/').map((piece, i, all) => (
+                  <Fragment key={i}>
+                    {piece}
+                    {i < all.length - 1 && '/'}
+                    {/* A break chance after a "/", not inside "//". */}
+                    {i < all.length - 1 && all[i + 1] !== '' && <wbr />}
+                  </Fragment>
+                ))}
+              </dd>
               <dt>Main branch</dt>
               <dd>{facts.defaultBranch}</dd>
             </dl>
@@ -276,11 +290,7 @@ export function PartDetail({
 
           {part.state !== 'proposed' && (
             <div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onOpenOwnPage}
-              >
+              <button type="button" className="link" onClick={onOpenOwnPage}>
                 Open its page
               </button>
             </div>
@@ -294,7 +304,7 @@ export function PartDetail({
         <div className="part-detail-block">
           <button
             type="button"
-            className="btn btn-ghost btn-sm part-detail-fold"
+            className="link part-detail-fold part-detail-fold"
             aria-expanded={settingsOpen}
             aria-controls={`${id}-settings`}
             onClick={() => setSettingsOpen((v) => !v)}

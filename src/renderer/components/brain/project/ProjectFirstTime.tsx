@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   trackerWords,
   type RepositoryRole,
@@ -51,6 +51,7 @@ export function ProjectFirstTime({
   error,
   onSave,
   onAddRepository,
+  addAsk,
   onPartByPart,
 }: {
   view: ProjectView;
@@ -61,7 +62,10 @@ export function ProjectFirstTime({
   /** The save's refusal, in main's words. */
   error: string | null;
   onSave: (picks: FirstTimePick[], unticked: ProjectViewRepository[]) => void;
-  onAddRepository: () => void;
+  /** Add a part, told whether a tick or a choice was changed (the screen asks before that is left). */
+  onAddRepository: (changed: boolean) => void;
+  /** The question asked before Add a part leaves the changes, under its button. */
+  addAsk?: ReactNode;
   /** The every-day screen instead: the project page alone, a repository left out or added one by one, the suggest pass. */
   onPartByPart: () => void;
 }) {
@@ -75,6 +79,12 @@ export function ProjectFirstTime({
   const roleOf = (r: ProjectViewRepository) =>
     roles[r.path] ?? r.facts?.role ?? null;
   const on = repositories.filter(isTicked);
+  // A tick or a choice that differs from what Shellie proposed.
+  const changed = repositories.some(
+    (r) =>
+      (r.path in ticks && ticks[r.path] !== !isLeftOut(r, leftOut)) ||
+      (r.path in roles && roles[r.path] !== (r.facts?.role ?? null)),
+  );
   const { blocked, hint } = firstTimeHint(
     on.map((r) => ({ name: r.name, role: roleOf(r) })),
   );
@@ -162,11 +172,12 @@ export function ProjectFirstTime({
           Something missing?{' '}
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={onAddRepository}
+            className="link"
+            onClick={() => onAddRepository(changed)}
           >
             Add a part
           </button>
+          {addAsk}
         </div>
       </div>
       <div className="brain-first-time-foot">
@@ -195,7 +206,7 @@ export function ProjectFirstTime({
       <p className="brain-first-time-skip small">
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="link"
           disabled={busy}
           onClick={onPartByPart}
         >

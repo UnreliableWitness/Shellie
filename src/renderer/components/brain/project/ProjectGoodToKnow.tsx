@@ -111,7 +111,7 @@ export function ProjectGoodToKnow({
       <div>
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="link"
           data-change-these
           onClick={onChange}
         >

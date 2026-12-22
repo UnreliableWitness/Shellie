@@ -271,6 +271,30 @@ describe('BrainProject the first time', () => {
     });
   });
 
+  it('asks before Add a part leaves changed ticks or choices', async () => {
+    const t = setup(firstView());
+    await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
+    await userEvent.click(screen.getByRole('checkbox', { name: 'web' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
+    const ask = screen.getByRole('alertdialog');
+    expect(ask).toHaveTextContent('Your changes are not saved. Leave them?');
+    expect(t.go).not.toHaveBeenCalled();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Stay' }));
+    expect(
+      (screen.getByRole('checkbox', { name: 'web' }) as HTMLInputElement)
+        .checked,
+    ).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a part' }));
+    await userEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Leave',
+      }),
+    );
+    expect(t.go).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'add-repo' }),
+    );
+  });
+
   it('drops a relation to a repository not ticked from the saved facts', async () => {
     const view = firstView({
       repositories: [
@@ -321,6 +345,15 @@ describe('BrainProject the first time', () => {
         screen.getByRole('heading', { name: 'Which code belongs to Shop?' }),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('says a ready computer without inviting a task while the project is set up', async () => {
+    setup(firstView(), { 'project:report': () => reportOf([pages, signIn]) });
+    await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
+    expect(
+      await screen.findByRole('heading', { name: 'This computer is ready' }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/start a task/)).toBeNull();
   });
 
   it('part by part: the every-day screen, the project saved alone, and Leave out without a save', async () => {

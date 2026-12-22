@@ -332,6 +332,45 @@ describe('BrainProject', () => {
     ).toBe(true);
   });
 
+  it('drops a refusal with Cancel: the form opened again shows none', async () => {
+    setup(projectView({ repositories: [viewRepo()] }), undefined, {
+      'brain:project:save': () => {
+        throw new Error('The page changed.');
+      },
+    });
+    let api = within(await card('api'));
+    await userEvent.click(
+      api.getByRole('radio', { name: /^It is an example/ }),
+    );
+    await userEvent.click(api.getByRole('button', { name: 'Save' }));
+    expect((await api.findByRole('alert')).textContent).toBe(
+      'The page changed.',
+    );
+    await userEvent.click(api.getByRole('button', { name: 'Cancel' }));
+    api = within(await card('api'));
+    expect(api.getByRole('heading', { name: 'Change api' })).toBeTruthy();
+    expect(api.queryByRole('alert')).toBeNull();
+  });
+
+  it('drops the project form’s refusal with Cancel', async () => {
+    setup(projectView({ repositories: [viewRepo()] }), undefined, {
+      'brain:project:save': () => {
+        throw new Error('The page changed.');
+      },
+    });
+    let form = await projectForm();
+    await userEvent.click(
+      within(form).getByRole('checkbox', { name: 'Scope guard' }),
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    expect((await within(form).findByRole('alert')).textContent).toBe(
+      'The page changed.',
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    form = await projectForm();
+    expect(within(form).queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the base an edit started from when the view reloads with a colleague’s change', async () => {
     let n = 0;
     const { fake } = setup(projectView(), undefined, {
