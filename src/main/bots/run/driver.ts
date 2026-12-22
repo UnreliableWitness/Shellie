@@ -230,7 +230,7 @@ function tooBig(
           r.botId === job.bot.id &&
           r.limited === true &&
           r.tokens !== 0 &&
-          jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === jobKey(job),
+          jobKey(r) === jobKey(job),
       )
   );
 }

@@ -228,9 +228,9 @@ describe('what the bots did on every computer this week', () => {
     expect(asked).toEqual([
       [
         'implementer-checked',
-        'implementer-clear',
-        'implementer-asked',
         'implementer-check-failed',
+        'implementer-asked',
+        'implementer-clear',
       ],
     ]);
     const items = week.did.filter((d) => d.kind === 'item-checked');

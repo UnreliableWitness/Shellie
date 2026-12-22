@@ -15,7 +15,7 @@ import {
 } from '../../../shared/botState';
 import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
-import { NUMBERS, wouldAsk } from '../../../shared/botImplement';
+import { isAsking, NUMBERS, wouldAsk } from '../../../shared/botImplement';
 import type {
   BotCard,
   BotRunRow,
@@ -859,11 +859,8 @@ export function implementSaid(
   const n = r.implement?.questions.length ?? 0;
   if (wouldAsk(r))
     return `It would ask ${NUMBERS[n] ?? n} ${n === 1 ? 'question' : 'questions'}`;
-  const result = r.implement?.result;
-  if (result === 'clear') return 'Clear';
-  return result === 'asked' || result === 'too-big'
-    ? 'Asked'
-    : 'Left to a person';
+  if (r.implement?.result === 'clear') return 'Clear';
+  return isAsking(r.implement) ? 'Asked' : 'Left to a person';
 }
 
 /** What became of a Brain keeper's proposal or question: "accepted by Jan Maes, 21 Dec". */

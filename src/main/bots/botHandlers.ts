@@ -67,10 +67,9 @@ import { isTriageComment } from '../../shared/botComment';
 import { wouldAsk, type ImplementResult } from '../../shared/botImplement';
 import {
   BOT_TAGS,
-  customTags,
   hasTag,
   IMPLEMENTER_TAGS,
-  KEEPER_TAGS,
+  kindTags,
   riskOf,
   sizeOf,
   tagOps,
@@ -1075,13 +1074,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : bots.find((b) => b.id === botId);
     // A run of a bot that has no page (a try of a bot that was being made) is nobody's to act on as Triage.
     if (!bot) throw new Error(BOT_REFUSALS.gone);
-    return bot.kind === 'custom'
-      ? customTags(bot.id)
-      : bot.kind === 'keeper'
-        ? KEEPER_TAGS
-        : bot.kind === 'implementer'
-          ? IMPLEMENTER_TAGS
-          : BOT_TAGS;
+    return kindTags(bot);
   };
 
   /** Try-agains under way, by project, bot and target. */
@@ -1101,8 +1094,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
    * draft of the bot said is not the bot's.
    */
   const checkedSince = (project: string, run: BotRun): boolean => {
-    const key = (r: BotRun) =>
-      jobKey({ itemId: r.itemId, repo: r.repo ?? null });
     const runs = d.store.runs(project);
     return runs
       .slice(
@@ -1114,7 +1105,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           r.implement &&
           !r.draft &&
           r.botId === run.botId &&
-          key(r) === key(run),
+          jobKey(r) === jobKey(run),
       );
   };
 
@@ -1123,9 +1114,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
    * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`).
    */
   const triesAgain = (run: BotRun, held: ReadonlySet<string>): boolean =>
-    run.kind === 'implementer' &&
-    (run.try === true ||
-      held.has(jobKey({ itemId: run.itemId, repo: run.repo ?? null })));
+    run.kind === 'implementer' && (run.try === true || held.has(jobKey(run)));
 
   /**
    * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
@@ -1136,7 +1125,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const seen = new Set<string>();
     return runs.filter((r) => {
       if (!r.implement || r.draft) return false;
-      const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+      const key = jobKey(r);
       if (seen.has(key)) return false;
       seen.add(key);
       return wouldAsk(r) && r.shadow === true && r.feedback?.right !== false;
@@ -1254,7 +1243,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             (r) =>
               r.outcome === 'posted' && !r.custom && !r.keeper && !r.implement,
           )
-          .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
+          .map((r) => jobKey(r)),
       );
       return {
         claims: recent
@@ -1288,7 +1277,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             at: i.changedDate,
             size: sizeOf(i.tags),
             risk: riskOf(i.tags),
-            ...(triagedHere.has(jobKey({ itemId: i.id, repo: i.repo ?? null }))
+            ...(triagedHere.has(jobKey({ itemId: i.id, repo: i.repo }))
               ? { mine: true as const }
               : {}),
           })),
@@ -2197,7 +2186,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         run.implement !== undefined &&
         postedHere(
           d.store.runs(project).filter((r) => r.startedAt < run.startedAt),
-        ).has(jobKey({ itemId: run.itemId, repo: run.repo ?? null }));
+        ).has(jobKey(run));
       const failures =
         run.kind === 'implementer' &&
         run.outcome === 'failed' &&

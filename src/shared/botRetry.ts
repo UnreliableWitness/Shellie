@@ -24,9 +24,7 @@ export function newerRun(
 ): string | null {
   const key = jobKey(target);
   const mine = runs.filter(
-    (r) =>
-      r.botId === target.botId &&
-      jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === key,
+    (r) => r.botId === target.botId && jobKey(r) === key,
   );
   if (mine.some((r) => r.outcome === 'posted' && r.wiki)) return NEWER_DONE;
   const last = mine.find((r) =>

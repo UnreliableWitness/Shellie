@@ -114,12 +114,8 @@ export type ClearReport = {
 };
 
 /** What an Implementer's run came to on one item. */
-export type ImplementResult = {
+export type ImplementResult = Omit<ClearReport, 'verdict' | 'dropped'> & {
   result: 'clear' | 'asked' | 'feature' | 'too-big' | 'person' | 'gave-up';
-  criteria: { text: string; from: string }[];
-  repositories: string[];
-  approach: string | null;
-  questions: { question: string; why: string; otherwise: string }[];
   /** Which round of questions this was, 1 to 3; 0 when it asked nothing. */
   round: number;
   /** The question comment is on the item. */
@@ -142,6 +138,10 @@ export type ImplementResult = {
 export const COMMENT_ONLY =
   'The comment is on the item, but its tags could not be set.';
 
+/** Whether a check came to questions: too big is asked about, like the unclear. */
+export const isAsking = (r?: Pick<ImplementResult, 'result'>): boolean =>
+  r?.result === 'asked' || r?.result === 'too-big';
+
 /** Whether a run would ask something on the item once a person posts it. */
 export const wouldAsk = (r: {
   outcome: string;
@@ -149,7 +149,7 @@ export const wouldAsk = (r: {
 }): boolean =>
   r.outcome === 'tried' &&
   // One that gave up keeps what it would have asked, and says something else.
-  (r.implement?.result === 'asked' || r.implement?.result === 'too-big');
+  isAsking(r.implement);
 
 /** A number of questions as a word: a check asks at most five. */
 export const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];

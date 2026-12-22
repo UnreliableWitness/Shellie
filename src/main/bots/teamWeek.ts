@@ -6,13 +6,7 @@ import {
 } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { blocksOf, type BotPage } from '../../shared/bots';
-import {
-  BOT_TAGS,
-  customTags,
-  IMPLEMENTER_MARKS,
-  IMPLEMENTER_TAGS,
-  KEEPER_TAGS,
-} from '../../shared/botTags';
+import { CHECK_MARKS, kindTags } from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
 import { parseMergedMark } from '../../shared/botWiki';
 import { jobKey, type BotPr } from '../../shared/botTracker';
@@ -77,7 +71,7 @@ export function isOwnDid(
     (r) =>
       r.botId === d.botId &&
       (marked ? r.outcome !== 'tried' : r.outcome === 'posted') &&
-      jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === key &&
+      jobKey(r) === key &&
       (target.version == null || r.pr?.version === target.version),
   );
 }
@@ -283,20 +277,11 @@ export async function readTeamWeek(
   });
   if (itemBots.length > 0)
     await part('work items', async () => {
-      const doneOf = (b: BotPage): string[] =>
-        b.kind === 'triage'
-          ? [BOT_TAGS.done]
-          : b.kind === 'keeper'
-            ? [KEEPER_TAGS.done]
-            : b.kind === 'implementer'
-              ? // Each is what one of its checks came to.
-                [
-                  IMPLEMENTER_TAGS.done,
-                  IMPLEMENTER_MARKS.clear,
-                  IMPLEMENTER_MARKS.asked,
-                  IMPLEMENTER_TAGS.failed,
-                ]
-              : [customTags(b.id).done];
+      const doneOf = (b: BotPage): string[] => [
+        kindTags(b).done,
+        // Each is what one of its checks came to.
+        ...(b.kind === 'implementer' ? CHECK_MARKS : []),
+      ];
       const tags = new Map(
         itemBots.flatMap((b) =>
           doneOf(b).map((tag) => [tag.toLowerCase(), b.id] as const),

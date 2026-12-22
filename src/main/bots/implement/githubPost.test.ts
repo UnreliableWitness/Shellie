@@ -126,7 +126,9 @@ function deps(token: string, off?: () => void): ImplementDeps {
     github: true,
     brain: true,
     hasTask: () => false,
-    workRepositories: async () => [{ name: 'web', here: true, place: 'web' }],
+    workRepositories: async () => [
+      { name: 'web', here: true, place: 'web', path: '/code' },
+    ],
     prepare: async () => {
       fs.mkdirSync(out, { recursive: true });
       return {

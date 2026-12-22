@@ -13,12 +13,12 @@ import type { ItemKey } from './tracker';
 export type BotTarget = { repo: string | null; itemId: number };
 
 /**
- * The key a computer keeps a target under (its failures, what it leaves alone, what a shadow bot ran on). Without a
+ * The key a computer keeps a target, or the one of a run, under (its failures, what it leaves alone, what a shadow bot ran on). Without a
  * repository it is the number as it always was, so Azure DevOps keys stay as they are; with one it is
  * `<repo>#<number>`, the form `keyOf` gives an item of a GitHub repository.
  */
-export const jobKey = (t: BotTarget): string =>
-  t.repo === null ? String(t.itemId) : `${t.repo}#${t.itemId}`;
+export const jobKey = (t: { itemId: number; repo?: string | null }): string =>
+  t.repo == null ? String(t.itemId) : `${t.repo}#${t.itemId}`;
 
 /** A target as a bot's look hands it on: the repository only where there is one, so Azure DevOps finds look as they did. */
 export type BotFound = {

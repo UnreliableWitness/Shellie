@@ -12,7 +12,7 @@ import type { BotJob, BotResult } from '../run/driver';
 import type { TriageDeps } from '../triage';
 import { clearItem, postClearTry, tryClear, type ImplementDeps } from './clear';
 import { checkProps, type ImplementEvent } from './implementTelemetry';
-import { lookTriaged } from './look';
+import { lookTriaged, type WorkRepository } from './look';
 
 /** How long a repository that was private is taken for private by the look. */
 export const PRIVATE_KEPT_MS = 10 * 60_000;
@@ -37,13 +37,6 @@ export type ImplementWiringDeps = {
   now: () => number;
   /** Counts the checks that ran (`docs/telemetry.md`). */
   event?: ImplementEvent;
-};
-
-type WorkRepository = {
-  name: string;
-  here: boolean;
-  place: string;
-  path: string;
 };
 
 /**
@@ -159,15 +152,14 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       prepare: async ({ repositories, ...o }) => {
         const brain = d.brainOf(project);
         if (!brain) throw new Error('The project has no brain');
-        const work = await workOf(project, conn);
         return prepareRun(
           { git: d.git, baseBranch: d.baseBranch },
           {
             // A folder of its own: a run takes away the repositories it does not name, and these are not Triage's.
             root: path.join(d.rootOf(project), 'implement'),
             brainDir: brain.dir,
-            repos: work
-              .filter((r) => r.here && repositories.includes(r.name))
+            repos: repositories
+              .filter((r) => r.here)
               .map((r) => ({ name: r.name, path: r.path })),
             ...o,
           },

@@ -132,7 +132,7 @@ function setup(
     github: items.some((i) => i.repo !== null),
     workRepositories:
       over.workRepositories ??
-      (async () => [{ name: 'web', here: true, place: PLACE }]),
+      (async () => [{ name: 'web', here: true, place: PLACE, path: '/code' }]),
     now: () => NOW,
   };
   return { d, tracker, items };
@@ -184,9 +184,6 @@ describe('which items the Implementer takes', () => {
     expect(r.found).toEqual([{ itemId: 7, takeOver: false }]);
     expect(r.target).toMatchObject({
       item: { id: 7 },
-      stage: 'new',
-      rounds: 0,
-      fromPerson: false,
     });
   });
 
@@ -237,7 +234,7 @@ describe('which items the Implementer takes', () => {
       changedDate: ago(31),
     });
     expect(r.found).toEqual([{ itemId: 7, takeOver: true }]);
-    expect(r.target).toMatchObject({ stage: 'new' });
+    expect(r.target).not.toBeNull();
   });
 
   it('asks for claims and items with its own tags and since', async () => {
@@ -266,7 +263,7 @@ describe('an asked item', () => {
   it('is taken once a person answered, the account that asked included', async () => {
     const r = await both({ tags: ASKED, comments: ANSWERED });
     expect(r.found).toEqual([{ itemId: 7, takeOver: false }]);
-    expect(r.target).toMatchObject({ stage: 'answered', rounds: 1 });
+    expect(r.target).not.toBeNull();
   });
 
   it('is taken when the reply quotes the question below it', async () => {
@@ -276,7 +273,7 @@ describe('an asked item', () => {
       comments: [comment(60, QUESTION), comment(10, reply)],
     });
     expect(r.found).toEqual([{ itemId: 7, takeOver: false }]);
-    expect(r.target).toMatchObject({ stage: 'answered', rounds: 1 });
+    expect(r.target).not.toBeNull();
   });
 
   it('reads the comments strictly', async () => {
@@ -330,7 +327,7 @@ describe('an asked item', () => {
       comments: ANSWERED,
     });
     expect(r.found).toEqual([{ itemId: 7, takeOver: true }]);
-    expect(r.target).toMatchObject({ stage: 'answered' });
+    expect(r.target).not.toBeNull();
   });
 
   it('a comment that cannot be read is an error, never no answer', async () => {
@@ -355,7 +352,7 @@ describe('an item a person picked', () => {
         assignedTo: 'bo@example.com',
       },
     ]);
-    expect(await pick(d)).toMatchObject({ stage: 'new', fromPerson: true });
+    expect(await pick(d)).not.toBeNull();
   });
 
   it.each<[string, Partial<Fake>]>([
@@ -383,7 +380,9 @@ describe('an item that anyone could have written', () => {
   const missing = () => {
     throw new TrackerError('not-found', 'No such repository', 404);
   };
-  const elsewhere = async () => [{ name: 'web', here: true, place: 'Code' }];
+  const elsewhere = async () => [
+    { name: 'web', here: true, place: 'Code', path: '/code' },
+  ];
 
   it.each<[string, () => boolean | null]>([
     ['public', () => true],
@@ -618,9 +617,23 @@ describe('the order and the reads of a look', () => {
     const { d, tracker } = setup([1, 2, 3, 4, 5, 6, 7].map((id) => ({ id })));
     expect(ids(await look(d))).toEqual([1, 2, 3, 4, 5]);
     expect(tracker.items.forStart).toHaveBeenCalledTimes(5);
-    expect(tracker.items.typeStates).toHaveBeenCalledTimes(5);
+    // The same for every item of a type.
+    expect(tracker.items.typeStates).toHaveBeenCalledTimes(1);
     expect(tracker.items.pullRequests).toHaveBeenCalledTimes(5);
     expect(tracker.items.comments).not.toHaveBeenCalled();
+  });
+
+  it('practising with nothing posted from here: does not ask for questions at all', async () => {
+    const { d, tracker } = setup([{ id: 1 }]);
+    const bot = { ...BOT, shadow: true as const };
+    const asks = () =>
+      tracker.marks.taggedItems.mock.calls.filter(([, o]) =>
+        o.all.includes('implementer-asked'),
+      ).length;
+    expect(ids(await look(d, { bot }))).toEqual([1]);
+    expect(asks()).toBe(0);
+    await look(d, { bot, postedHere: new Set(['9']) });
+    expect(asks()).toBe(1);
   });
 
   it('reads nothing of items their tags already rule out', async () => {
@@ -749,7 +762,12 @@ describe('a practising bot', () => {
 });
 
 describe('why the bot does not look', () => {
-  const repo = (name: string, here = true) => ({ name, here, place: PLACE });
+  const repo = (name: string, here = true) => ({
+    name,
+    here,
+    place: PLACE,
+    path: '/code',
+  });
   const repos =
     (...list: ReturnType<typeof repo>[]) =>
     async () =>

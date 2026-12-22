@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
-import { COMMENT_ONLY, wouldAsk } from '../../../shared/botImplement';
+import { COMMENT_ONLY, isAsking, wouldAsk } from '../../../shared/botImplement';
 import { hasTag, IMPLEMENTER_MARKS } from '../../../shared/botTags';
 import type {
   BotRunDetail,
@@ -89,11 +89,15 @@ function cameToNothing({ run, next }: Shown): { head: string; words?: string } {
   };
 }
 
+/** Whether the questions of the run are on the item. */
+const hasAsked = (run: BotRunDetail): boolean =>
+  isAsking(run.implement) && !wouldAsk(run);
+
 function toneOf(run: BotRunDetail): BotLine['tone'] {
   if (!run.implement) return run.outcome === 'failed' ? 'bad' : 'calm';
   if (run.implement.result === 'clear') return 'on';
   if (wouldAsk(run)) return 'calm';
-  return implementSaid(run) === 'Asked' ? 'warn' : 'bad';
+  return hasAsked(run) ? 'warn' : 'bad';
 }
 
 /** What came of the run, in words, before everything else; `children` is what can be done about it. */
@@ -261,9 +265,14 @@ function ItemTags({ item }: { item: OnItem }) {
   );
 }
 
-/** Whether the questions of the run are on the item. */
-const hasAsked = (run: BotRunDetail): boolean =>
-  run.implement !== undefined && implementSaid(run) === 'Asked';
+/** What was done and when: at its end for a check that has one, at its start otherwise. */
+function whenOf(run: BotRunDetail): string {
+  if (run.outcome !== 'posted' && run.outcome !== 'tried')
+    return `Started ${whenWords(run.startedAt)}`;
+  const tried = run.shadow ? 'Practised' : 'Tried';
+  const did = run.outcome === 'posted' ? 'Checked' : tried;
+  return `${did} ${whenWords(run.endedAt ?? run.startedAt)}`;
+}
 
 /** Where Try again is offered; questions that can be posted have a button of their own. */
 const canTryAgain = ({ run, newer }: BotRunView): boolean =>
@@ -394,15 +403,7 @@ export function ImplementResult({
         <Refused why={again.error} />
         <p className="muted small bot-where">
           {[
-            `${
-              run.outcome === 'posted'
-                ? 'Checked'
-                : run.outcome !== 'tried'
-                  ? 'Started'
-                  : run.shadow
-                    ? 'Practised'
-                    : 'Tried'
-            } ${whenWords(run.outcome === 'posted' || run.outcome === 'tried' ? (run.endedAt ?? run.startedAt) : run.startedAt)} on this computer`,
+            `${whenOf(run)} on this computer`,
             botModelLabel(run.model),
             run.endedAt ? duration(run.startedAt, run.endedAt) : null,
           ]
