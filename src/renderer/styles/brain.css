@@ -3217,14 +3217,6 @@ button.brain-reads-row:hover {
   gap: 16px;
   min-width: 0;
 }
-@container (min-width: 680px) {
-  .brain-project-split {
-    display: grid;
-    /* On a wide window the room goes to the chosen part. */
-    grid-template-columns: minmax(0, 760px) minmax(300px, 1fr);
-    align-items: start;
-  }
-}
 .brain-project-map,
 .part-detail {
   display: flex;
@@ -3295,18 +3287,11 @@ button.brain-reads-row:hover {
 }
 .part-map-line {
   fill: none;
-  /* Visible in both themes (about 3:1 on the card), quieter than the chosen part's lines. */
-  stroke: var(--muted);
-  stroke-opacity: 0.6;
-  stroke-width: 1.5;
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 .part-map-line.is-looks {
   stroke-dasharray: 6 5;
-}
-.part-map-line.is-on {
-  stroke: var(--accent);
-  stroke-opacity: 1;
-  stroke-width: 2;
 }
 .part-map-hit {
   fill: none;
@@ -3315,12 +3300,7 @@ button.brain-reads-row:hover {
   pointer-events: stroke;
 }
 .part-map-arrow path {
-  fill: var(--muted);
-  fill-opacity: 0.6;
-}
-.part-map-arrow.is-on path {
   fill: var(--accent);
-  fill-opacity: 1;
 }
 .part-map-column {
   display: flex;
@@ -3350,6 +3330,15 @@ button.brain-reads-row:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: opacity 0.15s;
+}
+.part-map-card.is-dim {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .part-map-card {
+    transition: none;
+  }
 }
 .part-map-card:hover {
   background: var(--bg-hover);
@@ -3378,7 +3367,8 @@ button.brain-reads-row:hover {
   flex: none;
 }
 .part-map-line-words,
-.part-map-flag {
+.part-map-flag,
+.part-map-tag {
   max-width: 100%;
   overflow: hidden;
   font-size: 12px;
@@ -3386,7 +3376,16 @@ button.brain-reads-row:hover {
   white-space: nowrap;
 }
 .part-map-line-words {
+  display: -webkit-box;
   color: var(--muted);
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.part-map-tag {
+  color: var(--accent);
+  font-weight: 600;
 }
 .part-map-flag,
 .part-detail-flag {

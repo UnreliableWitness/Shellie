@@ -180,7 +180,9 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(said('mobile')).toHaveAccessibleDescription(
       'Nothing written down yet. Found on this computer',
     );
-    expect(said('api')).toHaveAccessibleDescription('The shop backend.');
+    expect(said('api')).toHaveAccessibleDescription(
+      'The shop backend. web gets its data from it',
+    );
 
     const form = within(await partOf('api'));
     await userEvent.click(

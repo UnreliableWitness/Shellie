@@ -24,7 +24,7 @@ export type MapPart = {
   flag: string | null;
 };
 
-/** Above this many parts the columns scroll as one, and only the chosen part's lines are drawn. */
+/** Above this many parts the columns scroll as one. */
 export const MANY_PARTS = 12;
 
 /** A line that only looks at the other part is dashed; one it needs to work is solid. */
@@ -74,6 +74,45 @@ export const mapOrder = (
   parts: readonly MapPart[],
   links: readonly Link[],
 ): string[] => columnsOf(parts, links).flatMap((c) => c.paths);
+
+/**
+ * The lines drawn for the chosen part: those that touch it, one per pair of parts. Of two relations between a pair
+ * the one that is not a looks one wins (so the line is solid), else the first.
+ */
+export function pairLinks(
+  links: readonly Link[],
+  chosen: string | null,
+): Link[] {
+  if (chosen === null) return [];
+  const byPair = new Map<string, Link>();
+  for (const l of links) {
+    if (l.from !== chosen && l.to !== chosen) continue;
+    const key = [l.from, l.to].sort().join('\n');
+    const was = byPair.get(key);
+    if (!was || (LOOKS.has(was.relation) && !LOOKS.has(l.relation)))
+      byPair.set(key, l);
+  }
+  return [...byPair.values()];
+}
+
+/** How a part relates to the chosen one, in words ("web gets its data from it"), or null when it does not. */
+export function relationTag(
+  links: readonly Link[],
+  chosen: string | null,
+  path: string,
+  nameOf: (path: string) => string,
+): string | null {
+  if (chosen === null || path === chosen) return null;
+  const link = pairLinks(
+    links.filter((l) => l.from === path || l.to === path),
+    chosen,
+  )[0];
+  if (!link) return null;
+  const phrase = RELATION_PHRASE[link.relation];
+  return link.from === chosen
+    ? `${nameOf(chosen)} ${phrase} it`
+    : `It ${phrase} ${nameOf(chosen)}`;
+}
 
 /** A line in words: "web gets its data from api". */
 export const linkSentence = (l: Link, nameOf: (path: string) => string) =>
@@ -257,7 +296,7 @@ const NO_BOX: Box = { x: 0, y: 0, w: 0, h: 0, column: 0 };
  * these, these do the work behind them, we look things up in these. Each card is a button that chooses the part; the
  * arrow keys move between them. Lines join parts that relate: solid when one needs the other to work, dashed when it
  * only looks at it, the words on hover and, for a screen reader, as a list of sentences. More than twelve parts: the
- * columns scroll as one and only the chosen part's lines are drawn.
+ * columns scroll as one. Only the chosen part's lines are drawn, one per pair, and the cards related to it say how.
  */
 export function PartMap({
   parts,
@@ -277,9 +316,7 @@ export function PartMap({
   const cut = cardTitles(parts.map((p) => p.name));
   const titles = new Map(parts.map((p, i) => [p.path, cut[i]]));
   const many = parts.length > MANY_PARTS;
-  const drawn = many
-    ? links.filter((l) => l.from === chosen || l.to === chosen)
-    : links;
+  const drawn = pairLinks(links, chosen);
 
   // Where each card stands in the field, measured after layout and again on each resize.
   const field = useRef<HTMLDivElement>(null);
@@ -368,24 +405,20 @@ export function PartMap({
           height={boxes.h}
         >
           <defs>
-            {['', 'on'].map((k) => (
-              <marker
-                key={k}
-                id={`${id}-arrow${k}`}
-                className={`part-map-arrow${k ? ' is-on' : ''}`}
-                viewBox="0 0 10 10"
-                refX="9"
-                refY="5"
-                markerWidth="7"
-                markerHeight="7"
-                orient="auto-start-reverse"
-              >
-                <path d="M0 0 L10 5 L0 10 z" />
-              </marker>
-            ))}
+            <marker
+              id={`${id}-arrowon`}
+              className="part-map-arrow"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M0 0 L10 5 L0 10 z" />
+            </marker>
           </defs>
           {drawn.map((l) => {
-            const on = l.from === chosen || l.to === chosen;
             const end = heights.get(l)!;
             const d = curve(
               boxes.at[l.from] ?? NO_BOX,
@@ -399,9 +432,9 @@ export function PartMap({
               <g key={`${l.from} ${l.relation} ${l.to}`}>
                 <title>{linkSentence(l, nameOf)}</title>
                 <path
-                  className={`part-map-line${LOOKS.has(l.relation) ? ' is-looks' : ''}${on ? ' is-on' : ''}`}
+                  className={`part-map-line${LOOKS.has(l.relation) ? ' is-looks' : ''} is-on`}
                   d={d}
-                  markerEnd={`url(#${id}-arrow${on ? 'on' : ''})`}
+                  markerEnd={`url(#${id}-arrowon)`}
                 />
                 <path className="part-map-hit" d={d} />
               </g>
@@ -422,17 +455,23 @@ export function PartMap({
               const p = byPath.get(path)!;
               const title = titles.get(path)!;
               const words = `${id}-${ci}-${ri}`;
+              const tag = relationTag(links, chosen, path, nameOf);
+              const dim = chosen !== null && path !== chosen && tag === null;
               return (
                 <button
                   key={path}
                   type="button"
-                  className="part-map-card"
+                  className={`part-map-card${dim ? ' is-dim' : ''}`}
                   data-path={path}
                   data-column={ci}
                   aria-label={p.name}
-                  aria-describedby={
-                    p.flag ? `${words}-line ${words}-flag` : `${words}-line`
-                  }
+                  aria-describedby={[
+                    `${words}-line`,
+                    tag && `${words}-tag`,
+                    p.flag && `${words}-flag`,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   aria-pressed={path === chosen}
                   title={p.name}
                   onClick={() => onPick(path)}
@@ -445,6 +484,11 @@ export function PartMap({
                   <span id={`${words}-line`} className="part-map-line-words">
                     {p.line}
                   </span>
+                  {tag && (
+                    <span id={`${words}-tag`} className="part-map-tag">
+                      {tag}
+                    </span>
+                  )}
                   {p.flag && (
                     <span id={`${words}-flag`} className="part-map-flag">
                       {p.flag}
@@ -474,6 +518,7 @@ export function PartMap({
               <span className="part-map-swatch is-looks" />
               only looks at it
             </span>
+            <span>Lines show for the chosen part only.</span>
           </div>
         </>
       ) : (
