@@ -41,4 +41,30 @@ describe('useLiveQuery', () => {
     await act(async () => pending[0]('old'));
     expect(result.current.value).toBe('new');
   });
+
+  it('changes during a slow read give one more read after it, not one each', async () => {
+    const pending: ((v: string) => void)[] = [];
+    let changed: () => void = () => undefined;
+    const { result } = renderHook(() =>
+      useLiveQuery(
+        () => new Promise<string>((resolve) => pending.push(resolve)),
+        (r) => {
+          changed = r;
+          return () => undefined;
+        },
+        [],
+      ),
+    );
+    act(() => {
+      changed();
+      changed();
+      changed();
+    });
+    expect(pending).toHaveLength(1);
+    await act(async () => pending[0]('before'));
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1]('after'));
+    expect(result.current.value).toBe('after');
+    expect(pending).toHaveLength(2);
+  });
 });

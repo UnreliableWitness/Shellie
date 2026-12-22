@@ -233,6 +233,7 @@ export async function scanProject(
     }
   };
   const walk = async (rel: string, depth: number): Promise<void> => {
+    const below: Promise<void>[] = [];
     for (const e of await read(path.join(worktree, rel))) {
       const name = rel ? path.join(rel, e.name) : e.name;
       if (e.isFile()) {
@@ -244,8 +245,9 @@ export async function scanProject(
         !e.name.startsWith('.') &&
         !SKIP.has(e.name.toLowerCase())
       )
-        await walk(name, depth + 1);
+        below.push(walk(name, depth + 1));
     }
+    await Promise.all(below);
   };
   await walk('', 0);
   const solutions = byDepth.flatMap((xs) => xs.sort());

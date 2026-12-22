@@ -7,10 +7,13 @@ import type {
 } from '../../shared/secrets';
 import type { GitClient } from '../services/GitClient';
 import { isInside, toRel } from '../paths';
-import { discoverSecrets } from './discover';
+import { mapLimit } from '../async';
+import { discoverSecrets, trackedIn } from './discover';
 import { replaceFile } from './replaceFile';
 import { type StripKind, strippableKind, stripKeys } from './inject';
 import type { SecretStore } from './SecretStore';
+
+export { trackedIn };
 
 type StatusDeps = {
   repoId: string;
@@ -25,19 +28,6 @@ type StatusDeps = {
   /** Open (not done) tasks' worktrees of this repo. */
   worktrees: { taskId: string; worktreePath: string }[];
 };
-
-/** The files git tracks under `root`; null when git cannot say (never an empty set: that would read as "none"). */
-export async function trackedIn(
-  git: GitClient,
-  root: string,
-): Promise<Set<string> | null> {
-  try {
-    const out = await git.run(root, ['ls-files', '-z']);
-    return new Set(out.split('\0').filter(Boolean));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Visits the copied files under `root` that are not tracked, with their repo-relative path (`/`). A file or folder
@@ -169,6 +159,9 @@ export async function cleanAll(
   return cleaned;
 }
 
+/** How many worktrees are looked at at once: each is a git process. */
+const WORKTREES_AT_ONCE = 4;
+
 /** The open tasks whose worktree copy still holds a stored key (a worktree git cannot read is not reported). */
 async function dirtyWorktrees(
   worktrees: StatusDeps['worktrees'],
@@ -176,21 +169,20 @@ async function dirtyWorktrees(
   names: string[],
   git: GitClient,
 ): Promise<{ taskIds: string[]; unchecked: boolean }> {
-  const out: string[] = [];
-  let unchecked = false;
-  for (const w of worktrees) {
+  // Each asks git once and waits on no other one.
+  const dirty = await mapLimit(worktrees, WORKTREES_AT_ONCE, async (w) => {
     const tracked = await trackedIn(git, w.worktreePath);
-    if (!tracked) {
-      unchecked = true;
-      continue;
-    }
-    if (
-      (await holding(w.worktreePath, copy, names, tracked)).files.length > 0 &&
-      !out.includes(w.taskId)
-    )
-      out.push(w.taskId);
-  }
-  return { taskIds: out, unchecked };
+    return (
+      tracked &&
+      (await holding(w.worktreePath, copy, names, tracked)).files.length > 0
+    );
+  });
+  return {
+    taskIds: [
+      ...new Set(worktrees.filter((_, i) => dirty[i]).map((w) => w.taskId)),
+    ],
+    unchecked: dirty.includes(null),
+  };
 }
 
 /** The distinct names of every value stored for a repo (its own and All repositories). */
@@ -210,6 +202,10 @@ export async function computeStatus(deps: StatusDeps): Promise<SecretsStatus> {
   const values = new Set(stored.map((v) => v.value));
   const reasons: SecretsReason[] = [];
 
+  // The worktrees are looked at while the repository is: they do not wait on it.
+  const dirtyRead = dirtyWorktrees(deps.worktrees, deps.copy, names, deps.git);
+  // Handled where it is awaited; this only stops a failure meanwhile counting as unhandled.
+  dirtyRead.catch(() => undefined);
   const tracked = await trackedIn(deps.git, deps.repoPath);
   let unchecked = tracked === null;
   if (tracked) {
@@ -227,6 +223,7 @@ export async function computeStatus(deps: StatusDeps): Promise<SecretsStatus> {
   const found = await discoverSecrets(deps.repoPath, {
     git: deps.git,
     userSecretsDir: deps.userSecretsDir,
+    tracked: tracked ?? new Set(),
   }).catch(() => null);
   if (!found) unchecked = true;
   const committed = [
@@ -238,12 +235,7 @@ export async function computeStatus(deps: StatusDeps): Promise<SecretsStatus> {
   ];
   if (committed.length > 0) reasons.push({ kind: 'tracked', files: committed });
 
-  const dirty = await dirtyWorktrees(
-    deps.worktrees,
-    deps.copy,
-    names,
-    deps.git,
-  );
+  const dirty = await dirtyRead;
   if (dirty.taskIds.length > 0)
     reasons.push({ kind: 'worktrees', taskIds: dirty.taskIds });
   if (dirty.unchecked) unchecked = true;

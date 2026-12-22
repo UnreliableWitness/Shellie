@@ -21,13 +21,13 @@ import { setCommitIdentity } from '../brain/share/keeper';
 import type { GitClient } from '../services/GitClient';
 import { BOT_REFUSALS } from '../../shared/botView';
 import { compareNames } from '../../shared/text';
+import { BOTS_DIR, committedBots, type Committed } from './committed';
 
 /**
  * A project's bots live in its brain: one page per bot in `bots/`, so every colleague's Shellie has the same bots
  * and a change travels with the brain. Pages are read as committed (`HEAD`), never from the folder: a brain job's
  * agent may write in the folder, but its commits never take `bots/`, so nothing an agent left there can become a job.
  */
-const BOTS_DIR = 'bots';
 export const RUNNERS_FILE = 'brain/bots.json';
 
 const RunnersSchema = z.object({
@@ -52,46 +52,30 @@ export async function listBots(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<BotPageRead[]> {
-  return (await listBotsChecked(git, brainDir)).read;
+  return pagesIn(await committedBots(git, brainDir)).read;
 }
 
-/** `listBots`, and whether any git call failed: a failure shows as no bots or an 'unreadable' page. */
-async function listBotsChecked(
-  git: Pick<GitClient, 'run'>,
-  brainDir: string,
-): Promise<{ read: BotPageRead[]; failed: boolean }> {
-  let failed = false;
-  const names = await git
-    .run(brainDir, [
-      ...LITERAL,
-      'ls-tree',
-      '--name-only',
-      'HEAD',
-      `${BOTS_DIR}/`,
-    ])
-    .catch(() => {
-      failed = true;
-      return '';
-    });
-  const out: BotPageRead[] = [];
-  for (const file of names.split('\n').filter((n) => n.endsWith('.md'))) {
+/** The bot pages among the committed files, and whether any git call failed: no bots then, or an 'unreadable' page. */
+function pagesIn({ files }: Committed): {
+  read: BotPageRead[];
+  failed: boolean;
+} {
+  let failed = files === null;
+  const read: BotPageRead[] = [];
+  for (const [file, { text }] of files ?? []) {
+    if (!file.startsWith(`${BOTS_DIR}/`)) continue;
     const id = path.posix.basename(file, '.md');
-    const text = await git
-      .run(brainDir, [...LITERAL, 'show', `HEAD:${file}`])
-      .catch(() => {
-        failed = true;
-        return null;
-      });
-    out.push(
+    if (text === null) failed = true;
+    read.push(
       text === null
         ? { ok: false, id, reason: 'unreadable' }
         : parseBotPage(id, text),
     );
   }
-  out.sort((a, b) =>
+  read.sort((a, b) =>
     (a.ok ? a.bot.id : a.id).localeCompare(b.ok ? b.bot.id : b.id),
   );
-  return { read: out, failed };
+  return { read, failed };
 }
 
 export type BotPages = {
@@ -102,31 +86,27 @@ export type BotPages = {
   failed?: true;
 };
 
-/** Per brain, the pages as last read and the HEAD they were read at. */
-const readAt = new Map<string, { sha: string; pages: BotPages }>();
+/** The pages of each read of the brain (`committedBots` keeps one per brain), parsed once. */
+const parsed = new WeakMap<Committed, BotPages>();
 
 /**
  * The brain's bot pages, split into the ones that can run and the broken ones. Read once per HEAD: the scheduler's
- * every minute and each screen cost one `rev-parse` while nothing was committed. Callers must not change the result.
+ * every minute and each screen start no git while nothing was committed. Callers must not change the result.
  */
 export async function readBotPages(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<BotPages> {
-  const sha = await git
-    .run(brainDir, ['rev-parse', '--verify', '-q', 'HEAD'])
-    .then((out) => out.trim())
-    .catch(() => '');
-  const kept = readAt.get(brainDir);
-  if (sha !== '' && kept?.sha === sha) return kept.pages;
-  const { read, failed } = await listBotsChecked(git, brainDir);
+  const committed = await committedBots(git, brainDir);
+  const have = parsed.get(committed);
+  if (have) return have;
+  const { read, failed } = pagesIn(committed);
   const pages: BotPages = {
     bots: read.flatMap((p) => (p.ok ? [p.bot] : [])),
     broken: read.flatMap((p) => (p.ok ? [] : [{ id: p.id, reason: p.reason }])),
     ...(failed ? { failed } : {}),
   };
-  if (sha === '' || failed) readAt.delete(brainDir);
-  else readAt.set(brainDir, { sha, pages });
+  parsed.set(committed, pages);
   return pages;
 }
 

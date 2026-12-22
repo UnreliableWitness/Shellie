@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BudgetRecord } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { Connection, Repo, Task } from '../../shared/types';
@@ -794,5 +794,57 @@ describe('bot records', () => {
       }),
     ).toBe(false);
     expect(raises({ level: 'none' }, b)).toBe(true);
+  });
+
+  it('compares a folder with the repos, brains and worktrees once, however many records name it', () => {
+    const t = task({ id: 't1', worktreePath: '/src/web.worktrees/t1' });
+    const ctx = attributionContext(
+      [t],
+      repos,
+      connections,
+      () => [],
+      [{ id: 'b1', organization: 'o', project: 'p', path: '/brains/b1' }],
+      '/dreams',
+    );
+    const resolve = vi.spyOn(path, 'resolve');
+    try {
+      const all = (n: number) =>
+        Array.from({ length: n }, (_, i) =>
+          attribute(rec({ id: `cc:${i}`, cwd: '/src/web/app' }), ctx),
+        );
+      const [first] = all(1);
+      expect(first).toMatchObject({ level: 'repo', repo: 'web' });
+      const once = resolve.mock.calls.length;
+      expect(once).toBeGreaterThan(0);
+      expect(all(50)).toEqual(Array.from({ length: 50 }, () => first));
+      expect(resolve.mock.calls.length).toBe(once);
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
+  it('a remembered folder still goes by the time of each record', () => {
+    const during = '2026-10-12T10:00:00.000Z';
+    const after = '2026-10-20T10:00:00.000Z';
+    const outer = task({
+      id: 'outer',
+      worktreePath: '/wt/a',
+      openPeriods: [{ start: '2026-10-01T00:00:00.000Z', end: null }],
+    });
+    const inner = task({
+      id: 'inner',
+      worktreePath: '/wt/a/b',
+      openPeriods: [
+        { start: '2026-10-10T00:00:00.000Z', end: '2026-10-15T00:00:00.000Z' },
+      ],
+    });
+    const ctx = attributionContext([outer, inner], repos, connections);
+    const at = (when: string) =>
+      attribute(rec({ tool: 'opencode', cwd: '/wt/a/b/src', at: when }), ctx);
+    expect(at(during)).toMatchObject({ taskId: 'inner' });
+    expect(at(after)).toMatchObject({ taskId: 'outer' });
+    expect(at(during)).toMatchObject({ taskId: 'inner' });
+    // Before either was open: no task, so the repo whose worktree it is.
+    expect(at('2026-09-01T10:00:00.000Z')).toMatchObject({ level: 'repo' });
   });
 });

@@ -168,7 +168,6 @@ export function BrainScreen({
   const [menuOpen, setMenuOpen] = useState(false);
   const [moreButton, setMoreButton] = useState<HTMLButtonElement | null>(null);
   const since = useLastOpened(brainId);
-  const pages = useBrainPages(brainId);
   const { conflicts } = useBrainConflicts(brainId);
   // The map is asked only while the Ontology view is shown; the status (no page read) for a brain whose skills follow
   // the ontology: the navigation marks a waiting proposal, Health lists what tagging was unsure about and Take back.
@@ -191,6 +190,7 @@ export function BrainScreen({
   // open page survives a look elsewhere. A page asked for (`openRequest`) chooses Read, so it is made with it.
   const [readOpened, setReadOpened] = useState(view === 'read');
   if (view === 'read' && !readOpened) setReadOpened(true);
+  const pages = useBrainPages(brainId, view === 'read');
   /** Counts the times Mod+L asked for the cursor in Home's box. */
   const [homeAsk, setHomeAsk] = useState(0);
   /** Home's answers or history, as the route, Mod+L or the arrived chip asks; another `n` again. */
@@ -246,7 +246,11 @@ export function BrainScreen({
   }, [shareEnded]);
   // The join link of a shared brain, shown in a card to copy; null while closed.
   const [joinLink, setJoinLink] = useState<string | null>(null);
-  const activity = useBrainActivity(brainId);
+  // Home shows the history. In a shared brain the header says what colleagues brought, whatever view is in front.
+  const activity = useBrainActivity(
+    brainId,
+    view === 'home' || brain?.sharing != null,
+  );
   // The entries that were new when History was opened: they stay marked while it is looked at.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const titles = useMemo(

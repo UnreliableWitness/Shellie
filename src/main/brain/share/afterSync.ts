@@ -14,6 +14,7 @@ import { readState } from '../state';
 import type { SyncRunner } from './BrainSync';
 import { readShared } from './files';
 import { factsFromShared, isAutomatic } from './keeper';
+import { trackedStamp } from './onDisk';
 
 type AfterSyncDeps = {
   brains: BrainStore;
@@ -110,15 +111,7 @@ export async function pickUpUncaptured(
   if (!b || !d.installId || !isAutomatic(b, d.installId)) return;
   const { state } = await readState(dir);
   if (!state) return;
-  const raw = ['-c', 'core.quotepath=off'];
-  const files = (
-    await d.git.run(dir, [...raw, 'ls-files', '-z', '--', 'sources'])
-  )
-    .split('\0')
-    .filter(
-      (p) =>
-        p.endsWith('.md') && !p.startsWith('sources/wiki/') && !isAzureFile(p),
-    );
+  const files = await sourcesOf(d.git, dir);
   const runner = d.runner();
   const jobs = runner.jobs(id);
   const waiting = files.filter(
@@ -138,8 +131,57 @@ export async function pickUpUncaptured(
   }
 }
 
-/** The time (milliseconds) of the newest commit that touched each path under sources/, from one `git log`. */
+/** Per brain folder, the sources git tracked and their last commits, with the HEAD and index they were read at. */
+const known = new Map<
+  string,
+  {
+    sources?: { at: string; files: string[] };
+    times?: { head: string; times: Map<string, number> };
+  }
+>();
+const knownOf = (dir: string) => {
+  const kept = known.get(dir) ?? {};
+  known.set(dir, kept);
+  return kept;
+};
+
+/** The tracked sources a capture can be for; git is asked again only when HEAD or the index changed. */
+async function sourcesOf(git: GitClient, dir: string): Promise<string[]> {
+  const kept = knownOf(dir);
+  // before git: a change meanwhile makes the next look ask again
+  const stamp = await trackedStamp(dir);
+  const at = stamp && `${stamp.head} ${stamp.index}`;
+  if (at && kept.sources?.at === at) return kept.sources.files;
+  const raw = ['-c', 'core.quotepath=off'];
+  const files = (
+    await git.run(dir, [...raw, 'ls-files', '-z', '--', 'sources'])
+  )
+    .split('\0')
+    .filter(
+      (p) =>
+        p.endsWith('.md') && !p.startsWith('sources/wiki/') && !isAzureFile(p),
+    );
+  if (at) kept.sources = { at, files };
+  else delete kept.sources;
+  return files;
+}
+
+/** `readCommitTimes`, read again only when HEAD moved: the log goes through the whole history. */
 async function lastCommitTimes(
+  git: GitClient,
+  dir: string,
+): Promise<Map<string, number>> {
+  const kept = knownOf(dir);
+  const head = (await trackedStamp(dir))?.head;
+  if (head && kept.times?.head === head) return kept.times.times;
+  const times = await readCommitTimes(git, dir);
+  if (head) kept.times = { head, times };
+  else delete kept.times;
+  return times;
+}
+
+/** The time (milliseconds) of the newest commit that touched each path under sources/, from one `git log`. */
+async function readCommitTimes(
   git: GitClient,
   dir: string,
 ): Promise<Map<string, number>> {

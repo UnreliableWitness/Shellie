@@ -209,4 +209,30 @@ describe('ClaudeTranscriptReader', () => {
     const r = await new ClaudeTranscriptReader('/no/such/dir').read({});
     expect(r).toEqual({ records: [], cursors: {}, found: false });
   });
+
+  it('two readers that start together ask for each file once, and a later pass sees what was written since', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'ct-'));
+    mkdirSync(path.join(root, 'proj'));
+    const file = path.join(root, 'proj', 'a.jsonl');
+    writeFileSync(file, `${line({ id: 'a' })}\n`);
+    const [budget, ledger] = [
+      new ClaudeTranscriptReader(root),
+      new ClaudeTranscriptReader(root),
+    ];
+    const stat = vi.spyOn(fsp, 'stat');
+    try {
+      const both = await Promise.all([budget.read({}), ledger.read({})]);
+      expect(both.map((r) => r.records.map((x) => x.id))).toEqual([
+        ['cc:a'],
+        ['cc:a'],
+      ]);
+      expect(stat).toHaveBeenCalledTimes(1);
+      appendFileSync(file, `${line({ id: 'b' })}\n`);
+      const next = await ledger.read(both[1].cursors);
+      expect(next.records.map((x) => x.id)).toEqual(['cc:b']);
+      expect(stat).toHaveBeenCalledTimes(2);
+    } finally {
+      stat.mockRestore();
+    }
+  });
 });

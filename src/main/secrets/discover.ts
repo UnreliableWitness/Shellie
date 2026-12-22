@@ -56,6 +56,19 @@ export function fileEnvironment(file: string): Environment | null {
   return null;
 }
 
+/** The files git tracks under `root`; null when git cannot say (never an empty set: that would read as "none"). */
+export async function trackedIn(
+  git: GitClient,
+  root: string,
+): Promise<Set<string> | null> {
+  try {
+    const out = await git.run(root, ['ls-files', '-z']);
+    return new Set(out.split('\0').filter(Boolean));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Looks in the known places at the repo's root and up to two folders down, plus .NET user secrets. Never reads
  * outside the repo except the user-secrets folder, never shell profiles.
@@ -68,7 +81,12 @@ export type DiscoveredFile = {
 
 export async function discoverSecrets(
   repoPath: string,
-  deps: { git: GitClient; userSecretsDir: (id: string) => string | null },
+  deps: {
+    git: GitClient;
+    userSecretsDir: (id: string) => string | null;
+    /** The files git tracks in the repo, when the caller listed them already; absent: git is asked. */
+    tracked?: ReadonlySet<string>;
+  },
 ): Promise<{
   found: Found[];
   skipped: number;
@@ -79,13 +97,9 @@ export async function discoverSecrets(
 }> {
   const root = path.resolve(repoPath);
   const realRoot = await fs.realpath(root).catch(() => root);
-  const tracked = new Set<string>();
-  try {
-    const out = await deps.git.run(root, ['ls-files', '-z']);
-    for (const f of out.split('\0')) if (f) tracked.add(f);
-  } catch {
-    // Not a git repo: nothing is tracked.
-  }
+  // Not a git repo: nothing is tracked.
+  const tracked: ReadonlySet<string> =
+    deps.tracked ?? (await trackedIn(deps.git, root)) ?? new Set();
 
   const found: Found[] = [];
   const files: DiscoveredFile[] = [];

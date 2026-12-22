@@ -14,18 +14,20 @@ export const NO_CONFLICTS: BrainConflicts = {
 export function useBrainConflicts(brainId: string) {
   const [conflicts, setConflicts] = useState<BrainConflicts>(NO_CONFLICTS);
   const [loaded, setLoaded] = useState(false);
-  const load = useCallback(() => {
-    api()
-      .invoke('brain:conflicts', brainId)
-      .then(
-        (c) => {
-          setConflicts(c);
-          setLoaded(true);
-        },
-        () => setLoaded(true),
-      );
-  }, [brainId]);
-  useEffect(load, [load]);
-  useBrainChanged(brainId, load);
+  const load = useCallback(
+    () =>
+      api()
+        .invoke('brain:conflicts', brainId)
+        .then(
+          (c) => {
+            setConflicts(c);
+            setLoaded(true);
+          },
+          () => setLoaded(true),
+        ),
+    [brainId],
+  );
+  useEffect(() => void load(), [load]);
+  useBrainChanged(brainId, load, true);
   return { conflicts, loaded };
 }

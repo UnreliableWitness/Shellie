@@ -242,6 +242,25 @@ describe('handlers: agents', () => {
     expect(runs).toBe(6);
   });
 
+  it('callers that ask while a detection runs share it; a forced one looks again', async () => {
+    let runs = 0;
+    const { h } = await harness(undefined, {
+      runProbe: async () => {
+        runs += 1;
+        await new Promise((r) => setTimeout(r, 5));
+        return { code: 1, stdout: '' };
+      },
+    });
+    const [a, b] = await Promise.all([
+      h['agents:detect'](),
+      h['agents:detect'](false),
+    ]);
+    expect(a).toBe(b);
+    expect(runs).toBe(3);
+    await Promise.all([h['agents:detect'](true), h['agents:detect'](true)]);
+    expect(runs).toBe(9);
+  });
+
   it('shares its detection with the setup check', async () => {
     let installed = false;
     let probes = 0;

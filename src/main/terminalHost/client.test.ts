@@ -474,4 +474,42 @@ describe('TerminalHostClient', () => {
     await expect(started).rejects.toThrow('Terminal meta missing');
     expect(h.launches()).toBe(0);
   });
+
+  it('passes on output that arrived together as one chunk, in order and per terminal', async () => {
+    const h = harness();
+    const { sockets } = await fakeHost(h.files, (m, socket) => {
+      if (m.t === 'list') reply(socket, { t: 'listed', q: m.q, terminals: [] });
+      if (m.t === 'spawn') reply(socket, { t: 'spawned', n: m.n, pid: 1 });
+    });
+    await h.client.connect();
+    const seen: string[] = [];
+    const listen = (id: string) => ({
+      data: (d: string) => seen.push(`${id}:${d}`),
+      exit: (c: unknown) => seen.push(`${id} exit ${String(c)}`),
+    });
+    const command = { command: 'sh', args: [] };
+    await h.client.spawn(spawnOptions(command, 'a'), listen('a')).started;
+    await h.client.spawn(spawnOptions(command, 'b'), listen('b')).started;
+    const data = (n: number, d: string) =>
+      encodeFrame({ t: 'data', n, data: d });
+    sockets[0].write(
+      Buffer.concat([
+        data(1, 'one '),
+        data(1, 'two '),
+        data(1, 'three'),
+        data(2, 'x'),
+        data(1, 'four'),
+        encodeFrame({ t: 'exit', n: 1, exitCode: 0 }),
+        data(1, 'late'),
+      ]),
+    );
+    await until(() => seen.includes('a:late'));
+    expect(seen).toEqual([
+      'a:one two three',
+      'b:x',
+      'a:four',
+      'a exit 0',
+      'a:late',
+    ]);
+  });
 });

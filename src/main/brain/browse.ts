@@ -89,8 +89,12 @@ function pagePictures(page: WikiPage): string[] {
 }
 
 /** Every wiki page as a row, in the front page's order: by type, then as the index sorts. */
-export async function pageRows(brainDir: string): Promise<BrainPageRow[]> {
-  const pages = await readPages(brainDir);
+export async function pageRows(
+  brainDir: string,
+  /** The wiki pages when the caller has just read them. */
+  given?: WikiPage[],
+): Promise<BrainPageRow[]> {
+  const pages = given ?? (await readPages(brainDir));
   const known = new Set(pages.map((p) => p.path));
   const linkedFrom = new Map<string, Set<string>>();
   for (const p of pages)

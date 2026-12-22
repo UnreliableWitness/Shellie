@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainSourceRow } from '../../shared/brain';
 import type { BrainActivityEntry } from '../../shared/brainShare';
 import type { TaskView } from '../../shared/types';
+import { useBots } from '../components/bots/useBots';
 import { shortcutCommands } from '../commands/registry';
 import { useStore } from '../store';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
@@ -1970,6 +1971,44 @@ describe('BrainScreen, Home', () => {
         names(a).filter((c) => c === channel).length,
         channel,
       ).toBeLessThanOrEqual(1);
+  });
+
+  it('a change of the long reads is read when Read shows, not behind Home', async () => {
+    const a = await home();
+    const count = () => names(a).filter((c) => c === 'brain:reads').length;
+    await waitFor(() => expect(count()).toBe(1));
+    act(() => a.emit('brain:changed', { brainId: 'b1' }));
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(count()).toBe(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    await waitFor(() => expect(count()).toBe(2));
+  });
+
+  it("a change asks for the project's bots once, for the navigation and Home together", async () => {
+    function Nav() {
+      useBots('c1');
+      return null;
+    }
+    const a = await home({}, brainView({ connectionId: 'c1' }));
+    render(<Nav />);
+    await waitFor(() => expect(names(a)).toContain('bot:get'));
+    const count = () => names(a).filter((c) => c === 'bot:get').length;
+    const before = count();
+    act(() => a.emit('brain:changed', { brainId: 'b1' }));
+    await act(() => new Promise((r) => setTimeout(r, 700)));
+    expect(count() - before).toBe(1);
+  });
+
+  it('a history nobody can see is read when Home shows again', async () => {
+    const a = await home();
+    const count = () => names(a).filter((c) => c === 'brain:activity').length;
+    await userEvent.click(screen.getByRole('tab', { name: 'Read' }));
+    expect(count()).toBe(1);
+    act(() => a.emit('brain:changed', { brainId: 'b1' }));
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(count()).toBe(1);
+    await userEvent.click(screen.getByRole('tab', { name: 'Home' }));
+    await waitFor(() => expect(count()).toBe(2));
   });
 
   it('a chosen page opens in Read, and Home is as it was on the way back', async () => {

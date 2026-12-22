@@ -105,10 +105,15 @@ describe('bot pages in a brain', () => {
       bots: [{ ...bot, id: 'broken' }, bot],
       broken: [],
     });
-    expect(reads()).toBe(6);
+    // The list again, and the one page that changed.
+    expect(reads()).toBe(5);
   });
   it('reads afresh each time when HEAD cannot be read', async () => {
     await saveBot({ git, person }, brain, bot);
+    // A branch that is another name of a branch: its file holds no commit, so git is asked for it.
+    const branch = rawGit(brain, 'symbolic-ref', 'HEAD').trim();
+    rawGit(brain, 'symbolic-ref', 'refs/heads/alias', branch);
+    rawGit(brain, 'symbolic-ref', 'HEAD', 'refs/heads/alias');
     let reads = 0;
     const noHead = {
       run: (dir: string, args: string[]) => {

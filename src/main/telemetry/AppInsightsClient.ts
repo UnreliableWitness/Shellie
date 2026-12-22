@@ -1,4 +1,4 @@
-import { scrub } from './scrub';
+import { scrubber } from './scrub';
 import type { TelemetryProps } from '../../shared/telemetry';
 
 export type { TelemetryProps };
@@ -59,6 +59,8 @@ export interface Telemetry {
     success: boolean;
     type?: string;
   }): void;
+  /** Runs `send`, which makes many calls at once: what must be scrubbed from them is gathered once for all. */
+  together?(send: () => void): void;
   flush(): Promise<void>;
 }
 
@@ -269,6 +271,15 @@ export class AppInsightsClient implements Telemetry {
     });
   }
 
+  together(send: () => void) {
+    this.cleaner = this.newCleaner();
+    try {
+      send();
+    } finally {
+      this.cleaner = null;
+    }
+  }
+
   /** Sends everything queued. Resolves when the requests are done (or have failed); never rejects. */
   flush(): Promise<void> {
     if (this.timer) {
@@ -355,11 +366,18 @@ export class AppInsightsClient implements Telemetry {
     };
   }
 
-  private clean(text: string): string {
-    return scrub(text, {
+  /** The scrubber of the `together` that is running; else every text reads the sensitive values as they are now. */
+  private cleaner: ((text: string) => string) | null = null;
+
+  private newCleaner() {
+    return scrubber({
       home: this.opts.home,
       sensitive: this.opts.sensitive?.(),
     });
+  }
+
+  private clean(text: string): string {
+    return (this.cleaner ?? this.newCleaner())(text);
   }
 
   /** Common context plus the caller's properties, every string scrubbed and capped. */

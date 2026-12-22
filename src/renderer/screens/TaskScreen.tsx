@@ -2,8 +2,8 @@ import { useRef } from 'react';
 import { TaskTypeIcon } from '../components/TaskTypeIcon';
 import { PageHeader } from '../components/ui';
 import { TerminalTabs } from '../components/TerminalTabs';
-import type { TaskView } from '../../shared/types';
 import { useStore } from '../store';
+import { hasTerminals } from '../taskList';
 import { DoneTaskPage } from './DoneTaskPage';
 
 /** The selected task: terminals when it runs, a setup notice while it sets up, the Done page once finished. */
@@ -52,10 +52,6 @@ export function TaskScreen() {
   // A running task's terminals live in TaskTerminals, which stays mounted across pages.
   return null;
 }
-
-/** Tasks whose terminals are shown: everything between setup and done. */
-export const hasTerminals = (t: TaskView) =>
-  t.status === 'ready' || t.status === 'finishing';
 
 /**
  * The terminals of every running task, mounted the first time the task is shown and kept for as long as it

@@ -842,6 +842,35 @@ describe('handlers: reopen a finished task', () => {
     expect(summary).not.toHaveBeenCalled();
   });
 
+  it('asks git for the summary again only after a change, while the task is watched', async () => {
+    const hx = await harness();
+    const done = hx.setupDone();
+    const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
+    await done;
+    const run = vi.spyOn(hx.services.git, 'run');
+    const statuses = async () => {
+      run.mockClear();
+      const s = await hx.h['tasks:gitSummary'](t.id);
+      return {
+        gits: run.mock.calls.length,
+        files: s.files.map((f) => f.path),
+      };
+    };
+    expect(await hx.h['review:watch'](t.id, true)).toEqual({ live: true });
+    // Late events of the setup's own writes settle first.
+    await vi.waitFor(async () => expect((await statuses()).gits).toBe(0), {
+      timeout: 5000,
+      interval: 200,
+    });
+    writeFileSync(path.join(t.worktreePath, 'fresh.txt'), 'x');
+    await vi.waitFor(
+      async () => expect((await statuses()).files).toContain('fresh.txt'),
+      { timeout: 5000, interval: 100 },
+    );
+    await hx.h['review:watch'](t.id, false);
+    expect((await statuses()).gits).toBeGreaterThan(0);
+  });
+
   it('still fails the summary when .git is there but git fails', async () => {
     const hx = await finished({ removeWorktree: false, deleteBranch: false });
     const extra = await withExtra(hx);

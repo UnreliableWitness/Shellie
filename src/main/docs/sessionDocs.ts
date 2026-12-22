@@ -25,6 +25,8 @@ const MAX_CHUNKS = 8;
 const MAX_SESSION_DOCS = 500;
 /** How long a git scan of the worktrees is reused; a change the DocsWatcher sees drops it sooner. */
 const GIT_TTL_MS = 5000;
+/** The same for worktrees that are watched and did not change since. */
+const GIT_WATCHED_MS = 30_000;
 /** How long a computed list answers whitelist checks (docs:read polls every 2 s). */
 const LIST_TTL_MS = 1500;
 /** How often all of Claude's project folders are searched for a session id not found in the expected one. */
@@ -85,6 +87,8 @@ type SessionDocsDeps = {
   /** Claude Code's projects folder (`claudeProjectsDir()`). */
   projectsDir: () => string;
   reader?: SessionLogReader;
+  /** Where the watchers of a worktree stand; the same answer means no change. Null: not watched. */
+  watchedAt?: (worktree: string) => string | null;
   now?: () => number;
 };
 
@@ -101,6 +105,8 @@ export class SessionDocs {
     string,
     {
       at: number;
+      /** The worktrees and where their watchers stood; null when one was not watched. */
+      watched: string | null;
       files: {
         workspaceId: string;
         abs: string;
@@ -325,36 +331,44 @@ export class SessionDocs {
     return [...out];
   }
 
+  /** The worktrees and where their watchers stand; null when one is not watched. */
+  private watched(worktrees: string[]): string | null {
+    const at = worktrees.map((w) => this.d.watchedAt?.(w) ?? null);
+    return at.includes(null)
+      ? null
+      : worktrees.map((w, i) => `${w}|${at[i]}`).join('\n');
+  }
+
   private async gitChanges(task: Task) {
+    const workspaces = activeWorkspaces(task);
+    const watched = this.watched(workspaces.map((w) => w.worktreePath));
     const cached = this.gitCache.get(task.id);
-    if (cached && this.now() - cached.at < GIT_TTL_MS) return cached.files;
-    const files: {
-      workspaceId: string;
-      abs: string;
-      rel: string;
-      changed: 'new' | 'modified';
-    }[] = [];
-    for (const w of activeWorkspaces(task)) {
-      let changed: Map<string, 'new' | 'modified'>;
+    if (cached) {
+      const age = this.now() - cached.at;
+      const unchanged = watched !== null && watched === cached.watched;
+      if (age < (unchanged ? GIT_WATCHED_MS : GIT_TTL_MS)) return cached.files;
+    }
+    const perRepo = await mapAtOnce(workspaces, async (w) => {
       try {
-        changed = await changedDocs(
+        const changed = await changedDocs(
           this.d.git,
           w.worktreePath,
           w.baseSha ?? 'HEAD',
         );
-      } catch {
-        continue; // a missing or broken worktree has no changes to show
-      }
-      for (const [rel, c] of changed)
-        if (rel !== TASK_FILE)
-          files.push({
+        return [...changed]
+          .filter(([rel]) => rel !== TASK_FILE)
+          .map(([rel, c]) => ({
             workspaceId: w.id,
             abs: path.join(w.worktreePath, rel),
             rel,
             changed: c,
-          });
-    }
-    this.gitCache.set(task.id, { at: this.now(), files });
+          }));
+      } catch {
+        return []; // a missing or broken worktree has no changes to show
+      }
+    });
+    const files = perRepo.flat();
+    this.gitCache.set(task.id, { at: this.now(), watched, files });
     return files;
   }
 }

@@ -37,6 +37,8 @@ export function createProjectViewStore<V>(options: {
     asked: number;
     shown: number;
     loading: number;
+    /** A change came during a fetch: that fetch may have read from before it, so one more follows. */
+    again: boolean;
   };
   const entries = new Map<string, Entry>();
   /** The change listeners (and the extra one), while any project has a consumer. */
@@ -53,6 +55,7 @@ export function createProjectViewStore<V>(options: {
         asked: 0,
         shown: 0,
         loading: 0,
+        again: false,
       };
       entries.set(project, e);
     }
@@ -84,7 +87,11 @@ export function createProjectViewStore<V>(options: {
         },
       )
       .finally(() => {
-        if (g === e.gen) e.loading--;
+        if (g !== e.gen) return;
+        e.loading--;
+        if (e.loading > 0 || !e.again) return;
+        e.again = false;
+        load(project);
       });
   };
 
@@ -92,8 +99,12 @@ export function createProjectViewStore<V>(options: {
     for (const [id, x] of entries) {
       if (x.subs.size === 0) continue;
       clearTimeout(x.timer);
-      // Always a new fetch: one under way may answer with a view from before the change.
-      x.timer = setTimeout(() => load(id), DEBOUNCE_MS);
+      // Always a new fetch, as one under way may answer with a view from before the change; but after that one, so
+      // slow reads do not pile up.
+      x.timer = setTimeout(() => {
+        if (x.loading > 0) x.again = true;
+        else load(id);
+      }, DEBOUNCE_MS);
     }
   };
 

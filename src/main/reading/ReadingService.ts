@@ -11,6 +11,7 @@ import type { ReaderMarkSet } from '../../shared/reader';
 import type { ReadingBrain, ReadWork } from '../../shared/reading';
 import { chaptersOf } from '../brain/book';
 import { pageRows } from '../brain/browse';
+import { readPages } from '../brain/pages';
 import { brainReadsAndPages, type BrainReadsAndPages } from '../brain/reads';
 import type { PhoneFiles } from '../reader/build';
 import { workFor, type WorkItem } from './work';
@@ -178,14 +179,14 @@ export class ReadingService {
   }
 
   private read(brain: Brain, at: number): Promise<Files> {
-    const p = Promise.all([
-      brainReadsAndPages(brain.path),
-      pageRows(brain.path),
-    ]).then(([reads, rows]) => ({
-      reads,
-      rows,
-      chapters: chaptersOf(reads.book),
-    }));
+    const p = (async () => {
+      const pages = await readPages(brain.path);
+      const [reads, rows] = await Promise.all([
+        brainReadsAndPages(brain.path, pages),
+        pageRows(brain.path, pages),
+      ]);
+      return { reads, rows, chapters: chaptersOf(reads.book) };
+    })();
     const entry = { at, files: p };
     this.files.set(brain.id, entry);
     // A failed read is not kept: the next ask tries again.

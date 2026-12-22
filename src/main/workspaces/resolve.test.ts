@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import {
-  mayHaveBranch,
+  checkoutsOn,
   resolveCandidate,
   scanBranch,
   siblingRepos,
@@ -79,34 +79,43 @@ describe('scanBranch', () => {
     expect(await scanBranch(client, [repo], 'other')).toEqual([]);
   });
 
-  it('runs git only for repos with a checkout on the branch, keeping their order', async () => {
+  it('finds what `git worktree list` finds without starting git, keeping the order', async () => {
     const a = withWorktree('feat/y');
     const b = withWorktree('feat/y');
     const idle = makeRepo();
-    const spy = vi.spyOn(client, 'worktreeList');
+    const run = vi.spyOn(client, 'run');
     try {
       const found = await scanBranch(client, [b.repo, idle, a.repo], 'feat/y');
+      expect(run).not.toHaveBeenCalled();
       expect(found.map((c) => c.repoPath)).toEqual([b.repo, a.repo]);
-      expect(spy.mock.calls.map((c) => c[0])).not.toContain(idle);
+      for (const c of found)
+        expect(
+          (await client.worktreeList(c.repoPath)).find(
+            (w) => w.branch === 'feat/y',
+          )?.path,
+        ).toBe(c.worktreePath);
     } finally {
-      spy.mockRestore();
+      run.mockRestore();
     }
   });
 });
 
-describe('mayHaveBranch', () => {
-  it('reads the main checkout and each linked worktree HEAD', async () => {
-    const { repo, branch } = withWorktree('feat/z');
-    expect(await mayHaveBranch(repo, branch)).toBe(true);
-    expect(await mayHaveBranch(repo, 'feat/none')).toBe(false);
+describe('checkoutsOn', () => {
+  it('reads the main checkout and each linked worktree', async () => {
+    const { repo, wt, branch } = withWorktree('feat/z');
+    expect(await checkoutsOn(repo, branch)).toEqual([wt]);
+    expect(await checkoutsOn(repo, 'feat/none')).toEqual([]);
     const main = git(repo, 'branch', '--show-current').trim();
-    expect(await mayHaveBranch(repo, main)).toBe(true);
+    expect(await checkoutsOn(repo, main)).toEqual([repo]);
   });
 
-  it('leaves a .git file or a missing repo to git', async () => {
-    const { wt } = withWorktree('feat/w');
-    expect(await mayHaveBranch(wt, 'feat/none')).toBe(true);
-    expect(await mayHaveBranch(path.join(wt, 'nope'), 'feat/none')).toBe(true);
+  it('leaves a .git file, a missing repo and a bare one to git', async () => {
+    const { repo, wt } = withWorktree('feat/w');
+    expect(await checkoutsOn(wt, 'feat/none')).toBeNull();
+    expect(await checkoutsOn(path.join(wt, 'nope'), 'feat/none')).toBeNull();
+    const main = git(repo, 'branch', '--show-current').trim();
+    git(repo, 'config', 'core.bare', 'true');
+    expect(await checkoutsOn(repo, main)).toBeNull();
   });
 });
 

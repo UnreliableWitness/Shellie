@@ -216,6 +216,54 @@ export function attributionContext(
   };
 }
 
+/** What a context's paths say about one folder: everything `attribute` compares a record's cwd with. */
+type FolderFacts = {
+  botsDir: string | undefined;
+  dreamsDir: string | undefined;
+  /** The known brain whose folder holds it (longest path wins). */
+  brain: BrainCtx | null;
+  /** The repo whose main checkout or task worktree holds it (longest path wins). */
+  repo: RepoCtx | null;
+  /** Every task worktree that holds it, in the order of the tasks: which one counts depends on the record's time. */
+  worktrees: { t: TaskCtx; repo: string; len: number }[];
+};
+
+/**
+ * The facts per folder, kept with their context. Records share a few hundred folders, while comparing one with every
+ * repo, brain and worktree takes some fifty path comparisons: per record that made the ledger's first pass seconds
+ * long. A context is never changed once built (a pass builds a new one), so its facts stay true.
+ */
+const folderFacts = new WeakMap<AttributionContext, Map<string, FolderFacts>>();
+
+function factsOf(cwd: string, ctx: AttributionContext): FolderFacts {
+  let known = folderFacts.get(ctx);
+  if (!known) folderFacts.set(ctx, (known = new Map()));
+  const kept = known.get(cwd);
+  if (kept) return kept;
+  let brain: BrainCtx | null = null;
+  for (const b of ctx.brains.values())
+    if (isInside(b.path, cwd) && (!brain || b.path.length > brain.path.length))
+      brain = b;
+  let repo: { r: RepoCtx; len: number } | null = null;
+  for (const x of ctx.repos)
+    for (const p of x.paths)
+      if (isInside(p, cwd) && (!repo || p.length > repo.len))
+        repo = { r: x, len: p.length };
+  const facts: FolderFacts = {
+    botsDir: ctx.botsDirs.find((d) => isInside(d, cwd)),
+    dreamsDir: ctx.dreamsDirs.find((d) => isInside(d, cwd)),
+    brain,
+    repo: repo?.r ?? null,
+    worktrees: ctx.tasks.flatMap((t) =>
+      t.worktrees
+        .filter((w) => isInside(w.path, cwd))
+        .map((w) => ({ t, repo: w.repo, len: w.path.length })),
+    ),
+  };
+  known.set(cwd, facts);
+  return facts;
+}
+
 /** The task's attribution naming `repo`; a task without a connection is attributed to that repo instead. */
 function forTask(
   t: TaskCtx,
@@ -245,14 +293,16 @@ export function taskOf(
   }
   const cwd = r.cwd;
   if (!cwd || r.tool !== 'opencode') return null;
+  const { worktrees } = factsOf(cwd, ctx);
+  if (worktrees.length === 0) return null;
   const at = Date.parse(r.at);
   let best: { t: TaskCtx; repo: string; len: number } | null = null;
-  for (const t of ctx.tasks) {
-    if (!t.periods.some(([s, e]) => at >= s && at <= e)) continue;
-    for (const w of t.worktrees)
-      if (isInside(w.path, cwd) && (!best || w.path.length > best.len))
-        best = { t, repo: w.repo, len: w.path.length };
-  }
+  for (const w of worktrees)
+    if (
+      (!best || w.len > best.len) &&
+      w.t.periods.some(([s, e]) => at >= s && at <= e)
+    )
+      best = w;
   return best ? { t: best.t, repo: best.repo } : null;
 }
 
@@ -263,15 +313,10 @@ function brainById(r: BudgetRecord, ctx: AttributionContext): BrainCtx | null {
 }
 
 /** The known brain whose folder holds the record's cwd (longest path wins). */
-function brainByCwd(r: BudgetRecord, ctx: AttributionContext): BrainCtx | null {
-  const cwd = r.cwd;
-  if (!cwd) return null;
-  let best: BrainCtx | null = null;
-  for (const b of ctx.brains.values())
-    if (isInside(b.path, cwd) && (!best || b.path.length > best.path.length))
-      best = b;
-  return best;
-}
+const brainByCwd = (
+  r: BudgetRecord,
+  ctx: AttributionContext,
+): BrainCtx | null => (r.cwd ? factsOf(r.cwd, ctx).brain : null);
 
 /**
  * Whether a record is brain usage, also when its brain is unknown (deleted, not loaded yet): such a record is never
@@ -323,7 +368,7 @@ export function dreamOf(
   ctx: AttributionContext,
 ): Extract<Attribution, { level: 'dream' }> | null {
   if (!cwd) return null;
-  const root = ctx.dreamsDirs.find((d) => isInside(d, cwd));
+  const root = factsOf(cwd, ctx).dreamsDir;
   if (root === undefined) return null;
   const [repoId = '', dreamId = '', wt] = path
     .relative(root, path.resolve(cwd))
@@ -343,7 +388,7 @@ export function dreamOf(
 function botOf(r: BudgetRecord, ctx: AttributionContext): Attribution | null {
   const cwd = r.cwd;
   if (!cwd) return null;
-  const root = ctx.botsDirs.find((d) => isInside(d, cwd));
+  const root = factsOf(cwd, ctx).botsDir;
   if (root === undefined) return null;
   const [connectionId = '', folder = ''] = path
     .relative(root, path.resolve(cwd))
@@ -377,17 +422,13 @@ export function attribute(
   if (byCwd) return brainAttribution(byCwd);
   const cwd = r.cwd;
   if (!cwd) return { level: 'none' };
-  let repo: { r: RepoCtx; len: number } | null = null;
-  for (const x of ctx.repos)
-    for (const p of x.paths)
-      if (isInside(p, cwd) && (!repo || p.length > repo.len))
-        repo = { r: x, len: p.length };
+  const { repo } = factsOf(cwd, ctx);
   if (repo)
     return {
       level: 'repo',
-      organization: repo.r.organization,
-      project: repo.r.project,
-      repo: repo.r.name,
+      organization: repo.organization,
+      project: repo.project,
+      repo: repo.name,
     };
   return { level: 'none' };
 }

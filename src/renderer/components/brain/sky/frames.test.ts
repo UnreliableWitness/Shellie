@@ -4,14 +4,13 @@ import { frameDue, type Motion } from './frames';
 const idle: Motion = {
   flying: false,
   pointerDown: false,
-  hovering: false,
   reduced: false,
   dirty: false,
 };
 
 describe('frameDue', () => {
-  it('draws every frame while flying, dragging or hovering', () => {
-    for (const key of ['flying', 'pointerDown', 'hovering'] as const)
+  it('draws every frame while flying or dragging', () => {
+    for (const key of ['flying', 'pointerDown'] as const)
       expect(frameDue({ ...idle, [key]: true }, 1001, 1000)).toBe(true);
   });
 

@@ -4,6 +4,7 @@ import { isAzureFile } from '../../shared/brainAzure';
 import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import type { OntologyCheck } from './ontology/validate';
+import { mapAtOnce } from './fileCache';
 import { linkTargets, type WikiPage } from './pages';
 import { absPath } from './paths';
 
@@ -102,14 +103,29 @@ export async function checkBrain(
   }));
   if (indexMd !== null)
     linksOf.unshift({ page: 'index.md', targets: linkTargets(indexMd) });
-  for (const { page, targets } of linksOf) {
+  const local = linksOf.map(({ page, targets }) => ({
+    page,
+    links: targets.map((t) => ({ t, rel: localTarget(page, t) })),
+  }));
+  const outside = (rel: string) => rel === '..' || rel.startsWith('../');
+  // Looked up a few at a time before the check goes through them in order: a big brain links thousands.
+  await mapAtOnce(
+    [
+      ...new Set(
+        local.flatMap((l) =>
+          l.links.flatMap(({ rel }) => (rel && !outside(rel) ? [rel] : [])),
+        ),
+      ),
+    ],
+    has,
+  );
+  for (const { page, links } of local) {
     const seen = new Set<string>();
-    for (const t of targets) {
-      const rel = localTarget(page, t);
+    for (const { t, rel } of links) {
       if (!rel || seen.has(rel)) continue;
       seen.add(rel);
       // Never look outside the brain folder.
-      if (rel === '..' || rel.startsWith('../'))
+      if (outside(rel))
         add('broken-link', page, `${t} points outside the brain`);
       else if (!(await has(rel)))
         add('broken-link', page, `${t} does not exist`);

@@ -51,35 +51,49 @@ export async function resolveCandidate(
 const SCAN_CONCURRENCY = 8;
 
 /**
- * Whether any checkout of the repo may be on `branch`, from the files git keeps: `.git/HEAD` for the main
- * checkout, `.git/worktrees/<name>/HEAD` for each linked worktree. Saves a `git worktree list` for each of
- * the dozens of sibling repos a scan looks at. Says true whenever it cannot tell, so git decides.
+ * The repo's checkouts on `branch`, the main one first, from the files git keeps: `.git/HEAD` for the main checkout,
+ * `.git/worktrees/<name>/HEAD` and `gitdir` for each linked worktree. Saves a `git worktree list` for each of the
+ * dozens of repos a scan looks at. Null whenever it cannot tell, so git decides.
  */
-export async function mayHaveBranch(
+export async function checkoutsOn(
   repoPath: string,
   branch: string,
-): Promise<boolean> {
+): Promise<string[] | null> {
   const gitDir = path.join(repoPath, '.git');
+  const read = async (...file: string[]) =>
+    (await fs.readFile(path.join(gitDir, ...file), 'utf8')).trim();
   const want = `ref: refs/heads/${branch}`;
-  const onBranch = async (headFile: string) =>
-    (await fs.readFile(headFile, 'utf8')).trim() === want;
   try {
     // A `.git` file (a worktree or submodule as the repo) or anything unusual: let git answer.
-    if (!(await fs.stat(gitDir)).isDirectory()) return true;
-    if (await onBranch(path.join(gitDir, 'HEAD'))) return true;
+    if (!(await fs.stat(gitDir)).isDirectory()) return null;
+    const out: string[] = [];
+    const head = await read('HEAD');
+    // A reftable keeps the branches elsewhere and leaves this in HEAD.
+    if (head === 'ref: refs/heads/.invalid') return null;
+    if (head === want) {
+      // Settings that make it bare or put its files elsewhere: git knows what that means.
+      if (/^\s*(bare\s*=\s*true|worktree\s*=)/im.test(await read('config')))
+        return null;
+      // Git names its worktrees by their real path.
+      out.push(await fs.realpath(repoPath));
+    }
     let names: string[];
     try {
       names = await fs.readdir(path.join(gitDir, 'worktrees'));
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return out;
       throw e;
     }
-    for (const name of names)
-      if (await onBranch(path.join(gitDir, 'worktrees', name, 'HEAD')))
-        return true;
-    return false;
+    for (const name of names) {
+      const at = path.join('worktrees', name);
+      if ((await read(at, 'HEAD')) !== want) continue;
+      // `<worktree>/.git`, or relative to the folder it is in.
+      const dotGit = await read(at, 'gitdir');
+      out.push(path.dirname(path.resolve(gitDir, at, dotGit)));
+    }
+    return out;
   } catch {
-    return true;
+    return null;
   }
 }
 
@@ -96,15 +110,18 @@ export async function scanBranch(
       const i = next++;
       const repoPath = repoPaths[i];
       try {
-        if (!(await mayHaveBranch(repoPath, branch))) continue;
-        for (const wt of await git.worktreeList(repoPath))
-          if (wt.branch === branch)
-            perRepo[i].push({
-              repoPath,
-              worktreePath: wt.path,
-              branch,
-              mainCheckout: samePath(wt.path, repoPath),
-            });
+        const found =
+          (await checkoutsOn(repoPath, branch)) ??
+          (await git.worktreeList(repoPath))
+            .filter((wt) => wt.branch === branch)
+            .map((wt) => wt.path);
+        for (const worktreePath of found)
+          perRepo[i].push({
+            repoPath,
+            worktreePath,
+            branch,
+            mainCheckout: samePath(worktreePath, repoPath),
+          });
       } catch {
         // missing or broken repo: skipped
       }

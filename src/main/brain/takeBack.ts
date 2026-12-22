@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import type { GitClient } from '../services/GitClient';
+import { keptAtHead } from './atHead';
 import {
   isOntologyApply,
   jobSubject,
@@ -140,6 +141,10 @@ export function takeBackTidy(
   });
 }
 
+type TidyCommit = { commit: string; subject: string; at: string; secs: number };
+/** The tidies and take backs since a day's start, per brain folder, by the HEAD they were read at. */
+const keptTidies = keptAtHead<TidyCommit[]>();
+
 /**
  * The tidy Health offers to take back: the newest of the last day, unless a take back is newer (then that tidy is
  * dealt with). Null when there is none.
@@ -149,20 +154,30 @@ export async function lastTidy(
   dir: string,
   now: Date,
 ): Promise<{ commit: string; at: string } | null> {
-  const out = await git
-    .run(dir, [
-      'log',
-      `--since=${new Date(now.getTime() - DAY_MS).toISOString()}`,
-      '--format=%H%x01%s%x01%cI',
-      '-E',
-      '--grep=^Brain: tidy( taken back)?$',
-      // Only one that changed a page: a tidy that fixed nothing (its log line only) has nothing to take back.
-      '--',
-      'wiki',
-    ])
-    .catch(() => '');
-  for (const line of out.split('\n')) {
-    const [commit, subject, at] = line.split('\u0001');
+  const from = new Date(now.getTime() - DAY_MS);
+  // Read from the start of that day, so the log holds for every later moment of it; the exact time is judged below.
+  const day = from.toISOString().slice(0, 10);
+  const found = await keptTidies
+    .get(git, dir, day, async (rev) => {
+      const out = await git.run(dir, [
+        'log',
+        `--since=${day}T00:00:00Z`,
+        '--format=%H%x01%s%x01%cI%x01%ct',
+        '-E',
+        '--grep=^Brain: tidy( taken back)?$',
+        rev,
+        // Only one that changed a page: a tidy that fixed nothing (its log line only) has nothing to take back.
+        '--',
+        'wiki',
+      ]);
+      return out.split('\n').flatMap((line) => {
+        const [commit, subject, at, secs] = line.split('\u0001');
+        return secs ? [{ commit, subject, at, secs: Number(secs) }] : [];
+      });
+    })
+    .catch(() => []);
+  for (const { commit, subject, at, secs } of found) {
+    if (secs < Math.floor(from.getTime() / 1000)) continue;
     // --grep also matches a body line: the subject decides.
     if (subject === TIDY_MESSAGE) return { commit, at };
     if (subject === TIDY_TAKEN_BACK_MESSAGE) return null;
@@ -191,38 +206,34 @@ const lines = (out: string, sep = '\n') =>
  * The accept found per brain folder, by the HEAD it was found at: most brain changes make no commit, so the whole
  * history is read again only when HEAD moved (as `brainActivity` keeps its log).
  */
-const keptAccept = new Map<string, { head: string; commit: string | null }>();
+const keptAccept = keptAtHead<string | null>();
 
 /**
  * The accept Take back puts back: the newest `Brain: ontology accepted` that no `Brain: ontology taken back` answers
  * (each take back answers the newest accept before it). Null when there is none.
  */
-async function acceptToTakeBack(
+function acceptToTakeBack(
   git: Pick<GitClient, 'run'>,
   dir: string,
 ): Promise<string | null> {
-  // No HEAD (an empty repo, a missing folder): nothing is kept.
-  const at = (await git.run(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
-  const last = keptAccept.get(dir);
-  if (at && last?.head === at) return last.commit;
-  const commit = await readAcceptToTakeBack(git, dir);
-  if (at) keptAccept.set(dir, { head: at, commit });
-  else keptAccept.delete(dir);
-  return commit;
+  return keptAccept
+    .get(git, dir, '', (rev) => readAcceptToTakeBack(git, dir, rev))
+    .catch(() => null);
 }
 
 async function readAcceptToTakeBack(
   git: Pick<GitClient, 'run'>,
   dir: string,
+  rev: string,
 ): Promise<string | null> {
-  const out = await git
-    .run(dir, [
-      'log',
-      '--format=%H%x01%s',
-      '-E',
-      '--grep=^Brain: ontology (accepted|edited|taken back)$',
-    ])
-    .catch(() => '');
+  const out = await git.run(dir, [
+    'log',
+    '--format=%H%x01%s',
+    '-E',
+    '--grep=^Brain: ontology (accepted|edited|taken back)$',
+    rev,
+    '--',
+  ]);
   let answered = 0;
   for (const line of lines(out)) {
     const [commit, subject] = line.split('\u0001');

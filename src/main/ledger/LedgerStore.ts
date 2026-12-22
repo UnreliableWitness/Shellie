@@ -45,6 +45,12 @@ export class LedgerStore {
   /** Counts the loads, so hashing that is still running stops when the next load starts. */
   private loads = 0;
   private sent: Record<string, string> = {};
+  /**
+   * The ids whose current version the server has not accepted, kept up to date from the first time they are asked
+   * for: finding them compares every record's hash. Null until then, and after what changes them all.
+   */
+  private unsent: Set<string> | null = null;
+  private view: Iterable<CostRecord> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(readonly dir: string) {}
@@ -90,10 +96,28 @@ export class LedgerStore {
     }
   }
 
+  /** The ids not sent in their current version, local-only records among them (what is local-only can change). */
+  private unsentIds(): Set<string> {
+    if (!this.unsent) {
+      this.unsent = new Set();
+      for (const id of this.byId.keys()) this.noteSent(id);
+    }
+    return this.unsent;
+  }
+
+  /** Files `id` as sent or not, after its version or its mark changed. */
+  private noteSent(id: string): void {
+    if (!this.unsent) return;
+    if (this.sent[id] === this.hash(id)) this.unsent.delete(id);
+    else this.unsent.add(id);
+  }
+
   async load(): Promise<void> {
     this.loads++;
     this.byId.clear();
     this.hashes.clear();
+    this.unsent = null;
+    this.view = null;
     for (const f of await monthFiles(this.dir)) {
       const text = await fs.readFile(path.join(this.dir, f), 'utf8');
       const lines = text.split('\n').filter((l) => l.trim());
@@ -129,6 +153,8 @@ export class LedgerStore {
     } catch {
       this.sent = {};
     }
+    this.unsent = null;
+    this.view = null;
   }
 
   private async rewrite(month: string, recs: CostRecord[]): Promise<void> {
@@ -146,9 +172,14 @@ export class LedgerStore {
     return [...this.byId.values()];
   }
 
-  /** The records without a copy, for one walk (the report, a task's cost). */
-  values(): IterableIterator<CostRecord> {
-    return this.byId.values();
+  /**
+   * The records without a copy, for the report and a task's cost. The same object until a record changes, so what was
+   * worked out from it can be kept with it (`ledgerEurByTask`).
+   */
+  values(): Iterable<CostRecord> {
+    return (this.view ??= {
+      [Symbol.iterator]: () => this.byId.values(),
+    });
   }
 
   /** Appends the records that differ from the stored version; returns the ids that changed. */
@@ -174,15 +205,18 @@ export class LedgerStore {
       for (const r of changed.values()) {
         this.byId.set(r.id, r);
         this.hashes.set(r.id, hashes.get(r.id)!);
+        this.noteSent(r.id);
       }
+      this.view = null;
       return [...changed.keys()];
     });
   }
 
   /** Records whose current version the server has not accepted, oldest first. */
   dirty(limit: number): CostRecord[] {
-    return this.all()
-      .filter((r) => !isLocalOnly(r) && this.sent[r.id] !== this.hash(r.id))
+    return [...this.unsentIds()]
+      .map((id) => this.byId.get(id)!)
+      .filter((r) => !isLocalOnly(r))
       .sort((a, b) =>
         a.at < b.at
           ? -1
@@ -200,8 +234,7 @@ export class LedgerStore {
   /** How many records dirty() would return, without sorting them. */
   dirtyCount(): number {
     let n = 0;
-    for (const [id, r] of this.byId)
-      if (!isLocalOnly(r) && this.sent[id] !== this.hash(id)) n++;
+    for (const id of this.unsentIds()) if (!isLocalOnly(this.byId.get(id))) n++;
     return n;
   }
 
@@ -211,7 +244,10 @@ export class LedgerStore {
    * in between only resends what the server already has.
    */
   markSent(recs: CostRecord[]): Promise<void> {
-    for (const r of recs) this.sent[r.id] = hashOf(r);
+    for (const r of recs) {
+      this.sent[r.id] = hashOf(r);
+      if (this.byId.has(r.id)) this.noteSent(r.id);
+    }
     this.sentDirty = true;
     this.sentTimer ??= setTimeout(() => {
       this.sentTimer = null;
@@ -226,6 +262,7 @@ export class LedgerStore {
   /** New server or Disconnect: everything is dirty again. Written at once. */
   resetSent(): Promise<void> {
     for (const k of Object.keys(this.sent)) delete this.sent[k];
+    this.unsent = null;
     this.sentDirty = true;
     return this.flushSent();
   }

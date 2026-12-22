@@ -10,12 +10,12 @@ import { isFolderHome } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
 import { samePath } from '../../../paths';
 import type { OneDriveState } from '../../../platform/Platform';
-import { JOB_OUTPUT } from '../../paths';
 import { TICK_MS } from '../../scheduler';
 import { withBrainLock } from '../../state';
 import type { BrainSyncDeps } from '../BrainSync';
-import { headOf } from '../gitUtil';
+import { headOf, jobOutputChanged } from '../gitUtil';
 import { isAutomatic, setCommitIdentity } from '../keeper';
+import { headOnDisk } from '../onDisk';
 import { unsentOf, type FolderBrain } from './changeFiles';
 import {
   clearOldPacks,
@@ -36,7 +36,6 @@ import { MARKER_MS, NotHereYetError, type MarkerReads } from './markers';
 import { FollowUp } from './followUp';
 import {
   hasFiles,
-  headOnDisk,
   listingOf,
   sameListing,
   settled,
@@ -420,14 +419,8 @@ export class FolderSync {
    * other for ever over a file nobody commits.
    */
   private async commitOutside(id: string, dir: string): Promise<void> {
-    const changed = await this.d.git.run(dir, [
-      '--no-optional-locks',
-      'status',
-      '--porcelain',
-      '--',
-      ...JOB_OUTPUT,
-    ]);
-    if (changed.trim()) await this.d.commitOutsideEdits(id);
+    if (await jobOutputChanged(this.d.git, dir))
+      await this.d.commitOutsideEdits(id);
   }
 
   /** Once per run of the app and brain: what an earlier run left half-done, and who commits here. */

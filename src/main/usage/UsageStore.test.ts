@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OFFICIAL_USD_TO_EUR, type UsageEvent } from '../../shared/usage';
 import { OFFICIAL_RATES } from '../pricing/officialRates';
 import { priceBook } from '../pricing/priceBook';
@@ -186,6 +186,41 @@ describe('UsageStore', () => {
     const b = new UsageStore(d, () => OFFICIAL_RATES);
     expect(await b.load()).toEqual({ damagedLines: 1, billableBackup: null });
     expect(b.records('t1')).toHaveLength(1);
+  });
+
+  it('lets the event loop run while it loads a large month', async () => {
+    const d = dir();
+    const a = new UsageStore(d, () => OFFICIAL_RATES);
+    await a.load();
+    await a.add(ev());
+    const file = path.join(d, 'records-2026-10.jsonl');
+    const one = JSON.parse(readFileSync(file, 'utf8')) as { id: string };
+    appendFileSync(
+      file,
+      Array.from(
+        { length: 6000 },
+        (_, i) => `${JSON.stringify({ ...one, id: `n${i}` })}\n`,
+      ).join(''),
+    );
+    const parse = vi.spyOn(JSON, 'parse');
+    const seenAt = new Set<number>();
+    let loading = true;
+    const watch = () => {
+      seenAt.add(parse.mock.calls.length);
+      if (loading) setImmediate(watch);
+    };
+    setImmediate(watch);
+    const b = new UsageStore(d, () => OFFICIAL_RATES);
+    try {
+      await b.load();
+    } finally {
+      loading = false;
+      parse.mockRestore();
+    }
+    expect(b.records('t1')).toHaveLength(6001);
+    expect([...seenAt].filter((n) => n > 0 && n < 6001).length).toBeGreaterThan(
+      1,
+    );
   });
 
   it('summarizes per session with billable flags, EUR and unpriced counts', async () => {

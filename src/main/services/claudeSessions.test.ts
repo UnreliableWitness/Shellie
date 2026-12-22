@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +24,21 @@ describe('claudeSessionExists', () => {
       path.join(dir, '-Users-d-src-webshop-worktrees-48231', 'abc.jsonl'),
     );
     expect(claudeSessionFile('def', dir)).toBeNull();
+  });
+
+  it('looks through the folders once for a session it found, and again when its file is gone', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-claude-'));
+    for (const f of ['a', 'b', 'c']) mkdirSync(path.join(dir, f));
+    const at = (f: string) => path.join(dir, f, 'abc.jsonl');
+    writeFileSync(at('c'), '{}\n');
+    expect(claudeSessionFile('abc', dir)).toBe(at('c'));
+    // A second copy earlier in the list shows whether the folders were gone through again.
+    writeFileSync(at('a'), '{}\n');
+    expect(claudeSessionFile('abc', dir)).toBe(at('c'));
+    rmSync(at('c'));
+    expect(claudeSessionFile('abc', dir)).toBe(at('a'));
+    rmSync(at('a'));
+    expect(claudeSessionFile('abc', dir)).toBeNull();
   });
 
   it('is false when Claude Code has no projects folder yet', () => {

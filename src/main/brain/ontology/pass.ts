@@ -23,6 +23,7 @@ import {
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
 } from '../brainCommits';
+import { keptAtHead } from '../atHead';
 import { anyPending, ENDED, PENDING } from '../bookPass';
 import type { BrainJobRunner } from '../jobs';
 import {
@@ -132,14 +133,31 @@ const NOT_A_JOB: ReadonlySet<string> = new Set([
   LINK_ANSWERED_MESSAGE,
 ]);
 
-/** Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. */
-export async function pagesChangedByJobs(
+/** The counts of `pagesChangedByJobs` per brain folder, by the HEAD and time they were counted for. */
+const keptChanged = keptAtHead<number>();
+
+/**
+ * Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. The
+ * scheduler asks on every check: the history is read again only when HEAD moved.
+ */
+export function pagesChangedByJobs(
   git: Pick<GitClient, 'run'>,
   dir: string,
   at: string | null,
 ): Promise<number> {
   // In seconds since the epoch: no time zone or date format for git to read wrong.
   const from = at ? Math.floor(Date.parse(at) / 1000) : NaN;
+  return keptChanged.get(git, dir, String(from), (rev) =>
+    countChangedByJobs(git, dir, from, rev),
+  );
+}
+
+async function countChangedByJobs(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+  from: number,
+  rev: string,
+): Promise<number> {
   const out = await git.run(dir, [
     '-c',
     'core.quotePath=false',
@@ -147,6 +165,7 @@ export async function pagesChangedByJobs(
     '--format=%x00%s',
     '--name-only',
     ...(Number.isFinite(from) ? [`--since=@${from}`] : []),
+    rev,
     '--',
     'wiki',
   ]);

@@ -893,8 +893,7 @@ export function createHandlers(s: Services): Handlers {
     });
   let agentsCache: AgentsDetected | null = null;
   /** One detection for `agents:detect` and the setup check, so a setup install shows up for every reader. */
-  const detectAgentsCached = async (force: boolean) => {
-    if (!force && agentsCache) return agentsCache;
+  const detectAgentsNow = async () => {
     const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
     agentsCache = result;
     tel.event('agents.detected', {
@@ -903,6 +902,18 @@ export function createHandlers(s: Services): Handlers {
       opencode: result.agents.opencode.found,
     });
     return result;
+  };
+  /** The detection that runs now: screens that ask meanwhile join it (three processes each, slow on Windows). */
+  let agentsRun: Promise<AgentsDetected> | null = null;
+  const detectAgentsCached = async (force: boolean) => {
+    if (!force && agentsCache) return agentsCache;
+    if (!force && agentsRun) return agentsRun;
+    // A forced one never joins: the agent may have been installed after the running one looked.
+    const run = detectAgentsNow().finally(() => {
+      if (agentsRun === run) agentsRun = null;
+    });
+    agentsRun = run;
+    return run;
   };
   /** The `opencode models` list, shared while it runs; dropped again when it gave none, so the next call retries. */
   let opencodeModelsRun: Promise<string[] | null> | null = null;
@@ -4332,8 +4343,15 @@ export function createHandlers(s: Services): Handlers {
       undefined,
       (target) => docsWatcher.stopTarget(target),
     );
+  /** Where a worktree's watchers stand, both its files' and its git dir's; null when one of them is not running. */
+  const watchedAt = (worktree: string): string | null => {
+    const files = docsWatcher.seen(worktree);
+    const git = gitDirWatcher.seen(worktree);
+    return files === null || git === null ? null : `${files}|${git}`;
+  };
   const sessionDocs = new SessionDocs({
     git: s.git,
+    watchedAt: (worktree) => watchedAt(worktree),
     projectsDir: () => claudeProjectsDir(),
   });
   const docsWatcher =
@@ -6009,7 +6027,7 @@ export function createHandlers(s: Services): Handlers {
       if (!(await pathExists(w.worktreePath)))
         throw new Error(`Worktree folder is missing: ${w.worktreePath}`);
       return s.git
-        .summary(w.worktreePath, w.baseRef)
+        .summary(w.worktreePath, w.baseRef, watchedAt(w.worktreePath))
         .catch(async (e: unknown) => {
           // A folder that lost its .git has nothing to show; failing here would log every poll (#184).
           if (

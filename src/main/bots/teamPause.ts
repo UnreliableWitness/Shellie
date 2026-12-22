@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BOT_COMMIT_PREFIX } from '../brain/brainCommits';
 import type { GitClient } from '../services/GitClient';
+import { committedBots, TEAM_PAUSE_FILE } from './committed';
 import { commitFiles, type BrainWriter } from './pages';
 
 /**
@@ -11,7 +12,7 @@ import { commitFiles, type BrainWriter } from './pages';
  *
  * Read as committed (`HEAD`), as the bot pages are: nothing an agent left in the folder can pause or resume anyone.
  */
-export const TEAM_PAUSE_FILE = 'brain/bots-pause.json';
+export { TEAM_PAUSE_FILE };
 export const TEAM_PAUSE_MESSAGE = `${BOT_COMMIT_PREFIX}pause for the whole team`;
 export const TEAM_RESUME_MESSAGE = `${BOT_COMMIT_PREFIX}resume for the whole team`;
 /** A reason is one line, this long at most. */
@@ -52,29 +53,19 @@ export function parseTeamPause(text: string | null): TeamPause | null {
 }
 
 /**
- * The team's pause as the brain has it committed; null when the bots are not paused for the team. Only a file that
- * is not in `HEAD` means not paused: any git failure counts as a pause (fail closed), as an unreadable file does.
+ * The team's pause as the brain's HEAD has it now (`committedBots`); null when the bots are not paused for the team.
+ * Only a file that is not in `HEAD` means not paused: any git failure counts as a pause (fail closed), as an
+ * unreadable file does.
  */
 export async function readTeamPause(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<TeamPause | null> {
-  try {
-    const listed = await git.run(brainDir, [
-      '--literal-pathspecs',
-      'ls-tree',
-      '--name-only',
-      'HEAD',
-      '--',
-      TEAM_PAUSE_FILE,
-    ]);
-    if (listed.trim() === '') return null;
-    return parseTeamPause(
-      await git.run(brainDir, ['show', `HEAD:${TEAM_PAUSE_FILE}`]),
-    );
-  } catch {
-    return UNREADABLE_PAUSE;
-  }
+  const { files } = await committedBots(git, brainDir);
+  if (files === null) return UNREADABLE_PAUSE;
+  const file = files.get(TEAM_PAUSE_FILE);
+  if (!file) return null;
+  return file.text === null ? UNREADABLE_PAUSE : parseTeamPause(file.text);
 }
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import {
   bodyHash,
@@ -325,6 +325,33 @@ describe('long reads in a brain', () => {
   });
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('reads no long read, letter or page again that did not change', async () => {
+    await write(
+      'reads/orders.md',
+      '---\ntitle: Orders\nchapter: Orders\n---\nAn essay.\n',
+    );
+    await write('reads/letters/one.md', '# A letter\n');
+    await stampReads(git, dir, 'chapter:Orders', at);
+    const first = await brainReads(dir);
+    expect(first.reads[0].stale).toEqual([]);
+    const readFile = vi.spyOn(fs, 'readFile');
+    const markdown = () =>
+      readFile.mock.calls.map(([f]) => String(f)).filter((f) => /md$/.test(f));
+    try {
+      expect(await brainReads(dir)).toEqual(first);
+      expect(markdown()).toEqual([]);
+      await write(
+        'wiki/subject-orders.md',
+        page('Orders', 'An order, and more.'),
+      );
+      expect((await brainReads(dir)).reads[0].stale).toEqual([
+        'wiki/subject-orders.md',
+      ]);
+    } finally {
+      readFile.mockRestore();
+    }
   });
 
   it('has nothing in a brain without long reads', async () => {

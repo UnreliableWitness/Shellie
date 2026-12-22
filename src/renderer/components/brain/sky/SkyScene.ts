@@ -60,8 +60,8 @@ export type SkyHandlers = {
   onPick(star: number | null): void;
   onHover(star: number | null): void;
   /**
-   * Called with every drawn frame: the names, the most important first, the host's size, and where the sky's middle
-   * is on the host (null when it is behind the camera).
+   * Called with every frame in which something changed or the camera moves, not for a twinkle: the names, the most
+   * important first, the host's size, and where the sky's middle is on the host (null when it is behind the camera).
    */
   onFrame(frame: {
     labels: SkyLabel[];
@@ -247,7 +247,6 @@ export class SkyScene {
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private pinch = 0;
   private moved = 0;
-  private hovering = false;
   private dirty = true;
   private running = false;
   private lost = false;
@@ -978,7 +977,6 @@ export class SkyScene {
       // It went up unseen: the card it was on left with a change of the brain.
       this.release(e);
     }
-    this.hovering = true;
     const over = this.pick(e.clientX, e.clientY);
     if (over !== this.focus.hovered) this.handlers.onHover(over);
     this.schedule();
@@ -990,7 +988,6 @@ export class SkyScene {
   };
 
   private readonly onLeave = () => {
-    this.hovering = false;
     if (this.focus.hovered !== null) this.handlers.onHover(null);
   };
 
@@ -1081,7 +1078,6 @@ export class SkyScene {
       {
         flying: this.flight !== null,
         pointerDown: this.pointers.size > 0,
-        hovering: this.hovering,
         reduced: this.options.reducedMotion,
         dirty: this.dirty,
       },
@@ -1094,6 +1090,8 @@ export class SkyScene {
 
   private draw(now: number): void {
     this.lastDraw = now;
+    // Something changed or the camera moves: only then can a name, a card or a thread lie elsewhere.
+    const moved = this.dirty || this.flight !== null || this.pointers.size > 0;
     this.dirty = false;
     const view = this.view;
     const flight = this.flight;
@@ -1135,6 +1133,7 @@ export class SkyScene {
       at.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
+    if (!moved) return;
     const middle = this.project(0, 0, 0);
     this.handlers.onFrame({
       labels: this.labels(middle ?? [this.width / 2, this.height / 2]),

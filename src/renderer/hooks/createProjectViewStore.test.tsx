@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { DreamView } from '../../shared/dreams';
 import { viewOf } from '../test-helpers/dreamFixtures';
@@ -84,22 +90,42 @@ describe('createProjectViewStore', () => {
     expect(getCalls(calls)).toBe(2);
   });
 
-  it('ignores an older answer that arrives after a newer one', async () => {
+  it('changes during a slow read give one more read after it, not one each', async () => {
     const first = deferred();
-    const second = deferred();
-    const queue = [first, second];
     const { calls, emit } = install({
-      'dream:get': () => queue.shift()!.promise,
+      'dream:get': () =>
+        getCalls(calls) === 1 ? first.promise : withTokens(2),
     });
     const Probe = setup();
     render(<Probe name="a" project="p1" />);
     await waitFor(() => expect(getCalls(calls)).toBe(1));
-    emit('dream:changed', {});
-    await waitFor(() => expect(getCalls(calls)).toBe(2));
-    await act(async () => second.resolve(withTokens(2)));
-    await screen.findByText('tokens 2');
+    for (let i = 0; i < 3; i++) {
+      emit('dream:changed', {});
+      await new Promise((r) => setTimeout(r, 130));
+    }
+    expect(getCalls(calls)).toBe(1);
     await act(async () => first.resolve(withTokens(1)));
-    expect(screen.getByTestId('a')).toHaveTextContent('tokens 2');
+    await screen.findByText('tokens 2');
+    expect(getCalls(calls)).toBe(2);
+  });
+
+  it('ignores an older answer that arrives after a newer one', async () => {
+    const first = deferred();
+    const second = deferred();
+    const queue = [first, second];
+    const { calls } = install({
+      'dream:get': () => queue.shift()!.promise,
+    });
+    const useView = createProjectViewStore<DreamView>({
+      get: 'dream:get',
+      changed: ['dream:changed'],
+    });
+    const { result } = renderHook(() => useView('p1'));
+    act(() => result.current.retry());
+    expect(getCalls(calls)).toBe(2);
+    await act(async () => second.resolve(withTokens(2)));
+    await act(async () => first.resolve(withTokens(1)));
+    expect(result.current.view?.usage.tokens).toBe(2);
   });
 
   it('installs the listeners with the first consumer and removes them with the last', async () => {

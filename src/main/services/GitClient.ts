@@ -18,6 +18,7 @@ import {
   type GitAuthHint,
 } from '../../shared/gitAuth';
 import { errorMessage } from '../../shared/errors';
+import { GitAnswers, statusStamp } from './gitAnswers';
 import type { GitAuth, GitAuthEnv } from './gitAuth';
 import { GIT_MISSING, gitCommand } from './gitBinary';
 import { gitOperation, perf } from '../telemetry/perf';
@@ -84,6 +85,14 @@ export const FOLDER_IN_USE =
  */
 const REMOVE_WAITS = [50, 100, 200, 400, 800, 1600, 1850];
 
+/**
+ * How long a kept `summary` answers at most: a watcher can miss changes (Windows drops them when too many come at once),
+ * and a few files `git status` reads are not watched (a global ignore file, a submodule's own commits).
+ */
+const SUMMARY_KEPT_MS = 30_000;
+/** Worktrees a summary is kept for at most. */
+const MAX_SUMMARIES = 200;
+
 /** A Done page lists at most this many commits; `commitCount` has the full number. */
 const MAX_SUMMARY_COMMITS = 50;
 /** Generated files a PR description gains nothing from. */
@@ -120,6 +129,19 @@ export class GitClient {
   readonly fetchTimeoutMs: number;
   readonly worktreeTimeoutMs: number;
   private readonly auth: GitAuth | undefined;
+  /** Answers to questions that rarely change, given again while the files they come from are unchanged. */
+  private readonly answers = new GitAnswers();
+  /** The last `summary` per worktree and base; `stamp` null: only its names are of use, for the next one's stamp. */
+  private readonly summaries = new Map<
+    string,
+    {
+      summary: GitSummary;
+      upstream: string | null;
+      seen: string | null;
+      stamp: string | null;
+      at: number;
+    }
+  >();
 
   constructor(
     private readonly wait: Wait = realWait,
@@ -200,10 +222,17 @@ export class GitClient {
       encoding?: 'latin1';
     } = {},
   ): Promise<string> {
-    if (opts.timed === false) return this.runGit(cwd, args, opts);
-    return perf.time('git.ms', gitOperation(args), () =>
-      this.runGit(cwd, args, opts),
-    );
+    const ask = () =>
+      opts.timed === false
+        ? this.runGit(cwd, args, opts)
+        : perf.time('git.ms', gitOperation(args), () =>
+            this.runGit(cwd, args, opts),
+          );
+    // A call with its own environment, input or output form is its own question.
+    if (opts.env || opts.input !== undefined || opts.encoding || opts.onStderr)
+      return ask();
+    const alone = opts.timeoutMs !== undefined || opts.signal !== undefined;
+    return this.answers.get(cwd, args, ask, alone);
   }
 
   private async runGit(
@@ -761,7 +790,55 @@ export class GitClient {
     return configured.trim() !== '';
   }
 
-  async summary(worktree: string, baseRef: string): Promise<GitSummary> {
+  /**
+   * The worktree's branch, how far it is ahead and behind, and its changed files. `seen`: where the watchers of its
+   * files and its git folder stand (null: not watched). While that and the refs are as they were for the last summary,
+   * that one is given again, without git.
+   */
+  async summary(
+    worktree: string,
+    baseRef: string,
+    seen: string | null = null,
+  ): Promise<GitSummary> {
+    const key = `${worktree}\0${baseRef}`;
+    const last = this.summaries.get(key);
+    const stamp =
+      seen !== null && last
+        ? await statusStamp(worktree, {
+            branch: last.summary.branch,
+            baseRef,
+            upstream: last.upstream,
+          })
+        : null;
+    if (
+      last &&
+      stamp !== null &&
+      last.stamp === stamp &&
+      last.seen === seen &&
+      Date.now() - last.at < SUMMARY_KEPT_MS
+    )
+      return last.summary;
+    const at = Date.now();
+    const { upstream, ...summary } = await this.readSummary(worktree, baseRef);
+    if (seen === null) return summary;
+    // The stamp was taken before git ran, for the names of the last summary: it says nothing about other names.
+    const same =
+      last?.summary.branch === summary.branch && last.upstream === upstream;
+    if (!last && this.summaries.size >= MAX_SUMMARIES) this.summaries.clear();
+    this.summaries.set(key, {
+      summary,
+      upstream,
+      seen,
+      stamp: same ? stamp : null,
+      at,
+    });
+    return summary;
+  }
+
+  private async readSummary(
+    worktree: string,
+    baseRef: string,
+  ): Promise<GitSummary & { upstream: string | null }> {
     const out = await this.run(worktree, [
       '--no-optional-locks',
       'status',
@@ -804,7 +881,14 @@ export class GitClient {
         status: (l.slice(0, 2).trim()[0] ?? '?') as string,
         path: l.slice(3),
       }));
-    return { branch, ahead, behind, hasUpstream: Boolean(upstream), files };
+    return {
+      branch,
+      ahead,
+      behind,
+      hasUpstream: Boolean(upstream),
+      files,
+      upstream: upstream ?? null,
+    };
   }
 
   /**

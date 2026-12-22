@@ -299,7 +299,7 @@ export const TerminalTabs = memo(function TerminalTabs({
   // A task without a repo (#225) has a scratch folder with no git: no Docs, Changes, branch or run entries.
   const noRepo = hasNoRepo(task);
   const git = useGitSummary(task.id, task.worktreeMissing, visible && !noRepo);
-  const brain = useTaskBrain(task.id);
+  const brain = useTaskBrain(task.id, visible);
   // The brain's terminal is a tab of this page only (not one of the task's terminals) until it is closed.
   const [brainTerm, setBrainTerm] = useState<TerminalDef | null>(null);
   const brainTermShown = useStore(

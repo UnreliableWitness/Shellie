@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../../shared/types';
 import { GitClient } from '../services/GitClient';
 import { claudeProjectFolder } from '../services/claudeSessions';
@@ -182,5 +182,35 @@ describe('SessionDocs', () => {
     expect(await s.find(task, a)).toMatchObject({ workspaceId: null });
     expect(await s.find(task, path.join(tmp, 'nope.md'))).toBeNull();
     expect(await s.find(task, 'a.md')).toBeNull();
+  });
+
+  it('scans git again only after a watched worktree changed, or after half a minute', async () => {
+    const { repo, projects, task } = fixture();
+    let now = Date.now();
+    let at: string | null = '1';
+    const client = new GitClient();
+    const run = vi.spyOn(client, 'run');
+    const s = new SessionDocs({
+      git: client,
+      projectsDir: () => projects,
+      watchedAt: () => at,
+      now: () => now,
+    });
+    const scans = async (afterMs: number) => {
+      now += afterMs;
+      run.mockClear();
+      const files = await s.list(task);
+      return { gits: run.mock.calls.length, files: files.map((f) => f.path) };
+    };
+    expect((await scans(0)).gits).toBe(2);
+    expect((await scans(6_000)).gits).toBe(0);
+    writeFileSync(path.join(repo, 'new.md'), '# new');
+    at = '2';
+    expect(await scans(6_000)).toEqual({ gits: 2, files: ['new.md'] });
+    expect((await scans(30_000)).gits).toBe(2);
+    // Not watched: every 5 s, as before.
+    at = null;
+    await scans(5_000);
+    expect((await scans(5_000)).gits).toBe(2);
   });
 });

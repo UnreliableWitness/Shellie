@@ -1,7 +1,98 @@
+import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { useLiveQuery } from './useLiveQuery';
 
-const NONE: Record<string, number> = {};
+const NONE: Costs = {};
+/** At most one read per this long while the ledger stores records. */
+const REFETCH_MS = 2_000;
+
+type Costs = Record<string, number>;
+type Range = { from: string; to: string };
+/** A mounted list of tasks that shows costs. */
+type Reader = {
+  ids: string[];
+  range: Range | undefined;
+  got: (costs: Costs) => void;
+  /** The number of the read it shows: an older answer that lands later is ignored. */
+  shown: number;
+};
+
+/**
+ * One `usage:costs` for the whole window however many components show costs (the nav, Home, each open task's cost
+ * button, hidden ones too): readers that ask in the same turn share a call, one per range of days.
+ */
+const readers = new Set<Reader>();
+const asking = new Set<Reader>();
+let asked = 0;
+let timer: ReturnType<typeof setTimeout> | null = null;
+/** The one `ledger:changed` listener, while there is a reader. */
+let off: (() => void) | null = null;
+
+function readNow(): void {
+  const byRange = new Map<string, Reader[]>();
+  for (const r of asking) {
+    const key = r.range ? `${r.range.from}/${r.range.to}` : '';
+    byRange.set(key, [...(byRange.get(key) ?? []), r]);
+  }
+  asking.clear();
+  for (const group of byRange.values()) {
+    const n = ++asked;
+    api()
+      .invoke(
+        'usage:costs',
+        [...new Set(group.flatMap((r) => r.ids))],
+        group[0]!.range,
+      )
+      .then(
+        (costs) => {
+          for (const r of group) {
+            if (!readers.has(r) || n < r.shown) continue;
+            r.shown = n;
+            r.got(
+              Object.fromEntries(
+                r.ids.flatMap((id) => (id in costs ? [[id, costs[id]!]] : [])),
+              ),
+            );
+          }
+        },
+        // What was shown stays.
+        () => undefined,
+      );
+  }
+}
+
+function ask(list: Iterable<Reader>): void {
+  if (asking.size === 0) queueMicrotask(readNow);
+  for (const r of list) asking.add(r);
+}
+
+function addReader(reader: Reader): () => void {
+  readers.add(reader);
+  // The ledger is the source: its values change when it stores records (its passes, a price change).
+  off ??= api().on('ledger:changed', () => {
+    timer ??= setTimeout(() => {
+      timer = null;
+      ask(readers);
+    }, REFETCH_MS);
+  });
+  ask([reader]);
+  return () => {
+    readers.delete(reader);
+    asking.delete(reader);
+    if (readers.size > 0) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    off?.();
+    off = null;
+  };
+}
+
+const sameCosts = (a: Costs | null, b: Costs): boolean => {
+  if (!a) return false;
+  const ids = Object.keys(b);
+  return (
+    ids.length === Object.keys(a).length && ids.every((id) => a[id] === b[id])
+  );
+};
 
 /**
  * Billable EUR per task id for a list of tasks (a missing id means 0), from the cost ledger, refetched when the
@@ -11,8 +102,8 @@ const NONE: Record<string, number> = {};
 export function useTaskCosts(
   taskIds: string[],
   /** Only the cost in this range (ISO, `to` exclusive): a sprint's days. */
-  range?: { from: string; to: string } | null,
-): Record<string, number> {
+  range?: Range | null,
+): Costs {
   return useTaskCostsOrNull(taskIds, range ?? undefined) ?? NONE;
 }
 
@@ -22,20 +113,26 @@ export function useTaskCost(taskId: string): number | null {
   return costs ? (costs[taskId] ?? 0) : null;
 }
 
-function useTaskCostsOrNull(
-  taskIds: string[],
-  range?: { from: string; to: string },
-): Record<string, number> | null {
+function useTaskCostsOrNull(taskIds: string[], range?: Range): Costs | null {
   const key = taskIds.join(',');
-  const ids = key ? key.split(',') : [];
-  const rangeKey = range ? `${range.from}/${range.to}` : '';
-  return useLiveQuery(
-    ids.length > 0 ? () => api().invoke('usage:costs', ids, range) : null,
-    (refetch) => {
-      // The ledger is the source: its values change when it stores records (its passes, a price change).
-      return api().on('ledger:changed', refetch);
-    },
-    [key, rangeKey],
-    { throttleMs: 2_000 },
-  ).value;
+  const from = range?.from;
+  const to = range?.to;
+  const [costs, setCosts] = useState<Costs | null>(null);
+  useEffect(() => {
+    setCosts(null);
+    if (!key) return;
+    let was: Costs | null = null;
+    return addReader({
+      ids: key.split(','),
+      range: from !== undefined && to !== undefined ? { from, to } : undefined,
+      // Another task's cost changed: the same costs are the same object, so nothing renders again.
+      got: (next) => {
+        if (sameCosts(was, next)) return;
+        was = next;
+        setCosts(next);
+      },
+      shown: 0,
+    });
+  }, [key, from, to]);
+  return costs;
 }

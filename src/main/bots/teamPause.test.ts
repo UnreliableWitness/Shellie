@@ -78,7 +78,8 @@ describe('the pause for the whole team', () => {
     expect(await readTeamPause(failing, brain)).toEqual(UNREADABLE_PAUSE);
     const showFails = {
       run: async (_d: string, args: string[]) => {
-        if (args.includes('ls-tree')) return `${TEAM_PAUSE_FILE}\n`;
+        if (args.includes('ls-tree'))
+          return `100644 blob ${'a'.repeat(40)}\t${TEAM_PAUSE_FILE}\n`;
         throw new Error('fatal: bad object');
       },
     };

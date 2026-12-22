@@ -84,7 +84,8 @@ import {
   takeOver,
   takeOverFolder,
 } from './share/keeper';
-import { succeeds, unsentCount } from './share/gitUtil';
+import { SERVER, succeeds, unsentCount } from './share/gitUtil';
+import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
   joinLink,
@@ -105,6 +106,7 @@ import {
   syncedBy,
 } from './share/folder/teams';
 import { brainActivity, forgetBrainActivity } from './activity';
+import { keptAtHead } from './atHead';
 import { getInstallId } from '../installId';
 import { INDEX_MESSAGE, VERIFIED_PREFIX } from './brainCommits';
 import type { BrainStore } from './BrainStore';
@@ -618,14 +620,32 @@ export function discardJobOutput(
   });
 }
 
+/** The commit that last changed index.md per brain folder, by the HEAD it was looked up at. */
+const keptIndexAt = keptAtHead<string>();
+/** The commits the server lacks per brain folder, by the HEAD and the server's commit they were counted for. */
+const keptUnsent = keptAtHead<number>();
+
+/** `unsentCount`, counted again only when the brain or what is known of the server moved. */
+async function unsentHere(git: GitClient, dir: string): Promise<number> {
+  const gitDir = await gitDirOnDisk(dir);
+  const server = gitDir && (await refOnDisk(gitDir, `refs/remotes/${SERVER}`));
+  return server
+    ? keptUnsent.get(git, dir, server, (rev) =>
+        unsentCount(git, dir, rev, server),
+      )
+    : unsentCount(git, dir);
+}
+
 /** Whether what index.md lists differs from what it was when index.md was last committed. */
 async function pagesMoved(
   git: Pick<GitClient, 'run'>,
   dir: string,
 ): Promise<boolean> {
-  const at = (
-    await git.run(dir, ['log', '-1', '--format=%H', '--', 'index.md'])
-  ).trim();
+  const at = await keptIndexAt.get(git, dir, '', async (rev) =>
+    (
+      await git.run(dir, ['log', '-1', '--format=%H', rev, '--', 'index.md'])
+    ).trim(),
+  );
   if (!at) return true;
   const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
   if (!(await succeeds(git, dir, ['diff', '--quiet', at, '--', ...listed])))
@@ -1121,7 +1141,7 @@ export function createBrainHandlers(
   const isGithub = (id: string) => connectionIsGithub(d.connections, id);
   /** How many commits the server, or the Teams folder, does not have yet. */
   const waitingToSend = async (b: Brain): Promise<number> => {
-    if (!isFolderHome(b.sharing)) return unsentCount(d.git, b.path);
+    if (!isFolderHome(b.sharing)) return unsentHere(d.git, b.path);
     const folder = folderBrainOf(b);
     return folder ? (await unsentOf(folder)).length : 0;
   };

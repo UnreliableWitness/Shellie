@@ -407,8 +407,18 @@ button.navmark:hover {
 .navglow-broken {
   background: color-mix(in srgb, var(--red) 8%, transparent);
 }
-.navglow-waits {
-  background: color-mix(in srgb, var(--warn) 7%, transparent);
+/* Waiting and busy move for minutes to hours, so they animate only opacity and transform, on a layer of their own: the
+   compositor does that without painting the row again for every frame. */
+.navglow-waits::before,
+.navglow-busy::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+/* At rest half of 14%: 7% amber. */
+.navglow-waits::before {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  opacity: 0.5;
   animation: navglow-warm 3.6s ease-in-out 83;
 }
 .navglow-done {
@@ -416,23 +426,30 @@ button.navmark:hover {
   animation: navglow-flash 1.6s ease-out 1;
 }
 .navglow-busy {
-  background: linear-gradient(
-      100deg,
-      transparent 30%,
-      color-mix(in srgb, var(--text) 7%, transparent) 50%,
-      transparent 70%
-    )
-    0 0 / 250% 100% no-repeat;
-  /* The delay is set per row from the clock (TaskNav's Edge), so a row drawn again keeps the sweep where it was. */
-  animation: navglow-sweep 4.5s linear infinite;
+  overflow: hidden;
 }
+/* The sheen sits in the middle 40% of a strip 2.5 rows wide, which slides from left of the row to right of it. */
+.navglow-busy::before {
+  right: auto;
+  width: 250%;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in srgb, var(--text) 7%, transparent) 50%,
+    transparent 70%
+  );
+  /* The delay is set per row from the clock (TaskNav's Glow), so a row drawn again keeps the sweep where it was. */
+  animation: navglow-sweep 4.5s linear infinite;
+  animation-delay: inherit;
+}
+/* From 4% amber to 14% and back. */
 @keyframes navglow-warm {
   0%,
   100% {
-    background-color: color-mix(in srgb, var(--warn) 4%, transparent);
+    opacity: 0.286;
   }
   50% {
-    background-color: color-mix(in srgb, var(--warn) 14%, transparent);
+    opacity: 1;
   }
 }
 @keyframes navglow-flash {
@@ -443,14 +460,13 @@ button.navmark:hover {
     background-color: color-mix(in srgb, var(--link) 6%, transparent);
   }
 }
-/* One sheen (no tiling: a repeated copy crossed the row and jumped back mid-row at each loop). The image is 2.5 rows
-   wide with the sheen in its middle 40%; 117% starts it just left of the row, -17% ends it just past the right. */
+/* -70.2% of the strip starts the sheen just left of the row, 10.2% ends it just past the right. */
 @keyframes navglow-sweep {
   from {
-    background-position: 117% 0;
+    transform: translateX(-70.2%);
   }
   to {
-    background-position: -17% 0;
+    transform: translateX(10.2%);
   }
 }
 .ibtn.nav-discard:hover:not(:disabled) {

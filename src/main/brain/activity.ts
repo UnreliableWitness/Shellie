@@ -11,6 +11,7 @@ import {
   type BrainActivityKind,
 } from '../../shared/brainShare';
 import type { GitClient } from '../services/GitClient';
+import { keptAtHead } from './atHead';
 import {
   AZURE_MESSAGE,
   BOT_COMMIT_PREFIX,
@@ -168,19 +169,11 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
  * The last history read per brain folder, by the HEAD it was read at: most brain changes (a job queued or done, a
  * sync with nothing new) make no commit, so the long log is read again only when HEAD moved.
  */
-const kept = new Map<
-  string,
-  {
-    head: string;
-    mine: string | null;
-    limit: number;
-    entries: BrainActivityEntry[];
-  }
->();
+const kept = keptAtHead<BrainActivityEntry[]>();
 
 /** Drops the kept history of a brain folder (the brain was removed). */
 export function forgetBrainActivity(dir: string): void {
-  kept.delete(dir);
+  kept.forget(dir);
 }
 
 const copy = (entries: BrainActivityEntry[]) =>
@@ -201,37 +194,36 @@ export async function brainActivity(
 ): Promise<BrainActivityEntry[]> {
   const mine = o.installId ? `${o.installId}@install.shellie` : null;
   const limit = o.limit ?? ACTIVITY_LIMIT;
-  // No HEAD (an empty repo, a missing folder): nothing is kept.
-  const at = (await git.run(dir, ['rev-parse', 'HEAD']).catch(() => '')).trim();
-  const last = kept.get(dir);
-  if (at && last?.head === at && last.mine === mine && last.limit === limit)
-    return copy(last.entries);
-  const entries = await readActivity(git, dir, mine, limit);
-  if (at) kept.set(dir, { head: at, mine, limit, entries: copy(entries) });
-  else kept.delete(dir);
-  return entries;
+  const entries = await kept
+    .get(git, dir, `${limit} ${mine ?? ''}`, (rev) =>
+      readActivity(git, dir, rev, mine, limit),
+    )
+    // No history to read (an empty repo, a missing folder), or git failed: nothing to show, nothing kept.
+    .catch(() => []);
+  return copy(entries);
 }
 
 async function readActivity(
   git: GitClient,
   dir: string,
+  rev: string,
   mine: string | null,
   limit: number,
 ): Promise<BrainActivityEntry[]> {
-  const out = await git
-    .run(dir, [
-      '-c',
-      'core.quotepath=false',
-      'log',
-      '-n',
-      String(READ),
-      '--no-merges',
-      '--no-renames',
-      '--name-status',
-      // The body ends in a FIELD too: it can span lines, and the --name-status lines follow it.
-      `--format=${RECORD}%H${FIELD}%aI${FIELD}%aN${FIELD}%aE${FIELD}%s${FIELD}%b${FIELD}`,
-    ])
-    .catch(() => '');
+  const out = await git.run(dir, [
+    '-c',
+    'core.quotepath=false',
+    'log',
+    '-n',
+    String(READ),
+    '--no-merges',
+    '--no-renames',
+    '--name-status',
+    // The body ends in a FIELD too: it can span lines, and the --name-status lines follow it.
+    `--format=${RECORD}%H${FIELD}%aI${FIELD}%aN${FIELD}%aE${FIELD}%s${FIELD}%b${FIELD}`,
+    rev,
+    '--',
+  ]);
   const entries: BrainActivityEntry[] = [];
   for (const record of out.split(RECORD)) {
     if (entries.length >= limit) break;

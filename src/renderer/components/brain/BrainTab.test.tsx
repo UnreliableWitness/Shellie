@@ -354,3 +354,12 @@ describe('BrainTab', () => {
     });
   });
 });
+
+it('asks for the pages and sources only, not what the Read view shows', async () => {
+  const a = show();
+  await screen.findAllByText('Scope of work');
+  const asked = a.calls.map((c) => c.channel);
+  expect(asked).toContain('brain:sources');
+  for (const channel of ['brain:book', 'brain:reads', 'brain:read'])
+    expect(asked).not.toContain(channel);
+});

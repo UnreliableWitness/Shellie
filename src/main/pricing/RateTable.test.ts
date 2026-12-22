@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Rate, UsageEvent } from '../../shared/usage';
 import { OFFICIAL_RATES } from './officialRates';
 import { normalizeModel, priceEvent, round6, selectRate } from './RateTable';
@@ -23,6 +23,19 @@ describe('normalizeModel', () => {
     expect(normalizeModel('github-copilot/claude-sonnet-4.5')).toBe(
       'claude-sonnet-4-5',
     );
+  });
+  it('works a name out once', () => {
+    const lower = vi.spyOn(String.prototype, 'toLowerCase');
+    let calls: number;
+    let ids: string[];
+    try {
+      ids = [1, 2, 3].map(() => normalizeModel('Anthropic/Claude-Once-9.9'));
+      calls = lower.mock.calls.length;
+    } finally {
+      lower.mockRestore();
+    }
+    expect(new Set(ids).size).toBe(1);
+    expect(calls).toBe(1);
   });
   it('maps provider prefixes, dotted versions and date suffixes', () => {
     expect(normalizeModel('claude-opus-5-5')).toBe('claude-opus-5-5');

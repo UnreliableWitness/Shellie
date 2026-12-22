@@ -1,13 +1,20 @@
 import { watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 
+/** In a git folder: GitDirWatcher follows what matters there. */
+const GIT = /(^|\/)\.git(\/|$)/;
 const IGNORED = /(^|\/)(node_modules|\.git)(\/|$)/;
 
 /** One recursive watcher per docs target (a task's workspace worktree), shared by every open Docs tab, with changes debounced into one event. */
 export class DocsWatcher {
+  /** Counts every change and every start of a watcher, so no two watchers ever stand at the same number. */
+  private ticks = 0;
   private readonly entries = new Map<
     string,
     {
+      dir: string;
+      /** `ticks` at its start or its last change, those `emit` leaves out (node_modules) included. */
+      seen: number;
       w: FSWatcher;
       /** The watcher of `also`'s folder, when there is one. */
       extra: FSWatcher | null;
@@ -49,6 +56,8 @@ export class DocsWatcher {
       return false;
     }
     const entry = {
+      dir,
+      seen: ++this.ticks,
       w,
       extra: null as FSWatcher | null,
       count: 1,
@@ -66,8 +75,13 @@ export class DocsWatcher {
     };
     const changed = entry.changed;
     w.on('change', (_ev, name) => {
-      if (!name) return;
+      if (!name) {
+        // Too much happened at once to say what (Windows).
+        entry.seen = ++this.ticks;
+        return;
+      }
       const rel = String(name).split('\\').join('/');
+      if (!GIT.test(rel)) entry.seen = ++this.ticks;
       if (IGNORED.test(rel)) return;
       changed(rel);
     });
@@ -129,6 +143,12 @@ export class DocsWatcher {
     e.extra?.close();
     this.entries.delete(taskId);
     return true;
+  }
+
+  /** Where the watcher of `dir` stands: the same number means no change since. Null when nothing watches it. */
+  seen(dir: string): number | null {
+    for (const e of this.entries.values()) if (e.dir === dir) return e.seen;
+    return null;
   }
 
   active(taskId: string): boolean {

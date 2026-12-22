@@ -113,6 +113,34 @@ describe('computeStatus', () => {
     expect(st.reasons).toEqual([{ kind: 'worktrees', taskIds: ['t1'] }]);
   });
 
+  it('asks git once per folder, the worktrees not waiting on each other', async () => {
+    const repo = makeRepo();
+    const folders = [folder(), folder(), folder()];
+    let running = 0;
+    let most = 0;
+    const asked: string[] = [];
+    const counting = {
+      run: async (cwd: string, args: string[]) => {
+        asked.push(cwd);
+        most = Math.max(most, ++running);
+        await new Promise((r) => setTimeout(r, 20));
+        running--;
+        return git.run(cwd, args);
+      },
+    } as unknown as GitClient;
+    const st = await computeStatus({
+      ...base(await store(), repo),
+      git: counting,
+      worktrees: folders.map((worktreePath, i) => ({
+        taskId: `t${i}`,
+        worktreePath,
+      })),
+    });
+    expect(st.state).toBe('protected');
+    expect(asked.sort()).toEqual([repo, ...folders].sort());
+    expect(most).toBe(4);
+  });
+
   it('flags tracked files that hold a stored value, and never touches them', async () => {
     const repo = makeRepo();
     const content = '{"Key":"sk_live_abcdefghijkl0b3d"}\n';

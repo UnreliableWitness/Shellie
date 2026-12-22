@@ -7,6 +7,7 @@ import type { HomeSnapshot } from '../../shared/home';
 import type { Connection } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { Shell } from '../App';
+import '../test-helpers/pagesFirst';
 import { useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';

@@ -117,17 +117,21 @@ export class PerfStats {
 
   /** Sends one aggregated metric per operation and outcome, then starts over. */
   report(telemetry: Telemetry) {
-    for (const s of this.stats.values())
-      telemetry.metric(
-        s.metric,
-        Math.round(s.sum),
-        {
-          op: s.op,
-          outcome: s.outcome,
-          ...(s.errorClass ? { errorClass: s.errorClass } : {}),
-        },
-        { count: s.count, min: Math.round(s.min), max: Math.round(s.max) },
-      );
+    const send = () => {
+      for (const s of this.stats.values())
+        telemetry.metric(
+          s.metric,
+          Math.round(s.sum),
+          {
+            op: s.op,
+            outcome: s.outcome,
+            ...(s.errorClass ? { errorClass: s.errorClass } : {}),
+          },
+          { count: s.count, min: Math.round(s.min), max: Math.round(s.max) },
+        );
+    };
+    if (telemetry.together) telemetry.together(send);
+    else send();
     this.stats.clear();
   }
 }

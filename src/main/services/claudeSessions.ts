@@ -49,11 +49,20 @@ export function claudeSessionExists(
   return claudeSessionFile(sessionId, projectsDir) !== null;
 }
 
+/** Where a session's transcript was found last: it stays there, and looking for it asks every folder (a folder per cwd). */
+const found = new Map<string, string>();
+
 /** The transcript of a session id in any folder under projects/, or null when Claude Code saved none. */
 export function claudeSessionFile(
   sessionId: string,
   projectsDir: string = claudeProjectsDir(),
 ): string | null {
+  const key = `${projectsDir}\0${sessionId}`;
+  const known = found.get(key);
+  if (known !== undefined) {
+    if (existsSync(known)) return known;
+    found.delete(key);
+  }
   let folders: string[];
   try {
     folders = readdirSync(projectsDir);
@@ -62,7 +71,10 @@ export function claudeSessionFile(
   }
   for (const f of folders) {
     const file = path.join(projectsDir, f, `${sessionId}.jsonl`);
-    if (existsSync(file)) return file;
+    if (existsSync(file)) {
+      found.set(key, file);
+      return file;
+    }
   }
   return null;
 }

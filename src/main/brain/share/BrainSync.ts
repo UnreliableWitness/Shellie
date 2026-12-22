@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
+import { AZURE_DIR } from '../../../shared/brainAzure';
 import type { Brain, BrainSharing } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
@@ -31,6 +32,7 @@ import {
 import {
   headOf,
   isRecord,
+  jobOutputChanged,
   mapReadCommits,
   parseJsonOrNull,
   SERVER,
@@ -40,6 +42,7 @@ import {
   withPrivateIndex,
 } from './gitUtil';
 import { mergeServer } from './merge';
+import { gitDirOnDisk, headOnDisk, inStepOnDisk, noRefOnDisk } from './onDisk';
 import { unsentSecretFile } from './secretScan';
 
 export const RAN_AGAIN =
@@ -127,6 +130,8 @@ export class BrainSync {
   private readonly failedOn = new Map<string, string>();
   /** Per brain, the unsent commits the secrets scan already found clean: a later push scans only new ones. */
   private readonly scannedClean = new Map<string, Set<string>>();
+  /** Per brain folder, the HEAD at which a look for outside edits found nothing to commit, index.md included. */
+  private readonly tidyAt = new Map<string, string>();
 
   constructor(private readonly d: BrainSyncDeps) {
     this.now = d.now ?? (() => new Date());
@@ -337,17 +342,57 @@ export class BrainSync {
       dir,
       async () => {
         // A job's own pull comes after beforeJob committed them; any other pull commits them here.
-        await this.d.commitOutsideEdits(id);
+        await this.commitOutside(id, dir);
         return this.merge(id, dir);
       },
       { now: this.now, busy: () => null },
     );
   }
 
+  /**
+   * Commits outside edits. While HEAD is where an earlier look committed nothing and no such file changed, another one
+   * would find the same: one git process instead of reading every page and three.
+   */
+  private async commitOutside(id: string, dir: string): Promise<void> {
+    const head = async () => {
+      const gitDir = await gitDirOnDisk(dir);
+      return gitDir && headOnDisk(gitDir);
+    };
+    const before = await head();
+    if (
+      before &&
+      this.tidyAt.get(dir) === before &&
+      // index.md also lists the Azure overviews
+      !(await jobOutputChanged(this.d.git, dir, [
+        AZURE_DIR,
+        'brain/azure.json',
+      ]))
+    )
+      return;
+    await this.d.commitOutsideEdits(id);
+    if (before && (await head()) === before) this.tidyAt.set(dir, before);
+    else this.tidyAt.delete(dir);
+  }
+
   /** The pull itself: fetch, merge, and what follows from the merge. */
   private async merge(id: string, dir: string): Promise<SyncOutcome | null> {
     const git = this.d.git;
     await server(git.fetch(dir, SERVER, { unattended: true }));
+    // Nothing new and nothing unsent, most of the time: said by the ref files, without git. A held brain takes the long
+    // way, whose git turn starts the push that clears the hold; so does one with its history from before the share.
+    if (
+      this.d.brains.get(id)?.sharing?.status !== 'held' &&
+      (await inStepOnDisk(dir)) &&
+      !(await hasPreShare(dir))
+    ) {
+      await copySharedFacts(this.d, id, dir);
+      await pickUpUncaptured(this.d, id, dir, this.now());
+      await this.patch(id, {
+        lastPullAt: this.now().toISOString(),
+        status: 'ok',
+      });
+      return null;
+    }
     const r = await withBrainGit(dir, async () => {
       const merged = await mergeServer(git, dir, SERVER, this.now());
       // The history from before the share is no longer needed once a pull went through.
@@ -402,12 +447,8 @@ export class BrainSync {
     if (!b) return null;
     const dir = b.path;
     const git = this.d.git;
-    // One commit id for the check, the scan and the push: a commit made meanwhile waits for the next push.
-    let sha = await headOf(git, dir);
-    let base = await serverBase(git, dir);
-    const sent = await unsentCount(git, dir, sha, base);
-    if (!sent) {
-      // Nothing waits: no push to hold or to send.
+    // Nothing waits: no push to hold or to send.
+    const nothing = async () => {
       const status = this.d.brains.get(id)?.sharing?.status;
       if (status === 'held' || status === 'pending')
         await this.patch(id, {
@@ -416,7 +457,14 @@ export class BrainSync {
           heldReason: null,
         });
       return null;
-    }
+    };
+    // Every git turn of the brain ends here, also one that committed nothing: the ref files say so without git.
+    if (await inStepOnDisk(dir)) return nothing();
+    // One commit id for the check, the scan and the push: a commit made meanwhile waits for the next push.
+    let sha = await headOf(git, dir);
+    let base = await serverBase(git, dir);
+    const sent = await unsentCount(git, dir, sha, base);
+    if (!sent) return nothing();
     const held: SyncOutcome = { outcome: 'held', replays: 0 };
     if (await this.hold(id, dir, unsentRange(base, sha))) return held;
     let replays = 0;
@@ -551,6 +599,12 @@ export class BrainSync {
     });
     return true;
   }
+}
+
+/** Whether the brain may still have its history from before the share: only its ref files saying no is a no. */
+async function hasPreShare(dir: string): Promise<boolean> {
+  const gitDir = await gitDirOnDisk(dir);
+  return !gitDir || !(await noRefOnDisk(gitDir, PRE_SHARE_REF));
 }
 
 /**

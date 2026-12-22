@@ -303,4 +303,63 @@ describe('LedgerStore', () => {
         .sort(),
     ).toEqual(['cc:a', 'cc:b']);
   });
+
+  it('keeps what is not sent up to date without going over every record again', async () => {
+    const s = new LedgerStore(dir);
+    await s.load();
+    await s.upsert(Array.from({ length: 50 }, (_, i) => rec(`r${i}`)));
+    await s.markSent(s.all());
+    expect(s.dirtyCount()).toBe(0);
+    const serverSees = vi.spyOn(s, 'all');
+    await s.upsert([rec('r3', { costUsd: 9 }), rec('new')]);
+    expect(s.dirty(10).map((r) => r.id)).toEqual(['new', 'r3']);
+    expect(serverSees).not.toHaveBeenCalled();
+    // Sent in an older version: still waiting. Then in the current one.
+    await s.markSent([rec('r3'), rec('new')]);
+    expect(s.dirty(10).map((r) => r.id)).toEqual(['r3']);
+    await s.markSent([rec('r3', { costUsd: 9 })]);
+    expect(s.dirtyCount()).toBe(0);
+    // Back to a version the server once had, but not the last one it got.
+    await s.upsert([rec('r3')]);
+    expect(s.dirtyCount()).toBe(1);
+    await s.resetSent();
+    expect(s.dirtyCount()).toBe(51);
+    await s.load();
+    expect(s.dirtyCount()).toBe(51);
+  });
+
+  it('a record held back on this computer counts as waiting once it may be sent', async () => {
+    const s = new LedgerStore(dir);
+    await s.load();
+    await s.upsert([
+      rec('bot', {
+        attribution: {
+          level: 'bot',
+          organization: 'o',
+          project: 'p',
+          bot: 'triage',
+          workItemId: 1,
+          workItemTitle: 't',
+        },
+      }),
+    ]);
+    botCostSending.on = false;
+    expect(s.dirtyCount()).toBe(0);
+    botCostSending.on = true;
+    expect(s.dirtyCount()).toBe(1);
+  });
+
+  it('hands out the same records until one changes', async () => {
+    const s = new LedgerStore(dir);
+    await s.load();
+    await s.upsert([rec('a')]);
+    const before = s.values();
+    expect([...before]).toHaveLength(1);
+    expect([...before]).toHaveLength(1);
+    await s.upsert([rec('a')]);
+    expect(s.values()).toBe(before);
+    await s.upsert([rec('b')]);
+    expect(s.values()).not.toBe(before);
+    expect([...s.values()]).toHaveLength(2);
+  });
 });

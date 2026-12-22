@@ -18,7 +18,8 @@ import {
 } from '../../shared/brain';
 import type { GitClient } from '../services/GitClient';
 import { readBook } from './book';
-import { splitFrontmatter, str } from './pages';
+import { fileCache, mapAtOnce } from './fileCache';
+import { splitFrontmatter, str, type WikiPage } from './pages';
 import { absPath } from './paths';
 
 const READS_DIR = 'reads';
@@ -147,11 +148,23 @@ export function parseLetter(path: string, text: string): BrainLetterRow {
   };
 }
 
-/** The markdown files directly in a folder of the brain, as `{ path, text }`, by name; none when it is missing. */
-async function markdownIn(
+/** A long read's or letter's file: its text and what it says. */
+type Piece<T> = { path: string; text: string; row: T };
+const longReads = fileCache<Piece<LongRead>>();
+const letterRows = fileCache<Piece<BrainLetterRow>>();
+/** The body hash of each wiki page a long read rests on, by its file. */
+const bodyHashes = fileCache<string>();
+
+/**
+ * The markdown files directly in a folder of the brain, by name; none when it is missing. One that did not change is
+ * not read again (`kept`).
+ */
+async function markdownIn<T extends object>(
   brainDir: string,
   dir: string,
-): Promise<{ path: string; text: string }[]> {
+  kept: ReturnType<typeof fileCache<Piece<T>>>,
+  parse: (path: string, text: string) => T,
+): Promise<Piece<T>[]> {
   let names: string[];
   try {
     names = (await fs.readdir(absPath(brainDir, dir), { withFileTypes: true }))
@@ -166,19 +179,22 @@ async function markdownIn(
   } catch {
     return [];
   }
-  const out: { path: string; text: string }[] = [];
-  for (const n of names) {
+  const found = await mapAtOnce(names, (n) => {
     const path = `${dir}/${n}`;
-    try {
-      out.push({
-        path,
-        text: await fs.readFile(absPath(brainDir, path), 'utf8'),
-      });
-    } catch {
-      /* gone since the listing */
-    }
-  }
-  return out;
+    return (
+      kept
+        .read(absPath(brainDir, path), (text) => ({
+          path,
+          text,
+          row: parse(path, text),
+        }))
+        // A copy: callers may change what they are given.
+        .then((p) => ({ ...p, row: { ...p.row } }))
+        // gone since the listing
+        .catch(() => null)
+    );
+  });
+  return found.filter((p) => p !== null);
 }
 
 export async function readRecord(brainDir: string): Promise<ReadsFile> {
@@ -274,16 +290,14 @@ export function staleOf(
   return out;
 }
 
-/** Hashes of wiki page bodies, read once each; null for a page that is not there. */
+/** Hashes of wiki page bodies, looked at once each and read again only when the page changed; null for a page that is not there. */
 function pageHasher(brainDir: string) {
   const known = new Map<string, Promise<string | null>>();
   return (page: string): Promise<string | null> => {
     let h = known.get(page);
     if (!h) {
       h = page.startsWith('wiki/')
-        ? fs
-            .readFile(absPath(brainDir, page), 'utf8')
-            .then(bodyHash, () => null)
+        ? bodyHashes.read(absPath(brainDir, page), bodyHash).catch(() => null)
         : Promise.resolve(null);
       known.set(page, h);
     }
@@ -301,17 +315,20 @@ type Loaded = {
   texts: Record<string, string>;
 };
 
-async function load(brainDir: string): Promise<Loaded> {
+async function load(
+  brainDir: string,
+  pages?: readonly WikiPage[],
+): Promise<Loaded> {
   const [files, letterFiles, book, record] = await Promise.all([
-    markdownIn(brainDir, READS_DIR),
-    markdownIn(brainDir, LETTERS_DIR),
-    readBook(brainDir),
+    markdownIn(brainDir, READS_DIR, longReads, parseRead),
+    markdownIn(brainDir, LETTERS_DIR, letterRows, parseLetter),
+    readBook(brainDir, pages),
     readRecord(brainDir),
   ]);
-  const reads = files.map((f) => parseRead(f.path, f.text));
+  const reads = files.map((f) => f.row);
   return {
     reads,
-    letters: letterFiles.map((f) => parseLetter(f.path, f.text)),
+    letters: letterFiles.map((f) => f.row),
     book,
     record,
     chapters: matchChapters(reads, book, record),
@@ -332,11 +349,13 @@ export type BrainReadsAndPages = BrainReads & {
  * The brain's long reads (by title) and letters (newest first), each long read with what made it out of date; and
  * per long read the pages it was written from (its own list, the record's, and its chapter's as the book has it now).
  * With the book and the files' texts they were read from, so whoever needs those too reads nothing again.
+ * `pages`: the wiki pages when the caller has just read them.
  */
 export async function brainReadsAndPages(
   brainDir: string,
+  pages?: readonly WikiPage[],
 ): Promise<BrainReadsAndPages> {
-  const l = await load(brainDir);
+  const l = await load(brainDir, pages);
   const hash = pageHasher(brainDir);
   const rows: BrainReadRow[] = [];
   const under: Record<string, string[]> = {};

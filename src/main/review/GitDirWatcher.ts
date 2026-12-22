@@ -6,6 +6,9 @@ import path from 'node:path';
 const WATCHED = new Set(['HEAD', 'index', 'ORIG_HEAD']);
 
 type Entry = {
+  worktree: string;
+  /** `ticks` at its start or its last change. */
+  seen: number;
   watchers: FSWatcher[];
   count: number;
   timer: NodeJS.Timeout | null;
@@ -17,6 +20,8 @@ type Entry = {
  */
 export class GitDirWatcher {
   private readonly entries = new Map<string, Entry>();
+  /** Counts every change and every start of a watcher, so no two watchers ever stand at the same number. */
+  private ticks = 0;
   private readonly starting = new Map<string, Promise<boolean>>();
 
   constructor(
@@ -58,7 +63,13 @@ export class GitDirWatcher {
     } catch {
       return false;
     }
-    const entry: Entry = { watchers: [], count: 1, timer: null };
+    const entry: Entry = {
+      worktree,
+      seen: ++this.ticks,
+      watchers: [],
+      count: 1,
+      timer: null,
+    };
     const fire = () => {
       entry.timer ??= setTimeout(() => {
         entry.timer = null;
@@ -68,6 +79,7 @@ export class GitDirWatcher {
     const add = (folder: string, names: Set<string>) => {
       const w = this.watchFn(folder);
       w.on('change', (_ev, name) => {
+        if (!name || names.has(String(name))) entry.seen = ++this.ticks;
         if (name && names.has(String(name))) fire();
       });
       w.on('error', () => {
@@ -105,6 +117,13 @@ export class GitDirWatcher {
 
   stopAll(): void {
     for (const key of [...this.entries.keys()]) this.close(key);
+  }
+
+  /** Where the watcher of a worktree's git dir stands: the same number means no change since. Null: not watched. */
+  seen(worktree: string): number | null {
+    for (const e of this.entries.values())
+      if (e.worktree === worktree) return e.seen;
+    return null;
   }
 
   private close(target: string): boolean {
