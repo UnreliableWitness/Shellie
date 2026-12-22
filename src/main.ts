@@ -70,6 +70,7 @@ import {
   type ProjectReports,
 } from './main/projects/projectReport';
 import { createRelateHooks } from './main/brain/project/relate';
+import { createLinkHooks } from './main/brain/links/linkHooks';
 import { createOntologyPass } from './main/brain/ontology/pass';
 import { RunLog } from './main/brain/runLog';
 import { createRunRecorder } from './main/brain/runRecorder';
@@ -1481,6 +1482,13 @@ async function boot(): Promise<void> {
       git,
       brainDir: (id) => brainOf(id).path,
     });
+    // Connecting pages to the parts: each batch's answer checked, its links written and committed by Shellie.
+    const linkHooks = createLinkHooks({
+      git,
+      brainDir: (id) => brainOf(id).path,
+      runner: () => brainRunner,
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     const ontologyPass = createOntologyPass({
       brains,
       runner: () => brainRunner,
@@ -1582,6 +1590,7 @@ async function boot(): Promise<void> {
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
+        await linkHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
       progress: (_brainId, jobId, p) =>
@@ -1589,6 +1598,7 @@ async function boot(): Promise<void> {
       commit: async (id, message, job) => {
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'relate') return relateHooks.commit(job, message);
+        if (job.kind === 'link') return linkHooks.commit(job, message);
         // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
         if (job.kind === 'ontology') {
           await putBackSuggestions(git, brainOf(id).path);
@@ -1613,6 +1623,7 @@ async function boot(): Promise<void> {
           tidyHooks,
           ontologyHooks,
           relateHooks,
+          linkHooks,
           pictureHooks,
         ]) {
           const p = await h.promptFor(j);
@@ -1620,11 +1631,14 @@ async function boot(): Promise<void> {
         }
         return undefined;
       },
-      // A relate job runs with its own rights: reading only.
-      rights: (j) => relateHooks.rights(j),
-      // A tidy, an ontology or a relate job runs unattended, and what it changes can be taken back.
+      // A relate job runs with its own rights (reading only), a link job with its own (no tools at all).
+      rights: (j) => relateHooks.rights(j) ?? linkHooks.rights(j),
+      // A tidy, an ontology, a relate or a link job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
-        j.kind === 'tidy' || j.kind === 'ontology' || j.kind === 'relate',
+        j.kind === 'tidy' ||
+        j.kind === 'ontology' ||
+        j.kind === 'relate' ||
+        j.kind === 'link',
       afterJob: (j) => {
         // First, whatever the other hooks do.
         brainSyncing.jobEnded(j);
@@ -1641,6 +1655,8 @@ async function boot(): Promise<void> {
         ontologyHooks.afterJob(j);
         const relateEvent = relateHooks.afterJob(j);
         if (relateEvent) telemetry.event('brain.project', relateEvent);
+        const linkEvent = linkHooks.afterJob(j);
+        if (linkEvent) telemetry.event('brain.links', linkEvent);
         const ontologyEvent = ontologyJobProps(j);
         if (ontologyEvent) telemetry.event('brain.ontology', ontologyEvent);
         void ontologyPass

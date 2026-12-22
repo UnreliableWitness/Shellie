@@ -43,6 +43,7 @@ import type {
 import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
+import type { PageLinksView } from './pageLinks';
 import type {
   BrainActivityEntry,
   BrainHome,
@@ -1232,6 +1233,39 @@ export type Channels = {
    * Dismisses the suggestions made at `at` for the repositories given (by identity), or all of them (null): taken out
    * of the file, removed with the last, committed alone. Nothing happens when the file is another pass's.
    */
+  /**
+   * Connecting pages to the parts: the offer, the pass running, the last pass, the questions Shellie was unsure about
+   * and why each page was linked (`brain/page-links.json`; the links themselves are on the pages).
+   */
+  'brain:links:view': { args: [brainId: string]; result: PageLinksView };
+  /**
+   * "Connect them": one `link` job per batch of pages, on this computer (a member of a shared brain may start it).
+   * Throws with one sentence when it cannot start (old skills, one already waiting or running, nothing to ask).
+   */
+  'brain:links:start': {
+    args: [brainId: string];
+    result: { pages: number; batches: number; repositories: number };
+  };
+  /** Stops the pass: what earlier batches wrote stays; how far it got in pages, null when none ran. */
+  'brain:links:stop': {
+    args: [brainId: string];
+    result: { done: number; total: number } | null;
+  };
+  /** Undo: takes the values the pass added out of its pages, nothing else; how many links were taken out. */
+  'brain:links:undo': {
+    args: [brainId: string, passId: string];
+    result: number;
+  };
+  /** Takes one page's link to one repository page out, and remembers it so no pass links them again. */
+  'brain:links:remove': {
+    args: [brainId: string, page: string, repository: string];
+    result: void;
+  };
+  /** Answers a question Shellie was unsure about: yes links the pair ("You said so"), no remembers it. */
+  'brain:links:answer': {
+    args: [brainId: string, page: string, repository: string, yes: boolean];
+    result: void;
+  };
   'brain:project:dismissSuggestions': {
     args: [brainId: string, at: string, repositories: string[] | null];
     result: void;

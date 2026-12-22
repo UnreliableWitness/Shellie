@@ -444,6 +444,138 @@ describe('brain handlers', () => {
     });
   });
 
+  describe('connecting pages to the parts', () => {
+    /** A brain with one repository page and one page to ask about, committed. */
+    const withPages = async () => {
+      const v = await h['brain:create'](NEW);
+      const put = async (rel: string, text: string) => {
+        await fs.mkdir(path.dirname(path.join(v.path, rel)), {
+          recursive: true,
+        });
+        await fs.writeFile(path.join(v.path, rel), text);
+      };
+      await put(
+        'wiki/shellie-repo-api.md',
+        '---\ntype: shellieRepository\ntitle: api\nsummary: The API.\nrole: work\n---\n# api\n',
+      );
+      await put(
+        'wiki/orders.md',
+        '---\ntitle: Orders\nsummary: Orders.\n---\n# Orders\n\nThe orders API takes new orders.\n',
+      );
+      sh(v.path, 'add', '-A');
+      sh(v.path, 'commit', '-q', '-m', 'pages');
+      return v;
+    };
+
+    it('offers the pass with its estimate, starts it by hand on this computer, and says so in counts only', async () => {
+      h = createBrainHandlers({ ...deps, linkEuros: () => 0.03 });
+      const v = await withPages();
+      const view = await h['brain:links:view'](v.id);
+      expect(view.offer).toMatchObject({
+        pages: 1,
+        repositories: 1,
+        euros: 0.03,
+      });
+      expect(view.offer?.tokens).toBeGreaterThan(8000);
+      broadcasts = [];
+      const r = await h['brain:links:start'](v.id);
+      expect(r).toEqual({ pages: 1, batches: 1, repositories: 1 });
+      const queued = enqueued.filter((e) => e[1] === 'link');
+      expect(queued).toHaveLength(1);
+      expect(queued[0][3]).toMatchObject({ byHand: true });
+      expect(
+        JSON.parse((queued[0][3] as { input: string }).input),
+      ).toMatchObject({
+        pages: ['wiki/orders.md'],
+      });
+      expect(events).toContainEqual([
+        'brain.links',
+        { action: 'started', pages: 1, batches: 1, repositories: 1 },
+      ]);
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+      // Only from the brain's Home, which prepares the batches.
+      await expect(h['brain:run'](v.id, 'link' as never)).rejects.toThrow(
+        'Ask for this on the brain’s Home',
+      );
+    });
+
+    it('lets a member of a shared brain start it: no keeper check', async () => {
+      const v = await withPages();
+      await writeOrigin(v.path, {
+        format: 1,
+        organizationUrl: 'https://dev.azure.com/org',
+        project: 'Default',
+        name: 'Acme',
+        keeper: { installId: 'someone-else', name: 'Dries' },
+        sharedAt: '2026-11-13T09:00:00.000Z',
+      });
+      await brains.patch(v.id, {
+        sharing: {
+          home: 'company',
+          remoteUrl: 'https://dev.azure.com/org/Default/_git/acme',
+          repositoryId: 'r',
+          homeOrganizationUrl: 'https://dev.azure.com/org',
+          homeProject: 'Default',
+          joinedAt: '2026-11-13T09:00:00.000Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'ok',
+          heldFile: null,
+        },
+      });
+      await h['brain:links:start'](v.id);
+      expect(enqueued.filter((e) => e[1] === 'link')).toHaveLength(1);
+    });
+
+    it('is refused on older skills with a sentence that says to update them', async () => {
+      const v = await withPages();
+      await brains.patch(v.id, { templatesVersion: 20 });
+      await expect(h['brain:links:start'](v.id)).rejects.toThrow(
+        'Update skills to connect your pages to the parts',
+      );
+      expect(enqueued.filter((e) => e[1] === 'link')).toEqual([]);
+    });
+
+    it('Remove, Answer, Undo and Stop tell the window, and telemetry counts only', async () => {
+      const v = await withPages();
+      await h['brain:links:start'](v.id);
+      // The pass's job is gone (as after a quit): Stop closes the pass.
+      broadcasts = [];
+      expect(await h['brain:links:stop'](v.id)).toEqual({ done: 1, total: 1 });
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+      const passId = (
+        JSON.parse(
+          await fs.readFile(path.join(v.path, 'brain/page-links.json'), 'utf8'),
+        ) as { passes: { id: string; ended: string }[] }
+      ).passes[0];
+      expect(passId.ended).toBe('stopped');
+      broadcasts = [];
+      expect(await h['brain:links:undo'](v.id, passId.id)).toBe(0);
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+      await h['brain:links:remove'](
+        v.id,
+        'wiki/orders.md',
+        'wiki/shellie-repo-api.md',
+      );
+      await expect(
+        h['brain:links:answer'](
+          v.id,
+          'wiki/orders.md',
+          'wiki/shellie-repo-api.md',
+          true,
+        ),
+      ).rejects.toThrow('answered already');
+      expect(
+        events.filter((e) => e[0] === 'brain.links').map((e) => e[1]),
+      ).toEqual([
+        { action: 'started', pages: 1, batches: 1, repositories: 1 },
+        { action: 'stopped', done: 1, total: 1 },
+        { action: 'undone', links: 0 },
+        { action: 'removed' },
+      ]);
+    });
+  });
+
   describe('working out how the repositories relate', () => {
     const shared = {
       home: 'company' as const,

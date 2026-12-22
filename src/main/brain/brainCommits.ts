@@ -51,6 +51,21 @@ export const RELATIONS_SUGGESTED_MESSAGE = 'Brain: project relations suggested';
 /** A person dismissed suggestions for the project's repositories, or the last of them was used. Housekeeping. */
 export const RELATIONS_DISMISSED_MESSAGE = 'Brain: project relations dismissed';
 
+/**
+ * Connecting pages to the parts: a batch's commit is the job's own (`Brain: link`); these are Shellie's and a person's,
+ * none of them a job subject `parseJobSubject` reads back (no colon after `Brain`).
+ */
+/** A pass was asked for: its record in `brain/page-links.json`. */
+export const LINKS_ASKED_MESSAGE = 'Brain links asked';
+/** A pass stopped or failed, or one a quit left running was closed: the record alone, no person's text. */
+export const LINKS_ENDED_MESSAGE = 'Brain links ended';
+/** Undo: the values a pass added taken out of its pages. */
+export const LINKS_TAKEN_BACK_MESSAGE = 'Brain links taken back';
+/** A person removed one page's link to a repository page. */
+export const LINK_REMOVED_MESSAGE = 'Brain link removed';
+/** A person answered one of the questions Shellie was unsure about. */
+export const LINK_ANSWERED_MESSAGE = 'Brain link answered';
+
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
 /** A `/ontology propose` job's commit: the proposal file and the record. */
@@ -174,6 +189,9 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   TIDY_TAKEN_BACK_MESSAGE,
   CREATED_MESSAGE,
   INDEX_MESSAGE,
+  // Shellie's record of a pass asked for or ended: no person's text.
+  LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
   MERGE_MESSAGE,
   REDONE_MESSAGE,
   SHARED_FACTS_MESSAGE,

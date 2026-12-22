@@ -83,7 +83,7 @@ export function reasonSentence(
         // OpenCode says "Model not found" both for a model it does not offer and for a provider it is not signed in to.
         return `OpenCode ${where} could not use the model this job runs on: it may not be signed in to that model's provider, or it may not offer the model.`;
       if (c.modelFixed)
-        return `Claude Code ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? 'the model'}, which this ${c.kind === 'relate' ? 'pass' : 'job'} runs on.`;
+        return `Claude Code ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? 'the model'}, which this ${c.kind === 'relate' || c.kind === 'link' ? 'pass' : 'job'} runs on.`;
       return `The model this job runs on is not offered by Claude Code ${where}. Pick another in the brain's settings.`;
     case 'timed-out':
       return 'The agent did not answer in time.';

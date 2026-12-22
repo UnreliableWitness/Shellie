@@ -62,3 +62,50 @@ export const PageLinksFileSchema = z
 export type PageLinksFile = z.infer<typeof PageLinksFileSchema>;
 export type PageLinkReason = z.infer<typeof ReasonSchema>;
 export type PageLinksPass = z.infer<typeof PassSchema>;
+
+/** At most this many characters in a link's reason or quote, and in an unsure question's reason. */
+export const MAX_LINK_TEXT = 200;
+/** The reason Shellie notes for a link a person confirmed. */
+export const SAID_SO = 'You said so';
+
+/** What the brain's Home shows about connecting pages to the parts (`brain:links:view`). */
+export type PageLinksView = {
+  /** "Connect your pages to the parts": shown when a pass is worth asking for; null otherwise. */
+  offer: {
+    /** Pages the pass would ask about. */
+    pages: number;
+    /** Repository pages ("parts") it would connect them to. */
+    repositories: number;
+    /** About how many tokens it takes, worked out from the pages' real length. */
+    tokens: number;
+    /** About how many euros at Haiku's price from Shellie's price table; null without a price. */
+    euros: number | null;
+  } | null;
+  /** The pass running now, in pages looked at of the pass's pages; null when none runs. */
+  running: { done: number; total: number } | null;
+  /** The latest pass that ended; null when there is none. */
+  last: {
+    id: string;
+    /** Pages it linked to one or more parts. */
+    linked: number;
+    /** Pages it looked at that are about something else. */
+    other: number;
+    /** Pages it was unsure about. */
+    unsure: number;
+    ended: 'done' | 'stopped' | 'failed';
+    /** Whether Undo takes it back: it linked something, is not taken back already, and nothing runs. */
+    canUndo: boolean;
+    /** Taken back with Undo already. */
+    undone: boolean;
+  } | null;
+  /** The questions Shellie was unsure about, waiting for a person's yes or no. */
+  unsure: {
+    page: string;
+    title: string;
+    repository: string;
+    repositoryTitle: string;
+    reason: string;
+  }[];
+  /** Why each page was linked to each repository page; a link without one was noted when the page was written. */
+  reasons: Record<string, Record<string, string>>;
+};
