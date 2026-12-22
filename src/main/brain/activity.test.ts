@@ -9,7 +9,11 @@ import {
   AZURE_MESSAGE,
   INDEX_MESSAGE,
   JOIN_MESSAGE,
+  LINK_ANSWERED_MESSAGE,
+  LINK_REMOVED_MESSAGE,
   LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
   LINKS_NOTED_MESSAGE,
   MERGE_MESSAGE,
   SHARE_MESSAGE,
@@ -84,6 +88,24 @@ describe('brainActivity', () => {
     expect(got[0]).toBe(
       `You ${activityText({ kind: 'changed', subject: null } as never)} [+wiki/orders.md]`,
     );
+  });
+
+  it('shows Undo, Remove and an answer on a page as a change to it', async () => {
+    let i = 0;
+    for (const m of [
+      LINKS_TAKEN_BACK_MESSAGE,
+      LINK_REMOVED_MESSAGE,
+      LINK_ANSWERED_MESSAGE,
+    ])
+      await commit(m, { 'wiki/orders.md': `# Orders ${i++}\n` });
+    await commit(LINKS_ENDED_MESSAGE, { 'brain/page-links.json': '{}' });
+    const changed = `You ${activityText({ kind: 'changed', subject: null } as never)}`;
+    expect((await lines()).slice(0, 4)).toEqual([
+      `${changed} [wiki/orders.md]`,
+      `${changed} [wiki/orders.md]`,
+      `${changed} [+wiki/orders.md]`,
+      'Shellie started the brain',
+    ]);
   });
 
   it('tells who added, captured and wrote what, newest first, without the housekeeping', async () => {

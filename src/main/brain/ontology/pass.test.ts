@@ -12,6 +12,14 @@ import {
   type OntologyRecord,
 } from '../../../shared/brainOntology';
 import { GitClient } from '../../services/GitClient';
+import {
+  LINK_ANSWERED_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINKS_ASKED_MESSAGE,
+  LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
+} from '../brainCommits';
 import { scaffoldBrain } from '../scaffold';
 import { UNSAFE_REASON } from './hooks';
 import {
@@ -211,6 +219,21 @@ describe('pagesChangedByJobs', () => {
     await commitAll('Brain: changes since the last send');
     await write(pageName(4), '---\ntitle: P4\n---\n# P4 back\n');
     await commitAll('Brain: tidy taken back');
+    // Connecting pages to the parts writes one front matter line: no job's work on what a page says.
+    for (const [i, m] of [
+      LINKS_NOTED_MESSAGE,
+      LINKS_TAKEN_BACK_MESSAGE,
+      LINK_REMOVED_MESSAGE,
+      LINK_ANSWERED_MESSAGE,
+      LINKS_ASKED_MESSAGE,
+      LINKS_ENDED_MESSAGE,
+    ].entries()) {
+      await write(
+        pageName(i + 5),
+        `---\ntitle: L${i}\nlivesInRepository: [wiki/r.md]\n---\n`,
+      );
+      await commitAll(m);
+    }
     expect(await pagesChangedByJobs(git, dir, null)).toBe(3);
     const later = new Date(Date.now() + 3600_000).toISOString();
     expect(await pagesChangedByJobs(git, dir, later)).toBe(0);

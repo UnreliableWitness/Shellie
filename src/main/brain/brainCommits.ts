@@ -52,21 +52,22 @@ export const RELATIONS_SUGGESTED_MESSAGE = 'Brain: project relations suggested';
 export const RELATIONS_DISMISSED_MESSAGE = 'Brain: project relations dismissed';
 
 /**
- * Connecting pages to the parts: Shellie's and a person's commits, none of them a job subject `parseJobSubject` reads
- * back (no colon after `Brain`), so a clash never queues a link job again: a batch's input lives only in its job.
+ * Connecting pages to the parts: Shellie's and a person's commits. `Brain: …` like all of Shellie's, so Health and
+ * /sync never take them for hand edits; none is a job subject `parseJobSubject` reads back (`links` is no job kind,
+ * and `link` takes no argument), so a clash never queues a link job again: a batch's input lives only in its job.
  */
 /** A `link` job's batch: the parts noted on its pages and the record (`jobSubject` of a link job). */
-export const LINKS_NOTED_MESSAGE = 'Brain links noted';
+export const LINKS_NOTED_MESSAGE = 'Brain: links noted';
 /** A pass was asked for: its record in `brain/page-links.json`. */
-export const LINKS_ASKED_MESSAGE = 'Brain links asked';
+export const LINKS_ASKED_MESSAGE = 'Brain: links asked';
 /** A pass stopped or failed, or one a quit left running was closed: the record alone, no person's text. */
-export const LINKS_ENDED_MESSAGE = 'Brain links ended';
+export const LINKS_ENDED_MESSAGE = 'Brain: links ended';
 /** Undo: the values a pass added taken out of its pages. */
-export const LINKS_TAKEN_BACK_MESSAGE = 'Brain links taken back';
+export const LINKS_TAKEN_BACK_MESSAGE = 'Brain: links taken back';
 /** A person removed one page's link to a repository page. */
-export const LINK_REMOVED_MESSAGE = 'Brain link removed';
+export const LINK_REMOVED_MESSAGE = 'Brain: link removed';
 /** A person answered one of the questions Shellie was unsure about. */
-export const LINK_ANSWERED_MESSAGE = 'Brain link answered';
+export const LINK_ANSWERED_MESSAGE = 'Brain: link answered';
 
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';
