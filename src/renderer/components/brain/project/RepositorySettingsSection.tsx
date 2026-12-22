@@ -5,7 +5,8 @@ import {
   SETTINGS_KEYS,
   type PageSettings,
 } from '../../../../shared/projectPages';
-import { keepUntouched } from '../../../../shared/settingsEdit';
+import { PAGE_COMMAND_KEYS, PAGE_FIELD } from '../../../../shared/repoConfig';
+import { keepUntouched, written } from '../../../../shared/settingsEdit';
 import { api } from '../../../api';
 import { Failed } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
@@ -27,15 +28,13 @@ import {
   settingWords,
 } from './SettingValue';
 
-const COMMANDS = ['setupCommands', 'runCommands', 'agentPackages'] as const;
+const COMMANDS = PAGE_COMMAND_KEYS.map((k) => PAGE_FIELD[k]);
 const hasCommands = (s: PageSettings) =>
   COMMANDS.some((k) => s[k] !== undefined);
 
 /** Whether the edit changes a command: only those are accepted by the save. */
 const changesCommands = (base: PageSettings | null, next: PageSettings) =>
-  !sameSettings(only(base), only(next));
-const only = (s: PageSettings | null): PageSettings =>
-  Object.fromEntries(COMMANDS.map((k) => [k, s?.[k]]));
+  COMMANDS.some((k) => written(base?.[k]) !== written(next[k]));
 
 type Props = {
   connectionId: string;
@@ -115,30 +114,28 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
     reload();
     return r.ok;
   };
-  const move = (seen: PageSettings) =>
+  /** A move or a save: what it answered is said, and `done` runs when it went through. */
+  const submit = (
+    action: 'project-settings-move' | 'project-settings-save',
+    call: () => Promise<{ ok: true } | { ok: false; reason: string }>,
+    done: () => void,
+  ) =>
     run(async () => {
-      if (
-        said(
-          'project-settings-move',
-          await api().invoke(
-            'project:moveSettings',
-            connectionId,
-            repoId,
-            seen,
-          ),
-        )
-      )
-        setPreview(null);
+      if (said(action, await call())) done();
     });
+  const move = (seen: PageSettings) =>
+    submit(
+      'project-settings-move',
+      () => api().invoke('project:moveSettings', connectionId, repoId, seen),
+      () => setPreview(null),
+    );
   /** After a refused move: the file is read anew, and only then can it be moved. */
   const lookAgain = () =>
     run(async () => {
       const now = await read();
       if (!now) throw new Error(notRead);
       setPreview(
-        now && !now.page && now.file.state === 'found'
-          ? now.file.settings
-          : null,
+        !now.page && now.file.state === 'found' ? now.file.settings : null,
       );
       reload();
     });
@@ -149,21 +146,12 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
     ? { ...typed, settings: keepUntouched(edit!.base, typed.settings) }
     : typed;
   const save = (base: PageSettings | null, next: PageSettings) =>
-    run(async () => {
-      if (
-        said(
-          'project-settings-save',
-          await api().invoke(
-            'project:saveSettings',
-            connectionId,
-            repoId,
-            base,
-            next,
-          ),
-        )
-      )
-        setEdit(null);
-    });
+    submit(
+      'project-settings-save',
+      () =>
+        api().invoke('project:saveSettings', connectionId, repoId, base, next),
+      () => setEdit(null),
+    );
   /** After a colleague's change: the person's changes laid over the page as it is now. */
   const loadAgain = () =>
     run(async () => {
@@ -179,10 +167,13 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
       reload();
     });
 
-  const canMove =
+  // The file's settings when they can be moved into the project; else null.
+  const movable =
     page === null &&
     file.state === 'found' &&
-    settingKeys(file.settings).length > 0;
+    settingKeys(file.settings).length > 0
+      ? file.settings
+      : null;
   const startEdit = () => {
     setError(null);
     setEdit({ base: page, draft: draftOfSettings(page) });
@@ -268,19 +259,19 @@ function Section({ connectionId, brainId, repoId, name, hidden }: Props) {
             <NoPageSettings name={name} file={file} />
           )}
           <div className="actions actions-start">
-            {canMove && file.state === 'found' && (
+            {movable && (
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
                   setError(null);
-                  setPreview(file.settings);
+                  setPreview(movable);
                 }}
               >
                 Move .shellie.yml into the project
               </button>
             )}
-            {(page || (file.state !== 'broken' && !canMove)) && (
+            {(page || (file.state !== 'broken' && !movable)) && (
               <button type="button" className="btn btn-sm" onClick={startEdit}>
                 {page ? 'Edit settings' : 'Add settings'}
               </button>

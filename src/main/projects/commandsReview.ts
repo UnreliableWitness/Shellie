@@ -9,10 +9,11 @@ import {
   type CommandsReview,
   type ShownCommands,
 } from '../../shared/commandsReview';
-import type { PageCommands } from '../../shared/repoConfig';
+import { PAGE_COMMAND_KEYS, type PageCommands } from '../../shared/repoConfig';
+import { sameExact } from '../../shared/settingsEdit';
 import type { Repo } from '../../shared/types';
-import { sameExact } from '../brain/project/accept';
 import { setupWaits, type GatedConfig } from '../services/commandsFor';
+import { safeEvent } from '../telemetry/helpers';
 
 export type CommandsReviewDeps = {
   repo: (id: string) => Repo | undefined;
@@ -33,12 +34,10 @@ export type CommandsReviewDeps = {
   event?: (name: string, props: Record<string, string>) => void;
 };
 
-const KEYS = ['setup', 'run', 'apm'] as const;
-
 /** The fields a person sees: without those this computer overrides, whose value is its own choice. */
 function shownOf(c: Partial<PageCommands>, repo: Repo): ShownCommands {
   const out: Record<string, unknown> = {};
-  for (const k of KEYS)
+  for (const k of PAGE_COMMAND_KEYS)
     if (repo.overrides[k] === undefined && c[k] !== undefined) out[k] = c[k];
   return out as ShownCommands;
 }
@@ -88,11 +87,7 @@ export async function acceptReviewed(
   // The page's own values are stored, never the ones the window sent; a field nobody accepted stays absent.
   const { at: _, ...before } = repo.acceptedCommands ?? { at: '' };
   await d.accept(repo.id, { ...before, ...shownOf(page, repo) });
-  try {
-    d.event?.('commands.accepted', { source: 'review' });
-  } catch {
-    // Telemetry never fails the accept.
-  }
+  safeEvent(() => d.event?.('commands.accepted', { source: 'review' }));
   d.changed();
   const note = waited ? setupByHandSentence(d.waited?.(repo.id) ?? []) : null;
   return { ok: true, ...(note && { note }) };

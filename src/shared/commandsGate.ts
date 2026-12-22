@@ -1,5 +1,8 @@
 // Decides whether the commands a repository page names may run on this computer.
 // Pure: the caller reads the page, the accepted commands and the local file.
+import { PAGE_COMMAND_KEYS } from './repoConfig';
+import { sameExact } from './settingsEdit';
+
 export type Commands = {
   setup: string[] | null;
   run: Record<string, string> | null;
@@ -14,31 +17,12 @@ export type Gate =
 
 type Overrides = { setup?: unknown; run?: unknown; apm?: unknown };
 
-function sameList(
-  a: string[] | false | null,
-  b: string[] | false | null,
-): boolean {
-  if (a === null || b === null || a === false || b === false) return a === b;
-  return a.length === b.length && a.every((x, i) => x === b[i]);
-}
-
-function sameRun(
-  a: Record<string, string> | null,
-  b: Record<string, string> | null,
-): boolean {
-  if (a === null || b === null) return a === b;
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  if (ka.length !== kb.length) return false;
-  return ka.every((k) => Object.hasOwn(b, k) && a[k] === b[k]);
-}
-
 // Exact comparison. A field the person overrides on this computer is left out.
 function same(a: Commands, b: Commands, o: Overrides): boolean {
   return (
-    (o.setup !== undefined || sameList(a.setup, b.setup)) &&
-    (o.run !== undefined || sameRun(a.run, b.run)) &&
-    (o.apm !== undefined || sameList(a.apm, b.apm))
+    (o.setup !== undefined || sameExact(a.setup, b.setup)) &&
+    (o.run !== undefined || sameExact(a.run, b.run)) &&
+    (o.apm !== undefined || sameExact(a.apm, b.apm))
   );
 }
 
@@ -92,11 +76,11 @@ export function fieldsWaiting(
   const use = gate.state === 'waiting' ? gate.use : null;
   const { next } = gate;
   const waits = {
-    setup: !sameList(next.setup, use?.setup ?? null),
-    run: !sameRun(next.run, use?.run ?? null),
-    apm: !sameList(next.apm, use?.apm ?? null),
+    setup: !sameExact(next.setup, use?.setup ?? null),
+    run: !sameExact(next.run, use?.run ?? null),
+    apm: !sameExact(next.apm, use?.apm ?? null),
   };
-  return (['setup', 'run', 'apm'] as const).filter(
+  return PAGE_COMMAND_KEYS.filter(
     (k) => overrides[k] === undefined && waits[k],
   );
 }

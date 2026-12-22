@@ -13,20 +13,18 @@ import {
   type OverrideKey,
   type PageCommands,
 } from '../../../shared/repoConfig';
-import { keepUntouched } from '../../../shared/settingsEdit';
+import { keepUntouched, sameExact } from '../../../shared/settingsEdit';
 import type { Repo, RepoOverrides } from '../../../shared/types';
 import type { GitClient } from '../../services/GitClient';
-import {
-  loadShellieFile,
-  ShellieConfigError,
-} from '../../services/ShellieConfig';
+import { loadShellieFile } from '../../services/ShellieConfig';
 import {
   repositoryPageOf,
   type ReadPages,
   type RepositoryPage,
 } from '../../projects/pageSettings';
 import type { RemoteUrl } from '../../projects/remotes';
-import { PageSettingsSchema, sameExact, saveProjectPages } from './accept';
+import { safeEvent } from '../../telemetry/helpers';
+import { PageSettingsSchema, saveProjectPages } from './accept';
 
 export type SettingsDeps = {
   repo: (id: string) => Repo | undefined;
@@ -64,17 +62,10 @@ export type RefusalKind =
 
 export type SettingsResult = { ok: true } | { ok: false; reason: string };
 
-function tell(
-  d: SettingsDeps,
-  name: string,
-  props: Record<string, string>,
-): void {
-  try {
-    d.event?.(name, props);
-  } catch {
-    // Telemetry never fails the action.
-  }
-}
+/** A refusal with its kind, for telemetry. */
+type KindedResult =
+  | { ok: true }
+  | { ok: false; reason: string; kind: RefusalKind };
 
 /** The page fields for the keys `.shellie.yml` sets (`fileKeys`), with the values it gives (`file`); never defaults. */
 export function settingsFromFile(
@@ -189,7 +180,7 @@ async function write(
   /** The commands accepted here after the save, from the ones accepted before; null: no change. */
   accepts: (before: Partial<PageCommands>) => Partial<PageCommands> | null,
   source: 'move' | 'save',
-): Promise<SettingsResult & { kind?: RefusalKind }> {
+): Promise<KindedResult> {
   const summary = fieldOf(t.page.text, 'summary');
   try {
     await saveProjectPages(
@@ -220,7 +211,7 @@ async function write(
     const now = accepts(d.repo(t.repo.id)?.acceptedCommands ?? {});
     if (now) {
       await d.accept(t.repo.id, now);
-      tell(d, 'commands.accepted', { source });
+      safeEvent(() => d.event?.('commands.accepted', { source }));
     }
   } finally {
     d.saved?.(t.brain.id);
@@ -240,13 +231,13 @@ export async function moveSettings(
   seen?: unknown,
 ): Promise<SettingsResult> {
   const r = await moveOf(d, connectionId, repoId, seen);
-  tell(
-    d,
-    'settings.moved',
-    r.ok ? { outcome: 'ok' } : { outcome: 'refused', kind: r.kind },
+  safeEvent(() =>
+    d.event?.(
+      'settings.moved',
+      r.ok ? { outcome: 'ok' } : { outcome: 'refused', kind: r.kind },
+    ),
   );
-  const { kind: _, ...plain } = r as SettingsResult & { kind?: RefusalKind };
-  return plain;
+  return r.ok ? r : { ok: false, reason: r.reason };
 }
 
 async function moveOf(
@@ -254,7 +245,7 @@ async function moveOf(
   connectionId: unknown,
   repoId: unknown,
   seen?: unknown,
-): Promise<{ ok: true } | { ok: false; reason: string; kind: RefusalKind }> {
+): Promise<KindedResult> {
   const t = await targetOf(d, connectionId, repoId);
   if ('kind' in t) return { ok: false, ...t };
   const name = t.repo.name;
@@ -268,8 +259,6 @@ async function moveOf(
   try {
     loaded = await (d.load ?? loadShellieFile)(t.repo.path);
   } catch (e) {
-    if (e instanceof ShellieConfigError)
-      return { ok: false, reason: e.message, kind: 'bad-file' };
     return { ok: false, reason: errorMessage(e), kind: 'bad-file' };
   }
   if (!loaded.config.found)
@@ -292,15 +281,7 @@ async function moveOf(
       kind: 'changed',
     };
   // The person saw every field the page gets.
-  const w = await write(
-    d,
-    t,
-    null,
-    settings,
-    () => pageCommandsOf(settings),
-    'move',
-  );
-  return w.ok ? w : { ok: false, reason: w.reason, kind: w.kind ?? 'write' };
+  return write(d, t, null, settings, () => pageCommandsOf(settings), 'move');
 }
 
 /**

@@ -12,6 +12,19 @@ export const written = (v: unknown): string =>
       : (v ?? null),
   );
 
+/** A setting compared exactly: the order of commands counts, a run's name and command both count. */
+export function sameExact(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(norm)
+      : v && typeof v === 'object'
+        ? Object.keys(v)
+            .sort()
+            .map((k) => [k, norm((v as Record<string, unknown>)[k])])
+        : (v ?? null);
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+}
+
 /** A page's settings as the form would save them untouched. Agent packages are ticked, never typed: as they are. */
 function cleaned(s: PageSettings): PageSettings {
   const out = { ...s };

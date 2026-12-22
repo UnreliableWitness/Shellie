@@ -27,6 +27,7 @@ import {
   REMOTE_UNREAD,
   type RemoteUrl,
 } from './remotes';
+import { sleep } from '../async';
 import { pageIdentityOf } from './repoint';
 
 /** How a brain folder's pages are read: `readShelliePages`, or a read several repositories share. */
@@ -188,7 +189,7 @@ export function pageSettingsOf(d: {
     const first = await readOnce(repo, false);
     if (first !== AGAIN) return first;
     // git may be replacing the page in a sync: one more read after a moment, past `PagesShare`'s shared read.
-    await new Promise((r) => setTimeout(r, againMs));
+    await sleep(againMs);
     const last = await readOnce(repo, true);
     return last === AGAIN ? null : last;
   };

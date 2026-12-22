@@ -310,15 +310,12 @@ export async function neededLocalFiles(
     ({ entry, source }): LocalFileNeed[] => {
       if (source.state === 'found') return [];
       if (source.state === 'outside')
-        return [{ entry, state: 'outside' as const, folder: false }];
+        return [{ entry, state: 'outside', folder: false }];
       return [
         {
           entry,
           // A link in the clone is no answer, but a kept file is: it is asked for.
-          state:
-            source.state === 'link' && source.kept
-              ? ('link' as const)
-              : ('missing' as const),
+          state: source.state === 'link' && source.kept ? 'link' : 'missing',
           folder:
             /[\\/]$/.test(entry) ||
             !entrySegments(entry)!.at(-1)!.includes('.'),
