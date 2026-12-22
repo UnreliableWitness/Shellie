@@ -740,13 +740,18 @@ export async function startFolderHeld(
     for (const h of heads)
       await b.git.run(b.dir, ['update-ref', `${HEADS}${h}`, h]);
   };
-  const configBack = await keepStartConfig(b.git, b.dir);
+  const had = await localConfig(b.git, b.dir);
+  const configBack = keepStartConfigOf(b.git, b.dir, had);
   await setHeads([]);
   await writeRecord(b.git, b.dir, emptyRecord());
   const marker: SharedFolderInfo = { format: 1, ...info, root };
   try {
-    for (const [k, v] of START_CONFIG)
-      await b.git.run(b.dir, ['config', '--local', k, v]);
+    // only what differs: a value the brain has once already is as git would write it
+    for (const [k, v] of START_CONFIG) {
+      const values = had.get(k.toLowerCase());
+      if (values?.length !== 1 || values[0] !== v)
+        await b.git.run(b.dir, ['config', '--local', k, v]);
+    }
     await writeWhole(fb, root);
     await writeMarker(b.folder, marker);
   } catch (e) {
@@ -804,31 +809,57 @@ const START_CONFIG: [string, string][] = [
   ['transfer.fsckObjects', 'true'],
 ];
 
-/** Notes the brain's own values of `START_CONFIG`; the function it gives puts them back. */
-export async function keepStartConfig(
+/**
+ * The brain's own settings (not the person's or the computer's), by name in lower case, each with its values in
+ * order: one git for all of them.
+ */
+async function localConfig(
   git: GitRun,
   dir: string,
-): Promise<() => Promise<void>> {
-  // git says "not there" with a code of its own: anything else is trouble
-  const unless = (code: number) => (e: unknown) => {
-    if (e instanceof GitError && e.code === code) return null;
-    throw e;
-  };
-  const old: [string, string | null][] = [];
-  for (const [k] of START_CONFIG) {
-    const v = await git
-      .run(dir, ['config', '--local', '--get', k])
-      .catch(unless(1));
-    old.push([k, v && v.replace(/\n$/, '')]);
+): Promise<Map<string, string[]>> {
+  const out = await git.run(dir, ['config', '--local', '--null', '--list']);
+  const all = new Map<string, string[]>();
+  for (const entry of out.split('\0')) {
+    if (!entry) continue;
+    const nl = entry.indexOf('\n');
+    // a name without `=` is true to git, and `--get` gives it as an empty line
+    const [k, v] =
+      nl < 0 ? [entry, ''] : [entry.slice(0, nl), entry.slice(nl + 1)];
+    const key = k.toLowerCase();
+    all.set(key, [...(all.get(key) ?? []), v]);
   }
+  return all;
+}
+
+/** Puts back the brain's own values of `START_CONFIG` as `had` holds them (what `config --get` gives: the last). */
+function keepStartConfigOf(
+  git: GitRun,
+  dir: string,
+  had: Map<string, string[]>,
+): () => Promise<void> {
+  const old = START_CONFIG.map(
+    ([k]) => [k, had.get(k.toLowerCase())?.at(-1) ?? null] as const,
+  );
   return async () => {
     for (const [k, v] of old)
       if (v !== null) await git.run(dir, ['config', '--local', k, v]);
       else
         await git
           .run(dir, ['config', '--local', '--unset', k])
-          .catch(unless(5));
+          .catch((e: unknown) => {
+            // git says "not there" with a code of its own: anything else is trouble
+            if (e instanceof GitError && e.code === 5) return null;
+            throw e;
+          });
   };
+}
+
+/** Notes the brain's own values of `START_CONFIG`; the function it gives puts them back. */
+export async function keepStartConfig(
+  git: GitRun,
+  dir: string,
+): Promise<() => Promise<void>> {
+  return keepStartConfigOf(git, dir, await localConfig(git, dir));
 }
 
 /**

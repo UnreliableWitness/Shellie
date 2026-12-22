@@ -17,7 +17,7 @@ import {
   installFakeApi,
   noOverrides,
 } from '../test-helpers/fakeApi';
-import { filterRows, visibleRows } from './SprintScreen';
+import { filterRows, UNASSIGNED, visibleRows } from './SprintScreen';
 
 vi.mock('../components/TerminalView', () => ({ TerminalView: () => null }));
 
@@ -371,6 +371,79 @@ describe('Sprint page', () => {
     await userEvent.type(box, '{Escape}');
     expect(box).toHaveValue('');
     expect(titles(await grid())).toEqual(['1', '2', '4']);
+  });
+
+  it('filters the sprint by state and assignee, and clears both when nothing matches', async () => {
+    fake({
+      'workItems:sprint': () => ({
+        ...sprint,
+        rows: [
+          ...sprint.rows,
+          row(item(6, 'Task', 'Write the docs', { assignedTo: null })),
+        ],
+      }),
+    });
+    render(<Shell />);
+    const table = await grid();
+    await userEvent.click(
+      within(table).getByRole('button', { name: 'Collapse Issue 1' }),
+    );
+    const state = screen.getByRole('combobox', { name: 'Filter by state' });
+    const assignee = screen.getByRole('combobox', {
+      name: 'Filter by assignee',
+    });
+    const options = (el: HTMLElement) =>
+      within(el)
+        .getAllByRole('option')
+        .map((o) => o.textContent);
+    expect(options(state)).toEqual(['All states', 'Doing', 'Done', 'To Do']);
+    expect(options(assignee)).toEqual([
+      'All assignees',
+      'Unassigned',
+      'Dries Hoebeke',
+    ]);
+    await userEvent.selectOptions(state, 'Doing');
+    expect(titles(await grid())).toEqual(['1', '5']);
+    await userEvent.selectOptions(assignee, 'Unassigned');
+    expect(
+      screen.getByText(/No work items match the filters\./),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Clear filters' }),
+    );
+    expect(state).toHaveValue('');
+    expect(assignee).toHaveValue('');
+    expect(titles(await grid())).toEqual(['1', '2', '4', '6']);
+  });
+
+  it('remembers the filters when the page is opened again, until they are cleared', async () => {
+    fake();
+    const first = render(<Shell />);
+    await grid();
+    const box = () =>
+      screen.getByRole('searchbox', {
+        name: 'Filter work items by ID or text',
+      });
+    const state = () =>
+      screen.getByRole('combobox', { name: 'Filter by state' });
+    const assignee = () =>
+      screen.getByRole('combobox', { name: 'Filter by assignee' });
+    await userEvent.selectOptions(state(), 'Doing');
+    await userEvent.selectOptions(assignee(), 'Dries Hoebeke');
+    await userEvent.type(box(), 'store');
+    first.unmount();
+    const second = render(<Shell />);
+    expect(titles(await grid())).toEqual(['1', '5']);
+    expect(state()).toHaveValue('Doing');
+    expect(assignee()).toHaveValue('Dries Hoebeke');
+    expect(box()).toHaveValue('store');
+    await userEvent.type(box(), 'zzz');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Clear filters' }),
+    );
+    second.unmount();
+    render(<Shell />);
+    expect(titles(await grid())).toEqual(['1', '5', '2', '4']);
   });
 
   it('Start creates the task with the first linked repo and its defaults, then opens setup', async () => {
@@ -1185,8 +1258,9 @@ describe('filterRows', () => {
     ),
     row(item(4, 'Bug', 'Coupon field ignores names')),
   ];
-  const ids = (q: string) =>
-    filterRows(rows, q, 'azure-devops').map((r) => r.item.id);
+  const none = { query: '', state: '', assignee: '' };
+  const ids = (query: string) =>
+    filterRows(rows, { ...none, query }, 'azure-devops').map((r) => r.item.id);
 
   it('keeps every row for an empty query', () => {
     expect(ids('  ')).toEqual(['1', '2', '31', '4']);
@@ -1206,16 +1280,36 @@ describe('filterRows', () => {
     ];
     const keys = (r: SprintRow[]) =>
       r.map((x) => `${x.item.project}#${x.item.id}`);
-    expect(keys(filterRows(both, 'webshop#3', 'github'))).toEqual([
-      'webshop#3',
-    ]);
+    expect(
+      keys(filterRows(both, { ...none, query: 'webshop#3' }, 'github')),
+    ).toEqual(['webshop#3']);
     // A child keeps its own parent, not the other repository's #3.
-    expect(keys(filterRows(both, '8', 'github'))).toEqual(['api#3', 'api#8']);
+    expect(keys(filterRows(both, { ...none, query: '8' }, 'github'))).toEqual([
+      'api#3',
+      'api#8',
+    ]);
     expect(keys(visibleRows(both, new Set(['api#3']), 'github'))).toEqual([
       'webshop#3',
       'webshop#7',
       'api#3',
     ]);
+  });
+  it('matches state, assignee and text together, and keeps the parents of a match', () => {
+    const team = [
+      row(item(1, 'Issue', 'Checkout', { state: 'Doing' }), 0, null, true),
+      row(item(2, 'Task', 'Pay', { assignedTo: 'Maxime' }), 1, '1'),
+      row(item(3, 'Task', 'Ship', { assignedTo: null }), 1, '1'),
+      row(item(4, 'Task', 'Refund', { assignedTo: 'Maxime', state: 'Done' })),
+    ];
+    const by = (part: Partial<typeof none>) =>
+      filterRows(team, { ...none, ...part }, 'azure-devops').map(
+        (r) => r.item.id,
+      );
+    expect(by({ state: 'Done' })).toEqual(['4']);
+    expect(by({ assignee: 'Maxime' })).toEqual(['1', '2', '4']);
+    expect(by({ assignee: UNASSIGNED })).toEqual(['1', '3']);
+    expect(by({ assignee: 'Maxime', state: 'To Do' })).toEqual(['1', '2']);
+    expect(by({ assignee: 'Maxime', query: 'ship' })).toEqual([]);
   });
   it('matches every word of the title or assignee, ignoring case', () => {
     expect(ids('COUPON names')).toEqual(['4']);

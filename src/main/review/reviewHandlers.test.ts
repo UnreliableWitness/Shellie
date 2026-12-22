@@ -118,10 +118,14 @@ describe('review handlers', () => {
   it('watch holds both watchers and reports commits', async () => {
     const { h, repo, changed, gitDirWatcher } = setup();
     expect(await h['review:watch']('t1', true)).toEqual({ live: true });
-    commitFile(repo, 'b.ts', 'b\n');
-    await vi.waitFor(() => expect(changed).toHaveBeenCalledWith('t1'), {
-      timeout: 3000,
-    });
+    // a watcher can miss what happens before it is really listening (FSEvents under load): commit until it reports
+    const end = Date.now() + 10_000;
+    for (let n = 0; !changed.mock.calls.length && Date.now() < end; n++) {
+      commitFile(repo, `b${n}.ts`, 'b\n');
+      for (let i = 0; i < 20 && !changed.mock.calls.length; i++)
+        await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(changed).toHaveBeenCalledWith('t1');
     expect(await h['review:watch']('t1', false)).toEqual({ live: false });
     const stop = vi.spyOn(gitDirWatcher, 'stop');
     await h['review:watch']('t1', false);

@@ -2,9 +2,10 @@
 # No LLM: tells reporters which release has their fix, and the owner when a merged fix is not released.
 name: Agents · notify
 on:
-  # the polls are a safety net; it also starts when CI finished on main (the release job is part of it)
+  # it starts when CI finished on main (the release job is part of it); the two polls a day are a safety net
+  # for a CI run that GitHub never reported (just after the 12:00 and 17:00 Brussels releases, CET or CEST)
   schedule:
-    - cron: '11,41 * * * *'
+    - cron: '41 11,16 * * *'
   workflow_dispatch:
   workflow_run:
     workflows: ['CI']
@@ -23,6 +24,10 @@ jobs:
     if: vars.AGENTS_MODE == 'implement' || vars.AGENTS_MODE == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # actions: write to start the board sync after a label changed (no agent runs here)
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -42,8 +47,14 @@ jobs:
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
-      - name: Tell reporters about releases
+      - id: notify
+        name: Tell reporters about releases
         env:
           AGENTS_MODE: ${{ vars.AGENTS_MODE }}
           AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
         run: node tools/agents/notify.mjs
+      - name: Sync the board
+        if: always() && steps.notify.outputs.board == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents-project.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"

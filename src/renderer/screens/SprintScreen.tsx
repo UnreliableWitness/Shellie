@@ -38,9 +38,13 @@ import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
 import {
+  NO_SPRINT_FILTER,
   readSprintChoice,
+  readSprintFilter,
   type SprintChoice,
+  type SprintFilter,
   writeSprintChoice,
+  writeSprintFilter,
 } from '../uiPrefs';
 import { itemKey, sameItem } from '../../shared/itemKey';
 import { hasSprints, type TrackerProvider } from '../../shared/trackers';
@@ -125,20 +129,32 @@ const asRows = (items: WorkItemSummary[]): SprintRow[] =>
 const rowKey = (provider: TrackerProvider, r: SprintRow) =>
   itemKey(provider, r.item.project, r.item.id);
 
+/** The assignee filter's value for items nobody is assigned to. */
+export const UNASSIGNED = '(unassigned)';
+
+const isFiltering = (f: SprintFilter) =>
+  f.query.trim() !== '' || f.state !== '' || f.assignee !== '';
+
 /**
- * Rows whose ID (or repo#number), title or assignee match every word of the query, with their parents so the
- * tree still reads. An empty query keeps every row.
+ * Rows in the picked state and of the picked assignee whose ID (or repo#number), title or assignee match every
+ * word of the query, with their parents so the tree still reads. An empty filter keeps every row.
  */
 export function filterRows(
   rows: SprintRow[],
-  query: string,
+  filter: SprintFilter,
   provider: TrackerProvider,
 ): SprintRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return rows;
+  if (!isFiltering(filter)) return rows;
+  const words = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
   const byKey = new Map(rows.map((r) => [rowKey(provider, r), r]));
   const keep = new Set<string>();
   for (const r of rows) {
+    if (filter.state && r.item.state !== filter.state) continue;
+    if (
+      filter.assignee &&
+      (r.item.assignedTo || UNASSIGNED) !== filter.assignee
+    )
+      continue;
     const text =
       `${rowKey(provider, r)} ${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
@@ -520,13 +536,65 @@ function SprintGrid({
   );
 }
 
+/** The distinct values, alphabetically; the picked one stays listed when a refresh or another sprint has none of it. */
+const choices = (values: string[], picked: string) =>
+  [...new Set(picked ? [...values, picked] : values)].sort((a, b) =>
+    a.localeCompare(b),
+  );
+
+/** A header dropdown that narrows the list to one value. */
+function FilterSelect({
+  label,
+  all,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  all: string;
+  options: string[];
+  value: string;
+  onChange(value: string): void;
+}) {
+  return (
+    <select
+      className="field sprint-filter"
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{all}</option>
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {o === UNASSIGNED ? 'Unassigned' : o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** A backlog grid, or a note when the filter hides every row. */
 function Backlog({
-  query,
+  filter,
+  onClear,
   ...grid
-}: Parameters<typeof SprintGrid>[0] & { query: string }) {
+}: Parameters<typeof SprintGrid>[0] & {
+  filter: SprintFilter;
+  onClear(): void;
+}) {
   return grid.rows.length === 0 ? (
-    <div className="empty">{`No work items match "${query.trim()}".`}</div>
+    <div className="empty">
+      {filter.state || filter.assignee ? (
+        <>
+          No work items match the filters.{' '}
+          <button type="button" className="link" onClick={onClear}>
+            Clear filters
+          </button>
+        </>
+      ) : (
+        `No work items match "${filter.query.trim()}".`
+      )}
+    </div>
   ) : (
     <SprintGrid {...grid} />
   );
@@ -565,7 +633,12 @@ function SprintPage({ connection }: { connection: Connection }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [query, setQuery] = useState('');
+  /** Remembered per connection, like the picked sprint. */
+  const [filter, setFilter] = useState(() => readSprintFilter(connection.id));
+  useEffect(
+    () => writeSprintFilter(connection.id, filter),
+    [connection.id, filter],
+  );
   /** The sprint picked in the dropdown, with its team's name when it has one; null follows the current sprint. Remembered per connection (#165). */
   const [selected, setSelected] = useState<SprintChoice | null>(() =>
     readSprintChoice(connection.id),
@@ -701,7 +774,10 @@ function SprintPage({ connection }: { connection: Connection }) {
   }, [refresh]);
 
   const rows = load.status === 'ok' ? load.rows : [];
-  const searching = query.trim() !== '';
+  const filtering = isFiltering(filter);
+  const narrow = (part: Partial<SprintFilter>) =>
+    setFilter((f) => ({ ...f, ...part }));
+  const clearFilter = () => setFilter(NO_SPRINT_FILTER);
   const parents = rows
     .filter((r) => r.hasChildren)
     .map((r) => rowKey(connection.provider, r));
@@ -727,6 +803,9 @@ function SprintPage({ connection }: { connection: Connection }) {
         return same.length === 1 ? same[0] : undefined;
       })();
   const pickedKey = picked ? iterationKey(picked) : '';
+  /** Between sprints the page lists my own work, so there is no one else to filter on. */
+  const onlyMine = load.status === 'ok' && !issues && !iteration;
+  const listed = load.status === 'ok' && onlyMine ? load.mine : rows;
 
   return (
     <div className="page page-sprint">
@@ -773,6 +852,30 @@ function SprintPage({ connection }: { connection: Connection }) {
                 )}
               </select>
             )}
+            {(listed.length > 0 || filter.state) && (
+              <FilterSelect
+                label="Filter by state"
+                all="All states"
+                options={choices(
+                  listed.map((r) => r.item.state),
+                  filter.state,
+                )}
+                value={filter.state}
+                onChange={(state) => narrow({ state })}
+              />
+            )}
+            {((listed.length > 0 && !onlyMine) || filter.assignee) && (
+              <FilterSelect
+                label="Filter by assignee"
+                all="All assignees"
+                options={choices(
+                  listed.map((r) => r.item.assignedTo || UNASSIGNED),
+                  filter.assignee,
+                )}
+                value={filter.assignee}
+                onChange={(assignee) => narrow({ assignee })}
+              />
+            )}
             <label className="sprint-search">
               <Search16Regular aria-hidden="true" />
               <input
@@ -780,10 +883,10 @@ function SprintPage({ connection }: { connection: Connection }) {
                 className="field"
                 placeholder="Filter by ID or text"
                 aria-label="Filter work items by ID or text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                value={filter.query}
+                onChange={(e) => narrow({ query: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setQuery('');
+                  if (e.key === 'Escape') narrow({ query: '' });
                 }}
               />
             </label>
@@ -796,7 +899,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               <ArrowClockwise16Regular aria-hidden="true" />
               Refresh
             </button>
-            {parents.length > 0 && !searching && (
+            {parents.length > 0 && !filtering && (
               <button
                 type="button"
                 className="btn btn-subtle"
@@ -839,14 +942,15 @@ function SprintPage({ connection }: { connection: Connection }) {
               <div className="empty">No work items in this sprint.</div>
             ) : (
               <Backlog
-                query={query}
+                filter={filter}
+                onClear={clearFilter}
                 label={`${load.iteration.name} backlog`}
-                rows={filterRows(rows, query, connection.provider)}
+                rows={filterRows(rows, filter, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
                 provider={connection.provider}
-                collapsed={searching ? NONE_COLLAPSED : collapsed}
+                collapsed={filtering ? NONE_COLLAPSED : collapsed}
                 onToggle={toggle}
               />
             )}
@@ -875,9 +979,10 @@ function SprintPage({ connection }: { connection: Connection }) {
               <div className="empty">No open issues.</div>
             ) : (
               <Backlog
-                query={query}
+                filter={filter}
+                onClear={clearFilter}
                 label="Open issues"
-                rows={filterRows(rows, query, connection.provider)}
+                rows={filterRows(rows, filter, connection.provider)}
                 allRows={rows}
                 local={local}
                 connectionId={connection.id}
@@ -901,9 +1006,10 @@ function SprintPage({ connection }: { connection: Connection }) {
               </div>
             ) : (
               <Backlog
-                query={query}
+                filter={filter}
+                onClear={clearFilter}
                 label="Assigned to me"
-                rows={filterRows(load.mine, query, connection.provider)}
+                rows={filterRows(load.mine, filter, connection.provider)}
                 allRows={load.mine}
                 local={local}
                 connectionId={connection.id}

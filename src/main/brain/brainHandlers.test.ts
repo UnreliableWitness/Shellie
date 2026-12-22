@@ -70,6 +70,13 @@ import type { Handlers } from '../../shared/ipc';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
 
+// Making a brain is setup here, not the subject (scaffold.test.ts runs the real one): copied from one made once.
+vi.mock('./scaffold', async (original) => {
+  const real = await original<typeof import('./scaffold')>();
+  const { copiedScaffold } = await import('../test-helpers/brainTemplate');
+  return { ...real, scaffoldBrain: copiedScaffold(real.scaffoldBrain) };
+});
+
 const NEW = {
   name: 'Acme',
   connectionId: 'c1',
