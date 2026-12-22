@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { projectBrainOf } from '../../shared/brain';
 import { defaultEditorPrefs, type EditorPrefs } from '../../shared/editors';
 import { renderBranch, taskSlug } from '../../shared/naming';
 import {
@@ -27,12 +28,14 @@ import { EnvironmentConfirm } from '../components/secrets/EnvironmentMenu';
 import { TaskSummaryCard } from '../components/TaskSummaryCard';
 import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
+import { useActiveBrains } from '../hooks/useBrains';
 import { useEscape } from '../hooks/useEscape';
 import { startOf } from '../../shared/startSettings';
 import {
   NewTaskCommandsLine,
   NewTaskComputerLine,
 } from '../components/brain/project/NewTaskComputerLine';
+import { useProjectRead } from '../components/brain/project/useProjectRead';
 import { startRepoFor } from '../startTask';
 import { activeConnection, type NewTaskDream, useStore } from '../store';
 import { useTypeMeta } from '../workItemTypes';
@@ -252,7 +255,10 @@ export function NewTaskScreen({
     );
   }, [repoId, connectionId]);
 
+  // The repo whose settings were last applied: its next answer keeps the person's choices.
+  const appliedFor = useRef<string | null>(null);
   useEffect(() => {
+    appliedFor.current = null;
     if (!repoId) return;
     let live = true;
     setConfig(null);
@@ -275,41 +281,48 @@ export function NewTaskScreen({
     ).then((result) => {
       if (live && result) setCopyStates(result.entries);
     });
-    void tryInvoke(() => api().invoke('repos:config', repoId), notify).then(
-      (result) => {
-        if (!live || !result) return;
-        setConfig(result);
-        setBaseRef(`origin/${result.config.base}`);
-        setCommands(
-          Object.fromEntries(result.config.setup.map((c) => [c, true])),
-        );
-      },
-    );
-    // Commands accepted in the Review below, a setting changed elsewhere, or the project's page changed in a sync: the
-    // list follows, what the person ticked and the branch they chose stay.
-    const reread = () =>
-      void tryInvoke(() => api().invoke('repos:config', repoId), notify).then(
-        (result) => {
-          if (!live || !result) return;
-          setConfig(result);
-          setCommands((was) =>
-            Object.fromEntries(
-              result.config.setup.map((c) => [c, was[c] ?? true]),
-            ),
-          );
-        },
-      );
-    const offs = [
-      api().on('repos:changed', (repos) => {
-        if (repos.some((r) => r.id === repoId)) reread();
-      }),
-      api().on('brain:changed', reread),
-    ];
     return () => {
       live = false;
-      offs.forEach((off) => off());
     };
   }, [repoId, notify]);
+
+  // The repo's settings, read again (throttled) when the repositories change or its project's brain does, never for
+  // another brain's sync or job. The first answer for a repo sets the branch and ticks every command; later ones
+  // (commands accepted in the Review below, a setting changed elsewhere, the page changed in a sync) keep what the
+  // person ticked and the branch they chose.
+  const repoProject = useStore(
+    (s) => s.connections.find((c) => c.id === repo?.connectionId)?.project,
+  );
+  const repoBrain = projectBrainOf(
+    useActiveBrains(),
+    repo?.connectionId ?? null,
+    repoProject,
+  );
+  const { value: read } = useProjectRead(
+    async () => ({
+      repoId,
+      result: repoId
+        ? await tryInvoke(() => api().invoke('repos:config', repoId), notify)
+        : undefined,
+    }),
+    { brainId: repoBrain?.id ?? null, hidden: !repoId },
+    [repoId, notify],
+  );
+  useEffect(() => {
+    if (!read?.result || read.repoId !== repoId) return;
+    const result = read.result;
+    setConfig(result);
+    if (appliedFor.current !== repoId) {
+      appliedFor.current = repoId;
+      setBaseRef(`origin/${result.config.base}`);
+      setCommands(
+        Object.fromEntries(result.config.setup.map((c) => [c, true])),
+      );
+    } else
+      setCommands((was) =>
+        Object.fromEntries(result.config.setup.map((c) => [c, was[c] ?? true])),
+      );
+  }, [read, repoId]);
 
   const changeMode = (next: Mode) => {
     modeChosen.current = true;
