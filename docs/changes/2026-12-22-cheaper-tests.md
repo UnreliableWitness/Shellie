@@ -34,13 +34,15 @@ Git processes per file, counted with a PATH shim (macOS, current main against th
 
 FolderSync on macOS, alone on a loaded machine: one file of 177 s became three of 27, 46 and 54 s that run side by side.
 
-CI, one run each (main at 8975c8a against this branch; per-file times are wall times beside other files, so they move with what shares the runner):
+CI, main at 8975c8a against two runs of this branch (per-file times are wall times beside other files, so they move with what shares the runner; the macOS runner of the second run was slower throughout):
 
-| | main | this branch |
-| --- | ---: | ---: |
-| macOS `npm test` (vitest Duration) | 1,118 s | 870 s |
-| Windows parts 1 / 2 / 3 (vitest Duration) | 652 / 1,595 / 841 s | 640 / 1,276 / 927 s |
-| Slowest Windows job | 29.9 min | 22.9 min |
+| | main | branch, run 1 | branch, run 2 |
+| --- | ---: | ---: | ---: |
+| macOS `npm test` (vitest Duration) | 1,118 s | 870 s | 1,125 s |
+| Windows parts 1 / 2 / 3 (vitest Duration) | 652 / 1,595 / 841 s | 640 / 1,276 / 927 s | 933 / 949 / 976 s |
+| Slowest Windows job | 29.9 min | 22.9 min | 18.1 min |
+
+The table below is run 1.
 
 | File | Windows main | Windows branch | macOS main | macOS branch |
 | --- | ---: | ---: | ---: | ---: |
