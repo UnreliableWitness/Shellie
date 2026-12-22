@@ -2,7 +2,13 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Link } from './partLinks';
-import { mapOrder, PartMap, type MapPart } from './PartMap';
+import {
+  mapOrder,
+  pairLinks,
+  PartMap,
+  relationTag,
+  type MapPart,
+} from './PartMap';
 
 const part = (path: string, over: Partial<MapPart> = {}): MapPart => ({
   path,
@@ -76,7 +82,9 @@ describe('PartMap', () => {
       SHOP.map((p) => (p.path === 'admin' ? { ...p, flag: 'Not saved' } : p)),
     );
     const admin = screen.getByRole('button', { name: 'admin' });
-    expect(admin).toHaveAccessibleDescription('What admin does. Not saved');
+    expect(admin).toHaveAccessibleDescription(
+      'What admin does. It gets its data from api. Not saved',
+    );
     expect(admin.getAttribute('aria-pressed')).toBe('false');
     expect(
       screen.getByRole('button', { name: 'api' }).getAttribute('aria-pressed'),
@@ -129,27 +137,125 @@ describe('PartMap', () => {
   });
 
   it('draws "needs it to work" solid and "only looks at it" dashed, with the words on hover', () => {
-    const { container } = show();
+    const { container } = show(SHOP, LINKS, 'design-kit');
     const lines = [...container.querySelectorAll('path.part-map-line')];
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(2);
     expect(lines.map((l) => l.classList.contains('is-looks'))).toEqual([
       false,
-      false,
-      false,
       true,
-    ]);
-    // The chosen part's lines stand out.
-    expect(lines.map((l) => l.classList.contains('is-on'))).toEqual([
-      true,
-      true,
-      false,
-      false,
     ]);
     expect(container.querySelector('title')!.textContent).toBe(
-      'web gets its data from api',
+      'web cannot work without design-kit',
     );
     expect(screen.getByText('needs it to work')).toBeTruthy();
     expect(screen.getByText('only looks at it')).toBeTruthy();
+    expect(
+      screen.getByText('Lines show for the chosen part only.'),
+    ).toBeTruthy();
+  });
+
+  it("draws only the chosen part's lines", () => {
+    const parts = [part('a'), part('b'), part('c')];
+    const links: Link[] = [
+      { from: 'a', relation: 'callsRepository', to: 'b' },
+      { from: 'b', relation: 'callsRepository', to: 'c' },
+    ];
+    const count = (chosen: string | null, ps = parts, ls = links) => {
+      const { container, unmount } = show(ps, ls, chosen);
+      const n = container.querySelectorAll('path.part-map-line').length;
+      unmount();
+      return n;
+    };
+    expect(count('a')).toBe(1);
+    expect(count('b')).toBe(2);
+    expect(count(null)).toBe(0);
+    const many = Array.from({ length: 13 }, (_, i) => part(`p${i}`));
+    const manyLinks: Link[] = [
+      { from: 'p0', relation: 'callsRepository', to: 'p1' },
+      { from: 'p1', relation: 'callsRepository', to: 'p2' },
+      { from: 'p3', relation: 'callsRepository', to: 'p4' },
+    ];
+    expect(count('p1', many, manyLinks)).toBe(2);
+    expect(count(null, many, manyLinks)).toBe(0);
+  });
+
+  it('draws one line per pair, solid when any relation needs it', () => {
+    const parts = [part('a'), part('b')];
+    const solid = show(
+      parts,
+      [
+        { from: 'a', relation: 'callsRepository', to: 'b' },
+        { from: 'b', relation: 'showsHowToUseRepository', to: 'a' },
+      ],
+      'a',
+    );
+    let lines = solid.container.querySelectorAll('path.part-map-line');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].classList.contains('is-looks')).toBe(false);
+    solid.unmount();
+    const looks = show(
+      parts,
+      [
+        { from: 'a', relation: 'usesRepositoryAsReference', to: 'b' },
+        { from: 'b', relation: 'showsHowToUseRepository', to: 'a' },
+      ],
+      'a',
+    );
+    lines = looks.container.querySelectorAll('path.part-map-line');
+    expect(lines).toHaveLength(1);
+    expect(lines[0].classList.contains('is-looks')).toBe(true);
+  });
+
+  it('pairLinks keeps the relation that is not a looks one', () => {
+    const l1: Link = {
+      from: 'b',
+      relation: 'showsHowToUseRepository',
+      to: 'a',
+    };
+    const l2: Link = { from: 'a', relation: 'callsRepository', to: 'b' };
+    expect(pairLinks([l1, l2], 'a')).toEqual([l2]);
+    expect(pairLinks([l1, l2], null)).toEqual([]);
+    expect(pairLinks([l1], 'z')).toEqual([]);
+  });
+
+  it('tags related cards with how they relate and dims the others', () => {
+    const parts = [part('a'), part('b'), part('c'), part('d')];
+    show(
+      parts,
+      [
+        { from: 'a', relation: 'callsRepository', to: 'b' },
+        { from: 'c', relation: 'usesRepositoryAsReference', to: 'a' },
+      ],
+      'a',
+    );
+    const card = (n: string) => screen.getByRole('button', { name: n });
+    expect(card('b')).toHaveTextContent('a gets its data from it');
+    expect(card('c')).toHaveTextContent('It looks things up in a');
+    expect(card('b')).toHaveAccessibleDescription(/a gets its data from it/);
+    expect(card('d').classList.contains('is-dim')).toBe(true);
+    for (const n of ['a', 'b', 'c'])
+      expect(card(n).classList.contains('is-dim')).toBe(false);
+  });
+
+  it('with no part chosen dims and tags nothing', () => {
+    show(SHOP, LINKS, null);
+    for (const b of screen.getAllByRole('button')) {
+      expect(b.classList.contains('is-dim')).toBe(false);
+      expect(b.querySelector('.part-map-tag')).toBeNull();
+    }
+  });
+
+  it('relationTag lets a needs relation win over a looks one', () => {
+    const nameOf = (p: string) => p;
+    const links: Link[] = [
+      { from: 'a', relation: 'usesRepositoryAsReference', to: 'b' },
+      { from: 'a', relation: 'dependsOnRepository', to: 'b' },
+    ];
+    expect(relationTag(links, 'a', 'b', nameOf)).toBe(
+      'a cannot work without it',
+    );
+    expect(relationTag(links, 'a', 'z', nameOf)).toBeNull();
+    expect(relationTag(links, null, 'b', nameOf)).toBeNull();
   });
 
   it('with more than twelve parts shows only the chosen part’s lines, the list still says all', () => {
@@ -193,6 +299,111 @@ describe('PartMap', () => {
     ).toEqual(['b']);
     expect(measured).toHaveBeenCalled();
     measured.mockRestore();
+  });
+
+  it('measures the cards again when the chosen part changes, as their tags come and go', () => {
+    const parts = [part('a'), part('b'), part('c')];
+    const links: Link[] = [{ from: 'a', relation: 'callsRepository', to: 'b' }];
+    const { rerender } = show(parts, links, 'a');
+    const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    rerender(
+      <PartMap parts={parts} links={links} chosen="c" onPick={vi.fn()} />,
+    );
+    expect(measured).toHaveBeenCalled();
+    measured.mockClear();
+    rerender(
+      <PartMap
+        parts={parts.map((p) =>
+          p.path === 'b' ? { ...p, line: 'A longer line now.' } : p,
+        )}
+        links={links}
+        chosen="c"
+        onPick={vi.fn()}
+      />,
+    );
+    expect(measured).toHaveBeenCalled();
+    measured.mockRestore();
+  });
+
+  it('watches each card for a change of size, not only the field', () => {
+    const watched: Element[] = [];
+    const was = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      observe(el: Element) {
+        watched.push(el);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      show();
+    } finally {
+      globalThis.ResizeObserver = was;
+    }
+    for (const name of ['web', 'admin', 'api', 'design-kit', 'starter'])
+      expect(watched).toContain(screen.getByRole('button', { name }));
+  });
+
+  it('draws a line within one column on the side where fewer of the chosen part’s lines run', () => {
+    // Three columns 200 apart, cards 150 wide and 60 high in rows 80 apart.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const column = Number(this.dataset.column ?? NaN);
+        if (Number.isNaN(column)) return new DOMRect(0, 0, 0, 0);
+        const row = [
+          ...this.parentElement!.querySelectorAll('[data-path]'),
+        ].indexOf(this);
+        return new DOMRect(column * 200, row * 80, 150, 60);
+      });
+    // dxp in the middle: two lines to the right column, one to template below it in its own column.
+    const { container } = show(
+      [
+        part('fabric'),
+        part('dxp'),
+        part('template'),
+        part('wiki', { role: 'reference' }),
+        part('schema', { role: 'reference' }),
+      ],
+      [
+        { from: 'fabric', relation: 'callsRepository', to: 'dxp' },
+        { from: 'dxp', relation: 'callsRepository', to: 'template' },
+        { from: 'dxp', relation: 'usesRepositoryAsReference', to: 'wiki' },
+        { from: 'dxp', relation: 'dependsOnRepository', to: 'schema' },
+        { from: 'wiki', relation: 'showsHowToUseRepository', to: 'dxp' },
+      ],
+      'dxp',
+    );
+    rect.mockRestore();
+    expect(
+      within(
+        screen.getByRole('group', { name: 'These do the work behind them' }),
+      )
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['dxp', 'template']);
+    const ds = [...container.querySelectorAll('g')].map((g) => ({
+      says: g.querySelector('title')!.textContent,
+      d: g.querySelector('path.part-map-line')!.getAttribute('d')!,
+    }));
+    const start = (says: string) => {
+      const n = ds
+        .find((x) => x.says === says)!
+        .d.match(/-?\d+(\.\d+)?/g)!
+        .map(Number);
+      return { x: n[0], y: n[1], bend: n[2] };
+    };
+    // fabric is on dxp's left: one line left, two right, so the line to template goes out left (x 200), not right.
+    const toTemplate = start('dxp gets its data from template');
+    expect(toTemplate.x).toBe(200);
+    expect(toTemplate.bend).toBeLessThan(200);
+    // The two lines on dxp's right leave in the order of their ends: wiki (row 0) above schema (row 1).
+    const toWiki = start('dxp looks things up in wiki');
+    const toSchema = start('dxp cannot work without schema');
+    expect(toWiki.x).toBe(350);
+    expect(toSchema.x).toBe(350);
+    expect(toWiki.y).toBeLessThan(toSchema.y);
+    expect(toSchema.y - toWiki.y).toBe(20);
   });
 
   it('never runs a line under a card of a column between its ends, and spreads arrows that meet one side of a card', () => {

@@ -3217,14 +3217,6 @@ button.brain-reads-row:hover {
   gap: 16px;
   min-width: 0;
 }
-@container (min-width: 680px) {
-  .brain-project-split {
-    display: grid;
-    /* On a wide window the room goes to the chosen part. */
-    grid-template-columns: minmax(0, 760px) minmax(300px, 1fr);
-    align-items: start;
-  }
-}
 .brain-project-map,
 .part-detail {
   display: flex;
@@ -3259,25 +3251,43 @@ button.brain-reads-row:hover {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  column-gap: 44px;
+  /* Room for the lines between two columns: wider on a wide map. */
+  column-gap: clamp(56px, 7%, 96px);
   align-items: start;
 }
-/* More than twelve parts: the columns scroll as one, with a scrollbar that stays visible, the column headings kept in
-   view and a fade at the bottom while more is below. */
+/* More than twelve parts: the columns scroll as one, with a scrollbar that stays visible (the root's scrollbar-color
+   would give macOS's overlay bar, which hides), the column headings kept in view, a fade at the bottom while more is
+   below that leaves the scrollbar whole, and room under the last card. The padding on the left keeps a line around
+   a card of the first column inside the box. */
 .part-map.is-many .part-map-field {
   max-height: min(70vh, 640px);
   overflow: auto;
-  padding-right: 8px;
+  padding: 0 8px 24px 20px;
+  scrollbar-color: auto;
+  scrollbar-width: auto;
 }
 .part-map.is-many .part-map-field::-webkit-scrollbar {
-  width: 8px;
+  width: 10px;
+}
+.part-map.is-many .part-map-field::-webkit-scrollbar-track {
+  background: var(--bg-hover);
+  border-radius: 5px;
 }
 .part-map.is-many .part-map-field::-webkit-scrollbar-thumb {
   background: var(--line-strong);
-  border-radius: 4px;
+  border-radius: 5px;
 }
 .part-map.is-many.has-more .part-map-field {
-  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+  mask-image:
+    linear-gradient(to bottom, black calc(100% - 48px), transparent),
+    linear-gradient(black, black);
+  mask-size:
+    calc(100% - 10px) 100%,
+    10px 100%;
+  mask-position:
+    left top,
+    right top;
+  mask-repeat: no-repeat;
 }
 .part-map.is-many .part-map-heading {
   position: sticky;
@@ -3295,18 +3305,11 @@ button.brain-reads-row:hover {
 }
 .part-map-line {
   fill: none;
-  /* Visible in both themes (about 3:1 on the card), quieter than the chosen part's lines. */
-  stroke: var(--muted);
-  stroke-opacity: 0.6;
-  stroke-width: 1.5;
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 .part-map-line.is-looks {
   stroke-dasharray: 6 5;
-}
-.part-map-line.is-on {
-  stroke: var(--accent);
-  stroke-opacity: 1;
-  stroke-width: 2;
 }
 .part-map-hit {
   fill: none;
@@ -3315,12 +3318,7 @@ button.brain-reads-row:hover {
   pointer-events: stroke;
 }
 .part-map-arrow path {
-  fill: var(--muted);
-  fill-opacity: 0.6;
-}
-.part-map-arrow.is-on path {
   fill: var(--accent);
-  fill-opacity: 1;
 }
 .part-map-column {
   display: flex;
@@ -3350,6 +3348,32 @@ button.brain-reads-row:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+/* A card that does not relate to the chosen part steps back: a faint border, no fill and a muted name. Its words
+   keep their colour, so they stay readable; hover and focus give it its full look. */
+.part-map-card.is-dim {
+  border-color: var(--line);
+  background: transparent;
+}
+.part-map-card.is-dim .part-map-title {
+  color: var(--muted);
+}
+.part-map-card.is-dim:hover,
+.part-map-card.is-dim:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+}
+.part-map-card.is-dim:hover .part-map-title,
+.part-map-card.is-dim:focus-visible .part-map-title {
+  color: var(--text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .part-map-card {
+    transition: none;
+  }
 }
 .part-map-card:hover {
   background: var(--bg-hover);
@@ -3378,15 +3402,26 @@ button.brain-reads-row:hover {
   flex: none;
 }
 .part-map-line-words,
-.part-map-flag {
+.part-map-flag,
+.part-map-tag {
   max-width: 100%;
   overflow: hidden;
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.part-map-line-words {
+.part-map-line-words,
+.part-map-tag {
+  display: -webkit-box;
   color: var(--muted);
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.part-map-tag {
+  color: var(--accent);
+  font-weight: 600;
 }
 .part-map-flag,
 .part-detail-flag {
@@ -3433,8 +3468,39 @@ button.brain-reads-row:hover {
   grid-template-columns: 110px minmax(0, 1fr);
   gap: 6px 12px;
   margin: 0;
-  padding-top: 12px;
+}
+/* The three columns under the head: one under another when there is no room for 260px each. */
+.part-detail-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 32px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
+}
+.part-detail-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.part-detail-fit-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.part-detail-fit-group p {
+  margin: 0;
+}
+.part-detail-fit-group h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.part-detail-col > .part-detail-block {
+  padding-top: 0;
+  border-top: 0;
 }
 .part-detail-facts dt {
   color: var(--muted);
@@ -3653,9 +3719,68 @@ button.brain-reads-row:hover {
 .computer-todos-words p {
   margin: 0;
 }
+/* The one status line of a computer with nothing to do: a mark and a sentence, then the tags to check yourself. */
+.computer-todos-words .computer-todos-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.computer-todos-words .computer-todos-status:focus {
+  outline: none;
+}
+.computer-todos-words .computer-todos-status:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.computer-todos-yours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+}
+.computer-todos-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.computer-todos-tags li {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.computer-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+.computer-mark-fine {
+  color: var(--green);
+}
+.computer-mark-unchecked {
+  color: var(--warn);
+}
+.computer-mark-yours {
+  color: var(--accent);
+}
+.computer-todos-status .computer-mark {
+  margin-top: 0;
+}
 .computer-todos-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 .computer-todo {
@@ -3724,22 +3849,29 @@ button.brain-reads-row:hover {
 }
 .computer-todos-checked:not([hidden]) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 6px 24px;
+  margin-bottom: 12px;
 }
-.computer-todos-rest h3 {
-  margin: 0 0 4px;
-  font-weight: 600;
-}
-.computer-todos-rest ul {
+.computer-todos-lines {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 6px 24px;
   list-style: none;
   margin: 0;
   padding: 0;
   overflow-wrap: anywhere;
 }
+.computer-todos-lines li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
 .computer-todos-checked > p {
   grid-column: 1 / -1;
-  margin: 0;
+  margin: 6px 0 0;
 }
 /* A repository's settings on its card, and the Review of its commands: every value whole, as plain text. */
 .project-settings {
@@ -4932,6 +5064,12 @@ button.brain-reads-row:hover {
 }
 .brain-project-relate p {
   margin: 0;
+}
+.brain-project-questions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
 }
 .brain-project-relate-fold:not([hidden]) {
   display: flex;

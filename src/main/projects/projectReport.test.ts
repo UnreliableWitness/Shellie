@@ -217,6 +217,70 @@ describe('buildProjectReport', () => {
     ).toBeNull();
   });
 
+  it("says a part by its page's own name, not the name made from its address", async () => {
+    const page = writeRepositoryPage(
+      'DXP.PreprSchema',
+      {
+        address: 'https://github.com/acme/dxp.preprschema',
+        role: 'work',
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      TODAY,
+    );
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-dxp.preprschema.md': page,
+      }),
+      repos: [],
+      remotes: {},
+    });
+    const r = await buildProjectReport(d, BRAIN, { asked: true });
+    const l = line(r, 'repo:github.com/acme/dxp.preprschema');
+    expect(l.repository).toBe('DXP.PreprSchema');
+    expect(l.text).toBe('DXP.PreprSchema is not on this computer.');
+  });
+
+  it('finds an own folder at another address by the repository name, when the page title differs', async () => {
+    const api = await folder('api');
+    const page = writeRepositoryPage(
+      'Shop API',
+      {
+        address: API,
+        role: 'work',
+        defaultBranch: 'main',
+        needs: [{ tool: 'cosmos-db-emulator', range: '*' }],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      TODAY,
+    );
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), { 'wiki/shellie-repo-api.md': page }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: 'https://github.com/me/api' },
+    });
+    const r = await buildProjectReport(d, CONN);
+    expect(line(r, `repo:${API_ID}`)).toMatchObject({
+      state: 'refused',
+      repository: 'Shop API',
+      text: 'Shop API is in your own folder, but its address is github.com/me/api, not github.com/acme/api.',
+      fix: { kind: 'confirm-fork', repoId: 'r1' },
+    });
+    // A need with any version says only the tool, with no space before the stop.
+    expect(
+      r!.lines.find((l) => l.need?.tool === 'cosmos-db-emulator')?.text,
+    ).toBe('Check this yourself: cosmos-db-emulator.');
+  });
+
   it('gives the lines in order when everything is in place', async () => {
     const api = await folder('api');
     const { d, events } = deps({

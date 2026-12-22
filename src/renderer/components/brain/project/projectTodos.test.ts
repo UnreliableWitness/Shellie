@@ -19,7 +19,7 @@ import {
   webMissing,
 } from '../../../test-helpers/projectReportFixture';
 import type { ReportLine } from '../../../../shared/projectReport';
-import { heading, restOf, todosOf } from './projectTodos';
+import { checkTag, heading, restOf, todosOf } from './projectTodos';
 
 const titles = (lines: ReportLine[], fetches = {}) =>
   todosOf(lines, fetches).map((t) => t.title);
@@ -79,6 +79,17 @@ describe('todosOf', () => {
       why: 'api and web cannot run without it.',
     });
     expect(t.lines).toHaveLength(2);
+  });
+
+  it('keeps two parts that share a name apart, by their addresses', () => {
+    const [t] = todosOf(
+      [
+        nodeFor('api', '>=20', null),
+        { ...nodeFor('api2', '>=20', null), repository: 'api' },
+      ],
+      {},
+    );
+    expect(t.why).toBe('api and api cannot run without it.');
   });
 
   it('says each range when the parts need different ones', () => {
@@ -219,15 +230,46 @@ describe('heading', () => {
     expect(heading(0, [l])).toBe('Checking this computer…');
   });
 
-  it('is almost ready when things are for the person to check', () => {
+  it('does not make the things to check yourself a heading of their own', () => {
     expect(heading(0, [apiMaven, { ...apiMaven, id: 'm2' }])).toBe(
-      'Almost ready: 2 things to check yourself',
-    );
-    expect(heading(0, [apiMaven])).toBe(
-      'Almost ready: 1 thing to check yourself',
+      'This computer is ready',
     );
     expect(
       heading(0, [line({ id: 'agent', about: 'agent', state: 'unknown' })]),
     ).toBe('Some things could not be checked');
+  });
+});
+
+describe('checkTag', () => {
+  const selfNeed = (range: string, tool = 'Aspire.AppHost.Sdk') =>
+    line({
+      id: 'n',
+      about: 'need',
+      state: 'self-check',
+      text: `Check this yourself: ${tool} ${range}.`,
+      need: { tool, toolId: null, range, found: null },
+    });
+
+  it('gives a need its tool and the words of its range', () => {
+    expect(checkTag(selfNeed('>=13.4.6'))).toBe(
+      'Aspire.AppHost.Sdk 13.4.6 or newer',
+    );
+  });
+
+  it('gives the tool alone when any version will do', () => {
+    expect(checkTag(selfNeed('*'))).toBe('Aspire.AppHost.Sdk');
+  });
+
+  it('gives another line its text without the lead and the end stop', () => {
+    expect(
+      checkTag(
+        line({
+          id: 'sign-in:vault',
+          about: 'sign-in',
+          state: 'self-check',
+          text: 'Check this yourself: Vault.',
+        }),
+      ),
+    ).toBe('Vault');
   });
 });
