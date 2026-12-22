@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BrainBook, BrainPageRow } from '../../../../shared/brain';
 import { newPathsSince } from '../newPaths';
 import { CARD_HALF } from './skyCamera';
-import { skyFacts, skyLayout, skyMatches } from './skyLayout';
+import { partThreads, skyFacts, skyLayout, skyMatches } from './skyLayout';
 
 const TODAY = Date.parse('2026-11-26');
 const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
@@ -158,6 +158,7 @@ describe('skyLayout', () => {
     expect(s).toEqual({
       stars: [],
       links: [],
+      innerLinks: [],
       clusters: [],
       parts: [],
       partLinks: [],
@@ -592,5 +593,76 @@ describe('part cards', () => {
           ).toBe(true),
         ),
     );
+  });
+});
+
+describe('innerLinks', () => {
+  /** A chapter of `n` pages, each linked with the next and with the first. */
+  const chapter = (name: string, n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      row(`${name}${i}`, {
+        linkedFrom: [
+          ...(i > 0 ? [p(`${name}${i - 1}`)] : []),
+          ...(i > 1 ? [p(`${name}0`)] : []),
+        ],
+      }),
+    );
+  const twoChapters = () => {
+    const rows = [...chapter('a', 6), ...chapter('b', 1)];
+    // A link across the chapters is no constellation line.
+    rows[0].linkedFrom.push(p('b0'));
+    return sky(
+      rows,
+      book(['A', [0, 1, 2, 3, 4, 5].map((i) => `a${i}`)], ['B', ['b0']]),
+    );
+  };
+
+  it('joins the stars of a chapter with at most one line fewer than it has stars', () => {
+    const s = twoChapters();
+    const of = (c: number) =>
+      s.innerLinks.filter(([a]) => s.stars[a].cluster === c);
+    expect(of(0)).toHaveLength(5);
+    // One star alone has none.
+    expect(of(1)).toHaveLength(0);
+  });
+
+  it('uses only real links between two stars of the same chapter', () => {
+    const s = twoChapters();
+    const real = new Set(
+      s.links.map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`),
+    );
+    for (const [a, b] of s.innerLinks) {
+      expect(s.stars[a].cluster).toBe(s.stars[b].cluster);
+      expect(real.has(`${Math.min(a, b)}-${Math.max(a, b)}`)).toBe(true);
+    }
+  });
+
+  it('has none for a chapter without links inside it', () => {
+    const s = sky([row('x'), row('y')], book(['One', ['x', 'y']]));
+    expect(s.innerLinks).toEqual([]);
+  });
+});
+
+describe('partThreads', () => {
+  it('counts per chapter the pages linked with a part, only chapters that have some', () => {
+    const s = sky(
+      [
+        repo('web'),
+        repo('api'),
+        row('a', { repositories: [p('web')] }),
+        row('b', { repositories: [p('web')] }),
+        row('c', { repositories: [p('web'), p('api')] }),
+        row('d'),
+      ],
+      book(['One', ['a', 'b']], ['Two', ['c']], ['Three', ['d']]),
+    );
+    const web = s.parts.findIndex((x) => x.title === 'web');
+    const api = s.parts.findIndex((x) => x.title === 'api');
+    expect(partThreads(s, web)).toEqual([
+      { cluster: 0, pages: 2 },
+      { cluster: 1, pages: 1 },
+    ]);
+    expect(partThreads(s, api)).toEqual([{ cluster: 1, pages: 1 }]);
+    expect(partThreads(s, 99)).toEqual([]);
   });
 });

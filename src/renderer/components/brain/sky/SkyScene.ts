@@ -222,6 +222,7 @@ export class SkyScene {
   private sky: Sky = {
     stars: [],
     links: [],
+    innerLinks: [],
     clusters: [],
     parts: [],
     partLinks: [],
