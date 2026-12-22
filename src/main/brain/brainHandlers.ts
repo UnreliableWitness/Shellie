@@ -1762,6 +1762,9 @@ export function createBrainHandlers(
       // The repositories' pass is asked for on the Project view (brain:project:relate), with its repositories.
       if ((kind as string) === 'relate')
         throw new Error('Ask for this on the Project view');
+      // Connecting pages to the parts is asked for on Home (brain:links:start), which prepares its batches.
+      if ((kind as string) === 'link')
+        throw new Error('Ask for this on the brain’s Home');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);

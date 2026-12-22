@@ -744,7 +744,7 @@ describe('templates v21: which repository a page is about', () => {
     const schema = content('SCHEMA.md');
     expect(schema).toContain('## Which repository a page is about');
     expect(schema).toContain(
-      'livesInRepository: [wiki/shellie-repo-harbor-api.md]',
+      'livesInRepository: [wiki/shellie-repo-orders-api.md]',
     );
     expect(schema).toContain('Never as a guess');
     expect(schema).toContain('never remove one');
