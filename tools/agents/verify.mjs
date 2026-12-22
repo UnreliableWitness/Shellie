@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { recordPause } from './activity.mjs';
-import { loadActivity, saveActivity } from './activityStore.mjs';
+import { TASK_POLLER, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
 import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
@@ -153,7 +153,8 @@ export async function runPublishVerify({
   if (limited) {
     const store = await loadActivity(gh, {
       botLogin: bot,
-      poller: 'fix',
+      // its own block: the task runs go outside the PR poller's queue, and decide writes the 'fix' block
+      poller: TASK_POLLER,
       now,
       maxPerDay: config.maxAgentRunsPerDay,
     });

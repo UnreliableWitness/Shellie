@@ -12,7 +12,7 @@ Agent PRs merged one after another, about every 35 to 40 minutes, and every merg
 **When a branch is updated (`baseIsStale` in `pr-decide.mjs`).** A conflict is still handed to the fixer, which merges `main` and resolves it (unchanged). A PR that could merge and is behind `main` is updated only when `main` changed something its green CI did not see that is likely to matter:
 
 - a file the PR changes too;
-- a file every build depends on: `package.json`, `package-lock.json`, `tsconfig.json`, `.npmrc`, the vite, vitest and forge configs, `.github/workflows/ci.yml`;
+- a file every build, lint or test run depends on: `package.json`, `package-lock.json`, `tsconfig*.json`, `.npmrc`, `.nvmrc`, `.node-version`, `.oxlintrc.json`, `.oxfmtrc.json`, `.gitattributes`, the vite, vitest and forge configs, `scripts/`, the test setup and IPC test harness, `.github/workflows/ci.yml`;
 - more than `staleBaseCommits` (30) commits, a drift too large to judge by files;
 - a comparison GitHub cut off (300 files or more).
 
@@ -28,16 +28,21 @@ Otherwise the PR merges on the CI run it has. GitHub's own `behind` state (only 
 
 - The jobs `fix`, `publish-fix`, `verify` and `publish-verify` moved from `agents-pr.yml` to a new workflow `agents-pr-task.yml` ("Agents · PR task"). It is started by `workflow_dispatch` with `kind`, `pr` and `tasks_run`, and its concurrency group is `agents-pr-task-<pr>`.
 - `runDecide` returns `fixes` and `verifies` lists. It hands out at most `maxParallelPrTasks` (2) runs, counting those still out from earlier polls (a pre-pass reads every agent PR's state). Fix and verify share the limit: both are macOS Claude runs.
-- Decide writes one file per task to `tasks/<kind>-<pr>.json`, uploads the folder as the `pr-tasks` artifact, and starts one task run per file with `gh workflow run`.
-- In the task run, a small `take` job (Linux, `actions: read`) downloads `pr-tasks` from the decide run and re-uploads this run's own file as `task`. So the agent machines, as before, get no GitHub token for the download. The agent and publish jobs are the old ones, with the PR number from the input and checked to be a number.
+- Decide writes one file per task to `tasks/<kind>-<pr>.json`, uploads the folder as the `pr-tasks` artifact, and starts one task run per file with `gh workflow run`. The start step starts every task even when one start fails, and then goes red. The task run's title (`run-name`) is `Agents · <kind> PR <n> from <decide run id>`, which is how decide finds it again.
+- In the task run, a small `take` job (Linux, `actions: read`) downloads `pr-tasks` from the decide run and re-uploads this run's own file as `task`. So the agent machines, as before, get no GitHub token for the download. The agent and publish jobs are the old ones, with the PR number from the input and checked to be a number. It first checks with the GitHub API that the run id it was given is a run of `agents-pr.yml` on `main` in this repository, so a task run started by hand cannot be pointed at another run's files.
 - `publish-verify` starts the PR poller at the end, so a pass merges without waiting for the next poll. `publish-fix` pushes, and CI then starts the poller as before.
 
 **State writes stay serialised by a running mark.**
 
-- When decide hands out a fix it sets `fixRunning: { sha, at }` in the PR's state. Verify already set `verifyRunning`.
+- When decide hands out a fix it sets `fixRunning: { sha, at, from }` in the PR's state, with `from` the decide run's id; `verifyRunning` gets `from` too. The mark is the **last** thing decide writes for a task: the run count and the label change come first, and the task is handed out only once the mark is stored. A failure before the mark leaves no mark, and a failure writing it starts no run.
 - While either mark is younger than 3 hours (`runningTask`, `TASK_RUNNING_MS`), decide skips the PR at once (no carry-over, no timer note, no writes), and the review skips it too. So the run's publish job is the only writer of that PR's state until it reports back.
-- `runPublishFix` now writes the state in every way out (pushed, no change, to the owner, usage limit), without `fixRunning`. `runPublishVerify` already cleared `verifyRunning` in every way out.
-- A mark older than 3 hours counts as lost: the PR is handled again, and the verifier's existing lost-run counting applies.
+- `runPublishFix` now writes the state in every way out (pushed, no change, to the owner, usage limit). It takes `fixRunning` off only when the mark is its own: same head and the same `markedAt` as its task, like the verifier's own-run check. On a push it writes the state before the fix comment, and a comment that cannot be posted is only reported. `runPublishVerify` already cleared `verifyRunning` in every way out.
+- **A run that never started or ended without reporting back is noticed early.** For a PR with a mark, decide reads the recent runs of `agents-pr-task.yml` once per poll (`taskRunState`). If no run with the mark's title exists 20 minutes after the mark (the start failed, or the artifact upload before it), or the run has completed and the mark is still there (its `take` or publish job failed), decide reads the state again, takes the mark off, and hands the task out again in the same poll. This costs nothing: a fix round is given back, and a verification attempt is not counted, so a run that never ran cannot push a PR toward "not run" and the silent-merge timer. After the third such loss on one head the next one counts as lost, as a lost run always did, so a run that always breaks cannot loop. A mark without a decide run id (for example from before this change), or when the run list cannot be read, waits the 3 hours as before.
+- An unreadable PR state counts as a running task, so the limit of 2 holds.
+- **Usage-limit pauses have their own block.** The publish jobs record a usage-limit pause on the Agent activity issue in their own block (`pr-task`, `TASK_POLLER` in `activityStore.mjs`), not in the `fix` block that decide writes, so decide can no longer overwrite a pause just recorded. Every poller reads every block for the pause. The publish jobs record no runs, so run counts have one writer (decide).
+
+
+**Starting the implementer.** A PR that is parked for the owner (`agent:awaits-owner`) starts the implementer only the first time the label goes on, not each time the owner is told again (a review finding on #620).
 
 Settings: `maxParallelPrTasks: 2` and `staleBaseCommits: 30`, in `.github/agents/config.yml` and as defaults in `config.mjs`.
 
@@ -47,7 +52,9 @@ Settings: `maxParallelPrTasks: 2` and `staleBaseCommits: 30`, in `.github/agents
   - `baseIsStale`: fresh, shared file, build files, too far behind, cut-off list;
   - `runningTask`;
   - `runDecide`: merging a behind PR whose files `main` did not touch, updating one far behind, two verifications at once and not a third, runs still out counting against the limit, a PR left alone while its run is out and taken up once it is lost, `maxParallelPrTasks: 1`, the fix's running mark;
-  - `runPublishFix` takes the mark off in every way out;
+  - `runPublishFix` takes the mark off in every way out, leaves a later task's mark alone, takes it off when the fix comment fails, and records a pause in the `pr-task` block;
+  - `taskRunState`: found, ended, not started after the grace time only, other PRs' and kinds' runs ignored, nothing known without an id or a list;
+  - `runDecide`: the mark carries the decide run id; no mark and no task when the run count or the mark cannot be stored; handed out again at once when the run never started or ended without reporting back (and not within the grace time, while running, or without an id); a fix round given back; counted the fourth time; an unreadable PR counted as running; the implementer started only on the first parking;
   - the review waits while a run is out.
 - `npm run typecheck`, `npm run lint`; `actionlint` on all agent workflows.
 - On a throwaway branch (`on: push` to that branch only, deleted afterwards): one run uploaded a `pr-tasks` folder, and a second run's job, with only `actions: read`, downloaded it by `run-id` with the workflow token, took `fix-9.json` and walked a task list with `jq` as decide's start step does.
@@ -55,10 +62,10 @@ Settings: `maxParallelPrTasks: 2` and `staleBaseCommits: 30`, in `.github/agents
 
 ## Known gaps
 
-- **The rest of the state is not serialised.** The review and decide still read and write a PR's state the old way, and the Agent activity issue (budget and pause) is written by several workflows that already ran in parallel before this change. Only the per-PR status block is protected by the mark.
-- **A dispatch that fails leaves a mark with no run behind it.** For example, GitHub refuses `gh workflow run` after decide marked the task. The PR then waits 3 hours before the run counts as lost. The decide run shows the failed step.
+- **The rest of the state is not serialised.** The review and decide still read and write a PR's state the old way; the mark keeps them off a PR while its run is out. The `pr-task` activity block has two possible writers when both task runs hit a usage limit at once: one pause may overwrite the other, and the result is still a pause.
+- **A run that never starts is noticed after 20 minutes, not at once.** A failed start also leaves the decide run red.
 - **Late or lost publish runs.**
   - A publish job that runs after its mark was given up as lost can still write. As before for the verifier, a late verdict is stored only by the existing rules. A late fix publish refuses to push when the branch moved.
-  - A publish job that fails before its write (a long GitHub outage) leaves the mark, and the PR waits up to 3 hours.
+  - A publish job that fails before its write leaves the mark until its run has completed. The next poll then hands the task out again.
 - **Merges are still one per poll, and wait for `main`'s CI on the new head.** That is about one merge per `main` CI run (27 minutes). The gain is that waiting PRs no longer restart their own CI each time, and that fixes and verifications no longer stop the poller.
 - **A semantic break across files the PR does not share with `main`** (say, a function signature changed elsewhere) is caught only by `main`'s CI after the merge. The red-`main` handling then stops further merges.

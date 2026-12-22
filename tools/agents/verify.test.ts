@@ -194,7 +194,7 @@ describe('runPublishVerify', () => {
     );
     const activity = gh.comments[900].map((c) => parseStatus(c.body));
     expect(activity.at(-1)).toMatchObject({
-      poller: 'fix',
+      poller: 'pr-task',
       pausedUntil: '2026-12-17T13:00:00.000Z',
     });
   });

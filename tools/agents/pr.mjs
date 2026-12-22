@@ -14,7 +14,12 @@ import {
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
-import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
+import {
+  TASK_POLLER,
+  budgetFor,
+  loadActivity,
+  saveActivity,
+} from './activityStore.mjs';
 import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
 import {
   createGitHub,
@@ -36,6 +41,7 @@ import {
   ownerStepped,
   prBookkeeping,
   runningTask,
+  taskRunState,
 } from './pr-decide.mjs';
 import { classifyPaths, countChangedLines } from './publish-checks.mjs';
 import {
@@ -214,6 +220,7 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr, author }) {
  * @param {{ gh: any, config: any, trusted: any, mode: string, now: Date, summary: (l: string) => void,
  *   rerun?: (runId: number) => Promise<void> }} o
  *   rerun: re-runs a workflow run's failed jobs (the workflow's own token; the App may only read Actions)
+ *   runId: this decide run's id (GITHUB_RUN_ID), kept in a running mark so the task run it starts can be found
  * @returns {Promise<{ fixes: FixTask[], verifies: VerifyTask[], failures: number, startImplement: boolean }>}
  *   fix and verify tasks, one per PR and at most config.maxParallelPrTasks running at once; failures: PRs or issues whose handling threw; startImplement: an agent
  *   PR merged, closed or was parked for the owner, so a new issue may be picked
@@ -226,6 +233,7 @@ export async function runDecide({
   now,
   summary,
   rerun = async () => {},
+  runId,
 }) {
   if (!LIVE_MODES.includes(mode)) {
     summary(`PR poller is off (AGENTS_MODE=${mode || 'unset'}).`);
@@ -316,8 +324,21 @@ export async function runDecide({
       if (runningTask((await statusOf(gh, p.number, bot)).status, now))
         running++;
     } catch {
-      // counted as not running; handle reports what failed
+      // unreadable: counted as running, so the limit holds; handle reports what failed
+      running++;
     }
+  // the recent runs of agents-pr-task.yml, read once and only when a mark needs them; null when unreadable
+  /** @type {any[] | null | undefined} */
+  let taskRuns;
+  const readTaskRuns = async () => {
+    if (taskRuns === undefined)
+      try {
+        taskRuns = await gh.listTaskRuns();
+      } catch {
+        taskRuns = null;
+      }
+    return taskRuns;
+  };
   const freeSlots = () =>
     Math.max(0, Number(config.maxParallelPrTasks ?? 1) - running) -
     fixes.length -
@@ -345,16 +366,69 @@ export async function runDecide({
     }
     // a fix or verify run on this PR has not reported back: its publish job is the only writer of the state until
     // then, so the poller leaves the PR alone (a run lost for TASK_RUNNING_MS is handled below as before)
-    const busy = runningTask(prState, now);
-    if (busy) {
-      summary(`PR #${pr.number}: wait (${busy} running)`);
-      return;
-    }
     const savePr = async (line) => {
       const body = renderStatus(prState, line);
       if (prComment) await gh.editComment(prComment.id, body);
       else prComment = await gh.comment(pr.number, body);
     };
+    const busy = runningTask(prState, now);
+    if (busy) {
+      const key = busy === 'fix' ? 'fixRunning' : 'verifyRunning';
+      const mark = prState[key];
+      const run = taskRunState(
+        mark,
+        busy,
+        pr.number,
+        await readTaskRuns(),
+        now,
+      );
+      if (run !== 'not-started' && run !== 'ended') {
+        summary(`PR #${pr.number}: wait (${busy} running)`);
+        return;
+      }
+      // the run never started, or ended without its publish job taking the mark off (its take or publish job
+      // failed): the task is handed out again now, without counting it, rather than after TASK_RUNNING_MS. Read
+      // again first: a publish job that just finished may have written the state since.
+      const fresh = await statusOf(gh, pr.number, bot);
+      if (fresh.status?.[key]?.at !== mark.at) {
+        summary(`PR #${pr.number}: wait (${busy} just reported back)`);
+        return;
+      }
+      prComment = fresh.comment;
+      prState = fresh.status;
+      const lost = prState.taskLosses?.[sha] ?? 0;
+      // a run that keeps failing to start or report is counted after the third time, as a lost run always was
+      const refund = lost < 3;
+      prState = {
+        ...prState,
+        [key]: undefined,
+        taskLosses: { ...prState.taskLosses, [sha]: lost + 1 },
+        ...(refund &&
+          busy === 'fix' && {
+            fixRounds: Math.max(0, (prState.fixRounds ?? 1) - 1),
+            lastFixSha: undefined,
+            lastFixAt: undefined,
+          }),
+        // counted like a run lost after TASK_RUNNING_MS (two uncounted verifications end as not run)
+        ...(!refund &&
+          busy === 'verify' &&
+          mark.sha === sha && {
+            verifyAttempts: {
+              ...prState.verifyAttempts,
+              [sha]: (prState.verifyAttempts?.[sha] ?? 0) + 1,
+            },
+          }),
+      };
+      running--;
+      const what =
+        run === 'not-started'
+          ? `the ${busy} run did not start`
+          : `the ${busy} run ended without reporting back`;
+      await savePr(
+        `**Agent PR status:** ${what}; ${refund ? 'it is handed out again' : 'it counts as lost'}.`,
+      );
+      summary(`PR #${pr.number}: ${what}`);
+    }
     // the owner took agent:hold-merge off a PR the fixer gave up on: start the rounds over
     if (
       prState.gaveUp &&
@@ -548,7 +622,9 @@ export async function runDecide({
         author,
       });
     } else if (d.action === 'awaits-owner') {
-      startImplement = true;
+      // parked for the first time: it stops counting against the open-PR limit, so the implementer may go on
+      if (!pr.labels.some((l) => l.name === 'agent:awaits-owner'))
+        startImplement = true;
       const v = prState.verify?.[sha];
       let mergesOn = '';
       if (d.timerHours !== undefined) {
@@ -634,28 +710,14 @@ export async function runDecide({
           job: r.name,
           logTail: await gh.jobLogTail(r.id).catch(() => '(log not available)'),
         });
-      prState = {
-        ...prState,
-        fixRounds: (prState.fixRounds ?? 0) + 1,
-        lastSeenAt: now.toISOString(),
-        lastFixSha: sha,
-        lastFixAt: now.toISOString(),
-        // cleared by the publish job, which is the only writer of the state until then
-        fixRunning: { sha, at: now.toISOString() },
-        // the fixer's machine runs PR code and can push a commit shaped like GitHub's merge of main on top of an
-        // update the poller made: after a fix, only a new update by the poller carries a verification
-        updatedFrom: [],
-      };
-      await savePr(
-        `**Agent PR status:** fix round ${prState.fixRounds} of ${config.maxFixRounds} running.`,
-      );
       await saveActivity(gh, store, recordRun(store.own, now), {
         now,
         maxPerDay: config.maxAgentRunsPerDay,
       });
       if (pr.labels.some((l) => l.name === 'agent:awaits-owner'))
         await gh.removeLabel(pr.number, 'agent:awaits-owner');
-      fixes.push({
+      const round = (prState.fixRounds ?? 0) + 1;
+      const task = {
         pr: pr.number,
         issue: prState.issue,
         branch: pr.head.ref,
@@ -669,8 +731,32 @@ export async function runDecide({
         })),
         conflict: d.fixInput.conflict,
         imageUrls: imageUrls(d.fixInput.comments.map((c) => c.body)),
-        round: prState.fixRounds,
-      });
+        round,
+        // the running mark this task answers to: its publish job takes off only this one
+        markedAt: now.toISOString(),
+      };
+      // the mark is written last, and the task handed out only once it is stored: a failure before leaves no mark
+      // without a run, and a failure writing it starts no run without a mark
+      prState = {
+        ...prState,
+        fixRounds: round,
+        lastSeenAt: now.toISOString(),
+        lastFixSha: sha,
+        lastFixAt: now.toISOString(),
+        // taken off by the publish job, which is the only writer of the state until then
+        fixRunning: {
+          sha,
+          at: now.toISOString(),
+          ...(runId && { from: runId }),
+        },
+        // the fixer's machine runs PR code and can push a commit shaped like GitHub's merge of main on top of an
+        // update the poller made: after a fix, only a new update by the poller carries a verification
+        updatedFrom: [],
+      };
+      await savePr(
+        `**Agent PR status:** fix round ${round} of ${config.maxFixRounds} running.`,
+      );
+      fixes.push(task);
     } else if (d.action === 'verify' && freeSlots() > 0) {
       const attempts = prState.verifyAttempts?.[sha] ?? 0;
       // two runs without a judgement: recorded as not run, and the next poll decides what the owner is told
@@ -720,19 +806,11 @@ export async function runDecide({
           (a.submitted_at ?? '').localeCompare(b.submitted_at ?? ''),
         )
         .at(-1);
-      prState = {
-        ...prState,
-        ...(lost && {
-          verifyAttempts: { ...prState.verifyAttempts, [sha]: attempts + 1 },
-        }),
-        verifyRunning: { sha, at: now.toISOString() },
-      };
-      await savePr('**Agent PR status:** being verified.');
       await saveActivity(gh, store, recordRun(store.own, now), {
         now,
         maxPerDay: config.maxAgentRunsPerDay,
       });
-      verifies.push({
+      const task = {
         pr: pr.number,
         issue: prState.issue,
         headSha: sha,
@@ -745,7 +823,21 @@ export async function runDecide({
         files: stats.map((f) => f.filename),
         // the run step fills in where it put the app helper
         appHelper: '',
-      });
+      };
+      // the mark is written last, and the task handed out only once it is stored (as for a fix)
+      prState = {
+        ...prState,
+        ...(lost && {
+          verifyAttempts: { ...prState.verifyAttempts, [sha]: attempts + 1 },
+        }),
+        verifyRunning: {
+          sha,
+          at: now.toISOString(),
+          ...(runId && { from: runId }),
+        },
+      };
+      await savePr('**Agent PR status:** being verified.');
+      verifies.push(task);
     } else if (d.action === 'fix' || d.action === 'verify')
       summary(
         `PR #${pr.number}: no ${d.action} run now (${Number(config.maxParallelPrTasks ?? 1)} at once)`,
@@ -915,7 +1007,13 @@ export async function runPublishFix({
   };
   // the fix reported back: every way out below writes the state once, without the running mark, so the poller
   // takes the PR up again (it leaves a PR alone while a fix or verify run on it is out)
-  prState = { ...prState, fixRunning: undefined };
+  // only the mark this task answers to: one from a later task on the same PR stays (a late publish of a run
+  // given up as lost)
+  const own = prState.fixRunning;
+  const ownRun =
+    own?.sha === task.headSha &&
+    (task.markedAt === undefined || own.at === task.markedAt);
+  if (ownRun) prState = { ...prState, fixRunning: undefined };
   const save = (line) => writeStatus(gh, n, found.comment, prState, line);
   const toOwner = async (reason) => {
     await gh.addLabels(n, ['agent:hold-merge']);
@@ -944,7 +1042,8 @@ export async function runPublishFix({
   if (result?.agent?.limited) {
     const store = await loadActivity(gh, {
       botLogin: bot,
-      poller: 'fix',
+      // its own block: the task runs go outside the PR poller's queue, and decide writes the 'fix' block
+      poller: TASK_POLLER,
       now,
       maxPerDay: config.maxAgentRunsPerDay,
     });
@@ -1013,15 +1112,20 @@ export async function runPublishFix({
   const failed = Object.entries(result.checks ?? {})
     .filter(([, ok]) => ok === false)
     .map(([k]) => k);
-  await gh.comment(
-    n,
-    defang(
-      `**Fix round ${task.round}:** ${out.summary.slice(0, 3000)}${failed.length ? `\n\nIn the fixer's own job these still failed: ${failed.join(', ')}. CI on the new commit decides.` : ''}`,
-    ),
-  );
+  // the state first: a comment that cannot be posted must not leave the running mark on
   await save(
     `**Agent PR status:** fix round ${task.round} pushed; CI and the review run on the new commit.`,
   );
+  try {
+    await gh.comment(
+      n,
+      defang(
+        `**Fix round ${task.round}:** ${out.summary.slice(0, 3000)}${failed.length ? `\n\nIn the fixer's own job these still failed: ${failed.join(', ')}. CI on the new commit decides.` : ''}`,
+      ),
+    );
+  } catch (e) {
+    summary(`PR #${n}: the fix comment could not be posted: ${e.message}`);
+  }
   summary(`PR #${n}: round ${task.round} pushed`);
 }
 
@@ -1065,6 +1169,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       mode: process.env.AGENTS_MODE ?? 'off',
       now: new Date(),
       summary,
+      runId: process.env.GITHUB_RUN_ID,
     });
     // one file per task in tasks/, uploaded as one artifact; agents-pr-task.yml takes its own file by kind and PR
     const tasks = [

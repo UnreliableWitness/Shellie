@@ -223,9 +223,42 @@ export function runningTask(prState, now) {
   return null;
 }
 
-/** Files whose change on main changes how every PR builds or is tested. */
+/** A task run that has not shown up this long after decide started it never started. */
+export const TASK_START_GRACE_MS = 20 * 60000;
+
+/**
+ * The title GitHub gives a run of agents-pr-task.yml (its run-name): how decide finds the run it started.
+ * @param {'fix' | 'verify'} kind
+ * @param {number} pr
+ * @param {string | number} from the decide run that handed the task out
+ */
+export const taskRunTitle = (kind, pr, from) =>
+  `Agents · ${kind} PR ${pr} from ${from}`;
+
+/**
+ * What became of the run a running mark waits for, so a run that never started, or that ended without its
+ * publish job taking the mark off, is not waited for until TASK_RUNNING_MS.
+ * @param {{ sha: string, at: string, from?: string | number }} mark fixRunning or verifyRunning
+ * @param {'fix' | 'verify'} kind
+ * @param {number} pr
+ * @param {{ display_title?: string, status?: string }[] | null} runs recent runs of agents-pr-task.yml; null if unread
+ * @param {Date} now
+ * @returns {'running' | 'not-started' | 'ended' | 'unknown'}
+ */
+export function taskRunState(mark, kind, pr, runs, now) {
+  if (!mark?.from || !runs) return 'unknown';
+  const title = taskRunTitle(kind, pr, mark.from);
+  const run = runs.find((r) => r.display_title === title);
+  if (!run)
+    return now.getTime() - Date.parse(mark.at ?? '') > TASK_START_GRACE_MS
+      ? 'not-started'
+      : 'unknown';
+  return run.status === 'completed' ? 'ended' : 'running';
+}
+
+/** Files whose change on main changes how every PR builds, is linted or is tested. */
 const BUILD_FILES =
-  /^(package\.json|package-lock\.json|tsconfig\.json|\.npmrc|vitest\.config\.[cm]?ts|vite\.[\w.]*config\.[cm]?ts|forge\.config\.[cm]?ts|\.github\/workflows\/ci\.yml)$/;
+  /^(package\.json|package-lock\.json|tsconfig(\.[\w-]+)?\.json|\.npmrc|\.nvmrc|\.node-version|\.oxlintrc\.json|\.oxfmtrc\.json|\.gitattributes|vitest\.[\w.]*config\.[cm]?[jt]s|vite\.[\w.]*config\.[cm]?[jt]s|forge\.config\.[cm]?[jt]s|scripts\/[^/]+|src\/renderer\/test-setup\.ts|src\/main\/ipc\/handlersHarness\.ts|\.github\/workflows\/ci\.yml)$/;
 
 /**
  * Whether an agent PR that is behind main should be brought up to date before it merges. Branch protection does

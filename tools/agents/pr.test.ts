@@ -149,6 +149,11 @@ function fake(
     async listIssuesByLabel(label: string) {
       return issue.labels.some((l) => l.name === label) ? [issue] : [];
     },
+    // runs of agents-pr-task.yml, newest first
+    taskRuns: [] as { display_title: string; status: string }[],
+    async listTaskRuns() {
+      return gh.taskRuns;
+    },
     async getIssue(n: number) {
       return n === issue.number ? issue : null;
     },
@@ -314,6 +319,32 @@ describe('runDecide', () => {
       failures: 0,
       startImplement: true,
     });
+  });
+
+  it('starts the implementer when a PR is parked the first time, not when it is told again', async () => {
+    const feature = ['agent-pr', 'kind:feature', 'risk:high'];
+    const gh = fake({
+      verdict: 'approve',
+      conclusion: 'success',
+      labels: feature,
+    });
+    expect(await runDecide(opts(gh) as never)).toMatchObject({
+      startImplement: true,
+    });
+    gh.pr.head.sha = 'h2';
+    const c = gh.comments[9][0];
+    c.body = renderStatus(
+      {
+        ...parseStatus(c.body),
+        reviews: { h2: { verdict: 'approve', items: [] } },
+      },
+      'x',
+    );
+    const r = await runDecide(opts(gh) as never);
+    expect(
+      gh.writes.filter((w) => w === 'label #9 +agent:awaits-owner'),
+    ).toHaveLength(2);
+    expect(r).toMatchObject({ startImplement: false });
   });
 
   it('does not start the implementer when no agent PR merged, closed or was parked', async () => {
@@ -535,10 +566,11 @@ const pubOpts = (
   gh: ReturnType<typeof fake>,
   result: unknown,
   git: unknown,
+  task: Record<string, unknown> = {},
 ) => ({
   gh,
   config: parseConfig(''),
-  task: fixTask,
+  task: { ...fixTask, ...task },
   result,
   git,
   now,
@@ -557,6 +589,53 @@ describe('buildFixPrompt', () => {
 });
 
 describe('runPublishFix', () => {
+  const marked = (
+    gh: ReturnType<typeof fake>,
+    mark: Record<string, unknown>,
+  ) => {
+    const c = gh.comments[9][0];
+    c.body = renderStatus({ ...parseStatus(c.body), fixRunning: mark }, 'x');
+  };
+  it('leaves a mark of a later task on the PR alone', async () => {
+    const gh = fake({ verdict: 'changes', items: [finding] });
+    marked(gh, { sha: 'h1', at: '2026-10-26T12:30:00.000Z' });
+    await runPublishFix(
+      pubOpts(gh, fixed, fixGit().git, {
+        markedAt: '2026-10-26T09:00:00.000Z',
+      }) as never,
+    );
+    expect(parseStatus(gh.comments[9][0].body).fixRunning).toEqual({
+      sha: 'h1',
+      at: '2026-10-26T12:30:00.000Z',
+    });
+  });
+  it('takes the mark off when the fix comment cannot be posted', async () => {
+    const gh = fake({ verdict: 'changes', items: [finding] });
+    marked(gh, { sha: 'h1', at: now.toISOString() });
+    gh.comment = async () => {
+      throw new Error('HTTP 502');
+    };
+    const lines: string[] = [];
+    await runPublishFix({
+      ...pubOpts(gh, fixed, fixGit().git),
+      summary: (l: string) => lines.push(l),
+    } as never);
+    expect(parseStatus(gh.comments[9][0].body).fixRunning).toBeUndefined();
+    expect(lines.join('\n')).toContain('the fix comment could not be posted');
+  });
+  it("records a usage-limit pause in the task runs' own block, not the poller's", async () => {
+    const gh = fake();
+    await runPublishFix(
+      pubOpts(
+        gh,
+        { agent: { ok: false, tokens: 0, limited: true, error: 'limit' } },
+        fixGit().git,
+      ) as never,
+    );
+    const blocks = (gh.comments[900] ?? []).map((c) => parseStatus(c.body));
+    expect(blocks.map((b) => b?.poller)).toEqual(['pr-task']);
+  });
+
   it('takes the running mark off in every way out', async () => {
     for (const [result, git] of [
       [fixed, fixGit().git],
@@ -1219,6 +1298,127 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       const later = await runDecide(vopts(gh) as never);
       expect(later.verifies.map((t) => t.pr)).toEqual([9]);
     }
+  });
+
+  it('marks a verify run with the decide run that starts it, and writes the mark last', async () => {
+    const gh = held();
+    const r = await runDecide({ ...vopts(gh), runId: '777' } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(statusOf(gh, 9).verifyRunning).toEqual({
+      sha: 'h1',
+      at: now.toISOString(),
+      from: '777',
+    });
+
+    // the run count cannot be stored: no mark, no task
+    const gh2 = held();
+    const comment = gh2.comment;
+    gh2.comment = async (n: number, body: string) => {
+      if (n === 900) throw new Error('HTTP 502');
+      return comment(n, body);
+    };
+    const r2 = await runDecide({ ...vopts(gh2), runId: '777' } as never);
+    expect(r2.verifies).toEqual([]);
+    expect(r2.failures).toBe(1);
+    expect(statusOf(gh2, 9).verifyRunning).toBeUndefined();
+  });
+
+  it('hands out no task whose mark could not be stored', async () => {
+    const gh = held();
+    const edit = gh.editComment;
+    gh.editComment = async (id: number, body: string) => {
+      if (body.includes('being verified')) throw new Error('HTTP 502');
+      return edit(id, body);
+    };
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies).toEqual([]);
+    expect(r.failures).toBe(1);
+  });
+
+  it('hands a run out again at once when it never started or ended without reporting back', async () => {
+    const title = 'Agents · verify PR 9 from 777';
+    for (const [runs, minutes, expected] of [
+      [[], 25, 'again'],
+      [[], 10, 'wait'],
+      [[{ display_title: title, status: 'in_progress' }], 25, 'wait'],
+      [[{ display_title: title, status: 'completed' }], 5, 'again'],
+      // without a decide run id nothing can be looked up: the 3 hours apply
+      [[], 25, 'wait-no-id'],
+    ] as const) {
+      const gh = held();
+      gh.taskRuns = [...runs];
+      const at = new Date(now.getTime() - minutes * 60000).toISOString();
+      setState(gh, 9, {
+        verifyRunning: {
+          sha: 'h1',
+          at,
+          ...(expected !== 'wait-no-id' && { from: '777' }),
+        },
+      });
+      const r = await runDecide({ ...vopts(gh), runId: '778' } as never);
+      if (expected === 'again') {
+        expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+        const st = statusOf(gh, 9);
+        expect(st.verifyAttempts).toBeUndefined();
+        expect(st.verifyRunning).toMatchObject({ from: '778' });
+        expect(st.taskLosses).toEqual({ h1: 1 });
+      } else {
+        expect(r.verifies).toEqual([]);
+        expect(statusOf(gh, 9).verifyRunning).toMatchObject({ at });
+      }
+    }
+  });
+
+  it('gives a fix round back when the fix run never started', async () => {
+    const gh = fake({
+      verdict: 'changes',
+      items: [finding],
+      conclusion: 'success',
+    });
+    const c = gh.comments[9][0];
+    c.body = renderStatus(
+      {
+        ...parseStatus(c.body),
+        fixRounds: 1,
+        lastFixSha: 'h1',
+        lastFixAt: hoursAgo(0.5),
+        fixRunning: { sha: 'h1', at: hoursAgo(0.5), from: '777' },
+      },
+      'x',
+    );
+    const r = await runDecide({ ...opts(gh), runId: '778' } as never);
+    expect(r.fixes.map((t) => t.round)).toEqual([1]);
+    expect(statusOf(gh, 9)).toMatchObject({
+      fixRounds: 1,
+      fixRunning: { sha: 'h1', from: '778' },
+      taskLosses: { h1: 1 },
+    });
+  });
+
+  it('counts a run lost the fourth time it does not start', async () => {
+    const gh = held();
+    setState(gh, 9, {
+      verifyRunning: { sha: 'h1', at: hoursAgo(1), from: '777' },
+      taskLosses: { h1: 3 },
+    });
+    const r = await runDecide({ ...vopts(gh), runId: '778' } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(statusOf(gh, 9).verifyAttempts).toEqual({ h1: 1 });
+  });
+
+  it('counts a PR whose state cannot be read as running, so the limit holds', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10');
+    addPull(gh, 11, 'h11');
+    const list = gh.listComments;
+    let calls = 0;
+    gh.listComments = async (n: number) => {
+      // the first read of #11's comments (the count before handing out) fails
+      if (n === 11 && calls++ === 0) throw new Error('HTTP 502');
+      return list(n);
+    };
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
   });
 
   it('runs one at a time with maxParallelPrTasks 1', async () => {

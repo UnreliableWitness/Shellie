@@ -125,13 +125,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TASKS: ${{ steps.decide.outputs.tasks }}
           REF: ${{ github.event.repository.default_branch }}
+        # every task is started even when one fails; a task whose run never shows up is handed out again by a later
+        # poll (pr-decide.mjs taskRunState), and this step goes red so the failure is seen
         run: |
-          echo "$TASKS" | jq -c '.[]' | while read -r t; do
+          failed=0
+          while read -r t; do
             kind=$(jq -r .kind <<<"$t")
             pr=$(jq -r .pr <<<"$t")
-            gh workflow run agents-pr-task.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" \
-              -f kind="$kind" -f pr="$pr" -f tasks_run="$GITHUB_RUN_ID"
-          done
+            if ! gh workflow run agents-pr-task.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" \
+              -f kind="$kind" -f pr="$pr" -f tasks_run="$GITHUB_RUN_ID"; then
+              echo "::error::could not start the $kind run for PR #$pr"
+              failed=1
+            fi
+          done < <(jq -c '.[]' <<<"$TASKS")
+          exit "$failed"
       # the board and the implementer start only when decide changed what they show or take
       - name: Sync the board
         if: always() && steps.decide.outputs.board == 'true'

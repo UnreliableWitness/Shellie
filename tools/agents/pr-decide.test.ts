@@ -9,6 +9,8 @@ import {
   ownerStepped,
   prBookkeeping,
   runningTask,
+  taskRunState,
+  taskRunTitle,
 } from './pr-decide.mjs';
 
 const sha = 'h1';
@@ -298,6 +300,13 @@ describe('baseIsStale', () => {
       'vite.main.config.mts',
       'forge.config.mts',
       '.github/workflows/ci.yml',
+      '.oxlintrc.json',
+      '.oxfmtrc.json',
+      'tsconfig.node.json',
+      '.nvmrc',
+      'scripts/fix-node-pty-perms.mjs',
+      'src/renderer/test-setup.ts',
+      'src/main/ipc/handlersHarness.ts',
     ])
       expect(baseIsStale({ ...base, mainFiles: [f] }), f).toBe(true);
     expect(baseIsStale({ ...base, mainFiles: ['src/package.json'] })).toBe(
@@ -308,6 +317,58 @@ describe('baseIsStale', () => {
     expect(baseIsStale({ ...base, behindBy: 31 })).toBe(true);
     expect(baseIsStale({ ...base, behindBy: 30 })).toBe(false);
     expect(baseIsStale({ ...base, mainFilesComplete: false })).toBe(true);
+  });
+});
+
+describe('taskRunState', () => {
+  const now = new Date('2026-12-22T12:00:00Z');
+  const mark = (minutes: number, from?: string) => ({
+    sha: 'a',
+    at: new Date(now.getTime() - minutes * 60000).toISOString(),
+    ...(from && { from }),
+  });
+  const title = taskRunTitle('fix', 9, '5');
+  it('finds the run by the title decide gave it', () => {
+    expect(title).toBe('Agents · fix PR 9 from 5');
+    expect(
+      taskRunState(
+        mark(30, '5'),
+        'fix',
+        9,
+        [{ display_title: title, status: 'queued' }],
+        now,
+      ),
+    ).toBe('running');
+    expect(
+      taskRunState(
+        mark(30, '5'),
+        'fix',
+        9,
+        [{ display_title: title, status: 'completed' }],
+        now,
+      ),
+    ).toBe('ended');
+  });
+  it('says a run never started only after the grace time', () => {
+    expect(taskRunState(mark(21, '5'), 'fix', 9, [], now)).toBe('not-started');
+    expect(taskRunState(mark(19, '5'), 'fix', 9, [], now)).toBe('unknown');
+    // another PR's or kind's run does not count
+    expect(
+      taskRunState(
+        mark(21, '5'),
+        'fix',
+        9,
+        [
+          { display_title: taskRunTitle('verify', 9, '5'), status: 'queued' },
+          { display_title: taskRunTitle('fix', 10, '5'), status: 'queued' },
+        ],
+        now,
+      ),
+    ).toBe('not-started');
+  });
+  it('knows nothing without a decide run id or the run list', () => {
+    expect(taskRunState(mark(60), 'fix', 9, [], now)).toBe('unknown');
+    expect(taskRunState(mark(60, '5'), 'fix', 9, null, now)).toBe('unknown');
   });
 });
 
