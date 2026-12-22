@@ -629,6 +629,12 @@ function needLines(
       const any = range === '' || range === '*';
       return {
         ...base,
+        need: {
+          tool,
+          toolId: knownTool(n.tool)?.id ?? null,
+          range: n.range,
+          found: null,
+        },
         state: 'self-check' as const,
         // In words when the range can be read ("1.5 or newer"); as written only when it cannot.
         text: `Check this yourself: ${tool}${any ? '' : ` ${rangeWords(range)}`}.`,
@@ -642,6 +648,12 @@ function needLines(
       ? setupVersion(setup, tool.id)
       : versions.get(tool.id);
     const link = { kind: 'get-tool' as const, toolId: tool.id };
+    const needOf = (found: string | null) => ({
+      tool: tool.name,
+      toolId: tool.id,
+      range: n.range,
+      found,
+    });
     if (v?.state === 'ok') {
       // Several side by side (the .NET SDKs): it holds when any does, and names the newest that does; else the newest.
       const holding = (v.versions ?? [v.version])
@@ -650,6 +662,7 @@ function needLines(
       const holds = holding.length > 0;
       return {
         ...base,
+        need: needOf(holds ? holding.at(-1)! : v.version),
         state: holds ? ('ok' as const) : ('missing' as const),
         text: `${needs} This computer has ${holds ? holding.at(-1) : v.version}.`,
         fix: holds ? null : link,
@@ -660,6 +673,7 @@ function needLines(
       const installs = lineOf(setup, tool.id);
       return {
         ...base,
+        need: needOf(null),
         state: 'missing' as const,
         text: `${needs} ${tool.name} is not on this computer.`,
         fix:
@@ -670,6 +684,7 @@ function needLines(
     }
     return {
       ...base,
+      need: needOf(null),
       state: 'unknown' as const,
       text: `${needs} Its version here could not be checked.`,
       fix: null,

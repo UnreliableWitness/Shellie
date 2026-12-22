@@ -957,6 +957,57 @@ describe('buildProjectReport', () => {
       });
     });
 
+    it('every need line carries its tool: ok, missing, too old, self-check', async () => {
+      const api = await folder('api');
+      const { d } = deps({
+        pages: pagesOf(projectFacts(), {
+          'wiki/shellie-repo-api.md': repoPage(API, [
+            { tool: 'node', range: '>=22' },
+            { tool: 'go', range: '1.22' },
+            { tool: 'python', range: '3.10' },
+            { tool: 'maven', range: '3.9' },
+            { tool: 'Zig', range: '0.11' },
+          ]),
+        }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: API },
+        outputs: {
+          'go version': { code: 1, stdout: '', stderr: 'not recognized' },
+          'py -3 --version': { code: 0, stdout: 'Python 3.9.18', stderr: '' },
+        },
+      });
+      const r = await buildProjectReport(d, BRAIN);
+      expect(line(r, `need:${API_ID}:node`).need).toMatchObject({
+        tool: 'Node',
+        toolId: 'node',
+        range: '>=22',
+      });
+      expect(line(r, `need:${API_ID}:go`).need).toEqual({
+        tool: 'Go',
+        toolId: 'go',
+        range: '1.22',
+        found: null,
+      });
+      expect(line(r, `need:${API_ID}:python`).need).toEqual({
+        tool: 'Python',
+        toolId: 'python',
+        range: '3.10',
+        found: '3.9.18',
+      });
+      expect(line(r, `need:${API_ID}:maven`).need).toMatchObject({
+        tool: 'maven',
+        range: '3.9',
+        found: null,
+      });
+      expect(line(r, `need:${API_ID}:zig`).need).toEqual({
+        tool: 'Zig',
+        toolId: null,
+        range: '0.11',
+        found: null,
+      });
+      expect(line(r, 'agent').need).toBeUndefined();
+    });
+
     it('a need with shell characters in its range runs nothing: the person checks it', async () => {
       const api = await folder('api');
       const { d, ran } = deps({
