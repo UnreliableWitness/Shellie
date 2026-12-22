@@ -59,10 +59,11 @@ Where it lives
 
 Name  [ harbor-goods-brain ]
 Everyone with access to the project in Azure DevOps can read it.   <- Azure DevOps
-Only people you give access can read it.                           <- GitHub
+People you give access can read it.                                <- GitHub
 ```
 
 - **With the project** is the default for both, also when a company brain home is set up. That reverses today's default, so the line on who can read it is always in view. **(call)**
+- On GitHub an organization can let every member read all its repos. When GitHub tells Shellie that it does, the line reads "Everyone in acme can read it"; when it doesn't tell, "People you give access can read it, and anyone acme lets read all its repos". It informs and never blocks. **(call)**
 - The Teams choice before this guide is unchanged.
 - The name is prefilled from the brain's name. For GitHub it is turned into what GitHub allows, and the result shows before the press. A taken name is refused with a sentence and the field stays.
 - If the project's sign-in may not create repos, the guide says so and who can change it ("Your account can't create repos in acme. Ask an owner, or use a repo someone made for you."), with a button to the address way. Nothing is left behind.
@@ -98,7 +99,8 @@ People outside the organization get an invitation from GitHub.
 
 ## Finding it
 
-- `brain:discover` for a GitHub project lists the owner's repos (names and topics come in one listing), and reads `brain/origin.json` only of those with the topic. It matches organization and project as for Azure DevOps. What the card, the nav and Get started do with the result is unchanged.
+- `brain:discover` for a GitHub project lists the owner's repos (names and topics come in one listing), and reads `brain/origin.json` only of those with the topic. What the card, the nav and Get started do with the result is unchanged.
+- **Which project a GitHub brain belongs to.** A GitHub connection's project name is its board's title, which can be renamed or absent. So `origin.json` gets the board's number as an optional field. A brain matches when the owner is the same and the numbers are the same. When either side has no number, it is offered on the owner alone, and the card names the brain so the person can tell. Join uses the same rule. Azure DevOps matching stays as it is. **(call)**
 - A brain in a hand-made repo is not found this way; its join link stays the way.
 - Joining from the card signs in with the project's connection, not the search through git and `gh`. An invitation that waits is accepted in the join guide as today.
 
@@ -109,6 +111,7 @@ People outside the organization get an invitation from GitHub.
 **Move this brain** on the sharing controls, for the keeper of a brain in a git home. The guide:
 
 1. **Where to.** The same choices as Share, without the present home. "Somewhere else" also lists the other projects connected in Shellie, Azure DevOps and GitHub, so a brain of an Azure DevOps project can go to GitHub with Shellie creating the repo, and back. **(call)** Share gets the same list then.
+   Such a home is recorded with its own address and kind of host, not as the brain's own project nor as the company brain home. Git signs in with a connection in that organization or under that owner; without one, with a token typed for this brain, kept encrypted as for a pasted address today. The "one brain home" limit does not apply to it.
 2. **Who comes along.** The members, with the sentence that everyone should update Shellie first, and that history before today stays in the old repo.
 3. **Check.** Pull, sync if needed, secrets, as for Share. The whole tree is checked, because the new home can have other readers.
 4. **Move.** Progress as for Share. For GitHub, the access step follows, with the present members named first where Shellie knows their login.
@@ -119,7 +122,7 @@ Afterwards the sharing line says "Moved to acme/Shop on 22 Dec · 3 of 5 have fo
 
 1. Send and pull until the brain equals the old home. A held brain, a running job or an unreachable home stops the move here with its reason.
 2. Create the new repo. Build the start commit from the tree at the old home's commit **O**: no parent, share files made anew (same keeper), recorded commit ids reset as at a share. The brain's own branch does not move yet. Push it to the new repo as `main`; call it **S**.
-3. Commit the note to the old home and push it. **This is the point of no return.** If a colleague pushed meanwhile, merge theirs, and push the note on top; their change is then carried over like late work (below). S is not remade, so nothing is ever force-pushed.
+3. Commit the note to the old home and push it. **This is the point of no return.** If a colleague pushed meanwhile, merge theirs, and push the note on top; their change is then carried over as late work (below). S is not remade, so nothing is ever force-pushed.
 4. Switch this brain to the new home, as every member's does (below).
 
 What has been done is kept on the brain's record, in user data. Until the note is known to be on the server, a failure undoes: the brain goes on in the old home, and the message names the leftover repo that can be deleted. When a push's outcome is unknown (the connection dropped), Shellie reads the old home to find out before deciding. From the note on, a restart goes on forwards and never back.
@@ -137,12 +140,16 @@ At each pull, right after the fetch and before anything is merged or copied into
 1. **May it go there by itself?** Yes when the new home is in an organization or under an owner this person has connected in Shellie, or in their brain home. Otherwise the brain says "This brain moved to github.com/acme. Follow it?" and waits for one press. This is so that write access to the old repo alone cannot send a person's unsent work to an unknown place. **(call)**
 2. **Sign-in** is found for the new address from scratch. A token typed for the old repo is never tried on another.
 3. **The new home is checked** before anything local changes: it opens, S is the first commit of its `main`, and `origin.json` names the same project.
-4. **Unsent work.** Merge the old home up to O by the present rules. What the brain then has beyond O is the unsent work: put it on S as one commit without the share files (S and O hold the same pages, so it is exactly the person's changes), then merge the new home's `main` by the present rules. Records of commit ids move as in `BrainSync.fold`. No unsent work means no commit.
+4. **Work to bring along**, in two parts that are never mixed:
+   - *What the old server has beyond the last look* (see Late work). This Shellie does that look itself, exactly as the keeper's does, and records it.
+   - *What the old server never received*: after merging the old server's latest by the present rules, the difference between this brain and the old server. It goes onto the new home as one commit, by a three-way merge with the old server's latest as the base, under the present rules for clashes. No difference means no commit.
+
+   `origin.json`, `members.json`, `shared.json` and the note are left out of both. `state.json` is **not**: it records which sources were processed, and without it they would be paid for again. It merges by its present rules; commit ids in it and in the long reads that point into the old history are cleared, as at a share.
 5. **Switch**: the remote, the sharing record and the branch, then add the person to the new `members.json` and push. The secrets check runs before that push as before any other.
 
 The person sees "This brain moved to acme/Shop. You're all set." once. Settings, reading state and the brain's folder stay.
 
-- **No access:** the brain stays as it is and sends nothing to either home. It says "This brain moved to acme/Shop, and you can't open it yet. Ask Dries for access." with Sign in and Try again, and tries again at each sync. Local work goes on. An invitation can be accepted here.
+- **Waiting (no access, or not confirmed yet):** the brain stays as it is and sends nothing to either home. It says "This brain moved to acme/Shop, and you can't open it yet. Ask Dries for access." with Sign in and Try again, and tries again at each sync. An invitation can be accepted here. Reading, adding and asking questions go on; jobs that write pages wait until it has followed, so no AI money goes into a copy the team has left. This is a state of its own: the raised version in the old home is recognised as part of the move and never shows as "update Shellie" on an up-to-date Shellie, also when an older Shellie had already merged it. **(call)**
 - **Held for a possible secret:** it does not switch until that is settled, as the hold is about the unsent work. The status says both.
 - **A job running:** it waits for the next pull.
 - **Archived:** it follows when it is restored.
@@ -155,9 +162,9 @@ Joining: an old join link, address or card leads to the new home through the not
 
 An older Shellie keeps sending what is added by hand to the old repo. The keeper's Shellie looks there once a day and at Sync now:
 
-- Changes since the last look, without the share files and the note, go onto the new home as outside edits: what clashes is kept as a source note. The usual secrets check applies.
-- How far it has looked is committed in the new home together with what was carried, so nothing is carried twice, and a new keeper goes on from there.
-- When the member's Shellie is updated and follows, work that was carried already must not appear twice.
+- Changes on the old server since the last look, without the files left out above, go onto the new home as outside edits: what clashes is kept as a source note. The usual secrets check applies.
+- **The last look** is a commit of the old home, O at first, written in the new home in the same commit as what was carried. Every Shellie that looks (the keeper's daily, a teammate's once while following) starts from there and moves it on.
+- When two look at once, the second push is refused. That Shellie drops its look and starts again from the new position; it does not merge the two. So nothing is carried twice, a new keeper goes on from there, and work is not lost when nobody looks any more: the last one to follow still brings it.
 - It ends when every member of the old list has joined the new one, or when the keeper presses Stop looking in the old repo. The confirmation names who has not followed.
 - When the old repo is gone or closed, it says so once and offers to stop.
 
@@ -179,7 +186,7 @@ History starts at the move and its last line says "Earlier history is in <old ho
 
 ## Checks
 
-- Tests with local bare repos as in `share.test.ts`: every step of the move failing and restarting; a colleague pushing between S and the note; a member who is behind, ahead, both, held, without access; late work carried once, also after that member follows; two moves; the token of one host never offered to the other; an older Shellie's rules on the raised version.
+- Tests with local bare repos as in `share.test.ts`: every step of the move failing and restarting; a colleague pushing between S and the note; a member who is behind, ahead, both, held, without access; late work carried once, also after that member follows and after the page changed in the new home; two looks at once; a processed source not processed again; a member whose older Shellie had merged the note; two moves; the token of one host never offered to the other; an older Shellie's rules on the raised version.
 - For real, before each release: Azure DevOps test project `unreliablewitness/Shellie` and GitHub owner `UnreliableWitness`. Release 1: share and find on both. Release 2: GitHub to Azure DevOps and back, with two dev apps as two people, one with unsent work. Test repos are private and named as such.
 - What needs a second account (organization teams, invitations, no access) is listed in the change note as unseen when it could not be tried.
 
