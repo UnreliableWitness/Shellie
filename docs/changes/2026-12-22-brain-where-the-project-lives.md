@@ -21,7 +21,7 @@ The owner asked to share a brain on the environment its project lives on, with S
 - **The record** is home `customer` with the GitHub address. `sharedOnGithub` tells it from Azure DevOps where that matters: the join link is the address form (`shellie://join?url=`, which older Shellies read too), and the delete sentence says GitHub. Git signs in with the project connection's token.
 - **Finding it:** the owner's repos are listed (for another person's account, those the person collaborates on), and `brain/origin.json` is read only of those with the topic. `origin.json` now carries the board's number. The same owner and number is a match; when either side has no number, the brain is offered on the owner alone (`share/projectMatch.ts`). Every git home of a GitHub brain records the board.
 - **Joining** uses the project connection's token first. An account that may only read the repo is passed over for one that may write (`git push --dry-run`, which sends nothing). A join by the computer's own git records that, so syncs do not hand it the project's token.
-- **Access** (`trackers/github/brainAccess.ts`, channels `brain:readers`, `brain:access`, `brain:giveAccess`): keeper only, and only ids of a list read anew are given access. Someone who can already write, also through a team or the organization, gets no call, and nobody's right is lowered. A list GitHub refuses or cuts off is said to be perhaps not whole.
+- **Access** (`trackers/github/brainAccess.ts`, channels `brain:readers`, `brain:access`, `brain:giveAccess`): keeper only, and only ids of a list read anew are given access. Someone who can already write, also through a team or the organization, gets no call, and nobody's right is lowered. When GitHub refuses a list, the screen says that it may not be complete.
 - **Telemetry:** `brain.share` and a git home's `brain.sync` carry `host` (`azure`, `github`, `other`); `brain.share` has the outcome `cannotCreate`; new `brain.access` (`given`, `invited`, `failed`). Never a name, address, login or repo name; a failed share or join has them redacted from its message.
 
 ## Rulings (Claude's, for the owner to check)
@@ -35,7 +35,7 @@ The owner asked to share a brain on the environment its project lives on, with S
 ## Verified
 
 - The automated tests, typecheck and lint. GitHub is faked in the tests.
-- Two read-only checks on real GitHub: the write check (`git push --dry-run`) lets a writer through and is refused for a reader; the answers about collaborators, teams and invitations have the shapes the code expects.
+- Two read-only checks on real GitHub: the write check (`git push --dry-run`) lets a writer through and is refused for a reader; collaborators carry the rights the code reads, a repo one may not write to or administer refuses the lists (403, 404), and an organization that does not tell its setting leaves it empty. The lists of teams and invitations were empty there, so their contents are not confirmed.
 - The running app: **not done yet** (share, find and join on `unreliablewitness/Shellie` and under `UnreliableWitness`, light and dark, 960 × 600 and full screen).
 
 ## Known gaps
@@ -45,4 +45,5 @@ The owner asked to share a brain on the environment its project lives on, with S
 - Shellie keeps one live brain per GitHub project, so after switching a project to another board, archive the old brain first.
 - With two projects of one owner and different sign-ins, the preview can look fine and the join then refuse.
 - A person who shares to a hand-made repo that the computer's own git opens syncs with the project's token, which may be refused. This is older than this change.
+- When GitHub refuses the project's sign-in outright and the computer's own git may only read, the join is accepted all the same, and nothing that person adds can be sent.
 - Leaving the page while access is being given hides that press's results. The list read next time shows who has it.
