@@ -117,12 +117,16 @@ export function writeSprintChoice(
   }
 }
 
-/** What the Sprint page's header narrows its list to; an empty string leaves that part open. */
-export type SprintFilter = { query: string; state: string; assignee: string };
+/** What the Sprint page's header narrows its list to; an empty part leaves the list open. */
+export type SprintFilter = {
+  query: string;
+  states: string[];
+  assignees: string[];
+};
 export const NO_SPRINT_FILTER: SprintFilter = {
   query: '',
-  state: '',
-  assignee: '',
+  states: [],
+  assignees: [],
 };
 const sprintFilterKey = (connectionId: string) =>
   `shellie.ui.sprintFilter.${connectionId}`;
@@ -135,11 +139,15 @@ export function readSprintFilter(
   try {
     const raw = storage?.getItem(sprintFilterKey(connectionId));
     const v = (raw ? JSON.parse(raw) : null) as Record<string, unknown> | null;
-    const text = (part: unknown) => (typeof part === 'string' ? part : '');
+    /** v1.220.0 stored one value per part, as `state` and `assignee`. */
+    const list = (part: unknown, single: unknown) =>
+      (Array.isArray(part) ? part : [single]).filter(
+        (x): x is string => typeof x === 'string' && x !== '',
+      );
     return {
-      query: text(v?.query),
-      state: text(v?.state),
-      assignee: text(v?.assignee),
+      query: typeof v?.query === 'string' ? v.query : '',
+      states: list(v?.states, v?.state),
+      assignees: list(v?.assignees, v?.assignee),
     };
   } catch {
     return NO_SPRINT_FILTER;
@@ -153,7 +161,7 @@ export function writeSprintFilter(
   storage: Storage | undefined = local(),
 ): void {
   try {
-    if (filter.query || filter.state || filter.assignee)
+    if (filter.query || filter.states.length || filter.assignees.length)
       storage?.setItem(sprintFilterKey(connectionId), JSON.stringify(filter));
     else storage?.removeItem(sprintFilterKey(connectionId));
   } catch {

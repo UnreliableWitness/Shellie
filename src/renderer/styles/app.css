@@ -584,6 +584,55 @@ fieldset.group legend {
   background: var(--bg-selected);
 }
 
+/* CheckMenu: a field-like button over a list of checkboxes. A long name is cut on the button, whole in its hover. */
+.check-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 180px;
+}
+.check-menu > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.check-menu > svg {
+  flex: none;
+}
+.check-menu-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+.menu-item.check-menu-item {
+  flex: none;
+  flex-direction: row;
+  gap: 8px;
+}
+/* Inside the row: the scrolling list would cut an outline drawn around it. */
+.menu-item.check-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+.menu-item.check-menu-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.menu-item.check-menu-item > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.menu-item.check-menu-item[aria-checked='true']:not(:hover) {
+  background: none;
+}
+.check-menu-item[aria-checked='true'] > svg {
+  color: var(--accent);
+}
+.check-menu-clear {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
 /* HelpTip: a ? button with a popover */
 .helptip {
   flex: none;

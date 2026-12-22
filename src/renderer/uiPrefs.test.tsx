@@ -103,15 +103,30 @@ describe('nav width (#160)', () => {
 describe('sprint filter', () => {
   it('is open until written, is kept per connection, and is forgotten when cleared', () => {
     expect(readSprintFilter('c1')).toEqual(NO_SPRINT_FILTER);
-    const filter = { query: 'pay', state: 'Doing', assignee: 'Maxime' };
+    const filter = {
+      query: 'pay',
+      states: ['Doing', 'Done'],
+      assignees: ['Maxime'],
+    };
     writeSprintFilter('c1', filter);
     expect(readSprintFilter('c1')).toEqual(filter);
     expect(readSprintFilter('c2')).toEqual(NO_SPRINT_FILTER);
     writeSprintFilter('c1', NO_SPRINT_FILTER);
     expect(localStorage.getItem('shellie.ui.sprintFilter.c1')).toBeNull();
   });
+  it('reads the single values v1.220.0 stored', () => {
+    localStorage.setItem(
+      'shellie.ui.sprintFilter.c1',
+      '{"query":"","state":"Doing","assignee":""}',
+    );
+    expect(readSprintFilter('c1')).toEqual({
+      query: '',
+      states: ['Doing'],
+      assignees: [],
+    });
+  });
   it('treats bad values as open', () => {
-    for (const bad of ['{', '"x"', 'null', '{"state":5}']) {
+    for (const bad of ['{', '"x"', 'null', '{"state":5}', '{"states":[5]}']) {
       localStorage.setItem('shellie.ui.sprintFilter.c1', bad);
       expect(readSprintFilter('c1')).toEqual(NO_SPRINT_FILTER);
     }
