@@ -1,10 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { BrainSearchHit } from '../../../shared/brain';
-import { api } from '../../api';
-import { trackBrain } from './brainActions';
-
-const DEBOUNCE_MS = 150;
-export const SEARCH_MIN = 2;
+import { useBrainSearch } from './useBrainSearch';
 
 /** The matching line with the match emphasised. */
 function Emphasised({ text, query }: { text: string; query: string }) {
@@ -33,44 +29,11 @@ export function BrainSearch({
   onActive: (active: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
-  // The hits and the query they answer: a slow answer for an earlier query never shows for a later one.
-  const [result, setResult] = useState<{ q: string; hits: BrainSearchHit[] }>({
-    q: '',
-    hits: [],
-  });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const q = query.trim();
-  // The query as it is now: an answer for an earlier one is dropped, not stored.
-  const latest = useRef(q);
-  latest.current = q;
-  const active = q.length >= SEARCH_MIN;
-  const hits = result.q === q ? result.hits : [];
-  const pending = active && result.q !== q;
+  const { q, active, hits, pending } = useBrainSearch(brainId, query);
 
   useEffect(() => {
     onActive(active);
   }, [active, onActive]);
-  useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    if (!active) return;
-    timer.current = setTimeout(() => {
-      trackBrain('search');
-      const asked = q;
-      api()
-        .invoke('brain:search', brainId, asked)
-        .then(
-          (found) => {
-            if (latest.current === asked) setResult({ q: asked, hits: found });
-          },
-          () => {
-            if (latest.current === asked) setResult({ q: asked, hits: [] });
-          },
-        );
-    }, DEBOUNCE_MS);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [brainId, q, active]);
 
   const openHit = (h: BrainSearchHit) => onOpen(h.path, h.anchor ?? undefined);
 

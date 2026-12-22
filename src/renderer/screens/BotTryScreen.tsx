@@ -14,7 +14,7 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
-import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
+import { BotBack, BotsLoading, botPage } from '../components/bots/BotsLoading';
 import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState, useTrackerWords } from '../components/bots/useBots';
@@ -84,7 +84,7 @@ export function BotTryScreen({
     (botId === NEW_BOT
       ? view?.making?.draft?.text?.name
       : view?.bots.find((b) => b.bot.id === botId)?.bot.name) || 'Bot';
-  const back = <BotBack to={{ kind: 'bot', botId }} label={backName} />;
+  const back = <BotBack to={botPage(botId)} label={backName} />;
   if (project === null || view === null)
     return (
       <BotsLoading
@@ -104,7 +104,7 @@ export function BotTryScreen({
       : view.bots.find((b) => b.bot.id === botId);
   if (!card)
     return (
-      <div className="page">
+      <div className="page bots">
         <PageHeader inline title="Try a bot" before={back} />
         <div className="page-body">
           <p>
@@ -176,9 +176,7 @@ function Try({
     : onMerged
       ? 'What it would change in the wiki'
       : 'What it would post';
-  const tested =
-    view.settings.model !== null &&
-    view.settings.testedModel === view.settings.model;
+  const ready = card.agent.model !== null;
 
   const [query, setQuery] = useState(first ? `#${first}` : '');
   const [items, setItems] = useState<BotPick[] | null>(null);
@@ -299,17 +297,22 @@ function Try({
         <p className="muted bot-intro">
           {draft
             ? `It runs on this computer with your draft of the job, not the team’s. Nothing reaches ${words.tracker}: what a draft says cannot be posted.`
-            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}
+            : `It runs on this computer with the job as it is in your brain now, changes you have not shared included. ${onBuild ? `Nothing reaches ${words.tracker} until you push the fix or open a pull request.` : `Nothing reaches ${words.tracker} unless you ${onMerged ? 'save' : 'post'} it.`}`}{' '}
+          {!draft &&
+            card.draft?.text &&
+            'Your draft is not used. Try that from The job on its page. '}
+          {card.agent.model !== null &&
+            `It runs with ${botModelLabel(card.agent.model)}.`}
         </p>
-        {!tested && (
+        {!ready && (
           <p role="status" className="bot-need">
-            A try needs a tested model.{' '}
+            A try needs an agent.{' '}
             <button
               type="button"
               className="link"
-              onClick={() => go({ kind: 'bot-setup' })}
+              onClick={() => go(botPage(card.bot.id))}
             >
-              Test a model
+              Choose one for {name || 'the bot'}
             </button>
           </p>
         )}
@@ -391,7 +394,7 @@ function Try({
                 type="button"
                 // Once a result is there, what to do with it is the main thing; another run is not.
                 className={r ? 'btn' : 'btn btn-primary'}
-                disabled={picked === null || !tested || going || busy}
+                disabled={picked === null || !ready || going || busy}
                 onClick={() => picked !== null && start(picked.id, picked.repo)}
               >
                 {picked === null
@@ -527,7 +530,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -584,7 +587,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>
@@ -688,7 +691,7 @@ function Try({
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => go({ kind: 'bot', botId: card.bot.id })}
+                    onClick={() => go(botPage(card.bot.id, 'job'))}
                   >
                     {r.draft ? 'Back to the draft' : 'Edit the job'}
                   </button>

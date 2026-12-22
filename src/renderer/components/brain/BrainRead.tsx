@@ -115,7 +115,7 @@ export function BrainRead({
   conflicts = [],
   onSettle,
   onAdd,
-  onExplore,
+  onHome,
 }: {
   brainId: string;
   /** The brain's name, the front page's title. */
@@ -136,8 +136,8 @@ export function BrainRead({
   canWrite?: boolean;
   /** The brain is shared: what removing a source cannot undo. */
   sharedWarning?: string | null;
-  /** Opens the Explore view, from the sky on the front page; absent: no sky there. */
-  onExplore?: () => void;
+  /** Opens Home, from the sky on the front page; absent: no sky there. */
+  onHome?: () => void;
   /** Open conflicts: a page in one says so above it, with Settle. */
   conflicts?: BrainConflictRow[];
   onSettle?: (conflictId: string) => void;
@@ -370,7 +370,7 @@ export function BrainRead({
               continueAt={readContinue(brainId)}
               onOpen={open}
               active={active}
-              onExplore={onExplore}
+              onHome={onHome}
               longReads={
                 canWrite || reads.reads.length > 0
                   ? {
@@ -414,13 +414,13 @@ export function BrainRead({
                 )}
               </div>
             )}
-            {onExplore && (
+            {onHome && (
               <SkyPreview
                 rows={rows}
                 book={null}
                 newPaths={newPaths}
                 active={active}
-                onExplore={onExplore}
+                onHome={onHome}
               />
             )}
             {pinned.length > 0 && (

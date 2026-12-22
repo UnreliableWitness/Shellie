@@ -5,10 +5,9 @@ type NavEntry = { path: string; anchor?: string };
 
 /**
  * Where the reader is inside a brain view: null on the lists, else a page or source, with back and forward over
- * the pages opened. Lives with the view: switching pivots or tabs forgets it. `origin` says in the count of opened
- * pages that they were opened from the sky.
+ * the pages opened. Lives with the view: switching pivots or tabs forgets it.
  */
-export function useBrainNav(origin?: 'sky') {
+export function useBrainNav() {
   const [stack, setStack] = useState<NavEntry[]>([]);
   const [at, setAt] = useState(-1);
   const current: NavEntry | null = at >= 0 ? stack[at] : null;
@@ -17,7 +16,7 @@ export function useBrainNav(origin?: 'sky') {
 
   const open = useCallback(
     (path: string, anchor?: string) => {
-      trackBrain('open-page', origin && { origin });
+      trackBrain('open-page');
       setOpened((n) => n + 1);
       // The page already shown is not a new place: Back would otherwise appear to do nothing once.
       const here = at >= 0 ? stack[at] : null;
@@ -25,7 +24,7 @@ export function useBrainNav(origin?: 'sky') {
       setStack((s) => [...s.slice(0, at + 1), { path, anchor }]);
       setAt(at + 1);
     },
-    [at, stack, origin],
+    [at, stack],
   );
   /** Back to the previous page, or to the lists from the first one. */
   const back = useCallback(() => {

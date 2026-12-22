@@ -1,7 +1,14 @@
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
+import { NEW_BOT } from '../../../shared/bots';
 import { PageHeader } from '../ui';
 import { useStore, type Screen } from '../../store';
+
+/** A bot's own page: its cockpit, or New bot for the bot being made. */
+export const botPage = (botId: string, tab?: 'job' | 'may'): Screen =>
+  botId === NEW_BOT
+    ? { kind: 'bot-edit', botId }
+    : { kind: 'bot', botId, ...(tab ? { tab } : {}) };
 
 /** The way back from a bot page: to the Bots page, a bot, or the project. */
 export function BotBack({ to, label }: { to: Screen; label: string }) {
@@ -26,7 +33,7 @@ export function BotsLoading(p: {
   noProject?: boolean;
 }) {
   return (
-    <div className="page">
+    <div className="page bots">
       <PageHeader inline title={p.title} before={p.before} />
       <div className="page-body">
         {p.noProject ? (

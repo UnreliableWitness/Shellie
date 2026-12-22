@@ -45,6 +45,8 @@ const row = (name: string, linkedFrom: string[] = []): BrainPageRow => ({
   sources: [],
   linkedFrom,
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const ROWS = [row('Checkout', ['wiki/cart.md']), row('Cart')];
 const NONE = new Set<string>();
@@ -55,15 +57,15 @@ beforeEach(() => {
 });
 
 describe('SkyPreview', () => {
-  it("shows the brain's stars, runs only while Read is in front, and opens Explore on a click", async () => {
-    const onExplore = vi.fn();
+  it("shows the brain's stars, runs only while Read is in front, and opens Home on a click", async () => {
+    const onHome = vi.fn();
     const { rerender, unmount } = render(
       <SkyPreview
         rows={ROWS}
         book={null}
         newPaths={NONE}
         active
-        onExplore={onExplore}
+        onHome={onHome}
         loadScene={loadScene}
       />,
     );
@@ -78,36 +80,36 @@ describe('SkyPreview', () => {
         book={null}
         newPaths={NONE}
         active={false}
-        onExplore={onExplore}
+        onHome={onHome}
         loadScene={loadScene}
       />,
     );
     expect(scene.calls.at(-1)).toBe('pause');
     await userEvent.click(
-      screen.getByRole('button', { name: 'Explore the brain' }),
+      screen.getByRole('button', { name: 'See the brain on Home' }),
     );
-    expect(onExplore).toHaveBeenCalledTimes(1);
+    expect(onHome).toHaveBeenCalledTimes(1);
     unmount();
     expect(scene.calls.at(-1)).toBe('dispose');
   });
 
-  it('still opens Explore without graphics', async () => {
+  it('still opens Home without graphics', async () => {
     FakeScene.fail = true;
-    const onExplore = vi.fn();
+    const onHome = vi.fn();
     render(
       <SkyPreview
         rows={ROWS}
         book={null}
         newPaths={NONE}
         active
-        onExplore={onExplore}
+        onHome={onHome}
         loadScene={loadScene}
       />,
     );
     await userEvent.click(
-      screen.getByRole('button', { name: 'Explore the brain' }),
+      screen.getByRole('button', { name: 'See the brain on Home' }),
     );
-    expect(onExplore).toHaveBeenCalled();
+    expect(onHome).toHaveBeenCalled();
   });
 
   it('is nothing for a brain without pages', () => {
@@ -117,10 +119,32 @@ describe('SkyPreview', () => {
         book={null}
         newPaths={NONE}
         active
-        onExplore={vi.fn()}
+        onHome={vi.fn()}
         loadScene={loadScene}
       />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('draws no lines to parts, as it has no cards', async () => {
+    const api: BrainPageRow = {
+      ...row('api', ['wiki/cart.md']),
+      type: 'shellieRepository',
+      repository: { role: 'work', relations: [] },
+    };
+    render(
+      <SkyPreview
+        rows={[...ROWS, api]}
+        book={null}
+        newPaths={NONE}
+        active
+        onHome={() => {}}
+        loadScene={loadScene}
+      />,
+    );
+    await waitFor(() => expect(FakeScene.made[0]?.sky).toBeTruthy());
+    expect(FakeScene.made[0].sky!.parts).toEqual([]);
+    expect(FakeScene.made[0].sky!.stars).toHaveLength(2);
+    expect(screen.getByText('3 pages')).toBeInTheDocument();
   });
 });

@@ -1,0 +1,58 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-21T19:00:00Z"
+ },
+ "title": "Bot cockpit",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Wide.dc.html": {
+   "x": 0,
+   "y": 1190,
+   "w": 1920,
+   "h": 1070,
+   "title": "A. The cockpit on a wide window",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 900,
+   "title": "A. A list first (click a bot, or New bot)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Cockpit.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 1070,
+   "title": "A. The bot's own cockpit",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "OneScreen.dc.html": {
+   "x": 2720,
+   "y": 0,
+   "w": 1280,
+   "h": 1070,
+   "title": "B. Not chosen: list and cockpit on one screen",
+   "expand": "fill",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Wide.dc.html",
+  "Main.dc.html",
+  "Cockpit.dc.html",
+  "OneScreen.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

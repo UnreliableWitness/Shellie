@@ -1,7 +1,12 @@
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody, FixCard } from '../components/bots/FixCards';
 import { useEffect, useRef, useState } from 'react';
-import { BOT_SIGNATURE, blocksOf, botModelLabel } from '../../shared/bots';
+import {
+  BOT_SIGNATURE,
+  blocksOf,
+  botModelLabel,
+  removedBotName,
+} from '../../shared/bots';
 import { itemName } from '../../shared/botPr';
 import { riskOf, sizeOf } from '../../shared/botTags';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
@@ -14,7 +19,7 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
-import { BotBack } from '../components/bots/BotsLoading';
+import { BotBack, botPage } from '../components/bots/BotsLoading';
 import { KEEPER_SAID } from '../components/bots/KeeperCards';
 import {
   customSaid,
@@ -239,7 +244,10 @@ function OwnRun({
       <div className="page">
         <PageHeader inline title="Triage" before={back} />
         <div className="page-body">
-          <p>This run is not kept any more. Shellie keeps the newest 200.</p>
+          <p>
+            This run is not kept any more. Shellie keeps the newest 200 of each
+            bot.
+          </p>
         </div>
       </div>
     );
@@ -250,13 +258,17 @@ function OwnRun({
   const fix = run.fix;
   const wiki = run.wiki;
   const took = run.endedAt ? duration(run.startedAt, run.endedAt) : null;
-  // A try or a shadow run that would have said something can still be posted, with the try's own step.
+  // A try or a practice run that would have said something can still be posted, with the try's own step.
   const postable =
     run.outcome === 'tried' &&
     !run.draft &&
     !fix &&
     !run.keeper &&
     (wiki ? wiki.change !== null : run.comment !== null);
+  // A practice run is judged whatever it came to: a fix and a change to the wiki have no comment.
+  const toJudge =
+    run.comment !== null ||
+    (run.shadow && (run.outcome === 'tried' || run.outcome === 'posted'));
   const postIt = async () => {
     if (posting) return;
     setPosting(true);
@@ -271,7 +283,7 @@ function OwnRun({
       setPosting(false);
     }
   };
-  // A fix made in shadow is not on the Bots page's waiting list: it is decided on here.
+  // A fix made while practising is not on the Bots page's waiting list: it is decided on here.
   const shadowFix =
     run.shadow &&
     fix?.commit &&
@@ -303,13 +315,12 @@ function OwnRun({
         inline
         title={
           <>
-            {bot ? `${bot.name} · ` : ''}
             <ItemId id={run.itemId} repo={run.repo} /> {run.itemTitle}
           </>
         }
         before={
           <>
-            {back}
+            {bot ? <BotBack to={botPage(bot.id)} label={bot.name} /> : back}
             {bot && <BotAvatar creature={blocksOf(bot).creature} size={32} />}
           </>
         }
@@ -372,7 +383,7 @@ function OwnRun({
             {shadowFix ? (
               <>
                 <span className="bot-rail-label">
-                  The fix it made, in shadow
+                  The fix it made while practising
                 </span>
                 <FixCard
                   project={project}
@@ -384,7 +395,7 @@ function OwnRun({
                     at: run.endedAt ?? run.startedAt,
                   }}
                   creature={bot ? blocksOf(bot).creature : 'shrimp'}
-                  name={bot?.name ?? 'A bot'}
+                  name={bot?.name ?? removedBotName(run)}
                   onActed={reload}
                 />
               </>
@@ -459,7 +470,7 @@ function OwnRun({
                     </button>
                     <span className="muted small">
                       {run.shadow
-                        ? 'The bot is in shadow, so it saved nothing. Save it if it is right.'
+                        ? 'The bot is practising, so it saved nothing. Save it if it is right.'
                         : 'A try saves nothing until you say so.'}
                     </span>
                   </div>
@@ -484,7 +495,7 @@ function OwnRun({
                   <div className="bot-comment-foot">
                     <span className="muted small">
                       {run.keeper
-                        ? 'In shadow nothing goes to the brain'
+                        ? 'While it practises nothing goes to the brain'
                         : pr
                           ? pr.findings.length > 0
                             ? `And ${plural(pr.findings.length, 'comment')} on lines of version ${pr.version}, below`
@@ -526,7 +537,7 @@ function OwnRun({
                     </button>
                     <span className="muted small">
                       {run.shadow
-                        ? 'The bot is in shadow, so it posted nothing. Post it if it is right.'
+                        ? 'The bot is practising, so it posted nothing. Post it if it is right.'
                         : 'A try posts nothing until you say so.'}
                     </span>
                   </div>
@@ -591,7 +602,7 @@ function OwnRun({
               // A run that is still going prints more: read again when it changes.
               stamp={`${run.outcome}:${run.endedAt ?? ''}`}
             />
-            {run.comment && (
+            {toJudge && (
               <Feedback
                 project={project}
                 runId={run.id}

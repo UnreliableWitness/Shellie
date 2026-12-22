@@ -22,6 +22,8 @@ const row = (path: string, title: string): BrainPageRow => ({
   sources: [],
   linkedFrom: [],
   pictures: [],
+  repositories: [],
+  repository: null,
 });
 const rows = [
   row('wiki/account.md', 'Acme'),

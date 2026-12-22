@@ -264,15 +264,11 @@ describe('sourceRows', () => {
 });
 
 describe('wiki row', () => {
-  it('not set up: says to choose the wiki and links to settings', () => {
+  it('not set up: the panel itself offers the choice, so nothing is asked twice', () => {
     const r = rowOf({ brain: brainView({ wiki: null }) }, 'wiki');
     expect(r.tone).toBe('off');
     expect(r.state).toBe('Not set up');
-    expect(r.needs).toEqual({
-      text: 'Choose the wiki this brain follows.',
-      button: 'Open settings',
-      action: 'open-settings',
-    });
+    expect(r.needs).toBeNull();
     expect(r.action).toBeNull();
   });
 

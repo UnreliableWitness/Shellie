@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import type {
-  BotsView,
   KeeperProposalView,
   KeeperQuestionView,
   KeeperResult,
@@ -384,37 +383,5 @@ export function QuestionCard({
         )}
       </div>
     </article>
-  );
-}
-
-/** Everything the keeper waits for a person with: the proposals, then the questions. Nothing when there is none. */
-export function KeeperWaiting({
-  project,
-  view,
-}: {
-  project: string;
-  view: BotsView;
-}) {
-  if (
-    view.proposals.length === 0 &&
-    view.questions.length === 0 &&
-    !view.keeperUnreadable
-  )
-    return null;
-  return (
-    <div className="keeper-waiting">
-      {view.keeperUnreadable && (
-        <p className="muted small" role="status">
-          The Brain keeper&rsquo;s proposals were written by a newer Shellie.
-          Update Shellie to see and answer them.
-        </p>
-      )}
-      {view.proposals.map((p) => (
-        <ProposalCard key={p.id} project={project} p={p} />
-      ))}
-      {view.questions.map((q) => (
-        <QuestionCard key={q.id} project={project} q={q} />
-      ))}
-    </div>
   );
 }

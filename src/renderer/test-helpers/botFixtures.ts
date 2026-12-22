@@ -1,4 +1,11 @@
-import { BOT_KINDS, botGrant, defaultBots, readyBot } from '../../shared/bots';
+import {
+  BOT_KINDS,
+  botGrant,
+  defaultBots,
+  defaultModelOf,
+  readyBot,
+} from '../../shared/bots';
+import { botFigures, botJudged } from '../../shared/botFigures';
 import type { FixResult } from '../../shared/botFix';
 import type {
   BotCard,
@@ -13,6 +20,23 @@ import type {
 
 export const MODEL = 'opencode/glm-5.3';
 
+/** What a card says of its agent when the bot follows this computer's default, and nothing holds or limits it. */
+const onDefault: Pick<BotCard, 'agent' | 'hold' | 'limit'> = {
+  agent: { own: null, model: MODEL },
+  hold: null,
+  limit: { perDay: null, used: 0 },
+};
+
+/** The OK a card's older state goes with, and no runs in its figures. */
+const noRuns = (
+  over: Partial<BotCard>,
+): Pick<BotCard, 'allowed' | 'figures' | 'judged' | 'practiceToday'> => ({
+  allowed: over.state !== 'needs-tick' && over.state !== 'not-on',
+  figures: botFigures([], Date.parse('2026-12-05T10:00:00.000Z')),
+  judged: botJudged([]),
+  practiceToday: 0,
+});
+
 export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   bot: {
     id: 'triage',
@@ -24,9 +48,9 @@ export const botCard = (over: Partial<BotCard> = {}): BotCard => ({
   draft: null,
   creature: 'octopus',
   state: 'on',
+  ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Anna Peeters', at: '2026-12-02T10:00:00.000Z' },
-  shadowRuns: 0,
-  week: { posted: 5, failed: 0, highRisk: 1, tokens: 31_000, eur: 0.12 },
   ...over,
 });
 
@@ -39,7 +63,9 @@ export const botRow = (over: Partial<BotRunRow> = {}): BotRunRow => ({
   endedAt: '2026-12-05T09:12:00.000Z',
   outcome: 'posted',
   reason: null,
+  model: MODEL,
   tokens: 9400,
+  eur: 0.03,
   size: 'm',
   risk: 'high',
   feedback: null,
@@ -65,9 +91,9 @@ export const keeperCard = (over: Partial<BotCard> = {}): BotCard => ({
   draft: null,
   creature: 'snail',
   state: 'on',
+  ...onDefault,
+  ...noRuns(over),
   changed: { by: 'Dries Hoebeke', at: '2026-12-03T09:00:00.000Z' },
-  shadowRuns: 0,
-  week: { posted: 7, failed: 0, highRisk: 0, tokens: 212_000, eur: 0.4 },
   keeper: {
     checked: 7,
     proposed: 2,
@@ -95,9 +121,9 @@ export const guardCard = (over: Partial<BotCard> = {}): BotCard => {
     draft: null,
     creature: ready.blocks.creature,
     state: 'on',
+    ...onDefault,
+    ...noRuns(over),
     changed: { by: 'Dries Hoebeke', at: '2026-12-06T09:00:00.000Z' },
-    shadowRuns: 0,
-    week: { posted: 3, failed: 0, highRisk: 0, tokens: 52_000, eur: 0.1 },
     ...over,
   };
 };
@@ -167,6 +193,7 @@ export const reviewerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -185,6 +212,7 @@ export const wikiKeeperCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -203,6 +231,7 @@ export const fixerCard = (over: Partial<BotCard> = {}): BotCard => {
       blocks: ready.blocks,
     },
     creature: ready.blocks.creature,
+    ...noRuns(over),
     ...over,
   };
 };
@@ -252,8 +281,6 @@ export const fixCard = (over: Partial<BotFixCard> = {}): BotFixCard => ({
 export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...botRow(),
   wikiChange: null,
-  model: MODEL,
-  eur: 0.03,
   report: {
     size: 'm',
     risk: 'high',
@@ -286,55 +313,74 @@ export const botRun = (over: Partial<BotRunDetail> = {}): BotRunDetail => ({
   ...over,
 });
 
+/** The settings and the cards agree as main has them: a bot without a model of its own runs with the default. */
+const following = (v: BotsView): BotsView => {
+  const model = defaultModelOf(v.settings);
+  const of = (b: BotCard): BotCard =>
+    b.agent.own !== null ? b : { ...b, agent: { own: null, model } };
+  // One that is off here by itself is in the settings as such.
+  const off = v.bots.filter((b) => b.state === 'off-here').map((b) => b.bot.id);
+  return {
+    ...v,
+    settings: { ...v.settings, off: [...new Set([...v.settings.off, ...off])] },
+    bots: v.bots.map(of),
+    making: v.making && of(v.making),
+  };
+};
+
 /** A project with the Triage bot, switched on on this computer, three computers taking work. */
-export const botsView = (over: Partial<BotsView> = {}): BotsView => ({
-  project: 'Fenix Logistics',
-  brain: { id: 'b1', name: 'Fenix Logistics', shared: true },
-  brainOutdated: false,
-  euroLimitOffered: false,
-  settings: {
-    ...defaultBots(),
-    enabled: true,
-    model: MODEL,
-    testedModel: MODEL,
-    accepted: { triage: botGrant('triage') },
-  },
-  wait: 'nothing-new',
-  off: null,
-  teamPause: null,
-  broken: [],
-  asking: null,
-  making: null,
-  bots: [botCard()],
-  runners: [
-    { name: 'Dries Hoebeke', since: '2026-12-01T09:00:00.000Z', me: true },
-    { name: 'Anna Peeters', since: '2026-12-01T10:00:00.000Z', me: false },
-    { name: 'Bram Claes', since: '2026-12-02T10:00:00.000Z', me: false },
-  ],
-  running: null,
-  queuedTry: null,
-  tried: null,
-  usage: {
-    tokens: 41_200,
-    eur: 0.15,
-    limit: { kind: 'tokens', perDay: 500_000 },
-  },
-  computer: { tokens: 60_000, perDay: 1_000_000 },
-  modelCost: null,
-  runs: [botRow()],
-  signedInAs: 'Dries Hoebeke',
-  addable: ['keeper'],
-  proposals: [],
-  fixes: [],
-  questions: [],
-  keeperUnreadable: false,
-  ...over,
-});
+export const botsView = (over: Partial<BotsView> = {}): BotsView =>
+  following({
+    project: 'Fenix Logistics',
+    brain: { id: 'b1', name: 'Fenix Logistics', shared: true },
+    brainOutdated: false,
+    euroLimitOffered: false,
+    settings: {
+      ...defaultBots(),
+      enabled: true,
+      model: MODEL,
+      testedModel: MODEL,
+      accepted: { triage: botGrant('triage') },
+    },
+    wait: 'nothing-new',
+    lastLook: null,
+    off: null,
+    teamPause: null,
+    broken: [],
+    asking: null,
+    making: null,
+    bots: [botCard()],
+    runners: [
+      { name: 'Dries Hoebeke', since: '2026-12-01T09:00:00.000Z', me: true },
+      { name: 'Anna Peeters', since: '2026-12-01T10:00:00.000Z', me: false },
+      { name: 'Bram Claes', since: '2026-12-02T10:00:00.000Z', me: false },
+    ],
+    running: null,
+    queuedTry: null,
+    tried: null,
+    usage: {
+      tokens: 41_200,
+      eur: 0.15,
+      limit: { kind: 'tokens', perDay: 500_000 },
+    },
+    computer: { tokens: 60_000, perDay: 1_000_000 },
+    modelCost: null,
+    runs: [botRow()],
+    signedInAs: 'Dries Hoebeke',
+    addable: ['keeper'],
+    proposals: [],
+    fixes: [],
+    questions: [],
+    keeperUnreadable: false,
+    ...over,
+  });
 
 /** Bots not switched on on this computer, nothing set up. */
 export const botsOff = (over: Partial<BotsView> = {}): BotsView =>
   botsView({
     settings: defaultBots(),
+    // No bot is on here, so none lacks a price.
+    euroLimitOffered: true,
     wait: 'off',
     bots: [botCard({ state: 'not-on' })],
     runs: [],

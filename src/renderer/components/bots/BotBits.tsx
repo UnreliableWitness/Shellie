@@ -28,15 +28,26 @@ export function RiskTags({
   );
 }
 
+/** Why what the person did was refused, said where they did it. */
+export const Refused = ({ why }: { why: string | null }) =>
+  why === null ? null : (
+    <p role="alert" className="small text-red">
+      {why}
+    </p>
+  );
+
 /** One state of the bots: a dot, the words of the board, what the person can do about it. */
 export function BotStateLine({
   line,
   onAction,
   busy = false,
+  button = false,
 }: {
   line: BotLine;
   onAction?: (kind: BotAction, botId?: string) => void;
   busy?: boolean;
+  /** The action as a button: on a line of its own, where it is the one thing to do. */
+  button?: boolean;
 }) {
   const a = line.action;
   return (
@@ -49,7 +60,7 @@ export function BotStateLine({
       {a && onAction && (
         <button
           type="button"
-          className="link"
+          className={button ? 'btn' : 'link'}
           disabled={busy}
           onClick={() => onAction(a.kind, a.botId)}
         >

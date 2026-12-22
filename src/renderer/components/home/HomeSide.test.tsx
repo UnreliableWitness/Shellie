@@ -232,7 +232,7 @@ describe('HomeSide', () => {
     render(<HomeSide today={null} />);
     const places = await screen.findByRole('navigation', { name: 'Places' });
     const bots = await within(places).findByRole('button', {
-      name: /^Bots.*Not on here/,
+      name: /^Bots.*Needs your OK/,
     });
     await userEvent.click(bots);
     expect(useStore.getState().screen).toEqual({ kind: 'bots' });

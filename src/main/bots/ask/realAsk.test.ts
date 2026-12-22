@@ -117,6 +117,51 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
     expect(no.ok && no.kind === 'changed').toBe(false);
   }, 720_000);
 
+  it('fills in a whole bot from a brief, and keeps the name that was typed', async () => {
+    const brief = 'Point out work items that have no acceptance criteria';
+    const blocks = starterBlocks(['octopus', 'puffer']);
+    const typed = { name: 'Criteria check', job: brief, blocks };
+    const r = await askBot(
+      {
+        root,
+        call: (o) =>
+          agentCall(
+            {
+              platform: createPlatform(),
+              run: runWithInput,
+              sessionModels: (sid) => reader.sessionModels(sid),
+            },
+            { project: 'real', ...o },
+          ),
+      },
+      {
+        id: 'new-bot',
+        blocks,
+        custom: true,
+        make: true,
+        brief: true,
+        taken: ['Triage', 'Scope guard'],
+        now: typed,
+        ask: brief,
+        quote: null,
+        earlier: [],
+        runs: [],
+        model: MODEL,
+        signal: new AbortController().signal,
+      },
+    );
+    console.log(JSON.stringify(r, null, 2));
+    expect(r).toMatchObject({ ok: true, kind: 'changed' });
+    if (!r.ok || r.kind !== 'changed') return;
+    expect(r.text.name).toBe('Criteria check');
+    expect(r.text.job.length).toBeGreaterThan(brief.length);
+    const id = newBotId(r.text.name, ['triage', 'scope-guard']);
+    expect(checkBlocks(id, r.text.blocks ?? {})).toMatchObject({ ok: true });
+    expect(r.text.blocks?.starts).toBeTruthy();
+    expect(r.text.blocks?.reads.length).toBeGreaterThan(0);
+    expect(r.text.blocks?.writes.length).toBeGreaterThan(0);
+  }, 360_000);
+
   it('changes what a bot made of blocks is made of, only as far as the ask needs, and never past the menu', async () => {
     const ready = readyBot('scope-guard')!;
     const guard = { name: ready.name, job: ready.job, blocks: ready.blocks! };

@@ -14,6 +14,7 @@ import {
   REPOSITORY_PAGE_PATH,
   REPOSITORY_PAGE_PREFIX,
   REPOSITORY_TYPE,
+  RELATIONS,
 } from './shelliePages';
 
 /** A tool and the versions of it a repository needs: a declaration, never a command. */
@@ -99,13 +100,8 @@ export {
   PROJECT_TYPE,
   REPOSITORY_PAGE_PREFIX,
   REPOSITORY_TYPE,
+  RELATIONS,
 } from './shelliePages';
-export const RELATIONS = [
-  'callsRepository',
-  'dependsOnRepository',
-  'usesRepositoryAsReference',
-  'showsHowToUseRepository',
-] as const;
 
 // --- The address ---------------------------------------------------------------------------------------------
 

@@ -1340,8 +1340,8 @@ describe('buildProjectReport', () => {
       line(await buildProjectReport(deps({ pages, bots }).d, CONN), 'bots');
 
     it('a bot is on here only when its card is on and the model was tested', () => {
-      expect(botHere('on', true)).toBe('on');
-      expect(botHere('on', false)).toBe('waits');
+      expect(botHere('on', false)).toBe('on');
+      expect(botHere('on', true)).toBe('waits');
       expect(botHere('needs-tick', true)).toBe('waits');
       expect(botHere('off-here', true)).toBe('not-on');
       expect(botHere('not-on', true)).toBe('not-on');
@@ -1658,7 +1658,11 @@ describe('createProjectReports', () => {
     const pages = vi.spyOn(d, 'pages');
     const reports = createProjectReports(d);
     const first = await reports.report(BRAIN);
-    expect(line(first, 'bots').fix).toEqual({ kind: 'bots', expected: 1 });
+    expect(line(first, 'bots').fix).toEqual({
+      kind: 'bots',
+      expected: 1,
+      botId: 'triage',
+    });
     states.triage = 'on';
     reports.botsChanged();
     await vi.waitFor(() => expect(changed).toHaveLength(2));

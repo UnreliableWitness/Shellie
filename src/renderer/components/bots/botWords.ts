@@ -1,25 +1,39 @@
 import { itemName } from '../../../shared/botPr';
-import { blocksOf, botAgentOf, type BotPage } from '../../../shared/bots';
+import {
+  blocksOf,
+  botDoes,
+  botModelLabel,
+  READY_BOTS,
+  SHADOW_PER_DAY,
+  type BotPage,
+} from '../../../shared/bots';
+import {
+  botState,
+  needsPerson,
+  STATE_WORDS,
+  type BotState,
+} from '../../../shared/botState';
+import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
-import type { BotsView, BotTeam } from '../../../shared/botView';
-import { compact, eur, hhmm, plural } from '../../format';
+import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
+import { eur, hhmm, plural } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
   | 'new-brain'
   | 'add'
-  | 'setup'
-  | 'test-model'
+  | 'turn-on'
+  | 'bots'
+  | 'open-bot'
   | 'change-limit'
   | 'carry-on'
   | 'share-brain'
-  | 'read-job'
   | 'resume-team'
   | 'stop';
 
-/** `work`: this computer is working. `calm`: nothing to do. `warn`: it waits for the person. `bad`: it stopped. */
+/** `work`: this computer is working. `on`: bots are on here. `calm`: nothing to do. `warn`: it waits for the person. `bad`: it stopped. */
 export type BotLine = {
-  tone: 'work' | 'calm' | 'warn' | 'bad';
+  tone: 'work' | 'on' | 'calm' | 'warn' | 'bad';
   text: string;
   sub?: string;
   action?: { kind: BotAction; label: string; botId?: string };
@@ -126,14 +140,6 @@ export const usageWords = (v: BotsView): string => {
   return v.usage.eur === null ? tokens : `${tokens} · ${eur(v.usage.eur)}`;
 };
 
-/** A week's tokens and, when known, euros: "31k tokens · €0.12"; null when nothing ran. */
-export const weekCost = (w: BotsView['bots'][number]['week']): string | null =>
-  w.tokens > 0
-    ? [`${compact(w.tokens)} tokens`, w.eur !== null ? eur(w.eur) : null]
-        .filter(Boolean)
-        .join(' · ')
-    : null;
-
 /** What the bot screens call a project's tracker and its items. */
 export type TrackerWords = {
   tracker: string;
@@ -158,63 +164,179 @@ export const GITHUB_WORDS: TrackerWords = {
 export const trackerWords = (o: { provider?: string } | null | undefined) =>
   o?.provider === 'github' ? GITHUB_WORDS : AZURE_WORDS;
 
-/** Why bots switched themselves off, as the sentence that follows "Switched off on this computer:". */
-function offLine(v: BotsView, reason: string): BotLine {
+/** The bots that run again when bots are turned on here: `bot:switchOn`'s own rule, less those that are off by themselves. */
+const startAgain = (v: BotsView): BotCard[] =>
+  v.bots.filter((b) => b.allowed && !v.settings.off.includes(b.bot.id));
+
+/** The names of these bots, as a sentence has them: "Triage and Scope guard". */
+const botNames = (cards: BotCard[]): string =>
+  names(cards.map((b) => b.bot.name));
+
+/**
+ * What turning bots on here starts again: "Triage starts again too. Scope guard needs a working agent first." Null when
+ * no bot has an OK from earlier.
+ */
+export function startAgainWords(v: BotsView, how: string): string | null {
+  const again = startAgain(v);
+  const held = again.filter((b) => needsPerson(b.hold));
+  const ready = again.filter((b) => !needsPerson(b.hold));
+  return (
+    [
+      ready.length > 0 &&
+        `${botNames(ready)} ${ready.length === 1 ? 'starts' : 'start'} again ${how}.`,
+      held.length > 0 &&
+        `${botNames(held)} ${held.length === 1 ? 'needs' : 'need'} a working agent first.`,
+    ]
+      .filter(Boolean)
+      .join(' ') || null
+  );
+}
+
+/** Whether bots are off on this computer: the person runs none, or Shellie switched them off. */
+export const offHere = (v: BotsView): boolean =>
+  !v.settings.enabled || v.off !== null;
+
+/** A line of Shellie's own that is written for work items, in the project's words: "an issue" on GitHub. */
+export const inWords = (says: string, w: TrackerWords): string =>
+  w.item === AZURE_WORDS.item
+    ? says
+    : says
+        .replace(/\b([Aa]) work item/g, `$1n ${w.item}`)
+        .replaceAll('work item', w.item)
+        .replaceAll('Work item', w.Item);
+
+/** What a bot does, in a line. A ready-made bot's own line is written for work items: it says issue on GitHub. */
+export function doesWords(
+  bot: Parameters<typeof botDoes>[0],
+  w: TrackerWords,
+): string {
+  const says = botDoes(bot);
+  return READY_BOTS.some((r) => r.does === says) ? inWords(says, w) : says;
+}
+
+/** Why Shellie switched the bots off here, after "Shellie switched bots off here". */
+function offWords(v: BotsView, reason: string): Pick<BotLine, 'text' | 'sub'> {
+  const off = 'Shellie switched bots off here';
   if (/another model answered/i.test(reason))
     return {
-      tone: 'bad',
-      text: 'Switched off on this computer: another model answered.',
+      text: `${off}: another model answered.`,
       sub: 'The run was thrown away and nothing was posted.',
-      action: { kind: 'test-model', label: 'Test the model' },
     };
   if (/sign.?in|token|not allowed|unauthori|permission/i.test(reason))
     return {
-      tone: 'warn',
-      text: `Your ${trackerWords(v).tracker} sign-in may not comment in ${v.project}.`,
-      sub: 'Bots are paused on this computer. Nothing was lost.',
-      action: { kind: 'test-model', label: 'Try again' },
+      text: `${off}: your ${trackerWords(v).tracker} sign-in may not comment in ${v.project}.`,
+      sub: 'Nothing was lost.',
     };
   return {
-    tone: 'bad',
-    text: `Switched off on this computer: ${reason.charAt(0).toLowerCase()}${reason.slice(1).replace(/\.$/, '')}.`,
-    sub: 'Nothing was posted. Test the model to switch them on again.',
-    action: { kind: 'test-model', label: 'Test the model' },
+    text: `${off}. ${reason.replace(/\.$/, '')}.`,
+    sub: 'Nothing was posted.',
   };
 }
 
-/** What shadow means, in the two lines a bot's page has room for. */
-export const SHADOW_SAYS =
-  'It runs on real work and posts nothing. Each run is kept as a try you can read, and post if it is right.';
+/** Bots are off on this computer: whose doing it was, and which bots start again with Turn bots on here. */
+function offLine(v: BotsView): BotLine {
+  const again = startAgainWords(v, 'when you turn bots on here');
+  const byShellie = v.settings.enabled && v.off !== null;
+  const elsewhere =
+    others(v).length > 0
+      ? `They run on ${plural(others(v).length, 'other computer')}.`
+      : 'No computer runs them now, so new work waits.';
+  const said = byShellie
+    ? offWords(v, v.off ?? '')
+    : {
+        // An OK given earlier: they ran here, so the person stopped them.
+        text:
+          Object.keys(v.settings.accepted).length > 0
+            ? 'Bots are off here: you stopped them.'
+            : 'Bots are off here.',
+        sub: elsewhere,
+      };
+  const next =
+    again ?? 'A bot starts here after you read what it may do and allow it.';
+  return {
+    tone: byShellie ? 'bad' : 'calm',
+    text: said.text,
+    sub: `${said.sub} ${next}`,
+    ...(again && v.brain
+      ? { action: { kind: 'turn-on', label: 'Turn bots on here' } }
+      : {}),
+  };
+}
 
-/** A bot in shadow's runs on this computer, for its card and its page: "3 runs in shadow on this computer". */
-export const shadowRunsWords = (n: number): string =>
-  n === 0
-    ? 'No run in shadow on this computer yet'
-    : `${plural(n, 'run')} in shadow on this computer`;
+/** Whether the bot is on here and still starts nothing until the person does something about its agent. */
+const needsAgent = (card: BotCard): boolean =>
+  card.state === 'on' && needsPerson(card.hold);
 
-/** What bots are, in the one sentence a page with nothing to count yet says. */
-export const botsDo = (w: TrackerWords = AZURE_WORDS): string =>
-  `Bots read new ${w.items}, pull requests or failed builds and leave a comment or a fix, on your computer, in your name.`;
-export const BOTS_DO = botsDo();
+const STATE_TAGS: Record<BotState, string> = {
+  cannot: 'tag-warn',
+  'needs-ok': 'tag-warn',
+  'off-here': 'tag-muted',
+  'all-off': 'tag-muted',
+  'no-agent': 'tag-warn',
+  practising: 'tag-muted',
+  live: 'tag-green',
+};
 
-/** How one bot stands on this computer, as its chip says it. */
-export const BOT_CHIP = {
-  on: 'On here',
-  'off-here': 'Off here',
-  'needs-tick': 'Waits for your tick',
-  'not-on': 'Not on here',
-} as const;
+/** A bot's chip, the same wherever a bot is shown: its one state on this computer, in words. */
+export const chipOf = (
+  v: BotsView,
+  card: Parameters<typeof botState>[1],
+): { text: string; tag: string } => {
+  const state = botState(v, card);
+  return { text: STATE_WORDS[state].name, tag: STATE_TAGS[state] };
+};
+
+/** Whether the bot takes work here, practising or live: any other bot is shown dimmed. */
+export const runsHere = (v: BotsView, card: BotCard): boolean =>
+  ['practising', 'live'].includes(botState(v, card));
+
+/** Why a bot waits on this computer while the others may run, on its page. */
+export const holdWords = (
+  h: NonNullable<BotCard['hold']>,
+  card: BotCard,
+): string => {
+  const model = card.agent.model
+    ? botModelLabel(card.agent.model)
+    : 'its model';
+  switch (h.why) {
+    case 'no-model':
+      return 'It waits: no agent is chosen for it on this computer yet.';
+    case 'models-unread':
+      return 'It waits: Shellie has not read OpenCode’s models yet. If this stays, check that OpenCode works here.';
+    case 'model-gone':
+      return `It waits: OpenCode does not list ${model} now. Choose another model if this stays.`;
+    case 'agent-off':
+      return `It waits: ${model} was switched off here after failing${h.reason ? ` (${h.reason.replace(/\.$/, '')})` : ''}. Test it again, or choose another.`;
+    case 'agent-waits':
+      return `It waits: ${model} failed the last times. It is tried again within an hour.`;
+    case 'no-price':
+      return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
+    case 'bot-limit':
+      return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+  }
+};
+
+/** Which state speaks for all the bots where there is room for one: what the person can help first. */
+const PLACE_ORDER: BotState[] = [
+  'needs-ok',
+  'no-agent',
+  'live',
+  'practising',
+  'all-off',
+  'off-here',
+];
 
 /** The project's bots in the few words a row of Home's places has room for. */
 export function placeLine(v: BotsView): string {
   if (v.running) return nowLine(v, null).text;
   if (v.teamPause) return 'Paused for the whole team';
-  if (v.off) return 'Switched off here';
-  const first = v.bots[0];
-  return first ? BOT_CHIP[first.state] : 'None yet';
+  if (v.settings.enabled && v.off !== null) return STATE_WORDS['all-off'].name;
+  const states = v.bots.map((b) => botState(v, b));
+  const first = PLACE_ORDER.find((s) => states.includes(s));
+  return first ? STATE_WORDS[first].name : 'None yet';
 }
 
-/** What the Bots line in the left bar shows beside its name; null when all is quiet. `note` finishes "Bots, …". */
+/** What the Bots line in the left bar shows beside its name (`off`: quietly); null when all is quiet. `note` finishes "Bots, …". */
 export function navMark(
   v: BotsView | null,
 ): { kind: 'work' | 'wait' | 'off'; text: string; note: string } | null {
@@ -225,7 +347,8 @@ export function navMark(
       text: 'Working',
       note: `working on ${item(v.running.itemId, v.running.itemTitle, v.running.repo)}`,
     };
-  if (waitingForYou(v).length > 0)
+  // A computer whose person runs no bots is not marked for the bots that could run there.
+  if (v.settings.enabled && (v.off !== null || waitingForYou(v).length > 0))
     return { kind: 'wait', text: '', note: 'something waits for you' };
   if (v.fixes.some((f) => f.state === 'waiting'))
     return {
@@ -244,41 +367,260 @@ export function navMark(
           ? `${plural(asks, 'proposal')} for the brain ${asks === 1 ? 'waits' : 'wait'} for an answer`
           : `${asks} from the Brain keeper wait for an answer`,
     };
+  // Quiet, as the person runs no bots here, and in the words Home has for it.
+  if (!v.settings.enabled && needOk(v).length > 0)
+    return {
+      kind: 'off',
+      text: STATE_WORDS['needs-ok'].name,
+      note: 'a bot needs your OK',
+    };
   if (v.bots.length > 0 && !v.settings.enabled)
-    return { kind: 'off', text: 'Off here', note: 'off on this computer' };
+    return { kind: 'off', text: 'Off here', note: 'off here' };
   return null;
 }
 
-/** A bot that waits for the person's tick; the others keep running meanwhile. */
-function tickLine(v: BotsView, b: BotsView['bots'][number]): BotLine {
-  const running = v.bots.some((x) => x.state === 'on');
+/** A bot that needs the person's OK here; the others keep running meanwhile. */
+function okLine(v: BotsView, b: BotCard): BotLine {
+  const running = v.bots.some((x) => runsHere(v, x));
   return {
     tone: 'warn',
-    text: `${b.bot.name} waits for your tick.`,
-    sub: running
-      ? 'It runs here after you read what it may do. The other bots keep running.'
-      : 'It runs on this computer only after you have read what it may do.',
-    action: { kind: 'read-job', label: 'Read its job', botId: b.bot.id },
+    text: `${b.bot.name} needs your OK.`,
+    sub: `It runs on this computer only after you read what it may do and allow it.${running ? ' The other bots keep running.' : ''}`,
+    action: {
+      kind: 'open-bot',
+      label: 'Read what it may do',
+      botId: b.bot.id,
+    },
+  };
+}
+const needOk = (v: BotsView): BotCard[] =>
+  v.bots.filter((b) => botState(v, b) === 'needs-ok');
+
+/** A bot that is held, and why, with the way to its page. */
+const holdLine = (b: BotCard, hold: NonNullable<BotCard['hold']>): BotLine => ({
+  tone: 'warn',
+  text: `${b.bot.name} cannot start on this computer now.`,
+  sub: holdWords(hold, b),
+  action: { kind: 'open-bot', label: 'Open its page', botId: b.bot.id },
+});
+/** The bots that start nothing until the person does something about their agent, a line each. */
+const needsAgentLines = (v: BotsView): BotLine[] =>
+  v.bots.flatMap((b) => (needsAgent(b) && b.hold ? [holdLine(b, b.hold)] : []));
+
+/** Every bot that may run here is held: said of the one there is, else of all; null when none is held any more. */
+function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {
+  const held = v.bots.flatMap((b) =>
+    b.state === 'on' && b.hold ? [{ b, hold: b.hold }] : [],
+  );
+  if (held.length === 0) return null;
+  if (held.every((x) => x.hold.why === 'models-unread'))
+    return {
+      tone: 'calm',
+      text: 'Waiting: reading OpenCode’s models.',
+      sub: 'If this stays, check that OpenCode works on this computer.',
+    };
+  if (held.length === 1) return holdLine(held[0].b, held[0].hold);
+  const first = held.find((x) => needsAgent(x.b)) ?? held[0];
+  return {
+    tone: 'warn',
+    text: 'No bot can start on this computer now.',
+    sub: 'Each one waits for its own agent, model or limit.',
+    // Beside the list each bot has its own way on.
+    ...(besideWaiting
+      ? {}
+      : {
+          action: {
+            kind: 'open-bot',
+            label: `Open ${first.b.bot.name}`,
+            botId: first.b.bot.id,
+          },
+        }),
+  };
+}
+
+/** A run whose bot has no row on the Bots page (a try of a bot that is being made): it is said, and stopped, on top. */
+const rowlessRun = (v: BotsView): boolean =>
+  v.running !== null && !v.bots.some((b) => b.bot.id === v.running?.botId);
+
+/** Bots are on here: with what they do or wait for now, less what the list and the table below it say. */
+function onLine(v: BotsView): BotLine {
+  const line = (sub: string): BotLine => ({
+    tone: 'on',
+    text: 'Bots are on, on this computer.',
+    sub,
+  });
+  if (v.running) return line('One is working now.');
+  if (v.bots.length === 0)
+    return line('This Shellie can run none of them: below is why.');
+  if (startAgain(v).length === 0)
+    return line(
+      'None of them runs here now: each needs your OK, or is off here.',
+    );
+  const now = nowLine(v, null, { besideWaiting: true });
+  // Said, with its way on, in the list of what needs the person.
+  if (waitingForYou(v).some((w) => w.text === now.text)) return line(now.text);
+  return {
+    ...line([now.text, now.sub].filter(Boolean).join(' ')),
+    ...(now.tone === 'calm' ? {} : { tone: now.tone }),
+    ...(now.action ? { action: now.action } : {}),
   };
 }
 
 /**
- * The strip at the top of the Bots page: how the bots are doing now, without repeating what waits for the person
- * (that is listed under "Waiting for you"). Null when, beside that list, it would say nothing of its own.
+ * How bots stand on this computer, for the top of the Bots page: on, paused (by whom and why) or off (whose doing,
+ * and which start again). One line, two when the whole team is paused and bots are off or paused here besides.
+ * Nothing of the tracker is asked for it: it changes only when something on this computer or in the brain does.
  */
-export function stripLine(v: BotsView, team: BotTeam | null): BotLine | null {
-  const waits = waitingForYou(v);
-  if (waits.length === 0) return nowLine(v, team);
-  if (v.wait === 'needs-tick') return null;
-  const line = nowLine(v, team, { besideWaiting: true });
-  return waits.some((w) => w.text === line.text) ? null : line;
+export function hereLines(v: BotsView): BotLine[] {
+  const out: BotLine[] = rowlessRun(v) ? [nowLine(v, null)] : [];
+  if (v.bots.length + v.broken.length === 0) return out;
+  const paused = pauseLines(v);
+  out.push(...paused);
+  if (offHere(v)) out.push(offLine(v));
+  else if (paused.length === 0) out.push(onLine(v));
+  return out;
 }
+
+/** Who paused the bots, said once on top of the Bots page and of a bot's own: the whole team's pause, this computer's. */
+export const pauseLines = (v: BotsView): BotLine[] => [
+  ...(v.teamPause ? [teamPauseLine(v.teamPause)] : []),
+  ...(!offHere(v) && v.settings.paused ? [pausedLine(v, null)] : []),
+];
+
+/** When this computer looked for work, by the clock: a look that finds nothing tells no screen, so "ago" would stand still. */
+function lookedWords(at: number, now: Date): string {
+  const when = new Date(at);
+  return when.toDateString() === now.toDateString()
+    ? `looked at ${hhmm(when)}`
+    : `looked ${whenWords(when.toISOString(), now)}`;
+}
+
+/** Whether a bot is live or practising is the team's, whatever it does on this computer. */
+export const forTheTeam = (card: BotCard): string =>
+  card.bot.shadow
+    ? 'For the team it is practising.'
+    : 'For the team it is live.';
+
+/** A practising bot that had its runs of the day here, which is not looked for until tomorrow. */
+const practisedToday = (card: BotCard): boolean =>
+  card.bot.shadow === true && card.practiceToday >= SHADOW_PER_DAY;
+const PRACTISED_TODAY = `It had its ${SHADOW_PER_DAY} practice runs for today. It goes on tomorrow.`;
+
+/** What makes every bot on this computer wait, in the words of `nowLine`. */
+const ALL_WAIT: readonly BotsView['wait'][] = [
+  'computer-limit',
+  'limit',
+  'backing-off',
+  'error',
+  'agents-busy',
+  'battery',
+  'dream-running',
+];
+
+/**
+ * Why a bot that is on here does not get to work, whatever the others do: what holds it, else its runs of the day, else
+ * a look that failed. One order for the table and the bot's page. Null when nothing does, and past a hold also while
+ * bots are paused: then it does not go on tomorrow, and the page says the pause on top.
+ */
+export function whyIdle(v: BotsView, card: BotCard): BotLine | null {
+  const state = botState(v, card);
+  if (card.hold && ['no-agent', 'practising', 'live'].includes(state))
+    return {
+      tone: card.hold.why === 'models-unread' ? 'calm' : 'warn',
+      text: holdWords(card.hold, card),
+    };
+  if (!runsHere(v, card) || pauseLines(v).length > 0) return null;
+  // Before a failed look: it is not looked for at all.
+  if (practisedToday(card)) return { tone: 'calm', text: PRACTISED_TODAY };
+  if (card.lookFailed)
+    return {
+      tone: 'warn',
+      text: `It cannot look for work on this computer: ${card.lookFailed.replace(/\.$/, '')}.`,
+      sub: 'The other bots carry on.',
+    };
+  return null;
+}
+
+/** Whether the top of a bot's page has the button for live or practising: where the bot runs here, and is not at work. */
+export const switchedOnTop = (v: BotsView, card: BotCard): boolean =>
+  runsHere(v, card) && v.running?.botId !== card.bot.id;
+
+/**
+ * What one bot does on this computer right now, or what it waits for; what holds this bot comes first. Null when its
+ * state says it all (it is off, or needs an OK), and while bots are paused, which the page says on top.
+ */
+export function nowOf(v: BotsView, card: BotCard, now: Date): BotLine | null {
+  const r = v.running;
+  if (r?.botId === card.bot.id)
+    return {
+      tone: 'work',
+      text: `${r.kind === 'try' ? 'Being tried on' : 'Working on'} ${item(r.itemId, r.itemTitle, r.repo)}`,
+      sub: r.step ?? (r.startedAt ? `since ${hhmm(r.startedAt)}` : undefined),
+      action: { kind: 'stop', label: 'Stop' },
+    };
+  const state = botState(v, card);
+  if (state === 'all-off' && v.settings.enabled)
+    return { tone: 'bad', ...offWords(v, v.off ?? '') };
+  const why = whyIdle(v, card);
+  if (why) return why;
+  if (!runsHere(v, card) || pauseLines(v).length > 0) return null;
+  if (r)
+    return {
+      tone: 'calm',
+      text: `Waits: another bot is at work on ${item(r.itemId, r.itemTitle, r.repo)}.`,
+    };
+  if (ALL_WAIT.includes(v.wait))
+    return nowLine(v, null, { besideWaiting: true });
+  return {
+    tone: 'calm',
+    text:
+      v.lastLook === null
+        ? 'It has not looked for work yet.'
+        : `Nothing new, ${lookedWords(v.lastLook, now)}.`,
+  };
+}
+
+/** What all the project's bots did here in the last seven days. */
+export const weekTotal = (v: BotsView): string => weekOf(v.bots);
+
+/** What these bots did here in the last seven days: "48 runs, 2 failed, €3.70". */
+export function weekOf(cards: BotCard[]): string {
+  const all = cards.map((b) => b.figures);
+  const sum = (of: 'runs' | 'failed' | 'unpriced') =>
+    all.reduce((n, f) => n + f[of], 0);
+  const cost = {
+    eur: all.reduce<number | null>(
+      (n, f) => (f.eur === null ? n : (n ?? 0) + f.eur),
+      null,
+    ),
+    unpriced: sum('unpriced'),
+  };
+  if (sum('runs') === 0 && cost.eur === null && cost.unpriced === 0)
+    return 'no runs';
+  return [
+    plural(sum('runs'), 'run'),
+    sum('failed') > 0 ? `${sum('failed')} failed` : null,
+    eurWords(cost),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+const pausedLine = (v: BotsView, waiting: string | null): BotLine => ({
+  tone: 'calm',
+  text: 'Paused on this computer.',
+  sub:
+    others(v).length > 0
+      ? `The project’s bots still run on ${plural(others(v).length, 'other computer')}.`
+      : (waiting ?? 'No other computer takes work.'),
+  action: { kind: 'carry-on', label: 'Carry on' },
+});
 
 /** The one line that says how the project's bots are doing on this computer now (board 7's words). */
 export function nowLine(
   v: BotsView,
   team: BotTeam | null,
-  /** `besideWaiting`: the bots waiting for a tick are said elsewhere; say how the others are doing. */
+  /** `besideWaiting`: the bots that wait for the person are said elsewhere; say how the others are doing. */
   o: { besideWaiting?: boolean } = {},
 ): BotLine {
   if (v.running) {
@@ -334,44 +676,26 @@ export function nowLine(
     team && team.waiting > 0 && team.claims.length === 0
       ? `${plural(team.waiting, 'new item')} ${team.waiting === 1 ? 'waits' : 'wait'}.`
       : null;
-  if (!v.settings.enabled)
-    return waiting && others(v).length === 0
-      ? {
-          tone: 'calm',
-          text: `No computer is taking work right now. ${waiting}`,
-          sub: 'The first Shellie that is switched on takes them, oldest first.',
-          action: { kind: 'setup', label: 'Let this computer run them' },
-        }
-      : {
-          tone: 'calm',
-          text: 'This computer does not run the project’s bots.',
-          sub:
-            others(v).length > 0
-              ? `They run on ${plural(others(v).length, 'other computer')}.`
-              : 'They run on a computer only after its owner switches them on.',
-          action: { kind: 'setup', label: 'Let this computer run them' },
-        };
-  if (v.off !== null) return offLine(v, v.off);
-  if (v.settings.paused)
+  if (offHere(v)) {
+    const line = offLine(v);
     return {
-      tone: 'calm',
-      text: 'Paused on this computer.',
-      sub:
-        others(v).length > 0
-          ? `The project’s bots still run on ${plural(others(v).length, 'other computer')}.`
-          : (waiting ?? 'No other computer takes work.'),
-      action: { kind: 'carry-on', label: 'Carry on' },
+      ...line,
+      ...(waiting && others(v).length === 0 && !v.settings.enabled
+        ? { text: `${line.text} ${waiting}` }
+        : {}),
+      action: line.action ?? { kind: 'bots', label: 'See the bots' },
     };
-  const tick = v.bots.find((b) => b.state === 'needs-tick');
-  if (tick && !o.besideWaiting) return tickLine(v, tick);
+  }
+  if (v.settings.paused) return pausedLine(v, waiting);
+  const ok = needOk(v)[0];
+  if (ok && !o.besideWaiting) return okLine(v, ok);
+  if (v.wait === 'model-missing' || v.wait === 'held') {
+    const line = allHeldLine(v, o.besideWaiting === true);
+    if (line) return line;
+  }
+  const needs = needsAgentLines(v);
+  if (needs.length > 0 && !o.besideWaiting) return needs[0];
   switch (v.wait) {
-    case 'model-missing':
-      return {
-        tone: 'warn',
-        text: notTested(v),
-        sub: 'Bots wait on this computer until a model is tested.',
-        action: { kind: 'test-model', label: 'Test the model' },
-      };
     case 'computer-limit':
       return {
         tone: 'warn',
@@ -415,6 +739,13 @@ export function nowLine(
       };
     default:
   }
+  const here = v.bots.filter((b) => runsHere(v, b));
+  if (here.length > 0 && here.every(practisedToday))
+    return {
+      tone: 'calm',
+      text: 'The practice runs for today are done on this computer.',
+      sub: 'They go on tomorrow.',
+    };
   const claim = team?.claims[0];
   if (claim)
     return {
@@ -436,7 +767,7 @@ export function nowLine(
     };
   return {
     tone: 'calm',
-    // "To triage" only while Triage is the whole crew.
+    // "To triage" only while Triage is the only bot.
     text: v.bots.some((b) => b.bot.kind !== 'triage')
       ? 'Nothing new for the bots.'
       : 'Nothing new to triage.',
@@ -444,19 +775,13 @@ export function nowLine(
   };
 }
 
-/** What waits for the person: every line that needs them, most pressing first. Empty when nothing does. */
+/**
+ * What needs the person: a line each, most pressing first. Empty when nothing does. That Shellie switched bots off
+ * is not among them: it is the line on top. A bot that needs an OK is said where no bots run too, as its OK starts them; so is a page that cannot be run.
+ */
 export function waitingForYou(v: BotsView): BotLine[] {
-  const out: BotLine[] = [];
-  if (!v.settings.enabled) return out;
-  if (v.off !== null) out.push(offLine(v, v.off));
-  for (const b of v.bots.filter((x) => x.state === 'needs-tick'))
-    out.push(tickLine(v, b));
-  if (v.off === null && v.wait === 'model-missing')
-    out.push({
-      tone: 'warn',
-      text: notTested(v),
-      action: { kind: 'test-model', label: 'Test the model' },
-    });
+  const out: BotLine[] = needOk(v).map((b) => okLine(v, b));
+  if (!offHere(v)) out.push(...needsAgentLines(v));
   for (const b of v.broken)
     out.push({
       tone: 'warn',
@@ -470,40 +795,6 @@ export function waitingForYou(v: BotsView): BotLine[] {
           : 'It runs on no computer until the page is repaired in the brain.',
     });
   return out;
-}
-
-/** Why the chosen model cannot be used: only OpenCode's list can lose one. */
-function notTested(v: BotsView): string {
-  return v.settings.model !== null && botAgentOf(v.settings.model) === 'claude'
-    ? 'The model is not tested.'
-    : 'The model is not tested, or OpenCode no longer has it.';
-}
-
-/** "This computer": when it takes work, in the words of the setup. */
-export function thisComputer(v: BotsView): { text: string; sub: string } {
-  if (!v.settings.enabled)
-    return { text: 'Does not take work', sub: 'bots are not switched on here' };
-  if (!v.brain)
-    return {
-      text: 'Takes no work',
-      sub: v.brainOutdated
-        ? 'the project’s brain needs a newer Shellie'
-        : 'the project has no brain',
-    };
-  if (v.teamPause)
-    return {
-      text: 'Paused for the whole team',
-      sub: 'takes no work until someone resumes',
-    };
-  if (v.settings.paused)
-    return { text: 'Paused', sub: 'takes no work until you carry on' };
-  const sub = [
-    v.settings.when === 'agents-idle'
-      ? 'never while one of your agents works'
-      : 'also while your agents work',
-    v.settings.mainsOnly ? 'only on mains power' : null,
-  ].filter(Boolean);
-  return { text: 'Takes work while Shellie is open', sub: sub.join(' · ') };
 }
 
 /** "The team": the computers that take work. */
@@ -536,71 +827,18 @@ export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
         : 'Try it on an item';
 }
 
-/** What a bot did with `n` things, in its own noun: "3 pull requests read". The card and the bot's page share it. */
-export function weekDone(
-  bot: Pick<BotPage, 'kind' | 'blocks'>,
-  n: number,
-): string {
-  if (bot.kind !== 'custom') return `${plural(n, 'item')} triaged`;
-  const starts = blocksOf(bot).starts;
-  return starts === 'pull-request'
-    ? `${plural(n, 'pull request')} read`
-    : starts === 'merged-pull-request'
-      ? `${plural(n, 'merged pull request')} read`
-      : starts === 'failed-build'
-        ? `${plural(n, 'failed build')} read`
-        : `${plural(n, 'item')} checked`;
-}
-
-/** A bot's week on this computer: "5 items triaged this week on this computer · 1 rated high risk". */
-export function weekWords(
-  w: BotsView['bots'][number]['week'],
-  bot: Pick<BotPage, 'kind' | 'blocks'>,
-): string {
-  const n = w.posted + w.failed;
-  if (n === 0) return 'Nothing on this computer this week';
-  return [
-    `${weekDone(bot, w.posted)} this week on this computer`,
-    w.highRisk > 0 ? `${w.highRisk} rated high risk` : null,
-    w.failed > 0 ? `${w.failed} failed` : null,
-    weekCost(w),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-/** A Brain keeper's week on its card: what it checked here, and what the team answered so far. */
-export function keeperWeekWords(
-  k: NonNullable<BotsView['bots'][number]['keeper']>,
-): string {
-  const answers =
-    k.accepted + k.declined > 0
-      ? `${k.accepted} accepted, ${k.declined} declined so far`
-      : null;
-  if (k.checked === 0) return answers ?? 'Nothing on this computer this week';
-  return [
-    `${plural(k.checked, 'closed item')} this week on this computer`,
-    k.proposed > 0 ? `${k.proposed} proposed` : null,
-    k.asked > 0 ? `${k.asked} asked` : null,
-    k.covered > 0 ? `${k.covered} already in the brain` : null,
-    answers,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-/** How a run ended, for a row. */
 /** What a posted run of a bot made of blocks came to, in a few words. */
 export function customSaid(c: CustomResult): string {
   if (c.nothing) return 'Nothing to say';
   return c.tags.length > 0 ? `Tagged ${c.tags.join(', ')}` : 'Commented';
 }
 
+/** How a run ended, for a row. */
 export function outcomeWords(r: {
   outcome: BotsView['runs'][number]['outcome'];
   reason: string | null;
   draft?: boolean;
-  /** A run of the bot in shadow. */
+  /** A run of the bot while it practised. */
   shadow?: boolean;
   /** The bot is Triage; any other bot reads. */
   triage?: boolean;
@@ -614,7 +852,7 @@ export function outcomeWords(r: {
       return r.draft
         ? 'Tried with a draft'
         : r.shadow
-          ? 'In shadow, nothing posted'
+          ? 'Practice run, nothing posted'
           : 'Tried, nothing posted';
     case 'lost-claim':
       return 'Another computer was first';
@@ -623,63 +861,4 @@ export function outcomeWords(r: {
     case 'failed':
       return r.reason ?? 'Failed';
   }
-}
-
-const READ_NAMES = {
-  brain: 'the brain',
-  repos: 'the repositories',
-  'work-items': 'work items',
-  'pull-requests': 'merged pull requests',
-  'build-log': 'the failed build’s log',
-  wiki: 'the project’s wiki',
-} as const;
-const listed = (names: string[]) =>
-  names.length < 2
-    ? names.join('')
-    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-
-/** What a bot may read and write, a sentence each, for the list a colleague ticks. */
-export function mayWords(
-  bot: Pick<BotPage, 'kind' | 'blocks'>,
-  w: TrackerWords = AZURE_WORDS,
-): {
-  reads: string;
-  writes: string;
-} {
-  const b = blocksOf(bot);
-  const name = (r: keyof typeof READ_NAMES) =>
-    r === 'work-items' ? w.items : READ_NAMES[r];
-  if (b.starts === 'failed-build')
-    return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'build-log' ? 'the failed build’s log' : r === 'repos' ? 'the code' : name(r))))}.`,
-      writes:
-        'May make a fix on this computer. Nothing is pushed until you say so.',
-    };
-  if (b.starts === 'merged-pull-request')
-    return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the merged pull request' : r === 'repos' ? 'its repository' : name(r))))}.`,
-      writes: `May change one page of the project’s wiki in ${w.tracker} per merged pull request, or add one page.`,
-    };
-  if (b.starts === 'pull-request')
-    return {
-      reads: `May read ${listed(b.reads.map((r) => (r === 'pull-requests' ? 'the pull request' : name(r))))}.`,
-      writes:
-        'May write one summary and up to ten comments on lines of a pull request; on a later version only what is new, three at most. It never votes.',
-    };
-  const on = `on a ${b.starts === 'new-work-item' ? 'new' : 'closed'} ${w.item}`;
-  const comment = b.writes.includes('comment');
-  const tags = `its tags (${b.tags.join(', ')})`;
-  return {
-    reads: `May read ${listed(b.reads.map(name))}.`,
-    writes:
-      bot.kind === 'keeper'
-        ? `May keep one proposal or question in the brain, and set one tag ${on}.`
-        : bot.kind === 'triage'
-          ? `May write one comment and three tags ${on}.`
-          : comment && b.tags.length > 0
-            ? `May write one comment and set ${tags} ${on}.`
-            : comment
-              ? `May write one comment ${on}.`
-              : `May set ${tags} ${on}.`,
-  };
 }

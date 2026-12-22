@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { TerminalDef } from '../../shared/types';
 import {
   azureReady,
@@ -9,14 +9,16 @@ import {
   writeReady,
 } from '../../shared/brain';
 import { isFolderHome } from '../../shared/brainShare';
+import { plural } from '../../shared/text';
 import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
-import { BrainAsk } from '../components/brain/BrainAsk';
 import { BrainAdd } from '../components/brain/BrainAdd';
 import { BrainRead } from '../components/brain/BrainRead';
 import { CopyField } from '../components/brain/CopyField';
+import { BrainHome } from '../components/brain/home/BrainHome';
+import { homeQuestions } from '../components/brain/home/homeWaiting';
+import { useKeeperProposals } from '../components/brain/home/useKeeperProposals';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
-import { BrainHistory } from '../components/brain/history/BrainHistory';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog } from '../components/brain/ShareDialog';
 import {
@@ -62,15 +64,7 @@ import { brainAskKey } from '../../shared/askProgress';
 import { askOwner } from '../../shared/brainAsk';
 import { useStore, type Screen } from '../store';
 
-type View =
-  | 'read'
-  | 'ask'
-  | 'add'
-  | 'explore'
-  | 'history'
-  | 'sources'
-  | 'ontology'
-  | 'project';
+type View = 'home' | 'project' | 'read' | 'add' | 'sources' | 'ontology';
 type Focus =
   | 'ask'
   | 'wiki'
@@ -78,14 +72,8 @@ type Focus =
   | 'explore'
   | 'sources'
   | 'ontology'
-  | 'project';
-
-// The sky and three.js load when Explore is first chosen, not with the brain page.
-const BrainSky = lazy(() =>
-  import('../components/brain/sky/BrainSky').then((m) => ({
-    default: m.BrainSky,
-  })),
-);
+  | 'project'
+  | 'home';
 
 const LAST_OPENED = (brainId: string) => `brain-last-opened:${brainId}`;
 const VIEW = (brainId: string) => `shellie.brain.view.${brainId}`;
@@ -105,26 +93,33 @@ function useLastOpened(brainId: string): string | null {
   return last;
 }
 
+/** The views a route names; Ask and Explore had tabs of their own until 2026-12-21, and are Home's now. */
+const FOCUS_VIEW: Record<Focus, View> = {
+  ask: 'home',
+  explore: 'home',
+  home: 'home',
+  wiki: 'read',
+  drop: 'add',
+  sources: 'sources',
+  ontology: 'ontology',
+  project: 'project',
+};
+
 /**
- * The view to open on: `focus` decides when it names one, else the one last chosen for this brain, else Read.
- * Explore is never the remembered one, so a brain opens on a 3D scene only when asked to.
+ * The view to open on: `focus` decides when it names one, else the one last chosen for this brain (Home, Read or
+ * Add), else Home. A remembered view that is gone (Ask, Explore, History) opens Home too.
  */
 function initialView(brainId: string, focus?: Focus): View {
-  if (focus === 'explore') return 'explore';
-  if (focus === 'sources') return 'sources';
-  if (focus === 'ontology') return 'ontology';
-  if (focus === 'project') return 'project';
-  if (focus === 'ask') return 'ask';
-  if (focus === 'wiki') return 'read';
-  if (focus === 'drop') return 'add';
+  if (focus) return FOCUS_VIEW[focus];
   try {
-    return local()?.getItem(VIEW(brainId)) === 'add' ? 'add' : 'read';
+    const last = local()?.getItem(VIEW(brainId));
+    return last === 'read' || last === 'add' ? last : 'home';
   } catch {
-    return 'read';
+    return 'home';
   }
 }
 
-/** One brain: a Read | Add switch over its pages and its feeding, the Ask box, and its terminal below. */
+/** One brain: Home, Project, Read, Add, Sources and Ontology over its pages, and its terminal below. */
 export function BrainScreen({
   brainId,
   focus,
@@ -156,8 +151,6 @@ export function BrainScreen({
   const [view, setView] = useState<View>(() =>
     open ? 'read' : initialView(brainId, focus),
   );
-  const [explored, setExplored] = useState(view === 'explore');
-  if (view === 'explore' && !explored) setExplored(true);
   const [openRequest, setOpenRequest] = useState<{
     path: string;
     n: number;
@@ -190,6 +183,28 @@ export function BrainScreen({
   const [projectOpened, setProjectOpened] = useState<string | null>(null);
   if (view === 'project' && projectOpened !== brainId)
     setProjectOpened(brainId);
+  // Home stays too: what is typed there, the chosen page and the sky's camera are there on the way back.
+  const [homeOpened, setHomeOpened] = useState(view === 'home');
+  if (view === 'home' && !homeOpened) setHomeOpened(true);
+  // Read is made the first time it is chosen, not beside Home on every opening of a brain; then it stays, so the
+  // open page survives a look elsewhere. A page asked for (`openRequest`) chooses Read, so it is made with it.
+  const [readOpened, setReadOpened] = useState(view === 'read');
+  if (view === 'read' && !readOpened) setReadOpened(true);
+  /** Counts the times Mod+L asked for the cursor in Home's box. */
+  const [homeAsk, setHomeAsk] = useState(0);
+  /** Home's answers or history, as the route, Mod+L or the arrived chip asks; another `n` again. */
+  const [homeShow, setHomeShow] = useState<{
+    view: 'ask' | 'history';
+    n: number;
+  } | null>(() => (focus === 'ask' && !open ? { view: 'ask', n: 1 } : null));
+  // Home is counted each time it shows, also when a route or the first open of a brain shows it.
+  useEffect(() => {
+    if (view === 'home') trackBrain('view-home');
+  }, [view]);
+  /** The files dropped on Home, for Add's composer. */
+  const [handed, setHanded] = useState<{ files: File[]; n: number } | null>(
+    null,
+  );
   // The header's offer to describe the project: asked once per opening of this brain, only for a ready brain whose
   // connection is on this computer, and again after a save in the Project view.
   const connectionHere = useStore((s) =>
@@ -198,6 +213,11 @@ export function BrainScreen({
   const projectOffer = useProjectOffer(
     brainId,
     !!brain && projectReady(brain) && connectionHere,
+  );
+  // Asked here and not in Home: the Home tab counts the questions, also while another view is in front.
+  const proposals = useKeeperProposals(
+    { id: brainId, connectionId: brain?.connectionId ?? '' },
+    !!brain,
   );
   const ontologyStatus = useOntologyStatus(
     brainId,
@@ -237,16 +257,19 @@ export function BrainScreen({
         .catch(() => undefined);
   }, [brainId, isShared]);
 
-  // Mod+L: the Ask view, with the cursor in its box.
+  // Mod+L: on Home its own box (or the open answers' box); from another view Home's answers, with the cursor in
+  // their box, as the route that asks for Ask.
   const askCommands = useMemo<Command[]>(
     () => [
       askFocusCommand(() => {
+        if (view === 'home') return setHomeAsk((n) => n + 1);
         setSettle(null);
-        setView('ask');
+        setView('home');
+        setHomeShow((s) => ({ view: 'ask', n: (s?.n ?? 0) + 1 }));
         useStore.getState().focusAsk(brainAskKey(askOwner(null, brainId)));
       }),
     ],
-    [brainId],
+    [brainId, view],
   );
   useContributeCommands('brain-ask', askCommands);
   if (!brain)
@@ -266,28 +289,37 @@ export function BrainScreen({
       </div>
     );
 
+  /** The history is looked at: what was new in it stays marked while it is, and counts as seen. */
+  const seeHistory = () => {
+    setFresh(new Set(activity.unseen.map((e) => e.id)));
+    activity.markSeen();
+  };
+  const takeBack = (commit: string) => {
+    trackBrain('tidy-take-back');
+    void tryInvoke(
+      () => api().invoke('brain:tidyTakeBack', brain.id, commit),
+      notify,
+    );
+  };
   const choose = (next: View) => {
     if (next === view) return;
-    trackBrain(`view-${next}`);
+    // Home is counted where it shows (above).
+    if (next !== 'home') trackBrain(`view-${next}`);
     setView(next);
-    if (next === 'history') {
-      setFresh(new Set(activity.unseen.map((e) => e.id)));
-      activity.markSeen();
-      return;
-    }
-    // Like Explore, Sources, Ontology and Project are never the remembered view.
-    if (
-      next === 'explore' ||
-      next === 'sources' ||
-      next === 'ontology' ||
-      next === 'project'
-    )
-      return;
+    // Sources, Ontology and Project are never the remembered view.
+    if (next !== 'home' && next !== 'read' && next !== 'add') return;
     try {
       local()?.setItem(VIEW(brain.id), next);
     } catch {
       // A convenience: the view is chosen again next time.
     }
+  };
+  /** Home's history, from the arrived chip and from Health. */
+  const openHistory = () => {
+    setSettle(null);
+    choose('home');
+    seeHistory();
+    setHomeShow((s) => ({ view: 'history', n: (s?.n ?? 0) + 1 }));
   };
   const openPage = (path: string) => {
     choose('read');
@@ -300,7 +332,7 @@ export function BrainScreen({
   };
   const openSettle = (
     target: string | null,
-    from: 'add' | 'health' | 'read' | 'sources',
+    from: 'add' | 'health' | 'read' | 'sources' | 'home',
   ) => {
     trackSettleOpen(from);
     setSettle({ target });
@@ -412,141 +444,90 @@ export function BrainScreen({
   const proposalWaits =
     ontologyReady(brain) && !!ontologyStatus.status?.proposalWaits;
 
+  const questions = homeQuestions({
+    conflicts: conflicts.open,
+    proposals,
+    ontology: proposalWaits,
+  });
+
+  const tab = (to: View, label: ReactNode, name?: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={view === to}
+      aria-label={name}
+      className={view === to ? 'is-on' : undefined}
+      onClick={() => {
+        setSettle(null);
+        choose(to);
+      }}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="page brain-page">
-      <PageHeader
-        title={brain.name}
-        after={
-          <>
-            {/* A brain named after its project (the default) does not say the name twice. */}
-            {brain.project.trim().toLowerCase() !==
-              brain.name.trim().toLowerCase() && (
-              <span className="muted">{brain.project}</span>
-            )}
-            <SharedStatus brain={brain} />
-            {view !== 'history' && (
-              <ArrivedChip
-                unseen={activity.unseen}
-                onOpen={() => {
-                  setSettle(null);
-                  choose('history');
-                }}
-              />
-            )}
-            {view !== 'project' && projectOffer.offer && (
-              <ProjectOfferChip onOpen={() => choose('project')} />
-            )}
-            <div className="brain-switch" role="tablist" aria-label="View">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'read'}
-                className={view === 'read' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('read');
-                }}
-              >
-                Read
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'ask'}
-                className={view === 'ask' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('ask');
-                }}
-              >
-                Ask
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'add'}
-                aria-label={waiting > 0 ? `Add, ${waiting} waiting` : 'Add'}
-                className={view === 'add' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('add');
-                }}
-              >
-                Add
-                {waiting > 0 && (
-                  <span className="brain-switch-badge">{waiting}</span>
+      {/* The brain's own header: the name, its chips beside it or, when they do not fit, on a line of their own under
+          it, and the tabs beside them or on a line of their own; Share and ⋯ at the right of the first line. */}
+      <header className="pagehead pagehead-inline brain-head">
+        <div className="pagehead-title">
+          <div className="brain-head-main">
+            <div className="brain-head-line">
+              <h1>{brain.name}</h1>
+              {/* Together: when they do not fit beside the name, they go under it as one line. */}
+              <div className="brain-head-chips">
+                {/* A brain named after its project (the default) does not say the name twice. */}
+                {brain.project.trim().toLowerCase() !==
+                  brain.name.trim().toLowerCase() && (
+                  <span className="muted">{brain.project}</span>
                 )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'explore'}
-                className={view === 'explore' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('explore');
-                }}
-              >
-                Explore
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'history'}
-                className={view === 'history' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('history');
-                }}
-              >
-                History
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'sources'}
-                className={view === 'sources' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('sources');
-                }}
-              >
-                Sources
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'ontology'}
-                aria-label={
-                  proposalWaits ? 'Ontology, a proposal waits' : 'Ontology'
-                }
-                className={view === 'ontology' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('ontology');
-                }}
-              >
-                Ontology
-                {proposalWaits && <span className="brain-switch-badge">1</span>}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'project'}
-                className={view === 'project' ? 'is-on' : undefined}
-                onClick={() => {
-                  setSettle(null);
-                  choose('project');
-                }}
-              >
-                Project
-              </button>
+                <SharedStatus brain={brain} />
+                <ArrivedChip unseen={activity.unseen} onOpen={openHistory} />
+                {view !== 'project' && projectOffer.offer && (
+                  <ProjectOfferChip onOpen={() => choose('project')} />
+                )}
+              </div>
             </div>
-          </>
-        }
-        inline
-        commands={
-          <>
+            <div className="brain-switch" role="tablist" aria-label="View">
+              {tab(
+                'home',
+                <>
+                  Home
+                  {questions > 0 && (
+                    <span className="brain-switch-badge">{questions}</span>
+                  )}
+                </>,
+                questions > 0
+                  ? `Home, ${plural(questions, 'question')}`
+                  : 'Home',
+              )}
+              {tab('project', 'Project')}
+              {tab('read', 'Read')}
+              {tab(
+                'add',
+                <>
+                  Add
+                  {waiting > 0 && (
+                    <span className="brain-switch-badge">{waiting}</span>
+                  )}
+                </>,
+                waiting > 0 ? `Add, ${waiting} waiting` : 'Add',
+              )}
+              {tab('sources', 'Sources')}
+              {tab(
+                'ontology',
+                <>
+                  Ontology
+                  {proposalWaits && (
+                    <span className="brain-switch-badge">1</span>
+                  )}
+                </>,
+                proposalWaits ? 'Ontology, a proposal waits' : 'Ontology',
+              )}
+            </div>
+          </div>
+          <div className="commandbar">
             {brain.sharing &&
             isFolderHome(brain.sharing) ? null : brain.sharing ? (
               <button
@@ -620,9 +601,9 @@ export function BrainScreen({
                 Brain settings
               </button>
             </PopupMenu>
-          </>
-        }
-      />
+          </div>
+        </div>
+      </header>
       {brainFailed && (
         <Stale what="the brain" at={brainAt} onRetry={reloadBrain} />
       )}
@@ -672,80 +653,64 @@ export function BrainScreen({
             </div>
           </section>
         )}
-        {/* Both views stay mounted, so the open page and a half-filled form survive a switch. */}
-        <div className="brain-view brain-view-read" hidden={view !== 'read'}>
-          <BrainRead
-            brainId={brain.id}
-            brainName={brain.name}
-            pages={pages}
-            since={since}
-            openRequest={openRequest}
-            active={view === 'read'}
-            jobs={brain.jobs}
-            connectionId={brain.connectionId}
-            skillsReady={picturesReady(brain)}
-            canWrite={writeReady(brain)}
-            sharedWarning={sharedWarning(brain.sharing)}
-            conflicts={conflicts.open}
-            onSettle={(id) => openSettle(id, 'read')}
-            onExplore={() => {
-              setSettle(null);
-              choose('explore');
-            }}
-            onAdd={() => {
-              setSettle(null);
-              choose('add');
-            }}
-          />
-        </div>
-        {/* Kept mounted like Read and Add: a half-typed question and the open thread survive a switch. */}
-        <div className="brain-view brain-view-ask" hidden={view !== 'ask'}>
-          <BrainAsk
-            brain={brain}
-            rows={pages.rows}
-            sources={pages.sources}
-            active={view === 'ask'}
-            focusBox={focus === 'ask'}
-            onOpen={openPage}
-            onTerminal={setTerminal}
-          />
-        </div>
-        {/* Mounted from the first time it is chosen, then kept and paused: its camera and open page survive too. */}
-        {explored && (
-          <div
-            className="brain-view brain-view-explore"
-            hidden={view !== 'explore'}
-          >
-            <Suspense fallback={null}>
-              <BrainSky
-                brainId={brain.id}
-                brainName={brain.name}
-                pages={pages}
-                since={since}
-                active={view === 'explore'}
-                jobs={brain.jobs}
-                skillsReady={picturesReady(brain)}
-                onOpenInRead={openPage}
-              />
-            </Suspense>
-          </div>
-        )}
-        {view === 'history' && (
-          <div className="brain-view brain-view-history">
-            <BrainHistory
-              entries={activity.entries}
-              failed={activity.failed}
-              onRetry={activity.reload}
+        {homeOpened && (
+          <div className="brain-view brain-view-home" hidden={view !== 'home'}>
+            <BrainHome
+              key={brain.id}
+              brain={brain}
+              pages={pages}
+              conflicts={conflicts}
+              ontologyWaits={proposalWaits}
+              proposals={proposals}
+              offersProject={projectOffer.offer}
+              activity={activity}
               fresh={fresh}
               titles={titles}
-              shared={brain.sharing !== null}
+              since={since}
+              active={view === 'home'}
+              askFocus={homeAsk}
+              show={homeShow}
               onOpenPage={openPage}
-              onTakeBack={(commit) => {
-                trackBrain('tidy-take-back');
-                void tryInvoke(
-                  () => api().invoke('brain:tidyTakeBack', brain.id, commit),
-                  notify,
-                );
+              onRead={() => choose('read')}
+              onProject={() => choose('project')}
+              onOntology={() => choose('ontology')}
+              onBots={() => openForProject({ kind: 'bots' })}
+              onSettle={(id) => openSettle(id, 'home')}
+              onAdd={(files) => {
+                setSettle(null);
+                if (files) setHanded((h) => ({ files, n: (h?.n ?? 0) + 1 }));
+                choose('add');
+              }}
+              onHistory={seeHistory}
+              onTakeBack={takeBack}
+              onTerminal={setTerminal}
+            />
+          </div>
+        )}
+        {/* Once made, Read and Add stay mounted, so the open page and a half-filled form survive a switch. */}
+        {readOpened && (
+          <div className="brain-view brain-view-read" hidden={view !== 'read'}>
+            <BrainRead
+              brainId={brain.id}
+              brainName={brain.name}
+              pages={pages}
+              since={since}
+              openRequest={openRequest}
+              active={view === 'read'}
+              jobs={brain.jobs}
+              connectionId={brain.connectionId}
+              skillsReady={picturesReady(brain)}
+              canWrite={writeReady(brain)}
+              sharedWarning={sharedWarning(brain.sharing)}
+              conflicts={conflicts.open}
+              onSettle={(id) => openSettle(id, 'read')}
+              onHome={() => {
+                setSettle(null);
+                choose('home');
+              }}
+              onAdd={() => {
+                setSettle(null);
+                choose('add');
               }}
             />
           </div>
@@ -826,7 +791,7 @@ export function BrainScreen({
               focusChoose={focus === 'drop'}
               conflicts={conflicts}
               onSettle={(id, from) => openSettle(id, from)}
-              onHistory={() => choose('history')}
+              onHistory={openHistory}
               onOntology={(page) => {
                 trackBrain('ontology-from-health');
                 setOntologyPage(page);
@@ -836,6 +801,7 @@ export function BrainScreen({
               ontology={ontologyStatus.status}
               onOntologyChanged={ontologyStatus.reload}
               scrubAsk={scrubAsk}
+              handed={handed}
             />
           </div>
         </div>

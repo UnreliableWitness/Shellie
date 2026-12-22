@@ -12,6 +12,11 @@ import {
   type BrainPageType,
   type BrainSearchHit,
 } from '../../shared/brain';
+import {
+  REPOSITORY_PAGE_PATH,
+  REPOSITORY_TYPE,
+  RELATIONS,
+} from '../../shared/shelliePages';
 import { citedSources, localTarget } from './check';
 import { pageOrder, pageSummaryOrEmpty, pageTitle } from './indexPage';
 import { parsePage, readPages, splitFrontmatter, type WikiPage } from './pages';
@@ -50,6 +55,29 @@ export function pageType(
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg|bmp)$/i;
 
+const ROLES = new Set(['work', 'reference', 'sample']);
+
+/** A relation target as written (`wiki/<name>.md`, maybe with spaces, a leading ./ or a #anchor), or null. */
+function relationTarget(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim().replace(/#.*$/, '').trim().replace(/^\.\//, '');
+  return t || null;
+}
+
+/** The repository pages a front-matter value names, in the order written, each once, only those that exist. */
+function repositoryTargets(
+  value: unknown,
+  repoPages: Set<string>,
+  self: string,
+): string[] {
+  const out = new Set<string>();
+  for (const raw of Array.isArray(value) ? value : [value]) {
+    const t = relationTarget(raw);
+    if (t && t !== self && repoPages.has(t)) out.add(t);
+  }
+  return [...out];
+}
+
 /** The picture files a page links or embeds, repo-relative, in document order, each once. */
 function pagePictures(page: WikiPage): string[] {
   const out = new Set<string>();
@@ -73,7 +101,12 @@ export async function pageRows(brainDir: string): Promise<BrainPageRow[]> {
       if (!set) linkedFrom.set(rel, (set = new Set()));
       set.add(p.path);
     }
+  // A repository page by its type AND its path: either alone is not Shellie's page.
+  const isRepo = (p: WikiPage) =>
+    p.type === REPOSITORY_TYPE && REPOSITORY_PAGE_PATH.test(p.path);
+  const repoPages = new Set(pages.filter(isRepo).map((p) => p.path));
   const rows = pages.map((p): BrainPageRow => {
+    const repo = isRepo(p);
     const verified =
       p.verified && DAY.test(p.verified) ? p.verified.slice(0, 10) : null;
     const updated =
@@ -95,6 +128,21 @@ export async function pageRows(brainDir: string): Promise<BrainPageRow[]> {
       sources: citedSources(p),
       linkedFrom: [...(linkedFrom.get(p.path) ?? [])].sort(),
       pictures: pagePictures(p),
+      repositories: repo
+        ? []
+        : repositoryTargets(p.data?.livesInRepository, repoPages, p.path),
+      repository: repo
+        ? {
+            role: ROLES.has(String(p.data?.role))
+              ? (p.data!.role as 'work' | 'reference' | 'sample')
+              : null,
+            relations: RELATIONS.flatMap((kind) =>
+              repositoryTargets(p.data?.[kind], repoPages, p.path).map(
+                (to) => ({ kind, to }),
+              ),
+            ),
+          }
+        : null,
     };
   });
   const byPath = new Map(pages.map((p) => [p.path, p]));

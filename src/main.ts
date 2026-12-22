@@ -1604,6 +1604,7 @@ async function boot(): Promise<void> {
     });
     const brainRunner = new BrainJobRunner({
       ...brainRunDeps,
+      asleep: (id) => brains.get(id)?.archived ?? true,
       discard: async (id) => {
         await ontologyHooks.discard(id);
         await relateHooks.discard(id);
@@ -2070,8 +2071,19 @@ async function boot(): Promise<void> {
       setup: () => reportSources.setup(),
       // Each bot as its card shows it, read from the bot pages once per brain commit.
       bots: (brain) =>
-        botsHere(settings.get().bots, brain.connectionId, () =>
-          readBotPages(git, brain.path),
+        botsHere(
+          settings.get().bots,
+          brain.connectionId,
+          () => readBotPages(git, brain.path),
+          {
+            off: botStore.setup(brain.connectionId).off,
+            holdOf: (b) => {
+              const held = bots?.holdOfBot(brain.connectionId, b);
+              return held?.hold
+                ? { why: held.hold, reason: held.reason }
+                : null;
+            },
+          },
         ),
       recheckSetup: (id) => reportSources.recheck(id),
       commandsWait: async (repo, brainId, pages) => {
@@ -2737,6 +2749,7 @@ async function boot(): Promise<void> {
           ).catch((err) => console.error('[brain] lastDigestAt', err));
         },
         running: (id) => brainRunner.running(id),
+        newDay: () => brainRunner.resumeNewDay(),
         passes: brainPasses({
           running: (id) => brainRunner.running(id),
           picture: {
