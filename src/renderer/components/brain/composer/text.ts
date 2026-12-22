@@ -127,6 +127,7 @@ export type FileKind =
   | 'sheet'
   | 'drawio'
   | 'transcript'
+  | 'mail'
   | 'text'
   | 'picture'
   | 'other';
@@ -138,6 +139,7 @@ const KINDS: [RegExp, FileKind][] = [
   [/\.(xlsx?|csv)$/i, 'sheet'],
   [/\.drawio$/i, 'drawio'],
   [/\.vtt$/i, 'transcript'],
+  [/\.(eml|msg)$/i, 'mail'],
   [/\.(md|markdown|txt)$/i, 'text'],
   [/\.(png|jpe?g|gif|webp|svg)$/i, 'picture'],
 ];

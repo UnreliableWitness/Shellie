@@ -38,7 +38,7 @@ const WIKI_MIRROR = 'sources/wiki/';
 
 /** A source type in words: the type's own name, but for Shellie's note of a dream. */
 export const sourceTypeLabel = (type: SourceType): string =>
-  type === 'dream' ? 'Dream note' : type;
+  type === 'dream' ? 'Dream note' : type === 'mail' ? 'Mail' : type;
 
 /** The pages pinned on the front: the account and scope pages, then only the latest digest. */
 export function pinnedPages(rows: BrainPageRow[]): BrainPageRow[] {

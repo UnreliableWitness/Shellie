@@ -11,6 +11,7 @@ const BADGE: Record<FileKind, string> = {
   sheet: 'XLS',
   drawio: 'DIO',
   transcript: 'VTT',
+  mail: 'MAIL',
   text: 'TXT',
   picture: 'IMG',
   other: 'FILE',

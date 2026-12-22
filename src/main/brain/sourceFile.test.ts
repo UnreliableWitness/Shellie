@@ -70,6 +70,8 @@ describe('sourceFile', () => {
   it('guesses the content type', () => {
     expect(guessSourceType('a.vtt')).toBe('transcript');
     expect(guessSourceType('a.pptx')).toBe('deck');
+    expect(guessSourceType('a.eml')).toBe('mail');
+    expect(guessSourceType('A.MSG')).toBe('mail');
     expect(guessSourceType('a.pdf')).toBe('doc');
     expect(guessSourceType('A.DOCX')).toBe('doc');
     expect(guessSourceType('a.xyz')).toBe('doc');

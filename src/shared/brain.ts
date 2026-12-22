@@ -295,6 +295,7 @@ export const SourceTypeSchema = z.enum([
   'doc',
   'transcript',
   'note',
+  'mail',
   'task',
   'wiki-page',
   /** Shellie's own note of what a dream found; never added by a person. */

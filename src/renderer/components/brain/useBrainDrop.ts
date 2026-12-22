@@ -6,7 +6,13 @@ import { trackBrain } from './brainActions';
 
 /** The same rule as main's `guessSourceType`: by extension, not by content. */
 export const guessType = (name: string): SourceType =>
-  /\.vtt$/i.test(name) ? 'transcript' : /\.pptx$/i.test(name) ? 'deck' : 'doc';
+  /\.vtt$/i.test(name)
+    ? 'transcript'
+    : /\.pptx$/i.test(name)
+      ? 'deck'
+      : /\.(eml|msg)$/i.test(name)
+        ? 'mail'
+        : 'doc';
 
 /** The types a person can give a dropped file or pasted text. */
 export const SOURCE_TYPES: SourceType[] = [
@@ -15,6 +21,7 @@ export const SOURCE_TYPES: SourceType[] = [
   'transcript',
   'deck',
   'sow',
+  'mail',
 ];
 
 type PendingFile = BrainPendingFile;

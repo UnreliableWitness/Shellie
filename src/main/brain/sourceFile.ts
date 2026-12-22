@@ -77,6 +77,7 @@ export function guessSourceType(fileName: string): SourceType {
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.vtt')) return 'transcript';
   if (lower.endsWith('.pptx')) return 'deck';
+  if (lower.endsWith('.eml') || lower.endsWith('.msg')) return 'mail';
   return 'doc';
 }
 

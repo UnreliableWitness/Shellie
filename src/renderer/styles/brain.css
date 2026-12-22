@@ -500,6 +500,7 @@
   color: var(--warn);
 }
 .brain-chip-kind.is-transcript,
+.brain-chip-kind.is-mail,
 .brain-chip-kind.is-picture {
   background: var(--green-bg);
   color: var(--green);
