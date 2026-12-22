@@ -765,6 +765,7 @@ export async function runDecide({
       else prComment = await gh.comment(pr.number, body);
     };
     const checks = summarizeChecks(await gh.listCheckRuns(sha));
+    const files = await gh.listPullFiles(pr.number);
     const updateType = dependabotUpdateType(
       (await gh.listPullCommits(pr.number)).map((c) => c.commit?.message ?? ''),
       `${pr.title ?? ''}\n${pr.body ?? ''}`,
@@ -777,10 +778,8 @@ export async function runDecide({
       mode,
       ...(await ownerVerdict(gh, pr.number, trusted.owner, sha)),
       updateType,
-      ...(await (async (files) => ({
-        paths: classifyPaths(files),
-        staleBase: await staleBaseOf(gh, sha, files, config),
-      }))(await gh.listPullFiles(pr.number))),
+      paths: classifyPaths(files),
+      staleBase: await staleBaseOf(gh, sha, files, config),
     });
     summary(
       `Dependabot PR #${pr.number} (${updateType}): ${d.action}${d.reason ? ` (${d.reason})` : ''}${d.reasons ? `: ${d.reasons.join('; ')}` : ''}`,
