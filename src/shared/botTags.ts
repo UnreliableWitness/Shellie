@@ -53,6 +53,16 @@ export function hasTag(tags: string[], tag: string): boolean {
   return tags.some((t) => same(t, tag));
 }
 
+/** Whether the tags hold every one of `all` and none of `none`. */
+export function carriesTags(
+  tags: string[],
+  o: { all: string[]; none: string[] },
+): boolean {
+  return (
+    o.all.every((t) => hasTag(tags, t)) && !o.none.some((t) => hasTag(tags, t))
+  );
+}
+
 const without = (tags: string[], tag: string) =>
   tags.filter((t) => !same(t, tag));
 const withTag = (tags: string[], tag: string) =>

@@ -1,5 +1,6 @@
 import {
   BOT_TAGS,
+  carriesTags,
   hasTag,
   isClaimMark,
   KEEPER_TAGS,
@@ -266,12 +267,7 @@ export function githubMarks(
         sort: 'created',
         order: 'asc',
         // The search and the labels are two moments; a label may have landed or gone in between.
-        keep: both(
-          (i) =>
-            o.all.every((t) => hasTag(i.tags, t)) &&
-            !o.none.some((t) => hasTag(i.tags, t)),
-          notSkipped(skip),
-        ),
+        keep: both((i) => carriesTags(i.tags, o), notSkipped(skip)),
         want: TAGGED_MAX,
       });
     },

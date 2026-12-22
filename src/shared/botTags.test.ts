@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatTags,
+  carriesTags,
   hasTag,
   isClaimMark,
   KIND_CLAIMS,
@@ -146,5 +147,18 @@ describe('the Implementer’s tags', () => {
   it('knows its claim marks', () => {
     expect(KIND_CLAIMS).toContain('implementer-checking');
     expect(isClaimMark('implementer-checking-00c1a1', KIND_CLAIMS)).toBe(true);
+  });
+});
+
+describe('carriesTags', () => {
+  const o = { all: ['triaged', 'size-s'], none: ['implementer-checked'] };
+
+  it.each([
+    [['triaged', 'size-s'], true],
+    [[' Triaged', 'SIZE-S', 'other'], true],
+    [['triaged'], false],
+    [['triaged', 'size-s', 'Implementer-Checked'], false],
+  ])('%j: %s', (tags, expected) => {
+    expect(carriesTags(tags, o)).toBe(expected);
   });
 });

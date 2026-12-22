@@ -2087,6 +2087,14 @@ describe('AdoClient.taggedItems', () => {
     expect(items.map((i) => i.id)).toEqual([1]);
   });
 
+  // An empty answer would read as "nothing to do".
+  it('throws when the query fails', async () => {
+    server.route('POST', WIQL, { status: 500, body: {} });
+    await expect(client.taggedItems('Shellie', LOOK)).rejects.toBeInstanceOf(
+      AdoError,
+    );
+  });
+
   it('leaves out what the caller skips', async () => {
     found(raw(8, 'triaged; size-s'));
     await client.taggedItems('Shellie', LOOK, [7, 9]);
@@ -2101,6 +2109,8 @@ describe('AdoClient.projectIsPublic', () => {
     ['public', true],
     ['private', false],
     ['organization', false],
+    ['unchanged', null],
+    ['', null],
     [undefined, null],
   ])('reads visibility %s as %s', async (visibility, expected) => {
     server.route('GET', PROJECT, { body: { id: 'p', visibility } });

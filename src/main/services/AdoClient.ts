@@ -24,6 +24,7 @@ import { prWebUrl } from './azureRepos';
 import {
   BOT_TAGS,
   formatTags,
+  carriesTags,
   hasTag,
   KEEPER_TAGS,
   type KindTags,
@@ -442,13 +443,15 @@ export class AdoClient {
     return who;
   }
 
-  /** Whether anyone can see the project; null when the answer does not say. */
+  /** Whether anyone can see the project; null when the answer does not say, or says something new. */
   async projectIsPublic(project: string): Promise<boolean | null> {
     const data = await this.request<{ visibility?: unknown }>(
       `/_apis/projects/${encodeURIComponent(project)}?${API}`,
     );
-    return typeof data.visibility === 'string'
-      ? data.visibility === 'public'
+    if (data.visibility === 'public') return true;
+    // Only a visibility we know counts as not public.
+    return data.visibility === 'private' || data.visibility === 'organization'
+      ? false
       : null;
   }
 
@@ -997,11 +1000,7 @@ export class AdoClient {
     });
     const items = await this.botItems(project, ids.slice(0, TAGGED_MAX));
     // The query and the read are two moments; a tag may have landed or gone in between.
-    return items.filter(
-      (i) =>
-        o.all.every((t) => hasTag(i.tags, t)) &&
-        !o.none.some((t) => hasTag(i.tags, t)),
-    );
+    return items.filter((i) => carriesTags(i.tags, o));
   }
 
   /** Items a computer claimed and has not touched since `olderThanIso`: the longest untouched first, at most 20. */
