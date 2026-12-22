@@ -10,20 +10,22 @@ import { AZURE_DIR } from '../../../shared/brainAzure';
 import {
   isFolderHome,
   isKeeper,
-  joinLink,
+  linkOf,
   type ShareStep,
   parseRepoUrl,
   repoHomeOf,
-  repoJoinLink,
   sharedFactsOf,
   type Origin,
   type RepoAddress,
 } from '../../../shared/brainShare';
+import { githubRepoName } from '../../../shared/githubRepoName';
 import { azureOnly, type TrackerProvider } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { AdoClient } from '../../services/AdoClient';
 import { parseAzureReposRemote } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
+import { CannotCreateRepo } from '../../trackers/github/brainRepo';
+import { failureKind } from '../../trackers/TrackerError';
 import { PENDING } from '../bookPass';
 import { LEAVE_MESSAGE, SCRUB_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
@@ -83,6 +85,11 @@ export type ShareDeps = {
     organizationUrl: string,
     token: () => Promise<string>,
   ) => Pick<AdoClient, 'createRepository'>;
+  /** Makes the repo in a GitHub connection's project, and its board number; absent: such a project cannot be shared to. */
+  github?: (connectionId: string) => {
+    create(name: string): Promise<{ name: string; remoteUrl: string }>;
+    board: number | null;
+  };
   /** The GitHub CLI's accounts and the typed tokens, for a repo home; absent: only git as it is on the machine. */
   signIn?: RepoSignInDeps;
   /** Reads a pasted repo address; tests pass one that takes a local folder as the server. */
@@ -105,7 +112,7 @@ type ShareInput = {
   brainId: string;
   /** `repo`: a repo the person made themselves (GitHub or any git host), named by `repoUrl`. */
   home: 'customer' | 'company' | 'repo';
-  /** The name of the repo to create (the two Azure DevOps homes). */
+  /** The name of the repo to create (the `customer` and `company` homes). */
   repoName: string;
   /** The address of the existing, empty repo (the `repo` home). */
   repoUrl?: string;
@@ -122,7 +129,9 @@ export type ShareResult =
   /** With `afterSync`: the brain needs a /sync again, and none was queued. */
   | { status: 'changed' }
   /** Nothing on this machine opens the repo (the `repo` home): ask again with a token for `host`. */
-  | { status: 'needsToken'; host: string; tried: string[] };
+  | { status: 'needsToken'; host: string; tried: string[] }
+  /** This person cannot have the repo made in the GitHub project (`message` says why); nothing was changed. */
+  | { status: 'cannotCreate'; message: string };
 
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
@@ -188,6 +197,24 @@ const lastSyncDone = (
 };
 
 /**
+ * A GitHub connection's board number, for origin.json; null when it has none, or cannot be read: a share to another
+ * home needs nothing else from the project, and must not stop on it.
+ */
+function boardOf(
+  d: Pick<ShareDeps, 'github'>,
+  connectionId: string,
+): number | null {
+  try {
+    return d.github?.(connectionId).board ?? null;
+  } catch (e) {
+    console.warn(
+      `[brain] the project's board could not be read; the brain is shared without it (${failureKind(e)})`,
+    );
+    return null;
+  }
+}
+
+/**
  * Whether changes /sync has not seen must go through one before the share: then a `/sync` is queued, or waits already.
  * Null when there are none. With `afterSync` nothing is queued: a second paid /sync is the person's to ask for.
  */
@@ -228,7 +255,10 @@ export async function shareBrain(
   const b = d.brains.get(i.brainId);
   if (!b) throw new Error(`Unknown brain ${i.brainId}`);
   if (b.sharing) throw new Error('Already shared');
-  if (i.home === 'customer' && !azureOnly(d.connections.get(b.connectionId)))
+  const connection = d.connections.get(b.connectionId);
+  const onGithub = i.home === 'customer' && !azureOnly(connection);
+  const github = onGithub ? d.github?.(b.connectionId) : undefined;
+  if (onGithub && !github)
     throw new Error(
       'A GitHub project cannot hold a shared brain. Share it through a repo you made instead.',
     );
@@ -240,9 +270,14 @@ export async function shareBrain(
     );
   if (own && parseAzureReposRemote(own.remoteUrl))
     throw new Error(
-      'For a repo in Azure DevOps, choose the customer project or the company brain home instead',
+      'For a repo in Azure DevOps, choose "With the project" or "Company brain home" instead',
     );
-  const repoName = own ? own.name : i.repoName.trim();
+  // As GitHub will name it: the name said back to the person must be the repo's.
+  const repoName = own
+    ? own.name
+    : github
+      ? githubRepoName(i.repoName)
+      : i.repoName.trim();
   if (!repoName) throw new Error('Enter a repo name');
   const dir = b.path;
   if (d.runner.running(b.id)) throw new Error(BUSY);
@@ -253,7 +288,10 @@ export async function shareBrain(
   let opened: FoundSignIn | null = null;
   if (own) {
     step('opening');
-    const found = await findSignIn(d.signIn, d.git, dir, own, i.repoToken);
+    // One that may write: git opens for a reader too, and only the sign-in recorded here sends the brain.
+    const found = await findSignIn(d.signIn, d.git, dir, own, i.repoToken, {
+      write: true,
+    });
     if (found.needsToken)
       return { status: 'needsToken', host: own.host, tried: found.tried };
     if (found.heads.trim())
@@ -274,7 +312,6 @@ export async function shareBrain(
       'This brain folder already has a git remote named origin; remove it first',
     );
 
-  const connection = d.connections.get(b.connectionId);
   const company = i.home === 'company' ? d.home.get() : null;
   if (i.home === 'company' && !company)
     throw new Error('Set up the company brain home first');
@@ -293,18 +330,48 @@ export async function shareBrain(
         };
   const installId = await d.installId();
   const person = connection.user ?? 'Shellie';
+  // The project's board, whichever home the brain gets: it says which project the brain is of.
+  const board = azureOnly(connection) ? null : boardOf(d, b.connectionId);
 
   if (!own) step('creating');
-  const repo = own
-    ? { id: '', remoteUrl: own.remoteUrl }
-    : await (d.ado ?? realAdo)(
-        home.organizationUrl,
-        home.token,
-      ).createRepository(home.project, repoName);
+  let repo: { id: string; remoteUrl: string };
+  /** Where the brain lives, as recorded: the repo's name for a GitHub project, which has no project to hold repos. */
+  let homeProject = home.project;
+  if (own) repo = { id: '', remoteUrl: own.remoteUrl };
+  else if (github) {
+    try {
+      const made = await github.create(repoName);
+      repo = { id: '', remoteUrl: made.remoteUrl };
+      homeProject = made.name;
+    } catch (e) {
+      // Nothing was made or changed, and the person can still share another way: an answer, not a failure.
+      if (e instanceof CannotCreateRepo)
+        return { status: 'cannotCreate', message: e.message };
+      throw e;
+    }
+  } else
+    repo = await (d.ado ?? realAdo)(
+      home.organizationUrl,
+      home.token,
+    ).createRepository(home.project, repoName);
 
   const nothingShared = own
     ? 'Nothing was shared.'
-    : `Nothing was shared; the empty repo ${repoName} can be deleted in Azure DevOps.`;
+    : `Nothing was shared; the empty repo ${repoName} can be deleted ${github ? 'on GitHub' : 'in Azure DevOps'}.`;
+  const sharing: BrainSharing = {
+    home: i.home,
+    remoteUrl: repo.remoteUrl,
+    repositoryId: repo.id,
+    homeOrganizationUrl: home.organizationUrl,
+    homeProject,
+    // Null too: git as it is on the machine opened it, and a project's token must not take its place.
+    ...(opened ? { signIn: opened.signIn } : {}),
+    joinedAt: now.toISOString(),
+    lastPullAt: null,
+    lastPushAt: null,
+    status: 'pending',
+    heldFile: null,
+  };
   await withBrainLock(
     dir,
     () =>
@@ -324,24 +391,12 @@ export async function shareBrain(
               name: b.name,
               keeper: { installId, name: person },
               sharedAt: now.toISOString(),
+              ...(board === null ? {} : { board }),
             },
             { scanned, now },
           );
           await git.run(dir, ['remote', 'add', 'origin', repo.remoteUrl]);
           remoteAdded = true;
-          const sharing: BrainSharing = {
-            home: i.home,
-            remoteUrl: repo.remoteUrl,
-            repositoryId: repo.id,
-            homeOrganizationUrl: home.organizationUrl,
-            homeProject: home.project,
-            ...(opened?.signIn ? { signIn: opened.signIn } : {}),
-            joinedAt: now.toISOString(),
-            lastPullAt: null,
-            lastPushAt: null,
-            status: 'pending',
-            heldFile: null,
-          };
           // Recorded before the push: git signs in by the brain's home (connectionIdForBrain), the brain home's token
           // for the company home. The brain lock keeps BrainSync's pulls out meanwhile.
           if (opened?.signIn?.kind === 'token' && i.repoToken)
@@ -388,16 +443,8 @@ export async function shareBrain(
       },
     },
   );
-  return {
-    status: 'shared',
-    joinLink: own
-      ? repoJoinLink(own.remoteUrl)
-      : joinLink({
-          organizationUrl: home.organizationUrl,
-          project: home.project,
-          repositoryId: repo.id,
-        }),
-  };
+  // Never null: only a Teams folder has no link, and that is shared elsewhere.
+  return { status: 'shared', joinLink: linkOf(sharing) as string };
 }
 
 export const restoreFailed = (e: unknown) =>

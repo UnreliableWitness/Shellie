@@ -1,10 +1,9 @@
 # PR poller of the agentic SDLC (docs/superpowers/specs/2026-10-26-agentic-sdlc-design.md, docs/agents.md).
 #   review       read-only review of each new head commit of an agent PR (App token in a file, never in the environment)
-#   decide       no LLM: bookkeeping for merged/closed PRs, update-branch, merge (full mode only), or one fix task
-#   fix          the fix agent on the PR branch: Claude subscription token only, no GitHub token on the machine
-#   publish-fix  a fresh machine with the App token: checks the fix and fast-forwards the PR branch
-#   verify       the verifier on a held agent PR's head: Claude subscription token only, no GitHub token on the machine
-#   publish-verify  a fresh machine with the App token: stores the verdict in the PR's state and posts it
+#   decide       no LLM: bookkeeping for merged/closed PRs, update-branch, merge (full mode only), and fix and verify
+#                tasks, which it starts as runs of agents-pr-task.yml (one per PR, maxParallelPrTasks at once)
+# The fix and verify agents run in agents-pr-task.yml, outside this workflow's concurrency group, so a fix on one PR
+# no longer holds up the merges and fixes of the others.
 # Runs on the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN). Never add an ANTHROPIC_API_KEY.
 name: Agents · PR
 on:
@@ -82,9 +81,6 @@ jobs:
     permissions:
       contents: read
       actions: write
-    outputs:
-      pr: ${{ steps.decide.outputs.pr }}
-      verify_pr: ${{ steps.decide.outputs.verify_pr }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -116,18 +112,33 @@ jobs:
           AGENTS_ACTIONS_TOKEN_FILE: ${{ runner.temp }}/agents-actions-token
           AGENTS_WORK: ${{ runner.temp }}/agents
         run: node tools/agents/pr.mjs decide
-      - if: steps.decide.outputs.pr != ''
+      - if: steps.decide.outputs.tasks != '' && steps.decide.outputs.tasks != '[]'
         uses: actions/upload-artifact@v7
         with:
-          name: fix-task
-          path: ${{ runner.temp }}/agents/fix-task.json
+          name: pr-tasks
+          path: ${{ runner.temp }}/agents/tasks/
           retention-days: 7
-      - if: steps.decide.outputs.verify_pr != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: verify-task
-          path: ${{ runner.temp }}/agents/verify-task.json
-          retention-days: 7
+      # one run of agents-pr-task.yml per task; it takes its task file from this run's pr-tasks artifact
+      - name: Start the fix and verify runs
+        if: steps.decide.outputs.tasks != '' && steps.decide.outputs.tasks != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TASKS: ${{ steps.decide.outputs.tasks }}
+          REF: ${{ github.event.repository.default_branch }}
+        # every task is started even when one fails; a task whose run never shows up is handed out again by a later
+        # poll (pr-decide.mjs taskRunState), and this step goes red so the failure is seen
+        run: |
+          failed=0
+          while read -r t; do
+            kind=$(jq -r .kind <<<"$t")
+            pr=$(jq -r .pr <<<"$t")
+            if ! gh workflow run agents-pr-task.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" \
+              -f kind="$kind" -f pr="$pr" -f tasks_run="$GITHUB_RUN_ID"; then
+              echo "::error::could not start the $kind run for PR #$pr"
+              failed=1
+            fi
+          done < <(jq -c '.[]' <<<"$TASKS")
+          exit "$failed"
       # the board and the implementer start only when decide changed what they show or take
       - name: Sync the board
         if: always() && steps.decide.outputs.board == 'true'
@@ -148,176 +159,3 @@ jobs:
         run: |
           echo "::error::Handling failed for $FAILED PR(s) or issue(s); see the run summary"
           exit 1
-
-  fix:
-    needs: decide
-    if: always() && needs.decide.outputs.pr != ''
-    runs-on: macos-latest
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }} # never a PR's code, whatever the event
-          fetch-depth: 0
-          persist-credentials: false # no GitHub token on this machine
-      # no npm cache here: untrusted code runs on this machine, and it must not write a cache other jobs restore
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm install -g @anthropic-ai/claude-code@2.1.310
-      - uses: actions/download-artifact@v8
-        with:
-          name: fix-task
-          path: ${{ runner.temp }}/agents
-      - name: Fix
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          AGENTS_WORK: ${{ runner.temp }}/agents
-        run: node tools/agents/pr.mjs run
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: fix-result
-          path: |
-            ${{ runner.temp }}/agents/result.json
-            ${{ runner.temp }}/agents/branch.bundle
-          if-no-files-found: ignore
-          retention-days: 7
-
-  publish-fix:
-    needs: [decide, fix]
-    if: always() && needs.decide.outputs.pr != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # actions: write to start the board sync and the implementer when the fixer gave up (no agent runs here)
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }} # never a PR's code, whatever the event
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.AGENTS_APP_ID }}
-          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
-      - name: Hand the App token to the script in a file
-        env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
-        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
-      - uses: actions/download-artifact@v8
-        with:
-          name: fix-task
-          path: ${{ runner.temp }}/agents
-      - uses: actions/download-artifact@v8
-        continue-on-error: true # missing when the fix job died
-        with:
-          name: fix-result
-          path: ${{ runner.temp }}/agents/result
-      - id: publish
-        name: Check and publish the fix
-        env:
-          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
-          AGENTS_WORK: ${{ runner.temp }}/agents
-        run: node tools/agents/pr.mjs publish
-      - name: Sync the board
-        if: always() && steps.publish.outputs.board == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run agents-project.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
-      - name: Start the implementer
-        if: always() && steps.publish.outputs.implement == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run agents-implement.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
-
-  verify:
-    needs: decide
-    if: always() && needs.decide.outputs.verify_pr != ''
-    runs-on: macos-latest
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }} # the verifier's own instructions and helper come from main
-          fetch-depth: 0 # the verifier diffs against origin/main and checks out the PR head by its sha
-          persist-credentials: false # no GitHub token on this machine
-      # verify.mjs checks the PR head out by sha without fetching. Branches of this repo come with fetch-depth 0; this
-      # also fetches the PR's own ref (the repository is public, no token needed). The number comes from the decide job.
-      - name: Fetch the PR head
-        env:
-          PR: ${{ needs.decide.outputs.verify_pr }}
-        run: git fetch origin "refs/pull/${PR}/head" || echo "::warning::could not fetch the PR ref; relying on the branch fetch"
-      # no npm cache here: untrusted code runs on this machine, and it must not write a cache other jobs restore
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      # npm ci runs on main's checkout, before verify.mjs detaches to the PR head. A verifiable PR cannot have changed
-      # package.json or package-lock.json (always-owner files, so it never reaches the verifier): no second install.
-      - run: npm ci
-      - run: npm install -g @anthropic-ai/claude-code@2.1.310
-      - uses: actions/download-artifact@v8
-        with:
-          name: verify-task
-          path: ${{ runner.temp }}/agents
-      - name: Verify
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          AGENTS_WORK: ${{ runner.temp }}/agents
-        run: node tools/agents/verify.mjs run
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: verify-result
-          path: ${{ runner.temp }}/agents/verify-result.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  publish-verify:
-    needs: [decide, verify]
-    if: always() && needs.decide.outputs.verify_pr != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }} # never a PR's code, whatever the event
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.AGENTS_APP_ID }}
-          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
-      - name: Hand the App token to the script in a file
-        env:
-          TOKEN: ${{ steps.app-token.outputs.token }}
-        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
-      - uses: actions/download-artifact@v8
-        with:
-          name: verify-task
-          path: ${{ runner.temp }}/agents
-      - uses: actions/download-artifact@v8
-        continue-on-error: true # missing when the verify job died
-        with:
-          name: verify-result
-          path: ${{ runner.temp }}/agents/result
-      - name: Store and post the verdict
-        env:
-          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
-          AGENTS_WORK: ${{ runner.temp }}/agents
-        run: node tools/agents/verify.mjs publish

@@ -212,6 +212,11 @@ export const OriginSchema = z.object({
   name: z.string(),
   keeper: z.object({ installId: z.string(), name: z.string() }),
   sharedAt: z.string(),
+  /**
+   * The GitHub project's board number. A board that cannot be used is left out rather than refusing the file: the
+   * brain is read without it, and older Shellies ignore the key.
+   */
+  board: z.number().int().positive().optional().catch(undefined),
 });
 export type Origin = z.infer<typeof OriginSchema>;
 
@@ -349,6 +354,86 @@ export function parseRepoUrl(text: string): RepoAddress | null {
 /** The join link of a brain shared in a repo of the person's own: `shellie://join?url=<address>`. */
 export const repoJoinLink = (remoteUrl: string): string =>
   `${JOIN_PREFIX}url=${encodeURIComponent(remoteUrl)}`;
+
+/**
+ * The kind of host a git address is on, for telemetry, which gets no address. Any form git takes, also with a user in
+ * it, which Azure DevOps puts in the addresses it hands out.
+ */
+export function hostKind(remoteUrl: string): 'azure' | 'github' | 'other' {
+  const t = remoteUrl.trim();
+  let host = /^[^/@:]+@([^/:]+):/.exec(t)?.[1];
+  if (!host)
+    try {
+      host = new URL(t).hostname;
+    } catch {
+      return 'other';
+    }
+  const h = host.toLowerCase();
+  if (/(^|\.)dev\.azure\.com$|\.visualstudio\.com$/.test(h)) return 'azure';
+  return /^(ssh\.)?github\.com$/.test(h) ? 'github' : 'other';
+}
+
+/** An https address on github.com itself. */
+export const isGithubUrl = (url: string): boolean =>
+  /^https:\/\/github\.com\//i.test(url);
+
+/** Whether the brain lives with a GitHub project: its `customer` home, on github.com rather than Azure DevOps. */
+export const sharedOnGithub = (s: BrainSharing): boolean =>
+  s.home === 'customer' && isGithubUrl(s.homeOrganizationUrl);
+
+/**
+ * Who can open the brain a project's repo would hold, without being given access: `everyone` of the organization or
+ * project named; `unknown`: of the owner named ('' when not known) it could not be read; `invited`: nobody.
+ */
+export type BrainReaders =
+  | { everyone: string }
+  | { unknown: string }
+  | { invited: true };
+
+/** A team or person of a GitHub project's repos, to give access to its brain. */
+export type AccessRow = {
+  /** `team:<org>/<slug>` or `user:<login>`. */
+  id: string;
+  kind: 'team' | 'person';
+  name: string;
+  /** Names of the project's repos they may write in, and only read. */
+  writes: string[];
+  reads: string[];
+  /**
+   * On the brain's repo now; null: nothing, or GitHub did not say. A person's counts what the organization or a team
+   * gives them; a team's is its own.
+   */
+  has: 'write' | 'read' | 'invited' | null;
+};
+
+/**
+ * `pageUrl`: GitHub's own page of who has access to the brain's repo. `partial`: GitHub did not show the people or the
+ * teams of every repo of the project, so someone may be missing.
+ */
+export type AccessList =
+  | { status: 'ok'; rows: AccessRow[]; partial: boolean; pageUrl: string }
+  | { status: 'noRepos'; pageUrl: string }
+  | { status: 'cannotList'; pageUrl: string };
+
+/** How giving one of them access went; `invited`: they have to accept on GitHub first. */
+export type AccessGiven =
+  | { id: string; ok: true; invited: boolean }
+  | { id: string; ok: false; message: string };
+
+/**
+ * The join link of a shared brain, whatever its home: by address for a repo of the person's own and for GitHub, which
+ * an Azure DevOps link cannot name; by id in Azure DevOps. Null for a Teams folder: the colleague finds it in Teams.
+ */
+export function linkOf(sharing: BrainSharing): string | null {
+  if (isFolderHome(sharing)) return null;
+  if (sharing.home === 'repo' || sharedOnGithub(sharing))
+    return repoJoinLink(sharing.remoteUrl);
+  return joinLink({
+    organizationUrl: sharing.homeOrganizationUrl,
+    project: sharing.homeProject,
+    repositoryId: sharing.repositoryId,
+  });
+}
 
 /** The repo a `shellie://join?url=…` link names, or the repo of an address pasted as it is; null for anything else. */
 export function parseRepoJoin(
@@ -503,7 +588,7 @@ export type DiscoveredBrain = {
   joinLink: string;
 };
 
-/** Where a share is: opening the repo, checking the brain, creating the repo (Azure DevOps), uploading. */
+/** Where a share is: opening the repo, checking the brain, creating the repo (the project's or the company's), uploading. */
 export type ShareStep = 'opening' | 'checking' | 'creating' | 'uploading';
 
 /** A brain folder found in OneDrive or picked by hand. */

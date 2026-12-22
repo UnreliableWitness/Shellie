@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from './config.mjs';
 import {
+  baseIsStale,
   decideDependabot,
   decidePr,
   dependabotUpdateType,
   mainState,
   ownerStepped,
   prBookkeeping,
+  runningTask,
+  taskRunState,
+  taskRunTitle,
 } from './pr-decide.mjs';
 
 const sha = 'h1';
@@ -52,7 +56,7 @@ const input = (
     ownerOnlyTests: [] as string[],
   },
   lines: 40,
-  behindMain: false,
+  staleBase: false,
   ownerChangesRequested: false,
   now: new Date('2026-10-26T12:00:00Z'),
   ...over,
@@ -266,13 +270,135 @@ describe('prBookkeeping', () => {
   });
 });
 
+describe('baseIsStale', () => {
+  const base = {
+    behindBy: 2,
+    mainFiles: ['src/b.ts'],
+    mainFilesComplete: true,
+    prFiles: ['src/a.ts'],
+    maxBehind: 30,
+  };
+  it('is fresh when main is not ahead', () => {
+    expect(baseIsStale({ ...base, behindBy: 0, mainFiles: ['src/a.ts'] })).toBe(
+      false,
+    );
+  });
+  it('is fresh when main changed only files the PR does not touch', () => {
+    expect(baseIsStale(base)).toBe(false);
+  });
+  it('is stale when main changed a file the PR changes too', () => {
+    expect(baseIsStale({ ...base, mainFiles: ['src/b.ts', 'src/a.ts'] })).toBe(
+      true,
+    );
+  });
+  it('is stale when main changed how everything builds', () => {
+    for (const f of [
+      'package.json',
+      'package-lock.json',
+      'tsconfig.json',
+      'vitest.config.ts',
+      'vite.main.config.mts',
+      'forge.config.mts',
+      '.github/workflows/ci.yml',
+      '.oxlintrc.json',
+      '.oxfmtrc.json',
+      'tsconfig.node.json',
+      '.nvmrc',
+      'scripts/fix-node-pty-perms.mjs',
+      'src/renderer/test-setup.ts',
+      'src/main/ipc/handlersHarness.ts',
+    ])
+      expect(baseIsStale({ ...base, mainFiles: [f] }), f).toBe(true);
+    expect(baseIsStale({ ...base, mainFiles: ['src/package.json'] })).toBe(
+      false,
+    );
+  });
+  it('is stale when main is too far ahead or GitHub cut the file list off', () => {
+    expect(baseIsStale({ ...base, behindBy: 31 })).toBe(true);
+    expect(baseIsStale({ ...base, behindBy: 30 })).toBe(false);
+    expect(baseIsStale({ ...base, mainFilesComplete: false })).toBe(true);
+  });
+});
+
+describe('taskRunState', () => {
+  const now = new Date('2026-12-22T12:00:00Z');
+  const mark = (minutes: number, from?: string) => ({
+    sha: 'a',
+    at: new Date(now.getTime() - minutes * 60000).toISOString(),
+    ...(from && { from }),
+  });
+  const title = taskRunTitle('fix', 9, '5');
+  it('finds the run by the title decide gave it', () => {
+    expect(title).toBe('Agents · fix PR 9 from 5');
+    expect(
+      taskRunState(
+        mark(30, '5'),
+        'fix',
+        9,
+        [{ display_title: title, status: 'queued' }],
+        now,
+      ),
+    ).toBe('running');
+    expect(
+      taskRunState(
+        mark(30, '5'),
+        'fix',
+        9,
+        [{ display_title: title, status: 'completed' }],
+        now,
+      ),
+    ).toBe('ended');
+  });
+  it('says a run never started only after the grace time', () => {
+    expect(taskRunState(mark(21, '5'), 'fix', 9, [], now)).toBe('not-started');
+    expect(taskRunState(mark(19, '5'), 'fix', 9, [], now)).toBe('unknown');
+    // another PR's or kind's run does not count
+    expect(
+      taskRunState(
+        mark(21, '5'),
+        'fix',
+        9,
+        [
+          { display_title: taskRunTitle('verify', 9, '5'), status: 'queued' },
+          { display_title: taskRunTitle('fix', 10, '5'), status: 'queued' },
+        ],
+        now,
+      ),
+    ).toBe('not-started');
+  });
+  it('knows nothing without a decide run id or the run list', () => {
+    expect(taskRunState(mark(60), 'fix', 9, [], now)).toBe('unknown');
+    expect(taskRunState(mark(60, '5'), 'fix', 9, null, now)).toBe('unknown');
+  });
+});
+
+describe('runningTask', () => {
+  const now = new Date('2026-12-22T12:00:00Z');
+  const ago = (h: number) =>
+    new Date(now.getTime() - h * 3600000).toISOString();
+  it('names the run a PR waits for, until it is lost after three hours', () => {
+    expect(runningTask({ fixRunning: { sha: 'a', at: ago(1) } }, now)).toBe(
+      'fix',
+    );
+    expect(
+      runningTask({ verifyRunning: { sha: 'a', at: ago(2.9) } }, now),
+    ).toBe('verify');
+    expect(
+      runningTask({ fixRunning: { sha: 'a', at: ago(3) } }, now),
+    ).toBeNull();
+    expect(runningTask({ fixRunning: { sha: 'a', at: 'x' } }, now)).toBeNull();
+    expect(runningTask({}, now)).toBeNull();
+    expect(runningTask(null, now)).toBeNull();
+  });
+});
+
 describe('decidePr: review fixes', () => {
   it('updates a branch that is behind main only when it could otherwise merge', () => {
-    expect(decidePr(input({ behindMain: true }) as never).action).toBe(
+    expect(decidePr(input({ staleBase: true }) as never).action).toBe(
       'update-branch',
     );
     const feature = { labels: labels('agent-pr', 'kind:feature', 'risk:high') };
-    expect(decidePr(input({ behindMain: true }, feature) as never).action).toBe(
+    expect(decidePr(input({ staleBase: true }, feature) as never).action).toBe(
       'awaits-owner',
     );
   });
@@ -515,7 +641,7 @@ describe('decideDependabot', () => {
     ownerChangesRequested: false,
     updateType: 'minor',
     paths: { denied: [] as string[] },
-    behindMain: false,
+    staleBase: false,
     ...over,
   });
 
@@ -600,7 +726,7 @@ describe('decideDependabot', () => {
     expect(
       decideDependabot(dep({}, { mergeable_state: 'dirty' }) as never).reason,
     ).toBe('dependabot-rebases');
-    expect(decideDependabot(dep({ behindMain: true }) as never).action).toBe(
+    expect(decideDependabot(dep({ staleBase: true }) as never).action).toBe(
       'update-branch',
     );
   });
@@ -812,7 +938,7 @@ describe('decidePr: the verifier and the silent-merge timer', () => {
         reason: 'verified',
       });
       expect(
-        withVerifier('live', result('pass'), { behindMain: true }).action,
+        withVerifier('live', result('pass'), { staleBase: true }).action,
       ).toBe('update-branch');
       expect(
         withVerifier('live', result('pass'), { mainGreen: false }),
@@ -928,7 +1054,7 @@ describe('decidePr: the verifier and the silent-merge timer', () => {
         'merge',
       );
       expect(
-        withVerifier('live', { ...unsure, ...timer(49) }, { behindMain: true })
+        withVerifier('live', { ...unsure, ...timer(49) }, { staleBase: true })
           .action,
       ).toBe('update-branch');
       expect(

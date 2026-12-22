@@ -35,6 +35,7 @@ function fake(
     labels?: string[];
     prOver?: Record<string, unknown>;
     issueLabels?: string[];
+    failedPart?: boolean;
   } = {},
 ) {
   let nextId = 5000;
@@ -149,16 +150,26 @@ function fake(
     async listIssuesByLabel(label: string) {
       return issue.labels.some((l) => l.name === label) ? [issue] : [];
     },
+    // runs of agents-pr-task.yml, newest first
+    taskRuns: [] as { display_title: string; status: string }[],
+    async listTaskRuns() {
+      return gh.taskRuns;
+    },
     async getIssue(n: number) {
       return n === issue.number ? issue : null;
     },
     behindBy: 0,
     // commits that main contains: comparing main with one of them says it is 0 ahead
     onMain: ['main9', 'mainhead'] as string[],
-    async compare(_base: string, head: string) {
+    // what main changed since a PR's merge base (compare(head, 'main')); by default a file the PR changes too
+    mainFiles: ['src/a.ts'] as string[],
+    async compare(base: string, head: string) {
       return {
         behind_by: gh.behindBy,
         ahead_by: gh.onMain.includes(head) ? 0 : 1,
+        ...(head === 'main' && {
+          files: gh.mainFiles.map((filename) => ({ filename })),
+        }),
       };
     },
     async deleteBranch(ref: string) {
@@ -196,19 +207,31 @@ function fake(
       return pulls.find((p) => p.number === n) ?? pr;
     },
     async listCheckRuns() {
-      return REQUIRED.map((name, i) => ({
-        id: 100 + i,
-        name,
-        status: o.conclusion === 'pending' ? 'in_progress' : 'completed',
-        conclusion:
-          name === 'test (windows-latest)' && o.conclusion === 'failure'
-            ? 'failure'
-            : o.conclusion === 'pending'
-              ? null
-              : 'success',
-        started_at: '2026-10-26T11:00:00Z',
-        html_url: `https://github.com/o/r/actions/runs/777/job/${100 + i}`,
-      }));
+      const parts = o.failedPart
+        ? [1, 2].map((n) => ({
+            id: 200 + n,
+            name: `test (windows-latest, part ${n}/6)`,
+            status: 'completed',
+            conclusion: n === 2 ? 'failure' : 'success',
+            html_url: `https://github.com/o/r/actions/runs/777/job/${200 + n}`,
+          }))
+        : [];
+      return [
+        ...parts,
+        ...REQUIRED.map((name, i) => ({
+          id: 100 + i,
+          name,
+          status: o.conclusion === 'pending' ? 'in_progress' : 'completed',
+          conclusion:
+            name === 'test (windows-latest)' && o.conclusion === 'failure'
+              ? 'failure'
+              : o.conclusion === 'pending'
+                ? null
+                : 'success',
+          started_at: '2026-10-26T11:00:00Z',
+          html_url: `https://github.com/o/r/actions/runs/777/job/${100 + i}`,
+        })),
+      ];
     },
     mainRunAttempt: 1,
     async mainSha() {
@@ -275,7 +298,7 @@ const opts = (gh: ReturnType<typeof fake>, mode = 'full') => ({
   now,
   summary: () => {},
 });
-const NOTHING = { fix: null, verify: null };
+const NOTHING = { fixes: [], verifies: [] };
 const statusOf = (gh: ReturnType<typeof fake>, n: number) =>
   parseStatus(
     [...gh.comments[n]]
@@ -309,6 +332,32 @@ describe('runDecide', () => {
       failures: 0,
       startImplement: true,
     });
+  });
+
+  it('starts the implementer when a PR is parked the first time, not when it is told again', async () => {
+    const feature = ['agent-pr', 'kind:feature', 'risk:high'];
+    const gh = fake({
+      verdict: 'approve',
+      conclusion: 'success',
+      labels: feature,
+    });
+    expect(await runDecide(opts(gh) as never)).toMatchObject({
+      startImplement: true,
+    });
+    gh.pr.head.sha = 'h2';
+    const c = gh.comments[9][0];
+    c.body = renderStatus(
+      {
+        ...parseStatus(c.body),
+        reviews: { h2: { verdict: 'approve', items: [] } },
+      },
+      'x',
+    );
+    const r = await runDecide(opts(gh) as never);
+    expect(
+      gh.writes.filter((w) => w === 'label #9 +agent:awaits-owner'),
+    ).toHaveLength(2);
+    expect(r).toMatchObject({ startImplement: false });
   });
 
   it('does not start the implementer when no agent PR merged, closed or was parked', async () => {
@@ -375,7 +424,9 @@ describe('runDecide', () => {
       items: [finding],
       conclusion: 'failure',
     });
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task).toMatchObject({
       pr: 9,
       issue: 4,
@@ -395,7 +446,26 @@ describe('runDecide', () => {
     expect(statusOf(gh, 9)).toMatchObject({
       fixRounds: 1,
       lastSeenAt: now.toISOString(),
+      fixRunning: { sha: 'h1', at: now.toISOString() },
     });
+  });
+
+  it('hands the fixer the log of the failed part, not of the job that sums the parts up', async () => {
+    const gh = fake({
+      verdict: 'changes',
+      items: [finding],
+      conclusion: 'failure',
+      failedPart: true,
+    });
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
+    expect(task!.ciFailures).toEqual([
+      {
+        job: 'test (windows-latest, part 2/6)',
+        logTail: expect.stringContaining('log of job 202'),
+      },
+    ]);
   });
 
   it("passes the owner's new PR comments to the fixer, not strangers'", async () => {
@@ -414,7 +484,9 @@ describe('runDecide', () => {
         created_at: '2026-10-26T11:31:00Z',
       },
     ];
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task!.comments).toEqual([
       { author: 'UnreliableWitness', body: 'please rename it' },
     ]);
@@ -525,10 +597,11 @@ const pubOpts = (
   gh: ReturnType<typeof fake>,
   result: unknown,
   git: unknown,
+  task: Record<string, unknown> = {},
 ) => ({
   gh,
   config: parseConfig(''),
-  task: fixTask,
+  task: { ...fixTask, ...task },
   result,
   git,
   now,
@@ -547,6 +620,77 @@ describe('buildFixPrompt', () => {
 });
 
 describe('runPublishFix', () => {
+  const marked = (
+    gh: ReturnType<typeof fake>,
+    mark: Record<string, unknown>,
+  ) => {
+    const c = gh.comments[9][0];
+    c.body = renderStatus({ ...parseStatus(c.body), fixRunning: mark }, 'x');
+  };
+  it('leaves a mark of a later task on the PR alone', async () => {
+    const gh = fake({ verdict: 'changes', items: [finding] });
+    marked(gh, { sha: 'h1', at: '2026-10-26T12:30:00.000Z' });
+    await runPublishFix(
+      pubOpts(gh, fixed, fixGit().git, {
+        markedAt: '2026-10-26T09:00:00.000Z',
+      }) as never,
+    );
+    expect(parseStatus(gh.comments[9][0].body).fixRunning).toEqual({
+      sha: 'h1',
+      at: '2026-10-26T12:30:00.000Z',
+    });
+  });
+  it('takes the mark off when the fix comment cannot be posted', async () => {
+    const gh = fake({ verdict: 'changes', items: [finding] });
+    marked(gh, { sha: 'h1', at: now.toISOString() });
+    gh.comment = async () => {
+      throw new Error('HTTP 502');
+    };
+    const lines: string[] = [];
+    await runPublishFix({
+      ...pubOpts(gh, fixed, fixGit().git),
+      summary: (l: string) => lines.push(l),
+    } as never);
+    expect(parseStatus(gh.comments[9][0].body).fixRunning).toBeUndefined();
+    expect(lines.join('\n')).toContain('the fix comment could not be posted');
+  });
+  it("records a usage-limit pause in the task runs' own block, not the poller's", async () => {
+    const gh = fake();
+    await runPublishFix(
+      pubOpts(
+        gh,
+        { agent: { ok: false, tokens: 0, limited: true, error: 'limit' } },
+        fixGit().git,
+      ) as never,
+    );
+    const blocks = (gh.comments[900] ?? []).map((c) => parseStatus(c.body));
+    expect(blocks.map((b) => b?.poller)).toEqual(['pr-task']);
+  });
+
+  it('takes the running mark off in every way out', async () => {
+    for (const [result, git] of [
+      [fixed, fixGit().git],
+      [fixed, fixGit({ isAncestor: async () => false }).git],
+      [null, fixGit().git],
+      [
+        { agent: { ok: true, output: { status: 'blocked', reason: 'r' } } },
+        fixGit().git,
+      ],
+    ] as const) {
+      const gh = fake({ verdict: 'changes', items: [finding] });
+      const c = gh.comments[9][0];
+      c.body = renderStatus(
+        {
+          ...parseStatus(c.body),
+          fixRunning: { sha: 'h1', at: now.toISOString() },
+        },
+        'x',
+      );
+      await runPublishFix(pubOpts(gh, result, git) as never);
+      expect(parseStatus(gh.comments[9][0].body).fixRunning).toBeUndefined();
+    }
+  });
+
   it('fast-forwards the PR branch without force and says what was fixed', async () => {
     const gh = fake({ verdict: 'changes', items: [finding] });
     const { git, pushes } = fixGit();
@@ -669,6 +813,21 @@ describe('runDecide: review fixes', () => {
     expect(gh.writes).toContain('update-branch #9');
     expect(gh.writes.filter((w) => w.startsWith('merge'))).toEqual([]);
   });
+  it('merges a branch that is behind main when main touched none of its files', async () => {
+    const gh = fake({ verdict: 'approve', conclusion: 'success' });
+    gh.behindBy = 3;
+    gh.mainFiles = ['src/b.ts', 'docs/changes/other.md'];
+    await runDecide(opts(gh) as never);
+    expect(gh.writes).toContain('merge #9 h1');
+    expect(gh.writes).not.toContain('update-branch #9');
+  });
+  it('updates a branch that is far behind main, whatever main changed', async () => {
+    const gh = fake({ verdict: 'approve', conclusion: 'success' });
+    gh.behindBy = 31;
+    gh.mainFiles = ['src/b.ts'];
+    await runDecide(opts(gh) as never);
+    expect(gh.writes).toContain('update-branch #9');
+  });
   it("does not merge past the owner's Request changes, and gives its text to the fixer", async () => {
     const gh = fake({ verdict: 'approve', conclusion: 'success' });
     gh.reviews = [
@@ -680,7 +839,9 @@ describe('runDecide: review fixes', () => {
         submitted_at: '2026-10-26T11:45:00Z',
       } as never,
     ];
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(gh.writes.filter((w) => w.startsWith('merge'))).toEqual([]);
     expect(task!.comments).toEqual([
       { author: 'UnreliableWitness', body: 'use the helper instead' },
@@ -728,7 +889,9 @@ describe('runDecide: review fixes', () => {
       { ...s, fixRounds: 3, gaveUp: true },
       'x',
     );
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task).toMatchObject({ round: 1 });
   });
 });
@@ -746,7 +909,9 @@ describe('runDecide: a red CI is re-run once before a fix', () => {
     expect(await runDecide(o as never)).toMatchObject(NOTHING);
     expect(reruns).toEqual([777]);
     expect(statusOf(gh, 9).ciRerunSha).toBe('h1');
-    const { fix: task } = await runDecide(o as never);
+    const {
+      fixes: [task],
+    } = await runDecide(o as never);
     expect(reruns).toEqual([777]);
     expect(task).toMatchObject({
       pr: 9,
@@ -1054,8 +1219,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       } as never,
     ];
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toBeNull();
-    expect(r.verify).toEqual({
+    expect(r.fixes[0] ?? null).toBeNull();
+    expect(r.verifies[0] ?? null).toEqual({
       pr: 9,
       issue: 4,
       headSha: 'h1',
@@ -1067,6 +1232,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       reviewText: 'Looks right; the risk is the startup path.',
       files: ['src/a.ts', 'docs/changes/2026-10-26-4-breaks.md'],
       appHelper: '',
+      markedAt: now.toISOString(),
     });
     expect(statusOf(gh, 9).verifyRunning).toEqual({
       sha: 'h1',
@@ -1087,7 +1253,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       labels: [...HELD, 'agent:awaits-owner'],
     });
     const r = await runDecide(vopts(gh, 'verifier: shadow') as never);
-    expect(r.verify).toMatchObject({ pr: 9 });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9 });
     expect(gh.pr.labels.map((l) => l.name)).toContain('agent:awaits-owner');
   });
 
@@ -1121,20 +1287,190 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(lines).toContain('PR #9: no verify run (daily-cap)');
   });
 
-  it('hands out one verify task per poll when two PRs need one', async () => {
+  it('hands out verify tasks to two PRs at once, and not to a third', async () => {
     const gh = held();
     addPull(gh, 10, 'h10');
+    addPull(gh, 11, 'h11');
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toMatchObject({ pr: 9 });
+    expect(r.verifies.map((t) => t.pr)).toEqual([9, 10]);
+    expect(statusOf(gh, 10).verifyRunning).toEqual({
+      sha: 'h10',
+      at: now.toISOString(),
+    });
+    expect(statusOf(gh, 11).verifyRunning).toBeUndefined();
+    expect(runsToday(gh)).toBe(2);
+  });
+
+  it('counts runs still out from earlier polls against the limit', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10', { verifyRunning: { sha: 'h10', at: hoursAgo(1) } });
+    addPull(gh, 11, 'h11');
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(statusOf(gh, 11).verifyRunning).toBeUndefined();
+  });
+
+  it('leaves a PR alone while a fix or verify run on it is out, and takes it up once that is lost', async () => {
+    for (const mark of ['fixRunning', 'verifyRunning']) {
+      const gh = held();
+      setState(gh, 9, { [mark]: { sha: 'h1', at: hoursAgo(1) } });
+      const before = gh.comments[9][0].body;
+      const lines: string[] = [];
+      const r = await runDecide({
+        ...vopts(gh),
+        summary: (l: string) => lines.push(l),
+      } as never);
+      expect(r.verifies).toEqual([]);
+      expect(gh.comments[9][0].body).toBe(before);
+      expect(lines.join('\n')).toContain(
+        `PR #9: wait (${mark === 'fixRunning' ? 'fix' : 'verify'} running)`,
+      );
+
+      setState(gh, 9, { [mark]: { sha: 'h1', at: hoursAgo(4) } });
+      const later = await runDecide(vopts(gh) as never);
+      expect(later.verifies.map((t) => t.pr)).toEqual([9]);
+    }
+  });
+
+  it('marks a verify run with the decide run that starts it, and writes the mark last', async () => {
+    const gh = held();
+    const r = await runDecide({ ...vopts(gh), runId: '777' } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(r.verifies[0].markedAt).toBe(now.toISOString());
+    expect(statusOf(gh, 9).verifyRunning).toEqual({
+      sha: 'h1',
+      at: now.toISOString(),
+      from: '777',
+    });
+
+    // the run count cannot be stored: no mark, no task
+    const gh2 = held();
+    const comment = gh2.comment;
+    gh2.comment = async (n: number, body: string) => {
+      if (n === 900) throw new Error('HTTP 502');
+      return comment(n, body);
+    };
+    const r2 = await runDecide({ ...vopts(gh2), runId: '777' } as never);
+    expect(r2.verifies).toEqual([]);
+    expect(r2.failures).toBe(1);
+    expect(statusOf(gh2, 9).verifyRunning).toBeUndefined();
+  });
+
+  it('hands out no task whose mark could not be stored', async () => {
+    const gh = held();
+    const edit = gh.editComment;
+    gh.editComment = async (id: number, body: string) => {
+      if (body.includes('being verified')) throw new Error('HTTP 502');
+      return edit(id, body);
+    };
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies).toEqual([]);
+    expect(r.failures).toBe(1);
+  });
+
+  it('hands a run out again at once when it never started or ended without reporting back', async () => {
+    const title = 'Agents · verify PR 9 from 777';
+    for (const [runs, minutes, expected] of [
+      [[], 25, 'again'],
+      [[], 10, 'wait'],
+      [[{ display_title: title, status: 'in_progress' }], 25, 'wait'],
+      [[{ display_title: title, status: 'completed' }], 5, 'again'],
+      // without a decide run id nothing can be looked up: the 3 hours apply
+      [[], 25, 'wait-no-id'],
+    ] as const) {
+      const gh = held();
+      gh.taskRuns = [...runs];
+      const at = new Date(now.getTime() - minutes * 60000).toISOString();
+      setState(gh, 9, {
+        verifyRunning: {
+          sha: 'h1',
+          at,
+          ...(expected !== 'wait-no-id' && { from: '777' }),
+        },
+      });
+      const r = await runDecide({ ...vopts(gh), runId: '778' } as never);
+      if (expected === 'again') {
+        expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+        const st = statusOf(gh, 9);
+        expect(st.verifyAttempts).toBeUndefined();
+        expect(st.verifyRunning).toMatchObject({ from: '778' });
+        expect(st.taskLosses).toEqual({ h1: 1 });
+      } else {
+        expect(r.verifies).toEqual([]);
+        expect(statusOf(gh, 9).verifyRunning).toMatchObject({ at });
+      }
+    }
+  });
+
+  it('gives a fix round back when the fix run never started', async () => {
+    const gh = fake({
+      verdict: 'changes',
+      items: [finding],
+      conclusion: 'success',
+    });
+    const c = gh.comments[9][0];
+    c.body = renderStatus(
+      {
+        ...parseStatus(c.body),
+        fixRounds: 1,
+        lastFixSha: 'h1',
+        lastFixAt: hoursAgo(0.5),
+        fixRunning: { sha: 'h1', at: hoursAgo(0.5), from: '777' },
+      },
+      'x',
+    );
+    const r = await runDecide({ ...opts(gh), runId: '778' } as never);
+    expect(r.fixes.map((t) => t.round)).toEqual([1]);
+    expect(statusOf(gh, 9)).toMatchObject({
+      fixRounds: 1,
+      fixRunning: { sha: 'h1', from: '778' },
+      taskLosses: { h1: 1 },
+    });
+  });
+
+  it('counts a run lost the fourth time it does not start', async () => {
+    const gh = held();
+    setState(gh, 9, {
+      verifyRunning: { sha: 'h1', at: hoursAgo(1), from: '777' },
+      taskLosses: { h1: 3 },
+    });
+    const r = await runDecide({ ...vopts(gh), runId: '778' } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(statusOf(gh, 9).verifyAttempts).toEqual({ h1: 1 });
+  });
+
+  it('counts a PR whose state cannot be read as running, so the limit holds', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10');
+    addPull(gh, 11, 'h11');
+    const list = gh.listComments;
+    let calls = 0;
+    gh.listComments = async (n: number) => {
+      // the first read of #11's comments (the count before handing out) fails
+      if (n === 11 && calls++ === 0) throw new Error('HTTP 502');
+      return list(n);
+    };
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+  });
+
+  it('runs one at a time with maxParallelPrTasks 1', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10');
+    const o = vopts(gh);
+    const r = await runDecide({
+      ...o,
+      config: { ...o.config, maxParallelPrTasks: 1 },
+    } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
     expect(statusOf(gh, 10).verifyRunning).toBeUndefined();
-    expect(runsToday(gh)).toBe(1);
   });
 
   it('counts a verify task that never reported back, and hands it out again once', async () => {
     const gh = held();
     setState(gh, 9, { verifyRunning: { sha: 'h1', at: hoursAgo(4) } });
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'h1' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h1' });
     const s = statusOf(gh, 9);
     expect(s.verifyAttempts).toEqual({ h1: 1 });
     expect(s.verifyRunning).toEqual({ sha: 'h1', at: now.toISOString() });
@@ -1391,8 +1727,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     addPull(gh, 10, 'h10');
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toMatchObject({ pr: 9, round: 1 });
-    expect(r.verify).toMatchObject({ pr: 10, headSha: 'h10' });
+    expect(r.fixes[0] ?? null).toMatchObject({ pr: 9, round: 1 });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 10, headSha: 'h10' });
     expect(runsToday(gh)).toBe(2);
   });
 
@@ -1408,7 +1744,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     gh.commits = { h2: mergeOfMain('h1') };
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toBeNull();
+    expect(r.verifies[0] ?? null).toBeNull();
     expect(merges(gh)).toEqual(['merge #9 h2']);
     const carried = statusOf(gh, 9).verify.h2;
     expect(carried).toEqual({
@@ -1459,7 +1795,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       const r = await runDecide(vopts(gh) as never);
       const s = statusOf(gh, 9);
       expect(s.verify.h3).toBeUndefined();
-      expect(r.verify).toMatchObject({ pr: 9, headSha: 'h3' });
+      expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h3' });
       expect(merges(gh)).toEqual([]);
       // the review still carries over, as before
       expect(s.reviews.h3).toMatchObject({ carriedFrom: 'h1' });
@@ -1517,7 +1853,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     const r = await runDecide(vopts(gh) as never);
     const s = statusOf(gh, 9);
     expect(s.verify.x1).toBeUndefined();
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'x1' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'x1' });
     expect(merges(gh)).toEqual([]);
   });
 
@@ -1585,7 +1921,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     gh.pr.head.sha = 'h2b';
     const r = await runDecide(vopts(gh) as never);
     expect(statusOf(gh, 9).verify.h2b).toBeUndefined();
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'h2b' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h2b' });
     expect(merges(gh)).toEqual([]);
   });
 
@@ -1616,7 +1952,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     s = statusOf(gh, 9);
     expect(s.verify.h3).toMatchObject({ verdict: 'pass', carriedFrom: 'h1' });
     expect(s.updatedFrom).toEqual([]);
-    expect(r.verify).toBeNull();
+    expect(r.verifies[0] ?? null).toBeNull();
     expect(merges(gh)).toEqual(['merge #9 h3']);
   });
 
@@ -1642,7 +1978,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
         summary: (l: string) => lines.push(l),
       } as never);
       expect(statusOf(gh, 9).verify.h2).toBeUndefined();
-      expect(r.verify).toMatchObject({ pr: 9, headSha: 'h2' });
+      expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h2' });
       expect(lines.join('\n')).not.toContain('PR #9: failed');
       expect(merges(gh)).toEqual([]);
       setState(gh, 9, { verifyRunning: undefined });
@@ -1657,7 +1993,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     setState(gh, 9, { updatedFrom: ['h0', 'h1'] });
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toMatchObject({ pr: 9, headSha: 'h1' });
+    expect(r.fixes[0] ?? null).toMatchObject({ pr: 9, headSha: 'h1' });
     expect(statusOf(gh, 9).updatedFrom).toEqual([]);
   });
 
@@ -1684,7 +2020,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
   it("remembers a person's head commit once the verifier touched the PR, before any timer", async () => {
     for (const touched of [
       { verify: { h0: unsure() } },
-      { verifyRunning: { sha: 'h0', at: hoursAgo(1) } },
+      // a run for an older head that never reported back (one still out leaves the PR alone)
+      { verifyRunning: { sha: 'h0', at: hoursAgo(4) } },
     ]) {
       const gh = held();
       setState(gh, 9, touched);

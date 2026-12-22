@@ -223,6 +223,9 @@ const defaults: FakeHandlers = {
   'brainHome:get': () => null,
   'brain:pendingJoin': () => null,
   'brain:discover': () => [],
+  'brain:readers': () => ({ unknown: '' }),
+  'brain:access': () => ({ status: 'noRepos', pageUrl: '' }),
+  'brain:giveAccess': () => [],
   'brain:share': () => ({ status: 'syncing' }),
   'brain:teams:look': () => ({
     oneDrive: 'ok',

@@ -272,6 +272,10 @@ export function createGitHub(repo, token, { exec = execFile, sleep } = {}) {
     rerunFailedJobs: (runId) =>
       api(`${r}/actions/runs/${runId}/rerun-failed-jobs`, { method: 'POST' }),
     listReleases: () => api(`${r}/releases?per_page=20`),
+    // newest first: the fix and verify task runs, found by their run-name (pr-decide.mjs taskRunTitle)
+    listTaskRuns: async () =>
+      (await api(`${r}/actions/workflows/agents-pr-task.yml/runs?per_page=100`))
+        .workflow_runs,
     compare: (base, head) =>
       api(`${r}/compare/${base}...${encodeURIComponent(head)}`),
     mainSha: async () => (await api(`${r}/git/ref/heads/main`)).object.sha,

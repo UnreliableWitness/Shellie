@@ -8,7 +8,7 @@ import {
   projectReady,
   writeReady,
 } from '../../shared/brain';
-import { isFolderHome } from '../../shared/brainShare';
+import { isFolderHome, sharedOnGithub } from '../../shared/brainShare';
 import { plural } from '../../shared/text';
 import { problemWords } from '../../shared/brainAzure';
 import { api, tryInvoke } from '../api';
@@ -649,7 +649,7 @@ export function BrainScreen({
             </p>
             <CopyField label="Join link" value={joinLink} />
             <p className="small muted">
-              {brain.sharing.home === 'repo'
+              {brain.sharing.home === 'repo' || sharedOnGithub(brain.sharing)
                 ? 'They need access to the repo. When the brain describes its project, the join sets the project up in Shellie too. If the link does not open Shellie, they paste it under Get started, "Join your team\'s project".'
                 : 'They need access to the project in Azure DevOps. When the brain describes its project, the join sets the project up in Shellie too.'}
             </p>

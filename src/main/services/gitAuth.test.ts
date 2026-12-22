@@ -336,4 +336,28 @@ describe('createGitAuth for github.com', () => {
     });
     expect(r).toEqual({ env: {}, connectionId: null });
   });
+
+  it("signs a customer brain on GitHub in with its owner's connection only", async () => {
+    const brain = {
+      path: '/b/customer',
+      connectionId: 'g1',
+      sharing: { home: 'customer' } as NonNullable<
+        Parameters<typeof connectionIdForBrain>[0][number]['sharing']
+      >,
+    };
+    const run = (connections: ReturnType<typeof gh>[]) =>
+      createGitAuth({
+        connections: () => connections,
+        token: async (id) => `tok-${id}`,
+        connectionIdFor: (cwd) => connectionIdForBrain([brain], cwd),
+        base: {},
+      })({ cwd: brain.path, remote: 'origin', url });
+    const r = await run([gh('g0', 'acme'), gh('g1', 'acme')]);
+    expect(r.connectionId).toBe('g1');
+    expect(r.env.GIT_CONFIG_VALUE_0).toBe(header('g1'));
+    expect(await run([gh('g1', 'other')])).toEqual({
+      env: {},
+      connectionId: null,
+    });
+  });
 });

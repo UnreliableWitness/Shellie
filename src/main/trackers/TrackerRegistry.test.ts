@@ -47,6 +47,40 @@ describe('TrackerRegistry.tracker', () => {
   });
 });
 
+describe('TrackerRegistry.github', () => {
+  it('gives the same client twice and a new one after invalidate', () => {
+    const r = registry('github');
+    const a = r.github('c1').client;
+    expect(r.github('c1').client).toBe(a);
+    r.invalidate('c1');
+    const b = r.github('c1').client;
+    expect(b).not.toBe(a);
+    r.invalidate();
+    expect(r.github('c1').client).not.toBe(b);
+  });
+
+  it('gives the connection’s owner and repositories', async () => {
+    const { scope } = registry('github').github('c1');
+    expect(scope).toMatchObject({ owner: 'acme', ownerKind: 'organization' });
+    await expect(scope.repos()).resolves.toEqual([]);
+  });
+
+  it('is the client the tracker calls', async () => {
+    const r = registry('github');
+    const rest = vi
+      .spyOn(r.github('c1').client, 'rest')
+      .mockResolvedValue({ login: 'dries' });
+    await expect(r.tracker('c1').repos.myId()).resolves.toBe('dries');
+    expect(rest).toHaveBeenCalled();
+  });
+
+  it('throws for an Azure DevOps connection', () => {
+    expect(() => registry('azure-devops').github('c1')).toThrow(
+      'A GitHub client was asked for an Azure DevOps connection.',
+    );
+  });
+});
+
 describe('adoClientOf', () => {
   it('returns the same client twice and a new one after invalidate', () => {
     const r = registry('azure-devops');

@@ -21,6 +21,7 @@ import type {
 import { api, tryInvoke } from '../api';
 import { StartAgentMenu } from '../components/StartAgentMenu';
 import {
+  CheckMenu,
   PageHeader,
   StateDot,
   TimeBar,
@@ -133,10 +134,10 @@ const rowKey = (provider: TrackerProvider, r: SprintRow) =>
 export const UNASSIGNED = '(unassigned)';
 
 const isFiltering = (f: SprintFilter) =>
-  f.query.trim() !== '' || f.state !== '' || f.assignee !== '';
+  f.query.trim() !== '' || f.states.length > 0 || f.assignees.length > 0;
 
 /**
- * Rows in the picked state and of the picked assignee whose ID (or repo#number), title or assignee match every
+ * Rows in one of the checked states and of one of the checked assignees whose ID (or repo#number), title or assignee match every
  * word of the query, with their parents so the tree still reads. An empty filter keeps every row.
  */
 export function filterRows(
@@ -149,10 +150,10 @@ export function filterRows(
   const byKey = new Map(rows.map((r) => [rowKey(provider, r), r]));
   const keep = new Set<string>();
   for (const r of rows) {
-    if (filter.state && r.item.state !== filter.state) continue;
+    if (filter.states.length && !filter.states.includes(r.item.state)) continue;
     if (
-      filter.assignee &&
-      (r.item.assignedTo || UNASSIGNED) !== filter.assignee
+      filter.assignees.length &&
+      !filter.assignees.includes(r.item.assignedTo || UNASSIGNED)
     )
       continue;
     const text =
@@ -536,42 +537,11 @@ function SprintGrid({
   );
 }
 
-/** The distinct values, alphabetically; the picked one stays listed when a refresh or another sprint has none of it. */
-const choices = (values: string[], picked: string) =>
-  [...new Set(picked ? [...values, picked] : values)].sort((a, b) =>
-    a.localeCompare(b),
-  );
-
-/** A header dropdown that narrows the list to one value. */
-function FilterSelect({
-  label,
-  all,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  all: string;
-  options: string[];
-  value: string;
-  onChange(value: string): void;
-}) {
-  return (
-    <select
-      className="field sprint-filter"
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value="">{all}</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o === UNASSIGNED ? 'Unassigned' : o}
-        </option>
-      ))}
-    </select>
-  );
-}
+/** A filter's boxes: the values alphabetically; checked ones stay listed when a refresh or another sprint has none. */
+const boxes = (values: string[], picked: string[]) =>
+  [...new Set([...values, ...picked])]
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ value, label: value }));
 
 /** A backlog grid, or a note when the filter hides every row. */
 function Backlog({
@@ -584,7 +554,7 @@ function Backlog({
 }) {
   return grid.rows.length === 0 ? (
     <div className="empty">
-      {filter.state || filter.assignee ? (
+      {filter.states.length || filter.assignees.length ? (
         <>
           No work items match the filters.{' '}
           <button type="button" className="link" onClick={onClear}>
@@ -852,28 +822,32 @@ function SprintPage({ connection }: { connection: Connection }) {
                 )}
               </select>
             )}
-            {(listed.length > 0 || filter.state) && (
-              <FilterSelect
+            {(listed.length > 0 || filter.states.length > 0) && (
+              <CheckMenu
                 label="Filter by state"
-                all="All states"
-                options={choices(
+                text="State"
+                options={boxes(
                   listed.map((r) => r.item.state),
-                  filter.state,
+                  filter.states,
                 )}
-                value={filter.state}
-                onChange={(state) => narrow({ state })}
+                picked={filter.states}
+                onChange={(states) => narrow({ states })}
               />
             )}
-            {((listed.length > 0 && !onlyMine) || filter.assignee) && (
-              <FilterSelect
+            {((listed.length > 0 && !onlyMine) ||
+              filter.assignees.length > 0) && (
+              <CheckMenu
                 label="Filter by assignee"
-                all="All assignees"
-                options={choices(
-                  listed.map((r) => r.item.assignedTo || UNASSIGNED),
-                  filter.assignee,
-                )}
-                value={filter.assignee}
-                onChange={(assignee) => narrow({ assignee })}
+                text="Assigned to"
+                options={[
+                  { value: UNASSIGNED, label: 'Unassigned' },
+                  ...boxes(
+                    listed.flatMap((r) => r.item.assignedTo || []),
+                    filter.assignees.filter((a) => a !== UNASSIGNED),
+                  ),
+                ]}
+                picked={filter.assignees}
+                onChange={(assignees) => narrow({ assignees })}
               />
             )}
             <label className="sprint-search">

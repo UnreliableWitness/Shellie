@@ -38,7 +38,17 @@ beforeEach(() => {
 const setup = (over: FakeHandlers = {}) =>
   installFakeApi({ 'brainHome:get': () => null, ...over });
 
-/** "Where the repo lives" is answered: the guide goes on to the check. */
+const githubConnection = {
+  ...connection,
+  organizationUrl: 'https://github.com/acme',
+  project: 'Webshop board',
+  provider: 'github' as const,
+  github: { owner: 'acme', ownerKind: 'organization' as const, board: null },
+};
+const elsewhere = async () =>
+  userEvent.click(await screen.findByRole('radio', { name: 'Somewhere else' }));
+
+/** "Where it lives" is answered: the guide goes on to the check. */
 const goOn = async () => {
   const button = await screen.findByRole('button', { name: 'Continue' });
   await waitFor(() => expect(button).toBeEnabled());
@@ -46,20 +56,27 @@ const goOn = async () => {
 };
 
 describe('ShareDialog', () => {
-  it('defaults to the customer project when no company home is set', async () => {
-    setup();
+  it('starts with the project, in Azure DevOps', async () => {
+    const a = setup({
+      'brain:share': () => ({ status: 'shared', joinLink: 'shellie://join?x' }),
+    });
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
     expect(
       await screen.findByRole('radio', {
-        name: 'This customer project (customerorg/Shellie)',
+        name: 'With the project customerorg/Shellie Shellie makes a repo',
         checked: true,
       }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Company brain home/)).not.toBeInTheDocument();
     expect(
-      screen.getByText('Everyone with access to customerorg sees this name.'),
+      screen.queryByRole('radio', { name: /A repo I made/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Everyone with access to customerorg/Shellie in Azure DevOps can read it.',
+      ),
     ).toBeInTheDocument();
     await goOn();
     expect(
@@ -67,39 +84,46 @@ describe('ShareDialog', () => {
         'Everything in Sources goes along. To keep one out, remove it first.',
       ),
     ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByLabelText('Join link')).toBeInTheDocument();
+    expect(a.calls).toContainEqual({
+      channel: 'brain:share',
+      args: [{ brainId: 'b1', home: 'customer', repoName: 'Acme' }],
+    });
+    // The project's access counts in Azure DevOps: there is nobody to give it to.
+    expect(screen.queryByText('Who can use this brain')).toBeNull();
+    expect(a.calls.some((c) => c.channel === 'brain:access')).toBe(false);
   });
 
-  it('offers no customer project for a GitHub project: its own repo is the way', async () => {
-    useStore.setState({
-      connections: [
-        {
-          ...connection,
-          organizationUrl: 'https://github.com/acme',
-          provider: 'github',
-        },
-      ],
+  it('starts with the project on GitHub, and shares there', async () => {
+    useStore.setState({ connections: [githubConnection] });
+    const a = setup({
+      'brain:share': () => ({ status: 'shared', joinLink: 'shellie://join?x' }),
     });
-    setup();
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
     expect(
       await screen.findByRole('radio', {
-        name: 'A repo I made (GitHub or another git host)',
+        name: 'With the project github.com/acme Shellie makes a private repo',
         checked: true,
       }),
     ).toBeInTheDocument();
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
     expect(
-      screen.queryByRole('radio', { name: /This customer project/ }),
-    ).toBeNull();
+      await screen.findByText(/They need access to the repo\./),
+    ).toBeInTheDocument();
+    expect(a.calls).toContainEqual({
+      channel: 'brain:share',
+      args: [{ brainId: 'b1', home: 'customer', repoName: 'Acme' }],
+    });
     expect(
-      screen.getByText(
-        'A GitHub project cannot hold a shared brain. Share it through a repo you made.',
-      ),
+      await screen.findByText('Who can use this brain'),
     ).toBeInTheDocument();
   });
 
-  it('defaults to the company home when one is set, and shares to it', async () => {
+  it('starts with the project also when a company home is set; Somewhere else then picks that home', async () => {
     const a = setup({
       'brainHome:get': () => company,
       'brain:share': () => ({ status: 'shared', joinLink: 'shellie://join?x' }),
@@ -108,10 +132,24 @@ describe('ShareDialog', () => {
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
     expect(
+      await screen.findByRole('radio', { name: /^With the project/ }),
+    ).toBeChecked();
+    await elsewhere();
+    expect(
       await screen.findByRole('radio', {
         name: 'Company brain home (acme)',
         checked: true,
       }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('radio', {
+        name: 'A repo I made (GitHub or another git host)',
+      }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByText(
+        'Everyone with access to acme/Brains in Azure DevOps can read it.',
+      ),
     ).toBeInTheDocument();
     await goOn();
     await userEvent.click(screen.getByRole('button', { name: 'Share' }));
@@ -134,11 +172,13 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
-    await userEvent.click(
+    // Without a company home it is the only other place.
+    await elsewhere();
+    expect(
       await screen.findByRole('radio', {
         name: 'A repo I made (GitHub or another git host)',
       }),
-    );
+    ).toBeChecked();
     expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     await userEvent.type(
@@ -184,11 +224,13 @@ describe('ShareDialog', () => {
     render(
       <ShareDialog brain={brainView()} onClose={vi.fn()} onSources={vi.fn()} />,
     );
-    await userEvent.click(
+    // Without a company home it is the only other place.
+    await elsewhere();
+    expect(
       await screen.findByRole('radio', {
         name: 'A repo I made (GitHub or another git host)',
       }),
-    );
+    ).toBeChecked();
     await userEvent.type(
       screen.getByLabelText('Repo address'),
       'https://github.com/acme/brain',

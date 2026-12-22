@@ -100,6 +100,14 @@ describe('githubRepos', () => {
     );
   });
 
+  it('list for another person gives what they show', async () => {
+    const { client, repos } = setup({ ownerKind: 'user', owner: 'Dries' });
+    client.rest.mockResolvedValue({ login: 'ann' });
+    client.restAll.mockResolvedValue([]);
+    await repos.list('');
+    expect(client.restAll).toHaveBeenCalledWith('/users/Dries/repos');
+  });
+
   it('memberIds is the collaborators of every project repository, once each', async () => {
     const { client, repos } = setup({ repos: async () => ['web', 'api'] });
     client.restAll

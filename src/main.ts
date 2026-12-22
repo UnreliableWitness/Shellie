@@ -213,7 +213,7 @@ import {
 } from './main/services/gitAuth';
 import {
   ghCli,
-  repoBrainEnv,
+  createBrainGitAuth,
   RepoTokenStore,
   type RepoSignInDeps,
 } from './main/brain/share/repoSignIn';
@@ -1084,10 +1084,7 @@ async function boot(): Promise<void> {
         connectionIdForPath(store.state, cwd),
     });
     const git = new GitClient(undefined, {
-      auth: async (o) => {
-        const env = await repoBrainEnv(repoSignIn, brains.list(), o.cwd);
-        return env ? { env, connectionId: null } : adoAuth(o);
-      },
+      auth: createBrainGitAuth(repoSignIn, () => brains.list(), adoAuth),
     });
     const repos = new RepoRegistry(store, git);
     // Worktrees made before the rename keep their task file in .miac/; move it in the background.

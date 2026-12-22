@@ -53,3 +53,11 @@ export class TrackerNoWikiPages extends TrackerError {
     super('http', message);
   }
 }
+
+/** A failure in words for the log: never its message, which can name an owner, a repository or a project. */
+export const failureKind = (e: unknown): string =>
+  e instanceof TrackerError
+    ? [e.kind, e.status].filter(Boolean).join(' ')
+    : e instanceof Error
+      ? e.name
+      : typeof e;

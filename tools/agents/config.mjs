@@ -14,6 +14,10 @@ const DEFAULTS = {
   maxTriagePerRun: 5,
   autoMergeMaxLines: 400,
   maxAgentRunsPerDay: 20,
+  // fix and verify runs going at once, each on its own PR (one at a time until 2026-12-22)
+  maxParallelPrTasks: 2,
+  // an agent PR this many commits behind main is updated before it merges, whatever main changed (pr-decide.mjs)
+  staleBaseCommits: 30,
   triageRunsPerDay: 10,
   pauseMinutes: 60,
   needsInfoRemindDays: 14,

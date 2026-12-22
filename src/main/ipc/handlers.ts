@@ -1581,6 +1581,7 @@ export function createHandlers(s: Services): Handlers {
     terminals: s.brainTerminals,
     mirrorAuth: mirrorAuthFor((id) => s.connections.token(id)),
     tracker: (id) => s.trackers.tracker(id),
+    githubProject: (id) => s.trackers.github(id),
     connections: s.connections,
     task: taskById,
     claudeSessionFiles: (task) => claudeSessionFilesOf(task),
