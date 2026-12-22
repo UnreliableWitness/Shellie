@@ -24,9 +24,9 @@ export function ReposBand({ connection }: { connection: Connection }) {
   const repos = useStore((s) => s.repos);
   const connections = useStore((s) => s.connections);
   const { value: pages } = useProjectRead(
-    () => api().invoke('repos:pageStates'),
+    () => api().invoke('repos:pageStates', id),
     {},
-    [],
+    [id],
   );
   const graph = useMemo(
     () =>

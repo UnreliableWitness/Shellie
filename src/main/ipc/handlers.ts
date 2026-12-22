@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readRemote } from '../projects/remotes';
+import { readRemote, REMOTE_READS_AT_ONCE } from '../projects/remotes';
 import { repointRepo } from '../projects/repoint';
 import { isInstallPage } from '../setup/installPages';
 import type { SetupCheckId, SetupReport } from '../../shared/setup';
@@ -407,7 +407,7 @@ import {
   type BrainJobKind,
   type RefreshResult,
 } from '../../shared/brain';
-import { withTimeout } from '../async';
+import { limiter, withTimeout } from '../async';
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
 import {
   dreamRefusal,
@@ -984,6 +984,8 @@ export function createHandlers(s: Services): Handlers {
       ? { state: 'unreadable', reason: read.unreadable }
       : { state: 'settings', base: read.baseBranch ?? null };
   };
+  /** `repos:pageStates` reads each repository's remote: a few at a time. */
+  const pageStatesAtOnce = limiter(REMOTE_READS_AT_ONCE);
   /** Open (not done) tasks' worktrees of a repo that still exist, with the task id. */
   const openWorktrees = (repoId: string) =>
     s.store.state.tasks
@@ -5543,11 +5545,22 @@ export function createHandlers(s: Services): Handlers {
     },
     'repos:pageState': (folder, connectionId) =>
       pageStateOf({ folder, connectionId }),
-    'repos:pageStates': async () => {
+    'repos:pageStates': async (connectionId) => {
       const states = await Promise.all(
         s.repos
           .list()
-          .map(async (r) => [r.id, await pageStateOf({ repo: r })] as const),
+          .filter(
+            (r) =>
+              typeof connectionId !== 'string' ||
+              r.connectionId === connectionId,
+          )
+          .map(
+            async (r) =>
+              [
+                r.id,
+                await pageStatesAtOnce(() => pageStateOf({ repo: r })),
+              ] as const,
+          ),
       );
       return Object.fromEntries(
         states.filter(([, now]) => now.state !== 'none'),

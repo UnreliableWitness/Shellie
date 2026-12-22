@@ -222,8 +222,14 @@ export type Channels = {
     args: [folder: string, connectionId: string | null];
     result: PageState;
   };
-  /** The added repositories whose settings are in their project, or may be there and cannot be read, by id. */
-  'repos:pageStates': { args: []; result: Record<string, PageState> };
+  /**
+   * The added repositories whose settings are in their project, or may be there and cannot be read, by id; only the
+   * connection's when one is given.
+   */
+  'repos:pageStates': {
+    args: [connectionId?: string];
+    result: Record<string, PageState>;
+  };
   /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
   'repos:githubNames': {
     args: [connectionId: string];
