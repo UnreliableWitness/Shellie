@@ -868,10 +868,12 @@ describe('figures', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     api.update(
       botsView({
-        bots: [botCard({ limit: { perDay: 100_000, used: 12_000 } })],
+        bots: [botCard({ limit: { perDay: 100_000, used: 13_000 } })],
       }),
     );
-    await waitFor(() => expect(field).toHaveValue('100 000'));
+    // Not the field's value: it reads so from the typing alone, and a page that comes later would write over what follows.
+    await screen.findByText(/It used 13 000 tokens today/);
+    expect(field).toHaveValue('100 000');
     await userEvent.clear(field);
     await userEvent.tab();
     expect(callsOf(api.calls, 'bot:limitOf').at(-1)).toEqual(['triage', null]);
