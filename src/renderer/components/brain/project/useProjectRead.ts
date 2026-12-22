@@ -9,12 +9,12 @@ const FOCUS_READ_AFTER_MS = 30_000;
 
 /**
  * Something of one repository that main reads from its brain's pages: read again when the repositories change or that
- * brain does (`brainId` absent: any brain), and with `focus` when the person comes back to the window. While `hidden`
- * a change is only remembered, and read once when the view shows again.
+ * brain does (`brainId` absent: any brain; null: none), and with `focus` when the person comes back to the window.
+ * While `hidden` a change is only remembered, and read once when the view shows again.
  */
 export function useProjectRead<T>(
   load: () => Promise<T>,
-  o: { brainId?: string; hidden?: boolean; focus?: boolean },
+  o: { brainId?: string | null; hidden?: boolean; focus?: boolean },
   deps: unknown[],
 ): { value: T | null; error: boolean; reload: () => void } {
   const { brainId, hidden = false, focus = false } = o;
