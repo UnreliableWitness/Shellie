@@ -251,6 +251,14 @@
   flex-direction: column;
   gap: 16px;
 }
+/* A setup command or copy list that is one long path wraps instead of scrolling the pane sideways. */
+.newtask-setup .checkbox > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.newtask-setup .checkbox > input {
+  flex: none;
+}
 .newtask-foot {
   flex: none;
   padding: 12px 24px;

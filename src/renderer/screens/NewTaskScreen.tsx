@@ -749,7 +749,7 @@ export function NewTaskScreen({
               />
             )}
             {!noRepo && (
-              <fieldset className="group">
+              <fieldset className="group newtask-setup">
                 <legend>Setup from {setupSourceOf(config)}</legend>
                 {config && config.config.copy.length > 0 && (
                   <label className="checkbox">

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1459,5 +1461,28 @@ describe('NewTaskScreen: where the setup comes from', () => {
     await waitFor(() =>
       expect(screen.queryByText(/Setup commands must be a list/)).toBeNull(),
     );
+  });
+});
+
+describe('NewTaskScreen: long setup commands', () => {
+  it('wrap inside the setup list instead of scrolling the pane sideways', async () => {
+    const long = `/${'very-long-folder-name'.repeat(12)}/bootstrap.sh`;
+    installFakeApi({
+      'repos:config': () => ({
+        ...config,
+        config: { ...config.config, setup: [long] },
+      }),
+    });
+    render(<NewTaskScreen />);
+    const box = await screen.findByLabelText(long);
+    expect(box.closest('fieldset')).toHaveClass('newtask-setup');
+    // jsdom lays nothing out: the rule that makes it wrap is read from the style sheet.
+    const css = readFileSync(
+      path.join(__dirname, '..', 'styles', 'screens.css'),
+      'utf8',
+    );
+    const rule = /\.newtask-setup \.checkbox > span\s*\{([^}]*)\}/.exec(css);
+    expect(rule?.[1]).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(rule?.[1]).toMatch(/min-width:\s*0/);
   });
 });
