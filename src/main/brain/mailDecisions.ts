@@ -63,6 +63,20 @@ export async function readMailDecisions(
 export function decisionsLine(
   result: string | null | undefined,
 ): { page: string; by: string }[] | null {
+  return splitDecisionsLine(result).decisions;
+}
+
+type Named = { page: string; by: string };
+
+/**
+ * The result split into the capture's decisions line (as `decisionsLine` reads it) and the rest: the text a person
+ * is shown, without the line. `rest` is the result as it was when there is no such line.
+ */
+export function splitDecisionsLine(result: string | null | undefined): {
+  decisions: Named[] | null;
+  rest: string | null;
+} {
+  const none = { decisions: null, rest: result ?? null };
   const lines = (result ?? '').split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
@@ -79,15 +93,19 @@ export function decisionsLine(
     if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
     const list = (v as { decisions?: unknown }).decisions;
     if (!Array.isArray(list)) continue;
-    return list.flatMap((x) => {
+    const decisions = list.flatMap((x) => {
       if (!x || typeof x !== 'object') return [];
       const { page, by } = x as Record<string, unknown>;
       return typeof page === 'string' && typeof by === 'string'
         ? [{ page: page.trim(), by: by.trim() }]
         : [];
     });
+    const rest = [...lines.slice(0, i), ...lines.slice(i + 1)]
+      .join('\n')
+      .trim();
+    return { decisions, rest };
   }
-  return null;
+  return none;
 }
 
 /** The address in `Name <address>` or a bare address, in lower case; null when it holds none. */
@@ -98,20 +116,20 @@ export function addressOf(text: string): string | null {
 }
 
 /**
- * Notes the decisions a done capture of a mail named, under the brain's git queue: the entries kept, merged into the
+ * Notes the decisions a done capture of a mail named (its line, taken from its result by `take`), under the brain's git queue: the entries kept, merged into the
  * file (one per page, the newer replaces) and committed. Returns how many were kept; 0 for a job that is no mail's
  * capture, or a line that is missing, malformed or kept nothing.
  */
 export async function noteMailDecisions(
   git: Pick<GitClient, 'run'>,
   dir: string,
-  job: Pick<BrainJob, 'kind' | 'status' | 'source' | 'result'>,
+  job: Pick<BrainJob, 'kind' | 'status' | 'source'>,
+  line: Named[] | null,
   at: string,
 ): Promise<number> {
   if (job.kind !== 'capture' || job.status !== 'done' || !job.source) return 0;
   const source = relUnder(job.source, 'sources');
   if (!source) return 0;
-  const line = decisionsLine(job.result);
   if (!line?.length) return 0;
   return withBrainGit(dir, async () => {
     const text = (await readOrNull(absPath(dir, source)))?.toString('utf8');
@@ -147,8 +165,9 @@ export async function noteMailDecisions(
 }
 
 /**
- * The hook main calls when a job ends: a done capture of a mail has its decisions noted. Never throws (a failure is
- * logged: the capture itself stays done).
+ * The hooks main calls for a capture. `take`, in the job's commit (before its result is first sent to a window or
+ * saved), takes the decisions line out of the result and keeps it; `afterJob`, when the job ends, notes a done mail
+ * capture's decisions from it. `afterJob` never throws (a failure is logged: the capture itself stays done).
  */
 export function createMailDecisionsHooks(d: {
   git: Pick<GitClient, 'run'>;
@@ -158,8 +177,20 @@ export function createMailDecisionsHooks(d: {
   now?: () => Date;
 }) {
   const now = d.now ?? (() => new Date());
+  // job id -> the decisions line taken out of its result.
+  const taken = new Map<string, Named[]>();
   return {
+    /** Takes the decisions line out of a capture's result (any capture's: the line is never for a person to read). */
+    take: (job: BrainJob): void => {
+      if (job.kind !== 'capture') return;
+      const { decisions, rest } = splitDecisionsLine(job.result);
+      if (decisions === null) return;
+      job.result = rest;
+      taken.set(job.id, decisions);
+    },
     afterJob: async (job: BrainJob): Promise<number> => {
+      const line = taken.get(job.id) ?? null;
+      taken.delete(job.id);
       if (job.kind !== 'capture' || job.status !== 'done') return 0;
       let dir: string | null;
       try {
@@ -169,7 +200,13 @@ export function createMailDecisionsHooks(d: {
       }
       if (!dir) return 0;
       try {
-        const n = await noteMailDecisions(d.git, dir, job, now().toISOString());
+        const n = await noteMailDecisions(
+          d.git,
+          dir,
+          job,
+          line,
+          now().toISOString(),
+        );
         if (n) d.changed?.(job.brainId);
         return n;
       } catch (e) {

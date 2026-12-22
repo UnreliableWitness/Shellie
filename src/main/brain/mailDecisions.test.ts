@@ -9,10 +9,12 @@ import {
   MAIL_DECISIONS_MESSAGE,
   parseJobSubject,
 } from './brainCommits';
+import { BrainJobRunner, type BrainJobDeps } from './jobs';
 import {
   addressOf,
   createMailDecisionsHooks,
   decisionsLine,
+  splitDecisionsLine,
   MAIL_DECISIONS_FILE,
   readMailDecisions,
 } from './mailDecisions';
@@ -41,6 +43,22 @@ describe('decisionsLine', () => {
     expect(decisionsLine('{"decisions": [{"page": "wiki/a.md"')).toBeNull();
     expect(decisionsLine('{"decisions": "none"}')).toBeNull();
     expect(decisionsLine(`${NOISE}{"decisions": []}`)).toEqual([]);
+  });
+});
+
+describe('splitDecisionsLine', () => {
+  it('takes the line out and keeps the takeaways around it', () => {
+    const r = splitDecisionsLine(
+      '- one\n- two\n\n{"decisions": [{"page": "wiki/decision-a.md", "by": "a@example.com"}]}\n',
+    );
+    expect(r.decisions).toEqual([
+      { page: 'wiki/decision-a.md', by: 'a@example.com' },
+    ]);
+    expect(r.rest).toBe('- one\n- two');
+    expect(splitDecisionsLine(NOISE)).toEqual({
+      decisions: null,
+      rest: NOISE,
+    });
   });
 });
 
@@ -115,13 +133,21 @@ describe('noting a mail’s decisions after its capture', () => {
       result: null,
       ...o,
     }) as BrainJob;
-  const hooks = (changed = vi.fn()) =>
-    createMailDecisionsHooks({
+  /** The hooks as main calls them: `take` in the job's commit, then `afterJob` when it ends. */
+  const hooks = (changed = vi.fn()) => {
+    const h = createMailDecisionsHooks({
       git,
       brainDir: () => dir,
       changed,
       now: () => NOW,
     });
+    return {
+      afterJob: (j: BrainJob) => {
+        h.take(j);
+        return h.afterJob(j);
+      },
+    };
+  };
   const line = (entries: { page: string; by: string }[]) =>
     `- takeaway\n\nPages: ${PAGE}\n${JSON.stringify({ decisions: entries })}\n`;
 
@@ -234,6 +260,86 @@ describe('noting a mail’s decisions after its capture', () => {
         .then(() => true)
         .catch(() => false),
     ).toBe(false);
+  });
+
+  it('in the runner: the result shown and kept has no decisions line and no address, and the file is written', async () => {
+    const h = createMailDecisionsHooks({
+      git,
+      brainDir: () => dir,
+      now: () => NOW,
+    });
+    const shown: (string | null)[] = [];
+    const ended: BrainJob[] = [];
+    const answer = `- The go-live moves to 2 February.\n\nPages: ${PAGE}\n{"decisions": [{"page": "${PAGE}", "by": "ann@customer.example"}]}`;
+    const runner = new BrainJobRunner({
+      platform: {
+        claudeCommand: (_c, flags) => ({
+          command: 'claude',
+          args: flags ?? [],
+          env: {},
+        }),
+        opencodeCommand: (_b, args) => ({
+          command: 'opencode',
+          args: args ?? [],
+          env: {},
+        }),
+      },
+      run: (async () =>
+        JSON.stringify({
+          type: 'result',
+          subtype: 'success',
+          result: answer,
+          session_id: 's1',
+        })) as BrainJobDeps['run'],
+      env: () => ({}),
+      tokensToday: () => 0,
+      cap: () => 500_000,
+      brainDir: () => dir,
+      model: () => 'sonnet',
+      agent: () => 'claude',
+      opencodeModel: () => null,
+      ready: () => true,
+      onChange: (_id, jobs) => {
+        for (const j of jobs) if (j.kind === 'capture') shown.push(j.result);
+      },
+      commit: async (_id, _message, job) => {
+        h.take(job);
+      },
+      beforeJob: async () => undefined,
+      afterJob: (j) => {
+        if (j.kind !== 'capture') return;
+        ended.push({ ...j });
+        void h.afterJob(j);
+      },
+    });
+    try {
+      runner.enqueue('b1', 'capture', MAIL);
+      await vi.waitFor(() => expect(ended).toHaveLength(1), {
+        timeout: 30_000,
+      });
+      expect(ended[0].status).toBe('done');
+      expect(ended[0].result).toBe(
+        `- The go-live moves to 2 February.\n\nPages: ${PAGE}`,
+      );
+      for (const r of [...shown, ended[0].result]) {
+        expect(r ?? '').not.toContain('{"decisions"');
+        expect(r ?? '').not.toContain('@');
+      }
+      await vi.waitFor(
+        async () =>
+          expect((await readMailDecisions(dir)).decisions).toEqual([
+            {
+              page: PAGE,
+              by: 'ann@customer.example',
+              source: MAIL,
+              at: NOW.toISOString(),
+            },
+          ]),
+        { timeout: 30_000 },
+      );
+    } finally {
+      runner.stop();
+    }
   });
 
   it('reads an unreadable file as empty, and drops a malformed entry of the file', async () => {

@@ -1644,6 +1644,8 @@ async function boot(): Promise<void> {
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
+        // A mail capture's decisions line is Shellie's, never shown: out of the result before it is first sent.
+        mailDecisionsHooks.take(job);
         // Its own checks and its own files: never the runner's output paths.
         if (job.kind === 'relate') return relateHooks.commit(job, message);
         if (job.kind === 'link') return linkHooks.commit(job, message);
