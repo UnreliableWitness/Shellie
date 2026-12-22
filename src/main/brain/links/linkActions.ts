@@ -24,16 +24,18 @@ import { absPath } from '../paths';
 import {
   BATCH,
   candidatesOf,
+  isRepositoryPage,
   linkBatches,
   readLinkPages,
   type LinkPages,
 } from './candidates';
 import { addRepositories, removeRepository } from './frontMatter';
 import {
-  closeStalePasses,
   endPass,
   linkJobInput,
   pendingLinkJobs,
+  readRunning,
+  runningHere,
 } from './passes';
 import { readPageLinks, writePageLinks } from './record';
 import { haikuEuros, linkView } from './linkView';
@@ -46,6 +48,8 @@ export const ALREADY_RUNNING =
 export const NO_PARTS =
   'This brain has no parts yet: describe the project’s repositories on the Project view first.';
 export const NOTHING_TO_ASK = 'Every page has been looked at already.';
+export const RUNNING_ELSEWHERE =
+  'Another computer is connecting this brain’s pages to the parts. Try again when it is done.';
 export const UNREADABLE_PAGE =
   'Shellie cannot read this page’s front matter, so it cannot change its parts. Edit the page by hand.';
 
@@ -68,6 +72,8 @@ export function createLinkActions(d: {
   newId?: () => string;
   /** What one batch holds at most (`BATCH`); tests give a smaller one. */
   batch?: { maxChars: number; maxPages: number };
+  /** This computer's install id: a pass names the computer it runs on. */
+  installId: () => Promise<string>;
 }) {
   const now = d.now ?? (() => new Date());
   const euros = d.euros ?? haikuEuros;
@@ -91,8 +97,12 @@ export function createLinkActions(d: {
 
   return {
     /** What the brain's Home shows (`linkView`). */
-    view: (brainId: string, dir: string): Promise<PageLinksView> =>
-      linkView({ runner: d.runner, euros }, brainId, dir),
+    view: async (brainId: string, dir: string): Promise<PageLinksView> =>
+      linkView(
+        { runner: d.runner, euros, me: await d.installId(), now: now() },
+        brainId,
+        dir,
+      ),
 
     /**
      * Starts a pass: refused while one waits or runs, or with nothing to ask. Writes the pass and queues one `link` job
@@ -105,11 +115,13 @@ export function createLinkActions(d: {
       return withBrainGit(dir, async () => {
         const jobs = d.runner.jobs(brainId);
         if (pendingLinkJobs(jobs).length) throw new Error(ALREADY_RUNNING);
-        const [f, read] = await Promise.all([
+        const [f, read, me] = await Promise.all([
           readPageLinks(dir),
           readLinkPages(dir),
+          d.installId(),
         ]);
-        closeStalePasses(f, jobs);
+        if (readRunning(f, jobs, me, now()).elsewhere)
+          throw new Error(RUNNING_ELSEWHERE);
         if (!read.repositories.length) throw new Error(NO_PARTS);
         const candidates = candidatesOf(read, f);
         if (!candidates.length) throw new Error(NOTHING_TO_ASK);
@@ -123,6 +135,7 @@ export function createLinkActions(d: {
           linked: [],
           ended: 'running',
           undone: false,
+          computer: me,
         });
         await writePageLinks(dir, f);
         await commitPaths(d.git, dir, [PAGE_LINKS_FILE], LINKS_ASKED_MESSAGE);
@@ -148,8 +161,9 @@ export function createLinkActions(d: {
       brainId: string,
       dir: string,
     ): Promise<{ done: number; total: number } | null> {
-      const f = await readPageLinks(dir);
-      const pass = f.passes.find((p) => p.ended === 'running');
+      const [f, me] = await Promise.all([readPageLinks(dir), d.installId()]);
+      // Only this computer's pass: another computer's is stopped there.
+      const pass = runningHere(f, me);
       if (!pass) return null;
       const jobs = pendingLinkJobs(d.runner.jobs(brainId), pass.id);
       const waiting = jobs.reduce(
@@ -173,18 +187,21 @@ export function createLinkActions(d: {
 
     /**
      * Undo: takes out of its pages each value the pass added, and leaves everything else on them as it is now; its
-     * reasons go. How many links were taken out; 0 when it was taken back already.
+     * reasons and open questions go, and its pages count as not asked yet. How many links were taken out; 0 when it was
+     * taken back already.
      */
     async undo(brainId: string, dir: string, passId: string): Promise<number> {
       return withBrainGit(dir, async () => {
         const f = await readPageLinks(dir);
         const pass = f.passes.find((p) => p.id === passId);
         if (!pass) throw new Error('That pass is not in this brain any more.');
-        if (
-          pass.ended === 'running' &&
-          pendingLinkJobs(d.runner.jobs(brainId), pass.id).length
-        )
-          throw new Error('Stop connecting the pages first.');
+        readRunning(f, d.runner.jobs(brainId), await d.installId(), now());
+        if (pass.ended === 'running')
+          throw new Error(
+            runningHere(f, await d.installId()) === pass
+              ? 'Stop connecting the pages first.'
+              : RUNNING_ELSEWHERE,
+          );
         if (pass.undone) return 0;
         const changed: string[] = [];
         let taken = 0;
@@ -203,7 +220,10 @@ export function createLinkActions(d: {
           }
         }
         pass.undone = true;
-        if (pass.ended === 'running') pass.ended = 'stopped';
+        // Its pages are asked about again by a later pass, and its open questions go with it.
+        const pages = new Set(pass.pages);
+        f.answered = f.answered.filter((p) => !pages.has(p));
+        f.unsure = f.unsure.filter((u) => !pages.has(u.page));
         await writePageLinks(dir, f);
         await commitPaths(
           d.git,
@@ -270,7 +290,8 @@ export function createLinkActions(d: {
         const read = await readLinkPages(dir);
         const p = pageIn(read, page);
         const repo = repositoryIn(repository);
-        if (!p || !repo || !read.pages.has(repo))
+        const part = repo ? read.pages.get(repo) : undefined;
+        if (!p || !repo || !part || !isRepositoryPage(part.parsed))
           throw new Error('That page or part is not in this brain.');
         const paths = [PAGE_LINKS_FILE];
         if (yes) {

@@ -1101,6 +1101,7 @@ export function createBrainHandlers(
     runner: d.runner,
     now,
     ...(d.linkEuros && { euros: d.linkEuros }),
+    installId: () => myInstall(),
   });
   /** A brain that takes work: an archived one is read-only until restored. */
   const live = (id: string): Brain => {

@@ -167,6 +167,7 @@ describe('when the pass is offered', () => {
     linked: [],
     ended: 'done' as const,
     undone: false,
+    computer: null,
   });
   const euros = () => 0.01;
 
@@ -190,6 +191,32 @@ describe('when the pass is offered', () => {
       pages: 1,
       repositories: 2,
     });
+  });
+
+  it('after a pass that stopped or failed: its pages left are offered again, however few', () => {
+    const stopped = {
+      ...pass(['r1']),
+      pages: ['wiki/p0.md'],
+      ended: 'stopped' as const,
+    };
+    expect(
+      linkOffer(read(['r1'], 1), record({ passes: [stopped] }), euros),
+    ).toMatchObject({ pages: 1 });
+    expect(
+      linkOffer(
+        read(['r1'], 1),
+        record({ passes: [{ ...stopped, ended: 'failed' }] }),
+        euros,
+      ),
+    ).toMatchObject({ pages: 1 });
+    // Pages that were never part of it wait for the usual rule.
+    expect(
+      linkOffer(
+        read(['r1'], 1),
+        record({ passes: [{ ...stopped, pages: ['wiki/other.md'] }] }),
+        euros,
+      ),
+    ).toBeNull();
   });
 
   it('gives null euros without a price', () => {

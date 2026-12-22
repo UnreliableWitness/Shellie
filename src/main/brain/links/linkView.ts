@@ -8,7 +8,12 @@ import { priceBook } from '../../pricing/priceBook';
 import { pageTitle } from '../indexPage';
 import type { BrainJobRunner } from '../jobs';
 import { candidatesOf, linkOffer, readLinkPages } from './candidates';
-import { closeStalePasses, linkJobInput, pendingLinkJobs } from './passes';
+import {
+  linkJobInput,
+  pendingLinkJobs,
+  readRunning,
+  runningHere,
+} from './passes';
 import { readPageLinks } from './record';
 
 /**
@@ -63,19 +68,25 @@ function lastOf(f: PageLinksFile, running: boolean): PageLinksView['last'] {
   };
 }
 
-/** The view of the brain's pages and record now. A pass a quit left running reads as stopped. */
+/**
+ * The view of the brain's pages and record now. A pass of this computer's that a quit left running reads as stopped;
+ * another computer's recent one as running there (`readRunning`).
+ */
 export async function linkView(
   d: {
     runner: Pick<BrainJobRunner, 'jobs'>;
     euros: (tokens: number) => number | null;
+    /** This computer's install id. */
+    me: string;
+    now: Date;
   },
   brainId: string,
   dir: string,
 ): Promise<PageLinksView> {
   const [f, read] = await Promise.all([readPageLinks(dir), readLinkPages(dir)]);
   const jobs = d.runner.jobs(brainId);
-  closeStalePasses(f, jobs);
-  const pass = f.passes.find((p) => p.ended === 'running') ?? null;
+  const { elsewhere } = readRunning(f, jobs, d.me, d.now);
+  const pass = runningHere(f, d.me);
   let running: PageLinksView['running'] = null;
   if (pass) {
     const waiting = pendingLinkJobs(jobs, pass.id).reduce(
@@ -93,7 +104,7 @@ export async function linkView(
   };
   return {
     offer:
-      running || pendingLinkJobs(jobs).length
+      running || elsewhere || pendingLinkJobs(jobs).length
         ? null
         : linkOffer(
             {
@@ -104,7 +115,8 @@ export async function linkView(
             d.euros,
           ),
     running,
-    last: lastOf(f, running !== null),
+    runningElsewhere: elsewhere,
+    last: lastOf(f, running !== null || elsewhere),
     unsure: f.unsure.flatMap((u) => {
       const t = title(u.page);
       const rt = title(u.repository);

@@ -52,9 +52,11 @@ export const RELATIONS_SUGGESTED_MESSAGE = 'Brain: project relations suggested';
 export const RELATIONS_DISMISSED_MESSAGE = 'Brain: project relations dismissed';
 
 /**
- * Connecting pages to the parts: a batch's commit is the job's own (`Brain: link`); these are Shellie's and a person's,
- * none of them a job subject `parseJobSubject` reads back (no colon after `Brain`).
+ * Connecting pages to the parts: Shellie's and a person's commits, none of them a job subject `parseJobSubject` reads
+ * back (no colon after `Brain`), so a clash never queues a link job again: a batch's input lives only in its job.
  */
+/** A `link` job's batch: the parts noted on its pages and the record (`jobSubject` of a link job). */
+export const LINKS_NOTED_MESSAGE = 'Brain links noted';
 /** A pass was asked for: its record in `brain/page-links.json`. */
 export const LINKS_ASKED_MESSAGE = 'Brain links asked';
 /** A pass stopped or failed, or one a quit left running was closed: the record alone, no person's text. */
@@ -142,7 +144,7 @@ export const jobTargetOpts = (
 /**
  * `Brain: <kind>[ <source, target or conflict id>]`; parseJobSubject reads it back. An ontology job's is its own
  * (`Brain: ontology proposal`, `Brain: ontology apply (<n> pages)`, one page `(1 page)`), and a relate job's
- * (`RELATIONS_SUGGESTED_MESSAGE`): never run again after a clash.
+ * (`RELATIONS_SUGGESTED_MESSAGE`), and a link job's (`LINKS_NOTED_MESSAGE`): never run again after a clash.
  */
 export const jobSubject = (
   j: Pick<BrainJob, 'kind' | 'source' | 'target' | 'conflict' | 'input'>,
@@ -152,6 +154,7 @@ export const jobSubject = (
       ? ontologyApplyMessage(listedPages(j.input)?.length ?? 0)
       : ONTOLOGY_PROPOSAL_MESSAGE;
   if (j.kind === 'relate') return RELATIONS_SUGGESTED_MESSAGE;
+  if (j.kind === 'link') return LINKS_NOTED_MESSAGE;
   const arg = jobArg(j);
   return `Brain: ${j.kind}${arg ? ` ${arg}` : ''}`;
 };
@@ -189,9 +192,14 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   TIDY_TAKEN_BACK_MESSAGE,
   CREATED_MESSAGE,
   INDEX_MESSAGE,
-  // Shellie's record of a pass asked for or ended: no person's text.
+  // Connecting pages to the parts: front matter values and Shellie's record, no person's text. A lost Remove or No
+  // comes back on the page; the record's merge keeps the removal, so no pass links the pair again.
   LINKS_ASKED_MESSAGE,
   LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
+  LINKS_TAKEN_BACK_MESSAGE,
+  LINK_REMOVED_MESSAGE,
+  LINK_ANSWERED_MESSAGE,
   MERGE_MESSAGE,
   REDONE_MESSAGE,
   SHARED_FACTS_MESSAGE,

@@ -42,22 +42,38 @@ export const pendingLinkJobs = (
     return pass === null || linkJobInput(j)?.pass === pass;
   });
 
+/** How long another computer's pass reads as running here; after that it is read as abandoned. */
+export const ELSEWHERE_MS = 2 * 60 * 60 * 1000;
+
 /**
- * The record with each pass that still reads running but has no job here waiting or running (a quit ended it, or it
- * failed before its record was written) read as stopped: true when one was.
+ * Each pass that still reads running, as this computer sees it (changed in `f`, in memory): this computer's own (or
+ * one from before the computer was kept) with no job here waiting or running is stopped (a quit ended it); another
+ * computer's started within `ELSEWHERE_MS` runs there; an older one was abandoned and reads as stopped. `elsewhere`:
+ * whether another computer runs one now.
  */
-export function closeStalePasses(
+export function readRunning(
   f: PageLinksFile,
   jobs: readonly BrainJob[],
-): boolean {
-  let changed = false;
-  for (const p of f.passes)
-    if (p.ended === 'running' && !pendingLinkJobs(jobs, p.id).length) {
-      p.ended = 'stopped';
-      changed = true;
-    }
-  return changed;
+  me: string,
+  now: Date,
+): { elsewhere: boolean } {
+  let elsewhere = false;
+  for (const p of f.passes) {
+    if (p.ended !== 'running') continue;
+    if (p.computer === null || p.computer === me) {
+      if (!pendingLinkJobs(jobs, p.id).length) p.ended = 'stopped';
+    } else if (now.getTime() - Date.parse(p.at) < ELSEWHERE_MS)
+      elsewhere = true;
+    else p.ended = 'stopped';
+  }
+  return { elsewhere };
 }
+
+/** This computer's pass that runs now (after `readRunning`); null when none does. */
+export const runningHere = (f: PageLinksFile, me: string) =>
+  f.passes.find(
+    (p) => p.ended === 'running' && (p.computer === null || p.computer === me),
+  ) ?? null;
 
 /**
  * Ends the pass in the record (`stopped` or `failed`) and commits the record alone. Nothing when the pass is not

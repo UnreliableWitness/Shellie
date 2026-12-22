@@ -1233,6 +1233,10 @@ export type Channels = {
    * Dismisses the suggestions made at `at` for the repositories given (by identity), or all of them (null): taken out
    * of the file, removed with the last, committed alone. Nothing happens when the file is another pass's.
    */
+  'brain:project:dismissSuggestions': {
+    args: [brainId: string, at: string, repositories: string[] | null];
+    result: void;
+  };
   /**
    * Connecting pages to the parts: the offer, the pass running, the last pass, the questions Shellie was unsure about
    * and why each page was linked (`brain/page-links.json`; the links themselves are on the pages).
@@ -1264,10 +1268,6 @@ export type Channels = {
   /** Answers a question Shellie was unsure about: yes links the pair ("You said so"), no remembers it. */
   'brain:links:answer': {
     args: [brainId: string, page: string, repository: string, yes: boolean];
-    result: void;
-  };
-  'brain:project:dismissSuggestions': {
-    args: [brainId: string, at: string, repositories: string[] | null];
     result: void;
   };
   /**

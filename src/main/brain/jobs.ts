@@ -59,8 +59,9 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
     // The tools a skill uses and no others: every tool a run has is described to the model on each request, and the
     // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
     // commands the brain's settings allow.
-    '--tools',
-    tools,
+    // No tools at all is one argument, `--tools=`: an empty argument of its own is lost on Windows through an npm
+    // shim's PowerShell command line (checked with the real CLI on 2026-12-22: `--tools=` gives none).
+    ...(tools === '' ? ['--tools='] : ['--tools', tools]),
     '--strict-mcp-config',
   ];
 }

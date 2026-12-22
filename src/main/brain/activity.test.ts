@@ -9,6 +9,8 @@ import {
   AZURE_MESSAGE,
   INDEX_MESSAGE,
   JOIN_MESSAGE,
+  LINKS_ASKED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
   MERGE_MESSAGE,
   SHARE_MESSAGE,
 } from './brainCommits';
@@ -69,6 +71,20 @@ describe('brainActivity', () => {
       (e) =>
         `${e.me ? 'You' : e.who} ${activityText(e)}${e.pages.length ? ` [${e.pages.map((p) => `${p.added ? '+' : ''}${p.path}`).join(' ')}]` : ''}`,
     );
+
+  it('shows a link batch as a change to its pages, never as a hand edit; the pass’s record alone is housekeeping', async () => {
+    await commit(LINKS_ASKED_MESSAGE, { 'brain/page-links.json': '{}' });
+    await commit(LINKS_NOTED_MESSAGE, {
+      'wiki/orders.md':
+        '---\nlivesInRepository: [wiki/shellie-repo-api.md]\n---\n# Orders\n',
+      'brain/page-links.json': '{"answered":[]}',
+    });
+    const got = await lines();
+    expect(got).toHaveLength(2);
+    expect(got[0]).toBe(
+      `You ${activityText({ kind: 'changed', subject: null } as never)} [+wiki/orders.md]`,
+    );
+  });
 
   it('tells who added, captured and wrote what, newest first, without the housekeeping', async () => {
     await commit(SHARE_MESSAGE, { 'brain/origin.json': '{}' });

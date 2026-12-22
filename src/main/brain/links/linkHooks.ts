@@ -32,7 +32,7 @@ import {
   touchedPaths,
   type Snapshot,
 } from '../ontology/hooks';
-import { absPath, JOB_OUTPUT } from '../paths';
+import { absPath } from '../paths';
 import { answerJson } from '../project/relate';
 import { findSecrets } from '../secrets';
 import { MAX_PAGE_CHARS, readLinkPages } from './candidates';
@@ -45,8 +45,12 @@ type Git = Pick<GitClient, 'run'>;
 type Runner = Pick<BrainJobRunner, 'jobs' | 'stopJob'>;
 
 const STASH = 'Shellie: what a refused link run wrote';
-/** What a run could write in the brain at all: a job's output paths and the record. */
-const BRAIN_SCOPE = [...JOB_OUTPUT, PAGE_LINKS_FILE];
+/**
+ * What a run is checked for: the record and the batch's pages, the files Shellie is about to write. The agent has no
+ * tools, so any change there during the run is someone else's and the answer would be written over it; a person's
+ * change anywhere else in the brain leaves the batch alone ("You can go on working").
+ */
+const scopeOf = (pages: readonly string[]) => [PAGE_LINKS_FILE, ...pages];
 /** Why a batch whose input cannot be read never runs. */
 export const NO_BATCH = 'This batch’s pages could not be read; nothing ran.';
 
@@ -272,7 +276,7 @@ export function createLinkHooks(d: {
       const dir = d.brainDir(job.brainId);
       const own = await opencodeRulePatterns(configs(dir));
       const { brain, read } = await withBrainGit(dir, async () => ({
-        brain: await snapshot(d.git, dir, [], BRAIN_SCOPE),
+        brain: await snapshot(d.git, dir, [], scopeOf(input.pages)),
         read: await readLinkPages(dir),
       }));
       const pages = input.pages.flatMap((p) => {

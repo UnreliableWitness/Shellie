@@ -12,14 +12,18 @@ import {
   LINK_REMOVED_MESSAGE,
   LINKS_ASKED_MESSAGE,
   LINKS_ENDED_MESSAGE,
+  LINKS_NOTED_MESSAGE,
   LINKS_TAKEN_BACK_MESSAGE,
   parseJobSubject,
 } from '../brainCommits';
 import { BrainJobRunner, type BrainJobDeps } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
-import { createLinkActions } from './linkActions';
+import { createLinkActions, RUNNING_ELSEWHERE } from './linkActions';
 import { createLinkHooks } from './linkHooks';
 import { readPageLinks } from './record';
+
+// real git, many subprocesses per test: slow under load and on the Windows runner
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const git = new GitClient();
 const NOW = new Date('2026-12-22T12:00:00.000Z');
@@ -189,10 +193,11 @@ function setup(
     euros: () => 0.02,
     newId: () => 'pass1',
     batch,
+    installId: async () => 'me',
   });
   const start = () => actions.start('b1', dir);
   const done = (n: number) =>
-    vi.waitFor(() => expect(ended).toHaveLength(n), { timeout: 10_000 });
+    vi.waitFor(() => expect(ended).toHaveLength(n), { timeout: 30_000 });
   /** Waits until the pass's record no longer reads running, and that is committed. */
   const settled = () =>
     vi.waitFor(
@@ -200,7 +205,7 @@ function setup(
         expect((await readPageLinks(dir)).passes[0]?.ended).not.toBe('running');
         expect(await status()).toBe('');
       },
-      { timeout: 10_000 },
+      { timeout: 30_000 },
     );
   return {
     runner,
@@ -237,6 +242,7 @@ describe('a link pass with a stand-in agent', () => {
         linked: [],
         ended: 'running',
         undone: false,
+        computer: 'me',
       },
     ]);
     await t.done(1);
@@ -247,7 +253,9 @@ describe('a link pass with a stand-in agent', () => {
     await t.start();
     await t.done(1);
     const args = t.calls[0].args;
-    expect(args[args.indexOf('--tools') + 1]).toBe('');
+    // One argument, so no empty one is lost on Windows; never the default tools.
+    expect(args).toContain('--tools=');
+    expect(args).not.toContain('--tools');
     expect(args[args.indexOf('--model') + 1]).toBe('haiku');
     expect(args).not.toContain('--settings');
     expect(args).not.toContain('--add-dir');
@@ -318,6 +326,9 @@ describe('a link pass with a stand-in agent', () => {
     expect(t.ended[0].status).toBe('done');
     expect(await commits()).toBe(before + 1);
     expect(await head()).toBe(jobSubject(t.ended[0]));
+    expect(await head()).toBe(LINKS_NOTED_MESSAGE);
+    // Never read back as a job: a clash (merge.ts, folder/losses.ts) never queues a link job again without its input.
+    expect(parseJobSubject(await head())).toBeNull();
     expect(await headFiles()).toEqual([
       PAGE_LINKS_FILE,
       'wiki/checkout.md',
@@ -613,7 +624,7 @@ describe('a link pass with a stand-in agent', () => {
     const r = await t.start();
     expect(r.batches).toBe(3);
     await vi.waitFor(() => expect(release).not.toBeNull(), {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     const view = await t.actions.view('b1', dir);
     expect(view.running).toEqual({ done: 2, total: 6 });
@@ -644,6 +655,8 @@ describe('a link pass with a stand-in agent', () => {
       linked: 2,
       canUndo: true,
     });
+    // The pages it did not reach are offered again, though fewer than 10.
+    expect(after.offer).toMatchObject({ pages: 4 });
     expect(await status()).toBe('');
     await t.actions.undo('b1', dir, 'pass1');
     for (const i of [0, 1])
@@ -671,6 +684,9 @@ describe('a link pass with a stand-in agent', () => {
     const rec = await readPageLinks(dir);
     expect(rec.reasons).toEqual({});
     expect(rec.passes[0].undone).toBe(true);
+    // Its pages are not asked yet any more, and its open questions are gone.
+    expect(rec.answered).toEqual([]);
+    expect(rec.unsure).toEqual([]);
     const view = await t.actions.view('b1', dir);
     expect(view.last).toMatchObject({ canUndo: false, undone: true });
     // Twice is nothing more.
@@ -719,10 +735,30 @@ describe('a link pass with a stand-in agent', () => {
     });
     await fs.writeFile(path.join(dir, PAGE_LINKS_FILE), JSON.stringify(rec));
     await commitAll('test');
+    // A "part" that is no repository page is never linked, even when the record asks about it.
+    rec.unsure.push({
+      page: 'wiki/people.md',
+      repository: 'wiki/shellie-repo-fake.md',
+      reason: 'x',
+    });
+    await write(PAGE_LINKS_FILE, JSON.stringify(rec));
+    await write('wiki/shellie-repo-fake.md', page('Fake', 'Not a repository.'));
+    await commitAll('test');
+    await expect(
+      t.actions.answer(
+        'b1',
+        dir,
+        'wiki/people.md',
+        'wiki/shellie-repo-fake.md',
+        true,
+      ),
+    ).rejects.toThrow('not in this brain');
     await t.actions.answer('b1', dir, 'wiki/people.md', WEB, false);
     rec = await readPageLinks(dir);
     expect(rec.removed['wiki/people.md']).toEqual([WEB]);
-    expect(rec.unsure).toEqual([]);
+    expect(rec.unsure.map((u) => u.repository)).toEqual([
+      'wiki/shellie-repo-fake.md',
+    ]);
     expect(relationOf(await read('wiki/people.md'))).toBeNull();
   });
 
@@ -752,13 +788,73 @@ describe('a link pass with a stand-in agent', () => {
       'Shellie is already connecting your pages to the parts.',
     );
     await vi.waitFor(() => expect(release).not.toBeNull(), {
-      timeout: 10_000,
+      timeout: 30_000,
     });
     release!();
     await t.done(1);
     await expect(t.start()).rejects.toThrow(
       'Every page has been looked at already.',
     );
+  });
+
+  it('keeps the batch when a person edits a page outside it during the run, and leaves their edit as it is', async () => {
+    const t = setup(async () => {
+      await write('wiki/elsewhere.md', 'A person’s new page.\n');
+      await write('wiki/shellie-repo-api.md', repoPage('api') + 'More.\n');
+      return answer(GOOD);
+    });
+    await t.start();
+    await t.done(1);
+    expect(t.ended[0].status).toBe('done');
+    expect(relationOf(await read('wiki/orders.md'))).toBe(
+      `livesInRepository: [${API}]`,
+    );
+    expect(await read('wiki/elsewhere.md')).toBe('A person’s new page.\n');
+    expect(await status()).toContain('wiki/elsewhere.md');
+    expect(await status()).toContain('wiki/shellie-repo-api.md');
+  });
+
+  it('a pass started on this computer names it; another computer’s recent pass runs there, an old one was abandoned', async () => {
+    const t = setup(async () => answer({ links: [], unsure: [] }));
+    const other = (at: string) =>
+      JSON.stringify({
+        passes: [
+          {
+            id: 'theirs',
+            at,
+            repositories: [API],
+            pages: ['wiki/orders.md'],
+            linked: [],
+            ended: 'running',
+            computer: 'their-computer',
+          },
+        ],
+      });
+    // Started an hour ago on a colleague's computer: running there.
+    await write(PAGE_LINKS_FILE, other('2026-12-22T11:00:00.000Z'));
+    await commitAll();
+    let view = await t.actions.view('b1', dir);
+    expect(view.runningElsewhere).toBe(true);
+    expect(view.running).toBeNull();
+    expect(view.offer).toBeNull();
+    await expect(t.start()).rejects.toThrow(RUNNING_ELSEWHERE);
+    await expect(t.actions.undo('b1', dir, 'theirs')).rejects.toThrow(
+      RUNNING_ELSEWHERE,
+    );
+    expect(await t.actions.stop('b1', dir)).toBeNull();
+    // Started three hours ago: abandoned, so this computer may start.
+    await write(PAGE_LINKS_FILE, other('2026-12-22T09:00:00.000Z'));
+    await commitAll();
+    view = await t.actions.view('b1', dir);
+    expect(view.runningElsewhere).toBe(false);
+    expect(view.offer).not.toBeNull();
+    await t.start();
+    const rec = await readPageLinks(dir);
+    expect(rec.passes.map((p) => [p.id, p.ended, p.computer])).toEqual([
+      ['theirs', 'stopped', 'their-computer'],
+      ['pass1', 'running', 'me'],
+    ]);
+    await t.done(1);
   });
 
   it('a pass a quit left running reads as stopped, and Start begins a new one', async () => {
@@ -805,6 +901,7 @@ it('Shellie’s own link commits are never read as a job to run again', () => {
   for (const s of [
     LINKS_ASKED_MESSAGE,
     LINKS_ENDED_MESSAGE,
+    LINKS_NOTED_MESSAGE,
     LINKS_TAKEN_BACK_MESSAGE,
     LINK_REMOVED_MESSAGE,
     LINK_ANSWERED_MESSAGE,

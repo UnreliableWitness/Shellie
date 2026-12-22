@@ -47,6 +47,8 @@ const PassSchema = z.object({
   // A value a newer app wrote reads as a pass that failed: over, never running.
   ended: z.enum(['running', 'done', 'stopped', 'failed']).catch('failed'),
   undone: z.boolean().default(false),
+  /** The install id of the computer that runs the pass (`getInstallId`); null in a record from before it was kept. */
+  computer: z.string().nullable().catch(null),
 });
 
 /** Every key is optional on read and unknown keys are kept, so a newer app's fields survive an older app's write. */
@@ -81,8 +83,10 @@ export type PageLinksView = {
     /** About how many euros at Haiku's price from Shellie's price table; null without a price. */
     euros: number | null;
   } | null;
-  /** The pass running now, in pages looked at of the pass's pages; null when none runs. */
+  /** The pass running on this computer now, in pages looked at of the pass's pages; null when none runs here. */
   running: { done: number; total: number } | null;
+  /** Another computer of a shared brain runs a pass now (started within the last 2 hours): no offer, no Start here. */
+  runningElsewhere: boolean;
   /** The latest pass that ended; null when there is none. */
   last: {
     id: string;

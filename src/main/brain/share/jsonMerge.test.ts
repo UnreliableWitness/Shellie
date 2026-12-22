@@ -331,6 +331,7 @@ describe('mergePageLinks', () => {
       linked: [],
       ended,
       undone,
+      computer: null,
     });
     const m = mergePageLinks(
       file({ passes: [pass('running', true)] }),
