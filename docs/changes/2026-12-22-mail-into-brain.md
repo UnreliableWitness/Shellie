@@ -61,6 +61,7 @@ The owner, 2026-12-21: what the brain lacked was "a decision by a key stakeholde
 - After an add where the mail went in, the composer folds even when an attachment was refused; the refusal shows in the result lines only until it folds, and stays in the mail's front matter.
 - Brains get no `.gitattributes`, so on Windows git may store a mail's line endings as LF (the app's own repository now marks `*.eml -text`, `*.msg binary`).
 - Which body picture is a signature is a heuristic.
+- Left from the last review, on purpose: the step that notes what became of the attachments reads the dropped file again, so a file Outlook already removed leaves the front matter saying what was meant; a mail that waited for a skills update is not captured by itself afterwards, although its line says it will be; the signature end does not know Outlook desktop's reply markers, and a table cell holding only `--` counts as one, so pictures in quoted messages after it are left out; the device names `CONIN$`, `CONOUT$` and `COM¹`-`LPT³` are not renamed; with the drop log on, dragging text into a field on the Add page does nothing.
 
 ## How to check a drag from Outlook
 
