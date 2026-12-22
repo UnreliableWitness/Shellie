@@ -80,6 +80,12 @@ realGitFor('a Teams folder');
 realGitFor('refresh');
 // one real-git happy path for a brain's own commits
 realGitFor("commits a job's output, so it is not an outside edit");
+// real git: a share runs the leak scan, which streams a diff from a git process of its own (secrets/leakScan.ts)
+realGitFor(
+  'makes the repo through the connection of a GitHub project, and counts a refusal as cannotCreate',
+  "writes the project's board into origin.json through brain:share",
+  'has telemetry know both forms of the repo name before a share can fail with them',
+);
 
 // Making a brain is setup here, not the subject (scaffold.test.ts runs the real one): copied from one made once.
 vi.mock('./scaffold', async (original) => {

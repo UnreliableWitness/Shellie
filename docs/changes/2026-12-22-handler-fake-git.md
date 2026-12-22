@@ -94,7 +94,7 @@ Tests that stay on real git, each with the reason in a comment next to it:
 | --- | --- |
 | Handlers | "handlers: finish with a brain" (a whole task from create to Finish); "prDrafts:write (headless)"; the leak-scan tests (`secrets/leakScan.ts` streams a diff from a git process of its own) in part4, part5 and "handlers: leak watch"; clones (a kept clone, the wiki mirror, `shellie use` from a remote); a push held by a hook |
 | Bots | "adding a bot and its job" |
-| Brain | "commits a job's output…"; "a Teams folder"; "refresh"; a stopped job's stash; leaving a shared brain; templates on a shared brain |
+| Brain | "commits a job's output…"; "a Teams folder"; "refresh"; a stopped job's stash; leaving a shared brain; templates on a shared brain; three shares, which run the leak scan |
 | Dreams | "a dream result", "dream:diff and dream:file", "sending a dream", "asking for a change to a proposal", "the brain side of a dream", and two more that cherry-pick |
 | FolderSync | "says ok … when it sent and read", the fill of an emptied folder, held for a possible secret, the scrub, two installs writing index.md, the stop that ends a read in flight, a sync under way that sends nothing after the stop, and all of `FolderSync.losses.test.ts` |
 
