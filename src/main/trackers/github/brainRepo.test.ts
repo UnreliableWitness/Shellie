@@ -148,6 +148,19 @@ describe('createBrainRepo', () => {
     },
   );
 
+  it.each([
+    ['nothing', undefined],
+    ['null', null],
+    ['no clone address', { private: true }],
+  ])('says the repo may be there on an answer with %s', async (_, answer) => {
+    const { client, rest } = fakeClient({ post: () => answer });
+    const err = await failure(createBrainRepo(client, ORG, 'harbor-brain'));
+    expect(err.message).toBe(
+      'GitHub did not answer, and may have made Acme/harbor-brain. Look there before you share again.',
+    );
+    expect(rest.mock.calls).toEqual([['POST', '/orgs/Acme/repos', BODY]]);
+  });
+
   it('stops at a repo that is not private, and names it for deleting', async () => {
     const { client, rest } = fakeClient({
       post: () => ({ private: false, clone_url: URL }),

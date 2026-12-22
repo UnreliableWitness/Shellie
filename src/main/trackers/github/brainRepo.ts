@@ -42,7 +42,7 @@ export async function createBrainRepo(
     path = '/user/repos';
   }
 
-  let made: { private: boolean; clone_url: string };
+  let made: { private?: boolean; clone_url?: unknown } | null | undefined;
   try {
     // Empty: the brain's own history is pushed into it.
     made = await client.rest('POST', path, {
@@ -53,6 +53,8 @@ export async function createBrainRepo(
   } catch (e) {
     throw whyNotMade(e, owner, name);
   }
+  // An empty answer gets this far (`rest` gives undefined): it says nothing about what GitHub did.
+  if (typeof made?.clone_url !== 'string') throw outcomeUnknown(owner, name);
   if (made.private !== true)
     throw new Error(
       `GitHub did not make ${owner}/${name} private. Delete it on GitHub before you share again.`,
@@ -93,10 +95,15 @@ function whyNotMade(e: unknown, owner: string, name: string): unknown {
     );
   // Not tried again: GitHub may have made it before the answer was lost, broke off, or could not be read.
   if (e.kind === 'unreachable' || (e.kind === 'http' && mayHaveMade(e.status)))
-    return new Error(
-      `GitHub did not answer, and may have made ${owner}/${name}. Look there before you share again.`,
-    );
+    return outcomeUnknown(owner, name);
   return e;
+}
+
+/** For a create that may or may not have happened: only looking on GitHub tells. */
+function outcomeUnknown(owner: string, name: string): Error {
+  return new Error(
+    `GitHub did not answer, and may have made ${owner}/${name}. Look there before you share again.`,
+  );
 }
 
 /** A status after which the request may have been carried out: GitHub failed on it, or said it succeeded. */
