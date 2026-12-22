@@ -30,6 +30,7 @@ describe('needsRelease', () => {
         'tools/art/prompts.md',
         'tools/ado/seed-test-items.mjs',
         'tools/release/next-version.mjs',
+        'tools/ci/test-timings.json',
         'docs/changes/2026-10-26-x.md',
         'CLAUDE.md',
         'README.md',
