@@ -13,6 +13,7 @@ import type { AddSourceResult, BrainView } from '../../../../shared/brain';
 import { useStore } from '../../../store';
 import { brainView } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
+import { dateTime } from '../../../format';
 import { Composer } from './Composer';
 import { useComposer } from './useComposer';
 
@@ -351,10 +352,9 @@ describe('Composer', () => {
       expect(
         await within(card).findByText('Q3 numbers for the steering committee'),
       ).toBeInTheDocument();
-      const when = new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      }).format(new Date(SENT));
+      // As dates read everywhere in the app (Health's Last check): "1 Dec 2026, 10:30" in local time.
+      const when = dateTime(SENT);
+      expect(when).toMatch(/^\d{1,2} Dec 2026, \d{2}:\d{2}$/);
       const from = within(card).getByText('From Ann Example');
       expect(from).toHaveAttribute(
         'title',

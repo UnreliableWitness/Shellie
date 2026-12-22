@@ -1,18 +1,13 @@
 import { Dismiss16Regular } from '@fluentui/react-icons';
 import { useId } from 'react';
+import { dateTime } from '../../../format';
 import type { DraftFile, DraftMailAttachment } from './draft';
 import { formatBytes } from './FileChip';
 
-const SENT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-
-/** When the mail was sent, in the person's own way of writing dates; null when the mail does not say. */
+/** When the mail was sent, written as dates are everywhere in the app; null when the mail does not say. */
 export function sentLabel(sent: string | null): string | null {
-  if (!sent) return null;
-  const t = new Date(sent);
-  return Number.isNaN(t.getTime()) ? null : SENT.format(t);
+  if (!sent || Number.isNaN(new Date(sent).getTime())) return null;
+  return dateTime(sent);
 }
 
 /** Who sent the mail, as the card shows it: the name in `Name <address>`, else the whole value. */

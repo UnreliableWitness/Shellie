@@ -18,6 +18,8 @@ describe('sentLabel', () => {
   it('leaves out a missing or unreadable date', () => {
     expect(sentLabel(null)).toBeNull();
     expect(sentLabel('not a date')).toBeNull();
-    expect(sentLabel('2026-12-01T09:30:00.000Z')).toMatch(/2026/);
+    expect(sentLabel('2026-12-01T12:30:00.000Z')).toMatch(
+      /^\d{1,2} Dec 2026, \d{2}:\d{2}$/,
+    );
   });
 });
