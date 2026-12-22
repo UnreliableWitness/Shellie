@@ -1,6 +1,6 @@
 # The Implementer bot: design
 
-Date: 2026-12-22. Status: draft, waiting for the owner.
+Date: 2026-12-22. Status: approved by the owner, 2026-12-22.
 
 ## Intent
 
@@ -25,6 +25,12 @@ it reviewed, and opens the pull request. A person still merges.
   item where it got stuck.
 - **It stops at the pull request.** Handling review comments on it is a later step.
 - **At first** one item at a time per computer, starting in shadow: it does the work and posts and pushes nothing.
+
+- **Limits:** builds (steps 2 to 5) count against the Implementer's own daily limit only, not the project's or the
+  computer's, so Triage never goes quiet because of it. Step 1 counts as any bot run. The suggested value, 20M tokens
+  a day, is a guess until release 2 has measured real builds.
+- **Hours:** the bot's working time counts as agent hours on the task, as an agent tab's does, once the run is real;
+  never a practice run.
 
 Everything else below is Claude's call unless it says otherwise.
 
@@ -239,7 +245,7 @@ page shows, for the team, items with this tag untouched for more than a day.
   agent; the run waits and continues at that step, continuing the builder's session where the agent still has it, else
   a new session told that the tree may hold half-done work. Quit does not ask; the bot goes on at the next start.
 - **Limits.** One implementation costs far more than a triage, so the bot has its own tokens a day on this computer,
-  asked when it is switched on. See the open question for how it counts beside the other limits. A step stopped twice by a limit that was
+  asked when it is switched on. A step stopped twice by a limit that was
   unused when it began is stuck: the item is too big for it.
 - **Agent and model** as for every bot: chosen per computer, tested first.
 - **Failures** follow the driver's rule: agent, tracker and git failures are the computer's and the run waits; only an
@@ -344,12 +350,3 @@ runs follow the pattern of the other bots' `realRun.test.ts`.
 ## Left to the builder
 
 Names of internals, prompt wording, exact screen layout after the mockups, how the lifted services are cut.
-
-## Open for the owner
-
-1. **Limits.** On 2026-12-07 the owner chose one daily limit per computer over all bots, 1M tokens by default. One
-   implementation may pass that alone. Proposal: the Implementer's builds count against its own limit only, not the
-   computer's or the project's, so Triage never goes quiet because of it. Step 1 keeps counting as any bot run. The
-   suggested value, 20M tokens a day, is a guess until release 2 has measured real builds.
-2. **Hours.** Whether the bot's working time counts as agent hours on the task, which reach the cost exports.
-   Proposal: yes, as for an agent tab, once the run is real; never a practice run.
