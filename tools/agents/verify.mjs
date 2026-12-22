@@ -173,8 +173,13 @@ export async function runPublishVerify({
     issue: task.issue,
     reviews: {},
   };
-  // the poller's mark for this commit's run; a mark for another commit belongs to another run
-  const ownRun = prState.verifyRunning?.sha === sha;
+  // the poller's mark for this run: this commit, and the moment decide handed this task out (a task from before
+  // markedAt existed has only the commit); a mark for another commit, or a later one for the same commit, belongs
+  // to another run
+  const mark = prState.verifyRunning;
+  const ownRun =
+    mark?.sha === sha &&
+    (task.markedAt === undefined || mark.at === task.markedAt);
   const existing = prState.verify?.[sha];
   // a result for a commit the state knows nothing about (no run mark, no result) changes nothing
   if (!ownRun && !existing) {

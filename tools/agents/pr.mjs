@@ -211,9 +211,10 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr, author }) {
 /**
  * @typedef {{ pr: number, issue: number, branch: string, headSha: string, spec: any, findings: any[],
  *   ciFailures: { job: string, logTail: string }[], comments: { author: string, body: string }[], conflict: boolean,
- *   imageUrls: string[], round: number }} FixTask
+ *   imageUrls: string[], round: number, markedAt?: string }} FixTask
  * @typedef {{ pr: number, issue: number, headSha: string, branch: string, title: string, body: string, spec: any,
- *   reasons: string[], reviewText: string, files: string[], appHelper: string }} VerifyTask
+ *   reasons: string[], reviewText: string, files: string[], appHelper: string, markedAt?: string }} VerifyTask
+ *   markedAt: the `at` of the running mark the task answers to (fixRunning, verifyRunning)
  */
 
 /**
@@ -823,6 +824,8 @@ export async function runDecide({
         files: stats.map((f) => f.filename),
         // the run step fills in where it put the app helper
         appHelper: '',
+        // the running mark this task answers to: its publish job takes off only this one
+        markedAt: now.toISOString(),
       };
       // the mark is written last, and the task handed out only once it is stored (as for a fix)
       prState = {

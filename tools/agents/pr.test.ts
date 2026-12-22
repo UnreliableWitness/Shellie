@@ -1201,6 +1201,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       reviewText: 'Looks right; the risk is the startup path.',
       files: ['src/a.ts', 'docs/changes/2026-10-26-4-breaks.md'],
       appHelper: '',
+      markedAt: now.toISOString(),
     });
     expect(statusOf(gh, 9).verifyRunning).toEqual({
       sha: 'h1',
@@ -1304,6 +1305,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     const gh = held();
     const r = await runDecide({ ...vopts(gh), runId: '777' } as never);
     expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(r.verifies[0].markedAt).toBe(now.toISOString());
     expect(statusOf(gh, 9).verifyRunning).toEqual({
       sha: 'h1',
       at: now.toISOString(),

@@ -182,6 +182,31 @@ describe('parseVerifyResult', () => {
 });
 
 describe('runPublishVerify', () => {
+  it('takes off only the mark of its own task, not a later one for the same commit', async () => {
+    // a late run: decide gave it up and handed out a new verification of h1 at 11:45
+    const gh = fake({
+      verifyRunning: { sha: 'h1', at: '2026-12-17T11:45:00Z' },
+    });
+    const lines = await publish(gh, null, {
+      task: { ...task, markedAt: '2026-12-17T08:00:00Z' } as typeof task,
+    });
+    expect(stateOf(gh).state.verifyRunning).toEqual({
+      sha: 'h1',
+      at: '2026-12-17T11:45:00Z',
+    });
+    expect(stateOf(gh).state.verifyAttempts).toBeUndefined();
+    expect(lines.join('\n')).toContain('was not used');
+  });
+
+  it('takes off its own mark when the moment matches', async () => {
+    const gh = fake();
+    await publish(gh, result(answer()), {
+      task: { ...task, markedAt: '2026-12-17T10:30:00Z' } as typeof task,
+    });
+    expect(stateOf(gh).state.verifyRunning).toBeUndefined();
+    expect(stateOf(gh).state.verify.h1).toMatchObject({ verdict: 'pass' });
+  });
+
   it('on a usage limit pauses the agents, clears the run and counts no attempt', async () => {
     const gh = fake();
     await publish(gh, result(undefined, { ok: false, limited: true }));
