@@ -3251,25 +3251,43 @@ button.brain-reads-row:hover {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  column-gap: 44px;
+  /* Room for the lines between two columns: wider on a wide map. */
+  column-gap: clamp(56px, 7%, 96px);
   align-items: start;
 }
-/* More than twelve parts: the columns scroll as one, with a scrollbar that stays visible, the column headings kept in
-   view and a fade at the bottom while more is below. */
+/* More than twelve parts: the columns scroll as one, with a scrollbar that stays visible (the root's scrollbar-color
+   would give macOS's overlay bar, which hides), the column headings kept in view, a fade at the bottom while more is
+   below that leaves the scrollbar whole, and room under the last card. The padding on the left keeps a line around
+   a card of the first column inside the box. */
 .part-map.is-many .part-map-field {
   max-height: min(70vh, 640px);
   overflow: auto;
-  padding-right: 8px;
+  padding: 0 8px 24px 20px;
+  scrollbar-color: auto;
+  scrollbar-width: auto;
 }
 .part-map.is-many .part-map-field::-webkit-scrollbar {
-  width: 8px;
+  width: 10px;
+}
+.part-map.is-many .part-map-field::-webkit-scrollbar-track {
+  background: var(--bg-hover);
+  border-radius: 5px;
 }
 .part-map.is-many .part-map-field::-webkit-scrollbar-thumb {
   background: var(--line-strong);
-  border-radius: 4px;
+  border-radius: 5px;
 }
 .part-map.is-many.has-more .part-map-field {
-  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
+  mask-image:
+    linear-gradient(to bottom, black calc(100% - 48px), transparent),
+    linear-gradient(black, black);
+  mask-size:
+    calc(100% - 10px) 100%,
+    10px 100%;
+  mask-position:
+    left top,
+    right top;
+  mask-repeat: no-repeat;
 }
 .part-map.is-many .part-map-heading {
   position: sticky;
@@ -3330,10 +3348,27 @@ button.brain-reads-row:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: opacity 0.15s;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
 }
+/* A card that does not relate to the chosen part steps back: a faint border, no fill and a muted name. Its words
+   keep their colour, so they stay readable; hover and focus give it its full look. */
 .part-map-card.is-dim {
-  opacity: 0.5;
+  border-color: var(--line);
+  background: transparent;
+}
+.part-map-card.is-dim .part-map-title {
+  color: var(--muted);
+}
+.part-map-card.is-dim:hover,
+.part-map-card.is-dim:focus-visible {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+}
+.part-map-card.is-dim:hover .part-map-title,
+.part-map-card.is-dim:focus-visible .part-map-title {
+  color: var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
   .part-map-card {
@@ -3375,7 +3410,8 @@ button.brain-reads-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.part-map-line-words {
+.part-map-line-words,
+.part-map-tag {
   display: -webkit-box;
   color: var(--muted);
   white-space: normal;
@@ -3436,7 +3472,7 @@ button.brain-reads-row:hover {
 /* The three columns under the head: one under another when there is no room for 260px each. */
 .part-detail-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 32px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
@@ -3452,6 +3488,9 @@ button.brain-reads-row:hover {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.part-detail-fit-group p {
+  margin: 0;
 }
 .part-detail-fit-group h3 {
   margin: 0;
@@ -3681,7 +3720,7 @@ button.brain-reads-row:hover {
   margin: 0;
 }
 /* The one status line of a computer with nothing to do: a mark and a sentence, then the tags to check yourself. */
-.computer-todos-status {
+.computer-todos-words .computer-todos-status {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3690,10 +3729,10 @@ button.brain-reads-row:hover {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.computer-todos-status:focus {
+.computer-todos-words .computer-todos-status:focus {
   outline: none;
 }
-.computer-todos-status:focus-visible {
+.computer-todos-words .computer-todos-status:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -3741,7 +3780,7 @@ button.brain-reads-row:hover {
 }
 .computer-todos-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 .computer-todo {
@@ -3810,13 +3849,14 @@ button.brain-reads-row:hover {
 }
 .computer-todos-checked:not([hidden]) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 6px 24px;
+  margin-bottom: 12px;
 }
 .computer-todos-lines {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 6px 24px;
   list-style: none;
   margin: 0;
@@ -3831,7 +3871,7 @@ button.brain-reads-row:hover {
 }
 .computer-todos-checked > p {
   grid-column: 1 / -1;
-  margin: 0;
+  margin: 6px 0 0;
 }
 /* A repository's settings on its card, and the Review of its commands: every value whole, as plain text. */
 .project-settings {

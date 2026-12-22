@@ -141,7 +141,7 @@ function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
   const [shown, setShown] = useState<boolean | null>(null);
   const [all, setAll] = useState(false);
   const restId = useId();
-  const head = useRef<HTMLHeadingElement & HTMLParagraphElement>(null);
+  const head = useRef<HTMLHeadingElement>(null);
   // A card that had the focus went away (its to-do is done): the focus goes to the heading or the status line, not to the page's top.
   const refocus = useRef(false);
   useLayoutEffect(() => {
@@ -196,13 +196,13 @@ function Todos({ connectionId, brainId, fetches, onLeaveOut }: Props) {
         ) : (
           <div className="computer-todos-words">
             {status ? (
-              <p ref={head} tabIndex={-1} className="computer-todos-status">
+              <h2 ref={head} tabIndex={-1} className="computer-todos-status">
                 <MarkIcon
                   mark={title === READY ? 'fine' : 'unchecked'}
                   label={null}
                 />
                 {title === READY ? `${title} for ${name}.` : `${title}.`}
-              </p>
+              </h2>
             ) : (
               <h2 ref={head} tabIndex={-1}>
                 {title}

@@ -59,8 +59,9 @@ export function SuggestButton({
 }
 
 /**
- * What the suggest pass says under the map's header: that it is working, what it reads and costs (folded behind one
- * line, so the map comes up on a small window), a refusal or failure, and Dismiss all while suggestions wait.
+ * What the suggest pass says under the map's header, in one line that wraps: that it is working, a refusal or
+ * failure, the parts with questions, what it reads and costs (its words folded under the line, so the map comes up
+ * on a small window), and Dismiss all while suggestions wait.
  */
 export function SuggestPass({
   status,
@@ -85,6 +86,17 @@ export function SuggestPass({
           <span className="muted" role="status">
             Working it out. Suggestions appear on the parts below.
           </span>
+        )}
+        {error ? (
+          <span className="brain-error" role="alert">
+            {error}
+          </span>
+        ) : (
+          failed && (
+            <span role="alert">
+              <JobFailure job={failed} connectionId={connectionId} />
+            </span>
+          )
         )}
         {waiting.length > 0 && !sure && (
           <span>
@@ -140,7 +152,7 @@ export function SuggestPass({
           ) : (
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="link"
               onClick={() => setSure(true)}
             >
               Dismiss all
@@ -161,17 +173,6 @@ export function SuggestPass({
           </>
         )}
       </div>
-      {error ? (
-        <p className="brain-error small" role="alert">
-          {error}
-        </p>
-      ) : (
-        failed && (
-          <p role="alert">
-            <JobFailure job={failed} connectionId={connectionId} />
-          </p>
-        )
-      )}
     </section>
   );
 }

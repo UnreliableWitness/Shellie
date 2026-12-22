@@ -58,11 +58,13 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /**
  * How a part fits with the others, in groups and each sentence once: what it needs to work, what it looks things up
  * in, who uses it and the examples (one sentence per other part, whichever way, or both ways). Empty groups are left
- * out. `name` of an item is the other part's name; `partName` is not used in the sentences ("it" is).
+ * out. `name` of an item is the other part's name; the sentences say "it" for the part itself, but for an example
+ * both ways, which names both (`partName`).
  */
 export function fitGroups(
   links: { ins: Link[]; outs: Link[] },
   nameOf: (path: string) => string,
+  partName: string,
 ): FitGroup[] {
   const item = (path: string, before: string, after: string): FitItem => ({
     path,
@@ -92,7 +94,7 @@ export function fitGroups(
       shows.set(l.from, { from: true, to: shows.get(l.from)?.to ?? false });
   const examples = [...shows].map(([path, way]) =>
     way.to && way.from
-      ? item(path, 'It and ', ' show how to use each other.')
+      ? item(path, `${partName} and `, ' show how to use each other.')
       : way.to
         ? item(path, 'Shows how to use ', '.')
         : item(path, '', ' shows how to use it.'),
@@ -188,7 +190,21 @@ export function PartDetail({
       ? pages
       : pages.slice(0, FIRST_PAGES)
     : [];
-  const groups = fitGroups(links, nameOf);
+  const groups = fitGroups(links, nameOf, part.name);
+  /** The third column: whether it is here, then what can be done about that (download, folder, leave out). */
+  const onThisComputer = (
+    <div
+      role="group"
+      aria-labelledby={`${id}-here`}
+      className="part-detail-col"
+    >
+      <div className="part-detail-fit-group">
+        <h3 id={`${id}-here`}>On this computer</h3>
+        <p>{HERE_WORDS[part.here]}</p>
+      </div>
+      {actions}
+    </div>
+  );
 
   return (
     <section
@@ -279,8 +295,6 @@ export function PartDetail({
                   </dd>
                   <dt>Needs</dt>
                   <dd>{needsWords(facts.needs)}</dd>
-                  <dt>Here</dt>
-                  <dd>{HERE_WORDS[part.here]}</dd>
                   <dt>Address</dt>
                   <dd className="brain-project-address">
                     {facts.address.split('/').map((piece, i, all) => (
@@ -314,36 +328,39 @@ export function PartDetail({
               aria-label="How it fits"
               className="part-detail-col"
             >
-              {!broken &&
-                (groups.length === 0 ? (
-                  <p className="muted">Nothing written down yet.</p>
-                ) : (
-                  groups.map((g) => (
-                    <div
-                      key={g.title}
-                      role="group"
-                      aria-label={g.title}
-                      className="part-detail-fit-group"
-                    >
-                      <h3>{g.title}</h3>
-                      <ul className="part-detail-fits">
-                        {g.items.map((i) => (
-                          <li key={`${i.path} ${i.before} ${i.after}`}>
-                            {i.before}
-                            <button
-                              type="button"
-                              className="link"
-                              onClick={() => onPick(i.path)}
-                            >
-                              {i.name}
-                            </button>
-                            {i.after}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))
-                ))}
+              {broken ? (
+                <p className="muted">
+                  Its page does not fit its form, so how it fits is not known.
+                </p>
+              ) : groups.length === 0 ? (
+                <p className="muted">Nothing written down yet.</p>
+              ) : (
+                groups.map((g) => (
+                  <div
+                    key={g.title}
+                    role="group"
+                    aria-label={g.title}
+                    className="part-detail-fit-group"
+                  >
+                    <h3>{g.title}</h3>
+                    <ul className="part-detail-fits">
+                      {g.items.map((i) => (
+                        <li key={`${i.path} ${i.before} ${i.after}`}>
+                          {i.before}
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => onPick(i.path)}
+                          >
+                            {i.name}
+                          </button>
+                          {i.after}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))
+              )}
               {pages && pages.length > 0 && (
                 <div className="part-detail-block">
                   <h3>What the brain knows about it</h3>
@@ -372,34 +389,18 @@ export function PartDetail({
                 </div>
               )}
             </div>
-            {actions && (
-              <div
-                role="group"
-                aria-label="On this computer"
-                className="part-detail-col"
-              >
-                {actions}
-              </div>
-            )}
+            {onThisComputer}
           </div>
         </>
       )}
 
-      {form && actions && (
-        <div
-          role="group"
-          aria-label="On this computer"
-          className="part-detail-col"
-        >
-          {actions}
-        </div>
-      )}
+      {form && actions && onThisComputer}
 
       {settings && (
         <div className="part-detail-block">
           <button
             type="button"
-            className="link part-detail-fold part-detail-fold"
+            className="link part-detail-fold"
             aria-expanded={settingsOpen}
             aria-controls={`${id}-settings`}
             onClick={() => setSettingsOpen((v) => !v)}

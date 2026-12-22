@@ -539,11 +539,14 @@ describe('Work out how they fit', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Work out how they fit' }),
     );
-    expect(
-      await within(pass).findByText(
-        "Dries's Shellie keeps this brain and runs its agent passes; ask there.",
-      ),
-    ).toBeTruthy();
+    const refusal = await within(pass).findByText(
+      "Dries's Shellie keeps this brain and runs its agent passes; ask there.",
+    );
+    // In the questions line, with its other words.
+    expect(refusal).toHaveAttribute('role', 'alert');
+    expect(refusal.closest('.brain-project-questions')!.textContent).toContain(
+      'What it reads and costs',
+    );
   });
 
   it('is disabled while a pass waits or runs', async () => {
@@ -599,9 +602,13 @@ describe('SuggestPass, the questions line', () => {
     expect(
       within(line).getByRole('button', { name: 'What it reads and costs' }),
     ).toBeTruthy();
+    // Dismiss all looks like the link beside it.
     expect(
-      within(line).getByRole('button', { name: 'Dismiss all' }),
-    ).toBeTruthy();
+      within(line).getByRole('button', { name: 'Dismiss all' }).className,
+    ).toBe(
+      within(line).getByRole('button', { name: 'What it reads and costs' })
+        .className,
+    );
     cleanup();
   });
 

@@ -71,9 +71,10 @@ describe('ComputerTodos', () => {
     const t = setupTodos(allOk);
     const s = await t.section();
     expect(
-      await within(s).findByText('This computer is ready for Shop.'),
+      await within(s).findByRole('heading', {
+        name: 'This computer is ready for Shop.',
+      }),
     ).toBeTruthy();
-    expect(within(s).queryByRole('heading')).toBeNull();
     expect(titles(s)).toEqual([]);
     expect(within(s).queryByText('api is here.')).toBeNull();
     const show = within(s).getByRole('button', {
@@ -96,7 +97,7 @@ describe('ComputerTodos', () => {
     expect(within(s).queryByText('api is here.')).toBeNull();
   });
 
-  it('says the things to check yourself as tags in the status line, not as a heading', async () => {
+  it('says the things to check yourself as tags under the status line', async () => {
     const t = setupTodos(
       reportOf([
         pages,
@@ -360,6 +361,24 @@ describe('ComputerTodos', () => {
     expect(document.activeElement).toBe(
       within(s).getByRole('heading', {
         name: '1 thing left to set up on this computer',
+      }),
+    );
+  });
+
+  it('gives the focus to the status line when the last card that had it is done', async () => {
+    const user = userEvent.setup();
+    const t = setupTodos(reportOf([pages, apiHere, webMissing]));
+    const s = await t.section();
+    const download = await within(s).findByRole('button', {
+      name: 'Download web',
+    });
+    await user.click(download);
+    expect(document.activeElement).toBe(download);
+    await t.rebuilt(allOk);
+    expect(titles(s)).toEqual([]);
+    expect(document.activeElement).toBe(
+      await within(s).findByRole('heading', {
+        name: 'This computer is ready for Shop.',
       }),
     );
   });

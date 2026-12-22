@@ -93,6 +93,7 @@ describe('BrainProject', () => {
     expect(
       within(await partOf('api', { change: false })).getByText(
         'On this computer',
+        { selector: 'p' },
       ),
     ).toBeTruthy();
     const part = await card('api');
