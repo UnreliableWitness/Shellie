@@ -124,6 +124,60 @@ describe('brain sources', () => {
     ]);
   });
 
+  it('adds a mail with its fields, keeps the original and refuses the same mail again', async () => {
+    const fixtures = path.join(__dirname, 'convert', '__fixtures__', 'mail');
+    const f = path.join(root, 'quote.eml');
+    await fs.copyFile(path.join(fixtures, 'reply-en.eml'), f);
+    const r = await addSource(git, dir, { file: f }, 'mail', now);
+    if (!r.ok) throw new Error(r.message);
+    const text = await fs.readFile(path.join(dir, r.path), 'utf8');
+    expect(text).toMatch(/^content_type: mail$/m);
+    expect(text).toMatch(/^from: Bob Example <bob@example.com>$/m);
+    expect(text).toMatch(/^subject: "?RE: Quote for the new portal"?$/m);
+    expect(text).toMatch(/^message_id: "?<reply-en-2@example.com>"?$/m);
+    expect(text).toMatch(/^in_reply_to: "?<reply-en-1@customer.example>"?$/m);
+    expect(text).not.toMatch(/^attachments:/m);
+    expect(text).toContain('## Earlier in this thread');
+    expect(r.contents).toMatch(/2 earlier messages/);
+    await fs.access(path.join(dir, r.path.replace(/\.md$/, '.eml')));
+    expect(await clean()).toBe('');
+
+    // The same mail saved again under another name has another hash but the same id.
+    const again = path.join(root, 'copy.eml');
+    await fs.writeFile(
+      again,
+      (await fs.readFile(f, 'utf8')).replace('Wed, 23 Dec', 'Wed,  23 Dec'),
+    );
+    expect(await addSource(git, dir, { file: again }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${r.path}`,
+    });
+    expect((await listSources(dir, null)).map((s) => s.type)).toEqual(['mail']);
+  });
+
+  it("refuses Outlook's page with the plain words and writes nothing", async () => {
+    const f = path.join(root, 'page.eml');
+    await fs.copyFile(
+      path.join(
+        __dirname,
+        'convert',
+        '__fixtures__',
+        'mail',
+        'outlook-page.eml',
+      ),
+      f,
+    );
+    expect(await addSource(git, dir, { file: f }, 'mail', now)).toEqual({
+      ok: false,
+      reason: 'unsupported',
+      message:
+        "This file is Outlook's page, not the mail. In Outlook choose Save as, then drop the file.",
+    });
+    expect(await clean()).toBe('');
+    expect(await listSources(dir, null)).toEqual([]);
+  });
+
   it('copies the original beside a converted file', async () => {
     const f = path.join(root, 'Kickoff.vtt');
     await fs.writeFile(f, VTT);

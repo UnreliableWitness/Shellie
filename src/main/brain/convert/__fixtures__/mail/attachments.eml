@@ -1,0 +1,39 @@
+From: Anna Example <anna@customer.example>
+To: Bob Example <bob@example.com>
+Subject: Signed quote and spec
+Date: Thu, 24 Dec 2026 08:15:00 +0000
+Message-ID: <attach-1@customer.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="MIX"
+
+--MIX
+Content-Type: multipart/related; boundary="REL"
+
+--REL
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Hi Bob, the signed quote and the spec are attached.</p><p>Anna<br><img src="cid:sig@customer" width="1" height="1"></p></body></html>
+
+--REL
+Content-Type: image/png; name="signature.png"
+Content-Transfer-Encoding: base64
+Content-ID: <sig@customer>
+Content-Disposition: inline; filename="signature.png"
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9
+HQAAAABJRU5ErkJggg==
+--REL--
+
+--MIX
+Content-Type: application/pdf; name="quote.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="quote.pdf"
+
+JVBERi0xLjQKJSBmYWtlIHF1b3RlIGZvciB0ZXN0cwolJUVPRgo=
+--MIX
+Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document; name="spec.docx"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="spec.docx"
+
+UEsDBGZha2UgZG9jeCBmb3IgdGVzdHM=
+--MIX--

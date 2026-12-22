@@ -1,0 +1,28 @@
+From: Bob Example <bob@example.com>
+To: Anna Example <anna@customer.example>
+Subject: RE: Quote for the new portal
+Date: Wed, 23 Dec 2026 11:00:00 +0000
+Message-ID: <reply-en-2@example.com>
+In-Reply-To: <reply-en-1@customer.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body>
+<div>Hi Anna, the quote is 12,000 euro. Bob</div>
+<div id="appendonsend"></div>
+<hr style="display:inline-block;width:98%">
+<div id="divRplyFwdMsg"><b>From:</b> Anna Example &lt;anna@customer.example&gt;<br>
+<b>Sent:</b> Tuesday, 22 December 2026 09:00<br>
+<b>To:</b> Bob Example &lt;bob@example.com&gt;<br>
+<b>Subject:</b> Quote for the new portal</div>
+<div>
+<p>Hello Bob, please send the quote.</p>
+<p>Anna</p>
+<hr>
+<p><b>From:</b> Bob Example &lt;bob@example.com&gt;<br>
+<b>Sent:</b> Monday, 21 December 2026 16:45<br>
+<b>To:</b> Anna Example &lt;anna@customer.example&gt;<br>
+<b>Subject:</b> Portal</p>
+<p>Anna, can we talk about the portal?</p>
+</div>
+</body></html>

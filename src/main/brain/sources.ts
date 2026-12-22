@@ -12,11 +12,13 @@ import { isFile } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import {
   ASSETS_PLACEHOLDER,
+  NOT_A_MAIL_MESSAGE,
   convertFile,
   describeContents,
   type ConvertOptions,
   type ConvertedImage,
   type Converted,
+  type ConvertedMail,
 } from './convert';
 import { fileCache, mapAtOnce } from './fileCache';
 import { withBrainGit } from './gitMutex';
@@ -94,6 +96,7 @@ export async function addSource(
   let dropped: ConvertedDrop[] = [];
   let tiny = 0;
   let contents: string;
+  let mail: ConvertedMail | undefined;
   const note = input.note?.trim() || undefined;
 
   if ('file' in input) {
@@ -116,6 +119,9 @@ export async function addSource(
         message: `Unsupported file type: ${ext || base}`,
       };
     }
+    if (converted === 'not-a-mail') {
+      return { ok: false, reason: 'unsupported', message: NOT_A_MAIL_MESSAGE };
+    }
     if (converted.empty) {
       return {
         ok: false,
@@ -135,6 +141,7 @@ export async function addSource(
     warnings = converted.warnings;
     dropped = converted.dropped;
     tiny = converted.tiny;
+    mail = converted.mail;
     contents = describeContents(
       converted.markdown,
       images.length,
@@ -188,8 +195,25 @@ export async function addSource(
       tiny,
       contents,
       note,
+      mail,
     }),
   );
+}
+
+/** The front matter fields of a mail; none for any other source. */
+function mailFields(
+  mail: ConvertedMail | undefined,
+): Partial<Parameters<typeof renderSource>[0]> {
+  if (!mail) return {};
+  return {
+    from: mail.from ?? undefined,
+    to: mail.to,
+    cc: mail.cc,
+    sent: mail.sent ?? undefined,
+    subject: mail.subject,
+    message_id: mail.messageId ?? undefined,
+    in_reply_to: mail.inReplyTo ?? undefined,
+  };
 }
 
 async function writeSource(
@@ -210,6 +234,7 @@ async function writeSource(
     tiny: number;
     contents: string;
     note?: string;
+    mail?: ConvertedMail;
   },
 ): Promise<AddSourceResult> {
   const { title, sourceUrl, hash, slugBase, original, images, warnings } = src;
@@ -221,6 +246,19 @@ async function writeSource(
       ok: false,
       reason: 'duplicate',
       message: `Already in the brain as ${dup.path}`,
+    };
+  }
+
+  // The same mail dropped again, from the same or another file format, is told apart by its id.
+  const mailId = src.mail?.messageId;
+  const sameMail = mailId
+    ? existing.find((s) => s.fm.message_id === mailId)
+    : undefined;
+  if (sameMail) {
+    return {
+      ok: false,
+      reason: 'duplicate',
+      message: `Already in the brain as ${sameMail.path}`,
     };
   }
 
@@ -266,6 +304,7 @@ async function writeSource(
           sha256: hash,
           contents: src.contents,
           note: src.note,
+          ...mailFields(src.mail),
         },
         body,
       ),

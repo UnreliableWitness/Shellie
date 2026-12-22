@@ -132,6 +132,11 @@ export function describeContents(
     // The whole file is one code block: its root element says more than a word count.
     const root = xmlRoot(markdown);
     parts.push(root ? `XML · <${root}>` : 'XML');
+  } else if (e === 'eml' || e === 'msg') {
+    const words = markdown.split(/\s+/).filter(Boolean).length;
+    parts.push(plural(words, 'word'));
+    const earlier = headings(/^### /);
+    if (earlier > 0) parts.push(`${plural(earlier, 'earlier message')}`);
   } else {
     const hs = headings(/^#{1,3} /);
     if (hs > 0) parts.push(plural(hs, 'heading'));
