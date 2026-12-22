@@ -253,6 +253,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('refuses a branch it cannot check (no base, or git failing) unless confirmed', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts); on the fake every base would fail, so the second half would pass vacuously
+    realGit();
     const hx = await prHarness();
     await hx.services.secrets.save({
       scope: 'all',

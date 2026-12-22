@@ -4,7 +4,7 @@
  * needs real git calls `realGit()` first; a describe is named in `realGitFor`. A test that ran a command the fake
  * does not know fails, also when the app swallowed the error.
  */
-import { afterEach, beforeEach, expect } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect } from 'vitest';
 import {
   fakeGitMode,
   installFakeGit,
@@ -43,3 +43,11 @@ export function realGitFor(...names: string[]) {
 export function realGit() {
   fakeGitMode.on = false;
 }
+
+// what ran after the file's last test ended (a late call of a watcher or timer) is held to the same rule
+afterAll(() => {
+  expect(
+    unknownCommands.splice(0),
+    'git commands the fake does not know, after the last test',
+  ).toEqual([]);
+});

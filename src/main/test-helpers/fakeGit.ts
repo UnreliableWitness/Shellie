@@ -8,7 +8,7 @@
  * their files, a status read from the files on disk, counts, ranges and paths, remotes that are other fake
  * repositories. Files live on disk as with real git (a worktree is a real folder with a `.git` file, and the
  * repository's `.git` folder has HEAD, loose refs and `worktrees/<name>`), so code that reads git's files or watches
- * them still works. Not modelled: merges with conflicts, renames, hooks, bundles, clones, stashes, patches, binary
+ * them still works. Not modelled: nested `.gitignore` and `core.excludesFile` (refused), merges with conflicts, renames, hooks, bundles, clones, stashes, patches, binary
  * files (text only), dates other than now. Anything it does not know throws and is recorded in `unknownCommands`:
  * a test that ran one fails (useFakeGit.ts), also when the app swallowed the error.
  */
@@ -23,7 +23,9 @@ import {
   rmSync,
   writeFileSync,
   lstatSync,
+  renameSync,
 } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { GitClient, GitError } from '../services/GitClient';
@@ -99,13 +101,52 @@ function newSha(seed: string): string {
   return createHash('sha1').update(`${seed}\0${counter}`).digest('hex');
 }
 
+/**
+ * Writes a file of the git folder as git does, through a lock file renamed into place: a new inode each time, so the
+ * kept git answers (gitAnswers.ts), which stamp these files, see every change.
+ */
+function writeGitFile(file: string, text: string) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.lock`, text);
+  renameSync(`${file}.lock`, file);
+}
+
 function writeRefFile(repo: FakeRepo, ref: string, sha: string | null) {
   const file = path.join(repo.common, ref);
   if (sha === null) rmSync(file, { force: true });
-  else {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, `${sha}\n`);
+  else writeGitFile(file, `${sha}\n`);
+}
+
+/** The repository's settings and remotes as git's `config` file, so what reads or stamps it sees them. */
+function writeConfig(repo: FakeRepo) {
+  const sections = new Map<string, string[]>([['core', []]]);
+  const put = (section: string, key: string, value: string) => {
+    if (!sections.has(section)) sections.set(section, []);
+    sections.get(section)!.push(`\t${key} = ${value}`);
+  };
+  for (const [k, v] of repo.config) {
+    const first = k.indexOf('.');
+    const last = k.lastIndexOf('.');
+    put(
+      first === last
+        ? k.slice(0, first)
+        : `${k.slice(0, first)} "${k.slice(first + 1, last)}"`,
+      k.slice(last + 1),
+      v,
+    );
   }
+  for (const [name, url] of repo.remotes) put(`remote "${name}"`, 'url', url);
+  writeGitFile(
+    path.join(repo.common, 'config'),
+    [...sections]
+      .map(([name, lines]) => [`[${name}]`, ...lines].join('\n'))
+      .join('\n') + '\n',
+  );
+}
+
+function setConfig(repo: FakeRepo, key: string, value: string) {
+  repo.config.set(key, value);
+  writeConfig(repo);
 }
 
 function setRef(repo: FakeRepo, ref: string, sha: string | null) {
@@ -115,7 +156,7 @@ function setRef(repo: FakeRepo, ref: string, sha: string | null) {
 }
 
 function writeHead(w: Worktree) {
-  writeFileSync(
+  writeGitFile(
     path.join(w.gitDir, 'HEAD'),
     'branch' in w.head
       ? `ref: refs/heads/${w.head.branch}\n`
@@ -221,8 +262,18 @@ export function fakeAt(
 
 /** Forgets every fake repository (their folders are the test's to remove). */
 export function resetFakeGit() {
-  repos.splice(0);
+  for (const r of repos.splice(0))
+    endedRoots.push(r.common, ...r.worktrees.map((w) => w.dir));
   unknownCommands.splice(0);
+}
+
+/** The folders of every fake repository of the file's ended tests: git never runs there for real. */
+const endedRoots: string[] = [];
+
+/** Whether `cwd` is in a fake repository of a test that has ended (and so is no longer a fake one). */
+export function inEndedFake(cwd: string): boolean {
+  const at = real(cwd);
+  return !fakeAt(cwd) && endedRoots.some((r) => inside(r, at));
 }
 
 // ---------- reading the working tree ----------
@@ -262,6 +313,12 @@ function ignoreRules(
   wt: Worktree,
   repo: FakeRepo,
 ): ((rel: string, dir: boolean) => boolean)[] {
+  const excludes = [...repo.config.keys()].find(
+    (k) => k.toLowerCase() === 'core.excludesfile',
+  );
+  if (excludes) throw new Unknown('core.excludesFile');
+  if (walk(wt.dir).some((f) => f.endsWith('/.gitignore')))
+    throw new Unknown('a .gitignore below the top folder');
   const lines: string[] = [];
   for (const f of [
     path.join(wt.dir, '.gitignore'),
@@ -1160,6 +1217,7 @@ function run(c: Ctx): string {
       }
       if (rest[0] === 'add') {
         repo.remotes.set(rest[1], rest[2]);
+        writeConfig(repo);
         return '';
       }
       throw new Unknown('remote form');
@@ -1173,7 +1231,7 @@ function run(c: Ctx): string {
         return v === undefined ? fail(c.args, '', 1) : `${v}\n`;
       }
       if (p.length === 2 && !p[0].startsWith('-')) {
-        repo.config.set(p[0], p[1]);
+        setConfig(repo, p[0], p[1]);
         return '';
       }
       throw new Unknown('config form');
@@ -1290,6 +1348,20 @@ function run(c: Ctx): string {
       return '';
     }
     case 'push': {
+      const pushOptions = [
+        '-u',
+        '--set-upstream',
+        '-q',
+        '--quiet',
+        '--progress',
+        '--force',
+        '-f',
+        '--force-with-lease',
+      ];
+      const odd = rest.find(
+        (a) => a.startsWith('-') && !pushOptions.includes(a),
+      );
+      if (odd) throw new Unknown(`push option ${odd}`);
       const p = positional(rest);
       const [remote, spec] = p;
       if (!remote || !spec) throw new Unknown('push form');
@@ -1317,8 +1389,8 @@ function run(c: Ctx): string {
       if (repo.remotes.has(remote)) {
         setRef(repo, `refs/remotes/${remote}/${branch}`, sha);
         if (rest.includes('-u') || rest.includes('--set-upstream')) {
-          repo.config.set(`branch.${branch}.remote`, remote);
-          repo.config.set(`branch.${branch}.merge`, `refs/heads/${branch}`);
+          setConfig(repo, `branch.${branch}.remote`, remote);
+          setConfig(repo, `branch.${branch}.merge`, `refs/heads/${branch}`);
         }
       }
       return '';
@@ -1868,24 +1940,75 @@ function commandOf(args: string[]): string | undefined {
 
 let installed = false;
 
+const isGit = (command: string) =>
+  /^git(\.exe)?$/i.test(path.basename(String(command)));
+
+/** Refuses a git process the app starts itself (not through GitClient) in a fake repository: it would read nothing. */
+function guardSpawn(command: string, args: readonly string[], cwd: unknown) {
+  if (!isGit(command) || typeof cwd !== 'string') return;
+  if (!fakeAt(cwd) && !inEndedFake(cwd)) return;
+  const what = `git ${args.join(' ')} (started outside GitClient, in a fake repository)`;
+  unknownCommands.push(what);
+  throw new Error(`fake git cannot answer ${what}`);
+}
+
 /**
  * From now on in this test file, every GitClient (also one an app module makes for itself) runs its commands in a
- * fake repository against the fake, and everywhere else with real git.
+ * fake repository against the fake, and everywhere else with real git. The fake sits where GitClient starts git
+ * (`runGit`), so the kept answers of gitAnswers.ts stay in the way, as in the app. A git process started any other way
+ * in a fake repository fails the test, and so does git in the fake repository of an ended test: it never goes to real
+ * git by accident.
  */
 export function installFakeGit() {
   if (installed) return;
   installed = true;
-  const realRun = GitClient.prototype.run;
-  GitClient.prototype.run = function (
-    this: GitClient,
-    cwd: string,
-    args: string[],
-    opts: Parameters<GitClient['run']>[2] = {},
-  ): Promise<string> {
-    if (!fakeAt(cwd) && !(fakeGitMode.on && commandOf(args) === 'init'))
-      return realRun.call(this, cwd, args, opts);
-    return Promise.resolve().then(() => fakeGitSync(cwd, args, opts.input));
+  const proto = GitClient.prototype as unknown as {
+    runGit: (
+      cwd: string,
+      args: string[],
+      opts: { input?: string },
+    ) => Promise<string>;
   };
+  const realRunGit = proto.runGit;
+  proto.runGit = function (cwd, args, opts = {}) {
+    if (fakeAt(cwd) || (fakeGitMode.on && commandOf(args) === 'init'))
+      return Promise.resolve().then(() => fakeGitSync(cwd, args, opts.input));
+    if (inEndedFake(cwd))
+      return Promise.reject(
+        new GitError(
+          args,
+          'fatal: the fake repository of a test that has ended',
+          128,
+        ),
+      );
+    return realRunGit.call(this, cwd, args, opts);
+  };
+  const cp = createRequire(import.meta.url)(
+    'node:child_process',
+  ) as typeof import('node:child_process');
+  const optsOf = (a: unknown[]) =>
+    a.find(
+      (x): x is { cwd?: unknown } =>
+        !!x && typeof x === 'object' && !Array.isArray(x),
+    );
+  for (const name of [
+    'spawn',
+    'execFile',
+    'execFileSync',
+    'spawnSync',
+  ] as const) {
+    const orig = cp[name] as (...a: unknown[]) => unknown;
+    (cp as unknown as Record<string, unknown>)[name] = function (
+      this: unknown,
+      ...a: unknown[]
+    ) {
+      const args = Array.isArray(a[1]) ? (a[1] as string[]) : [];
+      guardSpawn(a[0] as string, args, optsOf(a.slice(1))?.cwd);
+      return orig.apply(this, a);
+    };
+  }
+  // the named exports of `node:child_process` that modules imported are updated too
+  syncBuiltinESMExports();
 }
 
 /** A fake repository like `makeRepo`'s: `<tmp>/<name>` on main, with README.md committed. */
@@ -1893,8 +2016,8 @@ export function fakeRepo(name = 'repo'): string {
   const root = real(mkdtempSync(path.join(os.tmpdir(), 'shellie-fake-git-')));
   const dir = path.join(root, name);
   const repo = fakeInit(dir);
-  repo.config.set('user.email', 'tests@shellie.local');
-  repo.config.set('user.name', 'Shellie tests');
+  setConfig(repo, 'user.email', 'tests@shellie.local');
+  setConfig(repo, 'user.name', 'Shellie tests');
   fakeCommitFile(dir, 'README.md', '# test\n');
   return dir;
 }

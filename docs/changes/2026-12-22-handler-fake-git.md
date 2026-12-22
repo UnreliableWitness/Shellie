@@ -6,11 +6,18 @@ Part of the plan for faster CI (owner-approved 2026-12-22). The owner's ruling: 
 
 **An in-memory git** (`src/main/test-helpers/fakeGit.ts`). It answers the subset of git commands that the handlers and their services run: refs and branches, linked worktrees, commits with a snapshot of their files, status read from the files on disk (with `.gitignore` and `info/exclude`), counts, ranges and path filters, log formats, diffs as names, numbers and stats, simple merges, and remotes that are other fake repositories. Files are real files on disk. A worktree is a real folder with a `.git` file, and the repository's `.git` folder has HEAD, loose refs and `worktrees/<name>`. So code that reads git's files (the task scan, HEAD on disk) or watches them still works.
 
-Anything else throws and is recorded. A test that ran a command the fake does not know fails in `afterEach`, even when the app swallowed the error, so a command that `catch(() => null)` hides cannot pass by accident.
+Anything else throws and is recorded. A test that ran a command the fake does not know fails in `afterEach`, even when the app swallowed the error, so a command that `catch(() => null)` hides cannot pass by accident. What is recorded after a file's last test fails the file in `afterAll`.
+
+Some things are refused rather than guessed:
+- **Push options** it does not model (`--dry-run`, `--no-verify`, …).
+- **Ignore files** it does not read: a `.gitignore` below the top folder, or `core.excludesFile`.
+- **Git the app starts itself** in a fake repository. The leak scan (`secrets/leakScan.ts`) is the one case: it spawns git directly and turns a failure into "unchecked". `spawn`, `execFile`, `execFileSync` and `spawnSync` of `git` in a fake repository now throw and are recorded, so such a test fails instead of passing on "unchecked". (`gitRun.ts` and the git helper process of #616 are reached only through `GitClient.runGit`; dreams and the wiki go through GitClient too.)
+- **Git in the fake repository of an ended test** (a watcher or timer that runs late). It gets a "fake repository of a test that has ended" error and never goes to real git; every fake repository's folder is remembered for the file's lifetime.
 
 **How a test file uses it** (`src/main/test-helpers/useFakeGit.ts`, imported by `handlersHarness.ts` and by the bot, brain and dream handler tests):
 
-- `GitClient.prototype.run` is replaced for the test file. In a fake repository it runs the fake; everywhere else it runs real git. This also covers GitClients an app module makes for itself, such as the one `ShellieConfig` uses for a repository's default branch.
+- The fake replaces the point where GitClient starts git (`runGit`), not `run`. In a fake repository the fake answers; everywhere else real git does. This also covers GitClients an app module makes for itself, such as the one `ShellieConfig` uses for a repository's default branch.
+- The kept answers of #614 and #624 (`gitAnswers.ts`) stay in the way, as in the app. They stamp git's files, so the fake writes them as git does: HEAD, loose refs and `config` (settings and remotes) through a lock file renamed into place, a new inode each time. So the handler tests also check that a ref moved by one handler is seen by the next read. One handler flow also stays on real git from create to Finish ("handlers: finish with a brain"): branch, worktree and refs move with real git there, and the kept answers read them after.
 - While the fake is on, `makeRepo`, `commitFile`, `addOrigin` and `git(...)` from `test-helpers/gitRepo.ts` make and change fake repositories. A brain scaffold is made by the real `scaffoldBrain` on the fake.
 - Real git for a test is opt-in. `realGitFor('describe or test name', …)` at the top of a file covers whole describes, and also the file's own hooks that make repositories. `realGit()` at the start of a test covers that test from there on.
 
@@ -81,18 +88,18 @@ What is left:
 | Worktree add/remove/prune, branch checks, default base, summary, finish summary, push and fetch, remote branch | `services/GitClient.test.ts`, `GitClient.ownGroup.test.ts` |
 | Task setup: worktree from the base, copy, `info/exclude`, agent config files, apm restore | `services/SetupRunner.test.ts` |
 | Adding a repository, its default branch | `services/RepoRegistry.test.ts`, `services/ShellieConfig.test.ts` |
-| Finish cleanup retries | `services/worktreeCleanup.test.ts` |
+| Finish removing a worktree with real git | `services/worktreeCleanup.test.ts` ("still deletes uncommitted files and unpushed commits…", its one real-git test; its retries run on a mock there too), and the real "handlers: finish with a brain" describe |
 | Kept git answers (refs, config, HEAD) | `services/gitAnswers.test.ts`, `gitAnswers.share.test.ts` |
 | Changes view (log, name-status, numstat) | `review/reviewGit.test.ts`, `review/ReviewService.test.ts` |
 | Bot pages as committed, team pause | `bots/committed.test.ts`, `bots/pages.test.ts`, `bots/teamPause.test.ts` |
-| A brain's commits, take back, answers per HEAD, scaffold | `brain/brainCommits.test.ts`, `brain/takeBack.test.ts`, `brain/atHead.test.ts`, `brain/scaffold.test.ts` |
+| A brain's commits, take back, answers per HEAD, scaffold | `brain/share/BrainSync.test.ts`, `brain/share/keeper.test.ts`, `brain/share/share.test.ts`, `brain/takeBack.test.ts`, `brain/atHead.test.ts`, `brain/scaffold.test.ts`, and the real-git tests in brainHandlers ("commits a job's output…", the shares). `brain/brainCommits.test.ts` runs no git. |
 | The folder exchange: skipping, timeouts, `dirty`, a keeper's start, sending and reading | `brain/share/folder/exchange.test.ts`, `changeFiles.test.ts`, `simulation.test.ts` |
 
 Tests that stay on real git, each with the reason in a comment next to it:
 
 | Area | Tests on real git |
 | --- | --- |
-| Handlers | "handlers: finish with a brain" (a whole task from create to Finish); "prDrafts:write (headless)"; the leak-scan tests (`secrets/leakScan.ts` streams a diff from a git process of its own) in part4, part5 and "handlers: leak watch"; clones (a kept clone, the wiki mirror, `shellie use` from a remote); a push held by a hook |
+| Handlers | "handlers: finish with a brain" (a whole task from create to Finish); "prDrafts:write (headless)"; the leak-scan tests, including "refuses a branch it cannot check (no base, or git failing)", whose second half needs git to fail on an unknown base only (`secrets/leakScan.ts` streams a diff from a git process of its own) in part4, part5 and "handlers: leak watch"; clones (a kept clone, the wiki mirror, `shellie use` from a remote); a push held by a hook |
 | Bots | "adding a bot and its job" |
 | Brain | "commits a job's output…"; "a Teams folder"; "refresh"; a stopped job's stash; leaving a shared brain; templates on a shared brain; three shares, which run the leak scan |
 | Dreams | "a dream result", "dream:diff and dream:file", "sending a dream", "asking for a change to a proposal", "the brain side of a dream", and two more that cherry-pick |
@@ -109,7 +116,7 @@ Tests that stay on real git, each with the reason in a comment next to it:
 
 - **The fake is a model of git, not git.** A handler change that needs a command it lacks fails loudly with "git commands the fake does not know"; extend the fake, or put the test on real git. A model that answers wrongly is not caught; the real-git tests above are the reference.
 - **Windows.** Nothing was run on Windows locally; CI passed there. The fake writes paths with `/` as git does, and a removal that Windows refuses (a held folder) fails with git's "Permission denied".
-- **Not modelled:** merge conflicts, renames, hooks, bundles, clones, stashes, patches, binary files (text only), and commit dates other than now.
+- **Not modelled:** a nested `.gitignore`, `core.excludesFile` (both refused), the user's own global ignore file, merge conflicts, renames, hooks, bundles, clones, stashes, patches, binary files (text only), and commit dates other than now.
 - **FolderSync's fake exchange.** Two behaviours are now covered only by the exchange's own tests or by FolderSync's checks before the exchange:
   - the exchange's own marker check (FolderSync refuses a gone, foreign or newer folder before it calls the exchange);
   - the change file of a redo commit landing in the folder. This only applies if the losses file is ever converted; today it stays real.
