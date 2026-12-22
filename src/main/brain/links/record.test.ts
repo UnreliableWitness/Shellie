@@ -41,6 +41,35 @@ describe('brain/page-links.json', () => {
     expect(raw.answered).toEqual(['a', 'b']);
   });
 
+  it('drops a malformed entry and keeps the rest of the file', async () => {
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    const ok = { id: 'ok', at: 't', ended: 'done' };
+    await fs.writeFile(
+      file(),
+      JSON.stringify({
+        removed: { 'wiki/a.md': ['r'] },
+        answered: ['wiki/a.md', 5],
+        reasons: {
+          'wiki/a.md': {
+            good: { reason: 'x', quote: null, at: 't', pass: null },
+            bad: { reason: 7 },
+          },
+        },
+        unsure: [{ page: 'p' }, { page: 'p', repository: 'r', reason: '?' }],
+        passes: [{ nope: 1 }, ok, { ...ok, id: 'new', ended: 'paused' }],
+      }),
+    );
+    const f = await readPageLinks(dir);
+    expect(f.removed).toEqual({ 'wiki/a.md': ['r'] });
+    expect(f.answered).toEqual(['wiki/a.md']);
+    expect(Object.keys(f.reasons['wiki/a.md'])).toEqual(['good']);
+    expect(f.unsure).toHaveLength(1);
+    expect(f.passes.map((p) => [p.id, p.ended])).toEqual([
+      ['ok', 'done'],
+      ['new', 'failed'],
+    ]);
+  });
+
   it('writes a stable key order and a trailing newline', async () => {
     const f = await readPageLinks(dir);
     await writePageLinks(dir, {

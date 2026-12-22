@@ -23,7 +23,9 @@ function locate(text: string): {
   values: string[];
 } | null {
   const m = FRONTMATTER.exec(text);
-  if (!m || splitFrontmatter(text).data === null) return null;
+  if (!m) return null;
+  // A block with nothing in it is readable: the key can be added to it again.
+  if (m[1].trim() !== '' && splitFrontmatter(text).data === null) return null;
   const eol = text.startsWith('---\r\n') ? '\r\n' : '\n';
   const lines = m[1].split(/\r?\n/);
   const at = lines.findIndex((l) => KEY_LINE.test(l));

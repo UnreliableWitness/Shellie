@@ -111,7 +111,25 @@ describe('removeRepository', () => {
 
   it('matches a value written with ./ or an anchor', () => {
     expect(
-      removeRepository(page(`livesInRepository: ./${A}#x`), A),
-    ).not.toContain('livesInRepository');
+      removeRepository(page(`type: note\nlivesInRepository: ./${A}#x`), A),
+    ).toBe(page('type: note'));
+  });
+
+  it('keeps CRLF line ends', () => {
+    const crlf = (t: string) => t.replace(/\n/g, '\r\n');
+    const t = crlf(page(`type: note\nlivesInRepository: [${A}, ${B}]`));
+    expect(removeRepository(t, A)).toBe(
+      crlf(page(`type: note\nlivesInRepository: [${B}]`)),
+    );
+    expect(removeRepository(crlf(page(`livesInRepository: ${A}`)), A)).toBe(
+      crlf(page('')),
+    );
+  });
+
+  it('an emptied block takes the key again', () => {
+    const emptied = removeRepository(page(`livesInRepository: ${A}`), A)!;
+    expect(addRepositories(emptied, [B])).toBe(
+      page(`\nlivesInRepository: [${B}]`),
+    );
   });
 });
