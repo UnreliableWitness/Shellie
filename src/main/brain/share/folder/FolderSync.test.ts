@@ -5,9 +5,8 @@ import { GitClient, GitError } from '../../../services/GitClient';
 import { acquireLock, releaseLock } from '../../state';
 import { unsentSecretFile } from '../secretScan';
 import { LOOK_MS, WAIT_SAY_MS } from './FolderSync';
-import { listChangeFiles, MARKER } from './layout';
+import { MARKER } from './layout';
 import { MarkerReads } from './markers';
-import { readRecord, writeRecord } from './record';
 import { beginScrub } from './scrubMarker';
 import { scrubWithUnsent } from './scrubUnsent';
 import {
@@ -21,18 +20,24 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import {
   HOUR,
+  IDLE,
   type Laptop,
   MIN,
   ORIGIN,
   TOKEN,
-  broken,
+  changeFile,
   clock,
+  exchange,
+  exchanges,
   files,
   inShared,
   joiner,
   laptop,
+  lastAsked,
   later,
+  markSent,
   outcomes,
+  sends,
   shared,
   starter,
   tmp,
@@ -47,19 +52,26 @@ vi.mock('../secretScan', async (original) => {
   return { ...real, unsentSecretFile: vi.fn(real.unsentSecretFile) };
 });
 
+// the real exchange, which most tests replace with a result of their own (folderSyncHarness.ts)
+vi.mock('./exchange', async (original) => {
+  const real = await original<typeof import('./exchange')>();
+  return { ...real, syncFolder: vi.fn(real.syncFolder) };
+});
+
 describe('a sync', () => {
   it('pull and push are one thing: outside edits, then one sync for two calls at once', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await write(a.b, 'wiki/x.md', 'by hand\n');
     await Promise.all([a.sync.pull('x'), a.sync.push('x')]);
     expect(a.outside).toHaveBeenCalledTimes(1);
     expect(outcomes(a)).toEqual(['sent']);
-    expect(await files()).toHaveLength(2);
+    expect(exchanges(a)).toBe(1);
 
     await write(a.b, 'wiki/x.md', 'by hand again\n');
     await a.sync.push('x', { byHand: true });
     expect(outcomes(a)).toEqual(['sent', 'sent']);
-    expect(await files()).toHaveLength(3);
+    expect(exchanges(a)).toBe(2);
     expect(await a.sync.squashUnsent('x')).toBe(false);
   });
 
@@ -93,31 +105,29 @@ describe('a sync', () => {
   it('says pending when a commit was made meanwhile, and sends it at the next look', async () => {
     const a = await laptop(await starter());
     await commit(a.b, 'wiki/a.md', 'a\n');
-    let once = true;
-    const real = plainGit.run.bind(plainGit);
-    a.run.mockImplementation(async (cwd, args, o) => {
-      // the losses are read last, after the move
-      if (once && args.includes('--fixed-strings')) {
-        once = false;
-        await commit(a.b, 'wiki/late.md', 'late\n');
-      }
-      return real(cwd, args, o);
+    // what it had is sent; a commit comes in at the end of the exchange
+    exchange.mockImplementationOnce(async (b, o) => {
+      const r = await sends(b, o);
+      await commit(a.b, 'wiki/late.md', 'late\n');
+      return r;
     });
+    exchange.mockImplementation(sends);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('pending');
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
-    expect(await files()).toHaveLength(3);
+    expect(exchanges(a)).toBe(2);
   });
 
   it('is left out while a job runs or another process holds the brain, unless the job asks', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await commit(a.b, 'wiki/a.md', 'a\n');
     a.jobs.state.busy = true;
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(1);
+    expect(exchanges(a)).toBe(0);
     await a.sync.pull('x', { lockHeld: true });
-    expect(await files()).toHaveLength(2);
+    expect(exchanges(a)).toBe(1);
     // the job committed the outside edits itself
     expect(a.outside).not.toHaveBeenCalled();
 
@@ -125,26 +135,31 @@ describe('a sync', () => {
     await commit(a.b, 'wiki/b.md', 'b\n');
     await acquireLock(a.b.dir, process.pid, () => clock);
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(2);
+    expect(exchanges(a)).toBe(1);
     await releaseLock(a.b.dir);
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(3);
+    expect(exchanges(a)).toBe(2);
   });
 });
 
 describe('the status', () => {
   it('OneDrive not running: says so, and still writes and reads', async () => {
     const a = await laptop(await starter());
-    const b = await laptop(await joiner('b'));
-    await commit(b.b, 'wiki/b.md', 'b\n');
-    await b.sync.pull('x');
     a.oneDrive.running = false;
     await commit(a.b, 'wiki/a.md', 'a\n');
+    // it sent its commit and read a colleague's
+    exchange.mockImplementationOnce(async (b) => {
+      await markSent(b);
+      return { ...IDLE, sent: 1, read: 1 };
+    });
     await a.sync.pull('x');
-    expect(a.sharing().status).toBe('noOneDrive');
+    expect(a.sharing()).toMatchObject({
+      status: 'noOneDrive',
+      lastPushAt: clock.toISOString(),
+      lastPullAt: clock.toISOString(),
+    });
     expect(outcomes(a)).toEqual(['noOneDrive']);
-    expect(await files()).toHaveLength(3);
-    expect(await read(a.b, 'wiki/b.md')).toBe('b\n');
+    expect(exchanges(a)).toBe(1);
     // nothing else changed: the status follows without git
     a.oneDrive.running = true;
     a.run.mockClear();
@@ -154,18 +169,22 @@ describe('the status', () => {
     expect(a.run).not.toHaveBeenCalled();
     // not known is no reason to say it is off
     a.oneDrive.running = null;
+    exchange.mockResolvedValueOnce(IDLE);
     await a.sync.pull('x', { byHand: true });
+    expect(exchanges(a)).toBe(2);
     expect(a.sharing().status).toBe('ok');
   });
 
   it('a folder that is gone is not touched, nor looked at again until it changes or the person asks', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await commit(a.b, 'wiki/a.md', 'a\n');
     const away = path.join(tmp, 'away');
     await fs.rename(inShared(), away);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('noFolder');
     expect(await fs.readdir(shared)).toEqual([]);
+    expect(exchanges(a)).toBe(0);
 
     a.run.mockClear();
     later(HOUR);
@@ -180,14 +199,17 @@ describe('the status', () => {
     expect(a.runs).toHaveLength(1);
     expect(a.runs[0]).toMatchObject({ channel: 'team', outcome: 'failed' });
 
+    expect(exchanges(a)).toBe(0);
+
     await fs.rename(away, inShared());
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
-    expect(await files()).toHaveLength(2);
+    expect(exchanges(a)).toBe(1);
   });
 
   it('a folder that moved is chosen again, also by its channel: stored, then synced', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await commit(a.b, 'wiki/a.md', 'a\n');
     const channel = path.join(tmp, 'Webshop - General');
     const moved = path.join(channel, path.basename(shared));
@@ -203,14 +225,18 @@ describe('the status', () => {
     expect(a.folder().path).toBe(shared);
     expect(a.sharing().status).toBe('noFolder');
 
+    expect(exchanges(a)).toBe(0);
+
     await a.sync.relink('x', channel);
     expect(a.folder().path).toBe(moved);
     expect(a.sharing().status).toBe('ok');
-    expect(await listChangeFiles(moved)).toHaveLength(2);
+    expect(exchanges(a)).toBe(1);
+    expect(exchange.mock.calls[0][0].folder).toBe(moved);
   });
 
   it('a folder chosen again is looked at again for whether something syncs it', async () => {
     const a = await laptop(await starter());
+    exchange.mockResolvedValue(IDLE);
     expect(a.folder().synced).toBe(true);
     const to = (synced: boolean) =>
       a.make({ synced: async () => synced }).relink('x', shared);
@@ -254,6 +280,7 @@ describe('the status', () => {
     );
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('noFolder');
+    expect(exchanges(a)).toBe(0);
     expect(await files()).toHaveLength(1);
   });
 
@@ -292,6 +319,7 @@ describe('the status', () => {
 
   it('an emptied folder does not hide a hold, and is not filled during one', async () => {
     const a = await laptop(await starter());
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
     for (const f of await files()) await fs.rm(inShared(f));
     const VALUE = 'the cellar door opens with bluebird';
@@ -326,10 +354,13 @@ describe('the status', () => {
     await scrubWithUnsent(plainGit, a.b.dir, [TOKEN], { folder: true });
     await a.sync.pull('x');
     expect(a.sharing()).toMatchObject({ status: 'pending', heldFile: null });
+    // only the sync before the folder was emptied
+    expect(exchanges(a)).toBe(1);
   });
 
   it('a fill that fails says so in plain words, with the original as cause', async () => {
     const a = await laptop(await starter());
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
     for (const f of await files()) await fs.rm(inShared(f));
     const said = async () => {
@@ -375,6 +406,7 @@ describe('the status', () => {
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('newer');
     expect(outcomes(a)).toEqual(['newer']);
+    expect(exchanges(a)).toBe(0);
   });
 
   it('held for a possible secret, or a check that could not run', async () => {
@@ -413,8 +445,10 @@ describe('the status', () => {
       markers: withHungLooks(),
       markerMs: 5000,
     });
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
+    expect(exchanges(a)).toBe(1);
   });
 
   describe('a scrub that did not finish', () => {
@@ -494,6 +528,8 @@ describe('the status', () => {
 
     it('a crash in the middle, or a note that cannot be read, holds it too', async () => {
       const a = await laptop(await starter());
+      exchange.mockImplementation(sends);
+      const sent = () => outcomes(a).filter((o) => o === 'sent').length;
       await a.sync.pull('x');
       expect(a.sharing().status).toBe('ok');
       // Shellie died right after it began: nothing else changed
@@ -502,23 +538,25 @@ describe('the status', () => {
       expect(a.sharing()).toMatchObject(held);
       await commit(a.b, 'wiki/p.md', `${VALUE}\n`);
       await a.sync.pull('x');
-      expect(await files()).toHaveLength(1);
+      expect(sent()).toBe(0);
       await scrub(a);
       await a.sync.pull('x');
       expect(a.sharing().status).toBe('ok');
-      expect(await files()).toHaveLength(2);
+      expect(sent()).toBe(1);
 
       await fs.writeFile(markerFile(a), '{ half');
       await commit(a.b, 'wiki/q.md', 'q\n');
       await a.sync.pull('x');
       expect(a.sharing()).toMatchObject(held);
-      expect(await files()).toHaveLength(2);
+      expect(sent()).toBe(1);
     });
 
     it('leaves no note when nothing was waiting to be sent', async () => {
       const a = await laptop(await starter());
+      exchange.mockImplementation(sends);
       await commit(a.b, 'wiki/p.md', `${VALUE}\n`);
       await a.sync.pull('x');
+      expect(outcomes(a)).toEqual(['sent']);
       const g = new GitClient();
       const real = g.run.bind(g);
       vi.spyOn(g, 'run').mockImplementation((cwd, args, o) =>
@@ -535,10 +573,15 @@ describe('the status', () => {
     const a = await laptop(await starter(), {
       commitOutsideEdits: async () => undefined,
     });
-    const b = await joiner('b');
-    await commit(b, 'wiki/x.md', 'from b\n');
-    await (await laptop(b)).sync.pull('x');
-    await write(a.b, 'wiki/x.md', 'mine\n');
+    // a colleague's page could not be put in place over the person's
+    const dirty = {
+      ...IDLE,
+      outcome: 'dirty' as const,
+      read: 1,
+      line: 'b'.repeat(40),
+      dirtyFile: 'wiki/x.md',
+    };
+    exchange.mockResolvedValue(dirty);
     const since = clock.toISOString();
     await a.sync.pull('x');
     expect(a.folder()).toMatchObject({
@@ -548,18 +591,23 @@ describe('the status', () => {
     later(20 * MIN);
     await a.sync.pull('x');
     expect(a.folder().dirtySince).toBe(since);
-    await plainGit.run(a.b.dir, ['checkout', '--', 'wiki/x.md']);
+    // out of the way: the move is made
+    exchange.mockResolvedValue({ ...IDLE, read: 1, moved: true });
     later(LOOK_MS);
     await a.sync.pull('x');
     expect(a.folder()).toMatchObject({ dirtySince: null, dirtyFile: null });
-    expect(await read(a.b, 'wiki/x.md')).toBe('from b\n');
     expect(outcomes(a)).toEqual(['dirty', 'read']);
+    expect(exchanges(a)).toBe(3);
   });
 
   it('names whose file has been waited for over an hour', async () => {
     const a = await laptop(await starter());
-    await broken('anna-77b01e');
     const since = clock.toISOString();
+    // a file of Anna's that cannot be read yet, as the exchange says each time
+    exchange.mockResolvedValue({
+      ...IDLE,
+      waiting: [{ file: changeFile('anna-77b01e'), since }],
+    });
     await a.sync.pull('x');
     expect(a.folder().waiting).toEqual([]);
     expect(a.events).toEqual([
@@ -575,10 +623,11 @@ describe('the status', () => {
 
   it('a sync that fails is not called up to date, and is tried again later', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
     await commit(a.b, 'wiki/a.md', 'a\n');
-    a.run.mockRejectedValueOnce(new Error('broken'));
+    exchange.mockRejectedValueOnce(new Error('broken'));
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await a.sync.pull('x');
     log.mockRestore();
@@ -590,34 +639,29 @@ describe('the status', () => {
     expect(a.run).not.toHaveBeenCalled();
     later(15 * MIN);
     await a.sync.pull('x');
+    expect(exchanges(a)).toBe(3);
     expect(a.sharing().status).toBe('ok');
     expect(a.folder().failedSince).toBeNull();
   });
 
   it("a keeper's starting point that failed is said, and tried again by itself", async () => {
     const a = await laptop(await starter({ 'brain/origin.json': ORIGIN }));
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
-    // as if 300 files had come since the last one
-    await writeRecord(plainGit, a.b.dir, {
-      ...(await readRecord(plainGit, a.b.dir)),
-      filesAtLastWhole: -300,
-    });
-    const real = plainGit.run.bind(plainGit);
-    let full = true;
-    a.run.mockImplementation((cwd, args, o) =>
-      full && args[0] === 'bundle' && args[1] === 'create'
-        ? Promise.reject(new Error('the disk is full'))
-        : real(cwd, args, o),
-    );
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // the exchange worked, but the starting point it was due to write did not
+    exchange.mockResolvedValue({ ...IDLE, wholeError: 'the disk is full' });
     await a.sync.pull('x', { byHand: true });
-    log.mockRestore();
+    expect(lastAsked(a).me).toEqual({
+      installId: a.b.installDir,
+      keeper: true,
+    });
     expect(a.sharing().status).toBe('ok');
     expect(a.folder().wholeError).toContain('the disk is full');
-    full = false;
+    exchange.mockResolvedValue(IDLE);
+    // nothing else changed: it is tried again by itself
     later(15 * MIN);
     await a.sync.pull('x');
+    expect(exchanges(a)).toBe(3);
     expect(a.folder().wholeError).toBeNull();
-    expect(await files()).toHaveLength(2);
   });
 });

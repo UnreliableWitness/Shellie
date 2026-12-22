@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { GitTimeoutError } from '../../../services/GitClient';
 import { onBrainGitIdle, withBrainGit } from '../../gitMutex';
 import { unsentSecretFile } from '../secretScan';
 import type { FolderBrain } from './changeFiles';
@@ -12,17 +11,20 @@ import { LOOK_MS } from './FolderSync';
 import { MARKER, readMarker } from './layout';
 import { MarkerReads, NotHereYetError } from './markers';
 import { readRecord, writeRecord } from './record';
-import { commit, git as plainGit, head, read, T0, write } from './testHelpers';
+import { commit, git as plainGit, head, T0, write } from './testHelpers';
 import { describe, expect, it, vi } from 'vitest';
 import {
   HOUR,
+  IDLE,
   type Laptop,
   MIN,
   ORIGIN,
   TOKEN,
   broken,
+  changeFile,
   clash,
   clock,
+  exchange,
   exchanges,
   files,
   inShared,
@@ -30,8 +32,8 @@ import {
   laptop,
   later,
   offs,
-  opened,
   outcomes,
+  sends,
   settled,
   starter,
 } from './folderSyncHarness';
@@ -45,10 +47,16 @@ vi.mock('../secretScan', async (original) => {
   return { ...real, unsentSecretFile: vi.fn(real.unsentSecretFile) };
 });
 
+// the real exchange, which most tests replace with a result of their own (folderSyncHarness.ts)
+vi.mock('./exchange', async (original) => {
+  const real = await original<typeof import('./exchange')>();
+  return { ...real, syncFolder: vi.fn(real.syncFolder) };
+});
+
 describe('when there is nothing to do', () => {
   it('a look makes no git call, until a file, a commit or the person asks for a sync', async () => {
     const a = await laptop(await starter());
-    const b = await laptop(await joiner('b'));
+    exchange.mockImplementation(sends);
     await a.sync.pull('x');
     const quiet = async () => {
       a.run.mockClear();
@@ -57,33 +65,39 @@ describe('when there is nothing to do', () => {
     };
     await quiet();
 
-    await commit(b.b, 'wiki/b.md', 'b\n');
-    await b.sync.pull('x');
+    // a colleague's file
+    await broken('bert-222222');
     await a.sync.pull('x');
-    expect(await read(a.b, 'wiki/b.md')).toBe('b\n');
+    expect(exchanges(a)).toBe(2);
     await quiet();
 
     await commit(a.b, 'wiki/a.md', 'a\n');
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(3);
+    expect(exchanges(a)).toBe(3);
+    expect(outcomes(a)).toEqual(['idle', 'idle', 'sent']);
     await quiet();
 
     a.run.mockClear();
     await a.sync.pull('x', { byHand: true });
     expect(a.run).toHaveBeenCalled();
+    expect(exchanges(a)).toBe(4);
     await quiet();
+    expect(exchanges(a)).toBe(4);
   });
 
   it('a page edited by hand is found by a look every 15 minutes', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await a.sync.pull('x');
     await write(a.b, 'wiki/x.md', 'by hand\n');
     later(LOOK_MS);
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(1);
+    expect(a.outside).not.toHaveBeenCalled();
+    expect(exchanges(a)).toBe(1);
     later(15 * MIN);
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(2);
+    expect(a.outside).toHaveBeenCalledTimes(1);
+    expect(exchanges(a)).toBe(2);
     // a look that finds nothing is no sync
     later(15 * MIN);
     await a.sync.pull('x');
@@ -93,15 +107,19 @@ describe('when there is nothing to do', () => {
   it('a file that runs out of time is tried again after 5 minutes, then 10, up to 6 hours', async () => {
     const a = await laptop(await starter());
     const name = await broken('anna-77b01e');
-    const real = plainGit.run.bind(plainGit);
-    a.run.mockImplementation((cwd, args, o) =>
-      args.includes('verify')
-        ? Promise.reject(new GitTimeoutError('git bundle timed out'))
-        : real(cwd, args, o),
-    );
+    const file = changeFile('anna-77b01e');
     const rel = `anna-77b01e/${name}`;
+    expect(file.rel).toBe(rel);
+    // the exchange opens the file unless FolderSync says to skip it; it runs out of time each time
+    let opens = 0;
+    exchange.mockImplementation(async (_b, o) => {
+      const since = '2026-12-17T09:00:00.000Z';
+      if (await o.skip?.(file)) return { ...IDLE, waiting: [{ file, since }] };
+      opens++;
+      return { ...IDLE, waiting: [{ file, since }], timedOut: [file] };
+    });
     await a.sync.pull('x');
-    expect(opened(a, name)).toBe(1);
+    expect(opens).toBe(1);
     const steps: [number, number][] = [
       [5 * MIN - 1, 1],
       [1, 2],
@@ -112,7 +130,7 @@ describe('when there is nothing to do', () => {
     for (const [ms, times] of steps) {
       later(ms);
       await a.sync.pull('x');
-      expect(opened(a, name)).toBe(times);
+      expect(opens).toBe(times);
     }
     const record = await readRecord(plainGit, a.b.dir);
     expect(record.timedOut[rel]).toEqual({ tries: 4, at: clock.toISOString() });
@@ -124,16 +142,17 @@ describe('when there is nothing to do', () => {
     await again.pull('x');
     later(6 * HOUR - 1);
     await again.pull('x');
-    expect(opened(a, name)).toBe(4);
+    expect(opens).toBe(4);
     later(1);
     await again.pull('x');
-    expect(opened(a, name)).toBe(5);
+    expect(opens).toBe(5);
     await again.pull('x', { byHand: true });
-    expect(opened(a, name)).toBe(6);
+    expect(opens).toBe(6);
   });
 
   it('the packs that files which ran out of time leave are cleared after the sync', async () => {
     const a = await laptop(await starter());
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
     const p = path.join(a.b.dir, '.git/objects/pack/tmp_pack_1');
     await fs.mkdir(path.dirname(p), { recursive: true });
@@ -142,14 +161,13 @@ describe('when there is nothing to do', () => {
     await fs.utimes(p, old, old);
     await a.sync.pull('x', { byHand: true });
     await fs.access(p);
-    await broken('anna-77b01e');
-    const real = plainGit.run.bind(plainGit);
-    a.run.mockImplementation((cwd, args, o) =>
-      args.includes('verify')
-        ? Promise.reject(new GitTimeoutError('git bundle timed out'))
-        : real(cwd, args, o),
-    );
-    await a.sync.pull('x');
+    const file = changeFile('anna-77b01e');
+    exchange.mockResolvedValue({
+      ...IDLE,
+      waiting: [{ file, since: clock.toISOString() }],
+      timedOut: [file],
+    });
+    await a.sync.pull('x', { byHand: true });
     await expect(fs.access(p)).rejects.toThrow();
   });
 
@@ -157,12 +175,20 @@ describe('when there is nothing to do', () => {
     const a = await laptop(await starter());
     const name = await broken('anna-77b01e');
     await fs.truncate(inShared('anna-77b01e', name), MAX_FILE_BYTES + 1);
+    const file = changeFile('anna-77b01e');
+    expect(file.rel).toBe(`anna-77b01e/${name}`);
+    // the exchange opens the file unless FolderSync says to skip it
+    let opens = 0;
+    exchange.mockImplementation(async (_b, o) => {
+      if (!(await o.skip?.(file))) opens++;
+      return { ...IDLE, waiting: [{ file, since: clock.toISOString() }] };
+    });
     await a.sync.pull('x');
     later(HOUR);
     await a.sync.pull('x');
-    expect(opened(a, name)).toBe(0);
+    expect(opens).toBe(0);
     await a.sync.pull('x', { byHand: true });
-    expect(opened(a, name)).toBe(1);
+    expect(opens).toBe(1);
   });
 
   it('two installs that write index.md differently do not answer each other', async () => {
@@ -201,8 +227,14 @@ describe('when there is nothing to do', () => {
 describe('a state that lasts', () => {
   /** With the app's own wiring and a clock that stands still: one sync, at most one after it, then quiet. */
   const settles = async (l: Laptop) => {
+    // the fake works under the brain's git, as the real one: its end is an `afterGit`
+    const fake = exchange.getMockImplementation()!;
+    exchange.mockImplementation((b, o) =>
+      withBrainGit(b.dir, async () => fake(b, o)),
+    );
     offs.push(onBrainGitIdle((dir) => l.sync.afterGit(dir)));
     l.run.mockClear();
+    exchange.mockClear();
     await l.sync.pull('x', { byHand: true });
     await settled(l);
     expect(exchanges(l)).toBeGreaterThanOrEqual(1);
@@ -228,10 +260,14 @@ describe('a state that lasts', () => {
     const a = await laptop(await starter(), {
       commitOutsideEdits: async () => undefined,
     });
-    const b = await laptop(await joiner('b'));
-    await commit(b.b, 'wiki/x.md', 'from b\n');
-    await b.sync.pull('x');
-    await write(a.b, 'wiki/x.md', 'mine\n');
+    // a colleague's page could not be put in place over the person's
+    exchange.mockResolvedValue({
+      ...IDLE,
+      outcome: 'dirty',
+      read: 1,
+      line: 'b'.repeat(40),
+      dirtyFile: 'wiki/x.md',
+    });
     await settles(a);
     expect(a.folder().dirtyFile).toBe('wiki/x.md');
   });
@@ -245,10 +281,13 @@ describe('a state that lasts', () => {
         return { installed: true, running: true, accounts: [] };
       },
     });
-    const b = await laptop(await joiner('b'));
-    await commit(b.b, 'wiki/x.md', 'from b\n');
-    await b.sync.pull('x');
-    await write(a.b, 'wiki/x.md', 'mine\n');
+    exchange.mockResolvedValue({
+      ...IDLE,
+      outcome: 'dirty',
+      read: 1,
+      line: 'b'.repeat(40),
+      dirtyFile: 'wiki/x.md',
+    });
     await a.sync.pull('x');
     slow = false;
     expect(exchanges(a)).toBe(1);
@@ -261,6 +300,7 @@ describe('a state that lasts', () => {
 
   it('a secrets check that cannot run does not either', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await commit(a.b, 'wiki/a.md', 'a\n');
     const scan = vi.mocked(unsentSecretFile);
     const real = scan.getMockImplementation()!;
@@ -276,10 +316,12 @@ describe('a state that lasts', () => {
   it('a held brain whose keeper owes a loss does not either', async () => {
     const a = await laptop(await starter({ 'brain/origin.json': ORIGIN }));
     const b = await laptop(await joiner('b'));
+    // the real exchange, so a holds a loss of b's
     await clash(a.b, b.b);
     await a.sync.pull('x');
     await b.sync.pull('x');
     await a.sync.pull('x');
+    exchange.mockImplementation(sends);
     // the keeper's wait is long over
     later(7 * 24 * HOUR);
     await commit(a.b, 'wiki/s.md', `token ${TOKEN}\n`);
@@ -290,6 +332,7 @@ describe('a state that lasts', () => {
 
   it('a marker that could not be read once does not stop the sending', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     const at = new Date('2026-12-17T08:00:00Z');
     const text = await fs.readFile(inShared(MARKER), 'utf8');
     await fs.utimes(inShared(MARKER), at, at);
@@ -306,7 +349,8 @@ describe('a state that lasts', () => {
     await commit(a.b, 'wiki/a.md', 'a\n');
     later(15 * MIN);
     await a.sync.pull('x');
-    expect(await files()).toHaveLength(2);
+    expect(outcomes(a)).toEqual(['idle', 'failed', 'sent']);
+    expect(exchanges(a)).toBe(2);
     expect(a.sharing().status).toBe('ok');
   });
 });
@@ -370,15 +414,15 @@ describe('a marker OneDrive cannot bring', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     offs.push(() => log.mockRestore());
     const { a, arrives } = await hanging();
+    exchange.mockImplementation(sends);
     const job = a.sync.pull('x', { lockHeld: true });
     // the brain's git is free meanwhile
     await inTime(withBrainGit(a.b.dir, async () => undefined));
     await inTime(job);
     expect(a.sharing().status).toBe('pending');
     expect(outcomes(a)).toEqual(['failed']);
-    expect(await files()).toHaveLength(1);
+    expect(exchanges(a)).toBe(0);
     // the next job does not wait for it again
-    a.run.mockClear();
     await inTime(a.sync.pull('x', { lockHeld: true }));
     expect(exchanges(a)).toBe(0);
     expect(await inTime(a.sync.fillAgain('x'))).toBeInstanceOf(NotHereYetError);
@@ -388,7 +432,8 @@ describe('a marker OneDrive cannot bring', () => {
     later(15 * MIN);
     await a.sync.pull('x');
     expect(a.sharing().status).toBe('ok');
-    expect(await files()).toHaveLength(2);
+    expect(outcomes(a)).toEqual(['failed', 'sent']);
+    expect(exchanges(a)).toBe(1);
   });
 
   it('the stop waits for nothing, and nothing is written after it', async () => {
@@ -408,8 +453,9 @@ describe('a marker OneDrive cannot bring', () => {
 
 describe('start and stop', () => {
   it('looks at once and at every tick, and clears old packs once', async () => {
-    const a = await laptop(await starter());
+    await starter();
     const b = await laptop(await joiner('b'), { lookMs: 50 });
+    exchange.mockResolvedValue(IDLE);
     const pack = async (name: string) => {
       const p = path.join(b.b.dir, '.git/objects/pack', name);
       await fs.mkdir(path.dirname(p), { recursive: true });
@@ -422,13 +468,11 @@ describe('start and stop', () => {
     offs.push(b.sync.start());
     await vi.waitFor(() => expect(b.sharing().status).toBe('ok'), 20_000);
     await expect(fs.access(old)).rejects.toThrow();
+    expect(exchanges(b)).toBe(1);
     const next = await pack('tmp_pack_2');
-    await commit(a.b, 'wiki/a.md', 'a\n');
-    await a.sync.pull('x');
-    await vi.waitFor(
-      async () => expect(await read(b.b, 'wiki/a.md')).toBe('a\n'),
-      20_000,
-    );
+    // a colleague's file comes: seen at a tick
+    await broken('anna-77b01e');
+    await vi.waitFor(() => expect(exchanges(b)).toBe(2), 20_000);
     await fs.access(next);
   });
 
@@ -456,6 +500,7 @@ describe('start and stop', () => {
   );
 
   it('a sync under way sends nothing after the stop', async () => {
+    // the real exchange: its own check of the stop (exchange.ts) has no test of its own
     let stop = () => undefined as void;
     const a = await laptop(await starter(), {
       commitOutsideEdits: async () => stop(),
@@ -474,31 +519,38 @@ describe('start and stop', () => {
 
   it('a commit is sent after a moment, and the sync does not follow itself', async () => {
     const a = await laptop(await starter());
+    // under the brain's git, as the real one: its end is an `afterGit`
+    exchange.mockImplementation((b, o) =>
+      withBrainGit(b.dir, async () => sends(b, o)),
+    );
     offs.push(onBrainGitIdle((dir) => a.sync.afterGit(dir)));
     await withBrainGit(a.b.dir, async () => {
       await commit(a.b, 'wiki/a.md', 'a\n');
     });
-    expect(await files()).toHaveLength(1);
-    await vi.waitFor(async () => expect(await files()).toHaveLength(2), {
+    expect(exchanges(a)).toBe(0);
+    await vi.waitFor(() => expect(outcomes(a)).toEqual(['sent']), {
       timeout: 20_000,
       interval: 100,
     });
     await settled(a);
-    expect(outcomes(a).length).toBeLessThanOrEqual(2);
-    expect(await files()).toHaveLength(2);
+    expect(exchanges(a)).toBeLessThanOrEqual(2);
+    expect(outcomes(a).filter((o) => o === 'sent')).toHaveLength(1);
   });
 });
 
 describe('what others see of a folder brain', () => {
   it('gives the brain to the exchange, and nothing for another home', async () => {
     const a = await laptop(await starter());
+    exchange.mockResolvedValue(IDLE);
     await a.sync.pull('x');
+    expect(exchange.mock.calls[0][0]).toEqual({ ...a.b, git: a.git });
     expect(a.sync.folderBrain('x')).toEqual({ ...a.b, git: a.git });
     expect(a.sync.folderBrain('nope')).toBeNull();
   });
 
   it('telemetry names no folder, person or page', async () => {
     const a = await laptop(await starter());
+    exchange.mockImplementation(sends);
     await commit(a.b, 'wiki/a.md', 'a\n');
     await a.sync.pull('x');
     expect(a.events).toEqual([

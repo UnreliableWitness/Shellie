@@ -31,12 +31,19 @@ import { TrackerError } from '../trackers/TrackerError';
 import { prTitle } from '../services/azureRepos';
 import { type Services } from './handlers';
 import {
-  telemetryEvents,
-  harness,
-  expectTerminalsKept,
-  linkedTask,
   brainServices,
+  expectTerminalsKept,
+  harness,
+  linkedTask,
+  realGit,
+  telemetryEvents,
+  realGitFor,
 } from './handlersHarness';
+
+// real git: the prompt holds the branch's log and diff as git writes them
+realGitFor('prDrafts:write (headless)');
+// real git: the brain is a git repository of its own, read and written through the same GitClient
+realGitFor('handlers: finish with a brain');
 
 describe('handlers: finish with a pull request', () => {
   const PR_URL = 'https://dev.azure.com/contoso/P/_git/R/pullrequest/7';
@@ -163,6 +170,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('refuses to push a branch that adds a stored value unless Finish confirms it', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+    realGit();
     const hx = await prHarness();
     await hx.services.secrets.save({
       scope: 'all',
@@ -191,6 +200,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('reports a push refused for a stored value with its environment (telemetry)', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+    realGit();
     const tel = telemetryEvents();
     const hx = await prHarness(undefined, undefined, {
       telemetry: tel.telemetry,
@@ -218,6 +229,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('refuses a value one commit added and a later one removed: the push sends the history', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+    realGit();
     const hx = await prHarness();
     await hx.services.secrets.save({
       scope: 'all',
@@ -240,6 +253,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('refuses a branch it cannot check (no base, or git failing) unless confirmed', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts); on the fake every base would fail, so the second half would pass vacuously
+    realGit();
     const hx = await prHarness();
     await hx.services.secrets.save({
       scope: 'all',
@@ -649,6 +664,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('stops Finish before cleanup when the push is rejected', async () => {
+    // real git: clones the repository with git
+    realGit();
     const hx = await prHarness('https://dev.azure.com/contoso/P/_git/R', {
       openShell: true,
     });
@@ -685,6 +702,8 @@ describe('handlers: finish with a pull request', () => {
   });
 
   it('stops Finish before cleanup when the push hangs past its timeout', async () => {
+    // real git: a pre-push hook makes git hang
+    realGit();
     const hx = await prHarness();
     commitFile(hx.t.worktreePath, 'mine.txt', 'a\n', 'Mine');
     const hook = path.join(hx.repo, '.git', 'hooks', 'pre-push');
@@ -1402,6 +1421,8 @@ describe('handlers: finish every workspace of a task', () => {
   });
 
   it('logs the close line with the home PR and captures task.md in the brain', async () => {
+    // real git: the brain is a git repository of its own
+    realGit();
     const b = await brainServices();
     const hx = await multiHarness([{ name: 'api' }], {}, { brain: b.brain });
     const brain = await b.add({ connectionId: hx.c.id, project: 'P' });
@@ -1467,6 +1488,8 @@ describe('handlers: finish every workspace of a task', () => {
   });
 
   it('refuses to push a repo whose branch adds a stored value, per row, unless confirmed', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+    realGit();
     const hx = await multiHarness([{ name: 'api' }]);
     await hx.services.secrets.save({
       scope: 'all',
@@ -1683,6 +1706,8 @@ describe('handlers: finish every workspace of a task', () => {
   });
 
   it('refuses a plain Push for a stored value, names it as a leak, and pushes once confirmed', async () => {
+    // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+    realGit();
     const hx = await multiHarness([{ name: 'api' }]);
     await hx.services.secrets.save({
       scope: 'all',

@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from '../brain/gitMutex';
+import { fakeGitMode } from './fakeGit';
 import { copyTemplate } from './gitTemplate';
 
 type Scaffold = (git: GitClient, dir: string, name: string) => Promise<void>;
@@ -16,7 +17,8 @@ type Scaffold = (git: GitClient, dir: string, name: string) => Promise<void>;
 export function copiedScaffold(real: Scaffold): Scaffold {
   return async (git, dir, name) => {
     const there = await fs.readdir(dir).catch(() => [] as string[]);
-    if (there.length) return real(git, dir, name);
+    // a fake repository (fakeGit.ts) costs no git process: nothing to copy
+    if (there.length || fakeGitMode.on) return real(git, dir, name);
     await fs.mkdir(dir, { recursive: true });
     await withBrainGit(dir, () =>
       copyTemplate(`brain ${name}`, dir, (root) => real(git, root, name)),

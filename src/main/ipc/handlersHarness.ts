@@ -57,6 +57,10 @@ export const connDirs: string[] = [];
 /** The terminal hosts the harness's TerminalManagers run on. */
 export const terminalHosts = tempTerminalHosts();
 
+// Git in these tests is the in-memory fake (test-helpers/fakeGit.ts) unless a test or its describe calls `realGit()`:
+// the handlers are tested for their wiring, git itself by the tests of GitClient, the setup and the brain's exchange.
+export { realGit, realGitFor } from '../test-helpers/useFakeGit';
+
 afterAll(async () => {
   await Promise.all(servers.map((v) => v.close()));
   await Promise.all(

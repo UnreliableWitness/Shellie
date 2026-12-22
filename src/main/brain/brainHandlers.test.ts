@@ -28,6 +28,7 @@ import {
   git as sh,
   makeRepo,
 } from '../test-helpers/gitRepo';
+import { realGit, realGitFor } from '../test-helpers/useFakeGit';
 import { BrainStore } from './BrainStore';
 import {
   commitJobOutput,
@@ -72,6 +73,19 @@ import {
 import type { Handlers } from '../../shared/ipc';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
+
+// real git: a brain shared through a folder runs the exchange (bundles, fetches, merges), which is tested with real git
+realGitFor('a Teams folder');
+// real git: the wiki mirror is a clone made with git
+realGitFor('refresh');
+// one real-git happy path for a brain's own commits
+realGitFor("commits a job's output, so it is not an outside edit");
+// real git: a share runs the leak scan, which streams a diff from a git process of its own (secrets/leakScan.ts)
+realGitFor(
+  'makes the repo through the connection of a GitHub project, and counts a refusal as cannotCreate',
+  "writes the project's board into origin.json through brain:share",
+  'has telemetry know both forms of the repo name before a share can fail with them',
+);
 
 // Making a brain is setup here, not the subject (scaffold.test.ts runs the real one): copied from one made once.
 vi.mock('./scaffold', async (original) => {
@@ -3149,6 +3163,8 @@ describe('brain handlers', () => {
   });
 
   it('puts back what a stopped job wrote, and leaves the sources and the rest alone', async () => {
+    // real git: a stopped job's files are set aside with git stash
+    realGit();
     const v = await h['brain:create'](NEW);
     await commitJobOutput(git, v.path, OUTSIDE_EDIT_MESSAGE);
     const log = await fs.readFile(path.join(v.path, 'log.md'), 'utf8');
@@ -3168,6 +3184,8 @@ describe('brain handlers', () => {
   });
 
   it('sets aside what a stopped job made new, a whole new folder too, so the next job does not commit it', async () => {
+    // real git: a stopped job's files are set aside with git stash
+    realGit();
     const v = await h['brain:create'](NEW);
     await commitJobOutput(git, v.path, OUTSIDE_EDIT_MESSAGE);
     // A first long read: its folder is new, nothing of it is tracked.
@@ -4819,6 +4837,8 @@ describe('brain handlers', () => {
   it.each(['archive', 'delete'] as const)(
     'leave takes the member out, pushes, makes the brain local, then %s',
     async (then) => {
+      // real git: leaving pushes to a shared brain's remote
+      realGit();
       const existing = path.join(userData, 'joined');
       await scaffoldBrain(git, existing, 'Acme');
       const v = await h['brain:create']({ ...NEW, path: existing });
@@ -4879,6 +4899,8 @@ describe('brain handlers', () => {
   );
 
   it('on a shared brain, updateTemplates sends the version to everyone, and a newer brain refuses it', async () => {
+    // real git: a shared brain syncs with git
+    realGit();
     const existing = path.join(userData, 'shared');
     await scaffoldBrain(git, existing, 'Acme');
     const v = await h['brain:create']({ ...NEW, path: existing });

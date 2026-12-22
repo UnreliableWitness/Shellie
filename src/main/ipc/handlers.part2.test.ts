@@ -46,6 +46,7 @@ import {
   allTerminals,
   brainServices,
   harness,
+  realGit,
   routeHealthyOrg,
   terminalHosts,
 } from './handlersHarness';
@@ -1818,6 +1819,8 @@ describe('handlers: the brain at setup', () => {
   });
 
   it('a wiki that cannot be refreshed is a warning; the context is still added', async () => {
+    // real git: the wiki mirror is a clone made with git
+    realGit();
     const { b, c, create, hx } = await brainSetup();
     await b.add({
       connectionId: c.id,
@@ -2338,6 +2341,8 @@ describe('handlers: task folders (project step 3)', () => {
   });
 
   it('keeps agents out of the clones’ own copied files, and from a file or a folder while Shellie does not know which', async () => {
+    // real git: clones the repository with git
+    realGit();
     const { hx, root, c, create, settings, envCtx } = await agentSetup();
     const repos = path.join(root, 'workspaces', 'shellie', 'repos');
     mkdirSync(repos, { recursive: true });
@@ -2455,6 +2460,8 @@ describe('handlers: task folders (project step 3)', () => {
   });
 
   it('a folder entry kept only in the local folder is denied as a folder', async () => {
+    // real git: clones the repository with git
+    realGit();
     const { hx, root, c, create, settings } = await agentSetup();
     const project = path.join(root, 'workspaces', 'shellie');
     mkdirSync(path.join(project, 'repos'), { recursive: true });

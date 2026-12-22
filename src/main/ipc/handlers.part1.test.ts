@@ -25,8 +25,9 @@ import { NO_WORK } from '../../shared/workAtRisk';
 import { createHandlers } from './handlers';
 import {
   connDirs,
-  harness,
   expectTerminalsKept,
+  harness,
+  realGit,
   telemetryEvents,
 } from './handlersHarness';
 
@@ -398,6 +399,8 @@ describe('handlers: repos', () => {
   });
 
   it('repos:remove deletes Shellie’s copy and the finished worktrees beside it only when confirmed; an own folder is only forgotten', async () => {
+    // real git: a clone Shellie keeps is fetched with git
+    realGit();
     const root = realpathSync.native(
       mkdtempSync(path.join(os.tmpdir(), 'shellie-ipc-data-')),
     );

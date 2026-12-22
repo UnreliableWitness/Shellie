@@ -30,6 +30,7 @@ import { GitClient } from '../services/GitClient';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
+import { realGitFor } from '../test-helpers/useFakeGit';
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { TrackerTeamUnread } from '../trackers/TrackerError';
 import { inParts, overlay } from '../test-helpers/trackerParts';
@@ -253,6 +254,10 @@ const report = (risk: 'low' | 'high') => ({
   missing: [],
   dropped: 0,
 });
+
+// One real-git happy path for bots (a page added, saved and read back as committed); the rest of the file runs on
+// the in-memory git, and the bots' git reads keep their real-git tests (committed, pages, teamPause).
+realGitFor('adding a bot and its job');
 
 beforeEach(async () => {
   server = await startAdoServer();

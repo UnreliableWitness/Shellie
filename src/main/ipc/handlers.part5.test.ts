@@ -25,6 +25,7 @@ import {
   harness,
   routeHealthyOrg,
   linkedTask,
+  realGit,
 } from './handlersHarness';
 
 describe('handlers: time', () => {
@@ -1061,6 +1062,8 @@ describe('handlers: dreams', () => {
     });
 
     it('refuses to push a stored secret, without naming it, until Push anyway', async () => {
+      // real git: the leak scan streams a diff from a git process of its own (secrets/leakScan.ts)
+      realGit();
       const { hx, onOrigin, create } = await withPublish();
       await hx.h['secrets:save']({
         scope: 'all',
