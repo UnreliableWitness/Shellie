@@ -2035,7 +2035,7 @@ describe('TaskScreen workspaces', () => {
 
   it("says on the task page why a repository's commands did not run, with the Review, until they are accepted", async () => {
     let waiting: 'never' | 'waiting' | null = 'never';
-    installFakeApi({
+    const { emit } = installFakeApi({
       ...handlers,
       'project:commands': (repoId: string) =>
         repoId === 'r1' && waiting
@@ -2046,16 +2046,16 @@ describe('TaskScreen workspaces', () => {
               next: { setup: ['make'] },
             }
           : null,
+      'project:acceptCommands': () => {
+        waiting = null;
+        return { ok: true };
+      },
     });
     const view = render(<Shell />);
-    expect(
-      await screen.findByText(
-        "api's commands wait for someone to accept them in Shellie.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: "Review api's commands" }),
-    ).toBeInTheDocument();
+    const line = await screen.findByText(
+      "api's commands wait for someone to accept them in Shellie.",
+    );
+    expect(line.closest('[role="status"]')).toHaveClass('task-commands-wait');
     view.unmount();
     waiting = 'waiting';
     render(<Shell />);
@@ -2064,6 +2064,16 @@ describe('TaskScreen workspaces', () => {
         "api's commands changed. This task uses the ones accepted before.",
       ),
     ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole('button', { name: "Review api's commands" }),
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Accept' }),
+    );
+    act(() => emit('repos:changed', useStore.getState().repos));
+    await waitFor(() =>
+      expect(screen.queryByText(/api's commands changed/)).toBeNull(),
+    );
   });
 
   describe('Use another repository', () => {

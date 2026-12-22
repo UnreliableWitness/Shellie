@@ -40,14 +40,28 @@ export const commandsWaitSentence = (
     ? `${name}'s commands changed.`
     : `${name}'s commands wait for you.`;
 
-/** The line on a task's page: why the commands did not run in it, or which ones it uses; a Review button follows it. */
-export const taskWaitSentence = (
-  name: string,
-  state: CommandsReview['state'],
-): string =>
-  state === 'waiting'
-    ? `${name}'s commands changed. This task uses the ones accepted before.`
-    : `${name}'s commands wait for someone to accept them in Shellie.`;
+/**
+ * The line on a task's page, from what runs here while the page's commands wait: nothing of the page (`never`), or
+ * what was accepted before, where a field the page sets and nobody accepted ran Shellie's default setup or installed
+ * no agent packages. A Review button follows it.
+ */
+export const taskWaitSentence = (r: CommandsReview): string => {
+  if (r.state === 'never')
+    return `${r.name}'s commands wait for someone to accept them in Shellie.`;
+  const old = r.old ?? {};
+  /** The page sets the field (shown, not overridden) and nothing of it was accepted here. */
+  const unaccepted = (k: 'setup' | 'apm') =>
+    r.next[k] !== undefined &&
+    r.next[k] !== null &&
+    (old[k] === undefined || old[k] === null);
+  const said = [
+    ...(unaccepted('setup') ? ["Its setup was Shellie's default."] : []),
+    ...(unaccepted('apm') ? ['No agent packages were installed.'] : []),
+  ];
+  return `${r.name}'s commands changed. ${
+    said.length ? said.join(' ') : 'This task uses the ones accepted before.'
+  }`;
+};
 
 /** A repository's settings on its card: the page's, and what its `.shellie.yml` on this computer says beside them. */
 export type RepositorySettings = {

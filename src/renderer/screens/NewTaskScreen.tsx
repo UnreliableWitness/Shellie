@@ -41,21 +41,33 @@ type Mode = 'pick' | 'typed' | 'blank';
 const TYPES: WorkItemType[] = ['Issue', 'User Story', 'Bug', 'Task', 'Epic'];
 
 /**
+ * Where a repository's setup comes from: its page in the project, its `.shellie.yml`, or Shellie's own defaults. A
+ * page whose setup waits for a yes here lists Shellie's default; an older accepted setup is still the project's.
+ */
+const setupSourceOf = (
+  c: {
+    config: { found: boolean; setup: string[] };
+    page?: { defaults: { setup: string[] | null }; waits: string[] };
+    pageUnread?: true;
+  } | null,
+): string => {
+  if (!c) return 'the repository';
+  if (c.pageUnread) return 'the project';
+  if (c.page) {
+    const defaults = c.page.defaults.setup ?? [];
+    const isDefault =
+      c.page.waits.includes('setup') &&
+      c.config.setup.length === defaults.length &&
+      c.config.setup.every((x, i) => x === defaults[i]);
+    return isDefault ? "Shellie's defaults" : 'the project';
+  }
+  return c.config.found ? '.shellie.yml' : "Shellie's defaults";
+};
+
+/**
  * Opening New task from a sprint row passes the work item and its repo; from a dream (`dream`), its repo and the
  * branch `dream:openAsTask` returned, which the task is made on as it is.
  */
-/** Where a repository's setup comes from: its page in the project, its `.shellie.yml`, or Shellie's own defaults. */
-const setupSourceOf = (
-  c: { config: { found: boolean }; page?: unknown; pageUnread?: true } | null,
-): string =>
-  !c
-    ? 'the repository'
-    : c.page || c.pageUnread
-      ? 'the project'
-      : c.config.found
-        ? '.shellie.yml'
-        : "Shellie's defaults";
-
 export function NewTaskScreen({
   initial = {},
 }: {

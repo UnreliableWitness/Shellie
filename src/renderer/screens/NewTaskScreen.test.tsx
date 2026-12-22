@@ -1433,6 +1433,30 @@ describe('NewTaskScreen: where the setup comes from', () => {
     ],
     ['.shellie.yml', {}],
     ["Shellie's defaults", { config: { ...config.config, found: false } }],
+    // The page's setup waits for a yes here: what is listed is Shellie's own default, not the project's.
+    [
+      "Shellie's defaults",
+      {
+        config: { ...config.config, setup: ['npm ci'] },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: ['setup' as const],
+        },
+      },
+    ],
+    // An older accepted setup is the project's.
+    [
+      'the project',
+      {
+        config: { ...config.config, setup: ['make old'] },
+        page: {
+          commands: { ...pageCommands, setup: ['make bootstrap'] },
+          defaults: pageCommands,
+          waits: ['setup' as const],
+        },
+      },
+    ],
   ])('the legend names %s', async (source, over) => {
     installFakeApi({ 'repos:config': () => ({ ...config, ...over }) });
     render(<NewTaskScreen />);

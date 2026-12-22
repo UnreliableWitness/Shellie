@@ -850,6 +850,7 @@ export const TerminalTabs = memo(function TerminalTabs({
             hidden={!visible}
             className="ws-warning task-commands-wait"
             sentence={taskWaitSentence}
+            role="status"
           />
         ))}
       {task.mainCheckoutEdits.map((e) => (
