@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ReportLine } from '../../../../shared/projectReport';
 import {
   agent,
+  apiEnv,
   apiGo,
   apiMaven,
   apiNode,
@@ -49,6 +50,12 @@ describe('newTaskComputerNote', () => {
       text: apiNode.text,
       count: 1,
     });
+  });
+
+  it('names a local file the task would start without', () => {
+    expect(
+      newTaskComputerNote(reportOf([signIn, apiHere, apiEnv]), 'r-api')?.text,
+    ).toBe(apiEnv.text);
   });
 
   it('counts the needs of the repository and the sign-in, named by the repository', () => {

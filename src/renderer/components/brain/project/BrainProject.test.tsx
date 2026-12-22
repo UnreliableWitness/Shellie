@@ -111,10 +111,12 @@ describe('BrainProject', () => {
     expect(text).not.toMatch(/callsRepository|dependsOnRepository/);
   });
 
-  it('says what Needs means and that nothing runs from these pages yet', async () => {
+  it('says what Needs means and that commands run only after a person accepts them', async () => {
     setup(projectView({ repositories: [viewRepo()] }));
     await card('api');
-    expect(screen.getByText(/Nothing runs from these pages yet/)).toBeTruthy();
+    expect(
+      screen.getByText(/only after a person accepts them there/),
+    ).toBeTruthy();
     await userEvent.hover(
       screen.getByRole('button', { name: 'Help: what needs are' }),
     );
@@ -1072,5 +1074,61 @@ describe('BrainProject after the app walk', () => {
         screen.queryByRole('button', { name: 'Describe the project' }),
       ).toBeNull(),
     );
+  });
+});
+
+describe('a repository’s settings on its card', () => {
+  const settings = {
+    page: { setupCommands: ['npm ci'] },
+    file: { state: 'none' as const },
+    differs: [],
+  };
+  const show = (repositories: ProjectView['repositories'], repoId?: string) => {
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories }),
+      'project:settings': () => settings,
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        connectionId="c1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+        showRepoId={repoId}
+      />,
+    );
+    return fake;
+  };
+
+  it('shows them for a repository on this computer only', async () => {
+    const fake = show([
+      viewRepo({ repoId: 'r1' }),
+      { ...web, here: 'not-here' },
+    ]);
+    expect(
+      await within(await card('api')).findByRole('region', {
+        name: 'Settings of api',
+      }),
+    ).toBeTruthy();
+    expect(
+      fake.calls
+        .filter((c) => c.channel === 'project:settings')
+        .map((c) => c.args),
+    ).toEqual([['c1', 'r1', 'b1']]);
+  });
+
+  it('brings the card it was opened for into view', async () => {
+    const seen: (string | undefined)[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.dataset.repoId);
+    };
+    try {
+      show([viewRepo({ repoId: 'r1' }), { ...web, repoId: 'r2' }], 'r2');
+      await waitFor(() => expect(seen).toEqual(['r2']));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
   });
 });

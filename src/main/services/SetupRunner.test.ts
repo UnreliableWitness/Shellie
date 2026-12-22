@@ -27,6 +27,7 @@ import { GitAuthError, GitClient } from './GitClient';
 import {
   ensureExcluded,
   planSteps,
+  resumeSteps,
   SetupRunner,
   type SetupPlan,
 } from './SetupRunner';
@@ -663,6 +664,146 @@ describe('SetupRunner: copied env files without stored secrets', () => {
   });
 });
 
+describe('a clone Shellie keeps: copies come from its local folder', () => {
+  /** A repository whose own folder has other files than its local folder. */
+  function kept(name = 'repo') {
+    const repo = makeRepo(name);
+    const local = path.join(path.dirname(repo), 'local', name);
+    mkdirSync(path.join(local, 'conf'), { recursive: true });
+    writeFileSync(path.join(repo, '.env'), 'IN THE CLONE');
+    writeFileSync(path.join(local, '.env'), 'KEPT=1\nTOKEN=x\n');
+    writeFileSync(path.join(local, 'conf', 'a.json'), '{}');
+    return { repo, local };
+  }
+  const logOf = (events: SetupEvent[]) =>
+    events.flatMap((e) => (e.type === 'log' ? [e.line] : []));
+
+  it('the home: files, folders and agent config; what is missing or outside is said, and never what is in a file', async () => {
+    const { repo, local } = kept();
+    writeFileSync(path.join(repo, '.mcp.json'), 'IN THE CLONE');
+    writeFileSync(path.join(local, 'opencode.json'), 'KEPT');
+    const p = plan(repo, {
+      repoId: 'r1',
+      copy: ['.env', 'conf/', 'gone.txt', '../x', '/etc/hosts'],
+      copyAgentConfig: true,
+      localFiles: local,
+    });
+    const { events, onEvent } = collect();
+    const stripping = new SetupRunner(git, testPlatform(), () => ['TOKEN']);
+    expect(
+      await stripping.run(p, { onEvent, startTerminals: async () => {} }),
+    ).toEqual({ ok: true });
+    const read = (rel: string) =>
+      readFileSync(path.join(p.worktreePath, rel), 'utf8');
+    expect(read('.env')).toBe('KEPT=1\n');
+    expect(read('conf/a.json')).toBe('{}');
+    expect(read('opencode.json')).toBe('KEPT');
+    // Nothing kept for this one: the clone's own, put there by hand.
+    expect(read('.mcp.json')).toBe('IN THE CLONE');
+    const log = logOf(events);
+    expect(log).toContain(
+      'skipped gone.txt (not on this computer yet, choose it in the Project view)',
+    );
+    expect(log).toContain('skipped ../x (outside the repository)');
+    expect(log).toContain('skipped /etc/hosts (outside the repository)');
+    expect(log.join('\n')).not.toMatch(/KEPT|IN THE CLONE/);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'follows no link out of it, agent config included',
+    async () => {
+      const { repo, local } = kept();
+      const out = path.join(path.dirname(repo), 'out');
+      mkdirSync(path.join(out, 'agent'), { recursive: true });
+      writeFileSync(path.join(out, 'secret'), 'OUT');
+      writeFileSync(path.join(out, 'agent', 'a.md'), 'OUT');
+      symlinkSync(path.join(out, 'secret'), path.join(local, 'link'));
+      symlinkSync(out, path.join(local, '.opencode'));
+      writeFileSync(path.join(out, 'settings.local.json'), 'OUT');
+      symlinkSync(out, path.join(local, '.claude'));
+      const p = plan(repo, {
+        copy: ['link'],
+        copyAgentConfig: true,
+        localFiles: local,
+      });
+      const { events, onEvent } = collect();
+      await runner.run(p, { onEvent, startTerminals: async () => {} });
+      expect(existsSync(path.join(p.worktreePath, 'link'))).toBe(false);
+      expect(existsSync(path.join(p.worktreePath, '.opencode'))).toBe(false);
+      expect(existsSync(path.join(p.worktreePath, '.claude'))).toBe(false);
+      expect(logOf(events)).toContain('skipped link (a link, not followed)');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'copies nothing when the local folder itself is a link',
+    async () => {
+      const { repo, local } = kept();
+      writeFileSync(path.join(local, 'opencode.json'), 'KEPT');
+      const linked = path.join(path.dirname(local), 'linked');
+      symlinkSync(local, linked);
+      const p = plan(repo, {
+        copy: ['.env'],
+        copyAgentConfig: true,
+        localFiles: linked,
+      });
+      await runner.run(p, {
+        onEvent: () => {},
+        startTerminals: async () => {},
+      });
+      expect(existsSync(path.join(p.worktreePath, '.env'))).toBe(false);
+      expect(existsSync(path.join(p.worktreePath, 'opencode.json'))).toBe(
+        false,
+      );
+    },
+  );
+
+  it('a used repository and a reopened one', async () => {
+    const used = kept('api');
+    const reopened = kept('web');
+    const wt = (name: string) =>
+      path.join(path.dirname(used.repo), 'task', name);
+    const result = await runner.run(
+      plan('/unused', {
+        skipHome: true,
+        extraNew: [
+          {
+            workspaceId: 'w2',
+            repoName: 'api',
+            repoPath: used.repo,
+            worktreePath: wt('api'),
+            branch: 'feature/x',
+            baseRef: 'main',
+            copy: ['.env'],
+            cloneNodeModules: false,
+            commands: [],
+            localFiles: used.local,
+          },
+        ],
+        extraRestores: [
+          {
+            workspaceId: 'w3',
+            repoName: 'web',
+            repoPath: reopened.repo,
+            worktreePath: wt('web'),
+            branch: 'feature/x',
+            from: 'main',
+            copy: ['.env'],
+            commands: [],
+            localFiles: reopened.local,
+          },
+        ],
+      }),
+      { onEvent: () => {}, startTerminals: async () => {} },
+    );
+    expect(result).toEqual({ ok: true });
+    for (const name of ['api', 'web'])
+      expect(readFileSync(path.join(wt(name), '.env'), 'utf8')).toBe(
+        'KEPT=1\nTOKEN=x\n',
+      );
+  });
+});
+
 describe('agent config copy', () => {
   async function runCopy(repo: string, over: Partial<SetupPlan> = {}) {
     const p = plan(repo, { copyAgentConfig: true, ...over });
@@ -1098,6 +1239,47 @@ describe('SetupRunner: reopen with more repos', () => {
     copy: [],
     commands: [],
     ...over,
+  });
+
+  it('a retry goes on at the right steps when an accept brought commands to an earlier repository', () => {
+    const steps = (api: string[], docs: string[]) =>
+      planSteps(
+        plan('/r', {
+          skipHome: true,
+          startTerminalsLabel: 'Claude Code',
+          extraRestores: [
+            extra({ commands: api }),
+            extra({ workspaceId: 'w3', repoName: 'docs', commands: docs }),
+          ],
+        }),
+      );
+    // Before: worktree api, worktree docs, `make` (failed).
+    const before = steps([], ['make']);
+    const after = steps(['one', 'two'], ['make']);
+    const r = resumeSteps(after, before.slice(0, 2));
+    expect(r.fromStep).toBe(1);
+    expect(after.filter((_, i) => !r.done.has(i)).map((d) => d.label)).toEqual([
+      'one',
+      'two',
+      'make',
+      'Restore terminals',
+    ]);
+    // Commands taken away: nothing left is skipped by mistake.
+    const fewer = resumeSteps(steps([], ['make']), after.slice(0, 4));
+    expect(fewer.fromStep).toBe(2);
+  });
+
+  it('a command listed twice is left out of a retry only as often as it ran', () => {
+    const steps = planSteps(
+      plan('/r', {
+        skipHome: true,
+        extraRestores: [extra({ commands: ['make', 'make'] })],
+      }),
+    );
+    // The worktree and the first `make` ran; the second failed.
+    expect([...resumeSteps(steps, steps.slice(0, 2)).done]).toEqual([0, 1]);
+    expect(resumeSteps(steps, steps.slice(0, 2)).fromStep).toBe(2);
+    expect(resumeSteps(steps, steps).fromStep).toBe(3);
   });
 
   it('lists each extra repo after the home and before the terminals', () => {

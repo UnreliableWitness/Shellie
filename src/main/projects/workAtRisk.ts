@@ -192,13 +192,20 @@ export async function workAtRisk(
 export class ShownWork {
   private readonly shown = new Map<
     string,
-    { key: string; work: WorkAtRisk | null }
+    { key: string; work: WorkAtRisk | null; files: readonly string[] }
   >();
 
-  /** Remembers what was shown for `key` (`remove:<id>`, `keep:<id>`); the token goes to the window. */
-  remember(key: string, work: WorkAtRisk | null): string {
+  /**
+   * Remembers what was shown for `key` (`remove:<id>`, `keep:<id>`), and the local files named with it; the token goes
+   * to the window.
+   */
+  remember(
+    key: string,
+    work: WorkAtRisk | null,
+    files: readonly string[] = [],
+  ): string {
     const token = randomUUID();
-    this.shown.set(token, { key, work });
+    this.shown.set(token, { key, work, files });
     // Only the last few questions are kept.
     while (this.shown.size > 50)
       this.shown.delete(this.shown.keys().next().value!);
@@ -209,6 +216,12 @@ export class ShownWork {
   get(token: string | undefined, key: string): WorkAtRisk | null | undefined {
     const s = token ? this.shown.get(token) : undefined;
     return s && s.key === key ? s.work : undefined;
+  }
+
+  /** The local files shown under `token` for `key`; none for a token that is unknown or for something else. */
+  files(token: string | undefined, key: string): readonly string[] {
+    const s = token ? this.shown.get(token) : undefined;
+    return s && s.key === key ? s.files : [];
   }
 }
 

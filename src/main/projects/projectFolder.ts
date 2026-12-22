@@ -139,6 +139,21 @@ export function repositoryFolder(
   return path.join(root, WORKSPACES, project, 'repos', chosen);
 }
 
+/**
+ * `<root>/workspaces/<project>/local/<repo>`: the local files this computer keeps for the clone `repos/<repo>`. Both
+ * names must be plain slugs, never a path.
+ */
+export function localFilesFolder(
+  root: string,
+  project: string,
+  repoSlug: string,
+): string {
+  for (const part of [project, repoSlug])
+    if (!SLUG.test(part) || part.includes('..'))
+      throw new Error(`Not a folder name: ${part}`);
+  return path.join(root, WORKSPACES, project, 'local', repoSlug);
+}
+
 /** Whether `target` is below `<root>/workspaces` (not that folder itself): the only place Shellie deletes a folder. */
 export function isInsideWorkspaces(root: string, target: string): boolean {
   const workspaces = path.join(root, WORKSPACES);

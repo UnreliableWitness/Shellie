@@ -4,12 +4,35 @@ import {
   denyRulesFor,
   denyTargets,
   editDenyRulesFor,
+  folderDenyRules,
   inWorktree,
   opencodeEditPermission,
   opencodePermission,
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
 } from './deny';
+
+describe('taskFolderCopy rules read an entry as the copy does', () => {
+  it('drops empty and dot parts anywhere in it', () => {
+    const entry = [{ path: './conf//./a.json/', dir: false }];
+    expect(taskFolderCopyTargets('/t', entry)).toEqual(['/t/*/conf/a.json']);
+    expect(taskFolderCopyDenyRules('/t', entry)[0]).toBe(
+      'Read(//t/*/conf/a.json)',
+    );
+  });
+});
+
+describe('folderDenyRules', () => {
+  it('keeps Claude from everything in a folder, also printed', () => {
+    expect(folderDenyRules('/data/My App/local')).toEqual([
+      'Read(//data/My App/local/**)',
+      'Bash(cat "/data/My App/local/*":*)',
+      'Bash(type "/data/My App/local/*":*)',
+      'Bash(Get-Content "/data/My App/local/*":*)',
+    ]);
+    expect(folderDenyRules('C:\\d\\local')[0]).toBe('Read(//c/d/local/**)');
+  });
+});
 
 describe('denyTargets', () => {
   it('lists untracked files once, each secrets folder as a glob, and skips tracked files', () => {

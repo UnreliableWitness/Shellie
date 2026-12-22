@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,6 +22,8 @@ import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitClient } from '../services/GitClient';
 import { folderPaths, worktreeRoot } from '../paths';
+import { pageSettingsOf } from '../projects/pageSettings';
+import { gitRemoteUrl } from '../projects/remotes';
 import { loadEffectiveConfig } from '../services/effectiveConfig';
 import { TaskStore } from '../services/TaskStore';
 import { TerminalManager } from '../services/TerminalManager';
@@ -34,6 +37,7 @@ import {
 } from '../test-helpers/shell';
 import {
   editDenyRulesFor,
+  folderDenyRules,
   taskFolderCopyDenyRules,
   taskFolderCopyTargets,
 } from '../secrets/deny';
@@ -1381,6 +1385,44 @@ describe('handlers: reopen a finished task', () => {
     await hx.terminals.killAllForTask(hx.t.id);
   });
 
+  it.each([
+    ['nothing', false],
+    ['only runs', true],
+  ])(
+    'a second repository with %s accepted is reopened without its page setup',
+    async (_, runs) => {
+      const hx = await finishedMulti();
+      if (runs)
+        await hx.services.repos.acceptCommands(extraOf(hx).repoId, { run: {} });
+      hx.services.loadConfig = (p, opts) =>
+        loadEffectiveConfig(
+          p,
+          {
+            repos: () => hx.services.repos.list(),
+            tasks: () => hx.store.state.tasks,
+            pageSettings: (r) =>
+              r.id === extraOf(hx).repoId
+                ? { setupCommands: [writeLineCmd('page', 'page.txt')] }
+                : null,
+          },
+          opts,
+        );
+      const done = hx.setupDone();
+      await hx.h['tasks:reopen'](hx.t.id);
+      expect((await done).ok).toBe(true);
+      const state = await hx.h['tasks:setupState'](hx.t.id);
+      expect(state!.steps.some((x) => x.def.kind === 'command')).toBe(false);
+      expect(state!.steps.at(-1)).toMatchObject({
+        status: 'warn',
+        def: {
+          label: "api's commands wait for someone to accept them in Shellie.",
+        },
+      });
+      expect(existsSync(path.join(hx.wt, 'page.txt'))).toBe(false);
+      await hx.terminals.killAllForTask(hx.t.id);
+    },
+  );
+
   it('cancelling a failed reopen removes every remade worktree and the task goes back to done', async () => {
     const hx = await finishedMulti({ apiSetup: [failCmd(3)] });
     const failed = hx.setupDone();
@@ -2181,7 +2223,7 @@ describe('handlers: task folders (project step 3)', () => {
       [];
     const envCtx: {
       kind: string;
-      folders?: { read: string[]; denyEdit: string[] };
+      folders?: { read: string[]; denyEdit: string[]; denyRead: string[] };
       denyPaths?: string[];
     }[] = [];
     const setup = await folderSetup({
@@ -2233,9 +2275,174 @@ describe('handlers: task folders (project step 3)', () => {
     const oc = envCtx.filter((c) => c.kind === 'opencode').at(-1);
     expect(oc?.folders).toEqual({
       read: [t.taskFolder, repos, own],
-      denyEdit: [repos, own],
+      denyEdit: [repos, own, ...localFolders(root)],
+      denyRead: localFolders(root),
     });
     expect(envCtx.find((c) => c.kind === 'shell')?.folders).toBeUndefined();
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  /** The project's `local` folder, as given and as the disk has it. */
+  const localFolders = (root: string) => {
+    const project = path.join(root, 'workspaces', 'shellie');
+    return [...new Set([project, realpathSync(project)])].map((p) =>
+      path.join(p, 'local'),
+    );
+  };
+
+  it('keeps agents out of the files Shellie keeps for its clones', async () => {
+    const { hx, root, create, settings } = await agentSetup();
+    const { t } = await create({ startClaude: true });
+    const asked = settings.at(-1)!;
+    // Also before the folder is there: a file may be chosen while the agent runs.
+    for (const local of localFolders(root)) {
+      expect(existsSync(local)).toBe(false);
+      expect(asked.deny).toEqual(
+        expect.arrayContaining([
+          ...folderDenyRules(local),
+          ...editDenyRulesFor([local]),
+        ]),
+      );
+      expect(asked.additionalDirectories).not.toContain(local);
+    }
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('keeps agents out of the clones’ own copied files, and from a file or a folder while Shellie does not know which', async () => {
+    const { hx, root, c, create, settings, envCtx } = await agentSetup();
+    const repos = path.join(root, 'workspaces', 'shellie', 'repos');
+    mkdirSync(repos, { recursive: true });
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [.env, tracked.txt]\n');
+    commitFile(api, 'tracked.txt', 'x\n');
+    git(repos, 'clone', '-q', api, 'api');
+    await hx.services.repos.addManaged(path.join(repos, 'api'), c.id);
+    const { t } = await create({ startClaude: true, openOpencode: true });
+    const oc = envCtx.filter((x) => x.kind === 'opencode').at(-1)!;
+    for (const folder of [t.taskFolder!, repos])
+      for (const dir of [false, true]) {
+        const env = [{ path: '.env', dir }];
+        expect(settings.at(-1)!.deny).toEqual(
+          expect.arrayContaining(taskFolderCopyDenyRules(folder, env)),
+        );
+        expect(oc.denyPaths).toEqual(
+          expect.arrayContaining(taskFolderCopyTargets(folder, env)),
+        );
+      }
+    expect(oc.denyPaths!.some((p) => p.includes('tracked.txt'))).toBe(false);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a registered repository whose folder is gone does not stop the agent tabs of its project', async () => {
+    const { hx, c, create } = await agentSetup();
+    const gone = makeRepo('gone');
+    const goneRepo = await hx.h['repos:add'](gone);
+    await hx.h['repos:setConnection'](goneRepo.id, c.id);
+    rmSync(gone, { recursive: true });
+    const webPage =
+      '---\ntype: shellieRepository\naddress: https://github.com/acme/web\nrole: work\ndefaultBranch: main\nsetupCommands: [make]\n---\n';
+    const pageSettings = pageSettingsOf({
+      brainDirOf: () => '/brain',
+      remoteUrl: gitRemoteUrl(hx.services.git),
+      pages: async () => ({
+        project: null,
+        repositories: new Map([['wiki/shellie-repo-acme-web.md', webPage]]),
+      }),
+    });
+    hx.services.loadConfig = (p, opts) =>
+      loadEffectiveConfig(
+        p,
+        {
+          repos: () => hx.services.repos.list(),
+          tasks: () => hx.store.state.tasks,
+          pageSettings,
+        },
+        opts,
+      );
+    const { t } = await create({ startClaude: true });
+    await hx.h['terminals:open'](t.id, {
+      kind: 'claude',
+      label: 'Claude Code',
+    });
+    expect(
+      hx.store.state.tasks[0].terminals.filter((x) => x.kind === 'claude'),
+    ).toHaveLength(2);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('while the settings in the project cannot be read, agents are kept from the stored page list, and do not start without one', async () => {
+    const { hx, c, create, settings } = await agentSetup();
+    const api = makeRepo('api');
+    const apiRepo = await hx.h['repos:add'](api);
+    await hx.h['repos:setConnection'](apiRepo.id, c.id);
+    // As a launch finds it: the list is on the record, nothing was read yet.
+    await hx.services.repos.setPageSeen(apiRepo.id, ['app.local']);
+    await hx.h['repos:setOverride'](apiRepo.id, 'copy', ['mine.local']);
+    const why = "Shellie could not read api's settings in the project. X.";
+    const load = hx.services.loadConfig;
+    hx.services.loadConfig = (p, opts) =>
+      p === api
+        ? loadEffectiveConfig(
+            p,
+            {
+              repos: () => hx.services.repos.list(),
+              tasks: () => [],
+              pageSettings: () => ({ unreadable: why }),
+            },
+            opts,
+          )
+        : load(p, opts);
+    const { t } = await create({ startClaude: true });
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [
+          { path: 'app.local', dir: false },
+          { path: 'mine.local', dir: false },
+        ]),
+      ),
+    );
+    await hx.services.repos.setPageSeen(apiRepo.id, null);
+    const started = settings.length;
+    await expect(
+      hx.h['terminals:open'](t.id, { kind: 'claude', label: 'Claude Code' }),
+    ).rejects.toThrow(why);
+    expect(settings).toHaveLength(started);
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('an OpenCode start without the project config says so to the config Shellie gives it', async () => {
+    const { hx, create, envCtx } = await agentSetup();
+    const { t } = await create({ openOpencode: true });
+    const tab = hx.store.state.tasks[0].terminals.find(
+      (x) => x.kind === 'opencode',
+    )!;
+    expect(envCtx.at(-1)).not.toHaveProperty('withoutProjectConfig');
+    await hx.h['terminals:restart'](tab.id, { withoutProjectConfig: true });
+    expect(envCtx.at(-1)).toMatchObject({
+      kind: 'opencode',
+      withoutProjectConfig: true,
+    });
+    await hx.terminals.killAllForTask(t.id);
+  });
+
+  it('a folder entry kept only in the local folder is denied as a folder', async () => {
+    const { hx, root, c, create, settings } = await agentSetup();
+    const project = path.join(root, 'workspaces', 'shellie');
+    mkdirSync(path.join(project, 'repos'), { recursive: true });
+    const api = makeRepo('api');
+    commitFile(api, '.shellie.yml', 'copy: [conf]\n');
+    git(path.join(project, 'repos'), 'clone', '-q', api, 'api');
+    await hx.services.repos.addManaged(
+      path.join(project, 'repos', 'api'),
+      c.id,
+    );
+    mkdirSync(path.join(project, 'local', 'api', 'conf'), { recursive: true });
+    const { t } = await create({ startClaude: true });
+    expect(settings.at(-1)!.deny).toEqual(
+      expect.arrayContaining(
+        taskFolderCopyDenyRules(t.taskFolder!, [{ path: 'conf', dir: true }]),
+      ),
+    );
     await hx.terminals.killAllForTask(t.id);
   });
 

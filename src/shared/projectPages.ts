@@ -33,6 +33,34 @@ export type ProjectFacts = {
 
 export type RepositoryRole = 'work' | 'reference' | 'sample';
 
+/**
+ * The repository's `.shellie.yml` settings as the page holds them, in the same shapes as `ShellieYmlSchema`.
+ * A field that is absent is left out; commands are kept exactly as written.
+ */
+export type PageSettings = {
+  baseBranch?: string;
+  branchName?: string;
+  copyFiles?: string[];
+  copyAgentConfig?: boolean;
+  setupCommands?: string[];
+  runCommands?: Record<string, string>;
+  /** `false` turns apm off; a list names the packages. */
+  agentPackages?: false | string[];
+  reviewCollapse?: string[];
+};
+
+/** The settings keys, in the order a page gets them. */
+export const SETTINGS_KEYS = [
+  'baseBranch',
+  'branchName',
+  'copyFiles',
+  'copyAgentConfig',
+  'setupCommands',
+  'runCommands',
+  'agentPackages',
+  'reviewCollapse',
+] as const satisfies readonly (keyof PageSettings)[];
+
 export type RepositoryFacts = {
   /** As a person would clone it, no credentials. */
   address: string;
@@ -45,6 +73,8 @@ export type RepositoryFacts = {
   dependsOnRepository: string[];
   usesRepositoryAsReference: string[];
   showsHowToUseRepository: string[];
+  /** The `.shellie.yml` settings on the page; null when the page has none of the fields. */
+  settings: PageSettings | null;
 };
 
 /** What is wrong with a page's form: the field (`tracker.owner`, `needs.2.range`) and a plain sentence naming it. */
@@ -153,6 +183,12 @@ const BRANCH =
 /** Whether a default branch is one the form takes: a name git reads as a branch, no option, nothing a ref refuses. */
 export const isBranchName = (b: string): boolean => BRANCH.test(b);
 
+/** A command as written: never trimmed or changed. */
+const command = () => z.string({ error: 'must be text' });
+const plainText = () => z.string({ error: 'must be text' }).min(1, 'is empty');
+/** A run name: any text without control characters or leading or trailing space. */
+const RUN_NAME = /^(?!\s)(?!.*\s$)[^\p{Cc}]+$/u;
+
 const RepositorySchema = z.looseObject({
   address: text().superRefine((s, ctx) => {
     const problem = addressProblem(s);
@@ -191,6 +227,29 @@ const RepositorySchema = z.looseObject({
   dependsOnRepository: relation,
   usesRepositoryAsReference: relation,
   showsHowToUseRepository: relation,
+  baseBranch: plainText().optional(),
+  branchName: plainText().optional(),
+  copyFiles: list(z.string({ error: 'must be text' })).optional(),
+  copyAgentConfig: z.boolean({ error: 'must be true or false' }).optional(),
+  setupCommands: list(command()).optional(),
+  runCommands: z
+    .record(
+      z
+        .string()
+        .regex(
+          RUN_NAME,
+          'must be a name without control characters or surrounding spaces',
+        ),
+      command(),
+      { error: 'must be a name and a command for each' },
+    )
+    .optional(),
+  agentPackages: z
+    .union([z.literal(false), list(z.string({ error: 'must be text' }))], {
+      error: 'must be a list or false',
+    })
+    .optional(),
+  reviewCollapse: list(z.string({ error: 'must be text' })).optional(),
 });
 
 // --- Problems -------------------------------------------------------------------------------------------------
@@ -220,6 +279,14 @@ export const FIELD_WORDS: Readonly<Record<string, string>> = {
   dependsOnRepository: 'Depends on',
   usesRepositoryAsReference: 'Uses as reference',
   showsHowToUseRepository: 'Shows how to use',
+  baseBranch: 'base branch',
+  branchName: 'branch name',
+  copyFiles: 'copy files',
+  copyAgentConfig: 'copy agent config',
+  setupCommands: 'setup commands',
+  runCommands: 'run commands',
+  agentPackages: 'agent packages',
+  reviewCollapse: 'review collapse',
 };
 
 /** A field as a person reads it on screen (`FIELD_WORDS`); a relation in quotes, as the view labels it. */
@@ -316,7 +383,18 @@ function keyAt(front: string, line: number): string | null {
 
 /** A YAML error as a plain sentence that names the key and the line of the page (the `---` line is line 1). */
 function yamlProblem(front: string, e: YAMLError): FormProblem {
-  const at = e.linePos?.[0]?.line ?? 1;
+  let at = e.linePos?.[0]?.line ?? 1;
+  // A list or mapping left open is found only at the line after it: name the line that opened it.
+  const open = /^Flow (sequence|map) .*end with a ([\]}])/.exec(e.message);
+  if (open) {
+    const bracket = open[2] === ']' ? '[' : '{';
+    const lines = front.split('\n');
+    for (let i = Math.min(at, lines.length) - 1; i >= 0; i--)
+      if (lines[i].includes(bracket)) {
+        at = i + 1;
+        break;
+      }
+  }
   const line = at + 1;
   const key = keyAt(front, at);
   const field = key ?? 'front matter';
@@ -437,6 +515,13 @@ export function readProjectPage(page: string): PageRead<ProjectFacts> {
   };
 }
 
+/** The settings the page has, or null when it has none of the fields. */
+function settingsOf(d: PageSettings): PageSettings | null {
+  const out: Record<string, unknown> = {};
+  for (const k of SETTINGS_KEYS) if (d[k] !== undefined) out[k] = d[k];
+  return Object.keys(out).length > 0 ? (out as PageSettings) : null;
+}
+
 export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
   const front = readFront(page);
   if (Array.isArray(front)) return { ok: false, problems: front };
@@ -457,9 +542,25 @@ export function readRepositoryPage(page: string): PageRead<RepositoryFacts> {
       dependsOnRepository: d.dependsOnRepository,
       usesRepositoryAsReference: d.usesRepositoryAsReference,
       showsHowToUseRepository: d.showsHowToUseRepository,
+      settings: settingsOf(d),
     },
     body: front.body,
   };
+}
+
+/**
+ * Whether a repository page that does not fit its form may still hold settings: it names one of the fields, or its
+ * front matter cannot be told apart from the text (an empty page too, which may have lost them).
+ */
+export function mayHaveSettings(page: string): boolean {
+  const parts = split(page);
+  if (!parts) return true;
+  const front = readFront(page);
+  if (!Array.isArray(front))
+    return SETTINGS_KEYS.some((k) => Object.hasOwn(front.data, k));
+  return new RegExp(`\\b(${SETTINGS_KEYS.join('|')})\\b["']?\\s*:`).test(
+    parts.front,
+  );
 }
 
 // --- Writing --------------------------------------------------------------------------------------------------
@@ -495,6 +596,9 @@ function repositoryFields(f: RepositoryFacts): [string, unknown][] {
     ['defaultBranch', f.defaultBranch],
     ['needs', f.needs.map(({ tool, range }) => ({ tool, range }))],
     ...RELATIONS.map((k): [string, unknown] => [k, f[k]]),
+    ...SETTINGS_KEYS.filter((k) => f.settings?.[k] !== undefined).map(
+      (k): [string, unknown] => [k, f.settings?.[k]],
+    ),
   ];
 }
 
@@ -537,6 +641,8 @@ function writePage<F>(
   facts: F,
   o: WriteOptions,
   read: (page: string) => PageRead<F>,
+  /** Keys this module owns that go from the page when the facts leave them out. */
+  removable: readonly string[] = [],
 ): string {
   const fields = toFields(facts);
   const body = o.body.replace(/^\n+/, '');
@@ -600,6 +706,8 @@ function writePage<F>(
     }
     doc.set(key, value);
   }
+  for (const key of removable)
+    if (has(key) && !fields.some(([k]) => k === key)) doc.delete(key);
   if (!Array.isArray(now.data.sources)) doc.set('sources', []);
   doc.set('last_updated', o.today);
   const front = doc.toString({ lineWidth: 0 }).replace(/\n+$/, '');
@@ -669,6 +777,7 @@ export function writeRepositoryPage(
       { ...facts, address: address.clean },
       o,
       readRepositoryPage,
+      SETTINGS_KEYS,
     ),
     readRepositoryPage,
   );

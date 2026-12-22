@@ -13,9 +13,11 @@ import {
   readRepositoryPage,
   RELATIONS,
   repositoryDisplayName,
+  SETTINGS_KEYS,
   split,
   writeProjectPage,
   writeRepositoryPage,
+  type PageSettings,
   type ProjectFacts,
   type RepositoryFacts,
   type RepositoryRole,
@@ -62,6 +64,17 @@ const ProjectFactsSchema = z.object({
   signIns: list,
   bots: list,
 });
+/** The `.shellie.yml` settings as a repository page holds them (`PageSettings`), as a save sends them. */
+export const PageSettingsSchema = z.object({
+  baseBranch: text.optional(),
+  branchName: text.optional(),
+  copyFiles: list.optional(),
+  copyAgentConfig: z.boolean().optional(),
+  setupCommands: list.optional(),
+  runCommands: z.record(text, text).optional(),
+  agentPackages: z.union([z.literal(false), list]).optional(),
+  reviewCollapse: list.optional(),
+});
 const RepositoryFactsSchema = z.object({
   address: text,
   role: z.enum(['work', 'reference', 'sample']).nullable(),
@@ -71,6 +84,7 @@ const RepositoryFactsSchema = z.object({
   dependsOnRepository: list,
   usesRepositoryAsReference: list,
   showsHowToUseRepository: list,
+  settings: PageSettingsSchema.nullable().default(null),
 });
 const SaveSchema = z.object({
   project: z
@@ -214,6 +228,85 @@ function mergeFacts<F extends object>(
       );
   }
   return out;
+}
+
+const withoutSettings = ({ settings: _s, ...rest }: RepositoryFacts) => rest;
+
+/** A setting compared exactly: the order of commands counts, a run's name and command both count. */
+export function sameExact(a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(norm)
+      : v && typeof v === 'object'
+        ? Object.keys(v)
+            .sort()
+            .map((k) => [k, norm((v as Record<string, unknown>)[k])])
+        : (v ?? null);
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+}
+
+/** One value merged three ways: the person's where only they changed it, the page's where only a colleague did. */
+function merge3<T>(
+  base: T,
+  now: T,
+  next: T,
+  clash: () => never,
+  same: (a: T, b: T) => boolean = sameExact,
+): T {
+  if (same(now, base)) return next;
+  if (same(next, base)) return now;
+  if (same(next, now)) return next;
+  return clash();
+}
+
+/**
+ * The settings to write, merged per field as `mergeFacts` merges a page's fields: the person's where only they
+ * changed a field since `base`, the page's where only a colleague did, a field both changed differently refuses the
+ * save. Commands compare exactly (order counts). Run commands merge per run name: two people adding or changing
+ * different runs both keep theirs. `pageGone`: there is no page to keep anything of.
+ */
+export function mergeSettings(
+  label: string,
+  base: PageSettings | null,
+  now: PageSettings | null,
+  next: PageSettings | null,
+  pageGone = false,
+): PageSettings | null {
+  if (pageGone) return next;
+  const out: Record<string, unknown> = {};
+  for (const key of SETTINGS_KEYS) {
+    const clash = (): never => {
+      throw new Error(
+        `${label}'s ${fieldWords(key)} changed while you were editing.${LOAD_AGAIN}`,
+      );
+    };
+    const b = base?.[key];
+    const n = now?.[key];
+    const x = next?.[key];
+    let v: unknown;
+    if (key === 'runCommands' && n !== undefined && x !== undefined) {
+      const bRuns = (b ?? {}) as Record<string, string>;
+      const nRuns = n as Record<string, string>;
+      const xRuns = x as Record<string, string>;
+      const runs: Record<string, string> = {};
+      // The page's order first, then the person's new runs.
+      for (const name of new Set([
+        ...Object.keys(nRuns),
+        ...Object.keys(xRuns),
+      ])) {
+        const r = merge3<string | undefined>(
+          bRuns[name],
+          nRuns[name],
+          xRuns[name],
+          clash,
+        );
+        if (r !== undefined) runs[name] = r;
+      }
+      v = runs;
+    } else v = merge3<unknown>(b, n, x, clash);
+    if (v !== undefined) out[key] = v;
+  }
+  return Object.keys(out).length > 0 ? (out as PageSettings) : null;
 }
 
 /**
@@ -381,12 +474,23 @@ export function saveProjectPages(
           `${i.label}'s page was removed while you were editing.${LOAD_AGAIN}`,
         );
       const read = was === null ? null : readRepositoryPage(was);
-      const facts: RepositoryFacts = mergeFacts(
-        i.label,
-        i.base,
-        read?.ok ? read.facts : null,
-        i.facts,
-      );
+      const nowFacts = read?.ok ? read.facts : null;
+      // The settings merge per setting (and run commands per run), not as one field.
+      const facts: RepositoryFacts = {
+        ...mergeFacts(
+          i.label,
+          i.base && withoutSettings(i.base),
+          nowFacts && withoutSettings(nowFacts),
+          withoutSettings(i.facts),
+        ),
+        settings: mergeSettings(
+          i.label,
+          i.base?.settings ?? null,
+          nowFacts?.settings ?? null,
+          i.facts.settings,
+          nowFacts === null,
+        ),
+      };
       if (facts.role) roles[facts.role]++;
       const summary = mergeSummary(
         i.label,

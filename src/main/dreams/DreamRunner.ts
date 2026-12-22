@@ -21,6 +21,7 @@ import { isBrainKind } from '../../shared/dreams';
 import { slugify } from '../../shared/naming';
 import { findSecrets } from '../brain/secrets';
 import type { Platform } from '../platform/Platform';
+import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitError, type GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import type { DreamStore } from './DreamStore';
@@ -306,7 +307,10 @@ export class DreamRunner {
     const repoPath = m.repo.path;
     this.checkStop(m);
 
-    const target = await d.baseBranch(m.repo);
+    // Settings that cannot be read are the reason as they are: never a dream from another branch.
+    const target = await d.baseBranch(m.repo).catch((e: unknown) => {
+      throw e instanceof PageSettingsUnread ? new DreamFailed(e.message) : e;
+    });
     const fetched = await git
       .fetch(repoPath, `origin/${target}`, { unattended: true })
       .then(

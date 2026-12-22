@@ -173,7 +173,11 @@ describe.skipIf(process.platform === 'win32')('sh shim against Shellie', () => {
   const useCalls: { taskId: string; asked: string }[] = [];
   const route: RunRoute = {
     taskFor: (t) => (t === 'tok' ? 'task-1' : null),
-    names: async () => ['dev', 'test'],
+    names: async () => ({
+      names: ['dev', 'test'],
+      refusal: null,
+      fromPage: false,
+    }),
     use: async (taskId, asked, out) => {
       useCalls.push({ taskId, asked });
       if (asked === 'nope') {

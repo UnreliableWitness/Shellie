@@ -153,6 +153,21 @@ describe('FetchQueue', () => {
     expect(await t.queue.projectFolder('gone')).toBeNull();
   });
 
+  it('keeps the name projectFolder chose, so the next start gives the same folder', async () => {
+    const t = setup();
+    await t.queue.start();
+    const folder = await t.queue.projectFolder('a');
+    await until(() =>
+      expect(JSON.parse(readFileSync(t.deps.file, 'utf8')).projects).toEqual({
+        a: 'project-a',
+      }),
+    );
+    // Restarted: the folder on disk must not make the project another one.
+    const again = new FetchQueue(t.deps);
+    await again.start();
+    expect(await again.projectFolder('a')).toBe(folder);
+  });
+
   it('projectFolderPath names the folder projectFolder will give, writing nothing and fixing no name', async () => {
     const t = setup();
     await t.queue.start();
@@ -568,6 +583,18 @@ describe('FetchQueue', () => {
     await t.queue.fetch('a', [item('api'), item('web')]);
     await until(() => expect(t.calls).toHaveLength(3));
     expect(names(t.calls)).toEqual(['acme-api', 'acme-web', 'first']);
+  });
+
+  it('a name whose local files another repository left is taken, so they never go to this one', async () => {
+    const t = setup();
+    await t.queue.start();
+    await t.queue.fetch('a', [item('first')]);
+    mkdirSync(path.join(t.root, 'workspaces', 'project-a', 'local', 'api'), {
+      recursive: true,
+    });
+    await t.queue.fetch('a', [item('api')]);
+    await until(() => expect(t.calls).toHaveLength(2));
+    expect(names(t.calls)).toEqual(['acme-api', 'first']);
   });
 
   it('keeps the note of a fetch that says how it went', async () => {

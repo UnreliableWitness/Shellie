@@ -11,6 +11,7 @@ import {
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scaffoldBrain } from '../brain/scaffold';
+import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitClient } from '../services/GitClient';
 import { runWithInput } from '../services/prSummary';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';
@@ -714,6 +715,16 @@ describe('DreamRunner', () => {
     expect(store.journal()).toMatchObject([
       { dreamId: `${DATE}-0`, outcome: 'failed' },
     ]);
+  });
+
+  it('fails with the reason when the settings in the project cannot be read', async () => {
+    const why = "Shellie could not read app's settings in the project. X.";
+    const out = await runner(twoProposals(), {
+      baseBranch: () => Promise.reject(new PageSettingsUnread(why)),
+    }).dream(repoArg(), opts());
+    expect(out).toEqual({ outcome: 'failed', reason: why });
+    expect(fake!.calls()).toHaveLength(0);
+    expectNothingLeft();
   });
 
   it('runs no repo hook: not when adding the worktree, reverting or committing', async () => {

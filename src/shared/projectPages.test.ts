@@ -42,6 +42,7 @@ const repo: RepositoryFacts = {
   dependsOnRepository: [],
   usesRepositoryAsReference: ['wiki/shellie-repo-design-system.md'],
   showsHowToUseRepository: [],
+  settings: null,
 };
 
 const frontOf = (text: string) =>
@@ -360,6 +361,7 @@ describe('a repository page', () => {
         dependsOnRepository: [],
         usesRepositoryAsReference: [],
         showsHowToUseRepository: [],
+        settings: null,
       },
       body: 'Body\n',
     });
@@ -1144,5 +1146,135 @@ describe('problem messages are plain words', () => {
     expect(d.ok ? '' : d.problems[0].message).toBe(
       'The top of the page is broken at line 4: default branch is written twice; keep one.',
     );
+  });
+});
+
+describe('a repository page holds .shellie.yml settings', () => {
+  const full = {
+    baseBranch: 'develop',
+    branchName: '{type}/{id}-{slug}',
+    copyFiles: ['.env.local', 'config/dev.json'],
+    copyAgentConfig: false,
+    setupCommands: ['npm ci', 'npm run build'],
+    runCommands: { test: 'npm test', 'dev-server': 'npm run dev' },
+    agentPackages: ['acme/skills'],
+    reviewCollapse: ['package-lock.json'],
+  };
+  const write = (settings: RepositoryFacts['settings'], existing?: string) =>
+    writeRepositoryPage(
+      'api',
+      { ...repo, settings },
+      { summary: 's', body: 'Body\n', today: TODAY, existing },
+    );
+  const read = (page: string) => {
+    const r = readRepositoryPage(page);
+    if (!r.ok) throw new Error(JSON.stringify(r.problems));
+    return r.facts;
+  };
+  const withFront = (extra: string) =>
+    `---\ntitle: api\nsummary: s\ntype: shellieRepository\naddress: git@github.com:acme/api.git\nrole: work\ndefaultBranch: main\n${extra}\nsources: []\nlast_updated: ${TODAY}\n---\n\nBody\n`;
+
+  it('round trips every field', () => {
+    expect(read(write(full)).settings).toEqual(full);
+  });
+
+  it('round trips agent packages turned off', () => {
+    expect(read(write({ agentPackages: false })).settings).toEqual({
+      agentPackages: false,
+    });
+  });
+
+  it('reads settings null when the page has none of the fields', () => {
+    expect(read(write(null)).settings).toBeNull();
+  });
+
+  it('has settings when only an empty setup list is present', () => {
+    const page = write({ setupCommands: [] });
+    expect(read(page).settings).toEqual({ setupCommands: [] });
+    expect(read(withFront('setupCommands: []')).settings).toEqual({
+      setupCommands: [],
+    });
+  });
+
+  it('keeps multi-line commands and shell characters byte for byte', () => {
+    const settings = {
+      setupCommands: [
+        'a && b | c > "out" 2>&1',
+        "echo 'it''s' # not a comment\nline two  \n  indented: yes\n",
+        '  leading space; $(x) `y` \\ end',
+      ],
+      runCommands: { build: 'make \\\n  all && echo "done"\n' },
+    };
+    expect(read(write(settings)).settings).toEqual(settings);
+  });
+
+  it('keeps unknown keys and comments, and removes cleared settings', () => {
+    const existing = withFront(
+      '# mine\nowner: team-a\nsetupCommands:\n  - npm ci',
+    );
+    const page = write({ branchName: 'x/{id}' }, existing);
+    expect(page).toContain('# mine');
+    expect(page).toContain('owner: team-a');
+    expect(page).not.toContain('setupCommands');
+    expect(read(page).settings).toEqual({ branchName: 'x/{id}' });
+    const bare = write(null, page);
+    expect(bare).toContain('owner: team-a');
+    expect(read(bare).settings).toBeNull();
+  });
+
+  it('round trips run names with colons, spaces and non-ASCII', () => {
+    const settings = {
+      runCommands: { 'build:prod': 'a', 'dev server': 'b', café: 'c' },
+    };
+    expect(read(write(settings)).settings).toEqual(settings);
+  });
+
+  it('round trips present-but-empty agent packages and run commands', () => {
+    expect(read(write({ agentPackages: [] })).settings).toEqual({
+      agentPackages: [],
+    });
+    expect(read(write({ runCommands: {} })).settings).toEqual({
+      runCommands: {},
+    });
+  });
+
+  it('shows a run name with a control character or edge space as a form problem', () => {
+    for (const bad of ['" bad"', '"bad "', '"a\\u0007b"']) {
+      const r = readRepositoryPage(
+        withFront(`runCommands:\n  ${bad}: npm test`),
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.problems).toHaveLength(1);
+        expect(r.problems[0].field).toContain('runCommands');
+      }
+    }
+  });
+
+  it('shows a command that is not text as a form problem, and refuses to write it', () => {
+    const r = readRepositoryPage(
+      withFront('setupCommands:\n  - 12\n  - npm ci'),
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems[0].field).toBe('setupCommands.1');
+    expect(() =>
+      write({ runCommands: { test: 5 as unknown as string } }),
+    ).toThrow(PageNotWritten);
+  });
+});
+
+describe('a list or mapping left open in the front matter', () => {
+  it('is said at the line that opened it, not the key after it', () => {
+    const page = (rest: string) =>
+      `---\ntype: shellieRepository\naddress: https://github.com/acme/api\nrole: work\nbaseBranch: [main\n${rest}---\n\n# x\n`;
+    for (const rest of ['copyFiles:\n  - .env\n', ''])
+      expect(problemsOf(readRepositoryPage(page(rest)))).toEqual([
+        {
+          field: 'baseBranch',
+          message: expect.stringMatching(
+            /^The top of the page is broken at line 5, near base branch: /,
+          ),
+        },
+      ]);
   });
 });

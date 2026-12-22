@@ -11,7 +11,11 @@ import {
   type StartSettings,
 } from '../../shared/types';
 import type { GitClient } from './GitClient';
-import { OVERRIDE_KEYS, type OverrideKey } from '../../shared/repoConfig';
+import {
+  OVERRIDE_KEYS,
+  type OverrideKey,
+  type PageCommands,
+} from '../../shared/repoConfig';
 import { samePath } from '../paths';
 import { removeTree } from '../fsRetry';
 import { isInsideWorkspaces } from '../projects/projectFolder';
@@ -27,6 +31,14 @@ type AddRepoOptions = {
   /** The linked connection's on-start options; the repo default without one. */
   workItemOnStart?: StartSettings;
 };
+
+/** What is remembered of the project's page, as the record has it now: a read that took a while never puts back an old one. */
+const pageMemory = (
+  now: Repo,
+): Pick<Repo, 'acceptedCommands' | 'pageSettingsSeen'> => ({
+  acceptedCommands: now.acceptedCommands,
+  pageSettingsSeen: now.pageSettingsSeen,
+});
 
 export class RepoRegistry {
   constructor(
@@ -191,6 +203,7 @@ export class RepoRegistry {
       const { agentCommands: _drop, acceptedRemote: _old, ...facts } = next;
       s.repos[i] = {
         ...facts,
+        ...pageMemory(now),
         connectionId: now.connectionId,
         discovered: now.discovered,
         workItemOnStart: now.workItemOnStart,
@@ -249,6 +262,63 @@ export class RepoRegistry {
     });
   }
 
+  /** Records the page's commands a person on this computer accepted for the repository (see `Repo.acceptedCommands`). */
+  acceptCommands(
+    repoId: string,
+    commands: Partial<PageCommands>,
+    now: Date = new Date(),
+  ): Promise<Repo> {
+    return this.patch(repoId, (r) => {
+      r.acceptedCommands = {
+        // A field that is absent was not accepted: it stays absent.
+        ...(commands.setup !== undefined && { setup: commands.setup }),
+        ...(commands.run !== undefined && { run: commands.run }),
+        ...(commands.apm !== undefined && { apm: commands.apm }),
+        at: now.toISOString(),
+      };
+    });
+  }
+
+  /**
+   * The "nothing changed" accept, met by several reads at once: stored by the first, and never over what was accepted
+   * meanwhile. True when this call stored it.
+   */
+  async acceptUnchanged(
+    repoId: string,
+    commands: Partial<PageCommands>,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    if (this.get(repoId).acceptedCommands) return false;
+    let stored = false;
+    await this.store.update((s) => {
+      const r = s.repos.find((x) => x.id === repoId);
+      stored = !!r && !r.acceptedCommands;
+      if (r && stored)
+        r.acceptedCommands = { ...commands, at: now.toISOString() };
+    });
+    return stored;
+  }
+
+  /**
+   * What this computer saw on the repository's page (see `Repo.pageSettingsSeen`): the page's `copy` list, null when
+   * the page has no settings. Written only when it changes; an unknown repository has nothing to remember.
+   */
+  async setPageSeen(repoId: string, copy: string[] | null): Promise<void> {
+    const now = this.find(repoId);
+    const next = copy && { copy };
+    if (
+      !now ||
+      JSON.stringify(now.pageSettingsSeen ?? null) === JSON.stringify(next)
+    )
+      return;
+    await this.store.update((s) => {
+      const r = s.repos.find((x) => x.id === repoId);
+      if (!r) return;
+      if (next) r.pageSettingsSeen = next;
+      else delete r.pageSettingsSeen;
+    });
+  }
+
   /** Clearing the mark makes a discovered repo a normal one. */
   setDiscovered(repoId: string, discovered: boolean): Promise<Repo> {
     return this.patch(repoId, (r) => {
@@ -258,6 +328,8 @@ export class RepoRegistry {
 
   setConnection(repoId: string, connectionId: string | null): Promise<Repo> {
     return this.patch(repoId, (r) => {
+      // What was seen on the page of another project says nothing here.
+      if (r.connectionId !== connectionId) delete r.pageSettingsSeen;
       r.connectionId = connectionId;
     });
   }
@@ -329,7 +401,7 @@ export class RepoRegistry {
     const repo = await this.describe(current);
     await this.store.update((s) => {
       const i = s.repos.findIndex((r) => r.id === id);
-      if (i >= 0) s.repos[i] = repo;
+      if (i >= 0) s.repos[i] = { ...repo, ...pageMemory(s.repos[i]) };
     });
     return repo;
   }
@@ -432,6 +504,8 @@ export class RepoRegistry {
           | 'removing'
           | 'keptFrom'
           | 'acceptedRemote'
+          | 'acceptedCommands'
+          | 'pageSettingsSeen'
         >
       >,
   ): Promise<Repo> {
@@ -456,6 +530,12 @@ export class RepoRegistry {
       ...(base.removing && { removing: base.removing }),
       ...(base.keptFrom && { keptFrom: base.keptFrom }),
       ...(base.acceptedRemote && { acceptedRemote: base.acceptedRemote }),
+      ...(base.acceptedCommands && {
+        acceptedCommands: base.acceptedCommands,
+      }),
+      ...(base.pageSettingsSeen && {
+        pageSettingsSeen: base.pageSettingsSeen,
+      }),
     };
   }
 

@@ -1,12 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Channels } from '../../../../shared/ipc';
 import type { ConfigSource } from '../../../../shared/repoConfig';
 import type { Repo, ShellieConfig } from '../../../../shared/types';
 import { useStore } from '../../../store';
 import { NO_WORK } from '../../../../shared/workAtRisk';
 import { installFakeApi, noOverrides } from '../../../test-helpers/fakeApi';
+import { brainView } from '../../../test-helpers/brainFixture';
 import { useWorkItemTypes } from '../../../workItemTypes';
 import { RepoScope } from '../RepoScope';
 
@@ -109,7 +110,7 @@ describe('RepoScope categories', () => {
       'repos:setOverride': () => webshop,
     });
     render(<RepoScope repo={webshop} active />);
-    await screen.findByText('Modified by you');
+    await screen.findByText('From this computer');
     await userEvent.click(
       screen.getByLabelText('More actions for Setup commands'),
     );
@@ -344,6 +345,25 @@ describe('RepoScope categories', () => {
     ).toBeNull();
   });
 
+  it('settings in the project that cannot be read: the reason, and no file to create', async () => {
+    installFakeApi({
+      'repos:config': () =>
+        configResult({
+          config: { found: false },
+          fileError: 'It broke.',
+          pageUnread: true,
+        }),
+    });
+    render(<RepoScope repo={webshop} active />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('It broke. Settings below');
+    expect(alert).not.toHaveTextContent('.shellie.yml');
+    expect(screen.getByText('Settings could not be read')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Create .shellie.yml' }),
+    ).toBeNull();
+  });
+
   it('broken file shows the banner and still renders rows', async () => {
     installFakeApi({
       'repos:config': () =>
@@ -398,6 +418,7 @@ describe('RepoScope categories', () => {
           detached: 1,
           worktrees: [{ name: 'fix-login', uncommitted: 3 }],
         },
+        localFiles: ['.env', 'a', 'b', 'c', 'd', 'e', 'f'],
         seen: 'seen-3',
       }),
     });
@@ -419,6 +440,9 @@ describe('RepoScope categories', () => {
       'Branches fix, feature/y have commits that are not pushed.',
     );
     expect(bar).toHaveTextContent('2 stashes are kept in it.');
+    expect(bar).toHaveTextContent(
+      'The local files Shellie keeps for it are deleted too: .env, a, b, c, d and 2 more.',
+    );
     expect(bar).toHaveTextContent('1 commit is on no branch and not pushed.');
     expect(bar).toHaveTextContent(
       'The finished task folder fix-login has 3 files with changes that are not committed.',
@@ -523,5 +547,124 @@ describe('RepoScope categories', () => {
       }),
     );
     expect(calls.some((c) => c.channel === 'editor:installed')).toBe(true);
+  });
+});
+
+describe('RepoScope: settings from the project', () => {
+  /** On this computer only the accepted (old) commands may run; the page says something else. */
+  const fromPage = (waits: ('setup' | 'run' | 'apm')[]) =>
+    configResult({
+      config: { base: 'develop', setup: ['old'], run: {} },
+      sourceOf: { base: 'page', setup: 'page', run: 'override' },
+      page: {
+        commands: { setup: ['new'], run: { dev: 'theirs' }, apm: null },
+        defaults: { setup: ['npm ci'], run: {}, apm: null },
+        waits,
+      },
+    });
+  const row = (id: string) => document.getElementById(id)!;
+
+  it('shows the page’s own values read-only, never the ones that may run here', async () => {
+    installFakeApi({ 'repos:config': () => fromPage(['setup']) });
+    render(<RepoScope repo={webshop} active />);
+    await screen.findByText('new');
+    const setup = row('repo-setup-commands');
+    expect(setup).toHaveTextContent('From the project');
+    expect(setup).not.toHaveTextContent('old');
+    expect(setup).toHaveTextContent('Review them in the Project view.');
+    expect(screen.queryByLabelText('Setup commands item 1')).toBeNull();
+    expect(row('repo-general-base')).toHaveTextContent('develop');
+    expect(screen.queryByLabelText('Base branch')).toBeNull();
+    // This computer's own value is edited as ever.
+    expect(row('repo-run-commands')).toHaveTextContent('From this computer');
+    expect(row('repo-run-commands')).not.toHaveTextContent('theirs');
+  });
+
+  it('a command field the page no longer sets shows Shellie’s default, not the old accepted one', async () => {
+    installFakeApi({
+      'repos:config': () =>
+        configResult({
+          // What runs here until the removal is accepted.
+          config: { setup: ['old'], run: { dev: 'old run' }, apm: ['claude'] },
+          sourceOf: { base: 'page' },
+          page: {
+            commands: { setup: null, run: null, apm: null },
+            defaults: { setup: ['npm ci'], run: {}, apm: null },
+            waits: ['setup'],
+          },
+        }),
+    });
+    render(<RepoScope repo={webshop} active />);
+    expect(await screen.findByLabelText('Setup commands item 1')).toHaveValue(
+      'npm ci',
+    );
+    expect(row('repo-setup-commands')).toHaveTextContent('Default');
+    expect(row('repo-setup-commands')).toHaveTextContent(
+      'Review them in the Project view.',
+    );
+    expect(screen.queryByDisplayValue(/^old/)).toBeNull();
+    expect(screen.getByLabelText('Agent packages')).toHaveValue('auto');
+    expect(row('repo-run-commands')).not.toHaveTextContent('Review them');
+  });
+
+  it('does not offer to create a .shellie.yml', async () => {
+    installFakeApi({ 'repos:config': () => fromPage([]) });
+    render(<RepoScope repo={{ ...webshop, configFound: false }} active />);
+    await screen.findByText('Settings from the project');
+    expect(
+      screen.queryByRole('button', { name: 'Create .shellie.yml' }),
+    ).toBeNull();
+    expect(screen.queryByText(/wait for someone to accept/)).toBeNull();
+  });
+
+  it('Change on this computer edits the page’s value into an override', async () => {
+    const { calls } = installFakeApi({
+      'repos:config': () => fromPage([]),
+      'repos:setOverride': () => webshop,
+    });
+    render(<RepoScope repo={webshop} active />);
+    await screen.findByText('new');
+    await userEvent.click(
+      within(row('repo-setup-commands')).getByRole('button', {
+        name: 'Change on this computer',
+      }),
+    );
+    expect(calls.some((c) => c.channel === 'repos:setOverride')).toBe(false);
+    const item = screen.getByLabelText('Setup commands item 1');
+    expect(item).toHaveValue('new');
+    await userEvent.clear(item);
+    await userEvent.type(item, 'mine{Enter}');
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'repos:setOverride')?.args,
+      ).toEqual(['r1', 'setup', ['mine']]),
+    );
+  });
+
+  it('Edit in the Project view opens the repository’s card', async () => {
+    const go = vi.fn();
+    const repo = { ...webshop, connectionId: 'c1' };
+    useStore.setState({ repos: [repo], connections: [conn], go });
+    installFakeApi({
+      'repos:config': () => fromPage([]),
+      'brain:list': () => [
+        brainView({ id: 'b1', connectionId: 'c1', project: 'Shellie' }),
+      ],
+    });
+    render(<RepoScope repo={repo} active />);
+    const setup = await screen
+      .findByText('new')
+      .then(() => row('repo-setup-commands'));
+    await userEvent.click(
+      await within(setup).findByRole('button', {
+        name: 'Edit in the Project view',
+      }),
+    );
+    expect(go).toHaveBeenCalledWith({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'project',
+      repoId: 'r1',
+    });
   });
 });

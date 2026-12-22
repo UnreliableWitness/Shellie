@@ -218,9 +218,7 @@ describe('opencodeConfigContent without the plugin', () => {
   it('still carries the deny entries, and nothing at all without them', () => {
     expect(
       JSON.parse(opencodeConfigContent(undefined, null, undefined, ['.env'])!),
-    ).toEqual({
-      permission: expect.objectContaining({ read: { '.env': 'deny' } }),
-    });
+    ).toMatchObject({ permission: { read: { '.env': 'deny' } } });
     expect(
       JSON.parse(
         opencodeConfigContent('{"model":"x"}', null, undefined, ['.env'])!,
@@ -395,7 +393,12 @@ describe('opencodeConfigContent and the brain agent', () => {
         { ...agent, model: 'opencode/big-pickle' },
       )!,
     ) as { agent: Record<string, Record<string, unknown>> };
-    expect(c.agent.mine).toEqual({ mode: 'primary' });
+    // Only the brain's edit deny is added to it.
+    const { permission, ...mine } = c.agent.mine;
+    expect(mine).toEqual({ mode: 'primary' });
+    expect(permission).toEqual({
+      'ed?t': { '../b/**': 'deny', '/b/**': 'deny' },
+    });
     expect(c.agent.brain.model).toBe('opencode/big-pickle');
   });
   it("leaves a brain agent of the developer's own alone, and adds none without the folder", () => {
@@ -410,7 +413,9 @@ describe('opencodeConfigContent and the brain agent', () => {
         agent,
       )!,
     ) as { agent: Record<string, Record<string, unknown>> };
-    expect(own.agent.brain).toEqual({ prompt: 'mine' });
+    const { permission, ...mine } = own.agent.brain;
+    expect(mine).toEqual({ prompt: 'mine' });
+    expect(Object.keys(permission as object)).toEqual(['ed?t']);
     expect(
       opencodeConfigContent(
         undefined,
@@ -456,6 +461,76 @@ describe('opencodeConfigContent task folder', () => {
       ['/home/me/api/**', 'deny'],
     ]);
   });
+
+  it('denies reading a folder last, over every allow and the developer’s own rules', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        JSON.stringify({ permission: { read: 'allow', '*': 'allow' } }),
+        null,
+        undefined,
+        [],
+        undefined,
+        ['/d/p/tasks/t1/web'],
+        undefined,
+        { read: ['/d'], denyEdit: [], denyRead: ['/d/p/local'] },
+      )!,
+    );
+    expect(Object.entries(c.permission.external_directory)).toEqual([
+      ['/d/**', 'allow'],
+      ['/d/p/local/**', 'deny'],
+    ]);
+    expect(Object.entries(c.permission.read)).toEqual([
+      ['*', 'allow'],
+      ['../../../local/**', 'deny'],
+      ['/d/p/local/**', 'deny'],
+    ]);
+    expect(c.permission.bash).toMatchObject({ 'cat /d/p/local/*': 'deny' });
+  });
+
+  it.each([
+    [{ read: 'ask', bash: { 'rm *': 'ask' }, '*': 'allow' }, 'allow'],
+    [{ read: 'allow', '*': 'ask' }, 'ask'],
+  ])(
+    'puts its rules last at the top level, and a rule after the developer’s own still counts',
+    (own, base) => {
+      const c = JSON.parse(
+        opencodeConfigContent(
+          JSON.stringify({ permission: { edit: 'ask', ...own } }),
+          null,
+          undefined,
+          ['.env'],
+          undefined,
+          ['/d/p/tasks/t1/web'],
+          undefined,
+          { ...folders, denyRead: ['/d/p/local'] },
+        )!,
+      );
+      expect(Object.keys(c.permission)).toEqual([
+        '*',
+        'read',
+        'edit',
+        'bash',
+        'external_directory',
+        // The same denies once more, under keys no config has: they land last in the developer's own file too.
+        'r?ad',
+        'ed?t',
+        'ba?h',
+        'external?directory',
+      ]);
+      for (const k of ['read', 'edit', 'bash', 'external_directory']) {
+        const rules = Object.entries(c.permission[k]);
+        // What the developer's order gave the tool, then only Shellie's.
+        const star = rules.findIndex(([p]) => p === '*');
+        if (k in own || k === 'edit') expect(rules[star]).toEqual(['*', base]);
+        expect(
+          rules
+            .slice(star + 1)
+            .every(([, a]) => a !== base || k === 'external_directory'),
+        ).toBe(true);
+        expect(rules.at(-1)![1]).toBe('deny');
+      }
+    },
+  );
 
   it('writes Windows folders with forward slashes', () => {
     const c = JSON.parse(
@@ -507,5 +582,142 @@ describe('opencodeConfigContent task folder', () => {
     expect(lostConfig(0, false, true)).toBe(
       "not applied: the task folder's read access and edit denies",
     );
+  });
+});
+
+describe("opencodeConfigContent over the developer's opencode.json", () => {
+  type Rules = Record<string, unknown>;
+  type Config = {
+    permission?: Rules;
+    agent?: Record<string, { permission?: Rules }>;
+  };
+  /** OpenCode's merge: into the file's own key order, new keys last (checked with 1.19.3). */
+  const merge = (a: Rules, b: Rules): Rules => {
+    const out: Rules = { ...a };
+    for (const [k, v] of Object.entries(b))
+      out[k] =
+        v && typeof v === 'object'
+          ? merge(
+              typeof out[k] === 'string'
+                ? { '*': out[k] }
+                : ((out[k] as Rules) ?? {}),
+              v as Rules,
+            )
+          : v;
+    return out;
+  };
+  const glob = (p: string, x: string) =>
+    new RegExp(
+      `^${p
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*')
+        .replace(/\?/g, '.')}$`,
+    ).test(x);
+  /** The action the last matching rule gives, the agent's own rules after the general ones. */
+  const actionOf = (c: Config, agent: string, tool: string, file: string) => {
+    let action = 'ask';
+    for (const rules of [c.permission, c.agent?.[agent]?.permission])
+      for (const [key, v] of Object.entries(rules ?? {}))
+        if (glob(key, tool))
+          for (const [p, a] of typeof v === 'string'
+            ? [['*', v]]
+            : Object.entries(v as Record<string, string>))
+            if (glob(p, file)) action = a;
+    return action;
+  };
+  const file: Config = {
+    permission: { read: 'ask', '*': 'allow' },
+    agent: {
+      mine: { permission: { read: 'allow', '*': 'allow' } },
+      strict: { permission: { '*': 'deny' } },
+      build: { permission: { read: 'ask', '*': 'allow' } },
+    },
+  };
+  const content = (names: string[], rules = {}) =>
+    merge(
+      file as Rules,
+      JSON.parse(
+        opencodeConfigContent(
+          undefined,
+          null,
+          undefined,
+          ['.env'],
+          undefined,
+          ['/d/p/tasks/t1/web'],
+          undefined,
+          {
+            read: ['/d/p/repos'],
+            denyEdit: ['/d/p/repos'],
+            denyRead: ['/d/p/local'],
+          },
+          new Map<string, unknown[]>([
+            ...names.map((n): [string, unknown[]] => [n, []]),
+            ...Object.entries(rules as Record<string, unknown[]>),
+          ]),
+        )!,
+      ),
+    ) as Config;
+
+  it.each(['build', 'plan', 'mine', 'strict', 'general'])(
+    'a later "*": "allow" never opens a denied file to the %s agent',
+    (agent) => {
+      const c = content(['mine', 'strict', 'build']);
+      expect(actionOf(c, agent, 'read', '.env')).toBe('deny');
+      expect(actionOf(c, agent, 'read', '/d/p/local/api/.env')).toBe('deny');
+      expect(actionOf(c, agent, 'bash', 'cat .env')).toBe('deny');
+      expect(actionOf(c, agent, 'edit', '../../../repos/api/x.ts')).toBe(
+        'deny',
+      );
+      expect(
+        actionOf(c, agent, 'external_directory', '/d/p/local/api/.env'),
+      ).toBe('deny');
+    },
+  );
+
+  it('leaves every other rule as the developer wrote it', () => {
+    const c = content(['mine', 'strict', 'build']);
+    for (const agent of ['build', 'plan', 'mine', 'strict'])
+      for (const [tool, f] of [
+        ['read', 'src/a.ts'],
+        ['bash', 'npm test'],
+        ['edit', 'src/a.ts'],
+        ['webfetch', 'https://x'],
+      ])
+        expect(actionOf(c, agent, tool, f)).toBe(
+          actionOf(file, agent, tool, f),
+        );
+  });
+
+  it('writes nothing for a tool an agent is denied outright: OpenCode would show it that tool again', () => {
+    const c = content([], {
+      noBash: [{ '*': 'allow', bash: 'deny' }],
+      noEdit: [{ edit: { 'a.ts': 'allow', '*': 'deny' } }],
+      nothing: ['deny'],
+      both: [{ bash: 'deny' }, { bash: { 'rm *': 'deny' } }],
+      // These are not denied outright: a later rule opens it, or may once the two files are merged.
+      opened: [{ bash: 'deny', '*': 'allow' }],
+      some: [{ bash: { '*': 'deny', 'git *': 'allow' } }],
+      either: [{ bash: 'deny' }, { '*': 'allow', bash: 'deny' }],
+    });
+    const late = (n: string) => Object.keys(c.agent?.[n]?.permission ?? {});
+    expect(late('noBash')).toEqual(['r?ad', 'ed?t', 'external?directory']);
+    expect(late('noEdit')).toEqual(['r?ad', 'ba?h', 'external?directory']);
+    expect(late('nothing')).toEqual([]);
+    expect(late('both')).not.toContain('ba?h');
+    for (const n of ['opened', 'some', 'either'])
+      expect(late(n)).toContain('ba?h');
+  });
+
+  it('reads the rules of an agent in the developer’s own inline config too', () => {
+    const c = JSON.parse(
+      opencodeConfigContent(
+        '{"agent":{"mine":{"permission":{"bash":"deny"}},"old":{"tools":{"bash":false}}}}',
+        null,
+        undefined,
+        ['.env'],
+      )!,
+    ) as Config;
+    expect(Object.keys(c.agent!.mine.permission!)).toEqual(['bash', 'r?ad']);
+    expect(Object.keys(c.agent!.old.permission!)).toEqual(['r?ad']);
   });
 });

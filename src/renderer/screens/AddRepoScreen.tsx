@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { parse as parseYaml } from 'yaml';
+import type { PageState } from '../../shared/ipc';
 import type { RepoInspection } from '../../shared/repoInspection';
 import type { Connection } from '../../shared/types';
 import { ShellieYmlSchema } from '../../shared/shellieYml';
@@ -241,9 +242,34 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
     if (picked) await inspect(picked);
   };
 
-  const hasProposal = !!found?.proposal;
+  const connectionId = !found
+    ? null
+    : found.remote?.provider === 'github'
+      ? githubLink(found, connections, linkTo, opener)
+      : (found.remote?.connectionId ?? opener ?? null);
+  /** Where the settings come from in the project the repository is added to; null while that is read. */
+  const [page, setPage] = useState<PageState | null>(null);
+  const foundFolder = found?.folder;
+  useEffect(() => {
+    if (foundFolder === undefined) return;
+    let gone = false;
+    setPage(null);
+    void api()
+      .invoke('repos:pageState', foundFolder, connectionId)
+      // Main asks again before it writes anything.
+      .catch((): PageState => ({ state: 'none' }))
+      .then((r) => {
+        if (!gone) setPage(r);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [foundFolder, connectionId]);
+  const inProject = page !== null && page.state !== 'none';
+
+  const hasProposal = !!found?.proposal && !inProject;
   const problem = hasProposal && write ? yamlProblem(text) : null;
-  const canAdd = !!found && !problem && !busy;
+  const canAdd = !!found && page !== null && !problem && !busy;
 
   const leave = () =>
     returnTo
@@ -267,10 +293,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
         api().invoke('repos:add', found.folder, {
           ...(hasProposal && write ? { writeConfig: text } : {}),
           baseBranch: found.baseBranch,
-          connectionId:
-            found.remote?.provider === 'github'
-              ? githubLink(found, connections, linkTo, opener)
-              : (found.remote?.connectionId ?? opener ?? null),
+          connectionId,
         }),
       notify,
     );
@@ -364,7 +387,21 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
               </div>
             )}
           </div>
-          {found && (
+          {found && inProject && (
+            <div className="add-repo-right">
+              <div className="section-head">
+                <h3>Settings</h3>
+              </div>
+              {page.state === 'unreadable' ? (
+                <p className="add-repo-error" role="alert">
+                  {page.reason}
+                </p>
+              ) : (
+                <p>The settings come from the project.</p>
+              )}
+            </div>
+          )}
+          {found && !inProject && (
             <div className="add-repo-right">
               <div className="section-head">
                 <h3>

@@ -124,12 +124,15 @@ export function BrainScreen({
   brainId,
   focus,
   source,
+  repoId,
   open,
 }: {
   brainId: string;
   focus?: Focus;
   /** With `focus: 'sources'`: the source the Sources view selects on open. */
   source?: SourceId;
+  /** With `focus: 'project'`: the repository whose card the Project view brings into view. */
+  repoId?: string;
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
@@ -762,6 +765,7 @@ export function BrainScreen({
               onView={projectOffer.follow}
               jobs={brain.jobs}
               hidden={view !== 'project'}
+              showRepoId={repoId}
             />
           </div>
         )}
