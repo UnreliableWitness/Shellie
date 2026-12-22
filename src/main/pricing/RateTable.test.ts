@@ -75,6 +75,39 @@ describe('selectRate', () => {
     ).toBe('anthropic-fable-5-1');
   });
 
+  it('prices Claude Opus 5.6 and Sonnet 5.6 at their own rate, fast mode on Opus', () => {
+    expect(
+      selectRate(OFFICIAL_RATES, 'claude-opus-5-6[1m]', 1000, false),
+    ).toMatchObject({
+      id: 'anthropic-opus-5-6',
+      inputPerM: 4,
+      cachedInputPerM: 0.2,
+      cacheWritePerM: 5,
+      cacheWrite1hPerM: 8,
+      outputPerM: 20,
+    });
+    expect(
+      selectRate(OFFICIAL_RATES, 'claude-opus-5-6', 1000, true),
+    ).toMatchObject({
+      id: 'anthropic-opus-5-6-fast',
+      inputPerM: 8,
+      cachedInputPerM: 0.4,
+      cacheWritePerM: 10,
+      outputPerM: 40,
+    });
+    // Copilot writes the version with a dot.
+    expect(
+      selectRate(OFFICIAL_RATES, 'claude-sonnet-5.6', 1000, false),
+    ).toMatchObject({
+      id: 'anthropic-sonnet-5-6',
+      inputPerM: 2,
+      cachedInputPerM: 0.1,
+      cacheWritePerM: 2.5,
+      cacheWrite1hPerM: 4,
+      outputPerM: 10,
+    });
+  });
+
   it('picks the default tier below the threshold and the long-context tier above it', () => {
     expect(
       selectRate(OFFICIAL_RATES, 'claude-haiku-5-5', 99_999, false)?.inputPerM,

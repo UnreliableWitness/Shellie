@@ -49,6 +49,20 @@ const ANTHROPIC: Rate[] = [
     ['claude-fable-5', 'claude-mythos-5'],
     [10, 1, 12.5, 50],
   ),
+  // Claude Opus 5.6 / Sonnet 5.6: the prices of the 5.5 models, fast mode on Opus too (pricing page, 2026-12-22).
+  r(
+    'anthropic-opus-5-6',
+    'Claude Opus 5.6',
+    ['claude-opus-5-6'],
+    [4, 0.2, 5, 20],
+  ),
+  r(
+    'anthropic-opus-5-6-fast',
+    'Claude Opus 5.6 (fast)',
+    ['claude-opus-5-6'],
+    [8, 0.4, 10, 40],
+    { fast: true },
+  ),
   r(
     'anthropic-opus-5-5',
     'Claude Opus 5.5',
@@ -95,6 +109,12 @@ const ANTHROPIC: Rate[] = [
     'Claude Opus 4.1 / 4',
     ['claude-opus-4-1', 'claude-opus-4'],
     [15, 1.5, 18.75, 75],
+  ),
+  r(
+    'anthropic-sonnet-5-6',
+    'Claude Sonnet 5.6',
+    ['claude-sonnet-5-6'],
+    [2, 0.1, 2.5, 10],
   ),
   r(
     'anthropic-sonnet-5-5',
