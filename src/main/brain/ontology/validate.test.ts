@@ -606,7 +606,7 @@ describe('validateOntology: existing brains', () => {
     const best = (n: number) => {
       const pages = make(n);
       let min = Infinity;
-      for (let r = 0; r < 3; r++) {
+      for (let r = 0; r < 7; r++) {
         const start = performance.now();
         const out = validateOntology(ontology, problems, pages);
         min = Math.min(min, performance.now() - start);
@@ -617,7 +617,8 @@ describe('validateOntology: existing brains', () => {
     const small = best(500);
     const large = best(2000);
     expect(large).toBeLessThan(2000);
-    expect(large).toBeLessThan(8 * Math.max(small, 1));
+    // linear is 4 times as long, quadratic 16; best of 7 and room for a runner's noise (it measured 8.4 once)
+    expect(large).toBeLessThan(12 * Math.max(small, 1));
   });
 });
 

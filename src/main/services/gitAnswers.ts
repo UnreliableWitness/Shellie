@@ -267,6 +267,52 @@ async function objectStamp(p: Place, sha: string): Promise<string | null> {
   ]);
 }
 
+/** Refs each worktree has of its own, not in the common folder. */
+const OWN_REFS = /^refs\/(worktree|bisect|rewritten)(\/|$)/;
+
+/**
+ * Every loose ref at `file` (one ref, or a folder of them at any depth), by name, text and stamp, with the stamps of
+ * the folders; null when one cannot be told or points at another ref. Git writes a ref by a rename into its folder,
+ * which changes the folder's stamp too.
+ */
+async function refTree(file: string): Promise<string | null> {
+  let st;
+  try {
+    st = await fs.stat(file, { bigint: true });
+  } catch (e) {
+    return GONE.has(errorCode(e)) ? plainRef(file) : null;
+  }
+  if (!st.isDirectory()) return plainRef(file);
+  const names = await fs.readdir(file).catch(() => null);
+  if (!names) return null;
+  const parts = await Promise.all(
+    names.sort().map(async (n) => {
+      const inner = await refTree(path.join(file, n));
+      return inner && `${n}\n${inner}`;
+    }),
+  );
+  return joined([`d ${st.ino}:${st.mtimeNs}:${st.ctimeNs}`, ...parts]);
+}
+
+/** A `for-each-ref` format that names only refs and commits, never anything that depends on more (HEAD, upstream). */
+const PLAIN_FORMAT = /^--format=(?:[^%]|%\((?:objectname|refname)\))*$/;
+
+/** A `for-each-ref` pattern that is only a name in the common folder: no glob. */
+const plainPattern = (p: string) =>
+  p.startsWith('refs/') &&
+  !OWN_REFS.test(p) &&
+  isName(p.replace(/\/$/, '')) &&
+  p.split('/').length > 2;
+
+/** These move where git keeps an index, objects or more, away from what `--git-path` says without them. */
+const PATH_ENV = [
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_GRAFT_FILE',
+  'GIT_SHALLOW_FILE',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+];
+
 /** A name that is only a name: no `~1`, `@{u}` or `:path`. HEAD and what ends in it points at another ref. */
 const isName = (ref: string) =>
   /^[\w][\w./+-]*$/.test(ref) && !ref.includes('..') && !ref.endsWith('HEAD');
@@ -295,14 +341,38 @@ function questionOf(args: readonly string[]): Question | null {
       return { stamp: configs, no: 2 };
     return null;
   }
-  if (cmd === 'config')
-    return n === 3 && a === '--get' ? { stamp: configs, no: 1 } : null;
+  if (cmd === 'config') {
+    // a value read (`config [--local] [--bool|--int] [--get] <key>`), or 1 for none; never a write or anything else
+    let i = 1;
+    while (['--local', '--bool', '--int'].includes(args[i])) i++;
+    if (args[i] === '--get') i++;
+    const get = i === n - 1 && /^[\w-]+(\.[^=\s]*)?\.[\w-]+$/.test(args[i]);
+    return get ? { stamp: configs, no: 1 } : null;
+  }
+  if (cmd === 'for-each-ref') {
+    const patterns = args.slice(2);
+    if (!PLAIN_FORMAT.test(a ?? '') || !patterns.length) return null;
+    if (!patterns.every(plainPattern)) return null;
+    return {
+      stamp: (p) =>
+        thenPacked(
+          p,
+          allOf(patterns.map((x) => refTree(path.join(p.commonDir, x)))),
+        ),
+    };
+  }
   if (cmd === 'branch')
     return n === 2 && a === '--show-current'
       ? { stamp: (p) => refStamp(path.join(p.gitDir, 'HEAD')) }
       : null;
   if (cmd === 'rev-parse') {
     if (WHERE.has(args.slice(1).join(' '))) return { stamp: configs };
+    // where a file of the git folder is: the folders and the settings (core.hooksPath), unless moved by the environment
+    if (n === 3 && a === '--git-path' && /^[\w][\w./-]*$/.test(b))
+      return {
+        stamp: async (p) =>
+          PATH_ENV.some((k) => process.env[k]) ? null : configs(p),
+      };
     if (n === 2 && a === 'HEAD') return { stamp: headStamp };
     if (n !== 4 || a !== '--verify' || b !== '--quiet') return null;
     const ref = c.replace(/\^\{commit\}$/, '');

@@ -28,6 +28,9 @@ jobs:
       github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      board: ${{ steps.triage.outputs.board }}
+      implement: ${{ steps.triage.outputs.implement }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,10 +52,32 @@ jobs:
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
-      - name: Triage open issues
+      - id: triage
+        name: Triage open issues
         env:
           AGENTS_MODE: ${{ vars.AGENTS_MODE }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # the App token is in a file the script reads and deletes at start: never in an environment the agent could see
           AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
         run: node tools/agents/triage.mjs
+
+  # Starts the board sync and the implementer when triage changed what they show or take. A job of its own, on a
+  # fresh machine: the workflow token with actions: write never shares a machine with the triage agent.
+  kick:
+    needs: triage
+    if: always() && (needs.triage.outputs.board == 'true' || needs.triage.outputs.implement == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Sync the board
+        if: needs.triage.outputs.board == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents-project.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
+      - name: Start the implementer
+        if: needs.triage.outputs.implement == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents-implement.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"

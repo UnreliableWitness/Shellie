@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { copyTemplateSync } from './gitTemplate';
 
 const env = {
   ...process.env,
@@ -22,19 +23,24 @@ export function git(cwd: string, ...args: string[]): string {
   });
 }
 
-/** A fresh repo with one commit on `main`, inside its own temp folder. Returns the real path (no /var symlink). */
+/**
+ * A fresh repo with one commit on `main`, inside its own temp folder. Returns the real path (no /var symlink).
+ * A copy of one built once per test file (see gitTemplate): every repo of a file starts at the same commit.
+ */
 export function makeRepo(name = 'repo'): string {
   const root = realpathSync.native(
     mkdtempSync(path.join(os.tmpdir(), 'shellie-git-')),
   );
   tempRoots.push(root);
-  const repo = path.join(root, name);
-  git(root, 'init', '-q', '-b', 'main', name);
-  git(repo, 'config', 'core.autocrlf', 'false');
-  git(repo, 'config', 'user.email', 'tests@shellie.local');
-  git(repo, 'config', 'user.name', 'Shellie tests');
-  commitFile(repo, 'README.md', '# test\n');
-  return repo;
+  copyTemplateSync(`makeRepo:${name}`, root, (tpl) => {
+    const repo = path.join(tpl, name);
+    git(tpl, 'init', '-q', '-b', 'main', name);
+    git(repo, 'config', 'core.autocrlf', 'false');
+    git(repo, 'config', 'user.email', 'tests@shellie.local');
+    git(repo, 'config', 'user.name', 'Shellie tests');
+    commitFile(repo, 'README.md', '# test\n');
+  });
+  return path.join(root, name);
 }
 
 export function commitFile(

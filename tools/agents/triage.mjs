@@ -12,7 +12,12 @@ import {
 import { classifyIssue, pickForTriage } from './classify.mjs';
 import { runClaude } from './claude.mjs';
 import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
-import { createGitHub, readTokenFile } from './github.mjs';
+import {
+  createGitHub,
+  readTokenFile,
+  setOutputs,
+  startsImplement,
+} from './github.mjs';
 import { downloadImages, imageUrls } from './images.mjs';
 import { missingLabels, LABELS } from './labels.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
@@ -479,12 +484,16 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     }
   } else {
     const out = process.env.GITHUB_STEP_SUMMARY;
+    const gh = createGitHub(
+      repo,
+      readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+    );
     await runTriage({
       images: (urls, n) =>
         downloadImages(urls, `${ROOT}.agent-images/${n}`, {
           prefix: `.agent-images/${n}`,
         }),
-      gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
+      gh,
       runAgent: triageAgent(config),
       config,
       trusted,
@@ -494,6 +503,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         console.log(line);
         if (out) appendFileSync(out, `- ${line}\n`);
       },
+    });
+    // the workflow starts the board sync and the implementer only when triage changed something they show or take
+    setOutputs({
+      board: gh.changes().board,
+      implement: startsImplement(gh.changes()),
     });
   }
 }

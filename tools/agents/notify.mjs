@@ -3,7 +3,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseConfig } from './config.mjs';
-import { createGitHub, readTokenFile } from './github.mjs';
+import { createGitHub, readTokenFile, setOutputs } from './github.mjs';
 import { needsRelease } from '../release/needs-release.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
 
@@ -24,6 +24,10 @@ export async function runNotify({ gh, config, mode, now, summary }) {
     if (!status?.mergeSha) continue;
     const write = (next, line) =>
       gh.editComment(comment.id, renderStatus(next, line));
+    // an issue the agents opened themselves (the nightly agent's) has no reporter to tell: the labels, the
+    // status comment and closing it say enough
+    const reporterNote = (body) =>
+      issue.user?.login === bot ? null : gh.comment(issue.number, body);
 
     // the earliest published release that contains the merge commit
     releases ??= (await gh.listReleases())
@@ -31,8 +35,7 @@ export async function runNotify({ gh, config, mode, now, summary }) {
       .sort((a, b) => a.published_at.localeCompare(b.published_at));
     // a fix that changes no app files makes no release (tools/release/needs-release.mjs): nothing to wait for
     if (!needsRelease(await gh.commitFiles(status.mergeSha))) {
-      await gh.comment(
-        issue.number,
+      await reporterNote(
         `Fixed on \`main\` in ${status.mergeSha.slice(0, 7)}. The change touches no app files (tests, docs or tooling), so there is no new version of Shellie for it.`,
       );
       await gh.addLabels(issue.number, ['agent:released']);
@@ -63,8 +66,7 @@ export async function runNotify({ gh, config, mode, now, summary }) {
 
     if (found) {
       const day = found.published_at.slice(0, 10);
-      await gh.comment(
-        issue.number,
+      await reporterNote(
         `Fixed in **${found.tag_name}** (released ${day}). Shellie updates itself within about half an hour; restart when it offers. macOS: only builds in /Applications update.`,
       );
       await gh.addLabels(issue.number, ['agent:released']);
@@ -100,11 +102,12 @@ export async function runNotify({ gh, config, mode, now, summary }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const out = process.env.GITHUB_STEP_SUMMARY;
+  const gh = createGitHub(
+    process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie',
+    readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+  );
   await runNotify({
-    gh: createGitHub(
-      process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie',
-      readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
-    ),
+    gh,
     config: parseConfig(
       readFileSync(
         new URL('../../.github/agents/config.yml', import.meta.url),
@@ -118,4 +121,5 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       if (out) appendFileSync(out, `- ${line}\n`);
     },
   });
+  setOutputs({ board: gh.changes().board });
 }

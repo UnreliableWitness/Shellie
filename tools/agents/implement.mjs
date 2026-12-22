@@ -19,7 +19,7 @@ import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
 import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
-import { createGitHub, readTokenFile } from './github.mjs';
+import { createGitHub, readTokenFile, setOutputs } from './github.mjs';
 import { downloadImages, imageLines, imageUrls } from './images.mjs';
 import { pickForImplement } from './pick.mjs';
 import { boardRank } from './project.mjs';
@@ -734,9 +734,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       summary(`board order not read: ${e.message}`);
       return new Map();
     });
+    const gh = createGitHub(repo, process.env.AGENTS_GH_TOKEN);
     const task = await runPick({
       rank,
-      gh: createGitHub(repo, process.env.AGENTS_GH_TOKEN),
+      gh,
       config,
       trusted,
       mode: process.env.AGENTS_MODE ?? 'off',
@@ -749,8 +750,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         join(workDir(), 'task.json'),
         JSON.stringify(task, null, 2),
       );
-    if (process.env.GITHUB_OUTPUT)
-      appendFileSync(process.env.GITHUB_OUTPUT, `issue=${task?.issue ?? ''}\n`);
+    setOutputs({ issue: task?.issue ?? '', board: gh.changes().board });
   } else if (step === 'run') {
     const task = readJson(join(workDir(), 'task.json'));
     task.images = await downloadImages(
@@ -781,8 +781,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   } else if (step === 'publish') {
     const task = readJson(join(workDir(), 'task.json'));
     const token = process.env.AGENTS_GH_TOKEN;
+    const gh = createGitHub(repo, token);
     const published = await runPublish({
-      gh: createGitHub(repo, token),
+      gh,
       config,
       task,
       result: readJson(join(workDir(), 'result', 'result.json')),
@@ -790,11 +791,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       now: new Date(),
       summary,
     });
-    if (process.env.GITHUB_OUTPUT)
-      appendFileSync(
-        process.env.GITHUB_OUTPUT,
-        `opened=${published?.opened ?? ''}\n`,
-      );
+    setOutputs({ opened: published?.opened ?? '', board: gh.changes().board });
   } else {
     console.error('usage: implement.mjs pick | run | publish');
     process.exit(2);
