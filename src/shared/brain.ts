@@ -498,6 +498,11 @@ export const BRAIN_JOB_KINDS = [
    * writes `brain/project-relations.json` and nothing else.
    */
   'relate',
+  /**
+   * Which repository each page is about, on a person's word (`/link`, the repositories and a batch of page texts over
+   * stdin): the agent has no tools and answers with JSON; Shellie writes only `livesInRepository` itself.
+   */
+  'link',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([

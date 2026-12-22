@@ -34,11 +34,12 @@ const KINDS = [
   'tidy',
   'ontology',
   'relate',
+  'link',
 ];
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(20);
+    expect(TEMPLATES_VERSION).toBe(21);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -713,7 +714,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(20);
+    expect(TEMPLATES_VERSION).toBe(21);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -735,5 +736,43 @@ describe('templates v20: the repositories’ relations', () => {
         at: '2026-12-01T10:00:00.000Z',
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('templates v21: which repository a page is about', () => {
+  it('SCHEMA.md has the section, and the four writing skills point at it', () => {
+    const schema = content('SCHEMA.md');
+    expect(schema).toContain('## Which repository a page is about');
+    expect(schema).toContain(
+      'livesInRepository: [wiki/shellie-repo-harbor-api.md]',
+    );
+    expect(schema).toContain('Never as a guess');
+    expect(schema).toContain('never remove one');
+    for (const kind of ['capture', 'sync', 'lessons', 'settle'])
+      expect(content(`.claude/skills/${kind}/SKILL.md`)).toContain(
+        "schema's Which repository a page is about",
+      );
+    expect(content('.claude/skills/lessons/SKILL.md')).toContain(
+      'Repositories of this task',
+    );
+  });
+  it('the link skill reads nothing, answers one json block, and needs a quote', () => {
+    const skill = content('.claude/skills/link/SKILL.md');
+    expect(skill).toContain('never read, write, edit or run anything');
+    expect(skill).toContain('{"links":[{"page"');
+    expect(skill).toContain('"unsure":[{"page"');
+    expect(skill).toContain('word for word');
+    expect(skill).toContain('Never a repository that is not in the input');
+    expect(content('.opencode/command/link.md')).toContain(
+      'Read only: never write, edit or run anything.',
+    );
+  });
+  it('page-links.json is denied in both permission sets', () => {
+    expect(content('.claude/settings.json')).toContain(
+      'Write(brain/page-links.json)',
+    );
+    expect(brainOpencodePermission().edit['brain/page-links.json']).toBe(
+      'deny',
+    );
   });
 });

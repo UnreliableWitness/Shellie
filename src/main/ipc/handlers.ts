@@ -350,6 +350,8 @@ import {
   closeLine,
 } from '../brain/context';
 import { sessionDigest, type Turn } from '../brain/sessionDigest';
+import { readShelliePages } from '../brain/project/pages';
+import { taskRepositoriesSection } from '../brain/project/taskRepositories';
 import {
   lastAgentTurnAt as lastClaudeTurnAt,
   readClaudeTurns,
@@ -2940,8 +2942,35 @@ export function createHandlers(s: Services): Handlers {
           ...(await claudeSessionTurns(task)),
           ...opencodeSessionTurns(task),
         ]);
-        if (digest)
-          await addTempSource(b, `${task.slug}-session.md`, digest, 'lessons');
+        if (digest) {
+          // The task's repositories, by the brain's repository page where it has one, for the lessons' livesInRepository.
+          const repos = await Promise.all(
+            taskWorkspaces(task).flatMap((w) => {
+              const r = s.repos.find(w.repoId);
+              return r
+                ? [
+                    s.git
+                      .remoteUrl(r.path, 'origin')
+                      .catch(() => null)
+                      .then((remoteUrl) => ({
+                        name: r.name,
+                        remoteUrl: remoteUrl || null,
+                      })),
+                  ]
+                : [];
+            }),
+          );
+          const section = taskRepositoriesSection(
+            repos,
+            (await readShelliePages(b.path)).repositories,
+          );
+          await addTempSource(
+            b,
+            `${task.slug}-session.md`,
+            section ? `${digest}\n${section}` : digest,
+            'lessons',
+          );
+        }
       } catch (e) {
         console.error('[brain] lessons not captured at finish', e);
       }
