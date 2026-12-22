@@ -17,9 +17,9 @@ import type { Link } from './partLinks';
 import { RELATION_PHRASE, ROLE_PHRASE } from './partWords';
 
 const HERE_WORDS: Record<RepositoryHere, string> = {
-  added: 'On this computer',
-  discovered: 'On this computer, found by Shellie',
-  'not-here': 'Not on this computer',
+  added: 'It is here.',
+  discovered: 'It is here. Shellie found it.',
+  'not-here': 'It is not here yet.',
 };
 
 /** How many of the pages about a part show before "Show all N". */

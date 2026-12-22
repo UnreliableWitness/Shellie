@@ -216,7 +216,7 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(w.getByText('Tasks change this part.')).toBeTruthy();
     expect(
       within(w.getByRole('group', { name: 'On this computer' })).getByText(
-        'On this computer',
+        'It is here.',
         { selector: 'p' },
       ),
     ).toBeTruthy();

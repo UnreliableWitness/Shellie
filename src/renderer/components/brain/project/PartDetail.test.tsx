@@ -114,9 +114,7 @@ describe('PartDetail', () => {
     expect(
       within(here).getByRole('heading', { name: 'On this computer' }),
     ).toBeVisible();
-    expect(here.textContent).toBe(
-      'On this computerOn this computerthe actions',
-    );
+    expect(here.textContent).toBe('On this computerIt is here.the actions');
     expect(fits()).toBeVisible();
   });
 
@@ -130,7 +128,7 @@ describe('PartDetail', () => {
       }),
     });
     const here = screen.getByRole('group', { name: 'On this computer' });
-    expect(within(here).getByText('Not on this computer')).toBeVisible();
+    expect(within(here).getByText('It is not here yet.')).toBeVisible();
   });
 
   it('a page that does not fit its form: says what is wrong, that how it fits is not known, and opens the page', async () => {
