@@ -441,6 +441,46 @@ describe('SkyView', () => {
     expect(label.style.transform).toMatch(/^translate\(536px, /);
   });
 
+  it('puts a side name under its stars when the window has no room beside them', async () => {
+    await show();
+    // jsdom gives no size: a chapter's name of 40 x 20 px stands in, so it would end past the 800 px window.
+    const of = (n: number) =>
+      function (this: HTMLElement) {
+        return this.classList.contains('sky-label-chapter') ? n : 0;
+      };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(
+      of(40),
+    );
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(
+      of(20),
+    );
+    try {
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [{ x: 780, y: 300, r: 15 }],
+          labels: [
+            {
+              kind: 'chapter',
+              index: 0,
+              x: 795,
+              y: 300,
+              alpha: 1,
+              up: false,
+              side: 'right',
+            },
+          ],
+          size: SIZE,
+          middle: { x: 400, y: 300 },
+        }),
+      );
+      const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+      // Centred on its stars, under them.
+      expect(label.style.transform).toBe('translate(760px, 319px)');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('draws a thread from a pointed-at part to each chapter its pages are in, and says how many', async () => {
     await show();
     const frame = () =>

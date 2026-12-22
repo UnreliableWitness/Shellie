@@ -209,6 +209,8 @@ function frameWriter(
     el: HTMLElement,
     label: SkyLabel,
     laidOut: boolean,
+    view: { w: number; h: number },
+    clusters: ({ x: number; y: number; r: number } | null)[],
   ): NameBox => {
     const { sky, selected, hovered } = now.current;
     const chapter = label.kind === 'chapter';
@@ -232,6 +234,19 @@ function frameWriter(
       show(el, true);
       size = { w: el.offsetWidth, h: el.offsetHeight };
       if (size.w > 0 || laidOut) sizes.set(key, size);
+    }
+    // A side with no room left in the window: centred over or under the stars instead, never on them.
+    const around = chapter ? clusters[label.index] : null;
+    if (
+      around &&
+      ((label.side === 'right' && label.x + 6 + size.w > view.w) ||
+        (label.side === 'left' && label.x - 6 - size.w < 0))
+    ) {
+      const x = around.x - size.w / 2;
+      const y = label.up
+        ? around.y - around.r - 4 - size.h
+        : around.y + around.r + 4;
+      return { x, y, ...size, up: label.up, keep: false };
     }
     // A chapter's name stands on its side of its stars, else centred over or under them; a page's is beside its star.
     const [x, y] = !chapter
@@ -270,7 +285,9 @@ function frameWriter(
       box.appendChild(document.createElement('div'));
     const els = [...box.children] as HTMLElement[];
     const laidOut = size.w > 1 && size.h > 1;
-    const names = labels.map((label, i) => write(els[i], label, laidOut));
+    const names = labels.map((label, i) =>
+      write(els[i], label, laidOut, size, clusters),
+    );
     const taken =
       cards && middle && placed
         ? (cardSizes.current ?? []).map((c) => ({
