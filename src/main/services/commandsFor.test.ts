@@ -6,12 +6,15 @@ import { RepoSchema, type Repo } from '../../shared/types';
 import type { PageSettings } from '../../shared/projectPages';
 import type { Commands } from '../../shared/commandsGate';
 import { loadEffectiveConfig } from './effectiveConfig';
+import { shellieDefaults } from './ShellieConfig';
 import {
   agentRefusalOf,
+  apmWaits,
   commandsFor,
   refusesAgents,
   runnableOf,
   setupOf,
+  setupWaitLineOf,
   setupWaits,
 } from './commandsFor';
 
@@ -112,8 +115,46 @@ describe('commandsFor', () => {
     expect(g.commands).toBeNull();
     expect(g.config.setup).toEqual(['npm ci']);
     expect(g.config.run).toEqual({});
-    expect(g.config.apm).toBeUndefined();
+    // The page sets agent packages: no apm at all until they are accepted.
+    expect(g.config.apm).toBe(false);
     expect(refusesAgents(g.gate)).toBe(true);
+  });
+
+  it("never or waiting: page agent packages nobody accepted here skip apm, Shellie's default too", async () => {
+    const withDefault = {
+      defaults: async (p: string) => ({
+        ...(await shellieDefaults(p, true)),
+        apm: ['claude'],
+      }),
+    };
+    const never = setUp(PAGE);
+    expect(
+      (await commandsFor(never.repo, { ...never.deps, ...withDefault })).config
+        .apm,
+    ).toBe(false);
+    const runsOnly = setUp(PAGE, {
+      acceptedCommands: { run: {}, at: '2026-12-20T00:00:00.000Z' },
+    });
+    expect(
+      (await commandsFor(runsOnly.repo, { ...runsOnly.deps, ...withDefault }))
+        .config.apm,
+    ).toBe(false);
+    // The page sets none: Shellie's default runs as before.
+    const noPackages = setUp({ setupCommands: ['make'] });
+    expect(
+      (
+        await commandsFor(noPackages.repo, {
+          ...noPackages.deps,
+          ...withDefault,
+        })
+      ).config.apm,
+    ).toEqual(['claude']);
+    // An override here wins and needs no yes.
+    const mine = setUp(PAGE, { overrides: { apm: ['copilot'] } });
+    expect(
+      (await commandsFor(mine.repo, { ...mine.deps, ...withDefault })).config
+        .apm,
+    ).toEqual(['copilot']);
   });
 
   it('waiting: the accepted old commands, defaults for a field they leave null', async () => {
@@ -257,5 +298,63 @@ describe('agentRefusalOf', () => {
     expect(agentRefusalOf('api', { state: 'never', next })).toBe(
       "api's commands wait for a person to accept them in Shellie.",
     );
+  });
+});
+
+describe('apmWaits and setupWaitLineOf', () => {
+  const at = '2026-12-20T10:00:00Z';
+  const next: Commands = { setup: ['make'], run: null, apm: ['claude'] };
+  const noApm: Commands = { ...next, apm: null };
+
+  it('agent packages wait while the page sets them and nothing of apm is accepted or overridden here', () => {
+    const repo = repoAt('/x');
+    expect(apmWaits(repo, { state: 'never', next })).toBe(true);
+    expect(apmWaits(repo, { state: 'never', next: noApm })).toBe(false);
+    expect(
+      apmWaits(repo, {
+        state: 'waiting',
+        use: { setup: null, run: null, apm: null },
+        next,
+      }),
+    ).toBe(true);
+    // An older accepted list runs instead.
+    expect(
+      apmWaits(repo, {
+        state: 'waiting',
+        use: { setup: null, run: null, apm: ['copilot'] },
+        next,
+      }),
+    ).toBe(false);
+    expect(
+      apmWaits(repoAt('/x', { overrides: { apm: false } }), {
+        state: 'never',
+        next,
+      }),
+    ).toBe(false);
+    expect(apmWaits(repo, { state: 'accepted', use: next })).toBe(false);
+  });
+
+  it('one line for the setup, the agent packages or both; none when nothing waits', () => {
+    const repo = repoAt('/x', { name: 'api' });
+    expect(setupWaitLineOf(repo, { state: 'never', next })).toBe(
+      "api's commands wait for someone to accept them in Shellie. Its agent packages are not installed until then.",
+    );
+    expect(setupWaitLineOf(repo, { state: 'never', next: noApm })).toBe(
+      "api's commands wait for someone to accept them in Shellie.",
+    );
+    const setupAccepted = repoAt('/x', {
+      name: 'api',
+      acceptedCommands: { setup: ['make'], at },
+    });
+    expect(
+      setupWaitLineOf(setupAccepted, {
+        state: 'waiting',
+        use: { setup: ['make'], run: null, apm: null },
+        next,
+      }),
+    ).toBe(
+      "api's agent packages wait for someone to accept them in Shellie. None are installed until then.",
+    );
+    expect(setupWaitLineOf(repo, { state: 'accepted', use: next })).toBeNull();
   });
 });

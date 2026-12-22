@@ -39,10 +39,7 @@ export type CommandsForDeps = {
  * What `shellie use` and `shellie run` answer an agent while a repository's commands wait for a yes: changed when
  * some were accepted here before, else (nothing accepted yet) that they wait for a person.
  */
-export const agentRefusalOf = (
-  repoName: string,
-  gate: Gate,
-): string =>
+export const agentRefusalOf = (repoName: string, gate: Gate): string =>
   gate.state === 'never'
     ? `${repoName}'s commands wait for a person to accept them in Shellie.`
     : `${repoName}'s commands changed in the project. A person must accept them in Shellie first.`;
@@ -64,6 +61,31 @@ export const setupWaits = (
     gate.next.setup !== null &&
     repo.overrides?.setup === undefined &&
     repo.acceptedCommands?.setup === undefined);
+
+/**
+ * True when setup runs no apm because the page sets agent packages nobody accepted here (no list accepted and no
+ * override): then not even Shellie's own default runs, so what installs is never what the person has not seen.
+ */
+export const apmWaits = (repo: Pick<Repo, 'overrides'>, gate: Gate): boolean =>
+  (gate.state === 'never' || gate.state === 'waiting') &&
+  gate.next.apm !== null &&
+  repo.overrides?.apm === undefined &&
+  (gate.state === 'never' || gate.use.apm === null);
+
+/** The setup's one waiting line for a repository: its setup commands, its agent packages, or both; null when none wait. */
+export const setupWaitLineOf = (
+  repo: Pick<Repo, 'name' | 'overrides' | 'acceptedCommands'>,
+  gate: Gate,
+): string | null => {
+  const setup = setupWaits(repo, gate);
+  const apm = apmWaits(repo, gate);
+  if (setup && apm)
+    return `${setupWaitOf(repo.name)} Its agent packages are not installed until then.`;
+  if (setup) return setupWaitOf(repo.name);
+  if (apm)
+    return `${repo.name}'s agent packages wait for someone to accept them in Shellie. None are installed until then.`;
+  return null;
+};
 
 /** True when an agent asking by name must be refused: the page's commands wait for a person's yes. */
 export const refusesAgents = (gate: Gate): boolean =>
@@ -166,6 +188,8 @@ export async function commandsFor(
     else if (k === 'run')
       out.run = (v as Record<string, string> | null) ?? defaults.run;
     else if (v !== null) out.apm = v as false | string[];
+    // The page's agent packages wait for a yes: no apm, not even Shellie's default.
+    else if (apmWaits(repo, gate)) out.apm = false;
     else if (defaults.apm === undefined) delete out.apm;
     else out.apm = defaults.apm;
   }

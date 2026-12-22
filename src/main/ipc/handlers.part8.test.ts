@@ -222,6 +222,16 @@ describe('handlers: the commands gate', () => {
       await done;
       const targets = run.mock.calls[0][0].apmTargets ?? [];
       expect(targets.includes('copilot')).toBe(accepted);
+      // Not accepted: no apm at all, not even Shellie's defaults, and the setup's waiting line says so.
+      if (!accepted) expect(targets).toEqual([]);
+      const wait = (await hx.h['tasks:setupState'](t.id))!.steps.find(
+        (x) => x.def.kind === 'commands-wait',
+      );
+      expect(wait?.def.label).toBe(
+        accepted
+          ? undefined
+          : "webshop's commands wait for someone to accept them in Shellie. Its agent packages are not installed until then.",
+      );
       await hx.terminals.killAllForTask(t.id);
     }
   });

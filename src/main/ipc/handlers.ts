@@ -173,6 +173,7 @@ import {
   refusesAgents,
   runnableOf,
   setupOf,
+  setupWaitLineOf,
   setupWaitOf,
   setupWaits,
 } from '../services/commandsFor';
@@ -3304,8 +3305,9 @@ export function createHandlers(s: Services): Handlers {
     const waitedRepos: string[] = [];
     if (homeRuns && setupWaits(repo, gate)) waitedRepos.push(repo.id);
     const commands = setupOf(config, task.setup.commands, homeWaited(task));
-    const waits =
-      homeRuns && setupWaits(repo, gate) ? [setupWaitOf(repo.name)] : [];
+    // Only the home repository installs agent packages, so only its line names them.
+    const homeLine = homeRuns ? setupWaitLineOf(repo, gate) : null;
+    const waits = homeLine ? [homeLine] : [];
     // Once per task, when it first starts. Counts per state only: no repository, command or name.
     if (first && !reopening)
       tel.event('commands.gate', undefined, {
