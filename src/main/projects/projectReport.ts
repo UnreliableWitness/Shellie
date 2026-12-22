@@ -1128,7 +1128,10 @@ async function build(
     repos.length || brokenPages.length
       ? timed(() => remotesOf(ordered, d.remotes), partMs)
       : Promise.resolve([]);
-  const broken = brokenNames(brokenPages, (await remotesRead) ?? []);
+  // Only a page that does not fit waits for the remotes here: otherwise they are read beside the rest below.
+  const broken = brokenPages.length
+    ? brokenNames(brokenPages, (await remotesRead) ?? [])
+    : [];
   const pagesFit = pagesLine(project.ok, broken, repos.length);
   // The project page does not fit: nothing that depends on it is said. A repository page that does not fit is named
   // there; the other repositories' lines stay.

@@ -28,6 +28,13 @@ export const PAGE_FIELD = {
   reviewCollapse: 'reviewCollapse',
 } as const satisfies Record<OverrideKey, keyof PageSettings>;
 
+/** The settings that are commands, which a person accepts before they run. */
+export const PAGE_COMMAND_KEYS = [
+  'setup',
+  'run',
+  'apm',
+] as const satisfies readonly OverrideKey[];
+
 /** The commands a page gives a repository (null: the page does not set that field). What a person accepts. */
 export type PageCommands = {
   setup: string[] | null;

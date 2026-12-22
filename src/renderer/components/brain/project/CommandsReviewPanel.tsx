@@ -6,7 +6,8 @@ import {
 } from '../../../../shared/commandsReview';
 import { errorMessage } from '../../../../shared/errors';
 import type { PageSettings } from '../../../../shared/projectPages';
-import { PAGE_FIELD } from '../../../../shared/repoConfig';
+import { PAGE_COMMAND_KEYS, PAGE_FIELD } from '../../../../shared/repoConfig';
+import { written } from '../../../../shared/settingsEdit';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
 import { Loading } from '../../ui/LoadState';
@@ -23,11 +24,7 @@ const asSettings = (c: ShownCommands) =>
     ]),
   ) as Partial<PageSettings>;
 
-const COMMAND_KEYS: SettingKey[] = [
-  'setupCommands',
-  'runCommands',
-  'agentPackages',
-];
+const COMMAND_KEYS: SettingKey[] = PAGE_COMMAND_KEYS.map((k) => PAGE_FIELD[k]);
 
 /**
  * The Review: a repository's commands from the project, whole and as plain text, beside the ones this computer uses
@@ -89,13 +86,6 @@ export function CommandsReviewPanel({
   const keys = COMMAND_KEYS.filter(
     (k) => (next[k] ?? null) !== null || (old?.[k] ?? null) !== null,
   );
-  // The order of runs says nothing; the order of setup commands does.
-  const written = (v: Partial<PageSettings>[SettingKey] | undefined) =>
-    JSON.stringify(
-      v && typeof v === 'object' && !Array.isArray(v)
-        ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))
-        : (v ?? null),
-    );
   const same = (k: SettingKey) => written(next[k]) === written(old?.[k]);
   return (
     <div

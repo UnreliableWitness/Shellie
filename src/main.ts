@@ -75,7 +75,10 @@ import {
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
 import { pageIdentityOf } from './main/projects/repoint';
-import { readShelliePages } from './main/brain/project/pages';
+import {
+  readShelliePages,
+  type ShelliePages,
+} from './main/brain/project/pages';
 import {
   createProjectReports,
   reportsHear,
@@ -227,6 +230,7 @@ import {
   configBaseOf,
   copyLists,
   loadEffectiveConfig,
+  type EffectiveConfig,
 } from './main/services/effectiveConfig';
 import { claudeSessionFile } from './main/services/claudeSessions';
 import { opencodeModels, runProbe } from './main/services/agentDetector';
@@ -653,9 +657,14 @@ function brainFilesChanged(brainId: string): void {
 /** The brains' pages as the repository cards ask for them, one read for the asks of one moment. */
 const shownPages = new PagesShare();
 
-function broadcast<K extends keyof Events>(event: K, payload: Events[K]): void {
+function broadcast<K extends keyof Events>(
+  event: K,
+  payload: Events[K],
+  /** `remotesKept`: a `repos:changed` that changed no folder (a setting saved or accepted), so no remote changed. */
+  o: { remotesKept?: boolean } = {},
+): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
-  if (event === 'repos:changed') remoteCache?.clear();
+  if (event === 'repos:changed' && !o.remotesKept) remoteCache?.clear();
   if (event === 'brain:changed') shownPages.clear();
   // After the cache is cleared: a report built again reads the remotes anew.
   if (projectReports) reportsHear(projectReports, event, payload);
@@ -2020,11 +2029,16 @@ async function boot(): Promise<void> {
       pageSettings: settingsFrom(),
     };
     /** A repository's commands as they may run here, for the report's line, the Review and its Accept. */
-    const gatedCommands = (repo: Repo, pages?: ReadPages) =>
+    const gatedCommands = (
+      repo: Repo,
+      pages?: ReadPages,
+      loadConfig?: () => Promise<EffectiveConfig>,
+    ) =>
       commandsFor(
         repo,
         {
           loadConfig: (p, o) =>
+            loadConfig?.() ??
             loadEffectiveConfig(
               p,
               pages
@@ -2046,7 +2060,33 @@ async function boot(): Promise<void> {
     const configBase = (p: string) =>
       configBaseOf((f, o) => loadEffectiveConfig(f, configDeps, o), p);
     /** A person's yes or a page's settings, stored; every screen that shows or runs the commands reads them again. */
-    const settingsChanged = () => broadcast('repos:changed', repos.list());
+    const settingsChanged = () =>
+      broadcast('repos:changed', repos.list(), { remotesKept: true });
+    /**
+     * A repository's effective config as one report build reads it (lenient, from the pages it read), loaded once for
+     * its commands line and its local files.
+     */
+    const reportConfigs = new WeakMap<
+      ShelliePages,
+      Map<string, Promise<EffectiveConfig>>
+    >();
+    const reportConfig = (repo: Repo, pages: ShelliePages) => {
+      let byRepo = reportConfigs.get(pages);
+      if (!byRepo) {
+        byRepo = new Map();
+        reportConfigs.set(pages, byRepo);
+      }
+      let config = byRepo.get(repo.id);
+      if (!config) {
+        config = loadEffectiveConfig(
+          repo.path,
+          { ...configDeps, pageSettings: settingsFrom(async () => pages) },
+          { lenient: true },
+        );
+        byRepo.set(repo.id, config);
+      }
+      return config;
+    };
     /** A brain a report is built for: one that is not archived, of a connection that is still here. */
     const reportBrain = (brainId: string) => {
       const b = brains.get(brainId);
@@ -2109,7 +2149,13 @@ async function boot(): Promise<void> {
           brainOfConnection(repo.connectionId)?.id !== brainId
         )
           return null;
-        const { state } = (await gatedCommands(repo, async () => pages)).gate;
+        const { state } = (
+          await gatedCommands(
+            repo,
+            async () => pages,
+            () => reportConfig(repo, pages),
+          )
+        ).gate;
         return state === 'waiting' || state === 'never' ? state : null;
       },
       localFiles: async (repo, brainId, pages) => {
@@ -2120,10 +2166,9 @@ async function boot(): Promise<void> {
           brainOfConnection(repo.connectionId)?.id !== brainId
         )
           return [];
-        const { copy } = await loadEffectiveConfig(repo.path, {
-          ...configDeps,
-          pageSettings: settingsFrom(async () => pages),
-        });
+        // Shared with the commands line, so read leniently: what a strict load refuses fails here too.
+        const { copy, fileError } = await reportConfig(repo, pages);
+        if (fileError !== null) throw new Error(fileError);
         return neededLocalFiles(repo, copy);
       },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.

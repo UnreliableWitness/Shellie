@@ -65,6 +65,7 @@ const NO_KEEP: ProjectHandlerDeps['keep'] = {
   repo: () => undefined,
   tasks: () => [],
   remoteUrl: async () => null,
+  copySources: async () => [],
 };
 
 function setup(

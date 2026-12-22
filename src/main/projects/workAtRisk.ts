@@ -10,13 +10,12 @@ import { moreThan, NO_WORK, type WorkAtRisk } from '../../shared/workAtRisk';
 import { pathExists } from '../fsRetry';
 import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
-import { loadShellieConfig } from '../services/ShellieConfig';
 
 /** What `workAtRisk` reads with. */
 export type WorkDeps = {
   git: Pick<GitClient, 'run'>;
-  /** The `copy:` sources of a folder's `.shellie.yml` (tests pass their own). */
-  copySources?: (folder: string) => Promise<string[]>;
+  /** The `copy:` sources of a folder's effective settings. */
+  copySources: (folder: string) => Promise<string[]>;
 };
 
 const lines = (out: string) => out.split('\n').filter((l) => l.trim() !== '');
@@ -31,9 +30,6 @@ const NAMES_SHOWN = 5;
 
 const norm = (p: string) =>
   p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-
-const defaultCopySources = async (folder: string): Promise<string[]> =>
-  (await loadShellieConfig(folder).catch(() => null))?.copy ?? [];
 
 /** A file a task copies from the folder, or that holds settings: `.env`, `.env.*`, a `copy:` source. */
 const looksLikeSettings = (entry: string, copy: string[]) => {
@@ -76,7 +72,7 @@ export async function workAtRisk(
 ): Promise<WorkAtRisk> {
   if (!(await pathExists(folder))) return NO_WORK;
   const git = d.git;
-  const copy = (await (d.copySources ?? defaultCopySources)(folder)).map(norm);
+  const copy = (await d.copySources(folder)).map(norm);
   // The reads that do not wait on each other run at once (each is a git process: slow to start on Windows).
   const [own, branchTips, unpushedTips, stashList, worktreeList, ignoredList] =
     await Promise.all([
