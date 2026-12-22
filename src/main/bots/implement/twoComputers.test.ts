@@ -137,8 +137,8 @@ const answered = (id: number) => {
   ado.items
     .get(id)!
     .comments.push(
-      { text: Q1, by: 'Dries', at: ago(60) },
-      { text: 'The second', by: 'Dries', at: ago(10) },
+      { text: Q1, by: 'Robin', at: ago(60) },
+      { text: 'The second', by: 'Robin', at: ago(10) },
     );
 };
 const ASKED = ['triaged', 'size-s', 'risk-low', 'implementer-asked'];

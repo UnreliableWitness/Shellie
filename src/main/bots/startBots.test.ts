@@ -516,7 +516,7 @@ describe('the Implementer, on the app’s services', () => {
     const item = ado.items.get(7)!;
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     item.comments[0].at = ago(HOUR);
-    item.comments.push({ text: 'The second', by: 'Dries', at: ago(HOUR / 2) });
+    item.comments.push({ text: 'The second', by: 'Robin', at: ago(HOUR / 2) });
     item.rev += 1;
     report = {
       verdict: 'clear',

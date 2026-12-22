@@ -193,7 +193,7 @@ export const implementerCard = (over: Partial<BotCard> = {}): BotCard => ({
   state: 'on',
   ...onDefault,
   ...noRuns(over),
-  changed: { by: 'Dries Hoebeke', at: '2026-12-22T09:00:00.000Z' },
+  changed: { by: 'Robin Peeters', at: '2026-12-22T09:00:00.000Z' },
   ...over,
 });
 
