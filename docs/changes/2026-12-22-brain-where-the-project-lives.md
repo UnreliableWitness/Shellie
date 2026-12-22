@@ -52,3 +52,5 @@ The owner asked to share a brain on the environment its project lives on, with S
 - A GitHub project is offered no brain that is already here for another project, but one that may be of two projects is offered for both, and the join, which cannot tell which, then asks for the project to be added first.
 - When GitHub refuses the project's sign-in outright and the computer's own git may only read, the join is accepted all the same, and nothing that person adds can be sent.
 - Leaving the page while access is being given hides that press's results. The list read next time shows who has it.
+- Sharing to a hand-made repo that the person may only read asks for a token, also for an ssh address, where a token does not help, and also when the real problem is that the repo is not empty.
+- A public empty repo asks for a token when git has no sign-in for it on the computer.
