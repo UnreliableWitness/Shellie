@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema, type BrainJob } from '../../../shared/brain';
 import { GitClient, GitError } from '../../services/GitClient';
 import { connectionIdForBrain } from '../../services/gitAuth';
-import { BRAIN_HOME_CONNECTION_ID } from '../../../shared/brainShare';
+import { CannotCreateRepo } from '../../trackers/github/brainRepo';
+import {
+  BRAIN_HOME_CONNECTION_ID,
+  repoJoinLink,
+} from '../../../shared/brainShare';
 import { BrainStore } from '../BrainStore';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
 import { scaffoldBrain } from '../scaffold';
@@ -311,7 +315,7 @@ describe('shareBrain', () => {
     });
   });
 
-  it('refuses to share through a GitHub project, in words, with no repo made', async () => {
+  it('refuses to share through a GitHub project when nothing can make its repo, with none made', async () => {
     const github = deps({
       connections: {
         get: () => ({
@@ -529,6 +533,146 @@ describe('shareBrain', () => {
     expect((await git.run(dir, ['config', 'user.email'])).trim()).toBe(
       'shellie@localhost',
     );
+  });
+});
+
+describe('shareBrain to a GitHub project', () => {
+  let asked: string[];
+  const onGithub = (
+    over: Partial<ShareDeps> = {},
+    board: number | null = 3,
+    create: (name: string) => Promise<{ name: string; remoteUrl: string }> = (
+      name,
+    ) => Promise.resolve({ name, remoteUrl }),
+  ) =>
+    deps({
+      connections: {
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          user: 'Dries',
+          provider: 'github',
+        }),
+        token: async () => 'gh-token',
+      },
+      github: (connectionId) => ({
+        board,
+        create: (name) => {
+          asked.push(`${connectionId} ${name}`);
+          return create(name);
+        },
+      }),
+      ...over,
+    });
+  const share = (d: ShareDeps, repoName = 'Acme brain') =>
+    shareBrain(d, { brainId: 'a', home: 'customer', repoName });
+  /** Everything a share that did not happen must leave as it was. */
+  const untouched = async (before: string) => {
+    expect(await head()).toBe(before);
+    expect(brains.get('a')?.sharing).toBeNull();
+    expect(await git.remotes(dir)).toEqual([]);
+    expect(await exists('brain/origin.json')).toBe(false);
+    expect(await exists('brain/members.json')).toBe(false);
+    expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
+  };
+
+  beforeEach(() => {
+    asked = [];
+  });
+
+  it('makes the repo, records the project as its home, and gives a link with the address', async () => {
+    const r = await share(onGithub());
+
+    expect(asked).toEqual(['c Acme-brain']);
+    expect(made).toEqual([]);
+    expect(r).toEqual({
+      status: 'shared',
+      joinLink: repoJoinLink(remoteUrl),
+    });
+    expect(brains.get('a')?.sharing).toEqual({
+      home: 'customer',
+      remoteUrl,
+      repositoryId: '',
+      homeOrganizationUrl: 'https://github.com/acme',
+      homeProject: 'Acme-brain',
+      joinedAt: NOW.toISOString(),
+      lastPullAt: null,
+      lastPushAt: NOW.toISOString(),
+      status: 'ok',
+      heldFile: null,
+    });
+    expect((await onServer(['rev-list', '--count', 'main'])).trim()).toBe('1');
+    expect(
+      JSON.parse(await onServer(['show', 'main:brain/origin.json'])),
+    ).toMatchObject({
+      organizationUrl: 'https://github.com/acme',
+      project: 'Webshop',
+      board: 3,
+    });
+  });
+
+  it('writes no board for a project without one', async () => {
+    await share(onGithub({}, null));
+    expect(
+      JSON.parse(await onServer(['show', 'main:brain/origin.json'])),
+    ).not.toHaveProperty('board');
+  });
+
+  it('makes no repo while a sync is needed or a possible secret is in the brain', async () => {
+    await write('wiki/mine.md', '# Mine\n');
+    await expect(share(onGithub())).resolves.toEqual({ status: 'syncing' });
+    await fs.rm(path.join(dir, 'wiki/mine.md'));
+    await write('wiki/key.md', `# Key\n\ntoken: ${TOKEN}\n`);
+    await commit('Brain: sync');
+    const synced = await head();
+    await writeState(dir, (s) => ({ ...s, lastSyncCommit: synced }));
+    await commit('Brain: sync');
+    await expect(share(onGithub())).resolves.toEqual({
+      status: 'secrets',
+      files: ['wiki/key.md'],
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it('answers why the repo cannot be made here, and leaves the brain as it was', async () => {
+    const before = await head();
+    const refused = onGithub({}, 3, async () => {
+      throw new CannotCreateRepo(
+        'notAllowed',
+        "Your account can't create repos in acme.",
+      );
+    });
+    await expect(share(refused)).resolves.toEqual({
+      status: 'cannotCreate',
+      message: "Your account can't create repos in acme.",
+    });
+    await untouched(before);
+  });
+
+  it('passes on any other failure to make the repo, in its own words alone', async () => {
+    const before = await head();
+    const message =
+      'A repo named Acme-brain already exists in acme. Choose another name.';
+    const taken = onGithub({}, 3, async () => {
+      throw new Error(message);
+    });
+    await expect(share(taken)).rejects.toThrow(new Error(message));
+    await untouched(before);
+  });
+
+  it('says the empty repo can be deleted on GitHub when the push fails', async () => {
+    remoteUrl = path.join(root, 'nowhere.git');
+    const before = await head();
+    await expect(share(onGithub())).rejects.toThrow(
+      /Nothing was shared; the empty repo Acme-brain can be deleted on GitHub\.$/,
+    );
+    await untouched(before);
+  });
+
+  it('refuses a name with nothing GitHub can take, and makes no repo', async () => {
+    await expect(share(onGithub(), '🙂 !')).rejects.toThrow(
+      'Enter a repo name',
+    );
+    expect(asked).toEqual([]);
   });
 });
 

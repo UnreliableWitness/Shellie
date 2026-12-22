@@ -90,6 +90,8 @@ export const BrainSharingSchema = z.object({
   /**
    * `repo`: a git repo the person made themselves on any host (GitHub, …), named by its address; no `repositoryId`.
    * `folder`: a OneDrive-synced Teams channel folder (no git remote: `remoteUrl` and `repositoryId` are empty).
+   * `customer`: with the project the brain is for. In a GitHub project (`sharedOnGithub`) there is no
+   * `repositoryId`, and `homeProject` is the repo's name.
    */
   home: z.enum(['customer', 'company', 'repo', 'folder']),
   remoteUrl: z.string(),

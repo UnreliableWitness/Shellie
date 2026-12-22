@@ -51,6 +51,9 @@ import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
+import { createBrainRepo } from '../trackers/github/brainRepo';
+import type { GitHubClient } from '../trackers/github/GitHubClient';
+import type { GitHubScope } from '../trackers/github/items';
 import type { BrainJobRunner } from './jobs';
 import type { BrainHomeStore } from './share/BrainHomeStore';
 import type { RepoSignInDeps } from './share/repoSignIn';
@@ -90,8 +93,7 @@ import { SERVER, succeeds, unsentCount } from './share/gitUtil';
 import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
-  joinLink,
-  repoJoinLink,
+  linkOf,
   SCRUB_AGAIN,
   type FolderShareResult,
 } from '../../shared/brainShare';
@@ -426,6 +428,11 @@ export type BrainHandlerDeps = {
   mirrorAuth: (connectionId: string, gitUrl: string) => MirrorAuth;
   tracker: (connectionId: string) => {
     wiki: Pick<WikiPart, 'wikis' | 'wikiPages'>;
+  };
+  /** A GitHub connection's client and scope (the tracker registry), to make a brain's repo; absent: none is made. */
+  githubProject?: (connectionId: string) => {
+    client: GitHubClient;
+    scope: GitHubScope;
   };
   connections: {
     get(id: string): Pick<
@@ -996,6 +1003,15 @@ export function createBrainHandlers(
     runner: d.runner,
     installId: myInstall,
     ado: d.ado,
+    github:
+      d.githubProject &&
+      ((connectionId) => {
+        const { client, scope } = d.githubProject!(connectionId);
+        return {
+          create: (name) => createBrainRepo(client, scope, name),
+          board: scope.board?.number ?? null,
+        };
+      }),
     signIn: d.signIn,
     progress: (brainId, step, percent) =>
       d.broadcast('brain:shareProgress', {
@@ -2450,13 +2466,7 @@ export function createBrainHandlers(
     'brain:joinLink': async (id) => {
       const { sharing } = sharedBrain(id);
       // A Teams folder has no link: the colleague finds the folder in Teams.
-      if (sharing.home === 'folder') return null;
-      if (sharing.home === 'repo') return repoJoinLink(sharing.remoteUrl);
-      return joinLink({
-        organizationUrl: sharing.homeOrganizationUrl,
-        project: sharing.homeProject,
-        repositoryId: sharing.repositoryId,
-      });
+      return linkOf(sharing);
     },
     'brain:activity': async (id) => {
       const b = brainOf(id);

@@ -14,6 +14,8 @@ import type {
   BrainJobKind,
   BrainWiki,
 } from '../../shared/brain';
+import type { GitHubClient } from '../trackers/github/GitHubClient';
+import { TrackerError } from '../trackers/TrackerError';
 import { findingKey } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
@@ -3288,6 +3290,81 @@ describe('brain handlers', () => {
       ['brain.share', { home: 'customer', outcome: 'changed' }],
     ]);
   });
+
+  it('makes the repo through the connection of a GitHub project, and counts a refusal as cannotCreate', async () => {
+    const calls: string[] = [];
+    h = createBrainHandlers({
+      ...deps,
+      connections: {
+        ...deps.connections,
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          user: null,
+          provider: 'github',
+        }),
+      },
+      githubProject: (connectionId) => ({
+        client: {
+          rest: async (method: string, at: string) => {
+            calls.push(`${connectionId} ${method} ${at}`);
+            throw new TrackerError('http', 'Forbidden', 403);
+          },
+        } as unknown as GitHubClient,
+        scope: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: null,
+          repos: async () => [],
+        },
+      }),
+    });
+    const v = await h['brain:create'](NEW);
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'customer',
+        repoName: 'Acme brain',
+      }),
+    ).resolves.toMatchObject({ status: 'cannotCreate' });
+    expect(calls).toEqual(['c1 POST /orgs/acme/repos']);
+    expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
+      ['brain.share', { home: 'customer', outcome: 'cannotCreate' }],
+    ]);
+  });
+
+  it.each([
+    [
+      'customer',
+      'https://dev.azure.com/o',
+      'org=https%3A%2F%2Fdev.azure.com%2Fo&project=p&repo=r1',
+    ],
+    [
+      'customer',
+      'https://github.com/acme',
+      'url=https%3A%2F%2Fgithub.com%2Facme%2Fb.git',
+    ],
+  ] as const)(
+    'gives the join link of a %s home at %s',
+    async (home, at, query) => {
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, {
+        sharing: {
+          home,
+          remoteUrl: 'https://github.com/acme/b.git',
+          repositoryId: 'r1',
+          homeOrganizationUrl: at,
+          homeProject: 'p',
+          joinedAt: '2026-12-22T09:00:00.000Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'ok',
+          heldFile: null,
+        },
+      });
+      expect(await h['brain:joinLink'](v.id)).toBe(`shellie://join?${query}`);
+    },
+  );
 
   it("refuses a join for a GitHub tracker on the connect screens' sign-in when there is none", async () => {
     const project = {

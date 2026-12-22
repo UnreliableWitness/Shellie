@@ -683,6 +683,31 @@ describe('BrainsForConnection, shared brains', () => {
       }),
     ).not.toBeInTheDocument();
   });
+  it('says where to delete the repo of a brain shared with a GitHub project', async () => {
+    const b = shared(true);
+    installFakeApi({
+      'brain:list': () => [
+        {
+          ...b,
+          sharing: {
+            ...b.sharing!,
+            home: 'customer',
+            homeOrganizationUrl: 'https://github.com/acme',
+          },
+          keeper: { ...b.keeper!, members: [] },
+        },
+      ],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Stop sharing' }),
+    );
+    expect(
+      screen.getByText(
+        /The repo stays; delete it on GitHub to end it for everyone\./,
+      ),
+    ).toBeInTheDocument();
+  });
   it('lets the keeper hand over to a member and stop sharing', async () => {
     const a = installFakeApi({
       'brain:list': () => [shared(true)],

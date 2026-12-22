@@ -31,7 +31,13 @@ export type Target =
 
 type Answer = Channels['brain:share']['result'] | FolderShareResult;
 type Result =
-  | Exclude<Answer, { status: 'syncing' } | { status: 'changed' }>
+  | Exclude<
+      Answer,
+      | { status: 'syncing' }
+      | { status: 'changed' }
+      // Kept as the run's error.
+      | { status: 'cannotCreate' }
+    >
   /** Looked at once more after the sync: the team has a brain of this project in one of its folders. */
   | { status: 'teamBrain' };
 
@@ -250,6 +256,10 @@ async function share(brainId: string, id: number, again: boolean) {
         opened: true,
         error: 'The brain changed while it synced. Share again.',
       });
+      return;
+    }
+    if (r.status === 'cannotCreate') {
+      end({ opened: true, error: r.message });
       return;
     }
     end({

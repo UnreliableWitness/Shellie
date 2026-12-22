@@ -8,11 +8,14 @@ import {
   isJoinLink,
   isKeeper,
   joinLink,
+  linkOf,
+  OriginSchema,
   parseJoinLink,
   parseRepoJoin,
   parseRepoUrl,
   repoHomeOf,
   repoJoinLink,
+  sharedOnGithub,
   teamsStatus,
 } from './brainShare';
 
@@ -46,6 +49,66 @@ describe('join link', () => {
     expect(link('https://user:pw@dev.azure.com/x')).toBeNull();
     expect(link('https://dev.azure.com/contoso')).not.toBeNull();
     expect(link('https://contoso.visualstudio.com')).not.toBeNull();
+  });
+});
+
+describe('the join link of a shared brain', () => {
+  const sharing = (
+    home: 'customer' | 'company' | 'repo' | 'folder',
+    homeOrganizationUrl: string,
+    remoteUrl: string,
+  ) =>
+    BrainSharingSchema.parse({
+      home,
+      remoteUrl,
+      repositoryId: 'r1',
+      homeOrganizationUrl,
+      homeProject: 'Webshop',
+      joinedAt: '2026-12-22T09:00:00.000Z',
+      lastPullAt: null,
+      lastPushAt: null,
+      status: 'ok',
+      heldFile: null,
+    });
+  const ado = 'https://dev.azure.com/acme';
+  const github = 'https://github.com/acme';
+  const address = 'https://github.com/acme/brain.git';
+  const byId = joinLink({
+    organizationUrl: ado,
+    project: 'Webshop',
+    repositoryId: 'r1',
+  });
+
+  it.each([
+    ['customer', ado, byId, false],
+    ['customer', github, repoJoinLink(address), true],
+    ['company', ado, byId, false],
+    ['repo', github, repoJoinLink(address), false],
+    ['folder', '', null, false],
+  ] as const)('of a %s home at %s', (home, at, link, onGithub) => {
+    const s = sharing(home, at, address);
+    expect(linkOf(s)).toBe(link);
+    expect(sharedOnGithub(s)).toBe(onGithub);
+  });
+});
+
+describe('OriginSchema', () => {
+  const origin = {
+    format: 1,
+    organizationUrl: 'https://github.com/acme',
+    project: 'Webshop',
+    name: 'Acme',
+    keeper: { installId: 'i1', name: 'Dries' },
+    sharedAt: '2026-12-22T09:00:00.000Z',
+  };
+
+  it('keeps the board of a GitHub project, and reads a file without one', () => {
+    expect(OriginSchema.parse({ ...origin, board: 3 }).board).toBe(3);
+    expect(OriginSchema.parse(origin)).toEqual(origin);
+  });
+
+  it('drops a board it cannot use rather than the whole file', () => {
+    expect(OriginSchema.parse({ ...origin, board: 'x' }).board).toBeUndefined();
   });
 });
 

@@ -192,6 +192,20 @@ describe('the git guide', () => {
     );
   });
 
+  it('shows why the repo cannot be made where the error of a share shows', async () => {
+    open({
+      'brain:share': () => ({
+        status: 'cannotCreate',
+        message: "Your account can't create repos in acme.",
+      }),
+    });
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Your account can't create repos in acme.",
+    );
+  });
+
   it('a refused token keeps its step open, for another one', async () => {
     let n = 0;
     const a = open({

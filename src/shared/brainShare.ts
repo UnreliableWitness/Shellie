@@ -212,6 +212,11 @@ export const OriginSchema = z.object({
   name: z.string(),
   keeper: z.object({ installId: z.string(), name: z.string() }),
   sharedAt: z.string(),
+  /**
+   * The GitHub project's board number. A board that cannot be used is left out rather than refusing the file: the
+   * brain is read without it, and older Shellies ignore the key.
+   */
+  board: z.number().int().positive().optional().catch(undefined),
 });
 export type Origin = z.infer<typeof OriginSchema>;
 
@@ -349,6 +354,26 @@ export function parseRepoUrl(text: string): RepoAddress | null {
 /** The join link of a brain shared in a repo of the person's own: `shellie://join?url=<address>`. */
 export const repoJoinLink = (remoteUrl: string): string =>
   `${JOIN_PREFIX}url=${encodeURIComponent(remoteUrl)}`;
+
+/** Whether the brain lives with a GitHub project: its `customer` home, on github.com rather than Azure DevOps. */
+export const sharedOnGithub = (s: BrainSharing): boolean =>
+  s.home === 'customer' &&
+  /^https:\/\/github\.com\//i.test(s.homeOrganizationUrl);
+
+/**
+ * The join link of a shared brain, whatever its home: by address for a repo of the person's own and for GitHub, which
+ * an Azure DevOps link cannot name; by id in Azure DevOps. Null for a Teams folder: the colleague finds it in Teams.
+ */
+export function linkOf(sharing: BrainSharing): string | null {
+  if (isFolderHome(sharing)) return null;
+  if (sharing.home === 'repo' || sharedOnGithub(sharing))
+    return repoJoinLink(sharing.remoteUrl);
+  return joinLink({
+    organizationUrl: sharing.homeOrganizationUrl,
+    project: sharing.homeProject,
+    repositoryId: sharing.repositoryId,
+  });
+}
 
 /** The repo a `shellie://join?url=…` link names, or the repo of an address pasted as it is; null for anything else. */
 export function parseRepoJoin(
@@ -503,7 +528,7 @@ export type DiscoveredBrain = {
   joinLink: string;
 };
 
-/** Where a share is: opening the repo, checking the brain, creating the repo (Azure DevOps), uploading. */
+/** Where a share is: opening the repo, checking the brain, creating the repo (the project's or the company's), uploading. */
 export type ShareStep = 'opening' | 'checking' | 'creating' | 'uploading';
 
 /** A brain folder found in OneDrive or picked by hand. */

@@ -1537,9 +1537,11 @@ export type Channels = {
       | { status: 'syncing' }
       | { status: 'changed' }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
-      | { status: 'needsToken'; host: string; tried: string[] };
+      | { status: 'needsToken'; host: string; tried: string[] }
+      /** This person cannot have the repo made in the GitHub project (`message` says why); nothing was changed. */
+      | { status: 'cannotCreate'; message: string };
   };
-  /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home it carries the repo's address. */
+  /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home and GitHub it carries the repo's address. */
   'brain:joinLink': { args: [brainId: string]; result: string | null };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
   'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
