@@ -890,6 +890,34 @@ describe('practising, and an item a person picked', () => {
     expect(pickedHere(store.runs('c1'))).toEqual(new Set(['7']));
   });
 
+  it.each([
+    // `-asked` is there from the earlier rounds: it does not say that this run's tags were written.
+    ['giving up', 3, LEFT, 1],
+    // Here it is the right end, whoever wrote it.
+    ['the third question', 2, ASKED, 0],
+  ])(
+    'the tags failed after posting a try that is %s: posting again leaves the right ones',
+    async (_name, rounds, tags, tagged) => {
+      answered(rounds);
+      const { runId } = await tryClear(deps(), job());
+      ado.nextReply(tagsAfterComment(), { status: 500, body: {} });
+      expect((await post(runId!)).ok).toBe(false);
+      expect(ado.tags(7)).toEqual(ASKED);
+
+      const there = ado.comments(7).length;
+      const before = writes().length;
+      expect(await post(runId!)).toEqual({ ok: true });
+      expect(ado.comments(7)).toHaveLength(there);
+      expect(ado.tags(7)).toEqual(tags);
+      // The claim and the tags, or nothing at all.
+      expect(writes()).toHaveLength(before + 2 * tagged);
+      expect(last()).toMatchObject({
+        outcome: 'posted',
+        implement: { asked: tagged === 0 },
+      });
+    },
+  );
+
   it('its comment is there without the tag and was answered: posting again puts the tag on', async () => {
     const { runId } = await tryClear(deps(), job());
     ado.nextReply(tagsAfterComment(), { status: 500, body: {} });

@@ -374,7 +374,7 @@ function clearPath(
       if (picked && isTaken(now.assignedTo, made.implement))
         throw new TargetGone(CHANGED);
       // The last read before anything is written, whatever the check came to: a reply the agent never saw may
-      // change all of it. The item is looked at again once its writer is quiet.
+      // change all of it. The next look takes the item again; one with an open question once the writer is quiet.
       const comments = await commentsOf(item);
       const isThere = trying !== undefined && isPosted(trying, comments);
       if (!isThere && heardOf(comments) !== made.implement.given?.comments)
@@ -454,9 +454,10 @@ export async function tryClear(
   return tryBot(d, clearPath(d, job.place, picked), job);
 }
 
-/** The tags of an item a check is done with, or asked about. */
-const TOLD = [
-  ...Object.values(IMPLEMENTER_MARKS),
+/** The tags that end the check of an item. */
+const ENDED = [
+  IMPLEMENTER_MARKS.clear,
+  IMPLEMENTER_MARKS.working,
   IMPLEMENTER_TAGS.done,
   IMPLEMENTER_TAGS.failed,
 ];
@@ -464,17 +465,29 @@ const TOLD = [
 /**
  * Whether a try is on the item, comment and tag, and only its record here does not say so: Shellie was gone right
  * after. Without the record a practising bot would never look at the answer.
+ *
+ * `-asked` may be there from an earlier round. Beside this run's question it is right all the same, whoever wrote it;
+ * beside "I gave up" it says that the tags are still to be written.
  */
 async function isFinished(
   d: ImplementDeps,
   place: string,
   run: BotRun,
 ): Promise<boolean> {
-  if (run.outcome !== 'tried' || run.draft || run.comment === null)
+  if (
+    run.outcome !== 'tried' ||
+    run.draft ||
+    !run.implement ||
+    run.comment === null
+  )
     return false;
+  const right =
+    outcomeOf(run.implement) === 'asked'
+      ? [...ENDED, IMPLEMENTER_MARKS.asked]
+      : ENDED;
   const repo = run.repo ?? null;
   const item = await d.tracker.items.forBot(place, run.itemId, repo);
-  if (!item || !TOLD.some((tag) => hasTag(item.tags, tag))) return false;
+  if (!item || !right.some((tag) => hasTag(item.tags, tag))) return false;
   const comments = await d.tracker.items.comments(
     botItemKey(place, repo, run.itemId),
     { strict: true },

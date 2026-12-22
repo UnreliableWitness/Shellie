@@ -70,14 +70,14 @@ const TOO_MUCH = ['size-l', 'risk-high'];
 /** Before any item: for the look at picked items, which may be older than the bot. */
 const EVER = '1970-01-01T00:00:00Z';
 
-/**
- * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is
- * read again at the next look.
- */
 /** Whether two names, as a work item gives its assignee, are one user. */
 export const isSameUser = (a: string | null, b: string | null): boolean =>
   a !== null && a.trim().toLowerCase() === b?.trim().toLowerCase();
 
+/**
+ * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is
+ * read again at the next look.
+ */
 type Judged = ImplementTarget | 'changed' | 'later';
 
 async function judge(
