@@ -1,13 +1,18 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PageLinksView } from '../../../../shared/pageLinks';
+import {
+  NOTHING_TO_ASK,
+  RUNNING_ELSEWHERE,
+  type PageLinksView,
+} from '../../../../shared/pageLinks';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { ConnectCard, offered } from './ConnectCard';
 import { closed } from './linksLater';
 import { usePageLinks } from './usePageLinks';
 
 const VIEW: PageLinksView = {
+  ready: true,
   offer: null,
   running: null,
   runningElsewhere: false,
@@ -27,9 +32,18 @@ const LAST = {
 };
 
 const look = vi.fn();
+const update = vi.fn();
 function Harness({ cap = 500_000 }: { cap?: number }) {
   const links = usePageLinks('b1', true);
-  return <ConnectCard brainId="b1" cap={cap} links={links} onLook={look} />;
+  return (
+    <ConnectCard
+      brainId="b1"
+      cap={cap}
+      links={links}
+      onLook={look}
+      onUpdateSkills={update}
+    />
+  );
 }
 const calls: string[] = [];
 function api(view: Partial<PageLinksView>, over: Record<string, unknown> = {}) {
@@ -55,6 +69,7 @@ beforeEach(() => {
   localStorage.clear();
   calls.length = 0;
   look.mockClear();
+  update.mockClear();
   offered.clear();
   closed.clear();
 });
@@ -184,12 +199,100 @@ describe('ConnectCard, the offer', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: 'Connect them' }),
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That did not work.',
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('nope');
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(calls).toEqual(['start']));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+});
+
+describe('ConnectCard, skills too old', () => {
+  it('asks for Update skills in place of the offer, and does not count it as offered', async () => {
+    api({ ready: false, offer: OFFER });
+    const track = vi.fn();
+    window.shellie = { ...window.shellie, track } as never;
+    render(<Harness />);
+    expect(
+      await screen.findByText(
+        "Update the brain's skills to connect your pages to the parts.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Connect them')).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Update skills' }),
+    );
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(track.mock.calls.filter(([m]) => m.name === 'brain.links')).toEqual(
+      [],
+    );
+  });
+
+  it('shows nothing when there is no offer', async () => {
+    api({ ready: false });
+    const view = render(<Harness />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(view.container).toBeEmptyDOMElement();
+  });
+});
+
+describe('ConnectCard, refusals', () => {
+  it('shows Shellie’s own refusal as it is, with Close and no Try again', async () => {
+    api(
+      { offer: OFFER },
+      {
+        'brain:links:start': () => {
+          throw new Error(NOTHING_TO_ASK);
+        },
+      },
+    );
+    render(<Harness />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Connect them' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOTHING_TO_ASK);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('reads Electron’s wrapper away, as the preload hands it on', async () => {
+    api(
+      { offer: OFFER },
+      {
+        'brain:links:start': () => {
+          throw new Error(
+            `Error invoking remote method 'brain:links:start': Error: ${RUNNING_ELSEWHERE}`,
+          );
+        },
+      },
+    );
+    render(<Harness />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Connect them' }),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      RUNNING_ELSEWHERE,
+    );
+    expect(screen.getByRole('alert').textContent).not.toMatch(/invoking/);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+  });
+
+  it('says that did not work, with Try again, when the reading fails', async () => {
+    api(
+      {},
+      {
+        'brain:links:view': () => {
+          throw new Error('disk');
+        },
+      },
+    );
+    render(<Harness />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not work.',
+    );
+    expect(
+      screen.getByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument();
   });
 });
 

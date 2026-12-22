@@ -65,6 +65,7 @@ import {
 import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
 import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
 import { createLinkActions } from './links/linkActions';
+import { SKILLS_NOT_READY } from '../../shared/pageLinks';
 import {
   leaveBrain,
   shareBrain,
@@ -1763,14 +1764,14 @@ export function createBrainHandlers(
       });
       if (done) changed(id);
     },
-    'brain:links:view': (id) => links.view(id, brainOf(id).path),
+    'brain:links:view': (id) => {
+      const b = brainOf(id);
+      return links.view(id, b.path, linkReady(b));
+    },
     'brain:links:start': async (id) => {
       const b = live(id);
       // A member of a shared brain may start it: it runs on this computer, under its own limit.
-      if (!linkReady(b))
-        throw new Error(
-          'Update skills to connect your pages to the parts in this brain.',
-        );
+      if (!linkReady(b)) throw new Error(SKILLS_NOT_READY);
       const r = await links.start(id, b.path);
       d.event('brain.links', { action: 'started', ...r });
       changed(id);

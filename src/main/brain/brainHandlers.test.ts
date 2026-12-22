@@ -527,6 +527,15 @@ describe('brain handlers', () => {
       expect(enqueued.filter((e) => e[1] === 'link')).toHaveLength(1);
     });
 
+    it('says whether the brain’s skills can connect pages, and still works out the offer when they cannot', async () => {
+      const v = await withPages();
+      expect((await h['brain:links:view'](v.id)).ready).toBe(true);
+      await brains.patch(v.id, { templatesVersion: 20 });
+      const view = await h['brain:links:view'](v.id);
+      expect(view.ready).toBe(false);
+      expect(view.offer).toMatchObject({ pages: 1, repositories: 1 });
+    });
+
     it('is refused on older skills with a sentence that says to update them', async () => {
       const v = await withPages();
       await brains.patch(v.id, { templatesVersion: 20 });

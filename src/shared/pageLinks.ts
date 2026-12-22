@@ -3,6 +3,41 @@ import { z } from 'zod';
 /** Shellie's record of which repository a page was linked to, and why. The links themselves are on the pages. */
 export const PAGE_LINKS_FILE = 'brain/page-links.json';
 
+/*
+ * Shellie's own refusals of a `brain:links:*` call, each one fixed sentence: the window shows it as it is and offers no
+ * "Try again", since asking again changes nothing.
+ */
+export const ALREADY_RUNNING =
+  'Shellie is already connecting your pages to the parts.';
+export const NO_PARTS =
+  'This brain has no parts yet: describe the project’s repositories on the Project view first.';
+export const NOTHING_TO_ASK = 'Every page has been looked at already.';
+export const RUNNING_ELSEWHERE =
+  'Another computer is connecting this brain’s pages to the parts. Try again when it is done.';
+export const UNREADABLE_PAGE =
+  'Shellie cannot read this page’s front matter, so it cannot change its parts. Edit the page by hand.';
+export const SKILLS_NOT_READY =
+  'Update skills to connect your pages to the parts in this brain.';
+export const ANSWERED_ALREADY = 'This question was answered already.';
+export const NOT_IN_BRAIN = 'That page or part is not in this brain.';
+export const PASS_GONE = 'That pass is not in this brain any more.';
+export const STOP_FIRST = 'Stop connecting the pages first.';
+const REFUSALS: ReadonlySet<string> = new Set([
+  ALREADY_RUNNING,
+  NO_PARTS,
+  NOTHING_TO_ASK,
+  RUNNING_ELSEWHERE,
+  UNREADABLE_PAGE,
+  SKILLS_NOT_READY,
+  ANSWERED_ALREADY,
+  NOT_IN_BRAIN,
+  PASS_GONE,
+  STOP_FIRST,
+]);
+/** Whether a failed call's message is one of Shellie's own fixed refusals (no "Try again"). */
+export const isLinkRefusal = (message: string): boolean =>
+  REFUSALS.has(message.trim());
+
 const ReasonSchema = z.object({
   reason: z.string(),
   quote: z.string().nullable().catch(null),
@@ -72,6 +107,11 @@ export const SAID_SO = 'You said so';
 
 /** What the brain's Home shows about connecting pages to the parts (`brain:links:view`). */
 export type PageLinksView = {
+  /**
+   * The brain's skills have the `link` skill (`linkReady`): Start works. When not, `offer` is still worked out and the
+   * card asks for Update skills in its place.
+   */
+  ready: boolean;
   /** "Connect your pages to the parts": shown when a pass is worth asking for; null otherwise. */
   offer: {
     /** Pages the pass would ask about. */

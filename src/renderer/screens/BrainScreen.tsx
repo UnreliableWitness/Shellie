@@ -686,6 +686,7 @@ export function BrainScreen({
               onHistory={seeHistory}
               onTakeBack={takeBack}
               onTerminal={setTerminal}
+              onUpdateSkills={openBrainSettings}
             />
           </div>
         )}

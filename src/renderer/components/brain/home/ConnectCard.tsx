@@ -9,14 +9,23 @@ import type { PageLinks } from './usePageLinks';
 /** The brains whose offer was shown in this session: it is told once. */
 export const offered = new Set<string>();
 
-/** One line when a call did not work, with the way to do it again. */
+/**
+ * One line when a call did not work: main's sentence, with Try again, or with Close when it is one of Shellie's own
+ * refusals (asking again would change nothing).
+ */
 export function LinksFailed({ links }: { links: PageLinks }) {
   return (
     <p className="bhome-none" role="alert">
-      That did not work.{' '}
-      <button type="button" className="link" onClick={links.retry}>
-        Try again
-      </button>
+      {links.message ?? 'That did not work.'}{' '}
+      {links.refused ? (
+        <button type="button" className="link" onClick={links.dismiss}>
+          Close
+        </button>
+      ) : (
+        <button type="button" className="link" onClick={links.retry}>
+          Try again
+        </button>
+      )}
     </p>
   );
 }
@@ -30,6 +39,7 @@ export function ConnectCard({
   cap,
   links,
   onLook,
+  onUpdateSkills,
 }: {
   brainId: string;
   /** The brain's limit of tokens a day. */
@@ -37,6 +47,8 @@ export function ConnectCard({
   links: PageLinks;
   /** Opens the questions Shellie was unsure about. */
   onLook(): void;
+  /** Opens where the brain's skills are updated (as the Project and Ontology views do). */
+  onUpdateSkills(): void;
 }) {
   const { view } = links;
   // Remembered per brain on this computer; a number that changes draws the card again.
@@ -46,15 +58,18 @@ export function ConnectCard({
     offer !== null && !view?.runningElsewhere && !isLater(brainId, offer);
   const pages = offer?.pages;
   const repositories = offer?.repositories;
+  // An offer that asks for Update skills first is not the offer: telemetry hears of it once the skills can run it.
+  const ready = view?.ready ?? false;
   useEffect(() => {
-    if (!showOffer || pages === undefined || offered.has(brainId)) return;
+    if (!showOffer || !ready || pages === undefined || offered.has(brainId))
+      return;
     offered.add(brainId);
     track('brain.links', {
       action: 'offered',
       pages,
       repositories: repositories ?? 0,
     });
-  }, [showOffer, brainId, pages, repositories]);
+  }, [showOffer, ready, brainId, pages, repositories]);
 
   if (!view) return links.failed ? <Wrapped links={links} /> : null;
   if (view.runningElsewhere)
@@ -177,6 +192,20 @@ export function ConnectCard({
 
   if (!showOffer || !offer)
     return links.failed ? <Wrapped links={links} /> : null;
+  // Skills older than the `link` skill: Start would be refused, so the card asks for Update skills instead.
+  if (!view.ready)
+    return (
+      <Wrapped links={links}>
+        <p className="muted">
+          Update the brain's skills to connect your pages to the parts.
+        </p>
+        <div>
+          <button type="button" className="btn" onClick={onUpdateSkills}>
+            Update skills
+          </button>
+        </div>
+      </Wrapped>
+    );
   return (
     <Wrapped links={links}>
       <div>

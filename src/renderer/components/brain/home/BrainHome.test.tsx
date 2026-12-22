@@ -21,7 +21,10 @@ import {
 } from '../../../test-helpers/fakeApi';
 import { NO_CONFLICTS } from '../settle/useBrainConflicts';
 import { BrainHome } from './BrainHome';
-import type { PageLinksView } from '../../../../shared/pageLinks';
+import {
+  ANSWERED_ALREADY,
+  type PageLinksView,
+} from '../../../../shared/pageLinks';
 import { usePageLinks } from './usePageLinks';
 import { FakeScene, pagesOf, repo, row, SHOP } from './homeFixture';
 
@@ -57,6 +60,7 @@ const entry = (
   ...over,
 });
 const NO_LINKS: PageLinksView = {
+  ready: true,
   offer: null,
   running: null,
   runningElsewhere: false,
@@ -76,6 +80,7 @@ const fns = {
   onHistory: vi.fn(),
   onTakeBack: vi.fn(),
   onTerminal: vi.fn(),
+  onUpdateSkills: vi.fn(),
 };
 type Props = Partial<Parameters<typeof BrainHome>[0]>;
 
@@ -814,7 +819,7 @@ describe('BrainHome, connecting the pages to the parts', () => {
       {
         'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }),
         'brain:links:answer': () => {
-          if (n++ === 0) throw new Error('no');
+          if (n++ === 0) throw new Error('The disk is full.');
         },
       },
     );
@@ -825,10 +830,36 @@ describe('BrainHome, connecting the pages to the parts', () => {
     );
     await userEvent.click(screen.getAllByRole('button', { name: 'No' })[0]);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'That did not work.',
+      'The disk is full.',
     );
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('says an answered question so, with Close and no Try again', async () => {
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }),
+        'brain:links:answer': () => {
+          throw new Error(ANSWERED_ALREADY);
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
+    );
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'Yes, it is' })[0],
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      ANSWERED_ALREADY,
+    );
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
@@ -897,7 +928,7 @@ describe('BrainHome, connecting the pages to the parts', () => {
       {},
       {
         'brain:links:remove': () => {
-          if (n++ === 0) throw new Error('no');
+          if (n++ === 0) throw new Error('The disk is full.');
         },
       },
     );
@@ -906,7 +937,7 @@ describe('BrainHome, connecting the pages to the parts', () => {
       within(panel()).getByRole('button', { name: 'Remove the line to web' }),
     );
     expect(await within(panel()).findByRole('alert')).toHaveTextContent(
-      'That did not work.',
+      'The disk is full.',
     );
     await userEvent.click(
       within(panel()).getByRole('button', { name: 'Try again' }),

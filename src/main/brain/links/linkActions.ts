@@ -5,8 +5,17 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  ALREADY_RUNNING,
+  ANSWERED_ALREADY,
+  NO_PARTS,
+  NOT_IN_BRAIN,
+  NOTHING_TO_ASK,
   PAGE_LINKS_FILE,
+  PASS_GONE,
+  RUNNING_ELSEWHERE,
   SAID_SO,
+  STOP_FIRST,
+  UNREADABLE_PAGE,
   type PageLinksView,
 } from '../../../shared/pageLinks';
 import { REPOSITORY_PAGE_PATH } from '../../../shared/shelliePages';
@@ -43,15 +52,13 @@ import { haikuEuros, linkView } from './linkView';
 type Git = Pick<GitClient, 'run'>;
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
 
-export const ALREADY_RUNNING =
-  'Shellie is already connecting your pages to the parts.';
-export const NO_PARTS =
-  'This brain has no parts yet: describe the project’s repositories on the Project view first.';
-export const NOTHING_TO_ASK = 'Every page has been looked at already.';
-export const RUNNING_ELSEWHERE =
-  'Another computer is connecting this brain’s pages to the parts. Try again when it is done.';
-export const UNREADABLE_PAGE =
-  'Shellie cannot read this page’s front matter, so it cannot change its parts. Edit the page by hand.';
+export {
+  ALREADY_RUNNING,
+  NO_PARTS,
+  NOTHING_TO_ASK,
+  RUNNING_ELSEWHERE,
+  UNREADABLE_PAGE,
+};
 
 /** A page path the window gave, when it is one of the brain's pages; else null. */
 const pageIn = (read: LinkPages, page: unknown): string | null =>
@@ -96,10 +103,14 @@ export function createLinkActions(d: {
   };
 
   return {
-    /** What the brain's Home shows (`linkView`). */
-    view: async (brainId: string, dir: string): Promise<PageLinksView> =>
+    /** What the brain's Home shows (`linkView`); `ready`: the brain's skills can run a pass (`linkReady`). */
+    view: async (
+      brainId: string,
+      dir: string,
+      ready: boolean,
+    ): Promise<PageLinksView> =>
       linkView(
-        { runner: d.runner, euros, me: await d.installId(), now: now() },
+        { runner: d.runner, euros, me: await d.installId(), now: now(), ready },
         brainId,
         dir,
       ),
@@ -194,12 +205,12 @@ export function createLinkActions(d: {
       return withBrainGit(dir, async () => {
         const f = await readPageLinks(dir);
         const pass = f.passes.find((p) => p.id === passId);
-        if (!pass) throw new Error('That pass is not in this brain any more.');
+        if (!pass) throw new Error(PASS_GONE);
         readRunning(f, d.runner.jobs(brainId), await d.installId(), now());
         if (pass.ended === 'running')
           throw new Error(
             runningHere(f, await d.installId()) === pass
-              ? 'Stop connecting the pages first.'
+              ? STOP_FIRST
               : RUNNING_ELSEWHERE,
           );
         if (pass.undone) return 0;
@@ -246,8 +257,7 @@ export function createLinkActions(d: {
         const read = await readLinkPages(dir);
         const p = pageIn(read, page);
         const repo = repositoryIn(repository);
-        if (!p || !repo)
-          throw new Error('That page or part is not in this brain.');
+        if (!p || !repo) throw new Error(NOT_IN_BRAIN);
         if (
           (await editPage(dir, p, (t) => removeRepository(t, repo))) ===
           'unreadable'
@@ -286,13 +296,13 @@ export function createLinkActions(d: {
         const asked = f.unsure.find(
           (u) => u.page === page && u.repository === repository,
         );
-        if (!asked) throw new Error('This question was answered already.');
+        if (!asked) throw new Error(ANSWERED_ALREADY);
         const read = await readLinkPages(dir);
         const p = pageIn(read, page);
         const repo = repositoryIn(repository);
         const part = repo ? read.pages.get(repo) : undefined;
         if (!p || !repo || !part || !isRepositoryPage(part.parsed))
-          throw new Error('That page or part is not in this brain.');
+          throw new Error(NOT_IN_BRAIN);
         const paths = [PAGE_LINKS_FILE];
         if (yes) {
           const r = await editPage(dir, p, (t) => addRepositories(t, [repo]));

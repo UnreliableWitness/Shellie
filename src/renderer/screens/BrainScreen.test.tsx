@@ -206,6 +206,7 @@ describe('BrainScreen', () => {
   it('counts the pages Shellie was unsure about in the Home tab', async () => {
     setup(brainView(), {
       'brain:links:view': () => ({
+        ready: true,
         offer: null,
         running: null,
         runningElsewhere: false,

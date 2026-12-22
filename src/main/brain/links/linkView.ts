@@ -79,6 +79,8 @@ export async function linkView(
     /** This computer's install id. */
     me: string;
     now: Date;
+    /** The brain's skills can run a pass (`linkReady`). */
+    ready: boolean;
   },
   brainId: string,
   dir: string,
@@ -103,6 +105,7 @@ export async function linkView(
     return r ? pageTitle(r.parsed) : null;
   };
   return {
+    ready: d.ready,
     offer:
       running || elsewhere || pendingLinkJobs(jobs).length
         ? null

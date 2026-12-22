@@ -103,6 +103,7 @@ export function BrainHome({
   onHistory,
   onTakeBack,
   onTerminal,
+  onUpdateSkills,
   loadScene,
 }: {
   brain: BrainView;
@@ -143,6 +144,8 @@ export function BrainHome({
   onHistory(): void;
   onTakeBack(commit: string): void;
   onTerminal(def: TerminalDef): void;
+  /** Opens where the brain's skills are updated. */
+  onUpdateSkills(): void;
   /** How the scene is made; a test gives one that draws nothing. */
   loadScene?: ComponentProps<typeof SkyView>['loadScene'];
 }) {
@@ -574,6 +577,7 @@ export function BrainHome({
                   cap={brain.options.dailyTokenCap}
                   links={links}
                   onLook={() => setAsked(true)}
+                  onUpdateSkills={onUpdateSkills}
                 />
               }
               ringed={ringed.size + ringedParts.size > 0}

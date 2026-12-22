@@ -382,7 +382,7 @@ describe('a link pass with a stand-in agent', () => {
       dropped: 0,
     });
     expect(t.changed).toContain('b1');
-    const view = await t.actions.view('b1', dir);
+    const view = await t.actions.view('b1', dir, true);
     expect(view.last).toEqual({
       id: 'pass1',
       linked: 2,
@@ -626,7 +626,7 @@ describe('a link pass with a stand-in agent', () => {
     await vi.waitFor(() => expect(release).not.toBeNull(), {
       timeout: 30_000,
     });
-    const view = await t.actions.view('b1', dir);
+    const view = await t.actions.view('b1', dir, true);
     expect(view.running).toEqual({ done: 2, total: 6 });
     expect(view.offer).toBeNull();
     await t.actions.stop('b1', dir);
@@ -648,7 +648,7 @@ describe('a link pass with a stand-in agent', () => {
       );
     for (const i of [2, 3, 4, 5])
       expect(relationOf(await read(`wiki/n${i}.md`))).toBeNull();
-    const after = await t.actions.view('b1', dir);
+    const after = await t.actions.view('b1', dir, true);
     expect(after.running).toBeNull();
     expect(after.last).toMatchObject({
       ended: 'stopped',
@@ -687,7 +687,7 @@ describe('a link pass with a stand-in agent', () => {
     // Its pages are not asked yet any more, and its open questions are gone.
     expect(rec.answered).toEqual([]);
     expect(rec.unsure).toEqual([]);
-    const view = await t.actions.view('b1', dir);
+    const view = await t.actions.view('b1', dir, true);
     expect(view.last).toMatchObject({ canUndo: false, undone: true });
     // Twice is nothing more.
     await expect(t.actions.undo('b1', dir, 'pass1')).resolves.toBe(0);
@@ -768,7 +768,7 @@ describe('a link pass with a stand-in agent', () => {
     await t.done(1);
     await fs.writeFile(path.join(dir, PAGE_LINKS_FILE), '{}\n');
     await commitAll('older app');
-    const view = await t.actions.view('b1', dir);
+    const view = await t.actions.view('b1', dir, true);
     expect(view.reasons).toEqual({});
     expect(relationOf(await read('wiki/orders.md'))).toBe(
       `livesInRepository: [${API}]`,
@@ -833,7 +833,7 @@ describe('a link pass with a stand-in agent', () => {
     // Started an hour ago on a colleague's computer: running there.
     await write(PAGE_LINKS_FILE, other('2026-12-22T11:00:00.000Z'));
     await commitAll();
-    let view = await t.actions.view('b1', dir);
+    let view = await t.actions.view('b1', dir, true);
     expect(view.runningElsewhere).toBe(true);
     expect(view.running).toBeNull();
     expect(view.offer).toBeNull();
@@ -845,7 +845,7 @@ describe('a link pass with a stand-in agent', () => {
     // Started three hours ago: abandoned, so this computer may start.
     await write(PAGE_LINKS_FILE, other('2026-12-22T09:00:00.000Z'));
     await commitAll();
-    view = await t.actions.view('b1', dir);
+    view = await t.actions.view('b1', dir, true);
     expect(view.runningElsewhere).toBe(false);
     expect(view.offer).not.toBeNull();
     await t.start();
@@ -875,7 +875,7 @@ describe('a link pass with a stand-in agent', () => {
       }),
     );
     await commitAll();
-    const view = await t.actions.view('b1', dir);
+    const view = await t.actions.view('b1', dir, true);
     expect(view.running).toBeNull();
     expect(view.last).toMatchObject({ id: 'old', ended: 'stopped' });
     await t.start();
