@@ -27,6 +27,7 @@ import {
   readProjectPage,
   readRepositoryPage,
   repositoryDisplayName,
+  repositoryPageStem,
   trackerSignIn,
   type Need,
   type ProjectFacts,
@@ -50,7 +51,12 @@ import {
 } from '../../shared/setup';
 import type { Repo } from '../../shared/types';
 import { visibleText } from '../../shared/visibleText';
-import { readShelliePages, type ShelliePages } from '../brain/project/pages';
+import {
+  identityOfPageText,
+  readShelliePages,
+  type ShelliePages,
+} from '../brain/project/pages';
+import { andList } from '../../shared/text';
 import { nodeVersion } from '../setup/probes';
 import type { LocalFileNeed } from './localFiles';
 import { sameName, trackerSentence } from './projectTracker';
@@ -185,11 +191,12 @@ const lineOf = (setup: SetupReport | null, id: string): SetupCheck | null =>
 
 function pagesLine(
   projectFits: boolean,
-  brokenRepos: number,
+  /** The names of the repository pages that do not fit their form. */
+  broken: string[],
   fitting: number,
 ): ReportLine {
   const base = { id: 'pages', about: 'pages' as const };
-  if (projectFits && brokenRepos === 0)
+  if (projectFits && broken.length === 0)
     return {
       ...base,
       state: 'ok',
@@ -200,18 +207,18 @@ function pagesLine(
       fix: null,
     };
   const repos =
-    brokenRepos === 0
+    broken.length === 0
       ? null
-      : brokenRepos === 1
-        ? 'a repository page'
-        : `${brokenRepos} repository pages`;
+      : broken.length === 1
+        ? `${broken[0]}'s repository page`
+        : `the repository pages of ${andList(broken)}`;
   const text = !projectFits
     ? repos
       ? `The project page and ${repos} do not fit their form.`
       : 'The project page does not fit its form.'
-    : brokenRepos === 1
-      ? 'A repository page does not fit its form.'
-      : `${brokenRepos} repository pages do not fit their form.`;
+    : broken.length === 1
+      ? `${broken[0]}'s repository page does not fit its form.`
+      : `The repository pages of ${andList(broken)} do not fit their form.`;
   return {
     ...base,
     state: 'refused',
@@ -1045,12 +1052,18 @@ async function build(
   const facts = project.ok ? project.facts : null;
   const repos: PageRepo[] = [];
   const identities = new Set<string>();
-  let broken = 0;
-  for (const text of pages.repositories.values()) {
+  const broken: string[] = [];
+  for (const [rel, text] of pages.repositories) {
     const read = readRepositoryPage(text);
     const identity = read.ok ? remoteIdentity(read.facts.address) : null;
     if (!read.ok || !identity) {
-      broken++;
+      // Named by its address when that can be read, else by the page's own name.
+      const named = identityOfPageText(text);
+      broken.push(
+        visibleText(
+          named ? repositoryDisplayName(named) : repositoryPageStem(rel),
+        ),
+      );
       continue;
     }
     // Two pages for one repository: the first counts (the Project view asks the person to keep one).
@@ -1062,9 +1075,11 @@ async function build(
       needs: read.facts.needs,
     });
   }
+  broken.sort((a, b) => a.localeCompare(b));
   const pagesFit = pagesLine(project.ok, broken, repos.length);
-  // A page that does not fit: nothing that depends on the pages is said.
-  if (pagesFit.state !== 'ok' || !facts) {
+  // The project page does not fit: nothing that depends on it is said. A repository page that does not fit is named
+  // there; the other repositories' lines stay.
+  if (!facts) {
     const read = await setupRead;
     return finish(
       [

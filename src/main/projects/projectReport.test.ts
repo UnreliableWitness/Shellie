@@ -284,24 +284,62 @@ describe('buildProjectReport', () => {
   });
 
   describe('pages', () => {
-    it('a page that does not fit: only the pages and the sign-in lines', async () => {
+    it("a repository page that does not fit is named, and the other repositories' lines stay", async () => {
+      const api = await folder('api');
       const { d } = deps({
         pages: pagesOf(projectFacts(), {
           'wiki/shellie-repo-api.md': repoPage(API),
           'wiki/shellie-repo-web.md': '---\ntype: shellieRepository\n---\n',
         }),
+        repos: [repo({ id: 'r1', path: api })],
+        remotes: { api: `${API}.git` },
       });
       const r = await buildProjectReport(d, BRAIN);
-      expect(r?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
+      expect(r?.lines.map((l) => l.id)).toEqual([
+        'pages',
+        'sign-in',
+        `repo:${API_ID}`,
+        'agent',
+      ]);
       expect(line(r, 'pages')).toMatchObject({
         state: 'refused',
-        text: 'A repository page does not fit its form.',
+        text: "web's repository page does not fit its form.",
         fix: { kind: 'open-project-view' },
       });
+      expect(line(r, `repo:${API_ID}`).text).toBe('api is here.');
       expect(line(r, 'sign-in').text).toBe(
         'Signed in to contoso/Shop on Azure DevOps.',
       );
       expect(r?.summary.text).toBe('1 thing needs you.');
+    });
+
+    it('names every repository page that does not fit, the project page first', async () => {
+      const broken = '---\ntype: shellieRepository\n---\n';
+      const two = await buildProjectReport(
+        deps({
+          pages: pagesOf(projectFacts(), {
+            'wiki/shellie-repo-web.md': broken,
+            'wiki/shellie-repo-tool.md': `---\ntype: shellieRepository\naddress: https://github.com/acme/tool\nrole: boss\n---\n`,
+          }),
+        }).d,
+        BRAIN,
+      );
+      expect(line(two, 'pages').text).toBe(
+        'The repository pages of tool and web do not fit their form.',
+      );
+      const withProject = await buildProjectReport(
+        deps({
+          pages: pagesOf('---\ntype: shellieProject\n---\n', {
+            'wiki/shellie-repo-web.md': broken,
+          }),
+        }).d,
+        BRAIN,
+      );
+      expect(line(withProject, 'pages').text).toBe(
+        "The project page and web's repository page do not fit their form.",
+      );
+      // The project page does not fit: nothing that depends on it is said.
+      expect(withProject?.lines.map((l) => l.id)).toEqual(['pages', 'sign-in']);
     });
 
     it('a broken project page says so', async () => {
@@ -2206,9 +2244,7 @@ describe('the commands that wait for a yes', () => {
 
   it('says it differently when nothing was accepted here yet', async () => {
     const { r } = await here(async () => 'never');
-    expect(line(r, 'commands:r1').text).toBe(
-      "api's commands wait for you.",
-    );
+    expect(line(r, 'commands:r1').text).toBe("api's commands wait for you.");
   });
 
   it('has no line when nothing waits, and asks with the brain of the report', async () => {
