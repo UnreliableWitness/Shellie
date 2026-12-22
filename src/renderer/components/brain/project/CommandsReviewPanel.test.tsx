@@ -43,9 +43,7 @@ const side = (field: string, title: string) =>
 describe('Review', () => {
   it('shows the old and the new side by side and accepts exactly what it shows', async () => {
     const t = setup(waiting);
-    expect(
-      await screen.findByText("api's commands changed."),
-    ).toBeTruthy();
+    expect(await screen.findByText("api's commands changed.")).toBeTruthy();
     await t.open();
     await screen.findByRole('button', { name: 'Accept' });
     expect(
