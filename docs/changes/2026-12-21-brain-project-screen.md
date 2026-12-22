@@ -82,6 +82,8 @@ No test of kept behaviour was dropped without a replacement; those that moved ar
 
 At 3dc907fb (before the fix wave): 793 test files passed (8 skipped), 12574 tests passed, 42 skipped; typecheck and lint clean.
 
+At 051fcd85 (after the fix wave and a merge of main with the brain links, #601): 801 test files passed, 12703 tests passed, 1 failed, 42 skipped; typecheck and lint clean. The failure was the colour-literal check on the map's fade mask, which the fix wave's own runs did not include; fixed at 285b2d91 (`black` in the mask), and the style tests pass (110 of 110).
+
 ## The walk
 
 How: a temporary harness page mounted the real `App` with `installFakeApi` and the test fixtures, opened on the brain's Project screen, served by the renderer's Vite and shot by headless Chrome over its debugging port: 960 × 600, 760 × 600, 1120 × 700 and 1600 × 1000, light and dark, 46 shots. The harness was deleted afterwards.
