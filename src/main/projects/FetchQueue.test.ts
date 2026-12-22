@@ -153,6 +153,21 @@ describe('FetchQueue', () => {
     expect(await t.queue.projectFolder('gone')).toBeNull();
   });
 
+  it('keeps the name projectFolder chose, so the next start gives the same folder', async () => {
+    const t = setup();
+    await t.queue.start();
+    const folder = await t.queue.projectFolder('a');
+    await until(() =>
+      expect(JSON.parse(readFileSync(t.deps.file, 'utf8')).projects).toEqual({
+        a: 'project-a',
+      }),
+    );
+    // Restarted: the folder on disk must not make the project another one.
+    const again = new FetchQueue(t.deps);
+    await again.start();
+    expect(await again.projectFolder('a')).toBe(folder);
+  });
+
   it('projectFolderPath names the folder projectFolder will give, writing nothing and fixing no name', async () => {
     const t = setup();
     await t.queue.start();
