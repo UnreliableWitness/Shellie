@@ -775,6 +775,76 @@ describe('an item that changed during the run', () => {
   });
 });
 
+describe('an item given back with Try again', () => {
+  /** What `bot:retry` leaves: the marks are off, the comments stay. */
+  const givenBack = () => ado.retag(7, READY.join('; '));
+
+  it.each<[string, () => void]>([
+    ['nobody answered', () => undefined],
+    ['somebody is still answering', () => says('The second list')],
+  ])('its question is open, %s: not asked twice', async (_name, given) => {
+    await clearItem(deps(), job());
+    given();
+    const before = ado.comments(7);
+    givenBack();
+    agent = { verdict: 'unclear', questions: [question('Another one?')] };
+    expect((await clearItem(deps(), job())).outcome).toBe('posted');
+    expect(ado.comments(7)).toEqual(before);
+    expect(ado.tags(7)).toEqual(ASKED);
+    // The run shows the question that is on the item, and is still of its round.
+    expect(last()).toMatchObject({
+      comment: before[0],
+      implement: { result: 'asked', round: 1, asked: true, questions: [] },
+    });
+  });
+
+  it.each([
+    ['clear', CLEAR],
+    ['feature', LEFT],
+  ] as const)(
+    'its question is open and it is %s now: only the tag',
+    async (verdict, tags) => {
+      await clearItem(deps(), job());
+      givenBack();
+      agent = REPORTS[verdict];
+      await clearItem(deps(), job());
+      expect(ado.comments(7)).toHaveLength(1);
+      expect(ado.tags(7)).toEqual(tags);
+    },
+  );
+
+  it('its question was answered: the next round', async () => {
+    answered(1);
+    givenBack();
+    await clearItem(deps(), job());
+    expect(ado.comments(7)).toHaveLength(3);
+    expect(last().implement).toMatchObject({ result: 'asked', round: 2 });
+  });
+
+  it('it gave up: it does not say so twice', async () => {
+    answered(3);
+    await clearItem(deps(), job());
+    const before = ado.comments(7);
+    expect(before.at(-1)).toBe(renderGaveUp());
+    givenBack();
+    await clearItem(deps(), job());
+    expect(ado.comments(7)).toEqual(before);
+    expect(ado.tags(7)).toEqual(LEFT);
+  });
+
+  it('practising, it writes nothing, and posting puts only the tag back', async () => {
+    await clearItem(deps(), job());
+    givenBack();
+    agent = { verdict: 'unclear', questions: [question('Another one?')] };
+    const before = writes().length;
+    const { runId } = await tryClear(deps(), job({ shadow: true }));
+    expect(writes()).toHaveLength(before);
+    expect(await post(runId!)).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual(ASKED);
+  });
+});
+
 describe('practising, and an item a person picked', () => {
   it('a practising run writes nothing', async () => {
     const r = await tryClear(deps(), job({ shadow: true }));

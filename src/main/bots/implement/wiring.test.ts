@@ -192,6 +192,8 @@ const page = (name: string, address: string, role: RepositoryRole) =>
   );
 const WEB = 'https://dev.azure.com/acme/Shop/_git/web';
 const DOCS = 'https://dev.azure.com/acme/Shop/_git/docs';
+const UNKNOWN =
+  'Shellie cannot tell whether web is public, so this bot does not run here.';
 const FOUND = { found: [{ itemId: 7, takeOver: false }] };
 
 beforeEach(async () => {
@@ -283,13 +285,13 @@ describe('the repositories the Implementer works in', () => {
     ['another host', ado, 'https://github.com/acme/web'],
     ['another owner', github, 'https://github.com/other/web'],
   ])(
-    'of %s nobody here can tell, so it counts as public',
+    'of %s nobody here can tell, so the bot stays off',
     async (_name, c, url) => {
       conn = c;
       clone('web', url);
       const r = await look(wiring());
       expect(r.found).toEqual([]);
-      expect(r.note).toContain('web is public');
+      expect(r.note).toBe(UNKNOWN);
       expect(asked).toEqual([]);
     },
   );
@@ -326,12 +328,18 @@ describe('whether a repository is private', () => {
     expect(asked).toHaveLength(2);
   });
 
-  it.each([true, null])('%s is never kept', async (answer) => {
+  it.each<[boolean | null, string]>([
+    [
+      true,
+      'web is public, so anyone could give this bot work. It does not run here.',
+    ],
+    [null, UNKNOWN],
+  ])('%s is never kept', async (answer, note) => {
     clone('web', WEB);
     visibility = answer;
     const w = wiring();
     await look(w);
-    expect((await look(w)).note).toContain('web is public');
+    expect((await look(w)).note).toBe(note);
     expect(asked).toHaveLength(2);
     visibility = false;
     expect(await look(w)).toEqual(FOUND);

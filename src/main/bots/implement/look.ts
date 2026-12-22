@@ -17,6 +17,7 @@ import {
 import type { BotPage } from '../../../shared/bots';
 import { stateCategoryOf } from '../../../shared/workItemStart';
 import type { ItemsPart, MarksPart, ReposPart } from '../../trackers/Tracker';
+import { TrackerError } from '../../trackers/TrackerError';
 import { STALE_CLAIM_MS } from '../run/itemLock';
 
 /**
@@ -167,9 +168,18 @@ export async function lookBlocked(
   }
   if (repos.length === 0) return 'The project has no repository to work in.';
   for (const r of repos) {
-    // Unknown counts as public: what follows runs commands on the word of whoever wrote the item.
-    if ((await d.tracker.repos.isPublic(r.place, r.name)) !== false)
+    const isPublic = await d.tracker.repos
+      .isPublic(r.place, r.name)
+      .catch((e: unknown) => {
+        // Renamed, gone or not for this sign-in: asking again gives the same answer until a person acts.
+        if (e instanceof TrackerError && e.kind === 'not-found') return null;
+        throw e;
+      });
+    if (isPublic === true)
       return `${r.name} is public, so anyone could give this bot work. It does not run here.`;
+    // Only a known no will do: what follows runs commands on the word of whoever wrote the item.
+    if (isPublic !== false)
+      return `Shellie cannot tell whether ${r.name} is public, so this bot does not run here.`;
   }
   return null;
 }

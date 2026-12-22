@@ -2722,6 +2722,65 @@ describe('the Brain keeper on the screens', () => {
     expect(scheduler.s.looked).toEqual([P]);
   });
 
+  it.each([
+    ['feature', 'implementer-check-failed'],
+    ['person', 'implementer-check-failed'],
+    ['gave-up', 'implementer-check-failed'],
+    ['clear', 'implementer-clear'],
+    ['asked', 'implementer-asked'],
+    ['too-big', 'implementer-asked'],
+  ] as const)(
+    'Try again works on the Implementer’s own posted run: %s',
+    async (result, tag) => {
+      await h()['bot:add'](P, 'implementer');
+      ado.add(23);
+      ado.retag(23, `triaged; ${tag}`);
+      const checked = (over: Partial<BotRun>) =>
+        run({ botId: 'implementer', kind: 'implementer', itemId: 23, ...over });
+      await store.start(P, checked({ id: 'old', outcome: 'failed' }));
+      await store.start(
+        P,
+        checked({
+          id: 'new',
+          implement: {
+            result,
+            criteria: [],
+            repositories: [],
+            approach: null,
+            questions: [],
+            round: 0,
+            asked: tag === 'implementer-asked',
+          },
+        }),
+      );
+      const retry = () => h()['bot:retry'](P, 23, 'implementer');
+      // One that waits or is going has the item: its marks are that run's.
+      scheduler.s.waits = true;
+      await expect(retry()).rejects.toThrow(NEWER_GOING);
+      scheduler.s.waits = false;
+      expect(ado.tags(23)).toEqual(['triaged', tag]);
+      // An older failed run still says that a newer one had the item.
+      expect((await h()['bot:run'](P, 'old'))?.newer).toBe(NEWER_DONE);
+
+      await retry();
+      expect(ado.tags(23)).toEqual(['triaged']);
+      expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
+      expect(scheduler.s.looked).toEqual([P]);
+
+      await store.start(P, checked({ id: 'going', outcome: 'running' }));
+      await expect(retry()).rejects.toThrow(NEWER_GOING);
+    },
+  );
+
+  it('Try again is still refused on an item Triage handled', async () => {
+    ado.add(23);
+    ado.retag(23, 'triaged; triage-failed');
+    await store.start(P, run({ id: 'new', itemId: 23 }));
+    await expect(h()['bot:retry'](P, 23)).rejects.toThrow(NEWER_DONE);
+    expect(ado.tags(23)).toEqual(['triaged', 'triage-failed']);
+    expect(scheduler.s.looked).toEqual([]);
+  });
+
   it('Try again of another bot leaves the Implementer’s marks', async () => {
     ado.add(23);
     ado.retag(23, 'triage-failed; implementer-asked');

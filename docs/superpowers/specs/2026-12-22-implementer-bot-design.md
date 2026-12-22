@@ -101,7 +101,8 @@ The bot does not look at all, and says why on its page, when:
 - a repository with role `work` on the project's pages is not on this computer (the item might need it);
 - setup commands of a `work` repository wait for this computer's yes (`commandsGate`);
 - any `work` repository is public. "Only team members write work items" is not true there, and the builder has a full
-  terminal. The tracker part gains a read for this; when it cannot be read, it counts as public.
+  terminal. The tracker part gains a read for this. A repository it does not find, or cannot tell
+  of, keeps the bot off too, with a note that says so.
 
 ### Step 1: check it is clear
 

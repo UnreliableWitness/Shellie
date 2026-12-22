@@ -6,6 +6,7 @@ import {
 import type { BotPage } from '../../../shared/bots';
 import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
 import { carriesTags, hasTag } from '../../../shared/botTags';
+import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import {
   lookBlocked,
   lookTriaged,
@@ -657,7 +658,16 @@ describe('why the bot does not look', () => {
     [
       'a repository nobody can say of',
       { isPublic: () => null },
-      'web is public, so anyone could give this bot work. It does not run here.',
+      'Shellie cannot tell whether web is public, so this bot does not run here.',
+    ],
+    [
+      'a repository the tracker does not find',
+      {
+        isPublic: () => {
+          throw new TrackerError('not-found', 'No such repository', 404);
+        },
+      },
+      'Shellie cannot tell whether web is public, so this bot does not run here.',
     ],
   ])('%s', async (_name, over, note) => {
     const { d, tracker } = setup([{ id: 7 }], over);
@@ -672,10 +682,15 @@ describe('why the bot does not look', () => {
     expect(await lookBlocked(d)).toBeNull();
   });
 
-  it('a visibility that cannot be read stops the look', async () => {
+  it.each([
+    new TrackerError('unreachable', 'offline'),
+    new TrackerError('unauthorized', 'signed out', 401),
+    new TrackerError('http', 'broken', 500),
+    new TrackerRateLimited('no requests left', 403),
+  ])('a visibility that cannot be read fails the look: %s', async (error) => {
     const { d, tracker } = setup([{ id: 7 }]);
-    tracker.repos.isPublic.mockRejectedValue(new Error('offline'));
-    await expect(look(d)).rejects.toThrow('offline');
+    tracker.repos.isPublic.mockRejectedValue(error);
+    await expect(look(d)).rejects.toBe(error);
     expect(tracker.marks.taggedItems).not.toHaveBeenCalled();
   });
 });

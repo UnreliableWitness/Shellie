@@ -1087,8 +1087,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     botId: string,
     target: { itemId: number; repo: string | null },
+    runs = d.store.runs(project),
   ): string | null =>
-    newerRun(d.store.runs(project), { botId, ...target }) ??
+    newerRun(runs, { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
   /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
@@ -2238,7 +2239,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const target = { itemId, repo };
       const bot = typeof botId === 'string' ? botId : 'triage';
       // An old row: what it failed on is another run's by now, and its mark is that run's.
-      const newer = newerOf(project, bot, target);
+      const newer = newerOf(
+        project,
+        bot,
+        target,
+        // What an Implementer's check came to is not final: a person may have it looked at afresh.
+        d.store
+          .runs(project)
+          .filter((r) => !(r.outcome === 'posted' && r.implement)),
+      );
       if (newer) throw new Error(newer);
       const key = `${project}:${bot}:${jobKey(target)}`;
       // A second click, before the first took the marks off.

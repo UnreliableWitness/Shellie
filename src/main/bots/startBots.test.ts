@@ -570,6 +570,42 @@ describe('the Implementer, on the app’s services', () => {
     expect(agentIn).toEqual([]);
   });
 
+  it('a repository the tracker does not find is a note, however often: never a failed look', async () => {
+    server.route('GET', '/_apis/projects/', { status: 404, body: {} });
+    const s = await begin();
+    await tick();
+    for (let i = 0; i < 5; i += 1) await s.lookNow('c1');
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'implementer',
+        reason:
+          'Shellie cannot tell whether web is public, so this bot does not run here.',
+      },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(bots.projects.c1.enabled).toBe(true);
+    expect(agentIn).toEqual([]);
+  });
+
+  it('given back with its question still open, it looks again and asks nothing twice', async () => {
+    page(false);
+    const s = await begin();
+    await tick();
+    expect(ado.comments(7)).toHaveLength(1);
+    // What `bot:retry` does.
+    ado.retag(7, READY.join('; '));
+    s.forget('c1', 'implementer', { itemId: 7, repo: null });
+    // The agent words it otherwise this time.
+    report = {
+      verdict: 'unclear',
+      questions: [{ question: 'And now?', why: 'Two.', otherwise: 'One.' }],
+    };
+    await s.lookNow('c1');
+    expect(agentIn).toHaveLength(2);
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual([...READY, 'implementer-asked']);
+  });
+
   it('after a crash its own claim comes off', async () => {
     page(false);
     ado.retag(
