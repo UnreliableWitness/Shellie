@@ -45,7 +45,27 @@ Git processes per file were counted with a PATH shim. Times are one run of each 
 | FolderSync.losses | 2,905 | 2,905 | | | | |
 | **Total** | **25,582** | **11,939** | | | | |
 
-On Windows a git process costs about 100 ms, so the 13,600 fewer processes should save on the order of 20 minutes of runner time over the parts.
+On CI, per-file times on the Windows runner. Before is main at ff4b7f76 (run 51124255134), after is this PR's first run (51131489113). Each figure is one run, beside other files, so it moves with what shares the runner: dreamHandlers and FolderSync.losses did not change, and moved by 83 s and 15 s.
+
+| File | Windows before | Windows after |
+| --- | ---: | ---: |
+| handlers.part1 | 113 s | 56 s |
+| handlers.part2 | 408 s | 226 s |
+| handlers.part3 | 77 s | 22 s |
+| handlers.part4 | 282 s | 75 s |
+| handlers.part5 | 82 s | 27 s |
+| handlers.part6 | 234 s | 176 s |
+| handlers.part7 | 103 s | 50 s |
+| handlers.part8 | 37 s | 23 s |
+| botHandlers | 193 s | 13 s |
+| brainHandlers | 302 s | 125 s |
+| dreamHandlers | 205 s | 288 s |
+| FolderSync | 68 s | 69 s |
+| FolderSync.calm | 118 s | 55 s |
+| FolderSync.losses | 241 s | 226 s |
+| **Total** | **2,463 s** | **1,431 s** |
+
+What still costs time on Windows in handlers.part2 and part6 is mostly real PowerShell for the terminals, not git.
 
 What is left:
 
@@ -82,12 +102,13 @@ Tests that stay on real git, each with the reason in a comment next to it:
 
 - Each touched file passes on macOS, run file by file in parallel batches, with the same number of tests as before.
 - `npm run typecheck` and `npm run lint` pass.
+- CI passed on Windows (six parts) and macOS (two parts) on the first run.
 - Assertions are unchanged, apart from the FolderSync changes described above. Several `new GitClient().branchExists(...)` checks in the handler tests had been answering false for a repository real git could not read. They now ask the fake, so a `toBe(false)` there can fail again.
 
 ## Known gaps
 
 - **The fake is a model of git, not git.** A handler change that needs a command it lacks fails loudly with "git commands the fake does not know"; extend the fake, or put the test on real git. A model that answers wrongly is not caught; the real-git tests above are the reference.
-- **Windows.** Nothing was run on Windows locally. The fake writes paths with `/` as git does, and a removal that Windows refuses (a held folder) fails with git's "Permission denied". CI is the first run there.
+- **Windows.** Nothing was run on Windows locally; CI passed there. The fake writes paths with `/` as git does, and a removal that Windows refuses (a held folder) fails with git's "Permission denied".
 - **Not modelled:** merge conflicts, renames, hooks, bundles, clones, stashes, patches, binary files (text only), and commit dates other than now.
 - **FolderSync's fake exchange.** Two behaviours are now covered only by the exchange's own tests or by FolderSync's checks before the exchange:
   - the exchange's own marker check (FolderSync refuses a gone, foreign or newer folder before it calls the exchange);
