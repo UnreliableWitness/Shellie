@@ -271,6 +271,36 @@ describe('runReview', () => {
     expect(d.prompts[0]).toContain('src/a.ts');
   });
 
+  it('waits while a fix or verify run on the PR is out, then reviews', async () => {
+    const gh = fake();
+    const at = new Date(now.getTime() - 3600000).toISOString();
+    gh.comments[9] = [
+      {
+        id: 50,
+        user: { login: bot },
+        body: renderStatus(
+          {
+            v: 1,
+            kind: 'pr',
+            issue: 4,
+            reviews: {},
+            fixRunning: { sha: 'sha0', at },
+          },
+          'x',
+        ),
+        created_at: '',
+      },
+    ];
+    const d = opts(gh, [answer()]);
+    await runReview(d.o as never);
+    expect(d.prompts).toEqual([]);
+    const later = opts(gh, [answer()], {
+      now: new Date(now.getTime() + 3 * 3600000),
+    });
+    await runReview(later.o as never);
+    expect(later.prompts).toHaveLength(1);
+  });
+
   it('skips a PR it cannot tie to an issue', async () => {
     const gh = fake();
     gh.pr.body = 'no link';

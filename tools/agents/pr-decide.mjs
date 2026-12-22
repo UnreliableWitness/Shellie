@@ -3,9 +3,10 @@
 /**
  * @param {{ pr: any, prState: any, checks: { state: 'pending' | 'green' | 'red', failed: string[] }, mainGreen: boolean,
  *   mode: string, config: any, ownerApproved: boolean, trustedComments: { id: number, at: string, author: string, body: string }[],
- *   paths: { denied: string[], ownerOnly: string[], ownerOnlyTests?: string[] }, lines: number, behindMain: boolean,
+ *   paths: { denied: string[], ownerOnly: string[], ownerOnlyTests?: string[] }, lines: number, staleBase: boolean,
  *   ownerChangesRequested: boolean, headAuthorIsHuman?: boolean, now: Date }} o
- *   behindMain: main has commits the PR lacks (GitHub reports `behind` only under strict branch protection)
+ *   staleBase: main moved on in a way that the PR should be tested against before it merges (baseIsStale); GitHub's
+ *   own `behind` (only under strict branch protection) always updates
  *   headAuthorIsHuman: a person wrote the head commit: no silent-merge timer for this decision; missing = false
  *   paths.ownerOnlyTests: the test files among paths.ownerOnly (a verification may clear those); missing = none
  * @returns {{ action: 'wait' | 'rerun' | 'fix' | 'give-up' | 'update-branch' | 'merge' | 'awaits-owner' | 'verify',
@@ -25,7 +26,7 @@ export function decidePr({
   trustedComments,
   paths,
   lines,
-  behindMain,
+  staleBase,
   ownerChangesRequested,
   headAuthorIsHuman = false,
   now,
@@ -180,8 +181,9 @@ export function decidePr({
   if (mode !== 'full' && !reasons.length)
     reasons.push('implement mode: nothing merges by itself');
 
-  // brought up to date only when it could merge: an update re-runs CI and the review
-  if (!reasons.length && (behindMain || pr.mergeable_state === 'behind'))
+  // brought up to date only when it could merge, and only when main changed what the PR's CI run tested: an update
+  // re-runs CI (about half an hour) and the review
+  if (!reasons.length && (staleBase || pr.mergeable_state === 'behind'))
     return { action: 'update-branch', reason: 'behind main' };
   // main red or its CI still running is not the owner's call: wait for it
   if (!reasons.length && !mainGreen) return wait('main-not-green');
@@ -202,8 +204,84 @@ export function decidePr({
   };
 }
 
-/** A verify task handed out this long ago without a result is handed out again. */
-const VERIFY_RUNNING_MS = 3 * 60 * 60000;
+/** A fix or verify task handed out this long ago without a result is given up as lost. */
+export const TASK_RUNNING_MS = 3 * 60 * 60000;
+const VERIFY_RUNNING_MS = TASK_RUNNING_MS;
+
+/**
+ * The fix or verify run a PR is waiting for: handed out less than TASK_RUNNING_MS ago and not reported back. While
+ * one runs, only its publish job writes the PR's state.
+ * @param {any} prState
+ * @param {Date} now
+ * @returns {'fix' | 'verify' | null}
+ */
+export function runningTask(prState, now) {
+  const fresh = (r) =>
+    !!r && now.getTime() - Date.parse(r.at ?? '') < TASK_RUNNING_MS;
+  if (fresh(prState?.fixRunning)) return 'fix';
+  if (fresh(prState?.verifyRunning)) return 'verify';
+  return null;
+}
+
+/** A task run that has not shown up this long after decide started it never started. */
+export const TASK_START_GRACE_MS = 20 * 60000;
+
+/**
+ * The title GitHub gives a run of agents-pr-task.yml (its run-name): how decide finds the run it started.
+ * @param {'fix' | 'verify'} kind
+ * @param {number} pr
+ * @param {string | number} from the decide run that handed the task out
+ */
+export const taskRunTitle = (kind, pr, from) =>
+  `Agents · ${kind} PR ${pr} from ${from}`;
+
+/**
+ * What became of the run a running mark waits for, so a run that never started, or that ended without its
+ * publish job taking the mark off, is not waited for until TASK_RUNNING_MS.
+ * @param {{ sha: string, at: string, from?: string | number }} mark fixRunning or verifyRunning
+ * @param {'fix' | 'verify'} kind
+ * @param {number} pr
+ * @param {{ display_title?: string, status?: string }[] | null} runs recent runs of agents-pr-task.yml; null if unread
+ * @param {Date} now
+ * @returns {'running' | 'not-started' | 'ended' | 'unknown'}
+ */
+export function taskRunState(mark, kind, pr, runs, now) {
+  if (!mark?.from || !runs) return 'unknown';
+  const title = taskRunTitle(kind, pr, mark.from);
+  const run = runs.find((r) => r.display_title === title);
+  if (!run)
+    return now.getTime() - Date.parse(mark.at ?? '') > TASK_START_GRACE_MS
+      ? 'not-started'
+      : 'unknown';
+  return run.status === 'completed' ? 'ended' : 'running';
+}
+
+/** Files whose change on main changes how every PR builds, is linted or is tested. */
+const BUILD_FILES =
+  /^(package\.json|package-lock\.json|tsconfig(\.[\w-]+)?\.json|\.npmrc|\.nvmrc|\.node-version|\.oxlintrc\.json|\.oxfmtrc\.json|\.gitattributes|vitest\.[\w.]*config\.[cm]?[jt]s|vite\.[\w.]*config\.[cm]?[jt]s|forge\.config\.[cm]?[jt]s|scripts\/[^/]+|src\/renderer\/test-setup\.ts|src\/main\/ipc\/handlersHarness\.ts|\.github\/workflows\/ci\.yml)$/;
+
+/**
+ * Whether an agent PR that is behind main should be brought up to date before it merges. Branch protection does
+ * not require it, and each update restarts the PR's CI (about half an hour) and its review, so an update after
+ * every merge to main kept every waiting PR waiting. A PR is updated only when main changed something its green CI
+ * run did not see and that is likely to matter: a file the PR changes too, a file every build depends on, or more
+ * than `maxBehind` commits (a drift too large to judge by files). Everything else merges on the CI run it has;
+ * main's own CI after the merge is the net (a red main stops all merges and is re-run, then reported).
+ * @param {{ behindBy: number, mainFiles: string[], mainFilesComplete: boolean, prFiles: string[], maxBehind: number }} o
+ *   mainFiles: files main changed since the PR's merge base; mainFilesComplete: false when GitHub cut that list off
+ */
+export function baseIsStale({
+  behindBy,
+  mainFiles,
+  mainFilesComplete,
+  prFiles,
+  maxBehind,
+}) {
+  if (behindBy <= 0) return false;
+  if (!mainFilesComplete || behindBy > maxBehind) return true;
+  const mine = new Set(prFiles);
+  return mainFiles.some((f) => mine.has(f) || BUILD_FILES.test(f));
+}
 
 /**
  * Whether the owner stepped in since the silent-merge timer started: a trusted comment after its start, or a
@@ -301,7 +379,7 @@ export function dependabotUpdateType(messages, text) {
  * updates merge by themselves in full mode; majors, unknown updates, red CI and workflow changes wait for the owner.
  * @param {{ pr: any, prState: any, checks: { state: 'pending' | 'green' | 'red', failed: string[] }, mainGreen: boolean,
  *   mode: string, ownerApproved: boolean, ownerChangesRequested: boolean, updateType: string,
- *   paths: { denied: string[] }, behindMain: boolean }} o
+ *   paths: { denied: string[] }, staleBase: boolean }} o
  * @returns {{ action: 'wait' | 'rerun' | 'update-branch' | 'merge' | 'awaits-owner', reason?: string, reasons?: string[] }}
  */
 export function decideDependabot({
@@ -314,7 +392,7 @@ export function decideDependabot({
   ownerChangesRequested,
   updateType,
   paths,
-  behindMain,
+  staleBase,
 }) {
   const has = (name) => pr.labels.some((l) => l.name === name);
   const wait = (reason) => ({ action: /** @type {const} */ ('wait'), reason });
@@ -344,7 +422,7 @@ export function decideDependabot({
   if (mode !== 'full' && !reasons.length)
     reasons.push('implement mode: nothing merges by itself');
 
-  if (!reasons.length && (behindMain || pr.mergeable_state === 'behind'))
+  if (!reasons.length && (staleBase || pr.mergeable_state === 'behind'))
     return { action: 'update-branch', reason: 'behind main' };
   if (!reasons.length && !mainGreen) return wait('main-not-green');
   if (!reasons.length)
