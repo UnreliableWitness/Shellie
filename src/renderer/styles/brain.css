@@ -3277,7 +3277,7 @@ button.brain-reads-row:hover {
   border-radius: 4px;
 }
 .part-map.is-many.has-more .part-map-field {
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 48px), transparent);
 }
 .part-map.is-many .part-map-heading {
   position: sticky;
