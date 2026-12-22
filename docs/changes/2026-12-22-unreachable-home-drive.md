@@ -16,8 +16,9 @@ Application Insights, one Windows computer: from the first minutes of v1.217.0 (
 ## Verified
 
 - Two tests with a home drive that never answers: both hung before the change.
+- On the computer it was reported from: `HOME` is a folder on `C:`, the home drive is another drive, and a look for `.gitconfig` there now and then takes 21.0 s (at other times 13 ms).
 
 ## Known gaps
 
-- That the drive is what held the threads is inferred from the figures and the code; the computer's own `HOME` and `HOMEDRIVE` were not looked at. After the release, the longest `ipc.ms` of `brain:read` and `tasks:gitSummary` should no longer be 21 s.
+- Not yet seen on an installed app: after the release, the longest `ipc.ms` of `brain:read` and `tasks:gitSummary` should no longer be 21 s.
 - A settings file that git's settings include from a network drive is still looked at (git reads it too).
