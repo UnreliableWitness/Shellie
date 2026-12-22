@@ -100,7 +100,7 @@ export type BrainAction =
   | 'project-relate'
   | 'project-suggestions-dismiss'
   | 'project-suggestions-dismiss-all'
-  | 'project-suggestion-line'
+  | 'project-question'
   /** The project card: a sign-in added or removed, a bot ticked or unticked (`change`: `add`, `remove`). */
   | 'project-sign-in'
   | 'project-bot'

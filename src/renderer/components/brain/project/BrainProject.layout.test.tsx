@@ -183,7 +183,9 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(said('api')).toHaveAccessibleDescription('The shop backend.');
 
     const form = within(await partOf('api'));
-    await userEvent.click(form.getByRole('radio', { name: /^Sample/ }));
+    await userEvent.click(
+      form.getByRole('radio', { name: /^It is an example/ }),
+    );
     expect(said('api')).toHaveAccessibleDescription(
       'The shop backend. Not saved',
     );
@@ -244,30 +246,36 @@ describe('the Project screen: the map and the chosen part', () => {
       next: () => projectView({ repositories: [kit, api, web] }),
     });
     const a = within(await partOf('api'));
-    await userEvent.click(a.getByRole('radio', { name: /^Sample/ }));
+    await userEvent.click(a.getByRole('radio', { name: /^It is an example/ }));
     await partOf('web', { change: false });
     await t.changed();
     // Back on api: its form is still open, with the change.
     const again = within(await partOf('api', { change: false }));
     expect(
-      (again.getByRole('radio', { name: /^Sample/ }) as HTMLInputElement)
-        .checked,
+      (
+        again.getByRole('radio', {
+          name: /^It is an example/,
+        }) as HTMLInputElement
+      ).checked,
     ).toBe(true);
-    expect(again.getByRole('button', { name: 'Save changes' })).toBeTruthy();
-    // No Close while it holds a change; Undo changes, then Close reads it again.
+    expect(
+      (again.getByRole('button', { name: 'Save' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    // No Close while it holds a change: Cancel drops it and reads the part again.
     expect(again.queryByRole('button', { name: 'Close' })).toBeNull();
-    await userEvent.click(again.getByRole('button', { name: 'Undo changes' }));
-    await userEvent.click(again.getByRole('button', { name: 'Close' }));
+    await userEvent.click(again.getByRole('button', { name: 'Cancel' }));
     expect(again.queryByRole('radio')).toBeNull();
     expect(again.getByRole('button', { name: 'Change' })).toBeTruthy();
   });
 
-  it('moves the focus into the form on Change, and back to Change on Close', async () => {
+  it('moves the focus to the form’s heading on Change, and back to Change on Close', async () => {
     setup(projectView({ repositories: [api] }));
     const a = await partOf('api', { change: false });
     await userEvent.click(within(a).getByRole('button', { name: 'Change' }));
-    expect(a.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement?.tagName).toBe('INPUT');
+    expect(document.activeElement).toBe(
+      within(a).getByRole('heading', { name: 'Change api' }),
+    );
     await userEvent.click(within(a).getByRole('button', { name: 'Close' }));
     expect(document.activeElement).toBe(
       within(a).getByRole('button', { name: 'Change' }),
@@ -313,7 +321,7 @@ describe('the Project screen: the map and the chosen part', () => {
     ).toBeNull();
   });
 
-  it('leaves the focus on the map when a form opens by itself', async () => {
+  it('opens no form when suggestions arrive: the card says how many questions, and the focus stays on the map', async () => {
     const API_ID = 'dev.azure.com/acme/shop/api';
     let answer!: (v: unknown) => void;
     const later = new Promise((r) => (answer = r));
@@ -332,7 +340,7 @@ describe('the Project screen: the map and the chosen part', () => {
     );
     const card = within(await partMap()).getByRole('button', { name: 'api' });
     card.focus();
-    // The agent's suggestion arrives and is laid into api's form, which opens with it.
+    // The agent's suggestion arrives: it is asked, never laid into a form.
     await act(async () => {
       answer({
         suggestions: {
@@ -356,9 +364,17 @@ describe('the Project screen: the map and the chosen part', () => {
     const part = screen.getByRole('region', { name: 'Part api' });
     await waitFor(() =>
       expect(
-        (within(part).getByLabelText('Tool 2') as HTMLInputElement).value,
-      ).toBe('dotnet'),
+        within(part).getByRole('group', {
+          name: 'Is this right? api needs .NET 9 or newer.',
+        }),
+      ).toBeTruthy(),
     );
+    expect(card).toHaveAccessibleDescription(
+      expect.stringContaining('1 question'),
+    );
+    expect(
+      within(part).queryByRole('heading', { name: 'Change api' }),
+    ).toBeNull();
     expect(document.activeElement).toBe(card);
   });
 

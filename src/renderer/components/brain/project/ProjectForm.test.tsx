@@ -1,4 +1,4 @@
-import { act, render, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectFacts } from '../../../../shared/projectPages';
@@ -57,8 +57,10 @@ const saves = (fake: ReturnType<typeof installFakeApi>) =>
     .filter((c) => c.channel === 'brain:project:save')
     .map((c) => (c.args as [string, ProjectSave])[1]);
 const projectCard = async () => within(await projectForm());
+const saveOf = (card: ReturnType<typeof within>) =>
+  card.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 
-describe('the project card: sign-ins and bots', () => {
+describe('the project’s form: accounts and bots', () => {
   it('ticks bots by their names from the brain’s bots, and saves through the same three-way save', async () => {
     const { fake } = setup();
     const card = await projectCard();
@@ -71,9 +73,9 @@ describe('the project card: sign-ins and bots', () => {
         .checked,
     ).toBe(true);
     expect(card.queryByText('scope-guard')).toBeNull();
-    expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(saveOf(card).disabled).toBe(true);
     await userEvent.click(triage);
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(card.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
     expect(saves(fake)[0]).toEqual({
       project: {
@@ -89,12 +91,12 @@ describe('the project card: sign-ins and bots', () => {
     setup(view({ bots: ['triage', 'scope-guard'] }));
     const card = await projectCard();
     await userEvent.click(card.getByRole('checkbox', { name: 'CI fixer' }));
-    expect(card.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+    expect(saveOf(card).disabled).toBe(false);
     await userEvent.click(card.getByRole('checkbox', { name: 'CI fixer' }));
-    expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(saveOf(card).disabled).toBe(true);
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
-    expect(card.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(saveOf(card).disabled).toBe(true);
   });
 
   it('follows the bots change event: a bot made on the Bots screen shows without a reload', async () => {
@@ -142,7 +144,7 @@ describe('the project card: sign-ins and bots', () => {
       card.getByRole('button', { name: 'Remove bot old-bot' }),
     );
     expect(card.queryByText(/old-bot/)).toBeNull();
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(card.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
     expect(saves(fake)[0].project?.facts.bots).toEqual(['scope-guard']);
   });
@@ -153,23 +155,28 @@ describe('the project card: sign-ins and bots', () => {
     expect(card.getByText('This brain has no bots yet.')).toBeTruthy();
   });
 
-  it('adds and removes a sign-in by its name, and Undo changes puts it back', async () => {
+  it('adds and removes an account by its name, and Cancel puts it back', async () => {
     const { fake } = setup();
     const card = await projectCard();
-    const input = card.getByLabelText('A sign-in to add');
+    const input = card.getByLabelText('An account to add');
     await userEvent.type(input, '  npm registry ');
     await userEvent.click(card.getByRole('button', { name: 'Add' }));
     expect(card.getByText('npm registry')).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe('');
     await userEvent.click(
-      card.getByRole('button', { name: 'Remove sign-in Azure DevOps acme' }),
+      card.getByRole('button', { name: 'Remove account Azure DevOps acme' }),
     );
-    await userEvent.click(card.getByRole('button', { name: 'Undo changes' }));
-    expect(card.getByText('Azure DevOps acme')).toBeTruthy();
-    expect(card.queryByText('npm registry')).toBeNull();
+    await userEvent.click(card.getByRole('button', { name: 'Cancel' }));
+    // Cancel closes the form with the change dropped; opened again, the page's list is back.
+    const again = await projectCard();
+    expect(again.getByText('Azure DevOps acme')).toBeTruthy();
+    expect(again.queryByText('npm registry')).toBeNull();
 
-    await userEvent.type(input, 'npm registry{Enter}');
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.type(
+      again.getByLabelText('An account to add'),
+      'npm registry{Enter}',
+    );
+    await userEvent.click(again.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
     expect(saves(fake)[0].project?.facts.signIns).toEqual([
       'Azure DevOps acme',
@@ -177,7 +184,7 @@ describe('the project card: sign-ins and bots', () => {
     ]);
   });
 
-  it('a page whose sign-in looks like a token loads; the name is never shown, and Remove takes it off', async () => {
+  it('a page whose account looks like a token loads; the name is never shown, and Remove takes it off', async () => {
     const token = 'ghp_' + 'b'.repeat(36);
     const { fake } = setup(
       view({ signIns: ['Azure DevOps acme', `npm ${token}`] }),
@@ -187,30 +194,30 @@ describe('the project card: sign-ins and bots', () => {
     expect(document.body.textContent).not.toContain(token);
     await userEvent.click(
       card.getByRole('button', {
-        name: 'Remove sign-in a name that looks like a token',
+        name: 'Remove account a name that looks like a token',
       }),
     );
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(card.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(1));
     expect(saves(fake)[0].project?.facts.signIns).toEqual([
       'Azure DevOps acme',
     ]);
   });
 
-  it('refuses a sign-in that looks like a token, or is listed already, in place', async () => {
+  it('refuses an account that looks like a token, or is listed already, in place', async () => {
     setup();
     const card = await projectCard();
-    const input = card.getByLabelText('A sign-in to add');
+    const input = card.getByLabelText('An account to add');
     await userEvent.type(input, 'ghp_' + 'a'.repeat(36));
     expect(
-      card.getByText("That looks like a token; write the sign-in's name only."),
+      card.getByText("That looks like a token. Write the account's name only."),
     ).toBeTruthy();
     expect(
       (card.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled,
     ).toBe(true);
     await userEvent.clear(input);
     await userEvent.type(input, 'azure devops acme');
-    expect(card.getByText('That sign-in is listed already.')).toBeTruthy();
+    expect(card.getByText('That account is listed already.')).toBeTruthy();
     expect(
       (card.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled,
     ).toBe(true);
@@ -225,7 +232,7 @@ describe('the project card: sign-ins and bots', () => {
     ).toBeTruthy();
   });
 
-  it('adds a proposed project with the bots and sign-ins chosen', async () => {
+  it('adds a proposed project with the bots and accounts chosen', async () => {
     const v = view();
     v.project.state = 'proposed';
     const { fake } = setup(v);
@@ -266,15 +273,17 @@ describe('the project card: sign-ins and bots', () => {
     const card = await projectCard();
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
     await userEvent.click(card.getByRole('checkbox', { name: 'Scope guard' }));
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(card.getByRole('button', { name: 'Save' }));
     expect((await card.findByRole('alert')).textContent).toBe(
       "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
     );
-    await userEvent.click(card.getByRole('button', { name: 'Load again' }));
+    await userEvent.click(
+      card.getByRole('button', { name: 'Load their version, keep my changes' }),
+    );
     await waitFor(() =>
       expect(card.getByText('Azure DevOps: acme / Shop2')).toBeTruthy(),
     );
-    await userEvent.click(card.getByRole('button', { name: 'Save changes' }));
+    await userEvent.click(card.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves(fake)).toHaveLength(2));
     const sent = saves(fake)[1].project!;
     expect(sent.base?.bots).toEqual(['scope-guard', 'ci-fixer']);
@@ -287,9 +296,12 @@ describe('the project card: sign-ins and bots', () => {
     const card = await projectCard();
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
     await userEvent.click(card.getByRole('checkbox', { name: 'Triage' }));
-    await userEvent.type(card.getByLabelText('A sign-in to add'), 'npm{Enter}');
+    await userEvent.type(
+      card.getByLabelText('An account to add'),
+      'npm{Enter}',
+    );
     await userEvent.click(
-      card.getByRole('button', { name: 'Remove sign-in npm' }),
+      card.getByRole('button', { name: 'Remove account npm' }),
     );
     const tracked = JSON.stringify(fake.tracked);
     expect(fake.tracked).toHaveLength(4);
@@ -298,5 +310,21 @@ describe('the project card: sign-ins and bots', () => {
     expect(tracked).toContain('"change":"add"');
     expect(tracked).toContain('"change":"remove"');
     expect(tracked).not.toMatch(/triage|Triage|npm/);
+  });
+
+  it('puts the focus on its heading when it opens, and back on Change these when it closes', async () => {
+    setup();
+    const good = await screen.findByRole('region', { name: 'Good to know' });
+    const change = within(good).getByRole('button', { name: 'Change these' });
+    await userEvent.click(change);
+    const form = screen.getByRole('region', { name: 'Project' });
+    expect(document.activeElement).toBe(
+      within(form).getByRole('heading', {
+        name: 'Work items, accounts and bots',
+      }),
+    );
+    await userEvent.click(within(form).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('region', { name: 'Project' })).toBeNull();
+    expect(document.activeElement).toBe(change);
   });
 });

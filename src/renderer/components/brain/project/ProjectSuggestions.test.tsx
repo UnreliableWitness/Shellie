@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../../shared/brain';
@@ -17,7 +17,7 @@ import {
   repoFacts,
   viewRepo,
 } from '../../../test-helpers/projectViewFixture';
-import { partOf } from '../../../test-helpers/projectScreen';
+import { linesIn, partOf } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
 
 const API_ADDRESS = 'https://dev.azure.com/acme/Shop/_git/api';
@@ -109,104 +109,260 @@ function setup(
   );
   return fake;
 }
-const card = (name: string) => partOf(name);
 const calls = (fake: ReturnType<typeof installFakeApi>, channel: string) =>
   fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
 
-describe('the agent’s suggestions on the Project view', () => {
-  it('lay a valid file into its cards as unsaved edits, with their reasons, and saving the card uses them', async () => {
+describe('Shellie’s suggestions as questions', () => {
+  const map = () =>
+    screen.findByRole('region', { name: 'How the parts fit together' });
+  const question = (part: HTMLElement, ask: string) =>
+    within(part).getByRole('group', { name: ask });
+
+  it('are never laid into a form: the part asks them with their reasons, and its card says how many', async () => {
     const fake = setup();
-    const c = within(await card('api'));
-    // Laid in: the line (it was empty), the need, the relation to a repository in the brain.
+    const part = await partOf('api', { change: false });
+    const p = within(part);
     await waitFor(() =>
       expect(
-        (c.getByLabelText('What api is for') as HTMLInputElement).value,
-      ).toBe('The shop API.'),
+        p.getByRole('group', {
+          name: 'Is this what api is for? The shop API.',
+        }),
+      ).toBeTruthy(),
     );
-    expect((c.getByLabelText('Tool 1') as HTMLInputElement).value).toBe('node');
+    expect(p.getByText(/The README’s first line\./)).toBeTruthy();
     expect(
-      (c.getByRole('checkbox', { name: 'Calls docs' }) as HTMLInputElement)
-        .checked,
-    ).toBe(true);
-    const box = c.getByRole('group', { name: 'Suggested for api' });
-    expect(
-      within(box).getByText('It links the docs’ API reference.'),
+      p.getByRole('group', {
+        name: 'Is this right? api needs Node 22 or newer.',
+      }),
     ).toBeTruthy();
-    expect(within(box).getByText('package.json engines.')).toBeTruthy();
-    // A relation to a repository that is not in the brain yet is not laid in, and says so.
     expect(
-      within(box).getByText(
-        /web is not in the brain yet, so this was left out\./,
+      p.getByRole('group', {
+        name: 'Is this right? api gets its data from docs.',
+      }),
+    ).toBeTruthy();
+    // A relation to a part that is not in the brain yet is not asked, and said so.
+    expect(
+      p.getByText(
+        'web is not in the brain yet, so Shellie does not ask about it.',
       ),
     ).toBeTruthy();
-    expect(
-      within(box).getByText(/Nothing is saved until you save this repository/),
-    ).toBeTruthy();
+    // No form opened by itself, nothing unsaved.
+    expect(p.queryByRole('heading', { name: 'Change api' })).toBeNull();
+    const card = within(await map()).getByRole('button', { name: 'api' });
+    expect(card).toHaveAccessibleDescription(
+      expect.stringContaining('3 questions'),
+    );
+    expect(card).not.toHaveAccessibleDescription(
+      expect.stringContaining('Not saved'),
+    );
+    expect(calls(fake, 'brain:project:save')).toEqual([]);
+  });
 
-    await userEvent.click(c.getByRole('button', { name: 'Save changes' }));
+  it('Yes puts one in the form, unsaved, with the focus on the form; Save sends what was kept', async () => {
+    const fake = setup();
+    const part = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(part, 'Is this right? api needs Node 22 or newer.'),
+    );
+    await userEvent.click(
+      within(
+        question(part, 'Is this right? api needs Node 22 or newer.'),
+      ).getByRole('button', { name: 'Yes, add it' }),
+    );
+    const f = within(part);
+    expect(document.activeElement).toBe(
+      f.getByRole('heading', { name: 'Change api' }),
+    );
+    expect(
+      (f.getByRole('combobox', { name: 'Program 1' }) as HTMLSelectElement)
+        .value,
+    ).toBe('node');
+    // The other questions are asked in the form too; the answered one is gone.
+    expect(
+      f.queryByRole('group', {
+        name: 'Is this right? api needs Node 22 or newer.',
+      }),
+    ).toBeNull();
+    expect(
+      f.getByRole('group', { name: 'Is this what api is for? The shop API.' }),
+    ).toBeTruthy();
+    await userEvent.click(
+      within(
+        question(part, 'Is this right? api gets its data from docs.'),
+      ).getByRole('button', { name: 'Yes, add it' }),
+    );
+    expect(linesIn(part)).toEqual(['gets its data from docs']);
+    expect(calls(fake, 'brain:project:save')).toEqual([]);
+    const card = within(await map()).getByRole('button', { name: 'api' });
+    expect(card).toHaveAccessibleDescription(
+      expect.stringContaining('Not saved'),
+    );
+
+    // One question is still open: the save does not use the suggestions.
+    await userEvent.click(f.getByRole('button', { name: 'Save' }));
+    const [[, body]] = calls(fake, 'brain:project:save') as [
+      string,
+      ProjectSave,
+    ][];
+    expect(body.suggestions).toBeUndefined();
+    expect(body.repositories[0].facts).toMatchObject({
+      needs: [{ tool: 'node', range: '>=22' }],
+      callsRepository: ['wiki/shellie-repo-docs.md'],
+    });
+    expect(body.repositories[0].summary).toBe('');
+    const tracked = JSON.stringify(fake.tracked);
+    expect(tracked).toContain('"project-question"');
+    expect(tracked).toContain('"answer":"yes"');
+    expect(tracked).toContain('"kind":"need"');
+    expect(tracked).not.toMatch(/api|docs|node|shop/i);
+  });
+
+  it('a save with every question answered uses the suggestions', async () => {
+    const fake = setup();
+    const part = await partOf('api');
+    await waitFor(() =>
+      question(part, 'Is this what api is for? The shop API.'),
+    );
+    for (const ask of [
+      'Is this what api is for? The shop API.',
+      'Is this right? api needs Node 22 or newer.',
+    ])
+      await userEvent.click(
+        within(question(part, ask)).getByRole('button', { name: /^Yes/ }),
+      );
+    await userEvent.click(
+      within(
+        question(part, 'Is this right? api gets its data from docs.'),
+      ).getByRole('button', { name: 'No' }),
+    );
+    await userEvent.click(within(part).getByRole('button', { name: 'Save' }));
     const [[, body]] = calls(fake, 'brain:project:save') as [
       string,
       ProjectSave,
     ][];
     expect(body.suggestions).toEqual({ at: AT, used: [API] });
-    expect(body.repositories[0].facts).toMatchObject({
-      needs: [{ tool: 'node', range: '>=22' }],
-      callsRepository: ['wiki/shellie-repo-docs.md'],
-      dependsOnRepository: [],
-    });
     expect(body.repositories[0].summary).toBe('The shop API.');
+    expect(body.repositories[0].facts.callsRepository).toEqual([]);
+    expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([]);
   });
 
-  it('gives a repository with no role the suggested one, and says one that was not read was not read', async () => {
-    setup();
-    const c = within(await card('web'));
+  it('No holds when the view is read again, and all No leaves the part’s suggestions out of the file', async () => {
+    const fake = setup();
+    const part = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(part, 'Is this what api is for? The shop API.'),
+    );
+    await userEvent.click(
+      within(
+        question(part, 'Is this what api is for? The shop API.'),
+      ).getByRole('button', { name: 'No' }),
+    );
+    act(() => fake.emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(calls(fake, 'brain:project:get').length).toBeGreaterThan(1),
+    );
+    expect(
+      within(part).queryByRole('group', {
+        name: 'Is this what api is for? The shop API.',
+      }),
+    ).toBeNull();
+    expect(
+      within(await map()).getByRole('button', { name: 'api' }),
+    ).toHaveAccessibleDescription(expect.stringContaining('2 questions'));
+    expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([]);
+    for (const ask of [
+      'Is this right? api needs Node 22 or newer.',
+      'Is this right? api gets its data from docs.',
+    ])
+      await userEvent.click(
+        within(question(part, ask)).getByRole('button', { name: 'No' }),
+      );
+    await waitFor(() =>
+      expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([
+        ['b1', AT, [API]],
+      ]),
+    );
+    expect(JSON.stringify(fake.tracked)).toContain('"answer":"no"');
+  });
+
+  it('No to all leaves the part’s suggestions out of the file', async () => {
+    const fake = setup();
+    const part = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(part, 'Is this what api is for? The shop API.'),
+    );
+    await userEvent.click(
+      within(part).getByRole('button', { name: 'No to all' }),
+    );
+    await waitFor(() =>
+      expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([
+        ['b1', AT, [API]],
+      ]),
+    );
     await waitFor(() =>
       expect(
-        (c.getByRole('radio', { name: /^Reference/ }) as HTMLInputElement)
-          .checked,
-      ).toBe(true),
+        within(part).queryByRole('group', { name: /^Is this/ }),
+      ).toBeNull(),
     );
-    expect(
-      c.getByText(/Not read: this repository is not on the computer/),
-    ).toBeTruthy();
   });
 
-  it('never replaces a line a page has: it offers it instead', async () => {
+  it('asks a found part its role, and says one that was not read was not read', async () => {
+    setup();
+    const part = await partOf('web');
+    const q = await within(part).findByRole('group', {
+      name: 'Is this right? We only look things up in web.',
+    });
+    expect(
+      within(q).getByText(/Its README says it is read only\./),
+    ).toBeTruthy();
+    expect(
+      within(part).getByText(
+        'Shellie did not read this part: it was not on the computer that asked.',
+      ),
+    ).toBeTruthy();
+    await userEvent.click(
+      within(q).getByRole('button', { name: 'Yes, use it' }),
+    );
+    expect(
+      (
+        within(part).getByRole('radio', {
+          name: /^We only look things up in it/,
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+  });
+
+  it('never asks what a page says already', async () => {
     setup({
       view: projectView({
-        repositories: [{ ...api, summary: 'Our API.' }, docs, web],
+        repositories: [
+          {
+            ...api,
+            summary: 'The shop API.',
+            facts: repoFacts({
+              needs: [{ tool: 'node', range: '>= 22' }],
+              callsRepository: ['wiki/shellie-repo-docs.md'],
+            }),
+          },
+          docs,
+          web,
+        ],
       }),
     });
-    const c = within(await card('api'));
+    const part = await partOf('api', { change: false });
     await waitFor(() =>
-      expect(c.getByText('package.json engines.')).toBeTruthy(),
+      expect(
+        within(part).getByText(
+          'web is not in the brain yet, so Shellie does not ask about it.',
+        ),
+      ).toBeTruthy(),
     );
-    expect(
-      (c.getByLabelText('What api is for') as HTMLInputElement).value,
-    ).toBe('Our API.');
-    await userEvent.click(c.getByRole('button', { name: 'Use this line' }));
-    expect(
-      (c.getByLabelText('What api is for') as HTMLInputElement).value,
-    ).toBe('The shop API.');
+    expect(within(part).queryByRole('group', { name: /^Is this/ })).toBeNull();
   });
 
-  it('Dismiss suggestions takes them out of the card and asks main to drop them', async () => {
+  it('Dismiss all drops every part’s suggestions', async () => {
     const fake = setup();
-    const c = within(await card('api'));
-    await waitFor(() => expect(c.getByLabelText('Tool 1')).toBeTruthy());
-    await userEvent.click(
-      c.getByRole('button', { name: 'Dismiss suggestions' }),
-    );
-    expect(calls(fake, 'brain:project:dismissSuggestions')).toEqual([
-      ['b1', AT, [API]],
-    ]);
-    await waitFor(() => expect(c.queryByLabelText('Tool 1')).toBeNull());
-    expect(c.queryByRole('button', { name: 'Save changes' })).toBeNull();
-  });
-
-  it('Dismiss all drops every card’s suggestions', async () => {
-    const fake = setup();
-    await card('api');
+    const part = await partOf('api', { change: false });
     const pass = await screen.findByRole('region', {
       name: 'How these repositories relate',
     });
@@ -229,7 +385,7 @@ describe('the agent’s suggestions on the Project view', () => {
     ]);
     await waitFor(() =>
       expect(
-        screen.queryByRole('group', { name: 'Suggested for api' }),
+        within(part).queryByRole('group', { name: /^Is this/ }),
       ).toBeNull(),
     );
   });

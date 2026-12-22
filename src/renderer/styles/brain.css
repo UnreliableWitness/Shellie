@@ -3167,7 +3167,7 @@ button.brain-reads-row:hover {
 .brain-project-chosen {
   min-width: 0;
 }
-/* Today's form, in the place of the part's detail: no card in a card. */
+/* The project's form, in the place of the part's detail: no card in a card. */
 .part-detail .brain-project-card {
   padding: 0;
   background: none;
@@ -3375,6 +3375,99 @@ button.brain-reads-row:hover {
   flex-direction: column;
   gap: 8px;
   align-self: stretch;
+}
+/* A part's form, in the place of its read: two columns of questions when there is room, one below. */
+.part-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.part-form h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.part-form p {
+  margin: 0;
+}
+.part-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 22px 32px;
+  min-width: 0;
+}
+.part-form-column,
+.part-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.part-form-column {
+  gap: 22px;
+}
+.part-form-field > label,
+.part-form-field h3,
+.part-form-roles legend {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.part-form-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.part-form-roles legend {
+  padding: 0 0 6px;
+}
+.part-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.part-form-row > select,
+.part-form-row > input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.part-form-row > .part-form-version {
+  flex: 0 1 80px;
+}
+.part-form-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+/* Shellie's suggestions, asked as yes/no questions: in the part's read and beside what they are about in its form. */
+.part-questions,
+.part-questions-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.part-questions-head p {
+  margin: 0;
+}
+.part-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--accent-bg);
+  overflow-wrap: anywhere;
+}
+.part-question .actions {
+  margin: 0;
 }
 /* Under the map: what the project page says around the parts. */
 .project-good {
@@ -3731,13 +3824,7 @@ button.brain-reads-row:hover {
   flex: 1 1 200px;
   min-width: 0;
 }
-.brain-project-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.brain-project-needs,
-.brain-project-relations {
+.brain-project-needs {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3757,36 +3844,6 @@ button.brain-reads-row:hover {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   width: 100%;
-}
-.brain-project-need {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 8px;
-  width: 100%;
-}
-.brain-project-relations {
-  align-items: stretch;
-}
-.brain-project-relations table {
-  border-collapse: collapse;
-  width: 100%;
-}
-.brain-project-relations th,
-.brain-project-relations td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--line);
-}
-.brain-project-relations thead th {
-  font-weight: 400;
-  color: var(--muted);
-}
-.brain-project-relations tbody th {
-  text-align: left;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-.brain-project-relations td {
-  text-align: center;
 }
 .brain-project-not {
   display: flex;

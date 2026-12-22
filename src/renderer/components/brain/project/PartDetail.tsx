@@ -47,13 +47,16 @@ export const pagesAbout = (
  * The chosen part, read: its name and what it does, Change, Start a task on it, the pages about it, what we do with
  * it, what must be installed, whether it is here and its address; then how it fits with the other parts in sentences,
  * each other part a button that chooses it. A page that does not fit its form says what is wrong and opens the page.
- * `form` takes this place while the person changes it; `actions` (download, folder) and `settings` stay under it.
+ * `form` takes this place while the person changes it, given the close that brings the focus back to Change;
+ * `actions` (download, folder) and `settings` ("How Shellie runs it", folded) stay under it, form or not.
+ * `questions` (Shellie's suggestions) are asked under the flag; a Yes there opens the form, its heading focused.
  */
 export function PartDetail({
   part,
   chosen,
   flag,
   form,
+  questions,
   links,
   nameOf,
   pages,
@@ -72,8 +75,10 @@ export function PartDetail({
   chosen: boolean;
   /** Its flag in words, or null. */
   flag: string | null;
-  /** Today's form while the person changes the part; null while it is read. */
-  form: ReactNode;
+  /** The part's form while the person changes it, given `close` (absent when it cannot close); null while it is read. */
+  form: ((close?: () => void) => ReactNode) | null;
+  /** Shellie's questions about it, given `openForm` for a Yes. */
+  questions?: (openForm: () => void) => ReactNode;
   links: { ins: Link[]; outs: Link[] };
   nameOf: (path: string) => string;
   /** The pages about it; undefined when the screen has none to give. */
@@ -82,7 +87,7 @@ export function PartDetail({
   settings?: ReactNode;
   /** Opens the form; absent when there is none (a page that does not fit it). */
   onChange?: () => void;
-  /** Closes the form; absent while it holds a change or adds a found part. */
+  /** Closes the form (after Cancel drops its change); absent for a found part, whose form stays. */
   onClose?: () => void;
   onPick: (path: string) => void;
   onOpenPage: (path: string) => void;
@@ -93,8 +98,8 @@ export function PartDetail({
   const id = useId();
   const [allPages, setAllPages] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Change or Close took the focus with it: it goes to the form's first field, or back to Change. A form that opens
-  // by itself (an edit laid in) leaves the focus where it is.
+  // Change, a Yes or the form's Close or Cancel took the focus with it: it goes to the form's heading, or back to
+  // Change. A form that opens or closes by itself (a save, a new view) leaves the focus where it is.
   const section = useRef<HTMLElement>(null);
   const formShown = !!form;
   const wasShown = useRef(formShown);
@@ -107,8 +112,7 @@ export function PartDetail({
     const el = section.current;
     if (!asked || !el || !chosen) return;
     const to = formShown
-      ? (el.querySelector<HTMLElement>('input, select, textarea') ??
-        el.querySelector<HTMLElement>('button'))
+      ? el.querySelector<HTMLElement>('[data-form-heading]')
       : el.querySelector<HTMLElement>('button[data-change]');
     to?.focus();
   }, [formShown, chosen]);
@@ -133,21 +137,12 @@ export function PartDetail({
       data-repo-id={part.repoId}
       hidden={!chosen}
     >
-      {/* One place for the form, so it is never mounted anew when Close comes or goes. */}
-      {form}
-      {form && onClose && (
-        <div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              requested.current = true;
-              onClose();
-            }}
-          >
-            Close
-          </button>
-        </div>
+      {form?.(
+        onClose &&
+          (() => {
+            requested.current = true;
+            onClose();
+          }),
       )}
       {!form && (
         <>
@@ -177,6 +172,9 @@ export function PartDetail({
             )}
           </div>
           {flag && <p className="part-detail-flag small">{flag}</p>}
+          {questions?.(() => {
+            requested.current = true;
+          })}
           {onStartTask && (
             <div>
               <button

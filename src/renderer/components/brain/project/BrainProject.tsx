@@ -6,7 +6,6 @@ import {
   type BrainPageRow,
 } from '../../../../shared/brain';
 import { isUnderWay } from '../../../../shared/projectFetch';
-import type { RepositorySuggestion } from '../../../../shared/projectRelations';
 import type {
   ProjectView,
   ProjectViewRepository,
@@ -14,8 +13,9 @@ import type {
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
 import { lastPart } from '../guide/TeamsParts';
-import { draftOf, ProjectRepository } from './ProjectRepository';
-import { ProjectCard } from './ProjectCard';
+import { draftOf } from './partDraft';
+import { PartForm } from './PartForm';
+import { ProjectForm } from './ProjectForm';
 import { RepositoryFetch } from './RepositoryFetch';
 import { RepositorySettingsSection } from './RepositorySettingsSection';
 import { KeptLocalFiles } from './KeptLocalFiles';
@@ -33,24 +33,16 @@ import { fetchingCount } from './useProjectFetches';
 import { useStore } from '../../../store';
 import { isLeftOut } from './leftOut';
 import { repositoryNames } from './repositoryNames';
-import { RelatePass, RepositorySuggestions } from './ProjectSuggestions';
+import { RelatePass } from './ProjectSuggestions';
+import { notInBrain, SuggestionQuestions } from './SuggestionQuestions';
 import { PROJECT, targetsOf, useProjectEditor } from './useProjectEditor';
-
-/** How many questions a part's suggestions ask: one per thing they suggest. */
-const questionCount = (s: RepositorySuggestion | null): number =>
-  s
-    ? (s.role !== null ? 1 : 0) +
-      (s.summary !== null ? 1 : 0) +
-      s.needs.length +
-      s.relations.length
-    : 0;
 
 /**
  * The brain's Project screen. On top, what is left to set up on this computer (`ComputerTodos`). Then the map of the
  * project's parts in three columns (`PartMap`), each part a repository page: in the brain, found on this computer
  * ("Found on this computer", added with Add to the brain) or one whose page does not fit its form. Beside the map the
- * chosen part (`PartDetail`): read first, Change opens its form in the same place, and an unsaved form is kept when
- * another part is chosen. Under the map, "Good to know": work items, accounts and bots, whose form opens beside it.
+ * chosen part (`PartDetail`): read first, Change opens its form (`PartForm`) in the same place, and an unsaved form
+ * is kept when another part is chosen. Shellie's suggestions are asked as yes/no questions, never laid in unasked. Under the map, "Good to know": work items, accounts and bots, whose form opens beside it.
  * Shellie's own code writes the pages; a part's commands run on a computer only once a person accepted them there.
  */
 export function BrainProject({
@@ -149,7 +141,7 @@ export function BrainProject({
     (r) => !(r.state === 'proposed' && isLeftOut(r, leftOut) && !showLeftOut),
   );
   const flagOfPart = (r: ProjectViewRepository) => {
-    const questions = questionCount(relate.suggestionOf(r));
+    const questions = editor.questionsFor(r).length;
     const fetch = r.identity ? fetches[r.identity] : undefined;
     const flag = flagOf({
       broken: r.state === 'broken' || r.problems.length > 0,
@@ -198,6 +190,15 @@ export function BrainProject({
 
   // Opened for one repository (Settings › Repository): its part, once.
   const root = useRef<HTMLDivElement>(null);
+  // The project's form closed with its Close or Cancel: the focus goes back to Change these.
+  const backToChangeThese = useRef(false);
+  useEffect(() => {
+    if (!backToChangeThese.current || pane !== 'part') return;
+    backToChangeThese.current = false;
+    root.current
+      ?.querySelector<HTMLElement>('button[data-change-these]')
+      ?.focus();
+  });
   const cardShown = useRef(false);
   useEffect(() => {
     if (!view || !showRepoId || cardShown.current) return;
@@ -287,55 +288,54 @@ export function BrainProject({
     );
   };
 
-  /** Today's form of a part, in the place of its detail while the person changes it. */
-  const formFor = (r: (typeof repositories)[number]) => {
+  /** What Shellie's suggestions leave unasked about a part: whether it was read, and parts not in the brain yet. */
+  const unasked = (raw: ProjectViewRepository) => {
+    const s = relate.suggestionOf(raw);
+    return {
+      notRead: !!s && !s.read,
+      notInBrain: s
+        ? notInBrain(s, targets, (id) => {
+            const o = repositories.find((x) => x.identity === id);
+            return o ? o.name : null;
+          })
+        : [],
+    };
+  };
+
+  /** The form of a part, in the place of its detail while the person changes it. */
+  const formFor = (r: (typeof repositories)[number], close?: () => void) => {
     const raw = original.get(r.path)!;
     const edit = edits[r.path];
     const draft = edit?.draft ?? draftOf(r);
-    const suggestion = relate.suggestionOf(raw);
-    const out = isLeftOut(r, leftOut);
+    if (!draft) return null;
     return (
-      <>
-        <ProjectRepository
-          repo={r}
-          draft={draft}
-          edited={!!edit}
-          others={inBrain
-            .filter((o) => o.path !== r.path)
-            .map((o) => ({ name: o.name, path: o.path }))}
-          hiddenOthers={repositories.some(
-            (o) => o.path !== r.path && o.state === 'proposed',
-          )}
-          busy={busy !== null}
-          error={problems[r.path] ?? null}
-          note={notes[r.path] ?? null}
-          onEdit={(next) => editor.editPart(raw, next)}
-          onUndo={() => editor.undoPart(r.path)}
-          onSave={() => editor.savePart(raw, r.name)}
-          suggestions={
-            suggestion &&
-            draft && (
-              <RepositorySuggestions
-                suggestion={suggestion}
-                name={r.name}
-                nameOf={(id) => {
-                  const o = repositories.find((x) => x.identity === id);
-                  return o ? o.name : null;
-                }}
-                targets={targets}
-                summaryNow={draft.summary}
-                busy={busy !== null}
-                onUseSummary={(line) => editor.useSummary(raw, line)}
-                onDismiss={() => relate.dismiss([raw])}
-              />
-            )
-          }
-          leftOut={r.state === 'proposed' ? out : undefined}
-          onLeaveOut={(o) => leave(raw, o)}
-          onOpenPage={() => open(r.path)}
-          onLoadAgain={loadAgainFor(r.path)}
-        />
-      </>
+      <PartForm
+        part={r}
+        draft={draft}
+        edited={!!edit}
+        others={inBrain
+          .filter((o) => o.path !== r.path)
+          .map((o) => ({ name: o.name, path: o.path }))}
+        hiddenOthers={repositories.some(
+          (o) => o.path !== r.path && o.state === 'proposed',
+        )}
+        nameOf={nameOf}
+        busy={busy !== null}
+        error={problems[r.path] ?? null}
+        note={notes[r.path] ?? null}
+        questions={editor.questionsFor(raw)}
+        {...unasked(raw)}
+        onAnswer={(q, yes) => editor.answer(raw, q, yes)}
+        onNoToAll={() => editor.noToAll(raw)}
+        onEdit={(next) => editor.editPart(raw, next)}
+        onUndo={() => editor.undoPart(r.path)}
+        onSave={() => editor.savePart(raw, r.name)}
+        onClose={close}
+        leftOut={r.state === 'proposed' ? isLeftOut(r, leftOut) : undefined}
+        onLeaveOut={(o) => leave(raw, o)}
+        onOpenPage={() => open(r.path)}
+        onLoadAgain={loadAgainFor(r.path)}
+      />
     );
   };
 
@@ -353,9 +353,28 @@ export function BrainProject({
         part={r}
         chosen={pane === 'part' && r.path === choice}
         flag={flagOfPart(raw)}
-        form={editing ? formFor(r) : null}
+        form={editing ? (close) => formFor(r, close) : null}
+        questions={
+          fits && !editing
+            ? (openForm) => {
+                const qs = editor.questionsFor(raw);
+                return (
+                  <SuggestionQuestions
+                    questions={qs}
+                    busy={busy !== null}
+                    {...unasked(raw)}
+                    onAnswer={(q, yes) => {
+                      if (yes) openForm();
+                      editor.answer(raw, q, yes);
+                    }}
+                    onNoToAll={() => editor.noToAll(raw)}
+                  />
+                );
+              }
+            : undefined
+        }
         onClose={
-          editing && !edits[r.path] && r.state !== 'proposed'
+          editing && r.state !== 'proposed'
             ? () =>
                 setOpened((o) => {
                   const next = new Set(o);
@@ -537,7 +556,7 @@ export function BrainProject({
             .map(detailFor)}
           {pane === 'project' && (
             <div className="part-detail">
-              <ProjectCard
+              <ProjectForm
                 project={project}
                 bots={view.bots}
                 draft={projectEdit?.draft ?? project.facts}
@@ -550,16 +569,11 @@ export function BrainProject({
                 onSave={editor.saveProject}
                 onOpenPage={() => open(project.path)}
                 onLoadAgain={loadAgainFor(PROJECT)}
+                onClose={() => {
+                  backToChangeThese.current = true;
+                  setPane('part');
+                }}
               />
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setPane('part')}
-                >
-                  Close
-                </button>
-              </div>
             </div>
           )}
         </div>

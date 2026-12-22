@@ -40,3 +40,44 @@ export async function runsIt(part: HTMLElement): Promise<void> {
   if (fold.getAttribute('aria-expanded') !== 'true')
     await userEvent.click(fold);
 }
+
+/** The selected option's words of a select. */
+const chosenText = (s: HTMLSelectElement) =>
+  s.options[s.selectedIndex]?.textContent ?? '';
+
+/** A part form's relation lines as "phrase part", such as "gets its data from web". */
+export function linesIn(form: HTMLElement): string[] {
+  const how = within(form).queryAllByRole('combobox', {
+    name: /uses the other part, line \d+$/,
+  }) as HTMLSelectElement[];
+  const to = within(form).queryAllByRole('combobox', {
+    name: /^The other part, line \d+$/,
+  }) as HTMLSelectElement[];
+  return how.map((h, i) => `${chosenText(h)} ${chosenText(to[i])}`);
+}
+
+/** Adds a relation line in a part's form: Add a line, then its phrase and its part, when given. */
+export async function addLine(
+  form: HTMLElement,
+  phrase?: string,
+  part?: string,
+): Promise<void> {
+  await userEvent.click(
+    within(form).getByRole('button', { name: 'Add a line' }),
+  );
+  const n = within(form).getAllByRole('combobox', {
+    name: /^The other part, line \d+$/,
+  }).length;
+  if (phrase)
+    await userEvent.selectOptions(
+      within(form).getByRole('combobox', {
+        name: new RegExp(`uses the other part, line ${n}$`),
+      }),
+      phrase,
+    );
+  if (part)
+    await userEvent.selectOptions(
+      within(form).getByRole('combobox', { name: `The other part, line ${n}` }),
+      part,
+    );
+}

@@ -23,12 +23,20 @@ import { useBrainQuery } from '../../../hooks/useBrains';
 import { trackBrain } from '../brainActions';
 import { loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
 import { takeOfferRead } from './ProjectOffer';
-import { draftOf, LOAD_AGAIN, type RepositoryDraft } from './ProjectRepository';
 import {
-  withoutSuggestion,
-  withSuggestion,
+  comparable,
+  draftOf,
+  linesOf,
+  LOAD_AGAIN,
+  withLines,
+  type RepositoryDraft,
+} from './partDraft';
+import {
+  questionKind,
+  questionsOf,
+  type Question,
   type Targets,
-} from './ProjectSuggestions';
+} from './SuggestionQuestions';
 import { ownName, repositoryNames } from './repositoryNames';
 import { NO_FETCHES, useProjectFetches } from './useProjectFetches';
 
@@ -109,12 +117,15 @@ function rebase(
     for (const p of list) if (!inBrain.has(p)) dropped.add(p);
     facts[key] = list.filter((p) => inBrain.has(p)).sort();
   }
-  const draft: RepositoryDraft = {
+  let draft: RepositoryDraft = {
     facts: facts as RepositoryFacts,
     summary: changed(edit.draft.summary, edit.start.summary)
       ? edit.draft.summary
       : fresh.start.summary,
   };
+  // A line not finished stays, after the relations the new facts give.
+  const open = linesOf(edit.draft).filter((l) => !l.relation || !l.to);
+  if (open.length) draft = withLines(draft, [...linesOf(draft), ...open]);
   return {
     edit: same(draft, fresh.start) ? null : { ...fresh, draft },
     dropped: [...dropped],
@@ -197,8 +208,9 @@ function without<T>(r: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** Two drafts that say the same: the same facts and line, and the same lines not finished. */
 const same = (a: RepositoryDraft | null, b: RepositoryDraft | null) =>
-  JSON.stringify(a) === JSON.stringify(b);
+  JSON.stringify(a && comparable(a)) === JSON.stringify(b && comparable(b));
 
 /** The repositories a relation can name, by identity: those with a page in the brain. */
 export const targetsOf = (view: ProjectView): Targets =>
@@ -258,10 +270,17 @@ export type ProjectEditor = {
   /** A repository's edit: back where it started, the form follows the view again. */
   editPart: (r: ProjectViewRepository, next: RepositoryDraft) => void;
   undoPart: (path: string) => void;
-  /** Saves a repository's draft (`label`: the name it is shown by), with the suggestions it carries. */
+  /**
+   * Saves a repository's draft (`label`: the name it is shown by); its suggestions count as used only when none of its
+   * questions is open.
+   */
   savePart: (r: ProjectViewRepository, label: string) => void;
-  /** Puts a suggested line in place of the summary. */
-  useSummary: (r: ProjectViewRepository, line: string) => void;
+  /** The questions Shellie still asks about a part: its suggestions, less what its draft says and what was answered No. */
+  questionsFor: (r: ProjectViewRepository) => Question[];
+  /** Yes puts the suggestion in the part's draft; No holds while the app runs. All No: the part's suggestions go. */
+  answer: (r: ProjectViewRepository, q: Question, yes: boolean) => void;
+  /** No to every question still asked about a part. */
+  noToAll: (r: ProjectViewRepository) => void;
   editProject: (next: ProjectFacts) => void;
   undoProject: () => void;
   saveProject: () => void;
@@ -403,8 +422,6 @@ export function useProjectEditor({
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [ready, reload, reloadRelate]);
-  // Suggestions already laid into an edit, by `<file's at> <identity>`: each is laid in once.
-  const laidIn = useRef(new Set<string>());
   useEffect(() => {
     if (!view) return;
     setAt(new Date());
@@ -445,42 +462,6 @@ export function useProjectEditor({
     setEdits(next);
     if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
   }, [view]);
-
-  // The agent's suggestions become unsaved edits (matched by identity), each once.
-  useEffect(() => {
-    const file = relate?.suggestions;
-    if (!view || !file) return;
-    const targets = targetsOf(view);
-    const lay: {
-      path: string;
-      r: ProjectViewRepository;
-      s: RepositorySuggestion;
-    }[] = [];
-    for (const r of view.repositories) {
-      const id = r.identity;
-      const s = id && file.repositories.find((x) => x.repository === id);
-      if (!id || !s || !suggestsSomething(s)) continue;
-      const key = `${file.at} ${id}`;
-      if (laidIn.current.has(key)) continue;
-      laidIn.current.add(key);
-      lay.push({ path: r.path, r, s });
-    }
-    if (!lay.length) return;
-    setEdits((e) => {
-      const next = { ...e };
-      for (const { path, r, s } of lay) {
-        const was = next[path] ?? startOf(r);
-        if (!was) continue;
-        const draft = withSuggestion(
-          next[path]?.draft ?? was.start,
-          s,
-          targets,
-        );
-        if (!same(draft, was.start)) next[path] = { ...was, draft };
-      }
-      return next;
-    });
-  }, [view, relate]);
 
   /** The one place the view saves: `key` names the form whose busy state and refusal it is. */
   const save = async (key: string, body: ProjectSave) => {
@@ -547,7 +528,7 @@ export function useProjectEditor({
       setAsking(false);
     }
   };
-  /** Dismisses suggestions (of the repositories given, or all): taken out of the edits and out of the file. */
+  /** Dismisses suggestions (of the repositories given, or all): out of the file. What a Yes put in a draft stays. */
   const dismiss = async (rs: ProjectViewRepository[] | 'all') => {
     if (!file || !view) return;
     trackBrain(
@@ -555,8 +536,6 @@ export function useProjectEditor({
         ? 'project-suggestions-dismiss-all'
         : 'project-suggestions-dismiss',
     );
-    const of = rs === 'all' ? view.repositories : rs;
-    const targets = targetsOf(view);
     setRelateError(null);
     try {
       await api().invoke(
@@ -569,20 +548,42 @@ export function useProjectEditor({
       setRelateError(errorMessage(e));
       return;
     }
-    setEdits((e) => {
-      const next = { ...e };
-      for (const r of of) {
-        const s = suggestionOf(r);
-        const edit = next[r.path];
-        if (!s || !edit) continue;
-        const draft = withoutSuggestion(edit.draft, edit.start, s, targets);
-        if (same(draft, edit.start)) delete next[r.path];
-        else next[r.path] = { ...edit, draft };
-      }
-      return next;
-    });
     reloadRelate();
   };
+
+  // The questions answered No, by `<file's at> <identity> <question id>`: they hold while the app runs.
+  const [noes, setNoes] = useState<ReadonlySet<string>>(new Set());
+  const shownNames = view ? repositoryNames(view.repositories) : new Map();
+  const nameOfIdentity = (id: string) => {
+    const o = view?.repositories.find((x) => x.identity === id);
+    return o ? (shownNames.get(o.path) ?? o.name) : null;
+  };
+  const noKey = (r: ProjectViewRepository, q: Question) =>
+    `${file?.at} ${r.identity} ${q.id}`;
+  const draftNow = (r: ProjectViewRepository) =>
+    edits[r.path]?.draft ?? draftOf(r);
+  /** Every question a part's suggestions ask of its draft, answered or not. */
+  const allQuestions = (r: ProjectViewRepository): Question[] => {
+    const s = suggestionOf(r);
+    const d = draftNow(r);
+    if (!s || !d || !view) return [];
+    return questionsOf(s, d, targetsOf(view), nameOfIdentity);
+  };
+  const questionsFor = (r: ProjectViewRepository, no = noes) =>
+    allQuestions(r).filter((q) => !no.has(noKey(r, q)));
+  /** After a No: when nothing is left to ask and no Yes is in a draft, the part's suggestions leave the file. */
+  const afterNo = (r: ProjectViewRepository, no: ReadonlySet<string>) => {
+    setNoes(no);
+    if (questionsFor(r, no).length === 0 && !edits[r.path]) void dismiss([r]);
+  };
+  const editPart = (r: ProjectViewRepository, next: RepositoryDraft) =>
+    setEdits((e) => {
+      const was = e[r.path] ?? startOf(r);
+      if (!was) return e;
+      // Back to where it started: the form follows the view again.
+      if (same(next, was.start)) return without(e, r.path);
+      return { ...e, [r.path]: { ...was, draft: next } };
+    });
 
   return {
     view,
@@ -594,14 +595,7 @@ export function useProjectEditor({
     busy,
     problems,
     notes,
-    editPart: (r, next) =>
-      setEdits((e) => {
-        const was = e[r.path] ?? startOf(r);
-        if (!was) return e;
-        // Back to where it started: the form follows the view again.
-        if (same(next, was.start)) return without(e, r.path);
-        return { ...e, [r.path]: { ...was, draft: next } };
-      }),
+    editPart,
     undoPart: (path) => setEdits((e) => without(e, path)),
     savePart: (r, label) => {
       const edit = edits[r.path];
@@ -609,23 +603,34 @@ export function useProjectEditor({
       const draft = edit?.draft ?? draftOf(r);
       const suggestion = suggestionOf(r);
       const id = r.identity;
+      // The suggestions are used once every question is answered: they leave the file with this save.
+      const answered = questionsFor(r).length === 0;
       if (draft && from)
         void save(r.path, {
           repositories: [saved(r, draft, from, label)],
-          // Saving uses its suggestions, whatever the person kept of them.
-          ...(suggestion && file && id
+          ...(suggestion && file && id && answered
             ? { suggestions: { at: file.at, used: [id] } }
             : {}),
         });
     },
-    useSummary: (r, line) => {
-      trackBrain('project-suggestion-line');
-      setEdits((e) => {
-        const was = e[r.path] ?? startOf(r);
-        if (!was) return e;
-        const next = { ...(e[r.path]?.draft ?? was.start), summary: line };
-        return { ...e, [r.path]: { ...was, draft: next } };
+    questionsFor: (r) => questionsFor(r),
+    answer: (r, q, yes) => {
+      trackBrain('project-question', {
+        answer: yes ? 'yes' : 'no',
+        kind: questionKind(q),
       });
+      const d = draftNow(r);
+      if (yes) {
+        if (d) editPart(r, q.apply(d));
+        return;
+      }
+      afterNo(r, new Set(noes).add(noKey(r, q)));
+    },
+    noToAll: (r) => {
+      trackBrain('project-question', { answer: 'no-to-all' });
+      const no = new Set(noes);
+      for (const q of questionsFor(r)) no.add(noKey(r, q));
+      afterNo(r, no);
     },
     editProject: (next) =>
       setProjectEdit((e) => {
