@@ -44,6 +44,18 @@ const TYPES: WorkItemType[] = ['Issue', 'User Story', 'Bug', 'Task', 'Epic'];
  * Opening New task from a sprint row passes the work item and its repo; from a dream (`dream`), its repo and the
  * branch `dream:openAsTask` returned, which the task is made on as it is.
  */
+/** Where a repository's setup comes from: its page in the project, its `.shellie.yml`, or Shellie's own defaults. */
+const setupSourceOf = (
+  c: { config: { found: boolean }; page?: unknown; pageUnread?: true } | null,
+): string =>
+  !c
+    ? 'the repository'
+    : c.page || c.pageUnread
+      ? 'the project'
+      : c.config.found
+        ? '.shellie.yml'
+        : "Shellie's defaults";
+
 export function NewTaskScreen({
   initial = {},
 }: {
@@ -257,10 +269,9 @@ export function NewTaskScreen({
         );
       },
     );
-    // Commands accepted in the Review below (or a setting changed elsewhere): the list follows, what the person ticked
-    // and the branch they chose stay.
-    const off = api().on('repos:changed', (repos) => {
-      if (!repos.some((r) => r.id === repoId)) return;
+    // Commands accepted in the Review below, a setting changed elsewhere, or the project's page changed in a sync: the
+    // list follows, what the person ticked and the branch they chose stay.
+    const reread = () =>
       void tryInvoke(() => api().invoke('repos:config', repoId), notify).then(
         (result) => {
           if (!live || !result) return;
@@ -272,10 +283,15 @@ export function NewTaskScreen({
           );
         },
       );
-    });
+    const offs = [
+      api().on('repos:changed', (repos) => {
+        if (repos.some((r) => r.id === repoId)) reread();
+      }),
+      api().on('brain:changed', reread),
+    ];
     return () => {
       live = false;
-      off();
+      offs.forEach((off) => off());
     };
   }, [repoId, notify]);
 
@@ -734,7 +750,7 @@ export function NewTaskScreen({
             )}
             {!noRepo && (
               <fieldset className="group">
-                <legend>Setup from .shellie.yml</legend>
+                <legend>Setup from {setupSourceOf(config)}</legend>
                 {config && config.config.copy.length > 0 && (
                   <label className="checkbox">
                     <input

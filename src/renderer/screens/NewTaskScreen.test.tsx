@@ -1416,3 +1416,48 @@ describe('NewTaskScreen: from a dream', () => {
     );
   });
 });
+
+describe('NewTaskScreen: where the setup comes from', () => {
+  const pageCommands = {
+    setup: ['npm ci'],
+    run: null,
+    apm: null,
+  };
+
+  it.each([
+    [
+      'the project',
+      { page: { commands: pageCommands, defaults: pageCommands, waits: [] } },
+    ],
+    ['.shellie.yml', {}],
+    ["Shellie's defaults", { config: { ...config.config, found: false } }],
+  ])('the legend names %s', async (source, over) => {
+    installFakeApi({ 'repos:config': () => ({ ...config, ...over }) });
+    render(<NewTaskScreen />);
+    expect(await screen.findByText(`Setup from ${source}`)).toBeInTheDocument();
+  });
+
+  it('reads the setup again when the brain changed, so a page broken or repaired in a sync shows', async () => {
+    let unread = true;
+    const { emit } = installFakeApi({
+      'repos:config': () =>
+        unread
+          ? {
+              ...config,
+              fileError:
+                "Shellie could not read webshop's settings in the project. Setup commands must be a list.",
+              pageUnread: true as const,
+            }
+          : config,
+    });
+    render(<NewTaskScreen />);
+    expect(
+      await screen.findByText(/Setup commands must be a list/),
+    ).toBeInTheDocument();
+    unread = false;
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Setup commands must be a list/)).toBeNull(),
+    );
+  });
+});
