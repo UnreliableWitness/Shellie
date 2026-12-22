@@ -4,17 +4,13 @@
 # Runs on the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN). Never add an ANTHROPIC_API_KEY.
 name: Agents · implement
 on:
-  # the polls are a safety net; it also starts when triage finished (maybe a new agent:ready issue) and when a
-  # PR closed (merged or not: the one agent PR slot may be free). Not on the PR poller finishing: the PR
-  # poller starts on CI, which the implementer's PR starts, and the two must not start each other in a loop.
+  # the polls are a safety net. The other pollers start it (workflow_dispatch) when they made it worth a run:
+  # triage when an issue became agent:ready, the PR poller when an agent PR merged, closed or was parked for the
+  # owner (a slot may be free), and publish below after a PR opened. No workflow_run or pull_request_target:
+  # those started a run for every finished triage poll and every closed PR, nearly all of them for nothing.
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
-  workflow_run:
-    workflows: ['Agents · triage']
-    types: [completed]
-  pull_request_target:
-    types: [closed]
 
 permissions:
   contents: read
@@ -31,6 +27,10 @@ jobs:
     if: vars.AGENTS_MODE == 'implement' || vars.AGENTS_MODE == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # actions: write to start the board sync when pick changed labels (no agent runs on this machine)
+    permissions:
+      contents: read
+      actions: write
     outputs:
       issue: ${{ steps.pick.outputs.issue }}
     steps:
@@ -61,6 +61,11 @@ jobs:
           AGENTS_PROJECT_TOKEN_FILE: ${{ runner.temp }}/agents-project-token
           AGENTS_WORK: ${{ runner.temp }}/agents
         run: node tools/agents/implement.mjs pick
+      - name: Sync the board
+        if: steps.pick.outputs.board == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents-project.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
       - if: steps.pick.outputs.issue != ''
         uses: actions/upload-artifact@v7
         with:
@@ -152,3 +157,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run agents-implement.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
+      - name: Sync the board
+        if: always() && steps.publish.outputs.board == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run agents-project.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"

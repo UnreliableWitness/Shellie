@@ -1,7 +1,7 @@
 // A thin `gh api` wrapper for the agent scripts. The token is passed to gh's own environment only,
 // never put in process.env, so an agent started from the same process cannot inherit it.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 
 /**
  * The App token, handed over in a file the script reads and deletes at once, so it is never in an
@@ -16,13 +16,107 @@ export function readTokenFile(path) {
   return token;
 }
 
+/** Waits between tries of a GitHub call that failed on GitHub's side: about 2, 4 and 8 seconds. */
+export const RETRY_DELAYS_MS = [2000, 4000, 8000];
+
+/**
+ * Whether a failed gh call is GitHub being briefly unavailable, worth another try. A 503 and "No server is
+ * currently available" mean the request was refused before anything happened, so any call may be repeated.
+ * Other 5xx (500, 502, 504) may come after the write was done: only reads are repeated then, so a comment is
+ * never posted twice.
+ * @param {string} message the error's text (gh prints `gh: HTTP 503` on stderr)
+ * @param {boolean} write the call changes something (POST, PATCH, PUT, DELETE, a GraphQL mutation)
+ */
+export function isTransientGhError(message, write) {
+  const m = String(message ?? '');
+  if (/HTTP 503\b|No server is currently available/i.test(m)) return true;
+  return !write && /HTTP 5\d\d\b/.test(m);
+}
+
+/**
+ * Runs a gh call, trying again after a short wait while GitHub answers with a transient 5xx.
+ * @template T
+ * @param {() => Promise<T>} call
+ * @param {{ write: boolean, sleep?: (ms: number) => Promise<void>, delays?: number[] }} o
+ * @returns {Promise<T>}
+ */
+export async function withRetry(
+  call,
+  {
+    write,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    delays = RETRY_DELAYS_MS,
+  },
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call();
+    } catch (e) {
+      if (
+        attempt >= delays.length ||
+        !isTransientGhError(`${e?.message ?? ''}\n${e?.stderr ?? ''}`, write)
+      )
+        throw e;
+      console.log(
+        `GitHub was unavailable (${String(e?.message ?? e)
+          .split('\n')[0]
+          .slice(0, 200)}); trying again in ${delays[attempt] / 1000} s`,
+      );
+      await sleep(delays[attempt]);
+    }
+  }
+}
+
+/**
+ * Writes step outputs for the workflow (`key=value` lines in $GITHUB_OUTPUT); nothing outside Actions.
+ * @param {Record<string, string | number | boolean>} values
+ */
+export function setOutputs(values) {
+  const file = process.env.GITHUB_OUTPUT;
+  if (!file) return;
+  appendFileSync(
+    file,
+    Object.entries(values)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(''),
+  );
+}
+
+/** Labels whose arrival means the implementer may take an issue now: one is ready, or an agent PR stopped
+ * counting against the open-PR limit (parked for the owner, or merged). */
+const IMPLEMENT_LABELS = [
+  'agent:ready',
+  'agent:awaits-owner',
+  'agent:hold-merge',
+  'agent:merged',
+];
+
+/**
+ * Whether what a client changed is worth starting the implementer for.
+ * @param {{ labelsAdded: string[] }} changes
+ */
+export const startsImplement = (changes) =>
+  changes.labelsAdded.some((l) => IMPLEMENT_LABELS.includes(l));
+
+/** Calls that change what the project board shows (an issue's labels or state, an agent PR's labels). */
+const BOARD_CALLS = [
+  'addLabels',
+  'removeLabel',
+  'close',
+  'reopen',
+  'createIssue',
+  'mergePull',
+  'createPull',
+];
+
 /**
  * @param {string} repo owner/name
  * @param {string | undefined} token a GitHub App installation token; without one gh uses its own login (local dry runs)
+ * @param {{ exec?: typeof execFile, sleep?: (ms: number) => Promise<void> }} [deps] for tests
  */
-export function createGitHub(repo, token) {
+export function createGitHub(repo, token, { exec = execFile, sleep } = {}) {
   const env = token ? { ...process.env, GH_TOKEN: token } : process.env;
-  const api = (path, { method = 'GET', body, paginate = false } = {}) =>
+  const once = (path, { method = 'GET', body, paginate = false } = {}) =>
     new Promise((resolve, reject) => {
       const args = [
         'api',
@@ -32,7 +126,7 @@ export function createGitHub(repo, token) {
       ];
       if (paginate) args.push('--paginate', '--slurp');
       if (body !== undefined) args.push('--input', '-');
-      const child = execFile(
+      const child = exec(
         'gh',
         args,
         { env, maxBuffer: 64 * 1024 * 1024 },
@@ -44,16 +138,21 @@ export function createGitHub(repo, token) {
                 { stderr },
               ),
             );
-          resolve(stdout.trim() ? JSON.parse(stdout) : null);
+          resolve(String(stdout).trim() ? JSON.parse(String(stdout)) : null);
         },
       );
-      child.stdin?.end(body === undefined ? '' : JSON.stringify(body));
+      child?.stdin?.end(body === undefined ? '' : JSON.stringify(body));
+    });
+  const api = (path, o = {}) =>
+    withRetry(() => once(path, o), {
+      write: (o.method ?? 'GET') !== 'GET',
+      sleep,
     });
   const list = async (path) => (await api(path, { paginate: true })).flat();
   const r = `repos/${repo}`;
   const noPulls = (items) => items.filter((i) => !i.pull_request);
 
-  return {
+  const client = {
     listOpenIssues: async () =>
       noPulls(await list(`${r}/issues?state=open&per_page=100`)),
     listRecentIssues: async (days) =>
@@ -133,13 +232,18 @@ export function createGitHub(repo, token) {
         body: { sha, merge_method: 'squash' },
       }),
     jobLogTail: async (id) => {
-      const text = await new Promise((resolve, reject) =>
-        execFile(
-          'gh',
-          ['api', `${r}/actions/jobs/${id}/logs`],
-          { env, maxBuffer: 64 * 1024 * 1024 },
-          (err, stdout) => (err ? reject(err) : resolve(stdout)),
-        ),
+      const text = await withRetry(
+        () =>
+          new Promise((resolve, reject) =>
+            exec(
+              'gh',
+              ['api', `${r}/actions/jobs/${id}/logs`],
+              { env, maxBuffer: 64 * 1024 * 1024 },
+              (err, stdout, stderr) =>
+                err ? reject(Object.assign(err, { stderr })) : resolve(stdout),
+            ),
+          ),
+        { write: false, sleep },
       );
       return String(text)
         .split('\n')
@@ -177,4 +281,23 @@ export function createGitHub(repo, token) {
         body: { title, body, head, base: 'main', maintainer_can_modify: true },
       }),
   };
+
+  // what this client changed, so a poller can start the board sync only when it moved something
+  const changes = { board: false, labelsAdded: new Set() };
+  for (const name of BOARD_CALLS) {
+    const call = client[name];
+    client[name] = async (...args) => {
+      const result = await call(...args);
+      changes.board = true;
+      if (name === 'addLabels')
+        for (const l of args[1] ?? []) changes.labelsAdded.add(l);
+      return result;
+    };
+  }
+  /** @returns {{ board: boolean, labelsAdded: string[] }} */
+  client.changes = () => ({
+    board: changes.board,
+    labelsAdded: [...changes.labelsAdded],
+  });
+  return client;
 }

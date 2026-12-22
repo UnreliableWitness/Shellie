@@ -7,7 +7,7 @@ Agents triage GitHub issues, implement them as pull requests and review those PR
 | Triage (stage 1) | `agents-triage.yml` | reads new issues and either asks the reporter questions or posts a fix spec |
 | Implement (stage 2) | `agents-implement.yml` | takes one `agent:ready` issue (bugs first) and opens a PR with the fix |
 | PR (stages 2-3) | `agents-pr.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; tests a parked PR with the verifier; merges in `full` mode |
-| Notify (stage 3) | `agents-notify.yml` | every 30 min: tells the reporter which release has the fix |
+| Notify (stage 3) | `agents-notify.yml` | after CI on `main`, and twice a day (11:41 and 16:41 UTC): tells the reporter which release has the fix |
 | Nightly | `agents-nightly.yml` | once a night (03:27 UTC): files issues for problems in App Insights telemetry and for simpler code in the day's merges ([below](#the-nightly-agent)) |
 
 They run on the owner's **Claude subscription**, never on an API key, and only on free GitHub runners. Nothing they do costs money beyond the subscription.
@@ -58,12 +58,13 @@ Run a poller by hand: Actions › Agents · triage (or · implement, · PR, · n
 | Poller | Starts on |
 |---|---|
 | Triage | an issue opened, reopened or labelled, a comment on an issue (not the agents' own) |
-| Implement | triage finished; a PR closed (the one agent PR slot may be free) |
+| Implement | started by triage when an issue became `agent:ready`, and by the PR poller when an agent PR merged, closed or was parked for you (a slot may be free) |
 | PR | CI finished on any branch (a new or fixed agent PR, or `main`); a review or comment on a PR (not the agents' own) |
 | Notify | CI finished on `main` |
+| Project board | started by triage, implement, the PR poller and notify when they changed an issue's labels or state, or an agent PR's labels |
 | Nightly | only its schedule (and Run workflow) |
 
-The scripts ignore whatever does not concern them, so an extra start costs a minute of free runner time and no Claude usage. Every agent job checks out `main`, whatever the event, so a PR's own code never runs with the App token.
+The scripts ignore whatever does not concern them, so an extra start costs a minute of free runner time and no Claude usage. The pollers start each other with `gh workflow run` only after a change the other one acts on, not on every finished run (until 2026-12-22 every finished triage run started the implementer and every agent run started the board sync, about 700 board runs a day). A GitHub call that fails with a 503 or "No server is currently available" is tried again after 2, 4 and 8 seconds; other 5xx answers only for reads, since a write may have happened. A PR poll that could not handle a PR still handles the others, then ends red. Every agent job checks out `main`, whatever the event, so a PR's own code never runs with the App token.
 
 ## Labels
 
@@ -111,7 +112,7 @@ Every 15 minutes, after the review, the PR poller looks at each agent PR and doe
   - **you approved it** (an Approve review on that commit);
   - **the verifier passed it** for that commit (or for the commit it was carried over from), and everything it was held for can be cleared by the verifier;
   - **the waiting time ran out** (see below).
-  One merge per poll. Every merge by the verifier or the timer says why in a comment on the PR: "Merged: the verifier's checks passed on `<commit>`." or "Merged: nobody objected for 48 hours. The verifier's open question was: …".
+  One merge per poll. Every merge says why in the PR's status comment (edited in place, no new comment): "Merged: the verifier's checks passed on `<commit>`." or "Merged: nobody objected for 48 hours. The verifier's open question was: …".
 - **Asks you** otherwise (`agent:awaits-owner` and one comment per commit and set of reasons saying why: high risk, size, an owner-only file, your Request changes, or `implement` mode). While `main`'s CI is red or still running, a PR that could merge just waits.
 
 **What you can do on an agent PR:** comment (the fixer acts on it), **Request changes** (the text goes to the fixer, and nothing merges until your latest review is an Approve), **Approve** (lets the agents merge in `full` mode what only you may merge; never past a red `main` or `agent:hold-merge`), push commits yourself, or close it. When the fixer has given up (`agent:hold-merge`), taking that label off lets it start over with 3 new rounds. A fix that changed nothing is retried after an hour, not on the next poll.
@@ -164,7 +165,7 @@ The verifier is no Windows check, and a hostile change could in theory write its
 
 ## The project board
 
-The GitHub Project **"Shellie"** on the owner's account (created by the first sync, linked to the repo) shows every open issue as a card. `agents-project.yml` syncs it after every agent run and every 15 minutes:
+The GitHub Project **"Shellie"** on the owner's account (created by the first sync, linked to the repo) shows every open issue as a card. `agents-project.yml` syncs it when an agent changed labels or state, and every 15 minutes:
 
 | Column | When |
 |---|---|
