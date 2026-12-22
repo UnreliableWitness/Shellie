@@ -4,11 +4,14 @@ import {
   readNavWidth,
   readPrChoice,
   readPrefs,
+  NO_SPRINT_FILTER,
   readSprintChoice,
+  readSprintFilter,
   writeNavWidth,
   writePrChoice,
   writePref,
   writeSprintChoice,
+  writeSprintFilter,
 } from './uiPrefs';
 
 beforeEach(() => localStorage.clear());
@@ -94,6 +97,24 @@ describe('nav width (#160)', () => {
     } as unknown as Storage;
     expect(readNavWidth(broken)).toBe(240);
     expect(() => writeNavWidth(300, broken)).not.toThrow();
+  });
+});
+
+describe('sprint filter', () => {
+  it('is open until written, is kept per connection, and is forgotten when cleared', () => {
+    expect(readSprintFilter('c1')).toEqual(NO_SPRINT_FILTER);
+    const filter = { query: 'pay', state: 'Doing', assignee: 'Maxime' };
+    writeSprintFilter('c1', filter);
+    expect(readSprintFilter('c1')).toEqual(filter);
+    expect(readSprintFilter('c2')).toEqual(NO_SPRINT_FILTER);
+    writeSprintFilter('c1', NO_SPRINT_FILTER);
+    expect(localStorage.getItem('shellie.ui.sprintFilter.c1')).toBeNull();
+  });
+  it('treats bad values as open', () => {
+    for (const bad of ['{', '"x"', 'null', '{"state":5}']) {
+      localStorage.setItem('shellie.ui.sprintFilter.c1', bad);
+      expect(readSprintFilter('c1')).toEqual(NO_SPRINT_FILTER);
+    }
   });
 });
 

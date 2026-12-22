@@ -38,9 +38,13 @@ import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { taskStatusOf } from '../taskStatus';
 import {
+  NO_SPRINT_FILTER,
   readSprintChoice,
+  readSprintFilter,
   type SprintChoice,
+  type SprintFilter,
   writeSprintChoice,
+  writeSprintFilter,
 } from '../uiPrefs';
 import { itemKey, sameItem } from '../../shared/itemKey';
 import { hasSprints, type TrackerProvider } from '../../shared/trackers';
@@ -128,11 +132,7 @@ const rowKey = (provider: TrackerProvider, r: SprintRow) =>
 /** The assignee filter's value for items nobody is assigned to. */
 export const UNASSIGNED = '(unassigned)';
 
-/** What the header narrows the list to; an empty string leaves that part open. */
-export type RowFilter = { query: string; state: string; assignee: string };
-const NO_FILTER: RowFilter = { query: '', state: '', assignee: '' };
-
-const isFiltering = (f: RowFilter) =>
+const isFiltering = (f: SprintFilter) =>
   f.query.trim() !== '' || f.state !== '' || f.assignee !== '';
 
 /**
@@ -141,7 +141,7 @@ const isFiltering = (f: RowFilter) =>
  */
 export function filterRows(
   rows: SprintRow[],
-  filter: RowFilter,
+  filter: SprintFilter,
   provider: TrackerProvider,
 ): SprintRow[] {
   if (!isFiltering(filter)) return rows;
@@ -579,7 +579,7 @@ function Backlog({
   onClear,
   ...grid
 }: Parameters<typeof SprintGrid>[0] & {
-  filter: RowFilter;
+  filter: SprintFilter;
   onClear(): void;
 }) {
   return grid.rows.length === 0 ? (
@@ -633,7 +633,12 @@ function SprintPage({ connection }: { connection: Connection }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState(NO_FILTER);
+  /** Remembered per connection, like the picked sprint. */
+  const [filter, setFilter] = useState(() => readSprintFilter(connection.id));
+  useEffect(
+    () => writeSprintFilter(connection.id, filter),
+    [connection.id, filter],
+  );
   /** The sprint picked in the dropdown, with its team's name when it has one; null follows the current sprint. Remembered per connection (#165). */
   const [selected, setSelected] = useState<SprintChoice | null>(() =>
     readSprintChoice(connection.id),
@@ -770,9 +775,9 @@ function SprintPage({ connection }: { connection: Connection }) {
 
   const rows = load.status === 'ok' ? load.rows : [];
   const filtering = isFiltering(filter);
-  const narrow = (part: Partial<RowFilter>) =>
+  const narrow = (part: Partial<SprintFilter>) =>
     setFilter((f) => ({ ...f, ...part }));
-  const clearFilter = () => setFilter(NO_FILTER);
+  const clearFilter = () => setFilter(NO_SPRINT_FILTER);
   const parents = rows
     .filter((r) => r.hasChildren)
     .map((r) => rowKey(connection.provider, r));

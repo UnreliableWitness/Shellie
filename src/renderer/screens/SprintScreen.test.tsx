@@ -416,6 +416,36 @@ describe('Sprint page', () => {
     expect(titles(await grid())).toEqual(['1', '2', '4', '6']);
   });
 
+  it('remembers the filters when the page is opened again, until they are cleared', async () => {
+    fake();
+    const first = render(<Shell />);
+    await grid();
+    const box = () =>
+      screen.getByRole('searchbox', {
+        name: 'Filter work items by ID or text',
+      });
+    const state = () =>
+      screen.getByRole('combobox', { name: 'Filter by state' });
+    const assignee = () =>
+      screen.getByRole('combobox', { name: 'Filter by assignee' });
+    await userEvent.selectOptions(state(), 'Doing');
+    await userEvent.selectOptions(assignee(), 'Dries Hoebeke');
+    await userEvent.type(box(), 'store');
+    first.unmount();
+    const second = render(<Shell />);
+    expect(titles(await grid())).toEqual(['1', '5']);
+    expect(state()).toHaveValue('Doing');
+    expect(assignee()).toHaveValue('Dries Hoebeke');
+    expect(box()).toHaveValue('store');
+    await userEvent.type(box(), 'zzz');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Clear filters' }),
+    );
+    second.unmount();
+    render(<Shell />);
+    expect(titles(await grid())).toEqual(['1', '5', '2', '4']);
+  });
+
   it('Start creates the task with the first linked repo and its defaults, then opens setup', async () => {
     const { calls } = fake({
       'repos:config': () => ({
