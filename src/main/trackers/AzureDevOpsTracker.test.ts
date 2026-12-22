@@ -80,6 +80,15 @@ const table: [Part, string, keyof AdoClient, unknown[], unknown[]?][] = [
   ['items', 'pullRequests', 'itemPullRequests', ['P', 7, null], ['P', 7]],
   [
     'marks',
+    'taggedItems',
+    'taggedItems',
+    ['P', { all: ['a'], none: ['b'] }, ['7', 'web#3']],
+    ['P', { all: ['a'], none: ['b'] }, [7]],
+  ],
+  // Visibility is the project's on Azure DevOps: the repository does not reach the client.
+  ['repos', 'isPublic', 'projectIsPublic', ['P', 'web'], ['P']],
+  [
+    'marks',
     'staleBotClaims',
     'staleBotClaims',
     ['P', '2026-12-05T09:00:00Z', '2026-12-05T09:30:00Z'],

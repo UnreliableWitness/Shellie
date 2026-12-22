@@ -78,6 +78,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'keeperCandidates',
     'staleKeeperClaims',
     'markedItems',
+    'taggedItems',
     'prMarks',
     'prClaim',
     'prRelease',
@@ -89,7 +90,15 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'refsWithCreator',
   ],
   wiki: ['wikis', 'wikiPages', 'wikiPage', 'saveWikiPage'],
-  repos: ['probe', 'whoAmI', 'list', 'memberIds', 'myId', 'myTeams'],
+  repos: [
+    'probe',
+    'whoAmI',
+    'list',
+    'memberIds',
+    'myId',
+    'myTeams',
+    'isPublic',
+  ],
 };
 
 const methodsOfPart = TRACKER_PARTS;

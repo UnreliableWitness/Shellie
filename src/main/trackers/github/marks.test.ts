@@ -26,8 +26,9 @@ const ghIssue = (
 function make(
   rest: Record<string, FakeAnswer>,
   repos: string[] = ['web', 'api'],
+  route?: Parameters<typeof fakeGithub>[2],
 ) {
-  const gh = fakeGithub(rest);
+  const gh = fakeGithub(rest, undefined, route);
   const client = new GitHubClient(async () => 't', gh.fetch);
   const marks = githubMarks(client, {
     owner: 'acme',
@@ -742,5 +743,101 @@ describe('githubMarks ref marks', () => {
     expect([...repo.tags.values()]).toEqual([
       { commit: 'c0ffee', tagger: 'dries' },
     ]);
+  });
+});
+
+describe('githubMarks.taggedItems', () => {
+  const LOOK = {
+    all: ['triaged', 'size s'],
+    none: ['implementer-checked', 'implementer-asked'],
+    createdSince: '2026-12-05T09:00:00.000Z',
+  };
+  const tagged = (number: number, ...labels: string[]) =>
+    ghIssue('web', number, { labels: labels.map((name) => ({ name })) });
+
+  it('searches open issues with every label and without the others, oldest first', async () => {
+    const { marks, searches } = make({
+      'GET /search/issues': found([tagged(3, 'Triaged', 'size s')]),
+    });
+    expect(await marks.taggedItems('S', LOOK)).toEqual([
+      expect.objectContaining({
+        id: 3,
+        repo: 'web',
+        tags: ['Triaged', 'size s'],
+      }),
+    ]);
+    expect(searches()).toEqual([
+      {
+        q: 'is:issue is:open created:>=2026-12-05T09:00:00Z label:triaged label:"size s" -label:implementer-checked -label:implementer-asked repo:acme/web repo:acme/api',
+        sort: 'created',
+        order: 'asc',
+        page: '1',
+      },
+    ]);
+  });
+
+  it('drops an issue whose labels changed since the search', async () => {
+    const { marks } = make({
+      'GET /search/issues': found([
+        tagged(1, 'triaged', 'size s'),
+        tagged(2, 'triaged', 'size s', 'implementer-asked'),
+        tagged(3, 'triaged'),
+      ]),
+    });
+    expect((await marks.taggedItems('S', LOOK)).map((i) => i.id)).toEqual([1]);
+  });
+
+  it('matches whole labels only', async () => {
+    const { marks } = make({
+      'GET /search/issues': found([
+        tagged(1, 'triaged', 'size s', 'x-implementer-checked'),
+        tagged(2, 'not-triaged', 'size s'),
+      ]),
+    });
+    expect((await marks.taggedItems('S', LOOK)).map((i) => i.id)).toEqual([1]);
+  });
+
+  it('skips by key, so #3 of one repository does not hide #3 of another, and reads on for the rest', async () => {
+    const page = (from: number) =>
+      Array.from({ length: 100 }, (_, i) =>
+        tagged(from + i, 'triaged', 'size s'),
+      );
+    const skip = page(1).map((i) => `web#${i.number}`);
+    const second = found([
+      tagged(101, 'triaged', 'size s'),
+      ghIssue('api', 3, { labels: [{ name: 'triaged' }, { name: 'size s' }] }),
+    ]);
+    const { marks, searches } = make({}, undefined, (_method, path) =>
+      path.endsWith('&page=1') ? found(page(1)) : second,
+    );
+    const items = await marks.taggedItems('S', LOOK, skip);
+    expect(items.map((i) => `${i.repo}#${i.id}`).sort()).toEqual([
+      'api#3',
+      'web#101',
+    ]);
+    expect(searches().map((s) => s.page)).toEqual(['1', '2']);
+  });
+
+  it('gives at most 100', async () => {
+    const { marks, searches } = make(
+      {
+        'GET /search/issues': found(
+          Array.from({ length: 100 }, (_, i) =>
+            tagged(i + 1, 'triaged', 'size s'),
+          ),
+        ),
+      },
+      ['web'],
+    );
+    expect(await marks.taggedItems('S', LOOK)).toHaveLength(100);
+    expect(searches()).toHaveLength(1);
+  });
+
+  it('refuses a label that cannot be searched', async () => {
+    const { marks, calls } = make({});
+    await expect(
+      marks.taggedItems('S', { ...LOOK, none: ['a"b'] }),
+    ).rejects.toThrow('A label with a quote');
+    expect(calls).toEqual([]);
   });
 });

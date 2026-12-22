@@ -28,6 +28,8 @@ import {
 const BOT_LOOK = 20;
 /** How many marked items the week view reads, as on Azure DevOps. */
 const MARKED_MAX = 50;
+/** How many items with given labels one look gives, as on Azure DevOps. */
+const TAGGED_MAX = 100;
 /** How long a claim waits before its read-back: well over a round trip to GitHub (`MarksPart.claimSettleMs`). */
 export const CLAIM_SETTLE_MS = 3000;
 /** Search pages the keeper reads in one look: GitHub allows 30 searches a minute, shared by every bot. */
@@ -249,6 +251,28 @@ export function githubMarks(
         sort: 'updated',
         order: 'desc',
         want: MARKED_MAX,
+      });
+    },
+
+    async taggedItems(_place, o, skip) {
+      return searchBotItems(client, scope, {
+        terms: [
+          'is:open',
+          `created:>=${searchTime(o.createdSince)}`,
+          // One `label:` each, so that all of them must be there: a comma between them would take any.
+          ...o.all.map((t) => `label:${labelTerm(t)}`),
+          ...o.none.map((t) => `-label:${labelTerm(t)}`),
+        ],
+        sort: 'created',
+        order: 'asc',
+        // The search and the labels are two moments; a label may have landed or gone in between.
+        keep: both(
+          (i) =>
+            o.all.every((t) => hasTag(i.tags, t)) &&
+            !o.none.some((t) => hasTag(i.tags, t)),
+          notSkipped(skip),
+        ),
+        want: TAGGED_MAX,
       });
     },
 

@@ -36,6 +36,8 @@ export class AzureDevOpsTracker implements Tracker {
         client.keeperCandidates(place, since, skip && placeIds(skip), tags),
       staleKeeperClaims: (...a) => client.staleKeeperClaims(...a),
       markedItems: (...a) => client.markedItems(...a),
+      taggedItems: (place, o, skip) =>
+        client.taggedItems(place, o, skip && placeIds(skip)),
       ...azurePrLock(client),
       createRef: (...a) => client.createRef(...a),
       deleteRef: (...a) => client.deleteRef(...a),

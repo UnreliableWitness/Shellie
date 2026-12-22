@@ -314,6 +314,15 @@ export interface MarksPart {
   /** Items carrying any of `tags`, changed since `since`. */
   markedItems(place: string, tags: string[], since: string): Promise<BotItem[]>;
   /**
+   * Open items that carry every tag of `all` and none of `none`, created since `createdSince`: oldest first, at
+   * most 100.
+   */
+  taggedItems(
+    place: string,
+    o: { all: string[]; none: string[]; createdSince: string },
+    skip?: string[],
+  ): Promise<BotItem[]>;
+  /**
    * The bots' claims and marks on a pull request: `botId`'s, or every bot's for null. Claims come in the order they
    * rank: of those that are not stale, the first holds the version (`prState`).
    */
@@ -456,6 +465,11 @@ export interface ReposPart {
     }[]
   >;
   memberIds(place: string): Promise<string[]>;
+  /**
+   * Whether anyone can see the repository, and so put work in front of a bot: on Azure DevOps the project of
+   * `place` decides, on GitHub the repository itself. Null when the tracker does not say.
+   */
+  isPublic(place: string, repo: string): Promise<boolean | null>;
   /** The id of the signed-in user, as pull requests name their people. */
   myId(): Promise<string>;
   /** My teams in a place; an id is what `pulls.active` takes as a reviewer. */

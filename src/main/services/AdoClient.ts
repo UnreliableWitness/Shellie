@@ -119,6 +119,8 @@ const BOT_FIELDS = [
 ];
 /** How many items a bot looks at in one go. */
 const BOT_LOOK = 20;
+/** How many items with given tags are read in one go. */
+const TAGGED_MAX = 100;
 const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
 
 /** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
@@ -157,6 +159,20 @@ export function buildBotLookWiql(
     .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
     .join(' AND ');
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${skipped} ORDER BY [System.CreatedDate] ASC`;
+}
+
+/** Open work items that carry every tag of `all` and none of `none`, oldest first. */
+function buildTaggedWiql(
+  o: { all: string[]; none: string[]; createdSince: string },
+  excludeIds: number[],
+): string {
+  const tags = [
+    ...o.all.map((t) => `[System.Tags] CONTAINS ${wiqlString(t)}`),
+    ...o.none.map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`),
+  ]
+    .map((t) => ` AND ${t}`)
+    .join('');
+  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(o.createdSince)}${tags}${idsLeftOut(excludeIds)} ORDER BY [System.CreatedDate] ASC`;
 }
 
 /** Open work items a computer is working on, the longest untouched first. */
@@ -424,6 +440,16 @@ export class AdoClient {
       `/_apis/projects/${encodeURIComponent(project)}?${API}`,
     );
     return who;
+  }
+
+  /** Whether anyone can see the project; null when the answer does not say. */
+  async projectIsPublic(project: string): Promise<boolean | null> {
+    const data = await this.request<{ visibility?: unknown }>(
+      `/_apis/projects/${encodeURIComponent(project)}?${API}`,
+    );
+    return typeof data.visibility === 'string'
+      ? data.visibility === 'public'
+      : null;
   }
 
   /** The user the token belongs to, without checking any project. */
@@ -956,6 +982,25 @@ export class AdoClient {
         !hasTag(i.tags, tags.done) &&
         !hasTag(i.tags, tags.claim) &&
         !hasTag(i.tags, tags.failed),
+    );
+  }
+
+  /** Open items of the project with every tag of `all` and none of `none`: oldest first, at most 100. */
+  async taggedItems(
+    project: string,
+    o: { all: string[]; none: string[]; createdSince: string },
+    excludeIds: number[] = [],
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(project, buildTaggedWiql(o, excludeIds), {
+      timePrecision: true,
+      top: TAGGED_MAX,
+    });
+    const items = await this.botItems(project, ids.slice(0, TAGGED_MAX));
+    // The query and the read are two moments; a tag may have landed or gone in between.
+    return items.filter(
+      (i) =>
+        o.all.every((t) => hasTag(i.tags, t)) &&
+        !o.none.some((t) => hasTag(i.tags, t)),
     );
   }
 
