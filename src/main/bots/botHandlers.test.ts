@@ -1,6 +1,6 @@
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
-import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
+import { NEWER_CHECKED, NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { mergedMark } from '../../shared/botWiki';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -85,6 +85,7 @@ const fakeScheduler = () => {
     /** Why a bot is held, by its id; the others are not. */
     held: {} as Record<string, ReturnType<Bots['holdOfBot']>>,
     forgotten: [] as Parameters<Bots['forget']>[2][],
+    leftForTry: [] as Parameters<Bots['leaveForTry']>[2][],
     dropped: [] as string[],
     stopped: 0,
     tries: [] as {
@@ -127,6 +128,13 @@ const fakeScheduler = () => {
       target: Parameters<Bots['forget']>[2],
     ) => {
       s.forgotten.push(target);
+    },
+    leaveForTry: (
+      _project: string,
+      _botId: string,
+      target: Parameters<Bots['leaveForTry']>[2],
+    ) => {
+      s.leftForTry.push(target);
     },
     busy: () => s.busy,
     alone: async <T>(
@@ -2771,6 +2779,55 @@ describe('the Brain keeper on the screens', () => {
       await expect(retry()).rejects.toThrow(NEWER_GOING);
     },
   );
+
+  it('Try again for a person’s try takes the marks off and starts no look', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    ado.retag(23, 'triaged; implementer-clear');
+    await store.itemFailed(P, 23);
+    await h()['bot:retry'](P, 23, 'implementer', null, true);
+    expect(ado.tags(23)).toEqual(['triaged']);
+    expect(store.itemFailures(P, 23)).toBeNull();
+    expect(scheduler.s.leftForTry).toEqual([{ itemId: 23, repo: null }]);
+    expect(scheduler.s.forgotten).toEqual([]);
+    expect(scheduler.s.looked).toEqual([]);
+  });
+
+  it('an older check says that a newer run looked at the item again', async () => {
+    await h()['bot:add'](P, 'implementer');
+    const implement = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: [],
+      approach: null,
+      questions: [],
+      round: 1,
+      asked: true,
+    };
+    const add = (id: string, over: Partial<BotRun> = {}) =>
+      store.start(
+        P,
+        run({
+          id,
+          botId: 'implementer',
+          kind: 'implementer',
+          itemId: 23,
+          implement,
+          ...over,
+        }),
+      );
+    const newer = async (id: string) => (await h()['bot:run'](P, id))?.newer;
+    await add('old');
+    await add('other', { itemId: 24 });
+    await add('failed', { outcome: 'failed', implement: undefined });
+    await add('going', { outcome: 'running', implement: undefined });
+    // None of these came to anything on this item.
+    expect(await newer('old')).toBeUndefined();
+    await add('new', { outcome: 'tried', posted: false });
+    expect(await newer('old')).toBe(NEWER_CHECKED);
+    expect(await newer('new')).toBeUndefined();
+    expect(await newer('other')).toBeUndefined();
+  });
 
   it('Try again is still refused on an item Triage handled', async () => {
     ado.add(23);

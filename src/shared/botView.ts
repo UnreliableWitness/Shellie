@@ -348,7 +348,10 @@ export type BotRunLog = {
 };
 
 export type BotRunView = {
-  /** On a failed run whose target a newer run has or had (`newerRun`): why it cannot be tried again. */
+  /**
+   * On a failed run whose target a newer run has or had (`newerRun`), and on an Implementer's whose item was checked
+   * again since: why it cannot be tried again.
+   */
   newer?: string;
   /** There when an earlier run of the Implementer, on this computer, asked something on the item. */
   askedBefore?: true;

@@ -1922,6 +1922,8 @@ export type Channels = {
       itemId: number,
       botId?: string,
       repo?: string | null,
+      /** The Implementer's: a person's try of the item follows, so its look leaves it alone. */
+      forTry?: boolean,
     ];
     result: void;
   };

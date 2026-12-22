@@ -17,14 +17,14 @@ import {
 } from './botWords';
 import { useBotActions } from './useBotActions';
 
-type Shown = Pick<BotRunView, 'run' | 'askedBefore'>;
+type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer'>;
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
 export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
 /** What the check came to, in a sentence; null for questions that are not on the item. */
-function why({ run, askedBefore }: Shown): string | null {
+function why({ run, askedBefore, newer }: Shown): string | null {
   switch (run.implement?.result) {
     case 'clear':
       return 'It is clear. Building it comes with the next release.';
@@ -39,7 +39,8 @@ function why({ run, askedBefore }: Shown): string | null {
     default:
       return wouldAsk(run)
         ? null
-        : 'Waiting for a reply on the item. When someone answers, I read the whole item again.';
+        : (newer ??
+            'Waiting for a reply on the item. When someone answers, I read the whole item again.');
   }
 }
 
@@ -233,11 +234,20 @@ function ItemTags({
   );
 }
 
-/** Where Try again is offered; questions that wait to be posted have a button of their own. */
-const canTryAgain = ({ run, newer }: BotRunView): boolean =>
-  run.outcome === 'failed'
-    ? !newer
-    : run.implement !== undefined && !run.draft && !wouldAsk(run);
+/** Whether the questions of the run are on the item. */
+const hasAsked = (run: BotRunDetail): boolean =>
+  run.implement !== undefined && implementSaid(run) === 'Asked';
+
+/**
+ * Where Try again is offered. Questions that wait to be posted have a button of their own, and those a person's pick
+ * led to wait for a reply, which wakes the bot.
+ */
+const canTryAgain = ({ run, newer }: BotRunView): boolean => {
+  if (newer) return false;
+  if (run.outcome === 'failed') return true;
+  if (!run.implement || run.draft || wouldAsk(run)) return false;
+  return !(run.implement.picked && hasAsked(run));
+};
 
 /** One run of the Implementer: its outcome first, then what it found, with the item and the figures beside it. */
 export function ImplementResult({
@@ -270,6 +280,16 @@ export function ImplementResult({
     void again.run(async () => {
       // The look would not take an item only a person picked, so it is given to the bot as it was then.
       if (said?.picked) {
+        // The marks of the check are on the item, and with them the try would be refused.
+        if (run.outcome === 'posted')
+          await api().invoke(
+            'bot:retry',
+            project,
+            run.itemId,
+            run.botId,
+            repo,
+            true,
+          );
         await api().invoke(
           'bot:try',
           project,
@@ -331,7 +351,8 @@ export function ImplementResult({
         }
       />
       <div className="page-body bots-body">
-        {newer && <p className="muted small">{newer}</p>}
+        {/* Questions that were asked say it where they would say that they wait. */}
+        {newer && !hasAsked(run) && <p className="muted small">{newer}</p>}
         <Refused why={again.error} />
         <p className="muted small bot-where">
           {[
@@ -350,7 +371,11 @@ export function ImplementResult({
             .filter(Boolean)
             .join(' · ')}
         </p>
-        <ImplementOutcome run={run} askedBefore={view.askedBefore}>
+        <ImplementOutcome
+          run={run}
+          askedBefore={view.askedBefore}
+          newer={newer}
+        >
           {isPostable(run) && (
             <div className="actions">
               <button

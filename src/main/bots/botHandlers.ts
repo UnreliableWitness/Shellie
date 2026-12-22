@@ -8,7 +8,7 @@ import {
 } from '../../shared/botFix';
 import { STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
-import { NEWER_GOING, newerRun } from '../../shared/botRetry';
+import { NEWER_CHECKED, NEWER_GOING, newerRun } from '../../shared/botRetry';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
@@ -1093,6 +1093,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     newerRun(runs, { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
+  /** Whether a later run of the same bot came to something on the run's item. The store has the newest first. */
+  const checkedSince = (project: string, run: BotRun): boolean => {
+    const key = (r: BotRun) =>
+      jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+    const runs = d.store.runs(project);
+    return runs
+      .slice(
+        0,
+        runs.findIndex((r) => r.id === run.id),
+      )
+      .some((r) => r.implement && r.botId === run.botId && key(r) === key(run));
+  };
+
   /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
   /** The keeper's record in the project's brain; null without a brain, or when this Shellie cannot read it. */
   const keeperFileOf = async (project: string): Promise<KeeperFile | null> => {
@@ -1119,6 +1132,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     target: { itemId: number; repo: string | null },
     botId: unknown,
+    forTry: boolean,
   ): Promise<void> => {
     const { itemId, repo } = target;
     const c = connectionOf(project);
@@ -1157,6 +1171,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return again();
     }
     const tags = await tagsOfBot(project, botId);
+    const tryFollows = forTry && tags === IMPLEMENTER_TAGS;
+    // Before the marks come off, or a look could find the item in between.
+    if (tryFollows) d.bots()?.leaveForTry(project, 'implementer', target);
     const item = await t.items.forBot(c.project, itemId, repo);
     // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
     const fresh =
@@ -1174,7 +1191,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (r === 'moved')
         throw new Error('The item changed just now; try again');
     }
-    await again();
+    if (!tryFollows) return again();
+    await d.store.clearItem(project, target);
+    d.changed();
   };
 
   const handlers: BotHandlers = {
@@ -2137,7 +2156,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               itemId: run.itemId,
               repo: run.repo ?? null,
             })
-          : null;
+          : run.implement && checkedSince(project, run)
+            ? NEWER_CHECKED
+            : null;
       const askedBefore =
         run.implement !== undefined &&
         postedHere(
@@ -2237,7 +2258,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:retry': async (project, itemId, botId, repoOf) => {
+    'bot:retry': async (project, itemId, botId, repoOf, forTry) => {
       // A build's number is one of the whole project's.
       const repo =
         typeof repoOf === 'string' && repoOf !== '' && !isBuildKey(itemId)
@@ -2261,7 +2282,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (retrying.has(key)) throw new Error(NEWER_GOING);
       retrying.add(key);
       try {
-        await giveBack(project, target, botId);
+        await giveBack(project, target, botId, forTry === true);
       } finally {
         retrying.delete(key);
       }

@@ -2,7 +2,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderGaveUp } from '../../../shared/botImplement';
-import { NEWER_DONE, NEWER_GOING } from '../../../shared/botRetry';
+import {
+  NEWER_CHECKED,
+  NEWER_DONE,
+  NEWER_GOING,
+} from '../../../shared/botRetry';
 import type {
   BotRunDetail,
   BotRunView,
@@ -413,6 +417,74 @@ describe('Try again', () => {
       }),
     );
   });
+
+  it.each([
+    ['clear', 'clear'],
+    ['left to a person', 'gave-up'],
+  ] as const)(
+    'of a picked item that was posted takes the marks off, then starts the try: %s',
+    async (_name, result) => {
+      const api = await open(
+        implementRun({ ...nothing, result, picked: true }),
+        {
+          'bot:retry': () => undefined,
+          'bot:try': () => ({ queued: false }),
+        },
+      );
+      await click('Try again');
+      await waitFor(() =>
+        expect(useStore.getState().screen).toMatchObject({ kind: 'bot-try' }),
+      );
+      expect(
+        api.calls.filter((c) => ['bot:retry', 'bot:try'].includes(c.channel)),
+      ).toEqual([
+        {
+          channel: 'bot:retry',
+          args: [P, 1423, 'implementer', null, true],
+        },
+        {
+          channel: 'bot:try',
+          args: [P, 'implementer', 1423, undefined, null],
+        },
+      ]);
+    },
+  );
+
+  it('of a picked item starts no try when the marks cannot come off', async () => {
+    const reason = 'The item changed just now; try again';
+    const api = await open(
+      implementRun({ ...nothing, result: 'clear', picked: true }),
+      {
+        'bot:retry': () => {
+          throw new Error(reason);
+        },
+      },
+    );
+    await click('Try again');
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+    expect(callsOf(api, 'bot:try')).toEqual([]);
+    expect(useStore.getState().screen).toMatchObject({ kind: 'bot-run' });
+  });
+
+  it('is not there while a picked item waits for a reply: that wakes the bot', async () => {
+    await open(implementRun({ picked: true }));
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it.each([
+    ['asked', implementRun()],
+    ['clear', implementRun({ ...nothing, result: 'clear' })],
+  ])(
+    'is not there when a newer run looked again, and the page says so once: %s',
+    async (_name, run) => {
+      await open(run, {}, { newer: NEWER_CHECKED });
+      expect(
+        screen.getByText('A newer run looked at this item again.'),
+      ).toBeVisible();
+      expect(screen.queryByText(/Waiting for a reply/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    },
+  );
 
   it('that is refused says why, and can be pressed again', async () => {
     await open(implementRun(), {

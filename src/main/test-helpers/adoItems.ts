@@ -210,12 +210,14 @@ export function adoItems(
         );
       else if (query.includes("[System.Tags] CONTAINS 'triaging'"))
         found = found.filter((i) => open(i) && tagsOf(i).includes('triaging'));
-      else
+      else {
+        found = found.filter((i) => !excluded.has(i.id));
         found.sort((a, b) =>
           String(b.fields['System.ChangedDate']).localeCompare(
             String(a.fields['System.ChangedDate']),
           ),
         );
+      }
       return { body: { workItems: found.map((i) => ({ id: i.id })) } };
     }),
   );
