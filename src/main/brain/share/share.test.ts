@@ -578,6 +578,13 @@ describe('shareBrain to a GitHub project', () => {
   beforeEach(() => {
     asked = [];
   });
+  /** Takes the local server as a repo of the person's own. */
+  const localRepo = (url: string) => ({
+    remoteUrl: url,
+    host: 'github.com',
+    owner: 'acme',
+    name: 'brain',
+  });
 
   it('makes the repo, records the project as its home, and gives a link with the address', async () => {
     const r = await share(onGithub());
@@ -608,6 +615,46 @@ describe('shareBrain to a GitHub project', () => {
       project: 'Webshop',
       board: 3,
     });
+  });
+
+  const boardOnServer = async () =>
+    JSON.parse(await onServer(['show', 'main:brain/origin.json'])).board;
+
+  it("writes the project's board for the company home too", async () => {
+    await shareBrain(onGithub(), {
+      brainId: 'a',
+      home: 'company',
+      repoName: 'Acme brain',
+    });
+    expect(asked).toEqual([]);
+    expect(await boardOnServer()).toBe(3);
+  });
+
+  it("writes the project's board for a repo the person made too", async () => {
+    await shareBrain(onGithub({ parseRepo: localRepo }), {
+      brainId: 'a',
+      home: 'repo',
+      repoName: '',
+      repoUrl: remoteUrl,
+    });
+    expect(asked).toEqual([]);
+    expect(await boardOnServer()).toBe(3);
+  });
+
+  it('shares to another home without a board when the project cannot be read', async () => {
+    const broken = onGithub({
+      github: () => {
+        throw new Error('This GitHub project needs to be connected again.');
+      },
+    });
+    await expect(
+      shareBrain(broken, {
+        brainId: 'a',
+        home: 'company',
+        repoName: 'Acme brain',
+      }),
+    ).resolves.toMatchObject({ status: 'shared' });
+    expect(await boardOnServer()).toBeUndefined();
   });
 
   it('writes no board for a project without one', async () => {

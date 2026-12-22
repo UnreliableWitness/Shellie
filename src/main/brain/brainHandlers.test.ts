@@ -16,6 +16,7 @@ import type {
 } from '../../shared/brain';
 import type { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
+import { BUSY } from './share/share';
 import { findingKey } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
@@ -3331,6 +3332,103 @@ describe('brain handlers', () => {
     expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
       ['brain.share', { home: 'customer', outcome: 'cannotCreate' }],
     ]);
+  });
+
+  /** The handlers for a GitHub project whose GitHub answers as `rest` does. */
+  const onGithub = (
+    rest: (method: string, at: string) => Promise<unknown>,
+    over: Partial<BrainHandlerDeps> = {},
+  ) =>
+    createBrainHandlers({
+      ...deps,
+      connections: {
+        ...deps.connections,
+        get: () => ({
+          organizationUrl: 'https://github.com/acme',
+          project: 'Roadmap',
+          user: null,
+          provider: 'github',
+        }),
+      },
+      githubProject: () => ({
+        client: { rest } as unknown as GitHubClient,
+        scope: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: {
+            number: 7,
+            id: 'b',
+            title: 'Roadmap',
+            statusFieldId: null,
+            iterationFieldId: null,
+          },
+          repos: async () => [],
+        },
+      }),
+      ...over,
+    });
+
+  it("writes the project's board into origin.json through brain:share", async () => {
+    const server = path.join(userData, 'server.git');
+    await git.run(userData, ['init', '-q', '--bare', '-b', 'main', server]);
+    h = onGithub(async (method) =>
+      method === 'POST' ? { private: true, clone_url: server } : {},
+    );
+    const v = await h['brain:create'](NEW);
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'customer',
+        repoName: 'Acme brain',
+      }),
+    ).resolves.toMatchObject({ status: 'shared' });
+    expect(
+      JSON.parse(
+        await fs.readFile(path.join(v.path, 'brain', 'origin.json'), 'utf8'),
+      ),
+    ).toMatchObject({ board: 7 });
+  });
+
+  it('has telemetry know both forms of the repo name before a share can fail with them', async () => {
+    let known: string[] = [];
+    h = onGithub(async () => {
+      known = [...remembered];
+      throw new TrackerError('conflict', 'name already exists', 422);
+    });
+    const v = await h['brain:create'](NEW);
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'customer',
+        repoName: ' Contoso Webshop brain ',
+      }),
+    ).rejects.toThrow('Contoso-Webshop-brain already exists');
+    expect(known).toEqual(
+      expect.arrayContaining([
+        'Contoso Webshop brain',
+        'Contoso-Webshop-brain',
+      ]),
+    );
+  });
+
+  it('has telemetry know the owner and name of a pasted repo address before a share can fail with them', async () => {
+    h = createBrainHandlers({
+      ...deps,
+      runner: { ...deps.runner, running: () => true },
+    });
+    const v = await h['brain:create'](NEW);
+    await expect(
+      h['brain:share']({
+        brainId: v.id,
+        home: 'repo',
+        repoName: '',
+        repoUrl: 'git@github.com:contoso-team/secret-brain.git',
+      }),
+    ).rejects.toThrow(BUSY);
+    expect(remembered).toEqual(
+      expect.arrayContaining(['contoso-team', 'secret-brain']),
+    );
+    expect(remembered).not.toContain('');
   });
 
   it.each([

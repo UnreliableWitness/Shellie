@@ -5,6 +5,7 @@ import {
   alreadyShared,
   homeLabel,
   isFolderHome,
+  isGithubUrl,
   isJoinLink,
   isKeeper,
   joinLink,
@@ -89,6 +90,16 @@ describe('the join link of a shared brain', () => {
     const s = sharing(home, at, address);
     expect(linkOf(s)).toBe(link);
     expect(sharedOnGithub(s)).toBe(onGithub);
+  });
+});
+
+describe('isGithubUrl', () => {
+  it('takes only https addresses of github.com itself', () => {
+    expect(isGithubUrl('https://github.com/acme')).toBe(true);
+    expect(isGithubUrl('HTTPS://GitHub.com/login/device')).toBe(true);
+    expect(isGithubUrl('http://github.com/acme')).toBe(false);
+    expect(isGithubUrl('https://github.com.evil.example/x')).toBe(false);
+    expect(isGithubUrl('https://dev.azure.com/acme')).toBe(false);
   });
 });
 

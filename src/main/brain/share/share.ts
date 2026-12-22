@@ -196,6 +196,21 @@ const lastSyncDone = (
 };
 
 /**
+ * A GitHub connection's board number, for origin.json; null when it has none, or cannot be read: a share to another
+ * home needs nothing else from the project, and must not stop on it.
+ */
+function boardOf(
+  d: Pick<ShareDeps, 'github'>,
+  connectionId: string,
+): number | null {
+  try {
+    return d.github?.(connectionId).board ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Whether changes /sync has not seen must go through one before the share: then a `/sync` is queued, or waits already.
  * Null when there are none. With `afterSync` nothing is queued: a second paid /sync is the person's to ask for.
  */
@@ -308,6 +323,8 @@ export async function shareBrain(
         };
   const installId = await d.installId();
   const person = connection.user ?? 'Shellie';
+  // The project's board, whichever home the brain gets: it says which project the brain is of.
+  const board = azureOnly(connection) ? null : boardOf(d, b.connectionId);
 
   if (!own) step('creating');
   let repo: { id: string; remoteUrl: string };
@@ -366,9 +383,7 @@ export async function shareBrain(
               name: b.name,
               keeper: { installId, name: person },
               sharedAt: now.toISOString(),
-              ...(github && github.board !== null
-                ? { board: github.board }
-                : {}),
+              ...(board === null ? {} : { board }),
             },
             { scanned, now },
           );

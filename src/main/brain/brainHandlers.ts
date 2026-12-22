@@ -94,9 +94,11 @@ import { gitDirOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
   linkOf,
+  parseRepoUrl,
   SCRUB_AGAIN,
   type FolderShareResult,
 } from '../../shared/brainShare';
+import { githubRepoName } from '../../shared/githubRepoName';
 import type { Platform } from '../platform/Platform';
 import { joinBrainFromFolder } from './share/folder/joinFromFolder';
 import { MARKER_MS, type MarkerReads } from './share/folder/markers';
@@ -2339,6 +2341,18 @@ export function createBrainHandlers(
       let outcome: ShareResult['status'] | 'failed' = 'failed';
       try {
         live(input.brainId);
+        // A share that fails names the repo in its message, which telemetry gets: these are redacted from it. The
+        // name as typed and as GitHub spells it, and whose repo a pasted address names (git says both).
+        const pasted =
+          input.home === 'repo' ? parseRepoUrl(input.repoUrl ?? '') : null;
+        d.remember(
+          [
+            input.repoName.trim(),
+            githubRepoName(input.repoName),
+            pasted?.owner,
+            pasted?.name,
+          ].filter((v): v is string => !!v),
+        );
         const r = await shareBrain(shareDeps, input);
         outcome = r.status;
         changed(input.brainId);

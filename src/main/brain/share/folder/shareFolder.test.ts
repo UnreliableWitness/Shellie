@@ -155,6 +155,26 @@ describe('shareBrainToFolder', () => {
     expect((await git.run(dir, ['status', '--porcelain'])).trim()).toBe('');
   });
 
+  it('writes no board for a GitHub project: a folder home is as it was', async () => {
+    const connections: typeof anna.deps.connections = {
+      ...anna.deps.connections,
+      get: (id) => ({
+        ...anna.deps.connections.get(id),
+        provider: 'github' as const,
+      }),
+    };
+    const deps = {
+      ...anna.deps,
+      connections,
+      github: () => ({
+        board: 3,
+        create: () => Promise.reject(new Error('no repo for a folder')),
+      }),
+    };
+    await expect(share(deps)).resolves.toMatchObject({ status: 'shared' });
+    expect(await readOrigin(dir)).not.toHaveProperty('board');
+  });
+
   it('keeps and says that nothing syncs the folder', async () => {
     const asked: string[] = [];
     const r = await share({

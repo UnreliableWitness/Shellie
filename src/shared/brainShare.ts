@@ -355,10 +355,13 @@ export function parseRepoUrl(text: string): RepoAddress | null {
 export const repoJoinLink = (remoteUrl: string): string =>
   `${JOIN_PREFIX}url=${encodeURIComponent(remoteUrl)}`;
 
+/** An https address on github.com itself. */
+export const isGithubUrl = (url: string): boolean =>
+  /^https:\/\/github\.com\//i.test(url);
+
 /** Whether the brain lives with a GitHub project: its `customer` home, on github.com rather than Azure DevOps. */
 export const sharedOnGithub = (s: BrainSharing): boolean =>
-  s.home === 'customer' &&
-  /^https:\/\/github\.com\//i.test(s.homeOrganizationUrl);
+  s.home === 'customer' && isGithubUrl(s.homeOrganizationUrl);
 
 /**
  * The join link of a shared brain, whatever its home: by address for a repo of the person's own and for GitHub, which
