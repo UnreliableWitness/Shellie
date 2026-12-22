@@ -86,29 +86,32 @@ describe('BotStore', () => {
     });
     expect(s.bySession('ses_x')).toBeNull();
   });
-  it('keeps what an Implementer’s check came to, across a restart', async () => {
-    const implement = {
-      result: 'asked' as const,
-      criteria: [{ text: 'The total is right', from: 'the item' }],
-      repositories: ['web'],
-      approach: null,
-      questions: [
-        { question: 'With VAT?', why: 'Two totals', otherwise: 'Without' },
-      ],
-      round: 1,
-      asked: true,
-    };
-    const s = await open();
-    await s.start(
-      'p1',
-      run('r1', { botId: 'implementer', kind: 'implementer' }),
-    );
-    await s.finish('p1', 'r1', { implement });
-    expect((await open()).run('p1', 'r1')).toMatchObject({
-      kind: 'implementer',
-      implement,
-    });
-  });
+  it.each(['asked', 'person'] as const)(
+    'keeps that an Implementer’s check came to %s, across a restart',
+    async (result) => {
+      const implement = {
+        result,
+        criteria: [{ text: 'The total is right', from: 'the item' }],
+        repositories: ['web'],
+        approach: null,
+        questions: [
+          { question: 'With VAT?', why: 'Two totals', otherwise: 'Without' },
+        ],
+        round: 1,
+        asked: true,
+      };
+      const s = await open();
+      await s.start(
+        'p1',
+        run('r1', { botId: 'implementer', kind: 'implementer' }),
+      );
+      await s.finish('p1', 'r1', { implement });
+      expect((await open()).run('p1', 'r1')).toMatchObject({
+        kind: 'implementer',
+        implement,
+      });
+    },
+  );
   it('tells its listeners', async () => {
     const s = await open();
     let n = 0;

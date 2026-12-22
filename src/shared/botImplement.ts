@@ -94,8 +94,11 @@ export const CLEAR_LIMITS = {
 
 /** What the check of an item found, after Shellie checked the agent's report against what it could really read. */
 export type ClearReport = {
-  /** `feature`: it asks for something new. `too-big`: larger or riskier than the bot takes on. */
-  verdict: 'clear' | 'unclear' | 'feature' | 'too-big';
+  /**
+   * `feature`: it asks for something new. `too-big`: larger or riskier than the bot takes on. `person`: somebody
+   * answered that a person does it.
+   */
+  verdict: 'clear' | 'unclear' | 'feature' | 'too-big' | 'person';
   /** What "done" means; `from` says in words where that stands. */
   criteria: { text: string; from: string }[];
   /** The repositories to change, the task's home first. */
@@ -109,7 +112,7 @@ export type ClearReport = {
 
 /** What an Implementer's run came to on one item. */
 export type ImplementResult = {
-  result: 'clear' | 'asked' | 'feature' | 'too-big' | 'gave-up';
+  result: 'clear' | 'asked' | 'feature' | 'too-big' | 'person' | 'gave-up';
   criteria: { text: string; from: string }[];
   repositories: string[];
   approach: string | null;

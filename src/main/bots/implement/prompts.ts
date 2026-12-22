@@ -49,9 +49,16 @@ export function clearPrompt(o: {
 You asked about this item before: the comments that end with \`${IMPLEMENTER_SIGNATURE}\`. Read them with the replies after them.
 
 - Take an answer as given, also when you would have chosen otherwise.
-- When somebody answered that they do not know or do not mind, build what that question named for that case. It is settled, and it comes from a comment.
+- When somebody answered that they do not know or do not mind, go with what that question named for that case. It is settled, and it comes from a comment.
+- When somebody answered that a person does this item, or that you should not build it, the verdict is \`person\`.
+- When somebody answered that you should build it although it is too big, it is no longer \`too-big\`. When they answered with a smaller scope, check that scope.
 - Ask only what is still open. Never ask a settled question again in other words.
 `
+      : '';
+  // Only an answer can leave the item to a person, so the first round does not hear of it.
+  const person =
+    o.round > 0
+      ? '- `person`: somebody answered that this is not for you to build.\n'
       : '';
   return `You are the Implementer bot of a software project. Before a work item is built, you check that it is clear what to build. You build nothing now.
 
@@ -72,7 +79,7 @@ ${READ_ONLY}
 
 ## Your verdict
 
-- \`feature\`: it asks for new behaviour that nobody has now, not for a fix or a bounded change to what is there.
+${person}- \`feature\`: it asks for new behaviour that nobody has now, not for a fix or a bounded change to what is there.
 - \`too-big\`: it is larger than size M (a day or two, or a few places in the code) or ${o.risk ? 'riskier than Triage said' : 'high risk'}.${rating(o.size, o.risk)}
 - \`unclear\`: neither of those, and a question is left that only a person can answer.
 - \`clear\`: everything else. A bug whose right behaviour is evident is clear, also when nobody wrote criteria.
@@ -101,7 +108,7 @@ ${reportFile(o.out)}
 
 \`\`\`json
 {
-  "verdict": "clear | unclear | feature | too-big",
+  "verdict": "clear | unclear | feature | too-big${o.round > 0 ? ' | person' : ''}",
   "criteria": [
     { "text": "One thing that is true when this is done.", "from": { "item": true } },
     { "text": "…", "from": { "comment": true } },

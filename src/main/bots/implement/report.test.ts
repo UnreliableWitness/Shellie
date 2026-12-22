@@ -140,20 +140,23 @@ describe('checking whether an item is clear', () => {
     });
   });
 
-  it('needs nothing more of a feature, and asks nothing about it', () => {
-    expect(ok({ verdict: 'feature' })).toEqual({
-      verdict: 'feature',
-      criteria: [],
-      repositories: [],
-      approach: null,
-      questions: [],
-      dropped: 0,
-    });
-    expect(ok({ verdict: 'feature', questions: [question()] })).toMatchObject({
-      questions: [],
-      dropped: 1,
-    });
-  });
+  it.each(['feature', 'person'])(
+    'needs nothing more of the verdict %s, and asks nothing',
+    (verdict) => {
+      expect(ok({ verdict })).toEqual({
+        verdict,
+        criteria: [],
+        repositories: [],
+        approach: null,
+        questions: [],
+        dropped: 0,
+      });
+      expect(ok({ verdict, questions: [question()] })).toMatchObject({
+        questions: [],
+        dropped: 1,
+      });
+    },
+  );
 
   it('puts each text on one line and cuts it at its length', () => {
     const long = `a\n\nb ${'x'.repeat(2000)}`;

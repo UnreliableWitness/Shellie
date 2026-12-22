@@ -41,6 +41,17 @@ describe('what the Implementer is told for its check', () => {
     expect(again).toContain(`\`${IMPLEMENTER_SIGNATURE}\``);
   });
 
+  it('can leave the item to a person only when it asked before', () => {
+    expect(prompt()).not.toContain('`person`');
+    expect(prompt()).not.toContain('| person');
+    const [verdicts, asked] = prompt({ round: 1 })
+      .split('## Your verdict')[1]
+      .split('## Asked before');
+    expect(verdicts).toContain('- `person`:');
+    expect(asked).toContain('`person`');
+    expect(asked).toContain('"clear | unclear | feature | too-big | person"');
+  });
+
   it('gives the rating Triage gave, or what stands in for it', () => {
     expect(prompt({ size: 'm', risk: 'medium' })).toContain(
       'Triage rated it size M, risk medium.',

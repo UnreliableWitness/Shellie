@@ -64,7 +64,14 @@ const RunSchema = z.object({
   /** What an Implementer's run came to (`ImplementResult`). */
   implement: z
     .object({
-      result: z.enum(['clear', 'asked', 'feature', 'too-big', 'gave-up']),
+      result: z.enum([
+        'clear',
+        'asked',
+        'feature',
+        'too-big',
+        'person',
+        'gave-up',
+      ]),
       criteria: z.array(z.object({ text: z.string(), from: z.string() })),
       repositories: z.array(z.string()),
       approach: z.string().nullable(),

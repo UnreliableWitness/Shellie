@@ -14,6 +14,7 @@ const QUESTIONS: Record<ClearReport['verdict'], number> = {
   unclear: CLEAR_LIMITS.questions,
   feature: 0,
   'too-big': 1,
+  person: 0,
 };
 const isVerdict = (v: unknown): v is ClearReport['verdict'] =>
   typeof v === 'string' && Object.hasOwn(QUESTIONS, v);
