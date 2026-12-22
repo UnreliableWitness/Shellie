@@ -11,18 +11,19 @@ type Me = { login: string; name?: string | null };
 
 /**
  * Where GitHub lists an owner's repositories for the person signed in. Their own account has a list of its own: the
- * public one of an account leaves out the private repositories.
+ * public one of an account leaves out the private repositories. `ofAnother`: the list for another person's account.
  */
 export async function reposPath(
   client: Pick<GitHubClient, 'rest'>,
   { owner, ownerKind }: Pick<GitHubScope, 'owner' | 'ownerKind'>,
+  ofAnother = `/users/${encodeURIComponent(owner)}/repos`,
 ): Promise<string> {
   if (ownerKind === 'organization')
     return `/orgs/${encodeURIComponent(owner)}/repos?type=all`;
   const me = await client.rest<Me>('GET', '/user');
   return me.login.toLowerCase() === owner.toLowerCase()
     ? '/user/repos?affiliation=owner'
-    : `/users/${encodeURIComponent(owner)}/repos`;
+    : ofAnother;
 }
 
 /**

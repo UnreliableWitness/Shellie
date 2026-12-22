@@ -24,18 +24,32 @@ export type GitHubOwner = Pick<GitHubScope, 'owner' | 'ownerKind'>;
 /** An owner's repositories are read up to this many: a brain left out would look like no brain at all. */
 const MAX_REPOS = 10_000;
 
+/**
+ * The repositories other people share with this person. A brain is private, and the list of another person's account
+ * shows only what is public.
+ */
+const SHARED_WITH_ME = '/user/repos?affiliation=collaborator';
+
 /** The owner's repositories that say they hold a brain (`BRAIN_TOPIC`), as far as this person can see them. */
 export async function brainRepos(
   client: Pick<GitHubClient, 'rest' | 'restAll'>,
   scope: GitHubOwner,
 ): Promise<{ name: string; remoteUrl: string }[]> {
+  const path = await reposPath(client, scope, SHARED_WITH_ME);
   const repos = await client.restAll<{
     name: string;
     clone_url: string;
     topics?: string[];
-  }>(await reposPath(client, scope), MAX_REPOS);
+    owner?: { login: string };
+  }>(path, MAX_REPOS);
+  const owner = scope.owner.toLowerCase();
   return repos
-    .filter((r) => r.topics?.includes(BRAIN_TOPIC))
+    .filter(
+      (r) =>
+        r.topics?.includes(BRAIN_TOPIC) &&
+        // Everyone who shares a repository with this person is in that list.
+        (path !== SHARED_WITH_ME || r.owner?.login.toLowerCase() === owner),
+    )
     .map((r) => ({ name: r.name, remoteUrl: r.clone_url }));
 }
 

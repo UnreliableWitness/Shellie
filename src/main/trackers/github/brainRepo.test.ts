@@ -189,7 +189,12 @@ describe('createBrainRepo', () => {
 });
 
 describe('brainRepos', () => {
-  type Listed = { name: string; clone_url: string; topics?: string[] };
+  type Listed = {
+    name: string;
+    clone_url: string;
+    topics?: string[];
+    owner?: { login: string };
+  };
   const listed = (name: string, topics?: string[]): Listed => ({
     name,
     clone_url: `https://github.com/Acme/${name}.git`,
@@ -222,9 +227,28 @@ describe('brainRepos', () => {
     const mine = lister('dries');
     await brainRepos(mine.client, PERSON);
     expect(mine.path()).toEqual(['/user/repos?affiliation=owner']);
-    const theirs = lister('ann');
-    await brainRepos(theirs.client, PERSON);
-    expect(theirs.path()).toEqual(['/users/Dries/repos']);
+  });
+
+  it('finds a private brain in another person’s account among the repos shared with this person', async () => {
+    const of = (login: string, name: string, topics = [BRAIN_TOPIC]) => ({
+      name,
+      clone_url: `https://github.com/${login}/${name}.git`,
+      topics,
+      private: true,
+      owner: { login },
+    });
+    const { client, path } = lister('ann', [
+      of('bo', 'harbor-brain'),
+      of('dRIES', 'harbor-brain'),
+      of('dRIES', 'app', []),
+    ]);
+    expect(await brainRepos(client, PERSON)).toEqual([
+      {
+        name: 'harbor-brain',
+        remoteUrl: 'https://github.com/dRIES/harbor-brain.git',
+      },
+    ]);
+    expect(path()).toEqual(['/user/repos?affiliation=collaborator']);
   });
 
   it('finds a brain behind more than a thousand repos', async () => {
