@@ -91,10 +91,15 @@ function whyNotMade(e: unknown, owner: string, name: string): unknown {
       'notAllowed',
       `Your account can't create repos in ${owner}. Ask an owner, or use a repo someone made for you.`,
     );
-  // Not tried again: GitHub may have made it before the answer was lost.
-  if (e.kind === 'unreachable')
+  // Not tried again: GitHub may have made it before the answer was lost, broke off, or could not be read.
+  if (e.kind === 'unreachable' || (e.kind === 'http' && mayHaveMade(e.status)))
     return new Error(
       `GitHub did not answer, and may have made ${owner}/${name}. Look there before you share again.`,
     );
   return e;
+}
+
+/** A status after which the request may have been carried out: GitHub failed on it, or said it succeeded. */
+function mayHaveMade(status = 0): boolean {
+  return status >= 500 || (status >= 200 && status < 300);
 }

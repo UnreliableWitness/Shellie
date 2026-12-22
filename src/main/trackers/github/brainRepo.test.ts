@@ -119,7 +119,7 @@ describe('createBrainRepo', () => {
     new TrackerError('unauthorized', 'Authorise this token.', 403, 'sso'),
     new TrackerRateLimited('GitHub’s request limit is reached.', 403),
     new TrackerError('conflict', 'Repository creation failed.', 422),
-    new TrackerError('http', 'Server Error', 500),
+    new TrackerError('http', 'Bad Request', 400),
   ])('passes another failure on as it is: $message', async (error) => {
     const { client } = fakeClient({ post: refuse(error) });
     await expect(createBrainRepo(client, ORG, 'harbor-brain')).rejects.toBe(
@@ -127,16 +127,26 @@ describe('createBrainRepo', () => {
     );
   });
 
-  it('does not ask again when GitHub gives no answer: the repo may be there', async () => {
-    const { client, posts } = fakeClient({
-      post: refuse(new TrackerError('unreachable', 'Could not reach GitHub.')),
-    });
-    const err = await failure(createBrainRepo(client, ORG, 'harbor-brain'));
-    expect(err.message).toBe(
-      'GitHub did not answer, and may have made Acme/harbor-brain. Look there before you share again.',
-    );
-    expect(posts()).toHaveLength(1);
-  });
+  it.each([
+    new TrackerError('unreachable', 'Could not reach GitHub.'),
+    new TrackerError('http', 'Server Error', 500),
+    new TrackerError('http', 'GitHub answered 502. Try again.', 502),
+    new TrackerError(
+      'http',
+      'GitHub sent an answer Shellie could not read.',
+      201,
+    ),
+  ])(
+    'does not ask again when the repo may be there: $status',
+    async (error) => {
+      const { client, posts } = fakeClient({ post: refuse(error) });
+      const err = await failure(createBrainRepo(client, ORG, 'harbor-brain'));
+      expect(err.message).toBe(
+        'GitHub did not answer, and may have made Acme/harbor-brain. Look there before you share again.',
+      );
+      expect(posts()).toHaveLength(1);
+    },
+  );
 
   it('stops at a repo that is not private, and names it for deleting', async () => {
     const { client, rest } = fakeClient({
