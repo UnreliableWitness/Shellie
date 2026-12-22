@@ -610,6 +610,18 @@ button.navmark:hover {
   flex: none;
   color: var(--warn);
 }
+/* A repository's commands that wait, on the task page: the line, and its Review opened under it. */
+.task-commands-wait {
+  flex-direction: column;
+  align-items: stretch;
+}
+.task-commands-wait .setup-line-fix {
+  margin-top: 0;
+}
+.task-commands-wait .project-review {
+  max-height: 50vh;
+  overflow: auto;
+}
 .railitem {
   position: relative;
 }

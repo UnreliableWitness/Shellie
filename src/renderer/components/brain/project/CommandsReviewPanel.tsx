@@ -179,8 +179,11 @@ export function CommandsWaitLine({
   brainId,
   hidden,
   className = '',
+  sentence = commandsWaitSentence,
 }: {
   repoId: string;
+  /** The words before the Review button: the project's by default. */
+  sentence?: (name: string, state: CommandsReview['state']) => string;
   /** The brain the repository's settings are in, when the screen knows it: other brains' changes are not read for. */
   brainId?: string;
   hidden?: boolean;
@@ -204,7 +207,7 @@ export function CommandsWaitLine({
       data-testid="commands-wait"
     >
       <div className="setup-line-fix">
-        <span>{commandsWaitSentence(waits.name, waits.state)}</span>
+        <span>{sentence(waits.name, waits.state)}</span>
         <button
           type="button"
           className="btn btn-sm"

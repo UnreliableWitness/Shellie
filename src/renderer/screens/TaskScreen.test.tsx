@@ -2033,6 +2033,39 @@ describe('TaskScreen workspaces', () => {
     ).toBeInTheDocument();
   });
 
+  it("says on the task page why a repository's commands did not run, with the Review, until they are accepted", async () => {
+    let waiting: 'never' | 'waiting' | null = 'never';
+    installFakeApi({
+      ...handlers,
+      'project:commands': (repoId: string) =>
+        repoId === 'r1' && waiting
+          ? {
+              name: 'api',
+              state: waiting,
+              old: waiting === 'waiting' ? { setup: ['old'] } : null,
+              next: { setup: ['make'] },
+            }
+          : null,
+    });
+    const view = render(<Shell />);
+    expect(
+      await screen.findByText(
+        "api's commands wait for someone to accept them in Shellie.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: "Review api's commands" }),
+    ).toBeInTheDocument();
+    view.unmount();
+    waiting = 'waiting';
+    render(<Shell />);
+    expect(
+      await screen.findByText(
+        "api's commands changed. This task uses the ones accepted before.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   describe('Use another repository', () => {
     const rows = [
       { repoId: 'r1', name: 'webshop', role: 'work', here: true, inTask: true },

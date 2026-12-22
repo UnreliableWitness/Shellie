@@ -40,6 +40,15 @@ export const commandsWaitSentence = (
     ? `${name}'s commands changed.`
     : `${name}'s commands wait for you.`;
 
+/** The line on a task's page: why the commands did not run in it, or which ones it uses; a Review button follows it. */
+export const taskWaitSentence = (
+  name: string,
+  state: CommandsReview['state'],
+): string =>
+  state === 'waiting'
+    ? `${name}'s commands changed. This task uses the ones accepted before.`
+    : `${name}'s commands wait for someone to accept them in Shellie.`;
+
 /** A repository's settings on its card: the page's, and what its `.shellie.yml` on this computer says beside them. */
 export type RepositorySettings = {
   /** The page's settings; null when it has none (`.shellie.yml` is read). */
