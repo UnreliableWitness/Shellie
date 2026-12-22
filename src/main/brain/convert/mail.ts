@@ -1,7 +1,12 @@
 import MsgReader from '@kenjiuno/msgreader';
 import PostalMime from 'postal-mime';
 import { htmlToMarkdown } from '../../../shared/htmlToMarkdown';
-import type { Converted } from './types';
+import {
+  ImageCollector,
+  imageExt,
+  type ConvertOptions,
+  type Converted,
+} from './types';
 
 /** An attachment as read from the mail, with its bytes. */
 export type MailAttachment = {
@@ -117,7 +122,8 @@ function readMsg(buf: Buffer): MailMessage {
     ) as ArrayBuffer,
   );
   const d = reader.getFileData();
-  if (d.error) throw new Error(`Could not read this Outlook file: ${d.error}`);
+  // The library's own words never reach the person.
+  if (d.error) throw new Error("Shellie can't read this mail.");
   const smtp = (a?: string) =>
     a && /^[^\s@]+@[^\s@]+$/.test(a) ? a : undefined;
   const recipients = d.recipients ?? [];
@@ -346,15 +352,84 @@ function splitLines(
 
 // ---- Markdown --------------------------------------------------------------------------------------------------
 
-/** A picture the mail shows from its own parts (`cid:`) is no part of the words; the picture is not there. */
-function dropInlinePictures(html: string): string {
-  return html.replace(/<img\b[^>]*\bsrc\s*=\s*["']?cid:[^>]*>/gi, '');
+/** A picture under this size is a logo or an icon: never kept or offered. */
+export const SMALL_PICTURE = 50 * 1024;
+
+const CID_IMG = /<img\b[^>]*\bsrc\s*=\s*["']?cid:([^"'\s>]+)[^>]*>/gi;
+/** Where a signature starts: Outlook's, Gmail's or a `-- ` line. */
+const SIGNATURE =
+  /<[a-z][^>]*\b(?:id|class|name)\s*=\s*["']?[^"'>]*(?:signature|_MailAutoSig)|(?:^|>|\n)--[ \u00a0]?(?:<br\b|<\/|\r?\n)/i;
+/** Where the earlier messages of a thread start (a signature ends there). */
+const EARLIER =
+  /<hr\b|\bid\s*=\s*["']?divRplyFwdMsg|<blockquote\b|\bclass\s*=\s*["']?gmail_quote/i;
+
+const isPicture = (a: MailAttachment): boolean =>
+  a.contentType.toLowerCase().startsWith('image/') ||
+  /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|emf|wmf)$/i.test(a.name);
+
+/**
+ * The pictures shown in the mail's words (`cid:`) that are kept with the mail: not under 50 KB and not in the
+ * signature (from where it starts to where the earlier messages start). Each by its content id.
+ */
+export function bodyPictures(msg: MailMessage): Map<string, MailAttachment> {
+  const out = new Map<string, MailAttachment>();
+  const html = msg.html;
+  if (!html) return out;
+  const sig = SIGNATURE.exec(html);
+  const sigStart = sig ? sig.index : -1;
+  const after = sig ? EARLIER.exec(html.slice(sigStart)) : null;
+  const sigEnd = sig ? sigStart + (after ? after.index : html.length) : -1;
+  for (const m of html.matchAll(CID_IMG)) {
+    const at = m.index ?? 0;
+    if (sig && at >= sigStart && at < sigEnd) continue;
+    const a = msg.attachments.find((x) => x.contentId === m[1]);
+    if (!a || out.has(m[1]) || !isPicture(a) || a.bytes.length < SMALL_PICTURE)
+      continue;
+    out.set(m[1], a);
+  }
+  return out;
+}
+
+const attr = (tag: string, name: string): string | null =>
+  new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
+    .exec(tag)
+    ?.slice(1)
+    .find((v) => v !== undefined) ?? null;
+
+/**
+ * The mail's pictures in its words: kept ones go to the assets folder and their `cid:` points there; signature and
+ * small pictures leave the words.
+ */
+async function keepBodyPictures(
+  msg: MailMessage,
+  images: ImageCollector,
+): Promise<string> {
+  const html = msg.html ?? '';
+  const kept = bodyPictures(msg);
+  const refs = new Map<string, string | null>();
+  let n = 0;
+  for (const [cid, a] of kept) {
+    const ext =
+      imageExt(a.contentType) ||
+      a.name.slice(a.name.lastIndexOf('.') + 1).toLowerCase();
+    refs.set(cid, await images.addAny(`image-${++n}`, a.bytes, ext));
+  }
+  return html.replace(CID_IMG, (tag, cid: string) => {
+    const ref = refs.get(cid);
+    if (!ref) return '';
+    const alt = (attr(tag, 'alt') ?? '').replace(/["<>]/g, '');
+    return `<img src="${ref}" alt="${alt}">`;
+  });
 }
 
 /** The mail as Markdown: the newest message, then `## Earlier in this thread` with a `###` per earlier message. */
-export function mailToMarkdown(msg: MailMessage): Converted {
+export async function mailToMarkdown(
+  msg: MailMessage,
+  opts: ConvertOptions = {},
+): Promise<Converted> {
+  const images = new ImageCollector(opts.rasterize);
   const body = msg.html
-    ? htmlToMarkdown(dropInlinePictures(msg.html))
+    ? htmlToMarkdown(await keepBodyPictures(msg, images))
     : (msg.text ?? '').replace(/\r\n?/g, '\n').trim();
   const { newest, earlier } = splitThread(body);
   let markdown = newest;
@@ -373,10 +448,10 @@ export function mailToMarkdown(msg: MailMessage): Converted {
   return {
     markdown,
     title: msg.subject || NO_SUBJECT,
-    images: [],
-    warnings: [],
-    dropped: [],
-    tiny: 0,
+    images: images.images,
+    warnings: images.warnings(),
+    dropped: images.dropped,
+    tiny: images.tiny,
     empty: markdown === '' && attachments.length === 0,
     mail: {
       from: msg.from,

@@ -3,11 +3,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildMsg } from './__fixtures__/mail/makeMsg';
 import { convertFile } from './index';
+import { attachmentChoices } from '../mailAttachments';
 import {
+  bodyPictures,
   mailToMarkdown,
   NOT_A_MAIL_MESSAGE,
   readMail,
   splitThread,
+  type MailMessage,
 } from './mail';
 
 const DIR = path.join(__dirname, '__fixtures__', 'mail');
@@ -198,6 +201,92 @@ describe('convertFile on mails', () => {
     expect(c.images).toEqual([]);
   });
 
+  describe('pictures in the words', () => {
+    const png = (size: number, cid: string) => ({
+      name: `${cid}.png`,
+      bytes: Buffer.alloc(size, 7),
+      contentType: 'image/png',
+      inline: true,
+      contentId: cid,
+    });
+    const msgWith = (html: string, attachments: MailMessage['attachments']) =>
+      ({
+        from: 'Anna <anna@customer.example>',
+        to: [],
+        cc: [],
+        sent: null,
+        subject: 'Screens',
+        messageId: null,
+        inReplyTo: null,
+        html,
+        text: null,
+        attachments,
+      }) as MailMessage;
+    const BIG = 60 * 1024;
+
+    it('keeps a screenshot of 50 KB or more as a picture of the mail, and drops small and signature pictures', async () => {
+      const msg = msgWith(
+        '<p>The error:</p><p><img src="cid:shot" alt="Error dialog"></p>' +
+          '<p><img src="cid:icon"></p>' +
+          '<div id="Signature"><p>Anna</p><img src="cid:logo"></div>',
+        [png(BIG, 'shot'), png(100, 'icon'), png(BIG, 'logo')],
+      );
+      expect([...bodyPictures(msg).keys()]).toEqual(['shot']);
+      const c = await mailToMarkdown(msg);
+      expect(c.images.map((i) => [i.name, i.data.length])).toEqual([
+        ['image-1.png', BIG],
+      ]);
+      expect(c.markdown).toBe(
+        'The error:\n\n![Error dialog]({{assets}}/image-1.png)\n\nAnna',
+      );
+      // The pictures stay attachments of the mail, but none is offered on its own.
+      expect(attachmentChoices(msg).every((a) => a.hidden)).toBe(true);
+    });
+
+    it('ends the signature where the earlier messages start: a screenshot in an earlier one is kept', async () => {
+      const msg = msgWith(
+        '<p>See below.</p><p>-- </p><p>Anna</p><img src="cid:logo">' +
+          '<hr><p>From: Bob</p><p><img src="cid:shot"></p>',
+        [png(BIG, 'logo'), png(BIG, 'shot')],
+      );
+      expect([...bodyPictures(msg).keys()]).toEqual(['shot']);
+    });
+
+    it('reads a body screenshot from an .eml all the way to the assets', async () => {
+      const shot = Buffer.alloc(BIG, 9).toString('base64');
+      const eml = [
+        'From: Anna Example <anna@customer.example>',
+        'To: Bob Example <bob@example.com>',
+        'Subject: The error',
+        'Message-ID: <shot-1@customer.example>',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/related; boundary="REL"',
+        '',
+        '--REL',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        '<p>It fails here:</p><img src="cid:shot@customer"><p>Anna</p>',
+        '--REL',
+        'Content-Type: image/png; name="image001.png"',
+        'Content-Transfer-Encoding: base64',
+        'Content-ID: <shot@customer>',
+        'Content-Disposition: inline; filename="image001.png"',
+        '',
+        ...(shot.match(/.{1,76}/g) ?? []),
+        '--REL--',
+        '',
+      ].join('\r\n');
+      const msg = await readMail(Buffer.from(eml), '.eml');
+      if (msg === 'not-a-mail') throw new Error('not a mail');
+      const c = await mailToMarkdown(msg);
+      expect(c.markdown).toBe(
+        'It fails here:\n\n![]({{assets}}/image-1.png)\n\nAnna',
+      );
+      expect(c.images).toHaveLength(1);
+      expect(c.images[0].data.length).toBe(BIG);
+    });
+  });
+
   it('turns a .msg into Markdown', async () => {
     const c = await markdownOf('sample.msg');
     expect(c.markdown).toBe(
@@ -206,8 +295,8 @@ describe('convertFile on mails', () => {
     expect(c.title).toBe('Meeting notes');
   });
 
-  it('titles a mail without a subject', () => {
-    const c = mailToMarkdown({
+  it('titles a mail without a subject', async () => {
+    const c = await mailToMarkdown({
       from: null,
       to: [],
       cc: [],

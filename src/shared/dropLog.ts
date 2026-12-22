@@ -1,5 +1,7 @@
 /** What the renderer tells main about a drop on Brain › Add, when the app was started with SHELLIE_DROP_LOG=1. */
 export type DropLogRecord = {
+  /** When it was noted: as the drag entered the view (once per drag), or at the drop. */
+  stage?: 'enter' | 'drop';
   /** `dataTransfer.types`. */
   types: string[];
   /** `dataTransfer.items` as the drop offered them: kind and type, read before `files`. */

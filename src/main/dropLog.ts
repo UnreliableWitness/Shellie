@@ -37,7 +37,8 @@ export function dropLogLine(raw: unknown, now: Date): string | null {
       typeof o.ext === 'string' ? o.ext.replace(/[^\w]/g, '').slice(0, 10) : '';
     return `${ext || '-'}/${count(o.bytes)}B/path=${o.hasPath === true ? 'yes' : 'no'}`;
   });
-  return `${now.toISOString()} types=[${types.join(',')}] items=[${items.join(',')}] files.length=${files.length} files=[${files.join(', ')}]\n`;
+  const stage = r.stage === 'enter' ? ' stage=enter' : '';
+  return `${now.toISOString()}${stage} types=[${types.join(',')}] items=[${items.join(',')}] files.length=${files.length} files=[${files.join(', ')}]\n`;
 }
 
 /** Appends one drop to `<userData>/drop-log.txt`; ignored unless the app was started with SHELLIE_DROP_LOG=1. */

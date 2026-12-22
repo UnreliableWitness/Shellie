@@ -59,7 +59,7 @@ export async function convertFile(
         await fs.readFile(absPath),
         path.extname(absPath),
       );
-      return mail === 'not-a-mail' ? mail : mailToMarkdown(mail);
+      return mail === 'not-a-mail' ? mail : mailToMarkdown(mail, opts);
     }
     case '.md':
     case '.txt':

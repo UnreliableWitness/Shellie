@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { MailMessage } from './convert/mail';
+import { SMALL_PICTURE, type MailMessage } from './convert/mail';
 
 /** What the person can tick for one attachment of a mail. */
 export type AttachmentChoice = {
@@ -35,7 +35,6 @@ const PICTURES = new Set([
   '.tif',
   '.tiff',
 ]);
-const SMALL_PICTURE = 50 * 1024;
 
 export const PICTURE_REASON = "Pictures can't go in on their own yet";
 export const MAIL_IN_MAIL_REASON =
@@ -70,11 +69,12 @@ export function attachmentChoices(msg: MailMessage): AttachmentChoice[] {
     const bytes = a.bytes.length;
     const picture =
       PICTURES.has(ext) || a.contentType.toLowerCase().startsWith('image/');
+    // Shown in the words: kept with the mail (bodyPictures), or a signature or small picture left out.
     const shown =
       !!a.contentId && !!msg.html && msg.html.includes(`cid:${a.contentId}`);
     const base = { name, bytes };
     if (picture) {
-      if (a.inline || shown || bytes < SMALL_PICTURE)
+      if (shown || bytes < SMALL_PICTURE)
         return { ...base, ticked: false, hidden: true };
       return { ...base, ticked: false, hidden: false, reason: PICTURE_REASON };
     }

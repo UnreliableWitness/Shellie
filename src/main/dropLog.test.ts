@@ -39,6 +39,18 @@ describe('drop log', () => {
     expect(lines[1]).toContain('files.length=0');
   });
 
+  it('marks the line noted as a drag entered the view', () => {
+    const now = new Date('2026-12-22T10:00:00Z');
+    expect(
+      dropLogLine({ stage: 'enter', types: ['FileGroupDescriptorW'] }, now),
+    ).toBe(
+      '2026-12-22T10:00:00.000Z stage=enter types=[FileGroupDescriptorW] items=[] files.length=0 files=[]\n',
+    );
+    expect(dropLogLine({ stage: 'drop', types: [] }, now)).not.toContain(
+      'stage',
+    );
+  });
+
   it('never carries a name or path, and ignores what is not a record', () => {
     const line = dropLogLine(
       {

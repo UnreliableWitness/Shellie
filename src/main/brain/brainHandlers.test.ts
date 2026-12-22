@@ -2270,6 +2270,41 @@ describe('brain handlers', () => {
       });
     });
 
+    it("counts Outlook's page dropped for a mail as unsupported, with no attachments", async () => {
+      const v = await h['brain:create'](NEW);
+      const page = path.join(userData, 'page.eml');
+      await fs.copyFile(
+        path.join(
+          __dirname,
+          'convert',
+          '__fixtures__',
+          'mail',
+          'outlook-page.eml',
+        ),
+        page,
+      );
+      events.length = 0;
+      const out = await h['brain:addFiles'](v.id, [
+        { path: page, type: 'mail' },
+      ]);
+      expect(!out[0].ok && out[0].reason).toBe('unsupported');
+      expect(!out[0].ok && out[0].message).toMatch(
+        /^page\.eml: This file is Outlook's page/,
+      );
+      expect(events.filter((e) => e[0] === 'brain.mail.added')).toEqual([
+        [
+          'brain.mail.added',
+          {
+            format: 'eml',
+            outcome: 'unsupported',
+            offered: '0',
+            ticked: '0',
+            added: '0',
+          },
+        ],
+      ]);
+    });
+
     it('says in plain words when a mail cannot be read, and counts it', async () => {
       const v = await h['brain:create'](NEW);
       events.length = 0;

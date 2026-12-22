@@ -57,6 +57,8 @@ describe('attachmentChoices', () => {
           att('small.png', 100, png),
           att('big.png', 60 * 1024, png),
           att('shown.png', 60 * 1024, { ...png, contentId: 'x' }),
+          // Marked inline but not in the words: a picture like any other.
+          att('loose.png', 60 * 1024, { ...png, inline: true, contentId: 'y' }),
           att('fwd.eml', 10),
           att('app.exe', 10),
           att('notes.txt', 10),
@@ -69,6 +71,7 @@ describe('attachmentChoices', () => {
       ['small.png', false, true, undefined],
       ['big.png', false, false, PICTURE_REASON],
       ['shown.png', false, true, undefined],
+      ['loose.png', false, false, PICTURE_REASON],
       ['fwd.eml', false, false, MAIL_IN_MAIL_REASON],
       ['app.exe', false, false, UNREADABLE_REASON],
       ['notes.txt', true, false, undefined],
