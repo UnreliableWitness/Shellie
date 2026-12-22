@@ -14,6 +14,34 @@
 
 Start only when step 4 (`UnreliableWitness/project-step-4-settings`) is on `main`. Merge `origin/main`, run `npm install`, then read `docs/changes/2026-12-21-project-settings-in-the-brain.md` and `git log -p` of `src/renderer/components/brain/project/`. Correct this plan's names in Tasks 1, 3 and 6 where step 4 was built differently, and commit that correction first.
 
+## Corrections after step 4 (#600) and the brain redesign (#599), 2026-12-22
+
+The brain redesign (`docs/superpowers/specs/2026-12-21-brain-redesign-design.md`, approved by the owner after this screen's mockups) makes this
+plan its step 1a: **a flat map of all parts in three columns replaces the parts list and the small picture.** The rest of this plan stands.
+Its mockup: `design/mockups/brain-redesign/Project.dc.html` (and `ProjectDark`).
+
+- **Map.** Columns "People use these", "These do the work behind them", "We look things up in these", from `partColumns(parts, lines?)` in
+  `src/renderer/components/brain/sky/parts.ts` (the same rule as Home's cards; do not write a second one). With no relations known, the left column is headed
+  "We work on these". Each card: name (`cardTitles` for middle cuts), one line, its flag. Lines between cards for relations, words on hover and in
+  the screen-reader list; solid "needs it to work" (calls, depends on), dashed "only looks at it" (reference, sample). More than twelve parts: the
+  columns scroll as one and only the chosen part's lines show. Cards are buttons; arrow keys move between them.
+- **Header of the map:** "What <project> is made of", the lead "N parts that work together. Each part is a repository: a folder of code with its
+  own history. Click one to see what it does.", buttons "Add a part" (today's add-repository screen) and "Work out how they fit" (the suggest pass;
+  the redesign's word replaces "Suggest it for me", my call so Home and Project agree).
+- **The chosen part beside the map:** name, what it does, Change, "Start a task on <part>" (today's New task with that repository), "What the brain
+  knows about it" (pages from `BrainPageRow.repositories` of `pageRows`, when the screen already has them; otherwise left out and named in the
+  change note), What we do, Needs, Here, Address; then today's actions (Use another folder, Leave out, Add for a found part) and step 4's
+  `RepositorySettingsSection` folded as "How Shellie runs it".
+- **Good to know** under the map: Work items, Accounts you need, Bots that help (as the mockup; "Where it runs" and "People" only if the screen
+  already has that data).
+- **A chosen part from outside:** `BrainProject` takes `part?: string` (a page path). Home's "See how it fits in" will pass it in a follow-up by the
+  redesign session; this branch does not change Home. Tabs, `focus: 'project'` and "a remembered view never restores Project" stay.
+- **Step 4 names:** Task 1's to-dos come from fixes `review-commands` ("api's commands changed", Review via `CommandsReviewPanel`) and `choose-file`
+  ("api needs .env", Choose the file via `KeptLocalFiles`). Task 3 keeps `NewTaskComputerLine` and `CommandsWaitLine` working for New task.
+  Tasks 4-5: "How Shellie runs it" is `RepositorySettingsSection` / `SettingsEditor` as they are, moved, not rewritten.
+- **Task 4 files:** `PartMap.tsx` replaces `PartList.tsx` and `PartPicture.tsx`. Review Focus line 4 reads: fifteen parts with long names at
+  960 × 600, the map scrolls, names cut in the middle, nothing hidden. Task 6 puts the suggest pass in the map's header and its state under it.
+
 ## Global Constraints
 
 - Nothing the screen can do today is gone; no edit is lost. A today's test that is dropped is named with its reason in the change note.
