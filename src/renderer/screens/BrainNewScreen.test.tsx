@@ -7,6 +7,7 @@ import { useStore } from '../store';
 import { brainView, listedBrain } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { Shell } from '../App';
+import '../test-helpers/pagesFirst';
 import { BrainNewScreen } from './BrainNewScreen';
 
 vi.mock('../components/TerminalView', () => ({ TerminalView: () => null }));

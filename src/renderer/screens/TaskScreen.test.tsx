@@ -15,6 +15,7 @@ import { CHANGES_TAB, useStore } from '../store';
 import { listedBrain } from '../test-helpers/brainFixture';
 import { installFakeApi, noOverrides } from '../test-helpers/fakeApi';
 import { Shell } from '../App';
+import '../test-helpers/pagesFirst';
 import { invalidateRepoConfig } from '../hooks/useRepoConfig';
 
 const mounts = vi.hoisted(() => ({ count: 0, renders: 0 }));

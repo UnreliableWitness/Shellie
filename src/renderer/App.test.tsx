@@ -12,6 +12,7 @@ import type { TaskView } from '../shared/types';
 import { useStore } from './store';
 import { installFakeApi, noOverrides } from './test-helpers/fakeApi';
 import { App, Shell } from './App';
+import './test-helpers/pagesFirst';
 import { loadPages } from './pagesLoader';
 
 vi.mock('./components/TerminalView', () => ({ TerminalView: () => null }));

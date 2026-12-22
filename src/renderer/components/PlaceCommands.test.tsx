@@ -1,6 +1,7 @@
 import { render, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Shell } from '../App';
+import '../test-helpers/pagesFirst';
 import { allCommands } from '../commands/registry';
 import type { Connection, TaskView } from '../../shared/types';
 import { useStore } from '../store';

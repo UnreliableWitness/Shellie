@@ -5,6 +5,7 @@ import type { SetupCheck, SetupReport } from '../../../shared/setup';
 import type { AppSettings } from '../../../shared/usage';
 import { defaultSettings } from '../../../shared/usage';
 import { Shell } from '../../App';
+import '../../test-helpers/pagesFirst';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { SetupList } from './SetupList';

@@ -10,6 +10,7 @@ import type {
   TaskView,
 } from '../../shared/types';
 import { Shell } from '../App';
+import '../test-helpers/pagesFirst';
 import { useStore } from '../store';
 import {
   type FakeHandlers,
