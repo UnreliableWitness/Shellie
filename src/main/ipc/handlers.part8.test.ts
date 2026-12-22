@@ -132,7 +132,7 @@ describe('handlers: the commands gate', () => {
     const c = await backend().config(hx.repo);
     expect(c.run).toEqual({});
     expect(c.refusal).toBe(
-      "webshop's commands changed in the project. A person must accept them in Shellie first.",
+      "webshop's commands wait for a person to accept them in Shellie.",
     );
   });
 

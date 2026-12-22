@@ -639,11 +639,13 @@ describe('handlers: shellie use and the commands gate', () => {
   };
   const SENTENCE =
     "api's commands changed in the project. A person must accept them in Shellie first.";
+  /** Nothing was ever accepted here: nothing changed, the commands wait. */
+  const NEVER = "api's commands wait for a person to accept them in Shellie.";
 
   it('never: an agent is refused with the sentence, and no worktree is made', async () => {
     const { hx, create, use, task, tel } = await gatedApi();
     const t = await create();
-    await expect(use(t.id, 'api').run).rejects.toThrow(SENTENCE);
+    await expect(use(t.id, 'api').run).rejects.toThrow(NEVER);
     expect(task(t.id).extraWorkspaces).toEqual([]);
     expect(tel.named('task.useRepository').at(-1)?.[1]).toEqual({
       outcome: 'refused',

@@ -2579,7 +2579,7 @@ export function createHandlers(s: Services): Handlers {
         try {
           const { config, gate } = await commandsFor(repo);
           return refusesAgents(gate)
-            ? { ...config, refusal: agentRefusalOf(repo.name) }
+            ? { ...config, refusal: agentRefusalOf(repo.name, gate) }
             : config;
         } catch (e) {
           if (!(e instanceof PageSettingsUnread)) throw e;
@@ -3754,7 +3754,7 @@ export function createHandlers(s: Services): Handlers {
     );
     // An agent never sets up a repository whose commands wait for a person's yes, not even with the old ones.
     if (via === 'agent' && refusesAgents(now))
-      refuse(agentRefusalOf(target.name));
+      refuse(agentRefusalOf(target.name, now));
     if (signal?.aborted) throw new Error('Cancelled');
     // Checked and marked with no await between: Finish, Discard, Reopen and setup claim synchronously too.
     if (inFlight.has(taskId))

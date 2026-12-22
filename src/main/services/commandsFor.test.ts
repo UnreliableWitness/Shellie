@@ -7,6 +7,7 @@ import type { PageSettings } from '../../shared/projectPages';
 import type { Commands } from '../../shared/commandsGate';
 import { loadEffectiveConfig } from './effectiveConfig';
 import {
+  agentRefusalOf,
   commandsFor,
   refusesAgents,
   runnableOf,
@@ -243,6 +244,18 @@ describe('setupWaits', () => {
     expect(setupWaits(repo, { state: 'file' })).toBe(false);
     expect(setupWaits(repo, { state: 'accepted', use: PAGE_COMMANDS })).toBe(
       false,
+    );
+  });
+});
+
+describe('agentRefusalOf', () => {
+  const next: Commands = { setup: ['make'], run: null, apm: null };
+  it('says the commands changed only when some were accepted before; else that they wait for a person', () => {
+    expect(agentRefusalOf('api', { state: 'waiting', use: next, next })).toBe(
+      "api's commands changed in the project. A person must accept them in Shellie first.",
+    );
+    expect(agentRefusalOf('api', { state: 'never', next })).toBe(
+      "api's commands wait for a person to accept them in Shellie.",
     );
   });
 });

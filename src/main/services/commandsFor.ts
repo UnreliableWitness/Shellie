@@ -35,9 +35,17 @@ export type CommandsForDeps = {
   defaults?: (repoPath: string) => Promise<ShellieConfig>;
 };
 
-/** What `shellie use` and `shellie run` answer an agent while a repository's commands wait for a yes. */
-export const agentRefusalOf = (repoName: string): string =>
-  `${repoName}'s commands changed in the project. A person must accept them in Shellie first.`;
+/**
+ * What `shellie use` and `shellie run` answer an agent while a repository's commands wait for a yes: changed when
+ * some were accepted here before, else (nothing accepted yet) that they wait for a person.
+ */
+export const agentRefusalOf = (
+  repoName: string,
+  gate: Gate,
+): string =>
+  gate.state === 'never'
+    ? `${repoName}'s commands wait for a person to accept them in Shellie.`
+    : `${repoName}'s commands changed in the project. A person must accept them in Shellie first.`;
 
 /** The setup's line for a repository whose page commands were never accepted on this computer. */
 export const setupWaitOf = (repoName: string): string =>
