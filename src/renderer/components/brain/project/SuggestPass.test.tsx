@@ -26,6 +26,7 @@ import {
 } from '../../../test-helpers/projectViewFixture';
 import { linesIn, partOf } from '../../../test-helpers/projectScreen';
 import { BrainProject } from './BrainProject';
+import { SuggestPass } from './SuggestPass';
 
 const API_ADDRESS = 'https://dev.azure.com/acme/Shop/_git/api';
 const WEB_ADDRESS = 'https://dev.azure.com/acme/Shop/_git/web';
@@ -424,7 +425,11 @@ describe('Shellie’s suggestions as questions', () => {
     const pass = await screen.findByRole('region', {
       name: 'How the parts fit',
     });
-    expect(within(pass).getByText('Suggestions wait on 2 parts.')).toBeTruthy();
+    expect(
+      within(pass).getByText('Shellie has a question about 2 parts:', {
+        exact: false,
+      }),
+    ).toBeTruthy();
     await userEvent.click(
       within(pass).getByRole('button', { name: 'Dismiss all' }),
     );
@@ -551,5 +556,73 @@ describe('Work out how they fit', () => {
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Working it out/)).toBeTruthy();
+  });
+});
+
+describe('SuggestPass, the questions line', () => {
+  const show = (
+    waiting: { path: string; name: string }[],
+    onPick = vi.fn(),
+  ) => {
+    render(
+      <SuggestPass
+        status={null}
+        running={false}
+        error={null}
+        waiting={waiting}
+        onPick={onPick}
+        onDismissAll={vi.fn()}
+      />,
+    );
+    return {
+      onPick,
+      pass: screen.getByRole('region', { name: 'How the parts fit' }),
+    };
+  };
+
+  it('names the parts that wait as buttons that choose them, in one line with what it reads and Dismiss all', async () => {
+    const { onPick, pass } = show([
+      { path: 'wiki/a.md', name: 'A' },
+      { path: 'wiki/b.md', name: 'B' },
+    ]);
+    const line = within(pass).getByText(
+      'Shellie has a question about 2 parts:',
+      {
+        exact: false,
+      },
+    ).parentElement!;
+    expect(line.textContent).toContain(
+      'Shellie has a question about 2 parts: A and B.',
+    );
+    await userEvent.click(within(line).getByRole('button', { name: 'B' }));
+    expect(onPick).toHaveBeenCalledWith('wiki/b.md');
+    expect(
+      within(line).getByRole('button', { name: 'What it reads and costs' }),
+    ).toBeTruthy();
+    expect(
+      within(line).getByRole('button', { name: 'Dismiss all' }),
+    ).toBeTruthy();
+    cleanup();
+  });
+
+  it('says one part by its name', () => {
+    const { pass } = show([{ path: 'wiki/a.md', name: 'A' }]);
+    expect(
+      within(pass).getByText('Shellie has a question about', { exact: false })
+        .textContent,
+    ).toContain('Shellie has a question about A.');
+    cleanup();
+  });
+
+  it('has no question line when nothing waits, and keeps what it reads and costs', () => {
+    const { pass } = show([]);
+    expect(within(pass).queryByText(/question about/)).toBeNull();
+    expect(
+      within(pass).queryByRole('button', { name: 'Dismiss all' }),
+    ).toBeNull();
+    expect(
+      within(pass).getByRole('button', { name: 'What it reads and costs' }),
+    ).toBeTruthy();
+    cleanup();
   });
 });

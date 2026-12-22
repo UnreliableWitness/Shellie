@@ -351,7 +351,7 @@ describe('BrainProject the first time', () => {
     setup(firstView(), { 'project:report': () => reportOf([pages, signIn]) });
     await screen.findByRole('heading', { name: 'Which code belongs to Shop?' });
     expect(
-      await screen.findByRole('heading', { name: 'This computer is ready' }),
+      await screen.findByText('This computer is ready for this project.'),
     ).toBeTruthy();
     expect(screen.queryByText(/start a task/)).toBeNull();
   });

@@ -66,18 +66,18 @@ const webNode: ReportLine = {
 };
 
 describe('ComputerTodos', () => {
-  it('says a ready computer in one heading with no cards, and opens what was checked on request', async () => {
+  it('says a ready computer in one status line with no cards, and opens what was checked on request', async () => {
     const user = userEvent.setup();
     const t = setupTodos(allOk);
     const s = await t.section();
     expect(
-      await within(s).findByRole('heading', { name: 'This computer is ready' }),
+      await within(s).findByText('This computer is ready for Shop.'),
     ).toBeTruthy();
-    expect(within(s).getByText('You can start a task on Shop.')).toBeTruthy();
+    expect(within(s).queryByRole('heading')).toBeNull();
     expect(titles(s)).toEqual([]);
     expect(within(s).queryByText('api is here.')).toBeNull();
     const show = within(s).getByRole('button', {
-      name: 'Show what was checked',
+      name: 'Show what was checked (4)',
     });
     expect(show).toHaveAttribute('aria-expanded', 'false');
     expect(
@@ -94,6 +94,61 @@ describe('ComputerTodos', () => {
       within(s).getByRole('button', { name: 'Hide what was checked' }),
     );
     expect(within(s).queryByText('api is here.')).toBeNull();
+  });
+
+  it('says the things to check yourself as tags in the status line, not as a heading', async () => {
+    const t = setupTodos(
+      reportOf([
+        pages,
+        apiHere,
+        {
+          ...apiMaven,
+          need: {
+            tool: 'Aspire.AppHost.Sdk',
+            toolId: null,
+            range: '>=13.4.6',
+            found: null,
+          },
+        },
+        {
+          ...apiMaven,
+          id: 'v',
+          need: undefined,
+          text: 'Check this yourself: Vault.',
+        },
+      ]),
+    );
+    const s = await t.section();
+    expect(
+      await within(s).findByText('This computer is ready for Shop.'),
+    ).toBeTruthy();
+    expect(within(s).getByText('2 things to check yourself:')).toBeTruthy();
+    expect(
+      within(s).getByText('Aspire.AppHost.Sdk 13.4.6 or newer'),
+    ).toBeTruthy();
+    expect(within(s).getByText('Vault')).toBeTruthy();
+    expect(within(s).queryByText(/Almost ready/)).toBeNull();
+    expect(
+      within(s).getByRole('button', { name: 'Show what was checked (4)' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('marks each checked line with its state in words', async () => {
+    const t = setupTodos(
+      reportOf([
+        pages,
+        apiMaven,
+        { ...signIn, state: 'unknown', text: 'Not read.' },
+      ]),
+    );
+    const s = await t.section();
+    // A line that could not be checked opens the fold by itself.
+    await within(s).findByRole('button', { name: 'Hide what was checked' });
+    const mark = (text: string) =>
+      within(within(s).getByText(text).closest('li')!);
+    expect(mark(pages.text).getByText('Fine')).toBeTruthy();
+    expect(mark('Not read.').getByText('Could not check')).toBeTruthy();
+    expect(mark(apiMaven.text).getByText('Check yourself')).toBeTruthy();
   });
 
   it('makes one card per thing to do, in order, with the lead for a part not downloaded', async () => {
@@ -126,15 +181,16 @@ describe('ComputerTodos', () => {
     ).toBeTruthy();
     // Maven is the person's to check: under what was checked, never a card.
     await userEvent.click(
-      within(s).getByRole('button', { name: 'Show what was checked' }),
+      within(s).getByRole('button', { name: 'Show what was checked (5)' }),
     );
-    const yours = within(s).getByRole('group', {
-      name: 'Check these yourself',
-    });
-    expect(within(yours).getByText(apiMaven.text)).toBeTruthy();
     expect(
-      within(within(s).getByRole('group', { name: 'Ready' })).getByText(
-        'api is here.',
+      within(within(s).getByText(apiMaven.text).closest('li')!).getByText(
+        'Check yourself',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(within(s).getByText('api is here.').closest('li')!).getByText(
+        'Fine',
       ),
     ).toBeTruthy();
   });
@@ -159,11 +215,11 @@ describe('ComputerTodos', () => {
     );
     const s = await t.section();
     expect(
-      await within(s).findByRole('heading', { name: 'This computer is ready' }),
+      await within(s).findByText('This computer is ready for Shop.'),
     ).toBeTruthy();
     expect(titles(s)).toEqual([]);
     await userEvent.click(
-      within(s).getByRole('button', { name: 'Show what was checked' }),
+      within(s).getByRole('button', { name: 'Show what was checked (1)' }),
     );
     expect(within(s).queryByText(botsWait.text)).toBeNull();
     expect(within(s).queryByText('A bot is off.')).toBeNull();
@@ -176,27 +232,16 @@ describe('ComputerTodos', () => {
     );
     const s = await t.section();
     expect(
-      await within(s).findByRole('heading', {
-        name: 'Some things could not be checked',
-      }),
+      await within(s).findByText('Some things could not be checked.'),
     ).toBeTruthy();
-    const group = within(s).getByRole('group', {
-      name: 'Shellie could not check these',
-    });
-    expect(within(group).getByText('Not read.')).toBeTruthy();
+    expect(
+      within(within(s).getByText('Not read.').closest('li')!).getByText(
+        'Could not check',
+      ),
+    ).toBeTruthy();
     expect(
       within(s).getByRole('button', { name: 'Hide what was checked' }),
     ).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('says what is left to check yourself in the heading', async () => {
-    const t = setupTodos(reportOf([pages, apiHere, apiMaven]));
-    const s = await t.section();
-    expect(
-      await within(s).findByRole('heading', {
-        name: 'Almost ready: 1 thing to check yourself',
-      }),
-    ).toBeTruthy();
   });
 
   it('shows six to-dos and Show all 7 for seven', async () => {
@@ -295,7 +340,7 @@ describe('ComputerTodos', () => {
     await within(s).findByRole('group', { name: 'Download web' });
     await t.rebuilt(allOk);
     expect(
-      await within(s).findByRole('heading', { name: 'This computer is ready' }),
+      await within(s).findByText('This computer is ready for Shop.'),
     ).toBeTruthy();
     expect(titles(s)).toEqual([]);
   });

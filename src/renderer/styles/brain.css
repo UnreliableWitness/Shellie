@@ -3680,6 +3680,65 @@ button.brain-reads-row:hover {
 .computer-todos-words p {
   margin: 0;
 }
+/* The one status line of a computer with nothing to do: a mark and a sentence, then the tags to check yourself. */
+.computer-todos-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.computer-todos-status:focus {
+  outline: none;
+}
+.computer-todos-status:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.computer-todos-yours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 6px;
+}
+.computer-todos-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.computer-todos-tags li {
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.computer-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+.computer-mark-fine {
+  color: var(--green);
+}
+.computer-mark-unchecked {
+  color: var(--warn);
+}
+.computer-mark-yours {
+  color: var(--accent);
+}
+.computer-todos-status .computer-mark {
+  margin-top: 0;
+}
 .computer-todos-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -3754,15 +3813,21 @@ button.brain-reads-row:hover {
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 6px 24px;
 }
-.computer-todos-rest h3 {
-  margin: 0 0 4px;
-  font-weight: 600;
-}
-.computer-todos-rest ul {
+.computer-todos-lines {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 6px 24px;
   list-style: none;
   margin: 0;
   padding: 0;
   overflow-wrap: anywhere;
+}
+.computer-todos-lines li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
 }
 .computer-todos-checked > p {
   grid-column: 1 / -1;
@@ -4959,6 +5024,12 @@ button.brain-reads-row:hover {
 }
 .brain-project-relate p {
   margin: 0;
+}
+.brain-project-questions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
 }
 .brain-project-relate-fold:not([hidden]) {
   display: flex;

@@ -217,6 +217,35 @@ describe('buildProjectReport', () => {
     ).toBeNull();
   });
 
+  it("says a part by its page's own name, not the name made from its address", async () => {
+    const page = writeRepositoryPage(
+      'DXP.PreprSchema',
+      {
+        address: 'https://github.com/acme/dxp.preprschema',
+        role: 'work',
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      TODAY,
+    );
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-dxp.preprschema.md': page,
+      }),
+      repos: [],
+      remotes: {},
+    });
+    const r = await buildProjectReport(d, BRAIN, { asked: true });
+    const l = line(r, 'repo:github.com/acme/dxp.preprschema');
+    expect(l.repository).toBe('DXP.PreprSchema');
+    expect(l.text).toBe('DXP.PreprSchema is not on this computer.');
+  });
+
   it('gives the lines in order when everything is in place', async () => {
     const api = await folder('api');
     const { d, events } = deps({

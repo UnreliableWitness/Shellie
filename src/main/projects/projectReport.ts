@@ -53,6 +53,7 @@ import {
 import type { Repo } from '../../shared/types';
 import { visibleText } from '../../shared/visibleText';
 import {
+  fieldOf,
   identityOfPageText,
   readShelliePages,
   type ShelliePages,
@@ -1118,7 +1119,7 @@ async function build(
     identities.add(identity);
     repos.push({
       identity,
-      name: repositoryDisplayName(identity),
+      name: fieldOf(text, 'title').trim() || repositoryDisplayName(identity),
       needs: read.facts.needs,
     });
   }

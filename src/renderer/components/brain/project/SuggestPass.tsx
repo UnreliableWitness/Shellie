@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import type { RelateStatus } from '../../../../shared/projectRelations';
 import { compact, eur } from '../../../format';
 import { HelpTip } from '../../ui';
@@ -29,8 +29,10 @@ type PassProps = {
   /** The brain's agent: a line under the header says when the last setup check found it cannot run here. */
   agent?: BrainAgent;
   connectionId?: string | null;
-  /** How many parts have suggestions waiting. */
-  waiting: number;
+  /** The parts that have suggestions waiting. */
+  waiting: { path: string; name: string }[];
+  /** A waiting part's name was clicked: choose it. */
+  onPick: (path: string) => void;
   onDismissAll: () => void;
 };
 
@@ -68,6 +70,7 @@ export function SuggestPass({
   agent = 'claude',
   connectionId = null,
   waiting,
+  onPick,
   onDismissAll,
 }: PassProps) {
   // Dismiss all asks once, in place.
@@ -76,13 +79,33 @@ export function SuggestPass({
   const foldId = useId();
   return (
     <section className="brain-project-relate" aria-label="How the parts fit">
-      {running && (
-        <p className="muted small" role="status">
-          Working it out. Suggestions appear on the parts below.
-        </p>
-      )}
       {!running && <AgentSetupLine agent={agent} />}
-      <p className="small">
+      <div className="brain-project-questions small">
+        {running && (
+          <span className="muted" role="status">
+            Working it out. Suggestions appear on the parts below.
+          </span>
+        )}
+        {waiting.length > 0 && !sure && (
+          <span>
+            {waiting.length === 1
+              ? 'Shellie has a question about '
+              : `Shellie has a question about ${waiting.length} parts: `}
+            {waiting.map((w, i) => (
+              <Fragment key={w.path}>
+                {i > 0 && (i === waiting.length - 1 ? ' and ' : ', ')}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => onPick(w.path)}
+                >
+                  {w.name}
+                </button>
+              </Fragment>
+            ))}
+            .
+          </span>
+        )}
         <button
           type="button"
           className="link"
@@ -92,7 +115,38 @@ export function SuggestPass({
         >
           What it reads and costs
         </button>
-      </p>
+        {waiting.length > 0 &&
+          (sure ? (
+            <>
+              <span role="status">Dismiss all suggestions?</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setSure(false);
+                  onDismissAll();
+                }}
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSure(false)}
+              >
+                No
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSure(true)}
+            >
+              Dismiss all
+            </button>
+          ))}
+      </div>
       <div id={foldId} hidden={!open} className="brain-project-relate-fold">
         {open && (
           <>
@@ -117,49 +171,6 @@ export function SuggestPass({
             <JobFailure job={failed} connectionId={connectionId} />
           </p>
         )
-      )}
-      {waiting > 0 && (
-        <div className="actions actions-start">
-          {sure ? (
-            <>
-              <span className="small" role="status">
-                Dismiss all suggestions?
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSure(false);
-                  onDismissAll();
-                }}
-              >
-                Yes
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setSure(false)}
-              >
-                No
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="small">
-                {waiting === 1
-                  ? 'Suggestions wait on 1 part.'
-                  : `Suggestions wait on ${waiting} parts.`}
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setSure(true)}
-              >
-                Dismiss all
-              </button>
-            </>
-          )}
-        </div>
       )}
     </section>
   );

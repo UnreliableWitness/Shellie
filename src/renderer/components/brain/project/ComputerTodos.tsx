@@ -7,9 +7,10 @@ import { useSetup } from '../../setup/useSetup';
 import { useSetupFix } from '../../setup/useSetupFix';
 import { Loading } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
+import { plural } from '../../../../shared/text';
 import { AGAIN_FAILED, NO_REPORT, NOT_CHECKED } from './projectComputerLines';
 import { useLineFix, type FixContext } from './ProjectComputerFix';
-import { heading, restOf, todosOf, type Todo } from './projectTodos';
+import { checkTag, heading, restOf, todosOf, type Todo } from './projectTodos';
 import { useProjectReport } from './useProjectReport';
 
 /** What Shellie checks, said once under what was checked, in the screen's words. */
@@ -19,6 +20,85 @@ export const TODOS_INFO =
 /** The lead while a part is not downloaded: its tools are checked only once it is here. */
 export const DOWNLOAD_LEAD =
   'Shellie checks what a part needs once it is downloaded.';
+
+/** What the status line says when nothing is left to do. */
+const READY = 'This computer is ready';
+
+const checkingNow = (lines: readonly ReportLine[]) =>
+  lines.some((l) => l.state === 'checking');
+
+type Mark = 'fine' | 'unchecked' | 'yours';
+const MARK_WORDS: Record<Mark, string> = {
+  fine: 'Fine',
+  unchecked: 'Could not check',
+  yours: 'Check yourself',
+};
+
+/** A small mark for a checked line: a check, a question mark or a person-check, in the theme's colours. */
+function MarkIcon({ mark, label }: { mark: Mark; label: string | null }) {
+  return (
+    <span className={`computer-mark computer-mark-${mark}`}>
+      <svg
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        aria-hidden="true"
+        focusable="false"
+      >
+        {mark === 'fine' && (
+          <path
+            d="M3 8.5l3.2 3L13 4.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {mark === 'unchecked' && (
+          <>
+            <path
+              d="M5.8 6.2a2.3 2.3 0 1 1 3.4 2c-.8.5-1.2.9-1.2 1.8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+            <circle cx="8" cy="12.4" r="0.9" fill="currentColor" />
+          </>
+        )}
+        {mark === 'yours' && (
+          <>
+            <circle
+              cx="6"
+              cy="5"
+              r="2.2"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
+            <path
+              d="M2 13c0-2.2 1.8-3.6 4-3.6 1 0 1.9.3 2.5.8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M9.5 11.5l1.7 1.7 3-3.4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
+      </svg>
+      {label && <span className="visually-hidden">{label} </span>}
+    </span>
+  );
+}
 
 /** How many cards show before "Show all N". */
 const FIRST = 6;
@@ -69,8 +149,8 @@ function Todos({
   const [shown, setShown] = useState<boolean | null>(null);
   const [all, setAll] = useState(false);
   const restId = useId();
-  const head = useRef<HTMLHeadingElement>(null);
-  // A card that had the focus went away (its to-do is done): the focus goes to the heading, not to the page's top.
+  const head = useRef<HTMLHeadingElement & HTMLParagraphElement>(null);
+  // A card that had the focus went away (its to-do is done): the focus goes to the heading or the status line, not to the page's top.
   const refocus = useRef(false);
   useLayoutEffect(() => {
     if (!refocus.current) return;
@@ -86,18 +166,18 @@ function Todos({
   const rest = restOf(lines);
   const name = project ?? 'this project';
   const title = report ? heading(todos.length, lines) : NOT_CHECKED;
+  // Nothing to do (and not still checking): the top is one status line, with the things to check yourself as tags.
+  const status = !!report && todos.length === 0 && !checkingNow(lines);
   const lead = !report
     ? null
     : todos.some(isDownload)
       ? DOWNLOAD_LEAD
       : todos.length > 0
         ? `Do these and you can work on every part of ${name}.`
-        : title === 'This computer is ready' && !settingUp
-          ? `You can start a task on ${name}.`
-          : null;
-  const open =
-    shown ??
-    (todos.length === 0 && rest.yours.length + rest.unchecked.length > 0);
+        : null;
+  const checkedCount =
+    rest.fine.length + rest.unchecked.length + rest.yours.length;
+  const open = shown ?? (todos.length === 0 && rest.unchecked.length > 0);
   const visible = all ? todos : todos.slice(0, FIRST);
   const ctx: FixContext = {
     connectionId,
@@ -110,17 +190,11 @@ function Todos({
     trackBrain('project-computer-again');
     again();
   };
-  const group = (label: string, ls: ReportLine[]) =>
-    ls.length > 0 && (
-      <div role="group" aria-label={label} className="computer-todos-rest">
-        <h3 className="small muted">{label}</h3>
-        <ul>
-          {ls.map((l) => (
-            <li key={l.id}>{l.text}</li>
-          ))}
-        </ul>
-      </div>
-    );
+  const checked: { line: ReportLine; mark: Mark }[] = [
+    ...rest.fine.map((line) => ({ line, mark: 'fine' as const })),
+    ...rest.unchecked.map((line) => ({ line, mark: 'unchecked' as const })),
+    ...rest.yours.map((line) => ({ line, mark: 'yours' as const })),
+  ];
 
   return (
     <section className="computer-todos" aria-label="This computer">
@@ -129,10 +203,32 @@ function Todos({
           <Loading text="Looking at this computer…" />
         ) : (
           <div className="computer-todos-words">
-            <h2 ref={head} tabIndex={-1}>
-              {title}
-            </h2>
+            {status ? (
+              <p ref={head} tabIndex={-1} className="computer-todos-status">
+                <MarkIcon
+                  mark={title === READY ? 'fine' : 'unchecked'}
+                  label={null}
+                />
+                {title === READY ? `${title} for ${name}.` : `${title}.`}
+              </p>
+            ) : (
+              <h2 ref={head} tabIndex={-1}>
+                {title}
+              </h2>
+            )}
             {lead && <p className="muted">{lead}</p>}
+            {status && rest.yours.length > 0 && (
+              <div className="computer-todos-yours">
+                <span>
+                  {plural(rest.yours.length, 'thing')} to check yourself:
+                </span>
+                <ul className="computer-todos-tags">
+                  {rest.yours.map((l) => (
+                    <li key={l.id}>{checkTag(l)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
         {(report || failed) && (
@@ -145,7 +241,9 @@ function Todos({
                 aria-controls={restId}
                 onClick={() => setShown(!open)}
               >
-                {open ? 'Hide what was checked' : 'Show what was checked'}
+                {open
+                  ? 'Hide what was checked'
+                  : `Show what was checked (${checkedCount})`}
               </button>
             )}
             <button
@@ -202,9 +300,17 @@ function Todos({
         <div id={restId} className="computer-todos-checked" hidden={!open}>
           {open && (
             <>
-              {group('Ready', rest.fine)}
-              {group('Shellie could not check these', rest.unchecked)}
-              {group('Check these yourself', rest.yours)}
+              <ul
+                className="computer-todos-lines"
+                aria-label="What was checked"
+              >
+                {checked.map(({ line, mark }) => (
+                  <li key={line.id}>
+                    <MarkIcon mark={mark} label={MARK_WORDS[mark]} />
+                    <span>{line.text}</span>
+                  </li>
+                ))}
+              </ul>
               <p className="muted small">{TODOS_INFO}</p>
             </>
           )}

@@ -177,15 +177,28 @@ export function restOf(lines: readonly ReportLine[]): {
   return rest;
 }
 
-/** The heading over the to-dos. */
+/**
+ * The heading over the to-dos, or the words the status line stands on when there are none. The things the person
+ * checks themselves are no heading: the status line says them as tags (`checkTag`).
+ */
 export function heading(todos: number, lines: readonly ReportLine[]): string {
   if (todos > 0)
     return `${plural(todos, 'thing')} left to set up on this computer`;
   if (lines.some((l) => l.state === 'checking'))
     return 'Checking this computer…';
-  const { yours, unchecked } = restOf(lines);
-  if (yours.length > 0)
-    return `Almost ready: ${plural(yours.length, 'thing')} to check yourself`;
-  if (unchecked.length > 0) return 'Some things could not be checked';
+  if (restOf(lines).unchecked.length > 0)
+    return 'Some things could not be checked';
   return 'This computer is ready';
+}
+
+/** The short words of a line the person checks themselves: "Aspire.AppHost.Sdk 13.4.6 or newer", "Vault". */
+export function checkTag(l: ReportLine): string {
+  if (l.need) {
+    const range = rangeOf(l);
+    return range ? `${l.need.tool} ${range}` : l.need.tool;
+  }
+  return l.text
+    .replace(/^Check this yourself:\s*/, '')
+    .replace(/\.\s*$/, '')
+    .trim();
 }

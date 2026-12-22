@@ -609,6 +609,7 @@ export function BrainProject({
           agent={agent}
           connectionId={connectionId}
           waiting={relate.waiting}
+          onPick={pick}
           onDismissAll={() => relate.dismiss('all')}
         />
       )}
