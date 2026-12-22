@@ -26,7 +26,12 @@ Counted with a PATH shim that logs every git start, per test file, on `main` at 
 
 In FolderSync: `rev-parse --git-path shellie-folder.json` 2,451 → 276, `for-each-ref … refs/shellie/heads/` 1,449 → 464, `refs/shellie/kept/` 200 → 139, `config --local --get` 390 → 0 (65 `--list` instead).
 
-TIMINGS
+Time, on a Mac with other test runs going on at once (load about 30), one run each back to back, `/usr/bin/time` of `npx vitest run <file>` without the shim; wall time swung by a factor of three between runs, so the CPU time (user + system, git included) is the figure to go by:
+
+| Test file | before: wall, CPU | after: wall, CPU |
+|---|---|---|
+| `FolderSync.test.ts` | 142 s, 94 s | 109 s, 64 s (CPU −32%) |
+| `exchange.test.ts` | 80 s, 72 s | 59 s, 53 s (CPU −26%) |
 
 ## Verified
 
