@@ -17,6 +17,7 @@ import { scaffoldBrain } from '../scaffold';
 import { scrubBrain } from '../scrub';
 import { acquireLock, readState, releaseLock, writeState } from '../state';
 import { SQUASH_MESSAGE } from '../brainCommits';
+import { copyTemplate } from '../../test-helpers/gitTemplate';
 import { BrainSync, RAN_AGAIN, type SyncRunner } from './BrainSync';
 import { writeOrigin } from './files';
 import { unsentSecretFile } from './secretScan';
@@ -142,10 +143,10 @@ function sync(
 
 const sharing = () => brains.get('a')?.sharing;
 
-beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-sync-'));
+/** A brain on a server (`server.git`, from `seed`) and two clones of it, A and B: built once, copied per test. */
+async function serverAndTwoClones(root: string) {
   const seed = path.join(root, 'seed');
-  server = path.join(root, 'server.git');
+  const server = path.join(root, 'server.git');
   await scaffoldBrain(git, seed, 'Acme');
   await writeOrigin(seed, {
     format: 1,
@@ -160,9 +161,7 @@ beforeEach(async () => {
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
   await git.run(seed, ['remote', 'add', 'origin', server]);
   await git.run(seed, ['push', '-q', 'origin', 'main']);
-  a = path.join(root, 'a');
-  b = path.join(root, 'b');
-  for (const dir of [a, b]) {
+  for (const dir of [path.join(root, 'a'), path.join(root, 'b')]) {
     await git.run(root, [
       'clone',
       '-q',
@@ -174,6 +173,14 @@ beforeEach(async () => {
     await git.run(dir, ['config', 'user.name', 'Shellie']);
     await git.run(dir, ['config', 'user.email', 'shellie@localhost']);
   }
+}
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-sync-'));
+  await copyTemplate('server and two clones', root, serverAndTwoClones);
+  server = path.join(root, 'server.git');
+  a = path.join(root, 'a');
+  b = path.join(root, 'b');
   brains = new BrainStore(path.join(root, 'brains.json'));
   await brains.load();
   await brains.add(
