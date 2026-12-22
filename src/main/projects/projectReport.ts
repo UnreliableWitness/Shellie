@@ -182,8 +182,16 @@ function tried<T>(f: () => T): T | null {
   }
 }
 
-/** One repository page that fits its form. */
-type PageRepo = { identity: string; name: string; needs: Need[] };
+/**
+ * One repository page that fits its form. `name` is what the lines say (its page's title, else the repository's
+ * name); `repoName` is the repository's name from its address, which an own folder at another address is matched by.
+ */
+type PageRepo = {
+  identity: string;
+  name: string;
+  repoName: string;
+  needs: Need[];
+};
 
 /** A line of the setup check's last report, by id; null without one. */
 const lineOf = (setup: SetupReport | null, id: string): SetupCheck | null =>
@@ -480,8 +488,8 @@ function repositoryLine(
   const other = o.here.others.find(
     (x) =>
       !o.taken.has(x.repo.id) &&
-      (sameName(repositoryDisplayName(x.identity), p.name) ||
-        sameName(x.repo.name, p.name)),
+      (sameName(repositoryDisplayName(x.identity), p.repoName) ||
+        sameName(x.repo.name, p.repoName)),
   );
   if (other) {
     o.taken.add(other.repo.id);
@@ -1117,9 +1125,11 @@ async function build(
     // Two pages for one repository: the first counts (the Project view asks the person to keep one).
     if (identities.has(identity)) continue;
     identities.add(identity);
+    const repoName = repositoryDisplayName(identity);
     repos.push({
       identity,
-      name: fieldOf(text, 'title').trim() || repositoryDisplayName(identity),
+      name: visibleText(fieldOf(text, 'title').trim()) || repoName,
+      repoName,
       needs: read.facts.needs,
     });
   }

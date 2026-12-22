@@ -39,7 +39,16 @@ const rangeOf = (l: ReportLine): string => {
 
 function toolTodo(toolId: string, lines: ReportLine[]): Todo {
   const name = lines[0].need?.tool ?? toolId;
-  const parts = unique(lines.flatMap((l) => l.repository ?? []));
+  // One name per part, by its address: two parts may share a name.
+  const parts = [
+    ...new Map(
+      lines.flatMap((l) =>
+        l.repository
+          ? [[l.identity ?? l.repository, l.repository] as const]
+          : [],
+      ),
+    ).values(),
+  ];
   const ranges = unique(lines.map(rangeOf));
   const found = lines.find((l) => l.need?.found)?.need?.found ?? null;
   const verb = found ? 'Update' : 'Install';

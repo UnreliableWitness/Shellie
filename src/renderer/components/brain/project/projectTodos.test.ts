@@ -81,6 +81,17 @@ describe('todosOf', () => {
     expect(t.lines).toHaveLength(2);
   });
 
+  it('keeps two parts that share a name apart, by their addresses', () => {
+    const [t] = todosOf(
+      [
+        nodeFor('api', '>=20', null),
+        { ...nodeFor('api2', '>=20', null), repository: 'api' },
+      ],
+      {},
+    );
+    expect(t.why).toBe('api and api cannot run without it.');
+  });
+
   it('says each range when the parts need different ones', () => {
     const [t] = todosOf(
       [nodeFor('api', '>=20', null), nodeFor('web', '>=22', null)],
