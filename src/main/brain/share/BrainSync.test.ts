@@ -882,12 +882,33 @@ describe('BrainSync telemetry', () => {
     sent = [];
   });
 
-  it('sends one brain.sync for a push, with only the home, outcome and replays', async () => {
+  it('sends one brain.sync for a push, with only the home, host, outcome and replays', async () => {
     await write(a, 'sources/n.md', 'a note\n');
     await commit(a, 'Brain: add source n.md');
     await tracked().push('a');
     expect(sent).toEqual([
-      ['brain.sync', { home: 'company', outcome: 'pushed', replays: 0 }],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'pushed', replays: 0 },
+      ],
+    ]);
+  });
+
+  it("says what kind of host the brain's repo is on, and never its address", async () => {
+    await brains.patch('a', {
+      sharing: {
+        ...brains.get('a')!.sharing!,
+        remoteUrl: 'https://github.com/acme/harbor-brain.git',
+      },
+    });
+    await write(a, 'sources/n.md', 'a note\n');
+    await commit(a, 'Brain: add source n.md');
+    await tracked().push('a');
+    expect(sent).toEqual([
+      [
+        'brain.sync',
+        { home: 'company', host: 'github', outcome: 'pushed', replays: 0 },
+      ],
     ]);
   });
 
@@ -911,7 +932,10 @@ describe('BrainSync telemetry', () => {
     await pushB();
     await tracked().pull('a');
     expect(sent).toEqual([
-      ['brain.sync', { home: 'company', outcome: 'merged', replays: 1 }],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'merged', replays: 1 },
+      ],
     ]);
   });
 
@@ -924,7 +948,10 @@ describe('BrainSync telemetry', () => {
     await pushB();
     await tracked().push('a');
     expect(sent).toEqual([
-      ['brain.sync', { home: 'company', outcome: 'pushed', replays: 1 }],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'pushed', replays: 1 },
+      ],
     ]);
   });
 
@@ -933,7 +960,10 @@ describe('BrainSync telemetry', () => {
     await commit(a, 'Brain: add source s.md');
     await tracked().push('a');
     expect(sent).toEqual([
-      ['brain.sync', { home: 'company', outcome: 'held', replays: 0 }],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'held', replays: 0 },
+      ],
     ]);
   });
 
@@ -955,8 +985,14 @@ describe('BrainSync telemetry', () => {
     }
     await tracked({ git: new NoSignIn() }).push('a');
     expect(sent).toEqual([
-      ['brain.sync', { home: 'company', outcome: 'unreachable', replays: 0 }],
-      ['brain.sync', { home: 'company', outcome: 'unauthorized', replays: 0 }],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'unreachable', replays: 0 },
+      ],
+      [
+        'brain.sync',
+        { home: 'company', host: 'other', outcome: 'unauthorized', replays: 0 },
+      ],
     ]);
   });
 });

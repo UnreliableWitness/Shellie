@@ -107,6 +107,7 @@ import {
   SCRUB_AGAIN,
   sharedOnGithub,
   type FolderShareResult,
+  hostKind,
 } from '../../shared/brainShare';
 import { githubRepoName } from '../../shared/githubRepoName';
 import type { Platform } from '../platform/Platform';
@@ -2386,8 +2387,24 @@ export function createBrainHandlers(
           ? input.home
           : 'customer';
       let outcome: ShareResult['status'] | 'failed' = 'failed';
+      // Said from the chosen home, as most shares end before the repo has an address. Company brain homes are in
+      // Azure DevOps.
+      let host =
+        home === 'company'
+          ? 'azure'
+          : home === 'repo'
+            ? hostKind(input.repoUrl ?? '')
+            : 'other';
       try {
-        live(input.brainId);
+        const { connectionId } = live(input.brainId);
+        if (home === 'customer')
+          try {
+            host = azureOnly(d.connections.get(connectionId))
+              ? 'azure'
+              : 'github';
+          } catch {
+            // No such connection: the share says so itself.
+          }
         // A share that fails names the repo in its message, which telemetry gets: these are redacted from it. The
         // name as typed and as GitHub spells it, and whose repo a pasted address names (git says both).
         const pasted =
@@ -2405,7 +2422,7 @@ export function createBrainHandlers(
         changed(input.brainId);
         return r;
       } finally {
-        d.event('brain.share', { home, outcome });
+        d.event('brain.share', { home, outcome, host });
       }
     },
     'brain:teams:look': teamsLook,
@@ -2691,7 +2708,19 @@ export function createBrainHandlers(
     'brain:giveAccess': async (brainId, ids) => {
       const asked = z.array(z.string().max(200)).max(1000).parse(ids);
       const { client, scope, repo } = await brainRepoToGive(brainId);
-      return giveBrainAccess(client, scope, repo, asked, d.remember);
+      const results = await giveBrainAccess(
+        client,
+        scope,
+        repo,
+        asked,
+        d.remember,
+      );
+      // Counts only: who was given access is nobody's business but the keeper's.
+      const count = { given: 0, invited: 0, failed: 0 };
+      for (const r of results)
+        count[r.ok ? (r.invited ? 'invited' : 'given') : 'failed']++;
+      d.event('brain.access', count);
+      return results;
     },
     'brain:counts': async (id) => {
       const b = brainOf(id);

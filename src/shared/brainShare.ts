@@ -355,6 +355,24 @@ export function parseRepoUrl(text: string): RepoAddress | null {
 export const repoJoinLink = (remoteUrl: string): string =>
   `${JOIN_PREFIX}url=${encodeURIComponent(remoteUrl)}`;
 
+/**
+ * The kind of host a git address is on, for telemetry, which gets no address. Any form git takes, also with a user in
+ * it, which Azure DevOps puts in the addresses it hands out.
+ */
+export function hostKind(remoteUrl: string): 'azure' | 'github' | 'other' {
+  const t = remoteUrl.trim();
+  let host = /^[^/@:]+@([^/:]+):/.exec(t)?.[1];
+  if (!host)
+    try {
+      host = new URL(t).hostname;
+    } catch {
+      return 'other';
+    }
+  const h = host.toLowerCase();
+  if (/(^|\.)dev\.azure\.com$|\.visualstudio\.com$/.test(h)) return 'azure';
+  return /^(ssh\.)?github\.com$/.test(h) ? 'github' : 'other';
+}
+
 /** An https address on github.com itself. */
 export const isGithubUrl = (url: string): boolean =>
   /^https:\/\/github\.com\//i.test(url);

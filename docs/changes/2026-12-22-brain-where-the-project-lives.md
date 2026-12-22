@@ -1,0 +1,48 @@
+# A brain is shared where its project lives, on GitHub too
+
+A brain of a GitHub project can now live with that project, as an Azure DevOps one could. Shellie makes a private repo for it, teammates find it by themselves, and the keeper gives the project's people access. The Share guide starts with "With the project" for both. This is release 1 of the design `docs/superpowers/specs/2026-12-22-brain-where-the-project-lives-design.md` (plan `docs/superpowers/plans/2026-12-22-brain-where-the-project-lives-1-share.md`). Release 2, moving a shared brain, is not built.
+
+## Why
+
+The owner asked to share a brain on the environment its project lives on, with Shellie making the repo there. Teammates have to be there anyway, so they need no other account, invitation or folder. Before this, a GitHub project's person had to make an empty repo and paste its address, and teammates had to be sent the link.
+
+## What a person sees
+
+- **Where it lives.** "With the project" is picked first, also when a company brain home is set up. "Somewhere else" holds the company brain home and a repo of the person's own.
+- **The name** is turned into one GitHub takes, shown before the press ("It will be called …"). A taken name is refused and stays in the field.
+- **Who can read it** is said under the name. Azure DevOps: everyone with access to the project. GitHub: everyone in the organization when GitHub says its members read all repos, otherwise the people you give access.
+- **No right to create repos:** the guide says who can change that, and "Use a repo someone made" opens the address field.
+- **Who can use this brain** (GitHub, after the share, and later from the keeper's "Give people access"): the teams and direct collaborators of the project's repositories in Shellie. Those who can write are ticked, those who only read are not. Access given is write. Each row says whether it worked, and the failed ones can be tried again.
+- **Teammates** see "Your team has a brain" for a GitHub project too. A repo that the project's account may only read says so and offers a sign-in.
+
+## How it works
+
+- **Creating** (`src/main/trackers/github/brainRepo.ts`): one POST under the connection's owner, always private, without a first commit, never retried. A private repo that is refused fails the share. When the answer does not tell whether the repo was made, the message says it may have been. The repo gets the topic `shellie-brain`; a failed topic does not fail the share. GitHub cannot create in another person's account, so that offers the address way.
+- **The record** is home `customer` with the GitHub address. `sharedOnGithub` tells it from Azure DevOps where that matters: the join link is the address form (`shellie://join?url=`, which older Shellies read too), and the delete sentence says GitHub. Git signs in with the project connection's token.
+- **Finding it:** the owner's repos are listed (for another person's account, those the person collaborates on), and `brain/origin.json` is read only of those with the topic. `origin.json` now carries the board's number. The same owner and number is a match; when either side has no number, the brain is offered on the owner alone (`share/projectMatch.ts`). Every git home of a GitHub brain records the board.
+- **Joining** uses the project connection's token first. An account that may only read the repo is passed over for one that may write (`git push --dry-run`, which sends nothing). A join by the computer's own git records that, so syncs do not hand it the project's token.
+- **Access** (`trackers/github/brainAccess.ts`, channels `brain:readers`, `brain:access`, `brain:giveAccess`): keeper only, and only ids of a list read anew are given access. Someone who can already write, also through a team or the organization, gets no call, and nobody's right is lowered. A list GitHub refuses or cuts off is said to be perhaps not whole.
+- **Telemetry:** `brain.share` and a git home's `brain.sync` carry `host` (`azure`, `github`, `other`); `brain.share` has the outcome `cannotCreate`; new `brain.access` (`given`, `invited`, `failed`). Never a name, address, login or repo name; a failed share or join has them redacted from its message.
+
+## Rulings (Claude's, for the owner to check)
+
+- "With the project" is the default also with a company brain home, so who can read the brain is always in view.
+- The line on who can read informs and never blocks.
+- People who only read a project repo are listed but not ticked.
+- A GitHub brain is offered on the owner alone when there is no board number; the card names the brain.
+- `given` counts people who had access already and were not sent again; someone with a waiting invitation counts as `invited`.
+
+## Verified
+
+- The automated tests, typecheck and lint. GitHub is faked in the tests.
+- Two read-only checks on real GitHub: the write check (`git push --dry-run`) lets a writer through and is refused for a reader; the answers about collaborators, teams and invitations have the shapes the code expects.
+- The running app: **not done yet** (share, find and join on `unreliablewitness/Shellie` and under `UnreliableWitness`, light and dark, 960 × 600 and full screen).
+
+## Known gaps
+
+- Organization teams, invitations and "no access" were not tried on real GitHub.
+- A brain in a hand-made repo is not found by itself; its join link is the way.
+- Shellie keeps one live brain per GitHub project, so after switching a project to another board, archive the old brain first.
+- With two projects of one owner and different sign-ins, the preview can look fine and the join then refuse.
+- A person who shares to a hand-made repo that the computer's own git opens syncs with the project's token, which may be refused. This is older than this change.
+- Leaving the page while access is being given hides that press's results. The list read next time shows who has it.

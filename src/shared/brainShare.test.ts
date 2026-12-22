@@ -18,6 +18,7 @@ import {
   repoJoinLink,
   sharedOnGithub,
   teamsStatus,
+  hostKind,
 } from './brainShare';
 
 describe('join link', () => {
@@ -90,6 +91,30 @@ describe('the join link of a shared brain', () => {
     const s = sharing(home, at, address);
     expect(linkOf(s)).toBe(link);
     expect(sharedOnGithub(s)).toBe(onGithub);
+  });
+});
+
+describe('hostKind', () => {
+  it.each([
+    ['https://dev.azure.com/contoso/Shop/_git/brain', 'azure'],
+    // The address Azure DevOps itself hands out carries the organization as a user.
+    ['https://contoso@dev.azure.com/contoso/Shop/_git/brain', 'azure'],
+    ['git@ssh.dev.azure.com:v3/contoso/Shop/brain', 'azure'],
+    ['https://contoso.visualstudio.com/Shop/_git/brain', 'azure'],
+    ['contoso@vs-ssh.visualstudio.com:v3/contoso/Shop/brain', 'azure'],
+    ['https://github.com/acme/brain.git', 'github'],
+    [' https://GitHub.com/acme/brain ', 'github'],
+    ['git@github.com:acme/brain.git', 'github'],
+    ['ssh://git@ssh.github.com:443/acme/brain.git', 'github'],
+    ['https://gitlab.com/acme/brain.git', 'other'],
+    ['git@gitlab.com:acme/brain.git', 'other'],
+    ['https://github.com.evil.example/acme/brain', 'other'],
+    ['https://notdev.azure.com.example/o/p/_git/r', 'other'],
+    ['/Users/anna/brains/bare.git', 'other'],
+    ['C:\\brains\\bare.git', 'other'],
+    ['', 'other'],
+  ])('%s is %s', (url, kind) => {
+    expect(hostKind(url)).toBe(kind);
   });
 });
 

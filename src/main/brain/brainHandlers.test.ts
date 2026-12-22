@@ -3268,7 +3268,7 @@ describe('brain handlers', () => {
     expect(events).toContainEqual(['brain.deleted', { folder: true }]);
   });
 
-  it('sends brain.share with the home and outcome only', async () => {
+  it('sends brain.share with the home, outcome and host only', async () => {
     const v = await h['brain:create'](NEW);
     await expect(
       h['brain:share']({ brainId: v.id, home: 'company', repoName: ' ' }),
@@ -3286,9 +3286,9 @@ describe('brain handlers', () => {
       }),
     ).resolves.toEqual({ status: 'changed' });
     expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
-      ['brain.share', { home: 'company', outcome: 'failed' }],
-      ['brain.share', { home: 'customer', outcome: 'syncing' }],
-      ['brain.share', { home: 'customer', outcome: 'changed' }],
+      ['brain.share', { home: 'company', outcome: 'failed', host: 'azure' }],
+      ['brain.share', { home: 'customer', outcome: 'syncing', host: 'azure' }],
+      ['brain.share', { home: 'customer', outcome: 'changed', host: 'azure' }],
     ]);
   });
 
@@ -3330,8 +3330,33 @@ describe('brain handlers', () => {
     ).resolves.toMatchObject({ status: 'cannotCreate' });
     expect(calls).toEqual(['c1 POST /orgs/acme/repos']);
     expect(events.filter((e) => e[0] === 'brain.share')).toEqual([
-      ['brain.share', { home: 'customer', outcome: 'cannotCreate' }],
+      [
+        'brain.share',
+        { home: 'customer', outcome: 'cannotCreate', host: 'github' },
+      ],
     ]);
+  });
+
+  it('says what kind of host a pasted address is on, and never the address', async () => {
+    const v = await h['brain:create'](NEW);
+    for (const repoUrl of [
+      'https://github.com/anna-k/harbor-goods',
+      'git@gitlab.example:anna-k/harbor-goods.git',
+      'harbor goods',
+    ])
+      await h['brain:share']({
+        brainId: v.id,
+        home: 'repo',
+        repoName: '',
+        repoUrl,
+      }).catch(() => undefined);
+    const shares = events.filter((e) => e[0] === 'brain.share');
+    expect(shares.map((e) => (e[1] as { host?: string }).host)).toEqual([
+      'github',
+      'other',
+      'other',
+    ]);
+    expect(JSON.stringify(shares)).not.toMatch(/anna|harbor|example/);
   });
 
   /** The handlers for a GitHub project whose GitHub answers as `rest` does. */
@@ -3491,6 +3516,10 @@ describe('brain handlers', () => {
         sharing?: object;
         keeper?: string;
         owner?: string;
+        /** The project repo's direct collaborators. */
+        people?: string[];
+        /** What GitHub answers to giving `at`; an invitation comes back as a body. */
+        put?: (at: string) => unknown;
       } = {},
     ) => {
       const calls: string[] = [];
@@ -3512,12 +3541,15 @@ describe('brain handlers', () => {
               calls.push(at);
               return at ===
                 '/repos/acme/webshop/collaborators?affiliation=direct'
-                ? [{ login: 'bert', permissions: { push: true } }]
+                ? (o.people ?? ['bert']).map((login) => ({
+                    login,
+                    permissions: { push: true },
+                  }))
                 : [];
             },
             rest: async (method: string, at: string) => {
               calls.push(method === 'GET' ? at : `${method} ${at}`);
-              return method === 'GET' ? { login: 'me' } : undefined;
+              return method === 'GET' ? { login: 'me' } : o.put?.(at);
             },
           } as unknown as GitHubClient,
           scope: {
@@ -3577,6 +3609,35 @@ describe('brain handlers', () => {
       expect(calls.filter((c) => c.startsWith('PUT '))).toEqual([
         'PUT /repos/acme/acme-brain/collaborators/bert',
       ]);
+    });
+
+    it('counts what a press gave, invited and failed, once, without a name', async () => {
+      const { id } = await kept({
+        people: ['anna-k', 'bert', 'carol'],
+        put: (at) => {
+          if (at.endsWith('/bert')) return { id: 1 };
+          if (at.endsWith('/carol'))
+            throw new TrackerError('http', 'Forbidden', 403);
+          return undefined;
+        },
+      });
+      await h['brain:access'](id);
+      expect(events.filter((e) => e[0] === 'brain.access')).toEqual([]);
+      await h['brain:giveAccess'](id, [
+        'user:anna-k',
+        'user:bert',
+        'user:carol',
+        'user:mallory',
+      ]);
+      expect(events.filter((e) => e[0] === 'brain.access')).toEqual([
+        ['brain.access', { given: 1, invited: 1, failed: 2 }],
+      ]);
+    });
+
+    it('counts nothing for a press that failed as a whole', async () => {
+      const { id } = await kept({ keeper: 'someone-else' });
+      await expect(h['brain:giveAccess'](id, ['user:bert'])).rejects.toThrow();
+      expect(events.filter((e) => e[0] === 'brain.access')).toEqual([]);
     });
 
     it.each([
