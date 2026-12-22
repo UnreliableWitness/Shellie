@@ -760,6 +760,22 @@ describe('BrainHome, connecting the pages to the parts', () => {
     },
   ];
 
+  it('counts the pages Shellie was unsure about, not the questions', async () => {
+    const unsure = [
+      ...UNSURE,
+      { ...UNSURE[0], repository: 'wiki/api.md', repositoryTitle: 'api' },
+    ];
+    await show({}, { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) });
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /3 questions about which part/,
+      }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Shellie was unsure about 2 pages' }),
+    ).toBeInTheDocument();
+  });
+
   it('puts the card above What changed', async () => {
     await show(
       {},

@@ -12,6 +12,8 @@ export function LinkQuestions({
   onBack(): void;
 }) {
   const questions = links.view?.unsure ?? [];
+  // One page can be asked about with more than one part: the heading counts pages.
+  const pages = new Set(questions.map((q) => q.page)).size;
   const title = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** The question just answered and its place, until it has left the list. */
@@ -37,7 +39,7 @@ export function LinkQuestions({
       <div className="bhome-card-head">
         <h2 id="bhome-lq" ref={title} tabIndex={-1}>
           {questions.length > 0
-            ? `Shellie was unsure about ${plural(questions.length, 'page')}`
+            ? `Shellie was unsure about ${plural(pages, 'page')}`
             : 'Nothing left to say'}
         </h2>
         <button type="button" className="link" onClick={onBack}>
