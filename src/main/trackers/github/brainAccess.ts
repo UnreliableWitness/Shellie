@@ -161,6 +161,8 @@ async function teamsAndPeople(
   client: Client,
   { owner, ownerKind }: GitHubOwner,
   repo: string,
+  /** `direct`: added to the repo itself. `all`: also through a team or the organization, with what that gives them. */
+  affiliation: 'direct' | 'all',
 ) {
   const at = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const [teams, people] = await Promise.all([
@@ -168,8 +170,7 @@ async function teamsAndPeople(
     ownerKind === 'user'
       ? Promise.resolve<Team[]>([])
       : listOf<Team>(client, `${at}/teams`),
-    // Direct: everyone of the organization would be listed otherwise.
-    listOf<Person>(client, `${at}/collaborators?affiliation=direct`),
+    listOf<Person>(client, `${at}/collaborators?affiliation=${affiliation}`),
   ]);
   return { teams, people };
 }
@@ -208,7 +209,8 @@ async function readPeople(
   const lists = await Promise.all(
     repos.map(async (name) => ({
       name,
-      ...(await teamsAndPeople(client, scope, name)),
+      // Direct: everyone of the organization would be listed otherwise.
+      ...(await teamsAndPeople(client, scope, name, 'direct')),
     })),
   );
 
@@ -248,7 +250,8 @@ async function readPeople(
   const at = `/repos/${encodeURIComponent(scope.owner)}/${encodeURIComponent(brainRepo)}`;
   const [me, brain, invitations] = await Promise.all([
     client.rest<{ login: string }>('GET', '/user'),
-    teamsAndPeople(client, scope, brainRepo),
+    // All: who can open it through the organization or a team has that right already.
+    teamsAndPeople(client, scope, brainRepo, 'all'),
     listOf<Invitation>(client, `${at}/invitations`),
   ]);
   const onBrain = ({ row, handle }: Found): Present => {
@@ -257,8 +260,8 @@ async function readPeople(
       const team = brain.teams.find((t) => sameName(t.slug, handle));
       return team ? present(mayWrite(team)) : NONE;
     }
-    const direct = brain.people?.find((p) => sameName(p.login, handle));
-    if (direct) return present(mayWrite(direct));
+    const listed = brain.people?.find((p) => sameName(p.login, handle));
+    if (listed) return present(mayWrite(listed));
     // Without both lists they may have a right, or an invitation to one, that is not seen.
     if (!brain.people || !invitations) return UNREAD;
     // One that has run out cannot be accepted: it is no right, and they are to be invited again.

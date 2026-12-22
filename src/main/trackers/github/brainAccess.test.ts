@@ -21,6 +21,8 @@ const person = (login: string, permissions: object = WRITE) => ({
 const teamsOf = (repo: string) => `/repos/contoso/${repo}/teams`;
 const peopleOf = (repo: string) =>
   `/repos/contoso/${repo}/collaborators?affiliation=direct`;
+/** Everyone who can open the brain's repo, however they came by it. */
+const ON_BRAIN = `/repos/contoso/${BRAIN}/collaborators?affiliation=all`;
 const INVITED = `/repos/contoso/${BRAIN}/invitations`;
 
 const refused = () => new TrackerError('http', 'Forbidden', 403);
@@ -165,7 +167,7 @@ describe('brainAccessList', () => {
         person(l),
       ),
       [teamsOf('webshop')]: ['a', 'b', 'c', 'd'].map((s) => team(s)),
-      [peopleOf(BRAIN)]: [person('Ann'), person('bert', READ)],
+      [ON_BRAIN]: [person('Ann'), person('bert', READ)],
       [INVITED]: [{ invitee: { login: 'Cas' }, permissions: 'write' }],
       [teamsOf(BRAIN)]: [
         team('a', { permission: 'admin' }),
@@ -182,6 +184,31 @@ describe('brainAccessList', () => {
       ['user:bert', 'read'],
       ['user:cas', 'invited'],
       ['user:dee', null],
+    ]);
+  });
+
+  it('counts what someone has through the organization or a team, not only what was given to them', async () => {
+    // Nobody here was added to the brain's repo itself: GitHub still says what each of them may do there.
+    const { client, puts } = github({
+      [peopleOf('webshop')]: ['owner', 'member', 'new'].map((l) => person(l)),
+      [ON_BRAIN]: [person('owner', { admin: true }), person('member', READ)],
+    });
+    expect((await rowsOf(client)).map((r) => [r.id, r.has])).toEqual([
+      ['user:member', 'read'],
+      ['user:new', null],
+      ['user:owner', 'write'],
+    ]);
+    expect(
+      await giveBrainAccess(client, scope(['webshop']), BRAIN, [
+        'user:owner',
+        'user:member',
+      ]),
+    ).toEqual([
+      { id: 'user:owner', ok: true, invited: false },
+      { id: 'user:member', ok: true, invited: false },
+    ]);
+    expect(puts()).toEqual([
+      `PUT /repos/contoso/${BRAIN}/collaborators/member`,
     ]);
   });
 
@@ -259,7 +286,7 @@ describe('giveBrainAccess', () => {
     const { client, puts } = github({
       [peopleOf('webshop')]: [person('ann'), person('cas')],
       [teamsOf('webshop')]: [team('dev')],
-      [peopleOf(BRAIN)]: [person('ann', { admin: true })],
+      [ON_BRAIN]: [person('ann', { admin: true })],
       [INVITED]: [{ invitee: { login: 'cas' }, permissions: 'admin' }],
       [teamsOf(BRAIN)]: [team('dev', { permission: 'maintain' })],
     });
@@ -305,7 +332,7 @@ describe('giveBrainAccess', () => {
     'Shellie could not see what access they have now, so it left it as it is.';
 
   it.each([
-    ['their collaborators', { [peopleOf(BRAIN)]: refused() }, 'user:bert'],
+    ['their collaborators', { [ON_BRAIN]: refused() }, 'user:bert'],
     ['their invitations', { [INVITED]: gone() }, 'user:bert'],
     ['its teams', { [teamsOf(BRAIN)]: refused() }, 'team:contoso/dev'],
     [

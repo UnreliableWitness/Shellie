@@ -381,7 +381,10 @@ export type AccessRow = {
   /** Names of the project's repos they may write in, and only read. */
   writes: string[];
   reads: string[];
-  /** On the brain's repo now; null: nothing, or GitHub did not say. */
+  /**
+   * On the brain's repo now; null: nothing, or GitHub did not say. A person's counts what the organization or a team
+   * gives them; a team's is its own.
+   */
   has: 'write' | 'read' | 'invited' | null;
 };
 
