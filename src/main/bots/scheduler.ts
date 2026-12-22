@@ -23,7 +23,7 @@ import { dayWindow } from '../dreams/limit';
 import type { BotRun, BotStore, ModelSetup } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
 import { postedHere } from './implement/clear';
-import { implementerTurns, type Known } from './implement/turns';
+import { implementerTurns, isPractised, type Known } from './implement/turns';
 import { goneBots, isGone, type BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
@@ -276,6 +276,7 @@ export type BotSchedulerDeps = {
       place: string;
       bot: BotPage;
       skip: string[];
+      skipNew?: string[];
       onlyAnswers?: boolean;
     } & Known,
   ) => Promise<{ found: BotFound[]; note?: string }>;
@@ -324,9 +325,7 @@ export function shadowDone(
     .filter((r) => r.shadow === true && r.botId === botId);
   const from = dayStart(now);
   return {
-    targets: [
-      ...new Set(mine.filter((r) => !r.limited || r.tooBig).map(keyOf)),
-    ],
+    targets: [...new Set(mine.filter(isPractised).map(keyOf))],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
@@ -342,6 +341,8 @@ type StartWiring = {
     place: string;
     bot: BotPage;
     skip: string[];
+    /** Left alone as new work only: the bot practised on it, and an answer to its question may still come. */
+    skipNew?: string[];
     onlyAnswers?: boolean;
   }) => Promise<
     BotFound[] | { found: BotFound[]; note?: string; notFor?: string }
@@ -394,7 +395,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   ): StartWiring | undefined => byStart[blocksOf(bot).starts];
   /**
    * What a bot in shadow is done with here (`shadowDone`). `answers`: the items whose answer it may still run on, for
-   * a question of its own that a person posted; those stay in its look.
+   * a question of its own that a person posted; those stay in its look, for the answer only (`skipNew`).
    */
   const doneInShadow = (
     project: string,
@@ -569,8 +570,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
     skip: string[],
     staleBefore: string,
-    /** Only answers to its posted questions: it had its runs of the day. */
-    onlyAnswers: boolean,
+    /** Of a bot that practises: `onlyAnswers` to its posted questions, for it had its runs of the day. */
+    practice: { onlyAnswers: boolean; skipNew: string[] },
     /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
     note: (n: LookNote) => void = () => undefined,
   ): Promise<Queued[]> {
@@ -593,7 +594,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         place,
         bot,
         skip,
-        ...(onlyAnswers ? { onlyAnswers } : {}),
+        ...(practice.onlyAnswers ? { onlyAnswers: true } : {}),
+        ...(practice.skipNew.length > 0 ? { skipNew: practice.skipNew } : {}),
       });
       if (Array.isArray(looked)) return mine(looked);
       if (looked.note) note({ kind: 'lookFailed', reason: looked.note });
@@ -744,6 +746,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             ...(shadow?.targets ?? []).filter((k) => !shadow?.answers.has(k)),
           ]),
         ];
+        // Which of these have a question that is still asked only the look can tell, from their tags.
+        const skipNew = (shadow?.targets ?? []).filter((k) =>
+          shadow?.answers.has(k),
+        );
         try {
           lists.push(
             await lookFor(
@@ -753,7 +759,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               tracker,
               skip,
               staleBefore,
-              shadow?.full === true,
+              { onlyAnswers: shadow?.full === true, skipNew },
               (n) => lookNotes.set(bot.id, n),
             ),
           );

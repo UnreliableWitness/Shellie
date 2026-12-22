@@ -2911,6 +2911,7 @@ async function boot(): Promise<void> {
         trackers: botTrackers,
         teamMembers: botTeamMembers,
         tasks: () => store.state.tasks,
+        verify: (id) => handlers['connections:verify'](id),
         remotes: { remoteUrl: registeredRemoteUrl },
         onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),

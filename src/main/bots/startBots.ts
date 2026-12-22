@@ -136,6 +136,8 @@ export type StartBotsDeps = {
   trackers: { tracker(connectionId: string): Tracker };
   connections: () => Connection[];
   repos: () => Repo[];
+  /** Checks a connection's sign-in and keeps who it is. */
+  verify: (connectionId: string) => Promise<Connection>;
   /** Every task on this computer: an item that has one is somebody's already. */
   tasks: () => Task[];
   /** The app's kept reads of the folders' remotes; left out, each read runs git. */
@@ -513,6 +515,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     brainOf: d.brainOf,
     repos: d.repos,
     tasks: d.tasks,
+    verify: d.verify,
     triageDeps,
     rootOf: (project) => path.join(botsDirOf(d.userData), project),
     now: Date.now,

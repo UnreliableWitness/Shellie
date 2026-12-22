@@ -78,6 +78,8 @@ let agent: unknown;
 let calls: { prompt: string }[];
 let prepared: Parameters<ImplementDeps['prepare']>[0][];
 let isPublic: boolean;
+/** The Azure DevOps projects that are public beside `isPublic`. */
+let publicPlaces: string[];
 let taskHere: boolean;
 let runs = 0;
 
@@ -197,8 +199,14 @@ beforeEach(async () => {
     },
   });
   isPublic = false;
-  server.route('GET', '/_apis/projects/', () => ({
-    body: { visibility: isPublic ? 'public' : 'private' },
+  publicPlaces = [];
+  server.route('GET', '/_apis/projects/', (r) => ({
+    body: {
+      visibility:
+        isPublic || publicPlaces.some((p) => r.path.includes(`/${p}`))
+          ? 'public'
+          : 'private',
+    },
   }));
   ado.add(7, {
     'System.WorkItemType': 'Bug',
@@ -417,6 +425,46 @@ describe('where the bot may not run', () => {
     expect(writes()).toEqual([]);
     expect(store.runs('c1')).toEqual([]);
   });
+});
+
+describe('a public Azure DevOps project with its code in a private one', () => {
+  const over: Partial<ImplementDeps> = {
+    workRepositories: async () => [{ name: 'web', here: true, place: 'Code' }],
+  };
+  const reason =
+    'Shellie is public, so anyone could give this bot work. It does not run here.';
+
+  it('is not run on, practised on or tried', async () => {
+    publicPlaces = ['Shellie'];
+    const left = { outcome: 'lost-claim', reason, runId: null };
+    expect(await clearItem(deps(over), job())).toEqual(left);
+    expect(await tryClear(deps(over), job({ shadow: true }))).toEqual(left);
+    expect(await tryClear(deps(over), job())).toMatchObject({
+      outcome: 'failed',
+      reason,
+    });
+    expect(calls).toEqual([]);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    ['its own project', 'Shellie', reason],
+    ['the project of the code', 'Code', reason.replace('Shellie', 'web')],
+  ])(
+    'gets no questions of an earlier try when %s became public',
+    async (_name, place, said) => {
+      const { runId } = await tryClear(deps(over), job());
+      publicPlaces = [place];
+      const o = { project: 'c1', place: 'Shellie', runId: runId! };
+      expect(await postClearTry(deps(over), o)).toEqual({
+        ok: false,
+        reason: said,
+      });
+      expect(writes()).toEqual([]);
+      publicPlaces = [];
+      expect(await postClearTry(deps(over), o)).toEqual({ ok: true });
+    },
+  );
 });
 
 describe('a run that stops halfway', () => {

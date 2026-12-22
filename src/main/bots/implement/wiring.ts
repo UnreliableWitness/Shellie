@@ -27,6 +27,8 @@ export type ImplementWiringDeps = {
   repos: () => Repo[];
   /** Every task on this computer, finished ones included. */
   tasks: () => Task[];
+  /** Checks the connection's sign-in and keeps who it is, as Start does for one saved without the name. */
+  verify: (project: string) => Promise<Connection>;
   /** The agent call, usage and clock of a run, as Triage has them; made anew for every run. */
   triageDeps: (project: string) => TriageDeps;
   /** The project's folder for bot runs. */
@@ -96,14 +98,29 @@ export function createImplementWiring(d: ImplementWiringDeps) {
     );
   };
 
-  const depsOf = (project: string, looking: boolean): ImplementDeps => {
+  const depsOf = async (
+    project: string,
+    looking: boolean,
+  ): Promise<ImplementDeps> => {
     const base = d.triageDeps(project);
     const conn = d.connection(project);
     const t = d.tracker(project);
     if (!conn || !t) throw new Error('The project’s connection is not there');
+    // Not known, items of the person's own would be left as somebody else's.
+    const me =
+      conn.userUniqueName ||
+      (await d
+        .verify(project)
+        .then((c) => c.userUniqueName)
+        .catch(() => null));
     const isPublic = async (place: string, repo: string) => {
       if (place === '') return null;
-      const key = JSON.stringify([project, conn.organizationUrl, place, repo]);
+      // The place decides, and an item's comes as the tracker writes it, a folder's in lower case.
+      const key = JSON.stringify([
+        project,
+        conn.organizationUrl,
+        place.toLowerCase(),
+      ]);
       const now = d.now();
       const at = privateAt.get(key);
       // Before a run it is always asked: what follows trusts whoever wrote the item.
@@ -118,7 +135,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
       ...base,
       tracker: { items: t.items, marks: t.marks, repos: { isPublic } },
       // As Start names the person to the tracker.
-      me: conn.userUniqueName,
+      me,
       brain: d.brainOf(project) !== null,
       hasTask: (repo, itemId) =>
         d.tasks().some((task) => {
@@ -154,16 +171,16 @@ export function createImplementWiring(d: ImplementWiringDeps) {
   };
 
   return {
-    look: ({
+    look: async ({
       project,
       ...o
     }: { project: string } & Parameters<typeof lookTriaged>[1]) =>
-      lookTriaged(depsOf(project, true), o),
-    run: (job: BotJob): Promise<BotResult> =>
-      clearItem(depsOf(job.project, false), job),
-    tryRun: (job: BotJob): Promise<BotResult> =>
-      tryClear(depsOf(job.project, false), job),
-    post: (o: { project: string; place: string; runId: string }) =>
-      postClearTry(depsOf(o.project, false), o),
+      lookTriaged(await depsOf(project, true), o),
+    run: async (job: BotJob): Promise<BotResult> =>
+      clearItem(await depsOf(job.project, false), job),
+    tryRun: async (job: BotJob): Promise<BotResult> =>
+      tryClear(await depsOf(job.project, false), job),
+    post: async (o: { project: string; place: string; runId: string }) =>
+      postClearTry(await depsOf(o.project, false), o),
   };
 }

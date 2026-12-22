@@ -102,7 +102,8 @@ The bot does not look at all, and says why on its page, when:
 - setup commands of a `work` repository wait for this computer's yes (`commandsGate`);
 - any `work` repository is public. "Only team members write work items" is not true there, and the builder has a full
   terminal. The tracker part gains a read for this. A repository it does not find, or cannot tell
-  of, keeps the bot off too, with a note that says so.
+  of, keeps the bot off too, with a note that says so. An item's own repository (on Azure DevOps its project) must be
+  private as well, whatever its role: the look passes other items over, and every run, try and post asks again.
 
 ### Step 1: check it is clear
 

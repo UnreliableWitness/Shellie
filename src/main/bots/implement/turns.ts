@@ -1,6 +1,6 @@
 import { jobKey } from '../../../shared/botTracker';
 import type { BotPage } from '../../../shared/bots';
-import type { BotStore } from '../BotStore';
+import type { BotRun, BotStore } from '../BotStore';
 import { pickedHere, postedHere } from './clear';
 
 /** What a look is told about the items this computer knows (`lookTriaged`). */
@@ -9,6 +9,10 @@ export type Known = {
   pickedHere: ReadonlySet<string>;
   seen: Map<string, number>;
 };
+
+/** Whether a practising run is the bot's one run on its target: a limit that stopped it leaves that to be done. */
+export const isPractised = (r: Pick<BotRun, 'limited' | 'tooBig'>): boolean =>
+  !r.limited || r.tooBig === true;
 
 /**
  * What the scheduler keeps of an Implementer from look to look, per project and bot, for as long as the app runs. The
@@ -31,6 +35,7 @@ export function implementerTurns(store: Pick<BotStore, 'runs'>) {
       .find(
         (r) =>
           r.shadow === true &&
+          isPractised(r) &&
           r.botId === botId &&
           jobKey({ itemId: r.itemId, repo: r.repo ?? null }) === key,
       );

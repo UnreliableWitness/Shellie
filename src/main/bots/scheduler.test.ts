@@ -666,6 +666,8 @@ describe('the Implementer', () => {
     // Its own item is not left out; the ones it only practised on are. The day is full, so it asks for answers only.
     expect(implementLooks[0].onlyAnswers).toBe(true);
     expect([...implementLooks[0].skip].sort()).toEqual(['1', '2', '3', '4']);
+    // As a new item it is done with: only its answer may bring it back.
+    expect(implementLooks[0].skipNew).toEqual(['9']);
     now += TICK_MS;
     await tick();
     // The new item waits for another day.
@@ -773,6 +775,33 @@ describe('the Implementer', () => {
     await nextLook();
     await nextLook();
     expect(tryImplementJobs).toHaveLength(2);
+  });
+
+  it('Try again is not used up by a practice run that a limit stopped', async () => {
+    pages = [ok(practising)];
+    implementFinds = { found: [find(9)] };
+    let limited = false;
+    const s = start({
+      tryImplement: async (job) => {
+        tryImplementJobs.push(job);
+        if (!limited) {
+          await kept(job.itemId);
+          return { outcome: 'tried', runId: 'itry' };
+        }
+        await kept(job.itemId, { outcome: 'failed', limited: true });
+        return { outcome: 'failed', kind: 'limit', runId: 'itry' };
+      },
+    });
+    await nextLook();
+    s.forget('c1', 'implementer', { itemId: 9, repo: null });
+    limited = true;
+    await nextLook();
+    expect(tryImplementJobs).toHaveLength(2);
+    limited = false;
+    await nextLook();
+    expect(tryImplementJobs).toHaveLength(3);
+    await nextLook();
+    expect(tryImplementJobs).toHaveLength(3);
   });
 
   it('why it does not look shows with the bot, stops nobody and is no failure', async () => {

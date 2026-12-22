@@ -308,7 +308,8 @@ function clearPath(
         throw new SetupFailure(
           'None of the project’s repositories could be read',
         );
-      // `lookBlocked` asked about the `work` repositories only: another one could be a public one.
+      // Of the project's repositories `lookBlocked` asked about the `work` ones and the item's own only: another one
+      // could be a public one.
       const allowed = names.reduce<string[]>(
         (all, name) => [...all, repoFolder(name, all)],
         [],
@@ -441,7 +442,7 @@ export async function clearItem(
   d: ImplementDeps,
   job: BotJob,
 ): Promise<BotResult> {
-  const reason = await lookBlocked(d);
+  const reason = await lookBlocked(d, job);
   if (reason) return leftAlone(reason);
   return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
 }
@@ -451,7 +452,7 @@ export async function tryClear(
   d: ImplementDeps,
   job: BotJob,
 ): Promise<BotResult> {
-  const reason = await lookBlocked(d);
+  const reason = await lookBlocked(d, job);
   if (reason)
     return job.shadow
       ? leftAlone(reason)
@@ -522,6 +523,10 @@ export async function postClearTry(
     });
     return { ok: true };
   }
+  // Asked again: a repository may have become public since the try, and the questions speak of its code.
+  const reason =
+    run && (await lookBlocked(d, { place: o.place, repo: run.repo ?? null }));
+  if (reason) return { ok: false, reason };
   const picked = run?.implement?.picked === true;
   return postTried(d, clearPath(d, o.place, picked, run), o);
 }

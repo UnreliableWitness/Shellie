@@ -378,6 +378,110 @@ describe('an item a person picked', () => {
   });
 });
 
+describe('an item that anyone could have written', () => {
+  const missing = () => {
+    throw new TrackerError('not-found', 'No such repository', 404);
+  };
+  const elsewhere = async () => [{ name: 'web', here: true, place: 'Code' }];
+
+  it.each<[string, () => boolean | null]>([
+    ['public', () => true],
+    ['of unknown visibility', () => null],
+    ['not found', missing],
+  ])(
+    'is passed over unread when its repository is %s, and the others go on',
+    async (_name, docs) => {
+      let isPublic = docs;
+      const { d, tracker } = setup(
+        [
+          { id: 5, repo: 'docs' },
+          { id: 6, repo: 'docs' },
+          { id: 7, repo: 'web' },
+        ],
+        { isPublic: (name) => (name === 'docs' ? isPublic() : false) },
+      );
+      const seen = new Map<string, number>();
+      const r = await look(d, { seen });
+      expect(r).toEqual({
+        found: [{ itemId: 7, takeOver: false, repo: 'web' }],
+      });
+      expect(tracker.items.forStart).toHaveBeenCalledTimes(1);
+      // Asked once a look, however many items it has.
+      expect(
+        tracker.repos.isPublic.mock.calls.filter(([, name]) => name === 'docs'),
+      ).toHaveLength(1);
+      expect(seen.size).toBe(0);
+      // A repository can become private.
+      isPublic = () => false;
+      expect(ids(await look(d, { seen }))).toEqual([5, 6, 7]);
+    },
+  );
+
+  it('on Azure DevOps its project decides, wherever the code is', async () => {
+    const { d, tracker } = setup([{ id: 7 }], {
+      workRepositories: elsewhere,
+      isPublic: (name) => name === PLACE,
+    });
+    expect(await look(d)).toEqual({ found: [] });
+    expect(tracker.repos.isPublic).toHaveBeenCalledWith(PLACE, PLACE);
+    expect(tracker.items.forStart).not.toHaveBeenCalled();
+  });
+
+  it('stops the look when the tracker does not answer', async () => {
+    const error = new TrackerRateLimited('no requests left', 403);
+    const { d } = setup([{ id: 7, repo: 'docs' }], {
+      isPublic: (name) => {
+        if (name === 'docs') throw error;
+        return false;
+      },
+    });
+    await expect(look(d)).rejects.toBe(error);
+  });
+
+  it.each<[string, () => boolean | null, string]>([
+    [
+      'public',
+      () => true,
+      'docs is public, so anyone could give this bot work. It does not run here.',
+    ],
+    [
+      'unknown',
+      () => null,
+      'Shellie cannot tell whether docs is public, so this bot does not run here.',
+    ],
+    [
+      'not found',
+      missing,
+      'Shellie cannot tell whether docs is public, so this bot does not run here.',
+    ],
+  ])('holds its run back too: %s', async (_name, docs, note) => {
+    const { d } = setup([], {
+      isPublic: (name) => (name === 'docs' ? docs() : false),
+    });
+    expect(await lookBlocked(d, { place: PLACE, repo: 'docs' })).toBe(note);
+    expect(await lookBlocked(d)).toBeNull();
+  });
+});
+
+describe('an item a practising bot already practised on', () => {
+  it('is left as a new one, and taken for its answer', async () => {
+    const o = {
+      bot: { ...BOT, shadow: true },
+      postedHere: new Set(['7']),
+      skipNew: ['7'],
+    };
+    // Try again took `-asked` off.
+    const again = setup([{ id: 7 }, { id: 8 }]);
+    expect(ids(await look(again.d, o))).toEqual([8]);
+    const stale = setup([{ id: 7, tags: [...READY, 'implementer-checking'] }]);
+    expect(ids(await look(stale.d, o))).toEqual([]);
+    const asked = setup([{ id: 7, tags: ASKED, comments: ANSWERED }]);
+    expect((await look(asked.d, o)).found).toEqual([
+      { itemId: 7, takeOver: false, live: true },
+    ]);
+  });
+});
+
 describe('a picked item that was asked about', () => {
   // Nothing an ordinary item would need: untriaged, large, someone else's and older than the bot.
   const picked: Fake = {

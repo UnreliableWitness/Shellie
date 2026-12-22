@@ -13,6 +13,7 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import type { Tracker } from '../../trackers/Tracker';
+import { TrackerError } from '../../trackers/TrackerError';
 import { BotStore } from '../BotStore';
 import { prepareRun } from '../prepare';
 import type { BotJob } from '../run/driver';
@@ -57,6 +58,10 @@ let tasks: Task[];
 let remotes: Record<string, string>;
 let asked: string[];
 let visibility: boolean | null;
+/** Of one repository, by name, where it is another. */
+let visibilityOf: Record<string, boolean | null | Error>;
+let report: unknown;
+let verify: () => Promise<Connection>;
 let assignedTo: string | null;
 /** The number of the one item, and its repository on GitHub. */
 let itemRepo: string | null;
@@ -104,7 +109,9 @@ const tracker = {
   repos: {
     isPublic: async (place: string, repo: string) => {
       asked.push(`${place}/${repo}`);
-      return visibility;
+      const own = visibilityOf[repo];
+      if (own instanceof Error) throw own;
+      return own === undefined ? visibility : own;
     },
   },
 } as unknown as Tracker;
@@ -119,6 +126,7 @@ const wiring = (over: Partial<ImplementWiringDeps> = {}) =>
     brainOf: () => ({ dir: brain }),
     repos: () => repos,
     tasks: () => tasks,
+    verify: () => verify(),
     triageDeps: () =>
       ({
         store,
@@ -129,7 +137,7 @@ const wiring = (over: Partial<ImplementWiringDeps> = {}) =>
           });
           fs.writeFileSync(
             path.join(o.out, 'report.json'),
-            JSON.stringify({ verdict: 'feature' }),
+            JSON.stringify(report),
           );
           return { sessionId: 's', others: [] };
         },
@@ -212,6 +220,11 @@ beforeEach(async () => {
   remotes = {};
   asked = [];
   visibility = false;
+  visibilityOf = {};
+  report = { verdict: 'feature' };
+  verify = async () => {
+    throw new Error('not asked for');
+  };
   assignedTo = null;
   itemRepo = null;
   folders = [];
@@ -225,9 +238,9 @@ afterEach(() => {
 describe('the repositories the Implementer works in', () => {
   it('without pages, all of the connection', async () => {
     clone('web', WEB);
-    clone('docs', DOCS);
+    clone('docs', 'https://dev.azure.com/acme/Team/_git/docs');
     expect(await look(wiring())).toEqual(FOUND);
-    expect(asked.sort()).toEqual(['shop/docs', 'shop/web']);
+    expect(asked.sort()).toEqual(['shop/web', 'team/docs']);
   });
 
   it('with pages, those with role work', async () => {
@@ -259,11 +272,11 @@ describe('the repositories the Implementer works in', () => {
     );
   });
 
-  it.each<[string, () => void, string]>([
+  it.each<[string, () => void, string[]]>([
     [
       'its own Azure DevOps project, also when it is not the connection’s',
       () => clone('web', 'git@ssh.dev.azure.com:v3/acme/Other%20Team/web'),
-      'other team/web',
+      ['other team/web', 'Shop/Shop'],
     ],
     [
       'the repository, on GitHub',
@@ -272,12 +285,13 @@ describe('the repositories the Implementer works in', () => {
         itemRepo = 'web';
         clone('web', 'https://github.com/acme/web.git');
       },
-      'web/web',
+      ['web/web'],
     ],
-  ])('asks who sees it by %s', async (_name, given, place) => {
+  ])('asks who sees it by %s', async (_name, given, places) => {
     given();
     expect((await look(wiring())).note).toBeUndefined();
-    expect(asked).toEqual([place]);
+    // The item's own project too, when it is another.
+    expect(asked).toEqual(places);
   });
 
   it.each<[string, Connection, string]>([
@@ -343,6 +357,77 @@ describe('whether a repository is private', () => {
     expect(asked).toHaveLength(2);
     visibility = false;
     expect(await look(w)).toEqual(FOUND);
+  });
+});
+
+describe('an issue in a public repository of the project', () => {
+  const said = {
+    public:
+      'docs is public, so anyone could give this bot work. It does not run here.',
+    unknown:
+      'Shellie cannot tell whether docs is public, so this bot does not run here.',
+  };
+  const gone = new TrackerError('not-found', 'No such repository', 404);
+  beforeEach(() => {
+    conn = github;
+    clone('web', 'https://github.com/acme/web');
+    clone('docs', 'https://github.com/acme/docs');
+    page('web', 'https://github.com/acme/web', 'work');
+    page('docs', 'https://github.com/acme/docs', 'reference');
+    itemRepo = 'docs';
+    report = {
+      verdict: 'unclear',
+      questions: [{ question: 'Which?', why: 'Two.', otherwise: 'One.' }],
+    };
+  });
+
+  it.each<[string, boolean | null | Error, string]>([
+    ['public', true, said.public],
+    ['unknown', null, said.unknown],
+    ['not found', gone, said.unknown],
+  ])('gives no work and gets no question: %s', async (_name, docs, reason) => {
+    const w = wiring();
+    const { runId } = await w.tryRun(job());
+    expect(folders).toHaveLength(1);
+    expect(await look(w)).toMatchObject({ found: [{ itemId: 7 }] });
+
+    visibilityOf = { docs };
+    // The kept answer says private; a run, a try and a post are not taken in by it.
+    const left = { outcome: 'lost-claim', reason, runId: null };
+    expect(await w.run(job())).toEqual(left);
+    expect(await w.tryRun(job({ shadow: true }))).toEqual(left);
+    expect(await w.tryRun(job())).toMatchObject({
+      outcome: 'failed',
+      reason,
+    });
+    expect(
+      await w.post({ project: 'c1', place: 'Shop', runId: runId! }),
+    ).toEqual({ ok: false, reason });
+    expect(folders).toHaveLength(1);
+    // From then on the look passes it over, without a note: the rest of the project goes on.
+    expect(await look(w)).toEqual({ found: [] });
+  });
+});
+
+describe('who is signed in', () => {
+  beforeEach(() => {
+    clone('web', WEB);
+    conn = { ...ado, userUniqueName: null };
+    assignedTo = 'an@example.com';
+  });
+
+  it('is looked up when the connection was saved without the name', async () => {
+    verify = async () => ado;
+    expect(await look(wiring())).toEqual(FOUND);
+  });
+
+  it('stays unknown when that fails', async () => {
+    verify = async () => {
+      throw new Error('offline');
+    };
+    expect(await look(wiring())).toEqual({ found: [] });
+    assignedTo = null;
+    expect(await look(wiring())).toEqual(FOUND);
   });
 });
 

@@ -152,12 +152,30 @@ export async function readTarget(
   return typeof judged === 'string' ? null : judged;
 }
 
+/** Where whoever can see an item is decided: on GitHub its repository, on Azure DevOps its project. */
+const homeOf = (place: string, repo: string | null) => ({
+  place: repo ?? place,
+  name: repo ?? place,
+});
+
+/** Null when the tracker does not say, or does not find the repository. */
+const publicOf = (
+  d: Pick<ImplementLookDeps, 'tracker'>,
+  r: { place: string; name: string },
+): Promise<boolean | null> =>
+  d.tracker.repos.isPublic(r.place, r.name).catch((e: unknown) => {
+    // Renamed, gone or not for this sign-in: asking again gives the same answer until a person acts.
+    if (e instanceof TrackerError && e.kind === 'not-found') return null;
+    throw e;
+  });
+
 /**
- * Why the bot does not look at all, as its page says it; null when it may. The run of a picked item asks too: it
- * must not run where the look would not.
+ * Why the bot does not look at all, as its page says it; null when it may. A run, a try and a post ask too, with the
+ * item they are about (`at`): what anyone can write must not reach the agent, nor its questions what anyone can read.
  */
 export async function lookBlocked(
   d: ImplementLookDeps,
+  at?: { place: string; repo: string | null },
 ): Promise<string | null> {
   if (!d.brain) return 'The project has no brain yet.';
   const repos = await d.workRepositories();
@@ -167,14 +185,12 @@ export async function lookBlocked(
     return `${missing.join(', ')} ${are} not on this computer. Fetch ${them} in the Project view.`;
   }
   if (repos.length === 0) return 'The project has no repository to work in.';
-  for (const r of repos) {
-    const isPublic = await d.tracker.repos
-      .isPublic(r.place, r.name)
-      .catch((e: unknown) => {
-        // Renamed, gone or not for this sign-in: asking again gives the same answer until a person acts.
-        if (e instanceof TrackerError && e.kind === 'not-found') return null;
-        throw e;
-      });
+  const home = at && homeOf(at.place, at.repo);
+  const isAsked = repos.some(
+    (r) => r.place.toLowerCase() === home?.place.toLowerCase(),
+  );
+  for (const r of home && !isAsked ? [...repos, home] : repos) {
+    const isPublic = await publicOf(d, r);
     if (isPublic === true)
       return `${r.name} is public, so anyone could give this bot work. It does not run here.`;
     // Only a known no will do: what follows runs commands on the word of whoever wrote the item.
@@ -202,6 +218,8 @@ export async function lookTriaged(
     bot: BotPage;
     /** Item keys this computer leaves alone for now. */
     skip: string[];
+    /** Those it leaves alone as new items only: it practised on them, and an answer to its question may still come. */
+    skipNew?: string[];
     postedHere: ReadonlySet<string>;
     /** Keys of the items a person picked on this computer whose questions were posted. */
     pickedHere: ReadonlySet<string>;
@@ -215,7 +233,13 @@ export async function lookTriaged(
   if (note) return { found: [], note };
 
   const { since } = o.bot;
-  const tagged = (all: string[], none: string[], createdSince: string) =>
+  const skipNew = [...o.skip, ...(o.skipNew ?? [])];
+  const tagged = (
+    all: string[],
+    none: string[],
+    createdSince: string,
+    skip: string[],
+  ) =>
     d.tracker.marks.taggedItems(
       o.place,
       {
@@ -223,7 +247,7 @@ export async function lookTriaged(
         none: [...DONE_WITH, IMPLEMENTER_TAGS.claim, ...none],
         createdSince,
       },
-      o.skip,
+      skip,
     );
   const keyOf = (i: BotItem) => jobKey({ repo: i.repo, itemId: i.id });
   const isAsked = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.asked);
@@ -234,13 +258,14 @@ export async function lookTriaged(
     isPicked(i) || Date.parse(i.createdDate) >= Date.parse(since);
   // Asked for on their own, so that no number of other items can push an answered one out of the list. Without
   // Triage's tags: a picked item need not have them.
-  const asked = await tagged([IMPLEMENTER_MARKS.asked], [], askedSince);
+  const asked = await tagged([IMPLEMENTER_MARKS.asked], [], askedSince, o.skip);
   const fresh = o.onlyAnswers
     ? []
     : await tagged(
         [BOT_TAGS.done],
         [IMPLEMENTER_MARKS.asked, ...TOO_MUCH],
         since,
+        skipNew,
       );
   // The claimed ones are left out above; those a computer left behind are asked for here.
   const stale = (
@@ -250,7 +275,11 @@ export async function lookTriaged(
       new Date(d.now() - STALE_CLAIM_MS).toISOString(),
       IMPLEMENTER_TAGS,
     )
-  ).filter((i) => !o.skip.includes(keyOf(i)) && (!o.onlyAnswers || isAsked(i)));
+  ).filter((i) =>
+    isAsked(i)
+      ? !o.skip.includes(keyOf(i))
+      : !o.onlyAnswers && !skipNew.includes(keyOf(i)),
+  );
   const items = [
     ...[...asked, ...stale.filter(isAsked)].filter(inReach).sort(oldestFirst),
     ...[...fresh, ...stale.filter((i) => !isAsked(i) && inReach(i))].sort(
@@ -258,6 +287,8 @@ export async function lookTriaged(
     ),
   ];
 
+  /** By home, for this look: one public repository can have many items. */
+  const isPrivate = new Map<string, boolean>();
   const found: BotFound[] = [];
   for (const item of items) {
     if (found.length === FOUND_MAX) break;
@@ -265,6 +296,11 @@ export async function lookTriaged(
     if (o.seen.get(key) === item.rev) continue;
     const live = o.bot.shadow === true && isAsked(item);
     if (live && !o.postedHere.has(key)) continue;
+    // An item anyone could have written. Not kept in `seen`: its repository can become private.
+    const home = homeOf(o.place, item.repo);
+    if (!isPrivate.has(home.place))
+      isPrivate.set(home.place, (await publicOf(d, home)) === false);
+    if (!isPrivate.get(home.place)) continue;
     const judged = await judge(d, o.place, item, isPicked(item));
     if (judged === 'changed') o.seen.set(key, item.rev);
     if (typeof judged === 'string') continue;

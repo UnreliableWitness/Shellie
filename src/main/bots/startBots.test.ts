@@ -71,6 +71,10 @@ const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
     ],
     repos: () => [],
     tasks: () => [],
+    verify: async () => {
+      asked.push('verify');
+      throw new Error('not connected');
+    },
     brainOf: () => {
       asked.push('brain');
       return null;
