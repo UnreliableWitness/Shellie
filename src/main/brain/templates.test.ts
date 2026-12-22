@@ -65,6 +65,7 @@ describe('templates v8', () => {
       'brain/reads.json',
       'brain/tidy.json',
       'brain/ontology.json',
+      'brain/page-links.json',
       'brain/project-relations.json',
       'ontology/core.yaml',
       'ontology/shellie-project.yaml',
@@ -84,12 +85,15 @@ describe('templates v8', () => {
       'deny',
       'deny',
       'deny',
+      'deny',
     ]);
     const settings = JSON.parse(content('.claude/settings.json'));
     expect(settings.permissions.deny).toContain('Write(brain/conflicts.json)');
     expect(settings.permissions.deny).toContain('Edit(brain/conflicts.json)');
     expect(settings.permissions.deny).toContain('Write(brain/reads.json)');
     expect(settings.permissions.deny).toContain('Edit(brain/reads.json)');
+    expect(settings.permissions.deny).toContain('Write(brain/page-links.json)');
+    expect(settings.permissions.deny).toContain('Edit(brain/page-links.json)');
     expect(Object.keys(p.bash)).toEqual([
       '*',
       'git diff*',

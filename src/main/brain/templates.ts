@@ -43,6 +43,7 @@ This file is the contract for everything that writes in this brain. Read it firs
 - \`brain/tidy.json\`: Shellie's record of the small problems a \`/tidy\` could not fix. Only Shellie writes it: never touch it.
 - \`brain/ontology.json\`: Shellie's record of the ontologies it proposed and of the pages \`/ontology apply\` was unsure about. Only Shellie writes it: never touch it.
 - \`brain/ontology-proposal.json\`: the module Shellie suggests for this brain, written by \`/ontology propose\` and nothing else, described in that skill. A proposal is not a module: nothing reads it as one until a person accepts it.
+- \`brain/page-links.json\`: Shellie's record of why a page was linked to a repository, and of the links a person took back. Only Shellie writes it: never touch it. The links themselves are \`livesInRepository\` on the pages.
 - \`brain/project-relations.json\`: what Shellie's agent suggested about the project's repositories. Only Shellie writes it, from \`/relate\`'s answer: never touch it. Suggestions are not facts: nothing reads them as facts until a person uses them on the Project view.
 - \`ontology/\`: the modules that say which page types, records and relations this brain uses, described below. \`ontology/core.yaml\` and \`ontology/shellie-project.yaml\` are Shellie's and nobody edits them. A job never edits a file here; a module of this brain is changed only when a person asks for it (for example in the brain terminal).
 - \`reads/\`: long reads and, under \`reads/letters/\`, letters: prose written from the wiki for a person to read from start to end, described below. Only \`/write\` reads or edits them. They are never evidence: no other skill reads them, cites them or answers from them.
@@ -725,6 +726,10 @@ const SETTINGS = `${JSON.stringify(
         'Write(brain/ontology.json)',
         'MultiEdit(brain/ontology.json)',
         'NotebookEdit(brain/ontology.json)',
+        'Edit(brain/page-links.json)',
+        'Write(brain/page-links.json)',
+        'MultiEdit(brain/page-links.json)',
+        'NotebookEdit(brain/page-links.json)',
         'Edit(brain/project-relations.json)',
         'Write(brain/project-relations.json)',
         'MultiEdit(brain/project-relations.json)',
@@ -781,6 +786,7 @@ export function brainOpencodePermission(): {
       'brain/reads.json': 'deny',
       'brain/tidy.json': 'deny',
       'brain/ontology.json': 'deny',
+      'brain/page-links.json': 'deny',
       'brain/project-relations.json': 'deny',
       'ontology/core.yaml': 'deny',
       ...Object.fromEntries(

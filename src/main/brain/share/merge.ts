@@ -22,6 +22,10 @@ import {
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { pageIdentities, readShelliePages } from '../project/pages';
 import { mergeSuggestions } from '../project/suggestions';
+import {
+  PAGE_LINKS_FILE,
+  PageLinksFileSchema,
+} from '../../../shared/pageLinks';
 import { RELATIONS_FILE } from '../../../shared/projectRelations';
 import {
   DREAM_PREFIX,
@@ -52,6 +56,7 @@ import { isAncestor, isRecord, parseJsonOrNull, type GitRun } from './gitUtil';
 import {
   mergeBook,
   mergeConflicts,
+  mergePageLinks,
   mergeKeyedMap,
   mergeLog,
   mergeMembers,
@@ -222,6 +227,15 @@ const JSON_RULES: Record<string, JsonRule> = {
       ...(theirs as object),
       reads: mergeKeyedMap(reads(ours), reads(theirs)),
     };
+  },
+  [PAGE_LINKS_FILE]: ({ base, ours, theirs }) => {
+    const file = (v: unknown) => PageLinksFileSchema.safeParse(v).data ?? null;
+    const empty = PageLinksFileSchema.parse({});
+    return mergePageLinks(
+      file(ours) ?? empty,
+      file(theirs) ?? empty,
+      base === null ? null : file(base),
+    );
   },
   'brain/pictures-skipped.json': keyedMapRule,
   'brain/pictures-dropped.json': keyedMapRule,
