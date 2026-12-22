@@ -819,7 +819,7 @@ describe('BrainProject after the app walk', () => {
       job({}),
     ]);
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     expect(within(pass).getByRole('alert').textContent).toBe(
       "The agent's answer could not be read. Run it again.",
@@ -850,7 +850,7 @@ describe('BrainProject after the app walk', () => {
       }),
     ]);
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     expect(within(pass).getByRole('alert').textContent).toBe(
       'The agent stopped before it answered. The details are in Activity.',
@@ -868,7 +868,7 @@ describe('BrainProject after the app walk', () => {
       'brain:project:relate': () => undefined,
     });
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     expect(
       await within(pass).findByText(
@@ -879,9 +879,7 @@ describe('BrainProject after the app walk', () => {
       within(pass).getByRole('button', { name: 'Sign in on This computer' }),
     ).toBeInTheDocument();
     await userEvent.click(
-      within(pass).getByRole('button', {
-        name: 'Work out how these repositories relate',
-      }),
+      screen.getByRole('button', { name: 'Work out how they fit' }),
     );
     await waitFor(() =>
       expect(fake.calls.some((c) => c.channel === 'brain:project:relate')).toBe(
@@ -900,7 +898,7 @@ describe('BrainProject after the app walk', () => {
       }),
     ]);
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     const alert = within(pass).getByRole('alert');
     expect(alert).toHaveTextContent(

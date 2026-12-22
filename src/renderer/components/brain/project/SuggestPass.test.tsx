@@ -422,11 +422,9 @@ describe('Shellie’s suggestions as questions', () => {
     const fake = setup();
     const part = await partOf('api', { change: false });
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
-    expect(
-      within(pass).getByText('Suggestions wait on 2 repositories.'),
-    ).toBeTruthy();
+    expect(within(pass).getByText('Suggestions wait on 2 parts.')).toBeTruthy();
     await userEvent.click(
       within(pass).getByRole('button', { name: 'Dismiss all' }),
     );
@@ -449,11 +447,11 @@ describe('Shellie’s suggestions as questions', () => {
   });
 });
 
-describe('Work out how these repositories relate', () => {
+describe('Work out how they fit', () => {
   it('says what it reads and that there is no figure yet, with what the cost is made of', async () => {
     const fake = setup({ status: { suggestions: null, lastPass: null } });
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     expect(
       within(pass).getByText(
@@ -474,9 +472,7 @@ describe('Work out how these repositories relate', () => {
       await screen.findByText(/priced with Shellie's rate table/),
     ).toBeTruthy();
     await userEvent.click(
-      within(pass).getByRole('button', {
-        name: 'Work out how these repositories relate',
-      }),
+      screen.getByRole('button', { name: 'Work out how they fit' }),
     );
     expect(calls(fake, 'brain:project:relate')).toEqual([['b1', []]]);
   });
@@ -487,13 +483,8 @@ describe('Work out how these repositories relate', () => {
       '["github.com/acme/scratch"]',
     );
     const fake = setup({ status: { suggestions: null, lastPass: null } });
-    const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
-    });
     await userEvent.click(
-      within(pass).getByRole('button', {
-        name: 'Work out how these repositories relate',
-      }),
+      await screen.findByRole('button', { name: 'Work out how they fit' }),
     );
     expect(calls(fake, 'brain:project:relate')).toEqual([
       ['b1', ['github.com/acme/scratch']],
@@ -527,12 +518,10 @@ describe('Work out how these repositories relate', () => {
       },
     });
     const pass = await screen.findByRole('region', {
-      name: 'How these repositories relate',
+      name: 'How the parts fit',
     });
     await userEvent.click(
-      within(pass).getByRole('button', {
-        name: 'Work out how these repositories relate',
-      }),
+      screen.getByRole('button', { name: 'Work out how they fit' }),
     );
     expect(
       await within(pass).findByText(
@@ -547,7 +536,7 @@ describe('Work out how these repositories relate', () => {
       jobs: [{ kind: 'relate', status: 'paused' } as BrainJob],
     });
     const button = await screen.findByRole('button', {
-      name: 'Work out how these repositories relate',
+      name: 'Work out how they fit',
     });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Working it out/)).toBeTruthy();

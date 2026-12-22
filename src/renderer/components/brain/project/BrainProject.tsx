@@ -33,7 +33,7 @@ import { fetchingCount } from './useProjectFetches';
 import { useStore } from '../../../store';
 import { isLeftOut } from './leftOut';
 import { repositoryNames } from './repositoryNames';
-import { RelatePass } from './ProjectSuggestions';
+import { SuggestButton, SuggestPass } from './SuggestPass';
 import { notInBrain, SuggestionQuestions } from './SuggestionQuestions';
 import { PROJECT, targetsOf, useProjectEditor } from './useProjectEditor';
 
@@ -472,21 +472,30 @@ export function BrainProject({
             {count > 0 && ' Click one to see what it does.'}
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => {
-            trackBrain('project-add-part');
-            go({
-              kind: 'add-repo',
-              from: 'settings',
-              ...(connectionId ? { connectionId } : {}),
-              returnTo: { kind: 'brain', brainId, focus: 'project' },
-            });
-          }}
-        >
-          Add a part
-        </button>
+        <div className="actions actions-start">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              trackBrain('project-add-part');
+              go({
+                kind: 'add-repo',
+                from: 'settings',
+                ...(connectionId ? { connectionId } : {}),
+                returnTo: { kind: 'brain', brainId, focus: 'project' },
+              });
+            }}
+          >
+            Add a part
+          </button>
+          {repositories.some((r) => r.facts) && (
+            <SuggestButton
+              running={relate.running}
+              asking={relate.asking}
+              onAsk={relate.ask}
+            />
+          )}
+        </div>
       </div>
 
       {fetchingCount(fetches) > 0 && (
@@ -498,7 +507,7 @@ export function BrainProject({
       )}
 
       {repositories.some((r) => r.facts) && (
-        <RelatePass
+        <SuggestPass
           status={relate.status}
           running={relate.running}
           asking={relate.asking}

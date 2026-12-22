@@ -7,11 +7,11 @@ import type { BrainAgent, BrainJob } from '../../../../shared/brain';
 
 /** What the pass reads and what such a pass cost before on this brain. */
 export const RELATE_READS =
-  "An agent reads each repository's README, manifest files and top-level folders, from the folders on this computer, and suggests roles, what each is for, needs and relations. Nothing is saved until you save a repository.";
+  "An agent reads each part's README, manifest files and top-level folders, from the folders on this computer, and suggests roles, what each is for, needs and relations. Nothing is saved until you save a part.";
 
 /** What the cost line is made of (the owner's rule: a screen says what its tokens and cost are). */
 export const RELATE_COST_HELP =
-  "The tokens are everything the agent used on the last pass on this brain (input, output and cache), as Shellie's cost ledger recorded them on this computer. The cost is those tokens priced with Shellie's rate table, in euros. A new pass costs about as much, more with more or larger repositories.";
+  "The tokens are everything the agent used on the last pass on this brain (input, output and cache), as Shellie's cost ledger recorded them on this computer. The cost is those tokens priced with Shellie's rate table, in euros. A new pass costs about as much, more with more or larger parts.";
 
 /** The cost line: what the last pass on this brain cost here, or that there is no figure yet. */
 export const lastPassWords = (last: RelateStatus['lastPass']): string =>
@@ -19,22 +19,7 @@ export const lastPassWords = (last: RelateStatus['lastPass']): string =>
     ? `The last one on this brain cost ${eur(last.costEur)} (${compact(last.tokens)} tokens).`
     : 'No figure yet.';
 
-/**
- * The Project view's "Work out how these repositories relate": the button, what it reads and costs, the pass under way,
- * a refusal, and Dismiss all while suggestions wait.
- */
-export function RelatePass({
-  status,
-  running,
-  asking,
-  error,
-  failed = null,
-  agent = 'claude',
-  connectionId = null,
-  waiting,
-  onAsk,
-  onDismissAll,
-}: {
+type PassProps = {
   status: RelateStatus | null;
   running: boolean;
   asking: boolean;
@@ -42,36 +27,59 @@ export function RelatePass({
   error: string | null;
   /** The last pass's job when it failed otherwise: shown by its reason, with its fix. */
   failed?: BrainJob | null;
-  /** The brain's agent: a line under the button says when the last setup check found it cannot run here. */
+  /** The brain's agent: a line under the header says when the last setup check found it cannot run here. */
   agent?: BrainAgent;
   connectionId?: string | null;
-  /** How many repositories have suggestions waiting. */
+  /** How many parts have suggestions waiting. */
   waiting: number;
   onAsk: () => void;
   onDismissAll: () => void;
-}) {
+};
+
+/** The suggest pass's button, for the map's header beside "Add a part". */
+export function SuggestButton({
+  running,
+  asking,
+  onAsk,
+}: Pick<PassProps, 'running' | 'asking' | 'onAsk'>) {
+  return (
+    <button
+      type="button"
+      className="btn btn-sm"
+      disabled={running || asking}
+      onClick={onAsk}
+    >
+      Work out how they fit
+    </button>
+  );
+}
+
+/**
+ * What the suggest pass says under the map's header: that it is working, what it reads and costs, a refusal or failure,
+ * and Dismiss all while suggestions wait.
+ */
+export function SuggestPass({
+  status,
+  running,
+  error,
+  failed = null,
+  agent = 'claude',
+  connectionId = null,
+  waiting,
+  onDismissAll,
+}: PassProps) {
   // Dismiss all asks once, in place.
   const [sure, setSure] = useState(false);
   return (
     <section
       className="brain-project-card brain-project-relate"
-      aria-label="How these repositories relate"
+      aria-label="How the parts fit"
     >
-      <div className="actions actions-start">
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={running || asking}
-          onClick={onAsk}
-        >
-          Work out how these repositories relate
-        </button>
-        {running && (
-          <span className="muted small" role="status">
-            Working it out. Suggestions appear on the repositories below.
-          </span>
-        )}
-      </div>
+      {running && (
+        <p className="muted small" role="status">
+          Working it out. Suggestions appear on the parts below.
+        </p>
+      )}
       {!running && <AgentSetupLine agent={agent} />}
       <p className="muted small">{RELATE_READS}</p>
       <p className="muted small">
@@ -120,8 +128,8 @@ export function RelatePass({
             <>
               <span className="small">
                 {waiting === 1
-                  ? 'Suggestions wait on 1 repository.'
-                  : `Suggestions wait on ${waiting} repositories.`}
+                  ? 'Suggestions wait on 1 part.'
+                  : `Suggestions wait on ${waiting} parts.`}
               </span>
               <button
                 type="button"
