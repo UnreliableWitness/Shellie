@@ -4,6 +4,8 @@ import { pdfToMarkdown } from './brain/convert/pdf';
 import { loadCanvas } from './brain/convert/raster';
 import { inspectorProfiler, type Profiler } from './diagnostics/stallWatchdog';
 import type { Platform } from './platform/Platform';
+import { gitCommand } from './services/gitBinary';
+import type { GitRun } from './services/gitRun';
 import { type TerminalManager, UNKNOWN_EXIT } from './services/TerminalManager';
 
 const MARKER = 'shellie-smoke-pty';
@@ -19,6 +21,7 @@ const DRAWING_PDF =
  * Then the brain's canvas (@napi-rs/canvas, external to the bundle like node-pty) must load and encode a PNG,
  * and pdf.js must render a page through it from inside the bundle (where it cannot require the canvas itself).
  * Then the OpenCode worker must load from the package and answer a read.
+ * Then the git host must load from the package and run git; main running it instead is a failure here.
  * Last, the stall watchdog's profiler must record samples: the packaged app's fuses must not take the inspector away.
  * Touches no stores, so it is safe to run from CI against a fresh install.
  */
@@ -33,13 +36,42 @@ export async function runSmoke(o: {
   profiler?: () => Profiler;
   /** The OpenCode worker's reader; the check needs its answer, not any data. Skipped when absent. */
   openCode?: { read(cursor: number): Promise<unknown> };
+  /** The git host's client. Skipped when absent. */
+  git?: { run: GitRun; readonly inHost: boolean };
 }): Promise<boolean> {
   return (
     (await smokePty(o)) &&
     (await smokeCanvas(o)) &&
     (await smokeProfiler(o)) &&
-    (await smokeOpenCode(o))
+    (await smokeOpenCode(o)) &&
+    (await smokeGit(o))
   );
+}
+
+async function smokeGit(o: {
+  log: (line: string) => void;
+  git?: { run: GitRun; readonly inHost: boolean };
+}): Promise<boolean> {
+  if (!o.git) return true;
+  try {
+    const out = await o.git.run({
+      command: gitCommand(),
+      args: ['--version'],
+      cwd: os.homedir(),
+      env: process.env,
+      timeoutMs: 20_000,
+    });
+    if (o.git.inHost && out.startsWith('git version')) return true;
+    o.log(
+      `smoke failed: git host ${o.git.inHost ? `answered ${out}` : 'did not load'}`,
+    );
+    return false;
+  } catch (e) {
+    o.log(
+      `smoke failed: git host ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+    );
+    return false;
+  }
 }
 
 async function smokeOpenCode(o: {

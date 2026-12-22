@@ -125,6 +125,12 @@ const config: ForgeConfig = {
           target: 'main',
         },
         {
+          // The git host's utility process: git is started there, not in main.
+          entry: 'src/gitHost.ts',
+          config: 'vite.main.config.mts',
+          target: 'main',
+        },
+        {
           // The terminal host: a detached process that keeps the terminals alive across an update or restart.
           entry: 'src/terminalHost.ts',
           config: 'vite.main.config.mts',

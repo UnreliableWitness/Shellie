@@ -1,7 +1,5 @@
-import { execFile, spawn, type ExecFileOptions } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { GitSummary, TaskSummary } from '../../shared/types';
 import {
   pathExists,
@@ -11,7 +9,6 @@ import {
   type Wait,
 } from '../fsRetry';
 import { isInside, nativePath, samePath, worktreeRoot } from '../paths';
-import { killGroup, killTree, ownGroupSpawn } from '../platform';
 import {
   isGitAuthFailure,
   remoteHost,
@@ -21,9 +18,8 @@ import { errorMessage } from '../../shared/errors';
 import { GitAnswers, statusStamp } from './gitAnswers';
 import type { GitAuth, GitAuthEnv } from './gitAuth';
 import { GIT_MISSING, gitCommand } from './gitBinary';
+import { GitAbortedError, GitTimeoutError, runGitJob } from './gitRun';
 import { gitOperation, perf } from '../telemetry/perf';
-
-const execFileAsync = promisify(execFile);
 
 /** Long enough for an interactive Git Credential Manager sign-in, short enough that Finish never hangs. */
 const PUSH_TIMEOUT_MS = 120_000;
@@ -37,11 +33,7 @@ const WORKTREE_TIMEOUT_MS = 300_000;
 /** Fails ssh instead of waiting on a passphrase or host-key question no one can see. Agent keys still work. */
 const BATCH_SSH = 'ssh -o BatchMode=yes';
 
-/** git ran past its time limit and was killed. */
-export class GitTimeoutError extends Error {}
-
-/** git was stopped by its caller's signal (Shellie quits), or never started for it. */
-export class GitAbortedError extends Error {}
+export { GitAbortedError, GitTimeoutError };
 
 class WorktreeStepTimeout extends Error {}
 
@@ -250,44 +242,22 @@ export class GitClient {
     },
   ): Promise<string> {
     try {
-      const options = {
-        cwd,
-        env: {
-          ...(opts.withoutGitEnv ? withoutGit(process.env) : process.env),
-          ...opts.env,
-          GIT_TERMINAL_PROMPT: '0',
-        },
-        maxBuffer: 16 * 1024 * 1024,
-        windowsHide: true,
-      };
-      if (opts.timeoutMs === undefined) {
-        const encoding = opts.encoding ?? 'utf8';
-        const run = execFileAsync(gitCommand(), args, {
-          ...options,
-          encoding,
-          ...(opts.encoding && { maxBuffer: 32 * 1024 * 1024 }),
-        });
-        if (opts.input !== undefined) {
-          // a git that ends without reading it all says why with its exit code
-          run.child.stdin?.on('error', () => undefined);
-          run.child.stdin?.end(opts.input, encoding);
-        }
-        return (await run).stdout;
-      }
-      if (opts.ownGroup && ownGroupSpawn)
-        return await spawnInGroup(
+      return await runGitJob(
+        {
+          command: gitCommand(),
           args,
-          options,
-          opts.timeoutMs,
-          opts.onStderr,
-          opts.signal,
-        );
-      return await execWithTimeout(
-        args,
-        options,
-        opts.timeoutMs,
-        opts.onStderr,
-        opts.signal,
+          cwd,
+          env: {
+            ...(opts.withoutGitEnv ? withoutGit(process.env) : process.env),
+            ...opts.env,
+            GIT_TERMINAL_PROMPT: '0',
+          },
+          timeoutMs: opts.timeoutMs,
+          ownGroup: opts.ownGroup,
+          input: opts.input,
+          encoding: opts.encoding,
+        },
+        { onStderr: opts.onStderr, signal: opts.signal },
       );
     } catch (e) {
       if (e instanceof GitTimeoutError || e instanceof GitAbortedError) throw e;
@@ -1165,124 +1135,4 @@ async function containedPath(root: string, rel: string): Promise<string> {
     if (!isInside(root, real)) throw new Error('Outside the worktree');
     return abs;
   }
-}
-
-/**
- * execFile with a deadline. On timeout it kills git and stops reading its pipes at once: a helper git
- * started (a credential prompt, ssh, a hook) can keep the pipes open long after git itself is gone.
- */
-function execWithTimeout(
-  args: string[],
-  options: ExecFileOptions,
-  timeoutMs: number,
-  onStderr?: (text: string) => void,
-  signal?: AbortSignal,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(aborted(args));
-    let killed = false;
-    const child = execFile(
-      gitCommand(),
-      args,
-      { ...options, windowsHide: true },
-      (err, stdout, stderr) => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        if (killed) return;
-        if (err) reject(Object.assign(err, { stderr: String(stderr) }));
-        else resolve(String(stdout));
-      },
-    );
-    if (onStderr) child.stderr?.on('data', (d) => onStderr(String(d)));
-    const stop = (why: Error) => {
-      if (killed) return;
-      killed = true;
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      killTree(
-        child.pid,
-        () => child.kill(),
-        () => reject(why),
-      );
-    };
-    const timer = setTimeout(
-      () => stop(new GitTimeoutError(`git ${args[0]} timed out`)),
-      timeoutMs,
-    );
-    const onAbort = () => {
-      clearTimeout(timer);
-      stop(aborted(args));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-const aborted = (args: string[]) =>
-  new GitAbortedError(`git ${args[0]} was stopped`);
-
-/**
- * `execWithTimeout` with git in a process group of its own (execFile cannot start one): the time limit kills the
- * whole group. A failure carries git's exit code and stderr as execFile's does, so `runGit` reads both alike.
- */
-function spawnInGroup(
-  args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
-  timeoutMs: number,
-  onStderr?: (text: string) => void,
-  signal?: AbortSignal,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(aborted(args));
-    let settled = false;
-    const settle = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      fn();
-    };
-    const child = spawn(gitCommand(), args, {
-      cwd: options.cwd,
-      env: options.env,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on('data', (d: Buffer) => out.push(d));
-    child.stderr.on('data', (d: Buffer) => {
-      err.push(d);
-      onStderr?.(String(d));
-    });
-    child.on('error', (e) => settle(() => reject(e)));
-    child.on('close', (code, signal) =>
-      settle(() => {
-        if (code === 0) resolve(Buffer.concat(out).toString());
-        else
-          reject(
-            Object.assign(new Error(`git ${args[0]} failed`), {
-              code: code ?? signal,
-              stderr: Buffer.concat(err).toString(),
-            }),
-          );
-      }),
-    );
-    const stop = (why: Error) =>
-      settle(() => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-        killGroup(
-          child.pid,
-          () => child.kill('SIGKILL'),
-          () => reject(why),
-        );
-      });
-    const timer = setTimeout(
-      () => stop(new GitTimeoutError(`git ${args[0]} timed out`)),
-      timeoutMs,
-    );
-    const onAbort = () => stop(aborted(args));
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
