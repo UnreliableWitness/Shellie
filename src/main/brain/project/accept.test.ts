@@ -260,7 +260,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        '"What api is for" changed while you were editing. Choose Load again to see it with your changes.',
+        '"What api is for" changed while you were editing. Choose Load their version, keep my changes.',
       );
       expect(await commits()).toHaveLength(n);
       expect(await summaryNow()).toBe('The shop API.');
@@ -320,7 +320,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Choose Load again to see it with your changes.",
+        "api's role changed while you were editing. Choose Load their version, keep my changes.",
       );
       expect(await commits()).toHaveLength(n);
       expect(await read(API)).toBe(was);
@@ -368,7 +368,7 @@ describe('saveProjectPages', () => {
           repositories: [{ name: 'api', facts: facts({ role: 'reference' }) }],
         }),
       ).rejects.toThrow(
-        "api's role changed while you were editing. Choose Load again to see it with your changes.",
+        "api's role changed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -383,7 +383,7 @@ describe('saveProjectPages', () => {
           ],
         }),
       ).rejects.toThrow(
-        "api's page was removed while you were editing. Choose Load again to see it with your changes.",
+        "api's page was removed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -448,7 +448,7 @@ describe('saveProjectPages', () => {
           repositories: [],
         }),
       ).rejects.toThrow(
-        "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
+        "The project's tracker changed while you were editing. Choose Load their version, keep my changes.",
       );
     });
 
@@ -659,7 +659,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: API, facts: facts({ address: GITLAB }) },
           ],
         }),
-      ).rejects.toThrow(/Choose Load again to see it with your changes\.$/);
+      ).rejects.toThrow(/Choose Load their version, keep my changes\.$/);
     });
   });
 
@@ -938,7 +938,7 @@ describe('saveProjectPages', () => {
             { name: 'api', path: 'wiki/shellie-repo-api.md', facts: facts() },
           ],
         },
-        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Choose Load again to see it with your changes.",
+        "api's page is not where it was when you opened this: the brain or its address changed while you were editing. Choose Load their version, keep my changes.",
       ));
 
     it('the same repository twice', () =>
@@ -1111,7 +1111,7 @@ describe('saveProjectPages with the settings', () => {
     await expect(
       saveSettings(start, { ...start, setupCommands: ['yarn'] }),
     ).rejects.toThrow(
-      "api's setup commands changed while you were editing. Choose Load again to see it with your changes.",
+      "api's setup commands changed while you were editing. Choose Load their version, keep my changes.",
     );
     await saveSettings(start, {
       ...start,

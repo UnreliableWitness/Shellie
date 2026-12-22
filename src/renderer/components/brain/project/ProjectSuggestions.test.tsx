@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { BrainJob } from '../../../../shared/brain';
@@ -283,6 +290,57 @@ describe('Shellie’s suggestions as questions', () => {
       ]),
     );
     expect(JSON.stringify(fake.tracked)).toContain('"answer":"no"');
+  });
+
+  it('No holds for as long as the app runs: the screen closed and opened again does not ask it', async () => {
+    setup();
+    const part = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(part, 'Is this what api is for? The shop API.'),
+    );
+    await userEvent.click(
+      within(
+        question(part, 'Is this what api is for? The shop API.'),
+      ).getByRole('button', { name: 'No' }),
+    );
+    cleanup();
+    setup();
+    const again = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(again, 'Is this right? api needs Node 22 or newer.'),
+    );
+    expect(
+      within(again).queryByRole('group', {
+        name: 'Is this what api is for? The shop API.',
+      }),
+    ).toBeNull();
+  });
+
+  it('a form opened by a Yes in the read stays open after Save, the focus in it', async () => {
+    const fake = setup();
+    const part = await partOf('api', { change: false });
+    await waitFor(() =>
+      question(part, 'Is this right? api needs Node 22 or newer.'),
+    );
+    await userEvent.click(
+      within(
+        question(part, 'Is this right? api needs Node 22 or newer.'),
+      ).getByRole('button', { name: 'Yes, add it' }),
+    );
+    await userEvent.click(within(part).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(calls(fake, 'brain:project:save')).toHaveLength(1),
+    );
+    // The view is read again after the save: the edit goes, the form stays.
+    await waitFor(() =>
+      expect(calls(fake, 'brain:project:get').length).toBeGreaterThan(1),
+    );
+    await act(async () => {});
+    expect(
+      within(part).getByRole('heading', { name: 'Change api' }),
+    ).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(part.contains(document.activeElement)).toBe(true);
   });
 
   it('No to all leaves the part’s suggestions out of the file', async () => {

@@ -58,14 +58,14 @@ function NeedRow({
   const n = index + 1;
   const known = knownTool(need.tool);
   const [other, setOther] = useState(() => need.tool.trim() !== '' && !known);
-  // While the version is empty, the choice of "or newer" or "exactly" has nowhere to live in the range.
+  // While the version is empty, the range says any version ('*'); the choice of "or newer" or "exactly" lives here.
   const [emptyKind, setEmptyKind] = useState<Kind | null>(
     fresh ? 'newer' : null,
   );
   const program = other ? OTHER : (known?.id ?? '');
   const read = readVersion(need.range);
   const choice: VersionChoice =
-    read.kind === 'any' && need.range.trim() === '' && emptyKind
+    read.kind === 'any' && emptyKind
       ? emptyKind === 'any'
         ? { kind: 'any' }
         : { kind: emptyKind, version: '' }
@@ -77,8 +77,9 @@ function NeedRow({
       setEmptyKind(null);
       onChange({ range: writeVersion({ kind: 'any' }) });
     } else if (version.trim() === '') {
+      // Nothing typed yet: any version will do until a number is.
       setEmptyKind(kind);
-      onChange({ range: '' });
+      onChange({ range: writeVersion({ kind: 'any' }) });
     } else {
       setEmptyKind(null);
       onChange({ range: writeVersion({ kind, version }) });
@@ -243,6 +244,16 @@ export function PartForm({
     'program' | 'add-program' | 'line' | 'add-line' | null
   >(null);
   const addProgram = useRef<HTMLButtonElement>(null);
+  // Saved from Save: once the change is in the page, Save is disabled, so the focus goes to the form's heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const savedFromHere = useRef(false);
+  useEffect(() => {
+    if (!savedFromHere.current || edited) return;
+    savedFromHere.current = false;
+    const now = document.activeElement;
+    if (!now || now === document.body || (now as HTMLButtonElement).disabled)
+      heading.current?.focus();
+  }, [edited]);
   const addLine = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const to = focusNext.current;
@@ -274,7 +285,7 @@ export function PartForm({
   return (
     <div className="part-form">
       <div>
-        <h2 tabIndex={-1} data-form-heading>
+        <h2 ref={heading} tabIndex={-1} data-form-heading>
           {proposed ? `Add ${name} to the brain` : `Change ${name}`}
         </h2>
         <p className="muted">
@@ -498,7 +509,12 @@ export function PartForm({
                   const key = nextKey.current++;
                   keys.current.push(key);
                   fresh.current.add(key);
-                  set({ needs: [...facts.needs, { tool: '', range: '' }] });
+                  set({
+                    needs: [
+                      ...facts.needs,
+                      { tool: '', range: writeVersion({ kind: 'any' }) },
+                    ],
+                  });
                 }}
               >
                 Add a program
@@ -508,13 +524,7 @@ export function PartForm({
         </div>
       </div>
 
-      {error && (
-        <SaveRefused
-          text={error}
-          onLoadAgain={onLoadAgain}
-          loadAgain="Load their version, keep my changes"
-        />
-      )}
+      {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
       {unfinished && (
         <p className="brain-error small">
           Choose what {name} gets, or remove the line.
@@ -552,7 +562,10 @@ export function PartForm({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || !edited || unfinished}
-              onClick={onSave}
+              onClick={() => {
+                savedFromHere.current = true;
+                onSave();
+              }}
             >
               Save
             </button>

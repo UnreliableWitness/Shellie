@@ -1,16 +1,14 @@
 /**
- * A refused save, in the save's own words. After a refusal about a colleague's change, Load again reads the page anew
- * and keeps what the person changed; any other refusal keeps the edit as it is. `loadAgain` names that button: the
- * Project screen's forms say "Load their version, keep my changes".
+ * A refused save, in the save's own words. After a refusal about a colleague's change, "Load their version, keep my
+ * changes" reads the page anew and keeps what the person changed (main's sentence names this button); any other
+ * refusal keeps the edit as it is. The forms and a part's settings show the same button.
  */
 export function SaveRefused({
   text,
   onLoadAgain,
-  loadAgain = 'Load again',
 }: {
   text: string;
   onLoadAgain?: () => void;
-  loadAgain?: string;
 }) {
   return (
     <div className="brain-project-note small">
@@ -23,7 +21,7 @@ export function SaveRefused({
           className="btn btn-ghost btn-sm"
           onClick={onLoadAgain}
         >
-          {loadAgain}
+          Load their version, keep my changes
         </button>
       )}
     </div>

@@ -384,7 +384,7 @@ describe('BrainProject', () => {
       'brain:project:save': () => {
         if (n < 2)
           throw new Error(
-            "api's role changed while you were editing. Choose Load again to see it with your changes.",
+            "api's role changed while you were editing. Choose Load their version, keep my changes.",
           );
         return { saved: ['wiki/shellie-repo-api.md'], note: null };
       },
@@ -395,7 +395,7 @@ describe('BrainProject', () => {
     );
     await userEvent.click(api.getByRole('button', { name: 'Save' }));
     expect((await api.findByRole('alert')).textContent).toBe(
-      "api's role changed while you were editing. Choose Load again to see it with your changes.",
+      "api's role changed while you were editing. Choose Load their version, keep my changes.",
     );
     await userEvent.click(
       api.getByRole('button', { name: 'Load their version, keep my changes' }),
@@ -479,7 +479,7 @@ describe('BrainProject', () => {
       summary: '',
     });
     const refusal =
-      "api's calls changed while you were editing. Choose Load again to see it with your changes.";
+      "api's calls changed while you were editing. Choose Load their version, keep my changes.";
     /** api calls x; after the refused save the next view is `second`. */
     const run = (second: () => ProjectView) => {
       let n = 0;

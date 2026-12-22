@@ -129,8 +129,8 @@ const summaryOf = (page: string): string | null => {
   return typeof v === 'string' ? v : null;
 };
 
-/** What a refusal about a colleague's change tells the person to do: the button the card offers. */
-const LOAD_AGAIN = ' Choose Load again to see it with your changes.';
+/** What a refusal about a colleague's change tells the person to do: the button the Project screen's forms offer. */
+const LOAD_AGAIN = ' Choose Load their version, keep my changes.';
 
 /** What the page's index says when it was not brought up to date. */
 export const INDEX_NOT_UPDATED =

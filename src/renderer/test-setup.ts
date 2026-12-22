@@ -3,6 +3,7 @@ import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { installMatchMedia, resetTestColorScheme } from './testColorScheme';
 import { useWorkItemTypes } from './workItemTypes';
+import { resetNoes } from './components/brain/project/questionAnswers';
 
 installMatchMedia();
 
@@ -14,4 +15,5 @@ afterEach(() => {
   cleanup();
   resetTestColorScheme();
   useWorkItemTypes.getState().reset();
+  resetNoes();
 });

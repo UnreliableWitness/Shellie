@@ -284,6 +284,29 @@ describe('the form of a part', () => {
     ]);
   });
 
+  it('a program with no version typed saves any version, as the form shows nothing to hold it to', async () => {
+    const fake = setup(projectView({ repositories: [viewRepo()] }));
+    const f = within(await partOf('api'));
+    await userEvent.click(f.getByRole('button', { name: 'Add a program' }));
+    await userEvent.selectOptions(
+      f.getByRole('combobox', { name: 'Program 1' }),
+      'Node',
+    );
+    expect(
+      (
+        f.getByRole('combobox', {
+          name: 'Which versions are fine 1',
+        }) as HTMLSelectElement
+      ).value,
+    ).toBe('newer');
+    expect(value(f.getByLabelText('Version 1'))).toBe('');
+    await userEvent.click(f.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saves(fake)).toHaveLength(1));
+    expect(saves(fake)[0].repositories[0].facts.needs).toEqual([
+      { tool: 'node', range: '*' },
+    ]);
+  });
+
   it('moves focus to the new program, and back to Add a program after Remove', async () => {
     setup(projectView({ repositories: [viewRepo()] }));
     const f = within(await partOf('api'));
@@ -341,7 +364,7 @@ describe('the form of a part', () => {
       'brain:project:save': () => {
         if (n < 2)
           throw new Error(
-            "api's role changed while you were editing. Choose Load again to see it with your changes.",
+            "api's role changed while you were editing. Choose Load their version, keep my changes.",
           );
         return { saved: [API], note: null };
       },

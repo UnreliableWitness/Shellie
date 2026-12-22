@@ -364,7 +364,11 @@ export function BrainProject({
                     busy={busy !== null}
                     {...unasked(raw)}
                     onAnswer={(q, yes) => {
-                      if (yes) openForm();
+                      if (yes) {
+                        // Opened as Change opens it: a save keeps it open.
+                        openForm();
+                        setOpened((o) => new Set(o).add(r.path));
+                      }
                       editor.answer(raw, q, yes);
                     }}
                     onNoToAll={() => editor.noToAll(raw)}

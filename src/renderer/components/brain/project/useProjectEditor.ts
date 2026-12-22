@@ -37,6 +37,7 @@ import {
   type Question,
   type Targets,
 } from './SuggestionQuestions';
+import { addNoes, readNoes } from './questionAnswers';
 import { ownName, repositoryNames } from './repositoryNames';
 import { NO_FETCHES, useProjectFetches } from './useProjectFetches';
 
@@ -197,7 +198,8 @@ const saved = (
     ...d.facts,
     needs: d.facts.needs
       .map((n) => ({ tool: n.tool.trim(), range: n.range.trim() }))
-      .filter((n) => n.tool || n.range),
+      // A row with no program says nothing: left out (its range is at most the "any version" a new row starts with).
+      .filter((n) => n.tool || (n.range && n.range !== '*')),
   },
 });
 
@@ -552,7 +554,9 @@ export function useProjectEditor({
   };
 
   // The questions answered No, by `<file's at> <identity> <question id>`: they hold while the app runs.
-  const [noes, setNoes] = useState<ReadonlySet<string>>(new Set());
+  const [noes, setNoes] = useState<ReadonlySet<string>>(() =>
+    readNoes(brainId),
+  );
   const shownNames = view ? repositoryNames(view.repositories) : new Map();
   const nameOfIdentity = (id: string) => {
     const o = view?.repositories.find((x) => x.identity === id);
@@ -572,7 +576,8 @@ export function useProjectEditor({
   const questionsFor = (r: ProjectViewRepository, no = noes) =>
     allQuestions(r).filter((q) => !no.has(noKey(r, q)));
   /** After a No: when nothing is left to ask and no Yes is in a draft, the part's suggestions leave the file. */
-  const afterNo = (r: ProjectViewRepository, no: ReadonlySet<string>) => {
+  const afterNo = (r: ProjectViewRepository, keys: string[]) => {
+    const no = addNoes(brainId, keys);
     setNoes(no);
     if (questionsFor(r, no).length === 0 && !edits[r.path]) void dismiss([r]);
   };
@@ -624,13 +629,14 @@ export function useProjectEditor({
         if (d) editPart(r, q.apply(d));
         return;
       }
-      afterNo(r, new Set(noes).add(noKey(r, q)));
+      afterNo(r, [noKey(r, q)]);
     },
     noToAll: (r) => {
       trackBrain('project-question', { answer: 'no-to-all' });
-      const no = new Set(noes);
-      for (const q of questionsFor(r)) no.add(noKey(r, q));
-      afterNo(r, no);
+      afterNo(
+        r,
+        questionsFor(r).map((q) => noKey(r, q)),
+      );
     },
     editProject: (next) =>
       setProjectEdit((e) => {

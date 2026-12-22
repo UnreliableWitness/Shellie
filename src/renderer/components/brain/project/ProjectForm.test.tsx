@@ -265,7 +265,7 @@ describe('the project’s form: accounts and bots', () => {
       'brain:project:save': () => {
         if (n < 2)
           throw new Error(
-            "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
+            "The project's tracker changed while you were editing. Choose Load their version, keep my changes.",
           );
         return { saved: ['wiki/shellie-project.md'], note: null };
       },
@@ -275,7 +275,7 @@ describe('the project’s form: accounts and bots', () => {
     await userEvent.click(card.getByRole('checkbox', { name: 'Scope guard' }));
     await userEvent.click(card.getByRole('button', { name: 'Save' }));
     expect((await card.findByRole('alert')).textContent).toBe(
-      "The project's tracker changed while you were editing. Choose Load again to see it with your changes.",
+      "The project's tracker changed while you were editing. Choose Load their version, keep my changes.",
     );
     await userEvent.click(
       card.getByRole('button', { name: 'Load their version, keep my changes' }),

@@ -249,13 +249,7 @@ export function ProjectForm({
           ))}
         </ul>
       )}
-      {error && (
-        <SaveRefused
-          text={error}
-          onLoadAgain={onLoadAgain}
-          loadAgain="Load their version, keep my changes"
-        />
-      )}
+      {error && <SaveRefused text={error} onLoadAgain={onLoadAgain} />}
       <div className="actions actions-start">
         {draft &&
           (proposed ? (
