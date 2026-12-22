@@ -244,6 +244,9 @@ import { ClaudeRetheme } from './main/services/ClaudeRetheme';
 import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
+import { GitHostClient } from './main/gitHost/client';
+import { utilityGitHost } from './main/gitHost/utility';
+import { setGitRun } from './main/services/gitRun';
 import { TerminalHostClient } from './main/terminalHost/client';
 import { terminalHostLocation } from './main/terminalHost/endpoint';
 import {
@@ -298,7 +301,7 @@ import {
   StallWatchdog,
 } from './main/diagnostics/stallWatchdog';
 import { startLocalCrashDumps } from './main/diagnostics/crashDumps';
-import { perf } from './main/telemetry/perf';
+import { gitOperation, perf } from './main/telemetry/perf';
 import { rendererMemoryMb, startHealthReports } from './main/telemetry/health';
 import { RecentCount } from './main/telemetry/recent';
 import { reportLoggedErrors } from './main/telemetry/loggedErrors';
@@ -505,6 +508,13 @@ function openJoinLink(link: string): void {
 const ptyHost = new PtyHostClient(
   utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
 );
+/** Starts git in a utility process: Windows can hold a process start for seconds, and in main that froze the window. */
+const gitHost = new GitHostClient({
+  start: utilityGitHost(path.join(__dirname, 'gitHost.cjs')),
+  onSlowStart: (args, ms) =>
+    telemetry.event('git.slowStart', { op: gitOperation(args) }, { ms }),
+});
+setGitRun(gitHost.run);
 /**
  * The terminal host's folder (runtime copies, token, pid, spool and log; local app data on a packaged Windows app) and
  * its socket, token and pid files; a dev app has its own host, apart from the installed app's.
@@ -3084,6 +3094,7 @@ async function smokeWithTerminalHost(): Promise<boolean> {
       platform: createPlatform(),
       log: (line) => console.error(line),
       openCode: openCodeRemote.reader(openCodeDbPath()),
+      git: gitHost,
     });
   } finally {
     const closed = client.closed();
@@ -3137,6 +3148,7 @@ if (process.env.SHELLIE_SMOKE === '1') {
     .whenReady()
     .then(() => {
       appReadyMs = process.uptime() * 1000;
+      gitHost.warm();
       // Packaged macOS builds get the icon from the bundle; in dev the Dock shows Electron's.
       if (process.platform === 'darwin' && !app.isPackaged)
         app.dock?.setIcon(icon);

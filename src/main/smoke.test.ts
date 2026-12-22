@@ -55,6 +55,23 @@ describe('runSmoke', () => {
     expect(lines.join('\n')).toMatch(/smoke failed: OpenCode worker/);
   });
 
+  it('needs the git host to run git, not main in its place', async () => {
+    const smoke = async (inHost: boolean) => {
+      const lines: string[] = [];
+      const ok = await runSmoke({
+        terminals: new TerminalManager(hosts.client()),
+        platform: testPlatform(),
+        log: (l) => lines.push(l),
+        git: { run: async () => 'git version 2.0', inHost },
+      });
+      return { ok, said: lines.join('\n') };
+    };
+    expect((await smoke(true)).ok).toBe(true);
+    const off = await smoke(false);
+    expect(off.ok).toBe(false);
+    expect(off.said).toMatch(/git host did not load/);
+  });
+
   it('fails when the brain canvas cannot be loaded', async () => {
     const lines: string[] = [];
     const ok = await runSmoke({
