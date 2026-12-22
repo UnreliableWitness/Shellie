@@ -18,6 +18,7 @@ import {
   reviewPayload,
   validateReview,
 } from './review-io.mjs';
+import { runningTask } from './pr-decide.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
 
 const execFile = promisify(execFileCb);
@@ -84,6 +85,12 @@ export async function runReview({
         reviews: {},
       };
       if (prState.reviews[sha]) continue;
+      // a fix or verify run on this PR has not reported back: its publish job is the only writer of the PR's state
+      // until then (it runs outside this poller's concurrency group), so the review waits for it
+      if (runningTask(prState, now)) {
+        summary(`PR #${pr.number}: skip (a fix or verify run is out)`);
+        continue;
+      }
       // only GitHub's merges of main since the last review: record that review for this commit, no new run
       const carried = await carriedReview(gh, sha, prState.reviews);
       if (carried) {

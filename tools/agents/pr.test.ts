@@ -155,10 +155,15 @@ function fake(
     behindBy: 0,
     // commits that main contains: comparing main with one of them says it is 0 ahead
     onMain: ['main9', 'mainhead'] as string[],
-    async compare(_base: string, head: string) {
+    // what main changed since a PR's merge base (compare(head, 'main')); by default a file the PR changes too
+    mainFiles: ['src/a.ts'] as string[],
+    async compare(base: string, head: string) {
       return {
         behind_by: gh.behindBy,
         ahead_by: gh.onMain.includes(head) ? 0 : 1,
+        ...(head === 'main' && {
+          files: gh.mainFiles.map((filename) => ({ filename })),
+        }),
       };
     },
     async deleteBranch(ref: string) {
@@ -275,7 +280,7 @@ const opts = (gh: ReturnType<typeof fake>, mode = 'full') => ({
   now,
   summary: () => {},
 });
-const NOTHING = { fix: null, verify: null };
+const NOTHING = { fixes: [], verifies: [] };
 const statusOf = (gh: ReturnType<typeof fake>, n: number) =>
   parseStatus(
     [...gh.comments[n]]
@@ -375,7 +380,9 @@ describe('runDecide', () => {
       items: [finding],
       conclusion: 'failure',
     });
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task).toMatchObject({
       pr: 9,
       issue: 4,
@@ -395,6 +402,7 @@ describe('runDecide', () => {
     expect(statusOf(gh, 9)).toMatchObject({
       fixRounds: 1,
       lastSeenAt: now.toISOString(),
+      fixRunning: { sha: 'h1', at: now.toISOString() },
     });
   });
 
@@ -414,7 +422,9 @@ describe('runDecide', () => {
         created_at: '2026-10-26T11:31:00Z',
       },
     ];
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task!.comments).toEqual([
       { author: 'UnreliableWitness', body: 'please rename it' },
     ]);
@@ -547,6 +557,30 @@ describe('buildFixPrompt', () => {
 });
 
 describe('runPublishFix', () => {
+  it('takes the running mark off in every way out', async () => {
+    for (const [result, git] of [
+      [fixed, fixGit().git],
+      [fixed, fixGit({ isAncestor: async () => false }).git],
+      [null, fixGit().git],
+      [
+        { agent: { ok: true, output: { status: 'blocked', reason: 'r' } } },
+        fixGit().git,
+      ],
+    ] as const) {
+      const gh = fake({ verdict: 'changes', items: [finding] });
+      const c = gh.comments[9][0];
+      c.body = renderStatus(
+        {
+          ...parseStatus(c.body),
+          fixRunning: { sha: 'h1', at: now.toISOString() },
+        },
+        'x',
+      );
+      await runPublishFix(pubOpts(gh, result, git) as never);
+      expect(parseStatus(gh.comments[9][0].body).fixRunning).toBeUndefined();
+    }
+  });
+
   it('fast-forwards the PR branch without force and says what was fixed', async () => {
     const gh = fake({ verdict: 'changes', items: [finding] });
     const { git, pushes } = fixGit();
@@ -669,6 +703,21 @@ describe('runDecide: review fixes', () => {
     expect(gh.writes).toContain('update-branch #9');
     expect(gh.writes.filter((w) => w.startsWith('merge'))).toEqual([]);
   });
+  it('merges a branch that is behind main when main touched none of its files', async () => {
+    const gh = fake({ verdict: 'approve', conclusion: 'success' });
+    gh.behindBy = 3;
+    gh.mainFiles = ['src/b.ts', 'docs/changes/other.md'];
+    await runDecide(opts(gh) as never);
+    expect(gh.writes).toContain('merge #9 h1');
+    expect(gh.writes).not.toContain('update-branch #9');
+  });
+  it('updates a branch that is far behind main, whatever main changed', async () => {
+    const gh = fake({ verdict: 'approve', conclusion: 'success' });
+    gh.behindBy = 31;
+    gh.mainFiles = ['src/b.ts'];
+    await runDecide(opts(gh) as never);
+    expect(gh.writes).toContain('update-branch #9');
+  });
   it("does not merge past the owner's Request changes, and gives its text to the fixer", async () => {
     const gh = fake({ verdict: 'approve', conclusion: 'success' });
     gh.reviews = [
@@ -680,7 +729,9 @@ describe('runDecide: review fixes', () => {
         submitted_at: '2026-10-26T11:45:00Z',
       } as never,
     ];
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(gh.writes.filter((w) => w.startsWith('merge'))).toEqual([]);
     expect(task!.comments).toEqual([
       { author: 'UnreliableWitness', body: 'use the helper instead' },
@@ -728,7 +779,9 @@ describe('runDecide: review fixes', () => {
       { ...s, fixRounds: 3, gaveUp: true },
       'x',
     );
-    const { fix: task } = await runDecide(opts(gh) as never);
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
     expect(task).toMatchObject({ round: 1 });
   });
 });
@@ -746,7 +799,9 @@ describe('runDecide: a red CI is re-run once before a fix', () => {
     expect(await runDecide(o as never)).toMatchObject(NOTHING);
     expect(reruns).toEqual([777]);
     expect(statusOf(gh, 9).ciRerunSha).toBe('h1');
-    const { fix: task } = await runDecide(o as never);
+    const {
+      fixes: [task],
+    } = await runDecide(o as never);
     expect(reruns).toEqual([777]);
     expect(task).toMatchObject({
       pr: 9,
@@ -1054,8 +1109,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       } as never,
     ];
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toBeNull();
-    expect(r.verify).toEqual({
+    expect(r.fixes[0] ?? null).toBeNull();
+    expect(r.verifies[0] ?? null).toEqual({
       pr: 9,
       issue: 4,
       headSha: 'h1',
@@ -1087,7 +1142,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       labels: [...HELD, 'agent:awaits-owner'],
     });
     const r = await runDecide(vopts(gh, 'verifier: shadow') as never);
-    expect(r.verify).toMatchObject({ pr: 9 });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9 });
     expect(gh.pr.labels.map((l) => l.name)).toContain('agent:awaits-owner');
   });
 
@@ -1121,20 +1176,68 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     expect(lines).toContain('PR #9: no verify run (daily-cap)');
   });
 
-  it('hands out one verify task per poll when two PRs need one', async () => {
+  it('hands out verify tasks to two PRs at once, and not to a third', async () => {
     const gh = held();
     addPull(gh, 10, 'h10');
+    addPull(gh, 11, 'h11');
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toMatchObject({ pr: 9 });
+    expect(r.verifies.map((t) => t.pr)).toEqual([9, 10]);
+    expect(statusOf(gh, 10).verifyRunning).toEqual({
+      sha: 'h10',
+      at: now.toISOString(),
+    });
+    expect(statusOf(gh, 11).verifyRunning).toBeUndefined();
+    expect(runsToday(gh)).toBe(2);
+  });
+
+  it('counts runs still out from earlier polls against the limit', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10', { verifyRunning: { sha: 'h10', at: hoursAgo(1) } });
+    addPull(gh, 11, 'h11');
+    const r = await runDecide(vopts(gh) as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
+    expect(statusOf(gh, 11).verifyRunning).toBeUndefined();
+  });
+
+  it('leaves a PR alone while a fix or verify run on it is out, and takes it up once that is lost', async () => {
+    for (const mark of ['fixRunning', 'verifyRunning']) {
+      const gh = held();
+      setState(gh, 9, { [mark]: { sha: 'h1', at: hoursAgo(1) } });
+      const before = gh.comments[9][0].body;
+      const lines: string[] = [];
+      const r = await runDecide({
+        ...vopts(gh),
+        summary: (l: string) => lines.push(l),
+      } as never);
+      expect(r.verifies).toEqual([]);
+      expect(gh.comments[9][0].body).toBe(before);
+      expect(lines.join('\n')).toContain(
+        `PR #9: wait (${mark === 'fixRunning' ? 'fix' : 'verify'} running)`,
+      );
+
+      setState(gh, 9, { [mark]: { sha: 'h1', at: hoursAgo(4) } });
+      const later = await runDecide(vopts(gh) as never);
+      expect(later.verifies.map((t) => t.pr)).toEqual([9]);
+    }
+  });
+
+  it('runs one at a time with maxParallelPrTasks 1', async () => {
+    const gh = held();
+    addPull(gh, 10, 'h10');
+    const o = vopts(gh);
+    const r = await runDecide({
+      ...o,
+      config: { ...o.config, maxParallelPrTasks: 1 },
+    } as never);
+    expect(r.verifies.map((t) => t.pr)).toEqual([9]);
     expect(statusOf(gh, 10).verifyRunning).toBeUndefined();
-    expect(runsToday(gh)).toBe(1);
   });
 
   it('counts a verify task that never reported back, and hands it out again once', async () => {
     const gh = held();
     setState(gh, 9, { verifyRunning: { sha: 'h1', at: hoursAgo(4) } });
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'h1' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h1' });
     const s = statusOf(gh, 9);
     expect(s.verifyAttempts).toEqual({ h1: 1 });
     expect(s.verifyRunning).toEqual({ sha: 'h1', at: now.toISOString() });
@@ -1391,8 +1494,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     addPull(gh, 10, 'h10');
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toMatchObject({ pr: 9, round: 1 });
-    expect(r.verify).toMatchObject({ pr: 10, headSha: 'h10' });
+    expect(r.fixes[0] ?? null).toMatchObject({ pr: 9, round: 1 });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 10, headSha: 'h10' });
     expect(runsToday(gh)).toBe(2);
   });
 
@@ -1408,7 +1511,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     gh.commits = { h2: mergeOfMain('h1') };
     const r = await runDecide(vopts(gh) as never);
-    expect(r.verify).toBeNull();
+    expect(r.verifies[0] ?? null).toBeNull();
     expect(merges(gh)).toEqual(['merge #9 h2']);
     const carried = statusOf(gh, 9).verify.h2;
     expect(carried).toEqual({
@@ -1459,7 +1562,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
       const r = await runDecide(vopts(gh) as never);
       const s = statusOf(gh, 9);
       expect(s.verify.h3).toBeUndefined();
-      expect(r.verify).toMatchObject({ pr: 9, headSha: 'h3' });
+      expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h3' });
       expect(merges(gh)).toEqual([]);
       // the review still carries over, as before
       expect(s.reviews.h3).toMatchObject({ carriedFrom: 'h1' });
@@ -1517,7 +1620,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     const r = await runDecide(vopts(gh) as never);
     const s = statusOf(gh, 9);
     expect(s.verify.x1).toBeUndefined();
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'x1' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'x1' });
     expect(merges(gh)).toEqual([]);
   });
 
@@ -1585,7 +1688,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     gh.pr.head.sha = 'h2b';
     const r = await runDecide(vopts(gh) as never);
     expect(statusOf(gh, 9).verify.h2b).toBeUndefined();
-    expect(r.verify).toMatchObject({ pr: 9, headSha: 'h2b' });
+    expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h2b' });
     expect(merges(gh)).toEqual([]);
   });
 
@@ -1616,7 +1719,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     s = statusOf(gh, 9);
     expect(s.verify.h3).toMatchObject({ verdict: 'pass', carriedFrom: 'h1' });
     expect(s.updatedFrom).toEqual([]);
-    expect(r.verify).toBeNull();
+    expect(r.verifies[0] ?? null).toBeNull();
     expect(merges(gh)).toEqual(['merge #9 h3']);
   });
 
@@ -1642,7 +1745,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
         summary: (l: string) => lines.push(l),
       } as never);
       expect(statusOf(gh, 9).verify.h2).toBeUndefined();
-      expect(r.verify).toMatchObject({ pr: 9, headSha: 'h2' });
+      expect(r.verifies[0] ?? null).toMatchObject({ pr: 9, headSha: 'h2' });
       expect(lines.join('\n')).not.toContain('PR #9: failed');
       expect(merges(gh)).toEqual([]);
       setState(gh, 9, { verifyRunning: undefined });
@@ -1657,7 +1760,7 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
     });
     setState(gh, 9, { updatedFrom: ['h0', 'h1'] });
     const r = await runDecide(vopts(gh) as never);
-    expect(r.fix).toMatchObject({ pr: 9, headSha: 'h1' });
+    expect(r.fixes[0] ?? null).toMatchObject({ pr: 9, headSha: 'h1' });
     expect(statusOf(gh, 9).updatedFrom).toEqual([]);
   });
 
@@ -1684,7 +1787,8 @@ describe('runDecide: the verifier and the silent-merge timer', () => {
   it("remembers a person's head commit once the verifier touched the PR, before any timer", async () => {
     for (const touched of [
       { verify: { h0: unsure() } },
-      { verifyRunning: { sha: 'h0', at: hoursAgo(1) } },
+      // a run for an older head that never reported back (one still out leaves the PR alone)
+      { verifyRunning: { sha: 'h0', at: hoursAgo(4) } },
     ]) {
       const gh = held();
       setState(gh, 9, touched);

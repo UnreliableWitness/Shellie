@@ -1,7 +1,8 @@
-// The PR poller after the review (spec 5.4-5.5), as steps of .github/workflows/agents-pr.yml:
-//   decide       (App token)          bookkeeping for merged/closed PRs, update-branch, merge, or one fix task
-//   run          (Claude token only)  the fix agent on the PR branch, checks, bundle
-//   publish      (App token)          fast-forward the PR branch with the fix, or count the round
+// The PR poller after the review (spec 5.4-5.5):
+//   decide       (App token)          .github/workflows/agents-pr.yml: bookkeeping for merged/closed PRs, update-branch,
+//                                     merge, and fix and verify tasks (one per PR, maxParallelPrTasks at once)
+//   run          (Claude token only)  .github/workflows/agents-pr-task.yml: the fix agent on the PR branch, checks, bundle
+//   publish      (App token)          agents-pr-task.yml: fast-forward the PR branch with the fix, or count the round
 // Like the implementer, the fix agent runs code and never shares a machine with the App token.
 import {
   appendFileSync,
@@ -27,12 +28,14 @@ import { carriedReview, carriedVerification, isMergeOfMain } from './carry.mjs';
 import { downloadImages, imageLines, imageUrls } from './images.mjs';
 import {
   DEPENDABOT,
+  baseIsStale,
   decideDependabot,
   decidePr,
   dependabotUpdateType,
   mainState,
   ownerStepped,
   prBookkeeping,
+  runningTask,
 } from './pr-decide.mjs';
 import { classifyPaths, countChangedLines } from './publish-checks.mjs';
 import {
@@ -86,6 +89,29 @@ export async function writeStatus(gh, n, comment, status, summary) {
   if (comment) await gh.editComment(comment.id, body);
   else return gh.comment(n, body);
   return comment;
+}
+
+/**
+ * Whether a PR that is behind main is updated before it merges (baseIsStale): only then is main's side of the
+ * comparison fetched.
+ * @param {any} gh
+ * @param {string} sha the PR head
+ * @param {string[]} prFiles
+ * @param {any} config
+ */
+async function staleBaseOf(gh, sha, prFiles, config) {
+  const behindBy = (await gh.compare('main', sha))?.behind_by ?? 0;
+  if (behindBy <= 0) return false;
+  // from the PR's merge base to main: what main changed since the PR's CI run started from it. GitHub lists at
+  // most 300 files of a comparison.
+  const files = (await gh.compare(sha, 'main'))?.files ?? [];
+  return baseIsStale({
+    behindBy,
+    mainFiles: files.map((f) => f.filename),
+    mainFilesComplete: files.length < 300,
+    prFiles,
+    maxBehind: Number(config.staleBaseCommits ?? 30),
+  });
 }
 
 /** The owner's latest review decides: Approve on this commit, or Request changes. */
@@ -188,8 +214,8 @@ async function markMerged(gh, n, bot, { mergeSha, mergedAt, pr, author }) {
  * @param {{ gh: any, config: any, trusted: any, mode: string, now: Date, summary: (l: string) => void,
  *   rerun?: (runId: number) => Promise<void> }} o
  *   rerun: re-runs a workflow run's failed jobs (the workflow's own token; the App may only read Actions)
- * @returns {Promise<{ fix: FixTask | null, verify: VerifyTask | null, failures: number, startImplement: boolean }>}
- *   at most one fix and one verify per poll; failures: PRs or issues whose handling threw; startImplement: an agent
+ * @returns {Promise<{ fixes: FixTask[], verifies: VerifyTask[], failures: number, startImplement: boolean }>}
+ *   fix and verify tasks, one per PR and at most config.maxParallelPrTasks running at once; failures: PRs or issues whose handling threw; startImplement: an agent
  *   PR merged, closed or was parked for the owner, so a new issue may be picked
  */
 export async function runDecide({
@@ -203,7 +229,7 @@ export async function runDecide({
 }) {
   if (!LIVE_MODES.includes(mode)) {
     summary(`PR poller is off (AGENTS_MODE=${mode || 'unset'}).`);
-    return { fix: null, verify: null, failures: 0, startImplement: false };
+    return { fixes: [], verifies: [], failures: 0, startImplement: false };
   }
   const bot = config.botLogin;
   const trustedHuman = (login) => login !== bot && isTrusted(trusted, login);
@@ -278,10 +304,24 @@ export async function runDecide({
         p.user?.login === bot && p.labels?.some((l) => l.name === 'agent-pr'),
     )
     .sort((a, b) => a.number - b.number);
-  /** @type {FixTask | null} */
-  let task = null;
-  /** @type {VerifyTask | null} */
-  let verifyTask = null;
+  /** @type {FixTask[]} */
+  const fixes = [];
+  /** @type {VerifyTask[]} */
+  const verifies = [];
+  // fix and verify runs go at once, each on its own PR, at most maxParallelPrTasks together with those still running
+  // from earlier polls (they run outside this poller's concurrency group, in agents-pr-task.yml)
+  let running = 0;
+  for (const p of pulls)
+    try {
+      if (runningTask((await statusOf(gh, p.number, bot)).status, now))
+        running++;
+    } catch {
+      // counted as not running; handle reports what failed
+    }
+  const freeSlots = () =>
+    Math.max(0, Number(config.maxParallelPrTasks ?? 1) - running) -
+    fixes.length -
+    verifies.length;
   let merged = false;
 
   /** One PR; its own failures are reported and do not stop the others. */
@@ -301,6 +341,13 @@ export async function runDecide({
     };
     if (!Number.isInteger(prState.issue)) {
       summary(`PR #${pr.number}: skip (no "Fixes #n" to find its issue)`);
+      return;
+    }
+    // a fix or verify run on this PR has not reported back: its publish job is the only writer of the state until
+    // then, so the poller leaves the PR alone (a run lost for TASK_RUNNING_MS is handled below as before)
+    const busy = runningTask(prState, now);
+    if (busy) {
+      summary(`PR #${pr.number}: wait (${busy} running)`);
       return;
     }
     const savePr = async (line) => {
@@ -382,6 +429,12 @@ export async function runDecide({
       .map((f) => `${f.additions}\t${f.deletions}\t${f.filename}`)
       .join('\0');
     const paths = classifyPaths(stats.map((f) => f.filename));
+    const staleBase = await staleBaseOf(
+      gh,
+      sha,
+      stats.map((f) => f.filename),
+      config,
+    );
     const { ownerApproved, ownerChangesRequested } = await ownerVerdict(
       gh,
       pr.number,
@@ -407,7 +460,6 @@ export async function runDecide({
     ]
       .filter((c) => trustedHuman(c.user?.login))
       .map((c) => ({ id: c.id, at: c.at, author: c.user.login, body: c.body }));
-    const behindMain = ((await gh.compare('main', sha))?.behind_by ?? 0) > 0;
     // a trusted comment after the timer started, or a head commit by a person: no merge on the timer, ever. Only
     // checked once the verifier touched the PR (a result, a run mark or a timer): a PR it never saw gets no timer
     // noise. Before a timer exists, decidePr refuses a timer that a trusted comment came after.
@@ -438,7 +490,7 @@ export async function runDecide({
       trustedComments,
       paths,
       lines: countChangedLines(numstat),
-      behindMain,
+      staleBase,
       ownerChangesRequested,
       headAuthorIsHuman,
       now,
@@ -556,7 +608,7 @@ export async function runDecide({
       await savePr(
         '**Agent PR status:** fix rounds used up; waiting for the owner.',
       );
-    } else if (d.action === 'fix' && !task) {
+    } else if (d.action === 'fix' && freeSlots() > 0) {
       const store = await loadActivity(gh, {
         botLogin: bot,
         poller: 'fix',
@@ -588,6 +640,8 @@ export async function runDecide({
         lastSeenAt: now.toISOString(),
         lastFixSha: sha,
         lastFixAt: now.toISOString(),
+        // cleared by the publish job, which is the only writer of the state until then
+        fixRunning: { sha, at: now.toISOString() },
         // the fixer's machine runs PR code and can push a commit shaped like GitHub's merge of main on top of an
         // update the poller made: after a fix, only a new update by the poller carries a verification
         updatedFrom: [],
@@ -601,7 +655,7 @@ export async function runDecide({
       });
       if (pr.labels.some((l) => l.name === 'agent:awaits-owner'))
         await gh.removeLabel(pr.number, 'agent:awaits-owner');
-      task = {
+      fixes.push({
         pr: pr.number,
         issue: prState.issue,
         branch: pr.head.ref,
@@ -616,8 +670,8 @@ export async function runDecide({
         conflict: d.fixInput.conflict,
         imageUrls: imageUrls(d.fixInput.comments.map((c) => c.body)),
         round: prState.fixRounds,
-      };
-    } else if (d.action === 'verify' && !verifyTask) {
+      });
+    } else if (d.action === 'verify' && freeSlots() > 0) {
       const attempts = prState.verifyAttempts?.[sha] ?? 0;
       // two runs without a judgement: recorded as not run, and the next poll decides what the owner is told
       const notRun = async (count) => {
@@ -678,7 +732,7 @@ export async function runDecide({
         now,
         maxPerDay: config.maxAgentRunsPerDay,
       });
-      verifyTask = {
+      verifies.push({
         pr: pr.number,
         issue: prState.issue,
         headSha: sha,
@@ -691,8 +745,11 @@ export async function runDecide({
         files: stats.map((f) => f.filename),
         // the run step fills in where it put the app helper
         appHelper: '',
-      };
-    }
+      });
+    } else if (d.action === 'fix' || d.action === 'verify')
+      summary(
+        `PR #${pr.number}: no ${d.action} run now (${Number(config.maxParallelPrTasks ?? 1)} at once)`,
+      );
   };
 
   /** A Dependabot PR: no review, no fixer, no issue; CI is the gate and majors wait for the owner. */
@@ -720,8 +777,10 @@ export async function runDecide({
       mode,
       ...(await ownerVerdict(gh, pr.number, trusted.owner, sha)),
       updateType,
-      paths: classifyPaths(await gh.listPullFiles(pr.number)),
-      behindMain: ((await gh.compare('main', sha))?.behind_by ?? 0) > 0,
+      ...(await (async (files) => ({
+        paths: classifyPaths(files),
+        staleBase: await staleBaseOf(gh, sha, files, config),
+      }))(await gh.listPullFiles(pr.number))),
     });
     summary(
       `Dependabot PR #${pr.number} (${updateType}): ${d.action}${d.reason ? ` (${d.reason})` : ''}${d.reasons ? `: ${d.reasons.join('; ')}` : ''}`,
@@ -786,7 +845,7 @@ export async function runDecide({
       summary(`Dependabot PR #${listed.number}: failed: ${e.message}`);
     }
   }
-  return { fix: task, verify: verifyTask, failures, startImplement };
+  return { fixes, verifies, failures, startImplement };
 }
 
 /** The verifier's words in a comment: sliced, and escaped like the verifier's own comment (no mention, HTML or heading). */
@@ -855,6 +914,9 @@ export async function runPublishFix({
     issue: task.issue,
     reviews: {},
   };
+  // the fix reported back: every way out below writes the state once, without the running mark, so the poller
+  // takes the PR up again (it leaves a PR alone while a fix or verify run on it is out)
+  prState = { ...prState, fixRunning: undefined };
   const save = (line) => writeStatus(gh, n, found.comment, prState, line);
   const toOwner = async (reason) => {
     await gh.addLabels(n, ['agent:hold-merge']);
@@ -872,6 +934,7 @@ export async function runPublishFix({
     summary(`PR #${n}: to the owner: ${reason}`);
   };
   const noChange = async (reason) => {
+    await save(`**Agent PR status:** fix round ${task.round} made no change.`);
     await gh.comment(
       n,
       defang(`Fix round ${task.round} made no change: ${reason}`),
@@ -957,6 +1020,9 @@ export async function runPublishFix({
       `**Fix round ${task.round}:** ${out.summary.slice(0, 3000)}${failed.length ? `\n\nIn the fixer's own job these still failed: ${failed.join(', ')}. CI on the new commit decides.` : ''}`,
     ),
   );
+  await save(
+    `**Agent PR status:** fix round ${task.round} pushed; CI and the review run on the new commit.`,
+  );
   summary(`PR #${n}: round ${task.round} pushed`);
 }
 
@@ -992,7 +1058,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       repo,
       readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
     );
-    const { fix, verify, failures, startImplement } = await runDecide({
+    const { fixes, verifies, failures, startImplement } = await runDecide({
       gh,
       rerun: (id) => actions.rerunFailedJobs(id),
       config,
@@ -1001,21 +1067,21 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       now: new Date(),
       summary,
     });
-    if (fix)
+    // one file per task in tasks/, uploaded as one artifact; agents-pr-task.yml takes its own file by kind and PR
+    const tasks = [
+      ...fixes.map((t) => ({ kind: 'fix', pr: t.pr, task: t })),
+      ...verifies.map((t) => ({ kind: 'verify', pr: t.pr, task: t })),
+    ];
+    mkdirSync(join(workDir(), 'tasks'), { recursive: true });
+    for (const t of tasks)
       writeFileSync(
-        join(workDir(), 'fix-task.json'),
-        JSON.stringify(fix, null, 2),
+        join(workDir(), 'tasks', `${t.kind}-${t.pr}.json`),
+        JSON.stringify(t.task, null, 2),
       );
-    if (verify)
-      writeFileSync(
-        join(workDir(), 'verify-task.json'),
-        JSON.stringify(verify, null, 2),
-      );
-    // the workflow starts the board sync and the implementer only when something changed, and fails the
-    // run after its other steps when a PR's handling threw
+    // the workflow starts a task run per entry, the board sync and the implementer only when something changed,
+    // and fails the run after its other steps when a PR's handling threw
     setOutputs({
-      pr: fix?.pr ?? '',
-      verify_pr: verify?.pr ?? '',
+      tasks: JSON.stringify(tasks.map(({ kind, pr }) => ({ kind, pr }))),
       board: gh.changes().board,
       implement: startImplement,
       failed: failures,

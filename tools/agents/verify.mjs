@@ -1,4 +1,4 @@
-// The verifier (a risky agent PR that waits for the owner, tested for real), as steps of .github/workflows/agents-pr.yml:
+// The verifier (a risky agent PR that waits for the owner, tested for real), as steps of .github/workflows/agents-pr-task.yml:
 //   run      (Claude token only)  the verify agent on the PR head, detached; writes verify-result.json and nothing else
 //   publish  (App token)          on a fresh machine: store the verdict in the PR's state and post it on the PR
 // The run step executes the PR's code, so publish trusts nothing it hands over: the result is checked for shape, the
