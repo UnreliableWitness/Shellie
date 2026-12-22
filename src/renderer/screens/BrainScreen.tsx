@@ -18,7 +18,7 @@ import { CopyField } from '../components/brain/CopyField';
 import { BrainHome } from '../components/brain/home/BrainHome';
 import { homeQuestions } from '../components/brain/home/homeWaiting';
 import { usePageLinks } from '../components/brain/home/usePageLinks';
-import { useKeeperProposals } from '../components/brain/home/useKeeperProposals';
+import { useKeeperWaiting } from '../components/brain/home/useKeeperWaiting';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
 import { ShareDialog } from '../components/brain/ShareDialog';
@@ -216,7 +216,7 @@ export function BrainScreen({
     !!brain && projectReady(brain) && connectionHere,
   );
   // Asked here and not in Home: the Home tab counts the questions, also while another view is in front.
-  const proposals = useKeeperProposals(
+  const keeper = useKeeperWaiting(
     { id: brainId, connectionId: brain?.connectionId ?? '' },
     !!brain,
   );
@@ -451,7 +451,8 @@ export function BrainScreen({
 
   const questions = homeQuestions({
     conflicts: conflicts.open,
-    proposals,
+    proposals: keeper.proposals,
+    asked: keeper.questions,
     ontology: proposalWaits,
     links: links.view?.unsure.length ?? 0,
   });
@@ -667,7 +668,7 @@ export function BrainScreen({
               pages={pages}
               conflicts={conflicts}
               ontologyWaits={proposalWaits}
-              proposals={proposals}
+              keeper={keeper}
               links={links}
               offersProject={projectOffer.offer}
               activity={activity}

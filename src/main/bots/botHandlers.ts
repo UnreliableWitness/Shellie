@@ -87,6 +87,7 @@ import {
   applyProposal,
   emptyKeeper,
   type KeeperFile,
+  keeperAnswerOf,
 } from '../../shared/botKeeper';
 import type { DreamUsage } from '../../shared/dreams';
 import type { Handlers } from '../../shared/ipc';
@@ -227,7 +228,8 @@ export type BotApi = {
   line: (project: string, runId: string, line: string) => void;
 };
 
-const rowOf = (r: BotRun): BotRunRow => ({
+/** `file`: the keeper's record in the brain; null when there is none to read, and then nothing is said of an answer. */
+const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
   id: r.id,
   botId: r.botId,
   ...(r.botName ? { botName: r.botName } : {}),
@@ -245,6 +247,9 @@ const rowOf = (r: BotRun): BotRunRow => ({
   risk: r.report?.risk ?? null,
   feedback: r.feedback,
   keeper: r.keeper?.result ?? null,
+  ...(file && r.keeper?.ref
+    ? { keeperAnswer: keeperAnswerOf(file, r.keeper.ref) }
+    : {}),
   custom: r.custom ?? null,
   draft: r.draft === true,
   shadow: r.shadow === true,
@@ -264,8 +269,12 @@ const rowOf = (r: BotRun): BotRunRow => ({
 
 const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
-const detailOf = (r: BotRun, read: string[]): BotRunDetail => ({
-  ...rowOf(r),
+const detailOf = (
+  r: BotRun,
+  read: string[],
+  file: KeeperFile | null,
+): BotRunDetail => ({
+  ...rowOf(r, file),
   report: r.report,
   comment: r.comment,
   notes: r.notes,
@@ -825,7 +834,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         perDay: computerLimitOf(d.settings.get().bots),
       },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
-      runs: rowsOf(project, d.store.runs(project).slice(0, RUNS_SHOWN)),
+      runs: rowsOf(
+        project,
+        d.store.runs(project).slice(0, RUNS_SHOWN),
+        brain ? keeper : null,
+      ),
       signedInAs: c.user,
       making,
       // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
@@ -1082,9 +1095,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
   /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
-  const rowsOf = (project: string, runs: BotRun[]): BotRunRow[] =>
+  /** The keeper's record in the project's brain; null without a brain, or when this Shellie cannot read it. */
+  const keeperFileOf = async (project: string): Promise<KeeperFile | null> => {
+    const brain = d.brainOf(project);
+    return brain ? readKeeper(brain.dir).catch(() => null) : null;
+  };
+
+  const rowsOf = (
+    project: string,
+    runs: BotRun[],
+    file: KeeperFile | null,
+  ): BotRunRow[] =>
     runs.map((r) => ({
-      ...rowOf(r),
+      ...rowOf(r, file),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
@@ -2085,7 +2108,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           (o?.failed !== true || (r.outcome === 'failed' && !isTry(r))),
       );
       return {
-        rows: rowsOf(project, runs.slice(skip, skip + RUNS_SHOWN)),
+        rows: rowsOf(
+          project,
+          runs.slice(skip, skip + RUNS_SHOWN),
+          await keeperFileOf(project),
+        ),
         more: runs.length > skip + RUNS_SHOWN,
       };
     },
@@ -2104,7 +2131,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : null;
       return {
         ...(newer ? { newer } : {}),
-        run: detailOf(run, steps.get(run.id)?.read ?? []),
+        run: detailOf(
+          run,
+          steps.get(run.id)?.read ?? [],
+          await keeperFileOf(project),
+        ),
         bot: bots.find((b) => b.id === run.botId) ?? null,
         itemUrl: run.pr
           ? run.pr.url

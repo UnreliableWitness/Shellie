@@ -179,6 +179,31 @@ describe('the runs as rows', () => {
     expect(said({ botId: 'keeper', keeper: 'proposal' })).toBe(
       'Proposed a change to the brain',
     );
+    const proposed = { botId: 'keeper', keeper: 'proposal' as const };
+    const by = { by: 'Jan Maes', at: '2026-12-21T10:00:00.000Z' };
+    const after = (keeperAnswer: BotRunRow['keeperAnswer']) =>
+      said({ ...proposed, keeperAnswer });
+    expect(after({ id: 'p1', state: 'open' })).toBe(
+      'Proposed a change to the brain · waits for an answer',
+    );
+    expect(after({ id: 'p1', state: 'accepted', ...by })).toBe(
+      'Proposed a change to the brain · accepted by Jan Maes, 21 Dec',
+    );
+    expect(
+      after({ id: 'p1', state: 'declined', ...by, reason: 'Not decided.' }),
+    ).toBe(
+      'Proposed a change to the brain · declined by Jan Maes, 21 Dec: Not decided.',
+    );
+    expect(after({ id: 'p1', state: 'gone' })).toBe(
+      'Proposed a change to the brain · not in the brain any more',
+    );
+    expect(
+      said({
+        botId: 'keeper',
+        keeper: 'question',
+        keeperAnswer: { id: 'q1', state: 'dismissed', ...by },
+      }),
+    ).toBe('Asked a question · set aside by Jan Maes, 21 Dec');
     expect(said({ botId: 'keeper', keeper: 'nothing' })).toBe(
       'The brain already has it',
     );

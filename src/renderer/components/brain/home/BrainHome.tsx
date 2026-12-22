@@ -83,7 +83,7 @@ export function BrainHome({
   pages,
   conflicts,
   ontologyWaits,
-  proposals,
+  keeper,
   offersProject,
   links,
   activity,
@@ -112,8 +112,8 @@ export function BrainHome({
   conflicts: BrainConflicts;
   /** An ontology proposal waits. */
   ontologyWaits: boolean;
-  /** Changes the Brain keeper suggests that nobody answered; the screen counts them for the Home tab too. */
-  proposals: number;
+  /** Changes and questions of the Brain keeper that nobody answered; the screen counts them for the Home tab too. */
+  keeper: { proposals: number; questions: number };
   /** Shellie found parts of the project the brain does not describe. */
   offersProject: boolean;
   /** Connecting the pages to the parts; the screen reads it, as the Home tab counts its questions. */
@@ -318,7 +318,8 @@ export function BrainHome({
   }, [asked]);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
-    proposals,
+    proposals: keeper.proposals,
+    asked: keeper.questions,
     ontology: ontologyWaits,
     links: links.view?.unsure.length ?? 0,
     files: badgeCount(sources, brain.jobs, conflicts.answers),

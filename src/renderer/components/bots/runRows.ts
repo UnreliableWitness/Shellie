@@ -13,7 +13,12 @@ import type {
 import { wikiSaid } from '../../../shared/botWiki';
 import { duration } from '../../format';
 import type { Screen } from '../../store';
-import { computerOf, customSaid, outcomeWords } from './botWords';
+import {
+  computerOf,
+  customSaid,
+  keeperAnswerWords,
+  outcomeWords,
+} from './botWords';
 import { KEEPER_SAID } from './KeeperCards';
 
 /** One run of a bot in a list: this computer's own, or what the tracker shows of a colleague's. */
@@ -68,7 +73,10 @@ function saidOf(r: BotRunRow): string | null {
                 findings: r.pr.findings.length,
               })
             : customSaid(r.custom);
-  if (r.outcome === 'posted') return result;
+  if (r.outcome === 'posted')
+    return r.keeperAnswer
+      ? `${result} · ${keeperAnswerWords(r.keeperAnswer)}`
+      : result;
   // Practice is there to be judged: the list says what it would have done.
   if (r.outcome === 'tried' && r.shadow && result !== null)
     return `Practice run: ${result}`;

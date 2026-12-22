@@ -2726,6 +2726,44 @@ describe('the Brain keeper on the screens', () => {
     });
   });
 
+  it('a run says what became of its proposal: open, who answered, or gone from the brain', async () => {
+    await h()['bot:add'](P, 'keeper');
+    const kept = (id: string, ref: string, result: 'proposal' | 'question') =>
+      store.start(P, run({ id, botId: 'keeper', keeper: { result, ref } }));
+    await kept('k1', 'p1', 'proposal');
+    await kept('k2', 'q1', 'question');
+    await kept('k3', 'lost', 'proposal');
+    await note(proposal(), true);
+    const answers = async () =>
+      Object.fromEntries(
+        (await h()['bot:runs'](P, 'keeper', { skip: 0 })).rows.map((r) => [
+          r.id,
+          r.keeperAnswer,
+        ]),
+      );
+    expect(await answers()).toEqual({
+      k1: { id: 'p1', state: 'open' },
+      k2: { id: 'q1', state: 'open' },
+      k3: { id: 'lost', state: 'gone' },
+    });
+    await h()['bot:proposal'](P, 'p1', { accept: false, reason: 'No.' });
+    const declined = {
+      id: 'p1',
+      state: 'declined',
+      by: 'Dries Hoebeke',
+      at: new Date(NOW).toISOString(),
+      reason: 'No.',
+    };
+    expect((await answers()).k1).toEqual(declined);
+    expect((await h()['bot:run'](P, 'k1'))?.run.keeperAnswer).toEqual(declined);
+    expect(
+      (await h()['bot:get'](P)).runs.find((r) => r.id === 'k1')?.keeperAnswer,
+    ).toEqual(declined);
+    // A file a newer Shellie wrote says nothing about it: no answer is made up.
+    fs.writeFileSync(path.join(brain!, 'brain', 'keeper.json'), '{"format":2}');
+    expect((await answers()).k1).toBeUndefined();
+  });
+
   it('logs an accepted proposal as a keeper run that changed the brain, a declined one as nothing, once each', async () => {
     const recorded: RunInput[] = [];
     const runs = { record: (r: RunInput) => recorded.push(r) };

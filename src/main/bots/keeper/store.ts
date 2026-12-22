@@ -11,8 +11,9 @@ import {
   type KeeperQuestion,
 } from '../../../shared/botKeeper';
 import {
-  BOT_COMMIT_PREFIX,
   BOT_KEEPER_MESSAGE,
+  keeperAcceptedMessage,
+  keeperDeclinedMessage,
 } from '../../brain/brainCommits';
 import { SHELLIE_PAGES_REFUSAL } from '../../../shared/brain';
 import { isShellieTarget } from '../../brain/projectGuard';
@@ -190,7 +191,10 @@ export function answerProposal(
       return {
         change: {
           files: [{ rel: KEEPER_FILE, text: text(file) }],
-          message: BOT_KEEPER_MESSAGE,
+          // The page's name comes from the file, perhaps from a colleague's computer: only a real one is said.
+          message: isWikiPage(p.page)
+            ? keeperDeclinedMessage(p.page, p.itemId)
+            : BOT_KEEPER_MESSAGE,
         },
         result: 'ok',
       };
@@ -219,7 +223,7 @@ export function answerProposal(
           { rel: p.page, text: applied.text },
           { rel: KEEPER_FILE, text: text(file) },
         ],
-        message: `${BOT_COMMIT_PREFIX}keeper, ${p.page} from #${p.itemId}`,
+        message: keeperAcceptedMessage(p.page, p.itemId),
       },
       result: 'ok',
     };

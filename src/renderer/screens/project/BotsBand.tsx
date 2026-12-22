@@ -11,6 +11,7 @@ import {
 } from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
 import { useBotsState, useBotTeam } from '../../components/bots/useBots';
+import { waitingCount, waitingItems } from '../../components/bots/WaitingList';
 import { WEEK_COUNTS } from '../../components/bots/BotTable';
 import { HelpTip } from '../../components/ui';
 import { Band } from '../../components/home/Band';
@@ -26,6 +27,8 @@ export function BotsBand({ connection }: { connection: Connection }) {
   );
   const { act, busy, error } = useBotActions(connection.id);
   const some = view !== null && view.bots.length > 0;
+  // What the bots made that a person answers. What a bot itself needs (an OK, an agent) is said below.
+  const waits = view ? waitingItems(connection.id, view, []).length : 0;
   return (
     <Band
       title="Bots"
@@ -47,6 +50,17 @@ export function BotsBand({ connection }: { connection: Connection }) {
         </p>
       ) : (
         <>
+          {waits > 0 && (
+            <BotStateLine
+              line={{
+                tone: 'warn',
+                text: `${waitingCount(waits)}.`,
+                action: { kind: 'bots', label: 'Show' },
+              }}
+              onAction={act}
+              busy={busy}
+            />
+          )}
           <div className="home-cards">
             {view.bots.map((b) => (
               <div key={b.bot.id} className="home-card is-slim bot-tile">

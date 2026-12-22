@@ -9,6 +9,7 @@ import {
 } from '../../shared/bots';
 import { itemName } from '../../shared/botPr';
 import { riskOf, sizeOf } from '../../shared/botTags';
+import type { KeeperReply } from '../../shared/botKeeper';
 import type { BotRunLog, BotRunView, BotTeamRun } from '../../shared/botView';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
@@ -20,14 +21,19 @@ import {
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, botPage } from '../components/bots/BotsLoading';
-import { KEEPER_SAID } from '../components/bots/KeeperCards';
+import {
+  KEEPER_SAID,
+  ProposalCard,
+  QuestionCard,
+} from '../components/bots/KeeperCards';
 import {
   customSaid,
+  keeperAnswerWords,
   outcomeWords,
   computerOf,
 } from '../components/bots/botWords';
 import { botError } from '../components/bots/useBotActions';
-import { useTrackerWords } from '../components/bots/useBots';
+import { useBots, useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
 import { compact, dateTime, duration, eur, plural } from '../format';
 import { activeConnection, useStore } from '../store';
@@ -219,6 +225,35 @@ function Waiting({
       </div>
     </div>
   );
+}
+
+/**
+ * What became of a Brain keeper's proposal or question. One that waits is answered here, as on the Bots page; the run
+ * is read again once it no longer waits, answered here or by a colleague.
+ */
+function KeeperOutcome({
+  project,
+  answer,
+  onAnswered,
+}: {
+  project: string;
+  answer: KeeperReply;
+  onAnswered: () => void;
+}) {
+  const view = useBots(project);
+  const p = view?.proposals.find((x) => x.id === answer.id);
+  const q = view?.questions.find((x) => x.id === answer.id);
+  const over = view !== null && !p && !q && answer.state === 'open';
+  useEffect(() => {
+    if (over) onAnswered();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `onAnswered` is new each time the run is drawn
+  }, [over, view]);
+  if (answer.state === 'open' && p)
+    return <ProposalCard key={p.id} project={project} p={p} />;
+  if (answer.state === 'open' && q)
+    return <QuestionCard key={q.id} project={project} q={q} />;
+  const words = keeperAnswerWords(answer);
+  return <p>{`${words.charAt(0).toUpperCase()}${words.slice(1)}`}</p>;
 }
 
 function OwnRun({
@@ -568,14 +603,23 @@ function OwnRun({
                 </span>
               </div>
             ) : run.keeper && run.outcome === 'posted' ? (
-              <div className="card bot-failed" role="status">
-                <strong>{KEEPER_SAID[run.keeper]}</strong>
-                <span className="muted">
-                  {run.keeper === 'proposal' || run.keeper === 'question'
-                    ? `It waits for you on the Bots page. Nothing was written to the ${words.item} but a tag, so it is not read twice.`
-                    : `Nothing was proposed. The ${words.item} got a tag, so it is not read again.`}
-                </span>
-              </div>
+              <>
+                <div className="card bot-failed" role="status">
+                  <strong>{KEEPER_SAID[run.keeper]}</strong>
+                  <span className="muted">
+                    {run.keeper === 'proposal' || run.keeper === 'question'
+                      ? `Nothing was written to the ${words.item} but a tag, so it is not read twice.${run.keeperAnswer ? '' : ' What became of it cannot be read here.'}`
+                      : `Nothing was proposed. The ${words.item} got a tag, so it is not read again.`}
+                  </span>
+                </div>
+                {run.keeperAnswer && (
+                  <KeeperOutcome
+                    project={project}
+                    answer={run.keeperAnswer}
+                    onAnswered={reload}
+                  />
+                )}
+              </>
             ) : (
               <div className="card bot-failed" role="status">
                 <strong>{outcomeWords(run)}</strong>

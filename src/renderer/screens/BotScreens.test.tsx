@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { botDoes, defaultBots, NEW_BOT } from '../../shared/bots';
@@ -25,6 +25,8 @@ import {
   botsView,
   botTeam,
   keeperCard,
+  keeperProposal,
+  keeperQuestion,
   MODEL,
   guardCard,
 } from '../test-helpers/botFixtures';
@@ -212,6 +214,20 @@ describe('the Bots band on the project page', () => {
     await click('Open');
     expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
     await click('All bots');
+    expect(went()).toEqual({ kind: 'bots' });
+  });
+
+  it('says what waits for an answer, with the way to it', async () => {
+    open(
+      botsView({
+        bots: [keeperCard()],
+        proposals: [keeperProposal()],
+        questions: [keeperQuestion()],
+      }),
+    );
+    band();
+    expect(await screen.findByText('2 things wait for you.')).toBeVisible();
+    await click('Show');
     expect(went()).toEqual({ kind: 'bots' });
   });
 
@@ -977,6 +993,54 @@ describe('one run', () => {
     expect(await screen.findByText(/^Checked /)).toBeVisible();
     expect(screen.queryByText(/^Triaged /)).toBeNull();
     expect(screen.getByRole('heading', { name: /^#417/ })).toBeVisible();
+  });
+
+  it('a Brain keeper’s proposal that waits is answered on its run, which then says who did', async () => {
+    let answered = false;
+    const { emit } = installFakeApi({
+      'bot:get': () =>
+        botsView({
+          bots: [keeperCard()],
+          proposals: answered ? [] : [keeperProposal()],
+        }),
+      'bot:run': () => ({
+        run: botRun({
+          botId: 'keeper',
+          keeper: 'proposal',
+          keeperAnswer: answered
+            ? {
+                id: 'p1',
+                state: 'accepted',
+                by: 'Jan Maes',
+                at: '2026-12-21T10:00:00.000Z',
+              }
+            : { id: 'p1', state: 'open' },
+          report: null,
+          comment: null,
+        }),
+        bot: keeperCard().bot,
+        itemUrl: null,
+      }),
+      'bot:log': () => ({
+        log: null,
+        truncated: false,
+        output: null,
+        outFiles: [],
+      }),
+      'bot:proposal': () => {
+        answered = true;
+        return 'ok';
+      },
+    });
+    render(<BotRunScreen runId="r1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Accept' }),
+    );
+    act(() => emit('bot:changed', {}));
+    expect(
+      await screen.findByText('Accepted by Jan Maes, 21 Dec'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   });
 
   it('a run that is not kept any more', async () => {

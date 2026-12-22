@@ -15,6 +15,7 @@ export type HomeWait = {
 export function homeWaiting({
   conflicts,
   proposals,
+  asked = 0,
   ontology,
   links = 0,
   files,
@@ -23,6 +24,8 @@ export function homeWaiting({
   conflicts: BrainConflictRow[];
   /** Changes the Brain keeper suggests. */
   proposals: number;
+  /** Questions the Brain keeper asks. */
+  asked?: number;
   /** Whether an ontology proposal waits. */
   ontology: boolean;
   /** Questions about which part a page belongs with (a page may have one per part). */
@@ -46,13 +49,22 @@ export function homeWaiting({
       action: 'settle',
       questions: conflicts.length,
     });
-  if (proposals > 0)
+  const keeper = proposals + asked;
+  if (keeper > 0)
     rows.push({
       id: 'keeper',
-      text: `${plural(proposals, 'change')} suggested after finished work`,
-      detail: `Say yes or no to ${proposals === 1 ? 'it' : 'each'}`,
+      text:
+        asked === 0
+          ? `${plural(proposals, 'change')} suggested after finished work`
+          : proposals === 0
+            ? `${plural(asked, 'question')} about finished work`
+            : `${plural(proposals, 'change')} suggested and ${plural(asked, 'question')} asked after finished work`,
+      detail:
+        asked === 0
+          ? `Say yes or no to ${proposals === 1 ? 'it' : 'each'}`
+          : `Answer ${keeper === 1 ? 'it' : 'each'}`,
       action: 'bots',
-      questions: proposals,
+      questions: keeper,
     });
   if (ontology)
     rows.push({
@@ -96,11 +108,13 @@ export const questionCount = (rows: HomeWait[]): number =>
 export const homeQuestions = ({
   conflicts,
   proposals,
+  asked,
   ontology,
   links = 0,
 }: {
   conflicts: BrainConflictRow[];
   proposals: number;
+  asked?: number;
   ontology: boolean;
   /** Questions about which part a page belongs with. */
   links?: number;
@@ -109,6 +123,7 @@ export const homeQuestions = ({
     homeWaiting({
       conflicts,
       proposals,
+      asked,
       ontology,
       links,
       files: 0,
