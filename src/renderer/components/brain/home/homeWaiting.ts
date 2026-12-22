@@ -25,7 +25,7 @@ export function homeWaiting({
   proposals: number;
   /** Whether an ontology proposal waits. */
   ontology: boolean;
-  /** Pages Shellie was unsure about, as to which part they belong with. */
+  /** Questions about which part a page belongs with (a page may have one per part). */
   links?: number;
   /** Files no job has read or is reading. */
   files: number;
@@ -65,8 +65,8 @@ export function homeWaiting({
   if (links > 0)
     rows.push({
       id: 'links',
-      text: `Shellie was unsure about ${plural(links, 'page')}`,
-      detail: 'Say which part they belong with',
+      text: `${plural(links, 'question')} about which part a page belongs with`,
+      detail: 'Shellie was not sure',
       action: 'links',
       questions: links,
     });
@@ -102,7 +102,7 @@ export const homeQuestions = ({
   conflicts: BrainConflictRow[];
   proposals: number;
   ontology: boolean;
-  /** Pages Shellie was unsure about. */
+  /** Questions about which part a page belongs with. */
   links?: number;
 }): number =>
   questionCount(

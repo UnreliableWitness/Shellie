@@ -787,7 +787,7 @@ describe('BrainHome, connecting the pages to the parts', () => {
     );
     await userEvent.click(
       await screen.findByRole('button', {
-        name: /Shellie was unsure about 2 pages/,
+        name: /2 questions about which part a page belongs with/,
       }),
     );
     expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull();
@@ -819,7 +819,9 @@ describe('BrainHome, connecting the pages to the parts', () => {
       },
     );
     await userEvent.click(
-      await screen.findByRole('button', { name: /unsure about 2 pages/ }),
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
     );
     await userEvent.click(screen.getAllByRole('button', { name: 'No' })[0]);
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -836,11 +838,15 @@ describe('BrainHome, connecting the pages to the parts', () => {
       {},
       { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) },
     );
-    expect(screen.queryByText(/Shellie was unsure about/)).toBeNull();
+    expect(
+      screen.queryByText(/about which part a page belongs with/),
+    ).toBeNull();
     unsure = UNSURE;
     act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
     expect(
-      await screen.findByText(/Shellie was unsure about 2 pages/),
+      await screen.findByText(
+        /2 questions about which part a page belongs with/,
+      ),
     ).toBeInTheDocument();
   });
 
@@ -922,7 +928,9 @@ describe('BrainHome, connecting the pages to the parts', () => {
         },
       },
     );
-    const row = await screen.findByRole('button', { name: /unsure about 2/ });
+    const row = await screen.findByRole('button', {
+      name: /2 questions about which part/,
+    });
     await userEvent.click(row);
     await userEvent.click(
       screen.getAllByRole('button', { name: 'Yes, it is' })[0],
@@ -960,12 +968,14 @@ describe('BrainHome, connecting the pages to the parts', () => {
       { 'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }) },
     );
     await userEvent.click(
-      await screen.findByRole('button', { name: /unsure about 2/ }),
+      await screen.findByRole('button', {
+        name: /2 questions about which part/,
+      }),
     );
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByRole('button', { name: /unsure about 2/ }),
+        screen.getByRole('button', { name: /2 questions about which part/ }),
       ),
     );
   });
@@ -978,13 +988,15 @@ describe('BrainHome, connecting the pages to the parts', () => {
     );
     unsure = UNSURE;
     act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
-    await screen.findByText(/Shellie was unsure about 2 pages/);
+    await screen.findByText(/2 questions about which part a page belongs with/);
     rerender({ pages: pagesOf([]) });
     rerender({ pages: pagesOf(SHOP) });
     unsure = [];
     act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
     await waitFor(() =>
-      expect(screen.queryByText(/Shellie was unsure about/)).toBeNull(),
+      expect(
+        screen.queryByText(/about which part a page belongs with/),
+      ).toBeNull(),
     );
   });
 });

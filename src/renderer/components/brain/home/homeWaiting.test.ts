@@ -84,13 +84,13 @@ describe('homeWaiting, the pages Shellie was unsure about', () => {
     });
     expect(rows.map((r) => r.id)).toEqual(['ontology', 'links', 'files']);
     expect(rows[1]).toMatchObject({
-      text: 'Shellie was unsure about 3 pages',
-      detail: 'Say which part they belong with',
+      text: '3 questions about which part a page belongs with',
+      detail: 'Shellie was not sure',
       action: 'links',
       questions: 3,
     });
     expect(homeWaiting({ ...NOTHING, links: 1 })[0].text).toBe(
-      'Shellie was unsure about 1 page',
+      '1 question about which part a page belongs with',
     );
   });
 });
