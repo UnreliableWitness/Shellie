@@ -13,6 +13,7 @@ import {
   picturesReady,
   tidyReady,
   linkReady,
+  mailReady,
   TIDY_KINDS,
   findingKey,
   bookReady,
@@ -235,6 +236,9 @@ const CANT_READ_MAIL_MESSAGE = "Shellie can't read this mail.";
 /** A file that is no mail was asked to go in as one. */
 const MAIL_TYPE_ONLY_MESSAGE =
   'only an Outlook mail (.eml or .msg) can go in as a mail; pick another type';
+/** A mail added to a brain whose skills could not be brought up to mails: it waits for them. */
+const MAIL_WAITS_FOR_SKILLS_MESSAGE =
+  "Added. Shellie captures mails once this brain's skills are updated.";
 /** Why a ticked attachment stayed out, in plain words, for the mail's front matter. */
 const LEFT_OUT_REASON: Record<
   Exclude<AddSourceResult, { ok: true }>['reason'],
@@ -1490,7 +1494,7 @@ export function createBrainHandlers(
       }
     },
     'brain:addFiles': async (id, files, model) => {
-      const b = live(id);
+      let b = live(id);
       const capture = captureWith(model);
       const out: AddSourceResult[] = [];
       const add = async (
@@ -1521,6 +1525,23 @@ export function createBrainHandlers(
         return r;
       };
       const isMailPath = (p: string) => /^\.(eml|msg)$/i.test(path.extname(p));
+      // Skills older than mails miss the newest-message rule: brought up to date first, as Tidy does.
+      let mailCapture = true;
+      if (files.some((f) => isMailPath(f.path)) && !mailReady(b)) {
+        try {
+          const differing = (await templateDiff(b.path, b.name))
+            .filter((f) => f.status !== 'same')
+            .map((f) => f.path);
+          await updateTemplates(id, differing);
+          b = live(id);
+        } catch (e) {
+          console.warn(
+            '[brain] skills not updated for a mail',
+            errorMessage(e),
+          );
+        }
+        mailCapture = mailReady(b);
+      }
       for (const f of files) {
         const name = path.basename(f.path);
         const isMail = isMailPath(f.path);
@@ -1715,8 +1736,9 @@ export function createBrainHandlers(
             console.warn('[brain] mail attachments not noted', errorMessage(e));
           }
         }
-        // The mail is captured first, then its attachments.
-        capture(id, mail.path);
+        // The mail is captured first, then its attachments; a brain whose skills could not be updated waits.
+        if (mailCapture) capture(id, mail.path);
+        else mail.warnings.push(MAIL_WAITS_FOR_SKILLS_MESSAGE);
         for (const p of queued) capture(id, p);
         mailAdded('ok');
       }

@@ -2209,6 +2209,46 @@ describe('brain handlers', () => {
       ]);
     });
 
+    it('updates skills older than mails before adding a mail', async () => {
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 21 });
+      const file = await drop({});
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(brains.get(v.id)?.templatesVersion).toBe(TEMPLATES_VERSION);
+      expect(out[0].ok && out[0].warnings).toEqual([]);
+      expect(enqueued.map((e) => e[2])).toEqual([out[0].ok ? out[0].path : '']);
+    });
+
+    it('adds a mail without its capture when the skills cannot be updated, and says so', async () => {
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 21 });
+      // The skills folder cannot be written: the update fails.
+      await fs.rm(path.join(v.path, '.claude'), { recursive: true });
+      await fs.writeFile(path.join(v.path, '.claude'), 'not a folder');
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true]);
+      expect(brains.get(v.id)?.templatesVersion).toBe(21);
+      expect(out[0].ok && out[0].warnings).toEqual([
+        "Added. Shellie captures mails once this brain's skills are updated.",
+      ]);
+      // The attachment is no mail: it is captured as any file.
+      expect(enqueued.map((e) => e[2])).toEqual([out[1].ok ? out[1].path : '']);
+    });
+
+    it('a brain on older skills adding no mail is left alone', async () => {
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 21 });
+      const file = path.join(userData, 'n.md');
+      await fs.writeFile(file, '# N\n\nnote\n');
+      await h['brain:addFiles'](v.id, [{ path: file, type: 'doc' }]);
+      expect(brains.get(v.id)?.templatesVersion).toBe(21);
+    });
+
     it('a mail file always goes in as a mail; another file never does', async () => {
       const v = await h['brain:create'](NEW);
       const file = await drop({});

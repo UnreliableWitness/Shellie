@@ -271,6 +271,11 @@ export const LINK_TEMPLATES = 21;
 /** Whether the brain's skills can connect pages to the parts (templates v21 or later). */
 export const linkReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= LINK_TEMPLATES;
+/** The skills version that knows mails: only the newest message is said by its sender (v22). */
+export const MAIL_TEMPLATES = 22;
+/** Whether the brain's skills capture mails as they should (templates v22 or later). */
+export const mailReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= MAIL_TEMPLATES;
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;
