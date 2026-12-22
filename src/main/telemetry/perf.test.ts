@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NoopTelemetry, type Telemetry } from './AppInsightsClient';
-import { gitOperation, PerfStats } from './perf';
+import { gitErrorClass, gitOperation, PerfStats } from './perf';
 
 function fake() {
   const metric = vi.fn();
@@ -116,6 +116,43 @@ describe('PerfStats', () => {
       { op: 'branch', outcome: 'failed', errorClass: 'other' },
       { op: 'tasks:list', outcome: 'failed' },
     ]);
+  });
+
+  it('counts a show of a path not in the revision and a missing remote as expected', async () => {
+    const p = new PerfStats();
+    const gitError = (stderr: string) =>
+      Object.assign(new Error(`git failed: ${stderr}`), { stderr });
+    const fail = (op: string, e: unknown) =>
+      p
+        .time('git.ms', op, async () => {
+          throw e;
+        })
+        .catch(() => undefined);
+    await fail('show', gitError("fatal: path 'a.md' does not exist in 'HEAD'"));
+    await fail('remote get-url', gitError('error: No such remote origin'));
+    await fail('show', gitError('fatal: bad object HEAD'));
+    await fail('status', gitError("error: No such remote 'origin'"));
+    const { t, metric } = fake();
+    p.report(t);
+    expect(metric.mock.calls.map((c) => c[2])).toEqual([
+      { op: 'show', outcome: 'expected', errorClass: 'not-found' },
+      { op: 'remote get-url', outcome: 'expected', errorClass: 'no-remote' },
+      { op: 'show', outcome: 'failed', errorClass: 'other' },
+      { op: 'status', outcome: 'failed', errorClass: 'no-remote' },
+    ]);
+  });
+});
+
+describe('gitErrorClass', () => {
+  it('tells a missing remote apart from a missing path', () => {
+    const gitError = (stderr: string) =>
+      Object.assign(new Error('git failed'), { stderr });
+    expect(gitErrorClass(gitError("error: No such remote 'origin'"))).toBe(
+      'no-remote',
+    );
+    expect(
+      gitErrorClass(gitError("fatal: path 'a.md' does not exist in 'HEAD'")),
+    ).toBe('not-found');
   });
 });
 

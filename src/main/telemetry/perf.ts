@@ -6,6 +6,7 @@ type Outcome = 'ok' | 'failed' | 'timeout' | 'expected';
 export type ErrorClass =
   | 'branch-in-use'
   | 'not-found'
+  | 'no-remote'
   | 'ebusy'
   | 'timeout'
   | 'other';
@@ -64,8 +65,8 @@ export class PerfStats {
 
   /**
    * Times `fn` under `metric`/`op`; a rejection counts as `failed` (or `timeout`) and is rethrown. A failed
-   * git command also gets its `errorClass`, and `branch -D` refused for a branch that is gone or still
-   * checked out counts as `expected`: cleanup handles both, they are not git failing.
+   * git command also gets its `errorClass`, and the misses in EXPECTED count as `expected`: their callers
+   * handle them, they are not git failing.
    */
   async time<T>(metric: string, op: string, fn: () => Promise<T>): Promise<T> {
     const t0 = performance.now();
@@ -77,8 +78,7 @@ export class PerfStats {
       const errorClass = metric === 'git.ms' ? gitErrorClass(e) : undefined;
       const outcome: Outcome = isTimeout(e)
         ? 'timeout'
-        : op === 'branch' &&
-            (errorClass === 'not-found' || errorClass === 'branch-in-use')
+        : errorClass && EXPECTED[op]?.includes(errorClass)
           ? 'expected'
           : 'failed';
       this.record(metric, op, performance.now() - t0, outcome, errorClass);
@@ -103,6 +103,16 @@ export class PerfStats {
   }
 }
 
+/**
+ * Per git operation, the error classes its callers take as an answer: `branch -D` of a branch that is
+ * gone or still checked out, `show` of a path not in the revision, `remote get-url` of a missing remote.
+ */
+const EXPECTED: Record<string, readonly ErrorClass[]> = {
+  branch: ['not-found', 'branch-in-use'],
+  show: ['not-found'],
+  'remote get-url': ['no-remote'],
+};
+
 function isTimeout(e: unknown): boolean {
   return (
     e instanceof Error &&
@@ -125,6 +135,7 @@ export function gitErrorClass(e: unknown): ErrorClass {
     /EBUSY|being used by another process/i.test(text)
   )
     return 'ebusy';
+  if (/no such remote/i.test(text)) return 'no-remote';
   if (/not found|does not exist/i.test(text)) return 'not-found';
   return 'other';
 }
