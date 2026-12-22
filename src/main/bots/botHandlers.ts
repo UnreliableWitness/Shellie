@@ -743,10 +743,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       : [];
     const running = runningOf(project);
     const asked = tries.get(project);
+    // Before the drafts: an ask that ends in between is still going here, never over with its draft from before.
+    const asking = asks.get(project);
     const drafts: Record<string, BotDraft> = await d.drafts
       .all(project)
       .catch(() => ({}));
-    const asking = asks.get(project);
     // The bot that is being made here: a card like any bot's, so the same page parts show it.
     const made = brain ? await madeBot(project, bots, broken) : null;
     const making: BotsView['making'] = brain
@@ -1735,41 +1736,41 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           startedAt: d.now(),
           waits: b.busy(),
           abort,
-          end: async (end) => {
-            // Stopped while it waited: the turn that comes later has nothing left to say.
-            if (asks.get(project) !== state) return;
-            asks.delete(project);
-            const stopped = 'stopped' in end;
-            const changed = end.ok && end.kind === 'changed' ? end.text : null;
-            const row: BotAskRow = {
-              id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
-              at: new Date(d.now()).toISOString(),
-              ask,
-              quote,
-              outcome: end.ok ? end.kind : stopped ? 'stopped' : 'failed',
-              note: end.ok ? end.note : stopped ? '' : end.reason,
-              ...(changed ? { before: now, after: changed } : {}),
-              tookMs: state.waits
-                ? null
-                : Math.max(0, d.now() - state.startedAt),
-            };
-            await d.drafts
-              .update(project, botId, (cur) => {
-                if (!changed) return { ...cur, asks: [...cur.asks, row] };
-                // The draft begins on the page as it was when the ask was made.
-                const base = cur.text ? cur.base : page;
-                // Asked back to what the page says: there is no draft any more.
-                const back = base !== null && sameText(changed, base);
-                return {
-                  text: back ? null : changed,
-                  base: back ? null : base,
-                  // What was taken back before stood on another text than this change leaves.
-                  asks: [...spend(cur.asks), row],
-                };
-              })
-              .catch(() => undefined);
-            d.changed();
-          },
+          // Stopped while it waited: the turn that comes later has nothing left to say.
+          end: (end) => (ending ??= finish(end)),
+        };
+        let ending: Promise<void> | null = null;
+        const finish = async (end: AskEnd): Promise<void> => {
+          const stopped = 'stopped' in end;
+          const changed = end.ok && end.kind === 'changed' ? end.text : null;
+          const row: BotAskRow = {
+            id: `${d.now().toString(36)}-${(askN += 1).toString(36)}`,
+            at: new Date(d.now()).toISOString(),
+            ask,
+            quote,
+            outcome: end.ok ? end.kind : stopped ? 'stopped' : 'failed',
+            note: end.ok ? end.note : stopped ? '' : end.reason,
+            ...(changed ? { before: now, after: changed } : {}),
+            tookMs: state.waits ? null : Math.max(0, d.now() - state.startedAt),
+          };
+          await d.drafts
+            .update(project, botId, (cur) => {
+              if (!changed) return { ...cur, asks: [...cur.asks, row] };
+              // The draft begins on the page as it was when the ask was made.
+              const base = cur.text ? cur.base : page;
+              // Asked back to what the page says: there is no draft any more.
+              const back = base !== null && sameText(changed, base);
+              return {
+                text: back ? null : changed,
+                base: back ? null : base,
+                // What was taken back before stood on another text than this change leaves.
+                asks: [...spend(cur.asks), row],
+              };
+            })
+            .catch(() => undefined);
+          // Over only now: a view asked for in between would say so and still show the draft from before.
+          asks.delete(project);
+          d.changed();
         };
         asks.set(project, state);
         d.changed();

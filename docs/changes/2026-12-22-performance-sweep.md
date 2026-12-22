@@ -22,6 +22,8 @@ The owner asked for a sweep of the entire app: find what is slow and fix it. No 
 - Task costs, bots and brain reads are asked once for all who show them. A change during a slow read gives one more read after it, not one each (`useLiveQuery`, `createProjectViewStore`, `useBrainChanged`). What nobody can see is read when it shows again.
 - The sky writes names and cards only when something moved. The busy glow in the task list animates `transform` and `opacity` only.
 
+**A race the faster `bot:get` brought out.** An ask about a bot was marked over before its draft was written, so a view asked for in between said "over" and showed the draft from before. It is over now once the draft is kept.
+
 ## Verified
 
 - Four independent reviews of the change. The most important find: an answer git gave in the middle of a rebase was kept as the answer for the branch after it (253 of 483 real rebases). Refs are now stamped by their file and, when absent, by the folder they would be in: 0 of 388. A differential test (469 random git operations, by hand and through the app, 8,365 comparisons with plain git) found no difference.

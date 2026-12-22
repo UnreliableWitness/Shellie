@@ -3356,6 +3356,32 @@ describe('asking for a change to a bot', () => {
     expect(d?.base).toEqual(textOfPage());
   }, 30_000);
 
+  it('an ask is over only once its draft is kept, so no view says so and shows the one from before', async () => {
+    tested();
+    const kept = createDraftStore(path.join(data, 'bots'));
+    let write!: () => void;
+    const held = new Promise<void>((r) => (write = r));
+    let writing = false;
+    const a = api({
+      drafts: {
+        ...kept,
+        update: async (...args) => {
+          writing = true;
+          await held;
+          return kept.update(...args);
+        },
+      },
+    });
+    await a.handlers['bot:add'](P);
+    scheduler.s.askCall = writes({ job: 'Draft one.' });
+    await a.handlers['bot:ask'](P, 'triage', 'One', null);
+    await expect.poll(() => writing).toBe(true);
+    expect((await a.handlers['bot:get'](P)).asking?.ask).toBe('One');
+    write();
+    await settled(a);
+    expect((await draftOf(a))?.text?.job).toBe('Draft one.');
+  });
+
   it('an ask back to what the page says ends the draft, and a job saved by hand stays', async () => {
     const a = await ready();
     const was = textOfPage();

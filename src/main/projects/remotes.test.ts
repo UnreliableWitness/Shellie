@@ -214,17 +214,17 @@ describe('RemoteCache', () => {
   it('a shared read goes on for a later reader when the first gives up, and stops when every reader has', async () => {
     const api = fakeClone('api');
     let answer!: (url: string) => void;
-    let gitSignal!: AbortSignal;
+    let gitSignal: AbortSignal | undefined;
     const cache = new RemoteCache((_f, s) => {
       gitSignal = s;
       return new Promise((resolve) => (answer = resolve));
     });
     // The first reader gives up on its own limit ("could not be read in time"); the second still gets the address.
     const first = readRemote(
-      { remoteUrl: cache.remoteUrl, timeoutMs: 20 },
+      { remoteUrl: cache.remoteUrl, timeoutMs: 300 },
       api,
     );
-    await new Promise((r) => setTimeout(r, 5));
+    await expect.poll(() => gitSignal).toBeDefined();
     const second = readRemote(
       { remoteUrl: cache.remoteUrl, timeoutMs: 5_000 },
       api,
@@ -233,7 +233,7 @@ describe('RemoteCache', () => {
       ok: false,
       reason: 'Its remote could not be read in time.',
     });
-    expect(gitSignal.aborted).toBe(false);
+    expect(gitSignal?.aborted).toBe(false);
     answer('https://github.com/acme/api.git');
     expect(await second).toEqual({
       ok: true,
@@ -256,7 +256,9 @@ describe('RemoteCache', () => {
     const b = new AbortController();
     const one = slow.remoteUrl(web, a.signal);
     const two = slow.remoteUrl(web, b.signal);
-    await new Promise((r) => setTimeout(r, 5));
+    // Both wait for it once their looks at the settings files are done.
+    await expect.poll(() => reads).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
     a.abort();
     await expect(one).rejects.toThrow();
     expect(signals[0].aborted).toBe(false);
@@ -264,8 +266,7 @@ describe('RemoteCache', () => {
     await expect(two).rejects.toThrow();
     expect(signals[0].aborted).toBe(true);
     void slow.remoteUrl(web, new AbortController().signal).catch(() => {});
-    await new Promise((r) => setTimeout(r, 5));
-    expect(reads).toBe(2);
+    await expect.poll(() => reads).toBe(2);
   });
 });
 
