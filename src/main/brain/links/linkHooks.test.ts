@@ -55,8 +55,9 @@ const commitAll = async (message = 'pages') => {
   await git.run(dir, ['add', '-A']);
   await git.run(dir, ['commit', '-q', '-m', message]);
 };
+// Asked while the app commits: without the flag, status takes index.lock and that commit fails.
 const status = async () =>
-  (await git.run(dir, ['status', '--porcelain'])).trim();
+  (await git.run(dir, ['--no-optional-locks', 'status', '--porcelain'])).trim();
 const commits = async () =>
   Number((await git.run(dir, ['rev-list', '--count', 'HEAD'])).trim());
 
