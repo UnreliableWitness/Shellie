@@ -35,7 +35,13 @@ import { isLeftOut } from './leftOut';
 import { repositoryNames } from './repositoryNames';
 import { SuggestButton, SuggestPass } from './SuggestPass';
 import { notInBrain, SuggestionQuestions } from './SuggestionQuestions';
-import { PROJECT, targetsOf, useProjectEditor } from './useProjectEditor';
+import {
+  FIRST_TIME,
+  PROJECT,
+  targetsOf,
+  useProjectEditor,
+} from './useProjectEditor';
+import { isFirstTime, ProjectFirstTime } from './ProjectFirstTime';
 
 /**
  * The brain's Project screen. On top, what is left to set up on this computer (`ComputerTodos`). Then the map of the
@@ -228,6 +234,33 @@ export function BrainProject({
       <Failed what="The project could not be read." onRetry={reload} />
     ) : (
       <Loading />
+    );
+
+  const addPart = () => {
+    trackBrain('project-add-part');
+    go({
+      kind: 'add-repo',
+      from: 'settings',
+      ...(connectionId ? { connectionId } : {}),
+      returnTo: { kind: 'brain', brainId, focus: 'project' },
+    });
+  };
+
+  // Nothing of the project in the brain yet: what Shellie found, ticked, and one save for all of it.
+  if (isFirstTime(view))
+    return (
+      <div className="brain-project" ref={root}>
+        {failed && <Stale what="the project" at={at} onRetry={reload} />}
+        <ProjectFirstTime
+          view={view}
+          repositories={repositories}
+          leftOut={leftOut}
+          busy={busy !== null}
+          error={problems[FIRST_TIME] ?? null}
+          onSave={editor.saveAll}
+          onAddRepository={addPart}
+        />
+      </div>
     );
 
   const open = (path: string) => {
@@ -473,19 +506,7 @@ export function BrainProject({
           </p>
         </div>
         <div className="actions actions-start">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              trackBrain('project-add-part');
-              go({
-                kind: 'add-repo',
-                from: 'settings',
-                ...(connectionId ? { connectionId } : {}),
-                returnTo: { kind: 'brain', brainId, focus: 'project' },
-              });
-            }}
-          >
+          <button type="button" className="btn btn-sm" onClick={addPart}>
             Add a part
           </button>
           {repositories.some((r) => r.facts) && (

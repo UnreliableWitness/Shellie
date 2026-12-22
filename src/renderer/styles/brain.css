@@ -3125,6 +3125,81 @@ button.brain-reads-row:hover {
   align-items: baseline;
   gap: 4px 10px;
 }
+/* The Project screen the first time: what Shellie found, a tick and a choice per repository, one button. */
+.brain-first-time {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.brain-first-time-head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.brain-first-time-head p {
+  margin: 0;
+}
+.brain-first-time-list {
+  background: var(--bg-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-1);
+}
+.brain-first-time-row,
+.brain-first-time-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.brain-first-time-more {
+  align-items: center;
+  gap: 4px;
+  border-bottom: none;
+}
+.brain-first-time-tick {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.brain-first-time-tick input {
+  margin-top: 3px;
+}
+.brain-first-time-roles {
+  flex: 2 1 480px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+.brain-first-time-role {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.brain-first-time-role.chosen {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.brain-first-time-off {
+  flex: 2 1 480px;
+}
+.brain-first-time-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.brain-first-time-tracker {
+  margin-left: auto;
+}
 /* The Project screen: the map of its parts beside the chosen part, two columns down to 680 px of its own width. */
 .brain-project {
   container-type: inline-size;

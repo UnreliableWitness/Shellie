@@ -6,6 +6,7 @@ import {
   RELATIONS,
   type ProjectFacts,
   type RepositoryFacts,
+  type RepositoryRole,
 } from '../../../../shared/projectPages';
 import {
   isRelateRefusal,
@@ -21,7 +22,7 @@ import type {
 import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { trackBrain } from '../brainActions';
-import { loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
+import { isLeftOut, loadLeftOut, readLeftOut, setLeftOut } from './leftOut';
 import { takeOfferRead } from './ProjectOffer';
 import {
   comparable,
@@ -46,6 +47,16 @@ export const FOCUS_READ_AFTER_MS = 30_000;
 
 /** The project card's key for its busy state and refusal; repositories use their page path. */
 export const PROJECT = 'project';
+
+/** The first time's key for its busy state and refusal: the project and the repositories ticked, in one save. */
+export const FIRST_TIME = 'first-time';
+
+/** A repository ticked the first time, with the choice made for it and the name it is shown by. */
+export type FirstTimePick = {
+  r: ProjectViewRepository;
+  role: RepositoryRole;
+  label: string;
+};
 
 /**
  * A person's edit of one repository: what they made of it (`draft`), what the form showed when they started
@@ -286,6 +297,12 @@ export type ProjectEditor = {
   editProject: (next: ProjectFacts) => void;
   undoProject: () => void;
   saveProject: () => void;
+  /**
+   * The first time: the project page and every repository ticked (`picks`), in one save that main refuses whole when
+   * any of them is refused. Only after it is saved are the repositories not ticked (`unticked`) left out on this
+   * computer, and a ticked one that was left out taken back.
+   */
+  saveAll: (picks: FirstTimePick[], unticked: ProjectViewRepository[]) => void;
   /** Load again, offered only after a refusal that reading the page again can help with. */
   loadAgainFor: (key: string) => (() => void) | undefined;
   /** Leave out (or propose or fetch again) a repository on this computer. */
@@ -465,9 +482,15 @@ export function useProjectEditor({
     if (Object.keys(said).length) setNotes((n) => ({ ...n, ...said }));
   }, [view]);
 
-  /** The one place the view saves: `key` names the form whose busy state and refusal it is. */
-  const save = async (key: string, body: ProjectSave) => {
-    trackBrain('project-save');
+  /**
+   * The one place the view saves: `key` names the form whose busy state and refusal it is. True when it was saved.
+   */
+  const save = async (
+    key: string,
+    body: ProjectSave,
+    props?: Record<string, string>,
+  ): Promise<boolean> => {
+    trackBrain('project-save', props);
     setBusy(key);
     setProblems((e) => without(e, key));
     setNotes((n) => without(n, key));
@@ -478,11 +501,13 @@ export function useProjectEditor({
       waiting.current[key] = { kind: 'saved' };
       reload();
       if (body.suggestions) reloadRelate();
+      return true;
     } catch (e) {
       setProblems((p) => ({
         ...p,
         [key]: errorMessage(e),
       }));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -514,6 +539,56 @@ export function useProjectEditor({
       (e: unknown) =>
         console.error('[brain] leave out failed', errorMessage(e)),
     );
+  };
+
+  const saveAll = async (
+    picks: FirstTimePick[],
+    unticked: ProjectViewRepository[],
+  ) => {
+    if (!view?.project.facts) return;
+    const ticked = new Set(picks.map((p) => p.r.path));
+    const repositories = picks.flatMap(({ r, role, label }) => {
+      const from = startOf(r);
+      const draft = edits[r.path]?.draft ?? draftOf(r);
+      if (!from || !draft) return [];
+      const facts = { ...draft.facts, role } as RepositoryFacts;
+      // A relation can name only a page the save writes: one to a repository not ticked is left out.
+      for (const key of RELATIONS)
+        facts[key] = facts[key].filter((p) => ticked.has(p));
+      return [saved(r, { ...draft, facts }, from, label)];
+    });
+    const ok = await save(
+      FIRST_TIME,
+      {
+        project: {
+          facts: projectEdit?.draft ?? view.project.facts,
+          base: null,
+        },
+        repositories,
+      },
+      {
+        from: 'first-time',
+        added: String(repositories.length),
+        leftOut: String(unticked.length),
+      },
+    );
+    if (!ok) return;
+    const changes = [
+      ...unticked
+        .filter((r) => !isLeftOut(r, leftOut))
+        .map((r) => [r, true] as const),
+      ...picks
+        .filter(({ r }) => isLeftOut(r, leftOut))
+        .map(({ r }) => [r, false] as const),
+    ];
+    for (const [r, out] of changes)
+      if (r.identity)
+        try {
+          setLeftOutIds(await setLeftOut(brainId, r.identity, out));
+        } catch (e) {
+          // The pages are saved; a repository not left out is only proposed again later.
+          console.error('[brain] leave out failed', errorMessage(e));
+        }
   };
 
   const ask = async () => {
@@ -655,6 +730,7 @@ export function useProjectEditor({
           repositories: [],
         });
     },
+    saveAll: (picks, unticked) => void saveAll(picks, unticked),
     loadAgainFor: (key) =>
       view && problems[key] && LOAD_AGAIN.test(problems[key])
         ? () => {
