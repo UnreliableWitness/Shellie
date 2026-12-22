@@ -4,6 +4,9 @@
  * wrong one) is answered "not found", so each account the GitHub CLI knows is tried next, and a typed token last.
  * A token reaches git as an `http.<url>.extraHeader` through its environment, never its command line.
  */
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainRepoSignIn } from '../../../shared/brain';
@@ -128,6 +131,40 @@ const headsOf = (
     env: { ...NO_PROMPT, ...env },
   });
 
+/**
+ * Whether `env` lets git add to the repo: an account that may only read opens it for `ls-remote` all the same. Asked
+ * with a dry run, which sends nothing; the server refuses a reader before that. A check that could not run says yes.
+ */
+async function mayPush(
+  git: GitClient,
+  repo: RepoAddress,
+  env: Record<string, string>,
+): Promise<boolean> {
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-write-'));
+  try {
+    await git.run(scratch, ['init', '--quiet']);
+    await git.run(
+      scratch,
+      [
+        'push',
+        '--dry-run',
+        '--no-verify',
+        '--',
+        repo.remoteUrl,
+        ':refs/heads/shellie-write-check',
+      ],
+      { timeoutMs: git.fetchTimeoutMs, env: { ...NO_PROMPT, ...env } },
+    );
+    return true;
+  } catch (e) {
+    return !isAccessFailure(e);
+  } finally {
+    await fs
+      .rm(scratch, { recursive: true, force: true, maxRetries: 5 })
+      .catch(() => undefined);
+  }
+}
+
 /** Opens an https repo with that token alone; null when it may not. Any other failure throws, in words. */
 export async function openWithToken(
   git: GitClient,
@@ -147,6 +184,7 @@ export async function openWithToken(
 /**
  * Finds a sign-in that opens the repo: the typed `token` alone when one is given; else git as it is, then each
  * GitHub CLI account of the host, then (github.com) the sign-in made inside Shellie. `needsToken`: an https repo nothing here can open, so the person types a token.
+ * With `write`, one that may only read is passed over (a typed token is taken as it is).
  * A failure that is not about access (offline, a wrong host) throws at once, as does a repo over ssh nothing opens.
  */
 export async function findSignIn(
@@ -155,6 +193,7 @@ export async function findSignIn(
   cwd: string,
   repo: RepoAddress,
   token?: string,
+  o: { write?: boolean } = {},
 ): Promise<(FoundSignIn & { needsToken?: false }) | NeedsToken> {
   const heads = (env: Record<string, string>) => headsOf(git, cwd, repo, env);
   const typed = token?.trim();
@@ -170,15 +209,19 @@ export async function findSignIn(
       );
     }
   }
-  let first: unknown;
+  const takes = async (env: Record<string, string>) =>
+    !o.write || (await mayPush(git, repo, env));
+  let first: unknown = null;
   try {
-    return { signIn: null, env: {}, heads: await heads({}) };
+    const found = { signIn: null, env: {}, heads: await heads({}) };
+    if (await takes({})) return found;
   } catch (e) {
     if (!isAccessFailure(e) || !https || !d)
       throw new Error(cantReach(repo, e));
     first = e;
   }
   const tried = ['git as it is signed in on this machine'];
+  if (!d) return { needsToken: true, tried };
   const accounts = await d.gh.accounts(repo.host).catch(() => []);
   if (!accounts.length)
     tried.push(`the GitHub CLI (no account for ${repo.host} found)`);
@@ -205,9 +248,10 @@ export async function findSignIn(
     if (!t) continue;
     const env = tokenEnv(repo, t);
     try {
-      return { signIn: c.signIn, env, heads: await heads(env) };
+      const found = { signIn: c.signIn, env, heads: await heads(env) };
+      if (await takes(env)) return found;
     } catch (e) {
-      if (!isAccessFailure(e)) throw new Error(cantReach(repo, first));
+      if (!isAccessFailure(e)) throw new Error(cantReach(repo, first ?? e));
     }
   }
   return { needsToken: true, tried };
@@ -232,7 +276,8 @@ async function signInEnv(
 
 /**
  * Git's environment for a network command run in `cwd` when that is the folder of a brain shared in a repo of the
- * person's own with a recorded sign-in; null for every other folder (Azure Repos signs in its own way).
+ * person's own with a recorded sign-in (empty for git as it is on the machine); null for every other folder (Azure
+ * Repos signs in its own way).
  */
 export async function repoBrainEnv(
   d: RepoSignInDeps,
@@ -241,7 +286,8 @@ export async function repoBrainEnv(
 ): Promise<Record<string, string> | null> {
   const brain = brains.find((b) => samePath(b.path, cwd));
   const sharing = brain?.sharing;
-  if (!brain || sharing?.home !== 'repo' || !sharing.signIn) return null;
+  if (!brain || sharing?.home !== 'repo' || sharing.signIn === undefined)
+    return null;
   const repo = parseRepoUrl(sharing.remoteUrl);
   return repo ? signInEnv(d, brain.id, sharing.signIn, repo) : null;
 }

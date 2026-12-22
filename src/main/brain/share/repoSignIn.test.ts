@@ -379,6 +379,7 @@ describe('RepoTokenStore and repoBrainEnv', () => {
       },
       { id: 't', path: '/brains/t', sharing: sharing({ kind: 'token' }) },
       { id: 'm', path: '/brains/m', sharing: sharing(null) },
+      { id: 'o', path: '/brains/o', sharing: sharing(undefined) },
       { id: 'a', path: '/brains/a', sharing: sharing(null, 'customer') },
     ];
     expect(headerOf(await repoBrainEnv(d, brains, '/brains/g'))).toBe(
@@ -387,9 +388,61 @@ describe('RepoTokenStore and repoBrainEnv', () => {
     expect(headerOf(await repoBrainEnv(d, brains, '/brains/t'))).toBe(
       header('x-access-token', 'typed'),
     );
-    expect(await repoBrainEnv(d, brains, '/brains/m')).toBeNull();
+    // Null: git as it is on the machine, and no connection's token instead; absent: whatever signs git in here.
+    expect(await repoBrainEnv(d, brains, '/brains/m')).toEqual({});
+    expect(await repoBrainEnv(d, brains, '/brains/o')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/brains/a')).toBeNull();
     expect(await repoBrainEnv(d, brains, '/elsewhere')).toBeNull();
+  });
+});
+
+describe('findSignIn for a repo that must be written to', () => {
+  /** A git that opens for every token here, and lets only `writers` push. */
+  const readable = (writers: (string | null)[], failure?: string) => {
+    const { git, seen } = gitFor([null, 'token-of-personal', 'token-of-work']);
+    const run = git.run.bind(git);
+    git.run = async (cwd, args, opts) => {
+      if (args[0] === 'init') return '';
+      const out = await run(cwd, args, opts);
+      if (args[0] === 'push' && !writers.includes(seen.at(-1) ?? null))
+        throw new GitError(
+          args,
+          failure ?? 'fatal: The requested URL returned error: 403',
+          128,
+        );
+      return out;
+    };
+    return git;
+  };
+
+  it('passes over git as it is and an account that may only read', async () => {
+    const found = await findSignIn(
+      deps(),
+      readable(['token-of-work']),
+      '/',
+      repo,
+      undefined,
+      { write: true },
+    );
+    expect(found).toMatchObject({ signIn: { kind: 'gh', user: 'work' } });
+  });
+
+  it('finds none when every one may only read, and is not stopped by a check that could not run', async () => {
+    expect(
+      await findSignIn(deps(), readable([]), '/', repo, undefined, {
+        write: true,
+      }),
+    ).toMatchObject({ needsToken: true });
+    expect(
+      await findSignIn(
+        deps(),
+        readable([], 'Could not resolve host: github.com'),
+        '/',
+        repo,
+        undefined,
+        { write: true },
+      ),
+    ).toMatchObject({ signIn: null });
   });
 });
 

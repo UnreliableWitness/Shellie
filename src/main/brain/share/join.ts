@@ -52,6 +52,7 @@ import {
   type GitHubOwner,
 } from '../../trackers/github/brainRepo';
 import type { GitHubClient } from '../../trackers/github/GitHubClient';
+import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import { GitError, type GitClient } from '../../services/GitClient';
 import { azureHeaderScope, extraHeaderEnv } from '../../services/gitAuth';
 import { pathExists, renameWithRetry } from '../../fsRetry';
@@ -110,7 +111,7 @@ export type JoinDeps = {
   installId: () => Promise<string>;
   /** The Azure DevOps client of an organization; tests pass a fake. */
   ado?: (organizationUrl: string, token: () => Promise<string>) => JoinAdo;
-  /** A GitHub connection's client and owner, to find its team's brains; absent: none are found there. */
+  /** A GitHub connection's client and owner, to find its team's brains and ask what it may do; absent: neither. */
   githubProject?: (connectionId: string) => {
     client: Pick<GitHubClient, 'rest' | 'restAll'>;
     scope: GitHubOwner;
@@ -325,12 +326,34 @@ async function originTextOf(
   }
 }
 
+/** A project's account that opens the repo and may not add to it; `who` as a sentence can begin with it. */
+type ReadOnly = { readOnly: true; who: string };
+
+/** Whether GitHub says the connection's account may only read the repo. A check that could not run says no. */
+async function mayOnlyRead(
+  d: JoinDeps,
+  repo: RepoAddress,
+  c: JoinConnection,
+): Promise<boolean> {
+  try {
+    const r = await d
+      .githubProject?.(c.id)
+      .client.rest<{ permissions?: { push?: boolean } } | undefined>(
+        'GET',
+        `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
+      );
+    return r?.permissions?.push === false;
+  } catch {
+    return false;
+  }
+}
+
 /** Opens the repo with a connection's own token; null when there is none, or it does not open it. */
 async function openAs(
   d: JoinDeps,
   repo: RepoAddress,
   c: JoinConnection,
-): Promise<OwnRepo | null> {
+): Promise<OwnRepo | ReadOnly | null> {
   // The token is for its owner's repos on github.com, over https, and goes nowhere else.
   if (
     azureOnly(c) ||
@@ -342,21 +365,28 @@ async function openAs(
   const opened = token
     ? await openWithToken(d.git, os.tmpdir(), repo, token)
     : null;
-  return (
-    opened && { ...opened, signIn: null, address: repo, connectionId: c.id }
-  );
+  if (!opened) return null;
+  // git opens for a reader too, whose syncs could never send anything.
+  if (await mayOnlyRead(d, repo, c))
+    return {
+      readOnly: true,
+      who: c.user ?? `The ${c.project} project's account`,
+    };
+  return { ...opened, signIn: null, address: repo, connectionId: c.id };
 }
 
-/** Opens the repo as the first GitHub project of its owner that can. */
+/** Opens the repo as the first GitHub project of its owner that may add to it; else one that may only read, or null. */
 async function openAsProject(
   d: JoinDeps,
   repo: RepoAddress,
-): Promise<OwnRepo | null> {
+): Promise<OwnRepo | ReadOnly | null> {
+  let reader: ReadOnly | null = null;
   for (const c of d.connections.list()) {
     const opened = await openAs(d, repo, c);
-    if (opened) return opened;
+    if (opened && !('readOnly' in opened)) return opened;
+    reader ??= opened;
   }
-  return null;
+  return reader;
 }
 
 /**
@@ -371,40 +401,70 @@ async function ownHome(
   c: JoinConnection,
 ): Promise<Pick<BrainSharing, 'home' | 'signIn'>> {
   if (!own.connectionId) return { home: 'repo', signIn: own.signIn };
-  if (
-    matchProject(origin, c) !== 'no' &&
-    (c.id === own.connectionId || (await openAs(d, own.address, c)))
-  )
-    return { home: 'customer' };
+  let reader = false;
+  if (matchProject(origin, c) !== 'no') {
+    if (c.id === own.connectionId) return { home: 'customer' };
+    const opened = await openAs(d, own.address, c);
+    if (opened && !('readOnly' in opened)) return { home: 'customer' };
+    reader = opened !== null;
+  }
   // Another project of the owner opened it: that sign-in is not this brain's.
-  const found = await findSignIn(d.signIn, d.git, os.tmpdir(), own.address);
+  const found = await findSignIn(
+    d.signIn,
+    d.git,
+    os.tmpdir(),
+    own.address,
+    undefined,
+    { write: reader },
+  );
   if (found.needsToken)
     throw new Error(
-      `The ${c.project} project's sign-in can't open ${repoFullName(own.address)}. Give it access on GitHub, then join again.`,
+      `The ${c.project} project's sign-in ${reader ? 'can only read' : "can't open"} ${repoFullName(own.address)}. Give it write access on GitHub, then join again.`,
     );
   return { home: 'repo', signIn: found.signIn };
 }
 
-/** `asProject` false: the sign-ins of the person's GitHub projects are not tried. */
+/**
+ * `asProject` false: the sign-ins of the person's GitHub projects are not tried; `reader`: the one that was, and may
+ * only read.
+ */
 async function inspectOwnRepo(
   d: JoinDeps,
   repo: RepoAddress,
   pat: string | undefined,
   asProject = !pat?.trim(),
+  reader: ReadOnly | null = null,
 ): Promise<Inspected> {
   if (parseAzureReposRemote(repo.remoteUrl))
     throw new Error(
       'A brain in Azure DevOps is joined by its join link: ask the keeper to copy it',
     );
   const home = repoHomeOf(repo);
-  const project = asProject ? await openAsProject(d, repo) : null;
+  const opened = asProject ? await openAsProject(d, repo) : reader;
+  const project = opened && !('readOnly' in opened) ? opened : null;
+  const readOnly = opened && 'readOnly' in opened ? opened : null;
   const found =
-    project ?? (await findSignIn(d.signIn, d.git, os.tmpdir(), repo, pat));
+    project ??
+    (await findSignIn(d.signIn, d.git, os.tmpdir(), repo, pat, {
+      write: readOnly !== null,
+    }));
   // What GitHub itself says of the account signed in through Shellie: git's "not found" does not tell.
-  const github =
+  let github =
     d.github && shellieSignInApplies(repo)
       ? await joinGithubInfo(d.github, repo, found)
       : null;
+  // Shellie's own sign-in may have a way on (an invitation, single sign-on); else the project's account is what is short.
+  const said = github?.problem?.kind;
+  if (
+    found.needsToken &&
+    readOnly &&
+    (!said || said === 'noAccess' || said === 'failed')
+  )
+    github = {
+      repo: repoFullName(repo),
+      user: readOnly.who,
+      problem: { kind: 'readOnly' },
+    };
   if (found.needsToken || github?.problem)
     return {
       needsToken: true,
@@ -423,6 +483,21 @@ async function inspectOwnRepo(
   if (project && !sameOrg(origin.organizationUrl, home.organizationUrl))
     return inspectOwnRepo(d, repo, pat, false);
   const connection = connectionFor(d, origin);
+  const alreadyHave =
+    connection !== null && taken(d, connection, origin.project);
+  let own: OwnRepo = { ...found, address: repo };
+  if (
+    project &&
+    connection &&
+    connection.id !== project.connectionId &&
+    !alreadyHave
+  ) {
+    // Another project of the owner opened it: the brain's own must too, or another sign-in is looked for now.
+    const theirs = await openAs(d, repo, connection);
+    if (!theirs || 'readOnly' in theirs)
+      return inspectOwnRepo(d, repo, pat, false, theirs);
+    own = theirs;
+  }
   return {
     needsToken: false,
     link: { ...home, repositoryId: '' },
@@ -436,8 +511,8 @@ async function inspectOwnRepo(
       defaultBranch: null,
     },
     connection,
-    alreadyHave: connection ? taken(d, connection, origin.project) : false,
-    own: { ...found, address: repo },
+    alreadyHave,
+    own,
     ...(github ? { github } : {}),
   };
 }
@@ -916,6 +991,10 @@ export async function joinBrain(
 ): Promise<Brain> {
   // The preview asked GitHub's API about the account a moment ago; joining only needs git to open the repo.
   const i = await inspect({ ...d, github: undefined }, link, o.pat);
+  if (i.needsToken && i.github?.problem?.kind === 'readOnly')
+    throw new Error(
+      `Your GitHub account can read ${i.github.repo} but not add to it. Ask the brain's owner for write access, then join again.`,
+    );
   if (i.needsToken)
     throw new Error(
       `Enter a personal access token for ${i.link.organizationUrl}`,
@@ -947,10 +1026,13 @@ export async function joinBrain(
     if (!connection) throw new NoConnectionError(origin.project);
     // A brain with a project page goes under its connection's project: the one a task of that connection looks for. So
     // does a GitHub project's, whose board may have another name by now.
+    const project =
+      read || !azureOnly(connection) ? connection.project : origin.project;
+    if (taken(d, connection, project))
+      throw new Error('You already have a brain for this project');
     brain = await joinAs(d, i, connection, {
       pat: o.pat,
-      project:
-        read || !azureOnly(connection) ? connection.project : origin.project,
+      project,
       staged,
       own: i.own && (await ownHome(d, i.own, origin, connection)),
     });
@@ -989,8 +1071,6 @@ async function joinAs(
 ): Promise<Brain> {
   const { origin, repo } = i;
   const { pat, project, staged, own } = o;
-  if (taken(d, connection, project))
-    throw new Error('You already have a brain for this project');
   return joinOnce(connection.id, project, async () => {
     const now = (d.now ?? (() => new Date()))();
     const id = randomUUID();
@@ -1037,7 +1117,7 @@ async function joinAs(
           repositoryId: repo.id,
           homeOrganizationUrl: i.link.organizationUrl,
           homeProject: repo.project,
-          ...(own?.signIn ? { signIn: own.signIn } : {}),
+          ...(own?.signIn !== undefined ? { signIn: own.signIn } : {}),
           joinedAt: now.toISOString(),
           lastPullAt: null,
           lastPushAt: null,
@@ -1132,18 +1212,30 @@ export function discoverCustomerBrains(
 ): Promise<DiscoveredBrain[]> {
   const kept = o.refresh ? undefined : o.cache.get(connectionId);
   if (kept) return kept;
-  const found = discover(d, connectionId);
-  o.cache.set(connectionId, found);
-  found.catch(() => {
-    if (o.cache.get(connectionId) === found) o.cache.delete(connectionId);
+  let partial = false;
+  const found = discover(d, connectionId, () => {
+    partial = true;
   });
+  o.cache.set(connectionId, found);
+  const drop = () => {
+    if (o.cache.get(connectionId) === found) o.cache.delete(connectionId);
+  };
+  found.then(() => partial && drop(), drop);
   return found;
 }
+
+/** A failure that passes: the request limit, GitHub not answering or failing. No access and no such file do not. */
+const passes = (e: unknown): boolean =>
+  e instanceof TrackerRateLimited ||
+  (e instanceof TrackerError &&
+    (e.kind === 'unreachable' || (e.status ?? 0) >= 500));
 
 /** In a GitHub project: the brains of the project itself first, then those that may be of it. */
 async function discoverOnGithub(
   d: DiscoverDeps,
   c: JoinConnection,
+  /** A repo could not be read for now: what is found may not be all. */
+  unread: () => void,
 ): Promise<DiscoveredBrain[]> {
   if (!d.githubProject) return [];
   const { client, scope } = d.githubProject(c.id);
@@ -1158,7 +1250,10 @@ async function discoverOnGithub(
         scope.owner,
         r.name,
         ORIGIN_PATH.slice(1),
-      ).catch(() => null),
+      ).catch((e: unknown) => {
+        if (passes(e)) unread();
+        return null;
+      }),
     })),
   );
   for (const { text, remoteUrl } of read) {
@@ -1177,10 +1272,11 @@ async function discoverOnGithub(
 async function discover(
   d: DiscoverDeps,
   connectionId: string,
+  unread: () => void,
 ): Promise<DiscoveredBrain[]> {
   const c = d.connections.list().find((x) => x.id === connectionId);
   if (!c) throw new Error(`Unknown connection ${connectionId}`);
-  if (!azureOnly(c)) return discoverOnGithub(d, c);
+  if (!azureOnly(c)) return discoverOnGithub(d, c, unread);
   const ado = (d.ado ?? realAdo)(c.organizationUrl, () =>
     d.connections.token(c.id),
   );

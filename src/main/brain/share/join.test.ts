@@ -12,7 +12,9 @@ import {
 } from '../../../shared/brainShare';
 import { AdoError, CODE_READ_DENIED } from '../../services/AdoClient';
 import { GitClient, GitError } from '../../services/GitClient';
-import { TrackerError } from '../../trackers/TrackerError';
+import { connectionIdForBrain, createGitAuth } from '../../services/gitAuth';
+import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
+import { repoBrainEnv } from './repoSignIn';
 import type {
   JoinPreview,
   JoinProjectChoice,
@@ -1149,7 +1151,8 @@ describe('a brain with a project page', () => {
         project: 'Shop board',
         sharing: { home: 'repo' },
       });
-      expect(b.sharing).not.toHaveProperty('signIn');
+      // The machine's git opened it, and goes on doing so.
+      expect(b.sharing?.signIn).toBeNull();
       expect(new Set(signedIn)).toEqual(new Set([false]));
     });
   });
@@ -1558,6 +1561,37 @@ describe('a brain of a GitHub project', () => {
       expect(read.sort()).toEqual(['broken', 'empty', 'shut', 'webshop-brain']);
     });
 
+    it.each([
+      [new TrackerRateLimited('The request limit is reached.', 403), 2],
+      [new TrackerError('unreachable', 'Could not reach GitHub.'), 2],
+      [new TrackerError('http', 'GitHub answered 502.', 502), 2],
+      [new TrackerError('http', 'Forbidden', 403), 1],
+      [null, 1],
+      ['{not json', 1],
+    ])(
+      'looks again only after a passing failure: %s',
+      async (origin, looks) => {
+        const read: string[] = [];
+        const d = on([conn({})], git, {
+          githubProject: githubProject(
+            [
+              { name: 'shut', origin },
+              { name: 'webshop-brain', origin: text() },
+            ],
+            read,
+          ),
+        });
+        const cache: DiscoverCache = new Map();
+        for (let i = 0; i < 2; i++)
+          expect(
+            (await discoverCustomerBrains(d, 'g1', { cache })).map(
+              (b) => b.name,
+            ),
+          ).toEqual(['Webshop brain']);
+        expect(read.filter((n) => n === 'shut')).toHaveLength(looks);
+      },
+    );
+
     it('finds none where GitHub cannot be asked', async () => {
       expect(await find(undefined)).toEqual([]);
     });
@@ -1705,12 +1739,116 @@ describe('a brain of a GitHub project', () => {
       sharing: { home: 'customer' },
     });
     await brains.remove(brains.list()[0].id);
-    // Nothing that would keep it in sync opens it: said now, not at the first sync.
-    await expect(
-      joinBrain(on(both, githubGit('token-g5'), { signIn: gh }), LINK),
-    ).rejects.toThrow(
-      "The Roadmap project's sign-in can't open acme/webshop-brain",
+    // Nothing that would keep it in sync opens it: the preview asks for a token already.
+    const none = on(both, githubGit('token-g5'), { signIn: gh });
+    expect((await previewJoin(none, LINK)).needsToken).toBe(true);
+    await expect(joinBrain(none, LINK)).rejects.toThrow(
+      'Enter a personal access token',
     );
     expect(brains.list()).toEqual([]);
+  });
+
+  describe("when the project's account may only read the repo", () => {
+    /** Git open to all of these, that lets only `writers` push; GitHub says so of the project's account. */
+    const readers = (writers: string[], push: () => unknown = () => false) => {
+      const g = githubGit('token-g1', '', 'gh-token');
+      const run = g.run.bind(g);
+      g.run = async (cwd, args, opts) => {
+        const out = await run(cwd, args, opts);
+        if (args[0] === 'push' && args.includes(ADDRESS)) {
+          if (!writers.includes(asked.at(-1)!.token))
+            throw new GitError(
+              args,
+              'The requested URL returned error: 403',
+              128,
+            );
+        }
+        return out;
+      };
+      return on([conn({})], g, {
+        signIn: gh,
+        githubProject: () => ({
+          client: {
+            rest: async () => ({ permissions: { push: push() } }),
+          } as unknown as ReturnType<
+            NonNullable<JoinDeps['githubProject']>
+          >['client'],
+          scope: { owner: 'acme', ownerKind: 'organization' },
+        }),
+      });
+    };
+    beforeEach(() => serve(originOf()));
+
+    it('joins with an account of the machine that may write', async () => {
+      const d = readers(['gh-token']);
+      expect((await previewJoin(d, LINK)).needsToken).toBe(false);
+      expect((await joinBrain(d, LINK)).sharing).toMatchObject({
+        home: 'repo',
+        signIn: { kind: 'gh', user: 'cli' },
+      });
+    });
+
+    it('says so when none may write, and joins nothing', async () => {
+      const d = readers([]);
+      expect(await previewJoin(d, LINK)).toMatchObject({
+        needsToken: true,
+        github: {
+          repo: 'acme/webshop-brain',
+          user: 'ann',
+          problem: { kind: 'readOnly' },
+        },
+      });
+      await expect(joinBrain(d, LINK)).rejects.toThrow(
+        'Your GitHub account can read acme/webshop-brain but not add to it.',
+      );
+      expect(brains.list()).toEqual([]);
+      expect(await brainFolders()).toEqual([]);
+    });
+
+    it('lives with the project when it may write, or GitHub could not say', async () => {
+      const writes = readers([], () => true);
+      expect((await joinBrain(writes, LINK)).sharing?.home).toBe('customer');
+      await brains.remove(brains.list()[0].id);
+      const unsaid = readers([], () => {
+        throw new TrackerError('unreachable', 'Could not reach GitHub.');
+      });
+      expect((await joinBrain(unsaid, LINK)).sharing?.home).toBe('customer');
+    });
+  });
+
+  it("syncs as the machine's git when that opened it, never with the project's refused token", async () => {
+    await serve(originOf());
+    const connections = [conn({})];
+    const d = on(connections, githubGit(''), { signIn: gh });
+    const b = await joinBrain(d, LINK);
+    expect(b.sharing).toMatchObject({ home: 'repo', signIn: null });
+    // As main.ts signs git in: the brain's own way first, else a connection's token.
+    const connectionAuth = createGitAuth({
+      connections: () => connections,
+      token: d.connections.token,
+      connectionIdFor: (cwd) => connectionIdForBrain(brains.list(), cwd),
+    });
+    const auth = async (cwd: string) => {
+      const env = await repoBrainEnv(gh, brains.list(), cwd);
+      return env
+        ? { env, connectionId: null }
+        : connectionAuth({ cwd, remote: 'origin', url: ADDRESS });
+    };
+    expect(await auth(b.path)).toEqual({ env: {}, connectionId: null });
+    // A record from before says nothing of how it was opened: it signs in as it always did.
+    const { signIn: _, ...before } = b.sharing!;
+    await brains.patch(b.id, { sharing: before });
+    expect((await auth(b.path)).connectionId).toBe('g1');
+  });
+
+  it('says there is a brain already before it looks for a sign-in for this one', async () => {
+    await serve(originOf());
+    await localBrain({ connectionId: 'g1', project: 'Roadmap' });
+    const both = [conn({ id: 'g5', board: 5 }), conn({})];
+    const d = on(both, githubGit('token-g5', 'token-g1'));
+    await expect(joinBrain(d, LINK)).rejects.toThrow(
+      'You already have a brain for this project',
+    );
+    expect(asked.filter((a) => a.token !== 'token-g5')).toEqual([]);
   });
 });
