@@ -67,6 +67,31 @@ const QuestionSchema = z.object({
 });
 export type KeeperQuestion = z.infer<typeof QuestionSchema>;
 
+/**
+ * What became of the proposal or question a run made, as the brain has it now. `gone`: the brain does not have it any
+ * more. `reason` is a declined proposal's, `by` and `at` are there once someone answered.
+ */
+export type KeeperReply = {
+  /** The proposal's or the question's id. */
+  id: string;
+  state: KeeperProposal['state'] | KeeperQuestion['state'] | 'gone';
+  by?: string;
+  at?: string;
+  reason?: string;
+};
+
+export function keeperAnswerOf(file: KeeperFile, id: string): KeeperReply {
+  const p = file.proposals.find((x) => x.id === id);
+  const made = p ?? file.questions.find((x) => x.id === id);
+  if (!made) return { id, state: 'gone' };
+  return {
+    id,
+    state: made.state,
+    ...(made.answered ? { by: made.answered.by, at: made.answered.at } : {}),
+    ...(p?.answered?.reason ? { reason: p.answered.reason } : {}),
+  };
+}
+
 export const KeeperFileSchema = z.object({
   format: z.literal(1),
   /** Pull requests a run has read, by id: which item's run, and when. */

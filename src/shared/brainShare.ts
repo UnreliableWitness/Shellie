@@ -606,6 +606,9 @@ const BRAIN_ACTIVITY_KINDS = [
   'scrubbed',
   'bot',
   'botRemoved',
+  /** A person said yes or no to a change the Brain keeper proposed. */
+  'keeperAccepted',
+  'keeperDeclined',
   'changed',
   /** Shellie read the chosen Azure environments into sources/azure/. */
   'azure',
@@ -663,6 +666,10 @@ export function activityText(e: BrainActivityEntry): string {
       return s ? `changed the ${s} bot` : 'changed a bot';
     case 'botRemoved':
       return s ? `removed the ${s} bot` : 'removed a bot';
+    case 'keeperAccepted':
+      return `accepted the Brain keeper’s change${s ? ` to ${s}` : ''}`;
+    case 'keeperDeclined':
+      return `declined the Brain keeper’s change${s ? ` to ${s}` : ''}`;
     case 'changed':
       return 'changed pages';
     case 'ontologyProposed':

@@ -180,7 +180,9 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(said('mobile')).toHaveAccessibleDescription(
       'Nothing written down yet. Found on this computer',
     );
-    expect(said('api')).toHaveAccessibleDescription('The shop backend.');
+    expect(said('api')).toHaveAccessibleDescription(
+      'The shop backend. web gets its data from it.',
+    );
 
     const form = within(await partOf('api'));
     await userEvent.click(
@@ -212,14 +214,19 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(w.getByText('The shop front.')).toBeTruthy();
     expect(w.getByText('We work on it.')).toBeTruthy();
     expect(w.getByText('Tasks change this part.')).toBeTruthy();
-    expect(w.getByText('On this computer')).toBeTruthy();
+    expect(
+      within(w.getByRole('group', { name: 'On this computer' })).getByText(
+        'It is here.',
+        { selector: 'p' },
+      ),
+    ).toBeTruthy();
     expect(
       w.getByText('https://dev.azure.com/acme/Shop/_git/web'),
     ).toBeTruthy();
     const fits = w.getAllByRole('listitem').map((l) => l.textContent);
     expect(fits).toEqual([
-      'web gets its data from api',
-      'web cannot work without design-kit',
+      'Gets its data from api',
+      'Cannot work without design-kit',
     ]);
     // No form until Change.
     expect(w.queryByRole('radio')).toBeNull();
@@ -228,7 +235,7 @@ describe('the Project screen: the map and the chosen part', () => {
     const a = within(screen.getByRole('region', { name: 'Part api' }));
     expect(a.getByText('Node 22 or newer')).toBeTruthy();
     expect(a.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
-      'web gets its data from api',
+      'web gets its data from it.',
     ]);
     expect(screen.queryByRole('region', { name: 'Part web' })).toBeNull();
   });
@@ -376,6 +383,57 @@ describe('the Project screen: the map and the chosen part', () => {
       within(part).queryByRole('heading', { name: 'Change api' }),
     ).toBeNull();
     expect(document.activeElement).toBe(card);
+  });
+
+  it('a part chosen from the questions line gets the focus on its card, and its detail says the count once', async () => {
+    useStore.setState({ go: vi.fn() });
+    installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [api, web] }),
+      'brain:project:suggestions': () => ({
+        suggestions: {
+          format: 1,
+          at: '2026-12-20T10:00:00.000Z',
+          repositories: [
+            {
+              repository: 'dev.azure.com/acme/shop/web',
+              read: true,
+              role: null,
+              summary: null,
+              needs: [{ tool: 'dotnet', range: '9', reason: 'A .csproj.' }],
+              relations: [],
+            },
+          ],
+        },
+        lastPass: null,
+      }),
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+      />,
+    );
+    const relate = await screen.findByRole('region', {
+      name: 'How the parts fit',
+    });
+    const line = await within(relate).findByText(
+      /Shellie has a question about/,
+    );
+    await userEvent.click(within(line).getByRole('button', { name: 'web' }));
+    const card = within(await partMap()).getByRole('button', { name: 'web' });
+    await waitFor(() => expect(document.activeElement).toBe(card));
+    expect(card).toHaveAccessibleDescription(
+      expect.stringContaining('1 question'),
+    );
+    const part = screen.getByRole('region', { name: 'Part web' });
+    expect(within(part).queryByText('1 question')).toBeNull();
+    expect(
+      within(part).getByRole('group', {
+        name: 'Is this right? web needs .NET 9 or newer.',
+      }),
+    ).toBeTruthy();
   });
 
   it('says there are no parts only when there is nothing at all, not when all are left out or not proposed', async () => {

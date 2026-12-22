@@ -53,6 +53,7 @@ import {
 import type { Repo } from '../../shared/types';
 import { visibleText } from '../../shared/visibleText';
 import {
+  fieldOf,
   identityOfPageText,
   readShelliePages,
   type ShelliePages,
@@ -87,6 +88,12 @@ export type ReportBrain = { id: string; path: string; connectionId: string };
 /** How long a kept report is fresh: a view that asks for an older one gets it at once, and a rebuild starts. */
 export const REPORT_KEEP_MS = 10 * 60_000;
 
+/** What `repoSettings` says of one repository. */
+export type RepoSettingsHere = {
+  wait: CommandsReview['state'] | null;
+  localFiles: LocalFileNeed[] | null;
+};
+
 export type ProjectReportDeps = {
   /** A brain by id; null when it is gone, archived, or its connection is gone (its report is then dropped). */
   brain: (brainId: string) => ReportBrain | null;
@@ -112,24 +119,17 @@ export type ProjectReportDeps = {
    */
   recheckSetup?: (id: SetupCheckId) => Promise<SetupReport>;
   /**
-   * Whether a registered repository's commands from the project wait for a yes here (the commands gate), when the
-   * brain is the one its settings are read from; null when nothing waits. `pages`: the brain's pages as this report
-   * read them. Absent: never said.
+   * A registered repository's settings as they stand here, from one config load, when the brain is the one its
+   * settings are read from. `wait`: whether its commands from the project wait for a yes (the commands gate), null
+   * when nothing waits. `localFiles`: the local files a repository Shellie keeps still needs (`neededLocalFiles`), none
+   * for an own folder, null when its settings could not be read. `pages`: the brain's pages as this report read them.
+   * Absent: never said.
    */
-  commandsWait?: (
+  repoSettings?: (
     repo: Repo,
     brainId: string,
     pages: ShelliePages,
-  ) => Promise<CommandsReview['state'] | null>;
-  /**
-   * The local files a repository Shellie keeps still needs here (`neededLocalFiles`), asked as `commandsWait` is; none
-   * for an own folder. Absent: never said.
-   */
-  localFiles?: (
-    repo: Repo,
-    brainId: string,
-    pages: ShelliePages,
-  ) => Promise<LocalFileNeed[]>;
+  ) => Promise<RepoSettingsHere>;
   /** The connections on this computer, by their tracker: the sign-ins "GitHub" and "Azure DevOps" read them. */
   connections?: () => readonly SignInConnection[];
   /** How tool versions are read: pass a stable `run`, so the ten-minute keep holds. */
@@ -181,8 +181,16 @@ function tried<T>(f: () => T): T | null {
   }
 }
 
-/** One repository page that fits its form. */
-type PageRepo = { identity: string; name: string; needs: Need[] };
+/**
+ * One repository page that fits its form. `name` is what the lines say (its page's title, else the repository's
+ * name); `repoName` is the repository's name from its address, which an own folder at another address is matched by.
+ */
+type PageRepo = {
+  identity: string;
+  name: string;
+  repoName: string;
+  needs: Need[];
+};
 
 /** A line of the setup check's last report, by id; null without one. */
 const lineOf = (setup: SetupReport | null, id: string): SetupCheck | null =>
@@ -479,8 +487,8 @@ function repositoryLine(
   const other = o.here.others.find(
     (x) =>
       !o.taken.has(x.repo.id) &&
-      (sameName(repositoryDisplayName(x.identity), p.name) ||
-        sameName(x.repo.name, p.name)),
+      (sameName(repositoryDisplayName(x.identity), p.repoName) ||
+        sameName(x.repo.name, p.repoName)),
   );
   if (other) {
     o.taken.add(other.repo.id);
@@ -706,112 +714,115 @@ const foldersOf = (
       .map((repo) => ({ p, repo })),
   );
 
-/** A line per local file a repository's tasks copy and this computer does not have. */
-async function localFileLines(
-  d: ProjectReportDeps,
-  brain: ReportBrain,
-  folders: { p: PageRepo; repo: Repo }[],
-  pages: ShelliePages,
-  partMs: number,
-): Promise<ReportLine[]> {
-  const ask = d.localFiles;
-  if (!ask) return [];
-  const lines = await mapLimit(
-    folders,
-    REMOTE_READS_AT_ONCE,
-    async ({ p, repo }): Promise<ReportLine[]> => {
-      const base = {
-        about: 'local-file' as const,
-        repository: p.name,
-        identity: p.identity,
-        repoIds: [repo.id],
+type RepoOfLine = { repository: string; identity: string; repoIds: string[] };
+
+/** A line per local file a repository's tasks copy and this computer does not have; one when that is not known. */
+function localFileLines(
+  repo: Repo,
+  of: RepoOfLine,
+  needs: LocalFileNeed[] | null,
+): ReportLine[] {
+  const base = { ...of, about: 'local-file' as const };
+  if (!needs)
+    return [
+      {
+        ...base,
+        id: `local-file:${repo.id}`,
+        state: 'unknown',
+        text: `Which local files ${repo.name} needs could not be checked.`,
+        fix: null,
+      },
+    ];
+  return needs.map(({ entry, state, folder }) => {
+    // The name comes from the project's page: what cannot be seen in it is shown.
+    const shown = visibleText(entry);
+    const line = { ...base, id: `local-file:${repo.id}:${entry}` };
+    if (state === 'missing')
+      return {
+        ...line,
+        state: 'missing' as const,
+        text: `${repo.name} needs ${shown}: choose the ${folder ? 'folder' : 'file'}`,
+        fix: {
+          kind: 'choose-file' as const,
+          repoId: repo.id,
+          entry,
+          folder,
+        },
       };
-      const needs = await timed(() => ask(repo, brain.id, pages), partMs);
-      if (!needs)
-        return [
-          {
-            ...base,
-            id: `local-file:${repo.id}`,
-            state: 'unknown',
-            text: `Which local files ${repo.name} needs could not be checked.`,
-            fix: null,
-          },
-        ];
-      return needs.map(({ entry, state, folder }) => {
-        // The name comes from the project's page: what cannot be seen in it is shown.
-        const shown = visibleText(entry);
-        const line = { ...base, id: `local-file:${repo.id}:${entry}` };
-        if (state === 'missing')
-          return {
-            ...line,
-            state: 'missing' as const,
-            text: `${repo.name} needs ${shown}: choose the ${folder ? 'folder' : 'file'}`,
-            fix: {
-              kind: 'choose-file' as const,
-              repoId: repo.id,
-              entry,
-              folder,
-            },
-          };
-        return {
-          ...line,
-          state: 'refused' as const,
-          text:
-            state === 'outside'
-              ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
-              : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
-          fix: null,
-        };
-      });
-    },
-  );
-  return lines.flat();
+    return {
+      ...line,
+      state: 'refused' as const,
+      text:
+        state === 'outside'
+          ? `${repo.name} needs ${shown}, which is not inside the repository, so Shellie cannot keep it. Change it in the settings of ${repo.name}.`
+          : `${repo.name} needs ${shown}, but a link is in its place and Shellie does not follow it. Remove the link.`,
+      fix: null,
+    };
+  });
 }
 
-/** A line per folder of the connection whose repository's commands wait for a yes; none when nothing waits. */
-async function commandLines(
+/** The line of a repository whose commands wait for a yes; none when nothing waits. `unknown`: it was not read. */
+function commandLine(
+  repo: Repo,
+  of: RepoOfLine,
+  wait: CommandsReview['state'] | null | 'unknown',
+): ReportLine | null {
+  const base = {
+    ...of,
+    id: `commands:${repo.id}`,
+    about: 'commands' as const,
+  };
+  if (wait === 'unknown')
+    return {
+      ...base,
+      state: 'unknown',
+      text: `Whether ${repo.name}'s commands wait for you could not be checked.`,
+      fix: null,
+    };
+  return (
+    wait && {
+      ...base,
+      state: 'refused',
+      text: commandsWaitSentence(repo.name, wait),
+      fix: { kind: 'review-commands', repoId: repo.id },
+    }
+  );
+}
+
+/**
+ * Per folder of the connection, from one read of its repository's settings: a line when its commands wait for a
+ * yes, and a line per local file it still needs.
+ */
+async function repoSettingLines(
   d: ProjectReportDeps,
   brain: ReportBrain,
   folders: { p: PageRepo; repo: Repo }[],
   pages: ShelliePages,
   partMs: number,
-): Promise<ReportLine[]> {
-  const ask = d.commandsWait;
-  if (!ask) return [];
+): Promise<{ commands: ReportLine[]; localFiles: ReportLine[] }> {
+  const ask = d.repoSettings;
+  if (!ask) return { commands: [], localFiles: [] };
   // Each may read its folder's remote again.
-  const lines = await mapLimit(
+  const read = await mapLimit(
     folders,
     REMOTE_READS_AT_ONCE,
-    async ({ p, repo }): Promise<ReportLine | null> => {
-      const base = {
-        id: `commands:${repo.id}`,
-        about: 'commands' as const,
+    async ({ p, repo }) => {
+      const of = {
         repository: p.name,
         identity: p.identity,
         repoIds: [repo.id],
       };
-      const read = await timed(
-        async () => ({ state: await ask(repo, brain.id, pages) }),
-        partMs,
-      );
-      if (!read)
-        return {
-          ...base,
-          state: 'unknown',
-          text: `Whether ${repo.name}'s commands wait for you could not be checked.`,
-          fix: null,
-        };
-      return (
-        read.state && {
-          ...base,
-          state: 'refused',
-          text: commandsWaitSentence(repo.name, read.state),
-          fix: { kind: 'review-commands', repoId: repo.id },
-        }
-      );
+      const here = await timed(() => ask(repo, brain.id, pages), partMs);
+      return {
+        command: commandLine(repo, of, here ? here.wait : 'unknown'),
+        localFiles: localFileLines(repo, of, here ? here.localFiles : null),
+      };
     },
   );
-  return lines.filter((l) => l !== null);
+  return {
+    commands: read.flatMap((r) => (r.command ? [r.command] : [])),
+    localFiles: read.flatMap((r) => r.localFiles),
+  };
 }
 
 // --- Agent and bots -------------------------------------------------------------------------------------------
@@ -1116,9 +1127,11 @@ async function build(
     // Two pages for one repository: the first counts (the Project view asks the person to keep one).
     if (identities.has(identity)) continue;
     identities.add(identity);
+    const repoName = repositoryDisplayName(identity);
     repos.push({
       identity,
-      name: repositoryDisplayName(identity),
+      name: visibleText(fieldOf(text, 'title').trim()) || repoName,
+      repoName,
       needs: read.facts.needs,
     });
   }
@@ -1183,7 +1196,7 @@ async function build(
     repoLines.filter((r) => r.here),
     ordered,
   );
-  const [versions, read, bots, otherSigns, commands, localFiles] =
+  const [versions, read, bots, otherSigns, { commands, localFiles }] =
     await Promise.all([
       readTools(d, present, {
         fresh: !!o.fresh,
@@ -1192,8 +1205,7 @@ async function build(
       setupRead,
       facts.bots.length ? botStates(d, brain) : null,
       otherSignsRead,
-      commandLines(d, brain, folders, pages, partMs),
-      localFileLines(d, brain, folders, pages, partMs),
+      repoSettingLines(d, brain, folders, pages, partMs),
       recheck &&
         Promise.all(fromSetup.map((id) => recheck(id as SetupCheckId))),
     ]);

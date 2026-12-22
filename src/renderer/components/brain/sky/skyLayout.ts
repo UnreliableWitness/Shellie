@@ -13,7 +13,7 @@ const SKY_MAX_STARS = 2000;
 /** At most this many repositories stand in the middle; `Sky.moreParts` counts the rest. */
 const MAX_PARTS = 8;
 /** From one card to the next, in card units: columns, and rows inside a column. */
-const COLUMN_STEP = 145;
+const COLUMN_STEP = 188;
 const ROW_STEP = 74;
 /** More cards than this above each other do not fit a small window. */
 const MAX_ROWS = 4;
@@ -108,6 +108,11 @@ export type Sky = {
   stars: Star[];
   /** Each linked pair once, as star indexes. */
   links: [number, number][];
+  /**
+   * The lines a chapter is drawn with at rest: per cluster a spanning set of its own links, shortest first, so it
+   * reads as a constellation. At most one fewer than its stars; none for a chapter without links inside it.
+   */
+  innerLinks: [number, number][];
   clusters: Cluster[];
   /** The repositories shown, by column from the left and down each column. */
   parts: SkyPart[];
@@ -376,7 +381,7 @@ export function skyLayout(
     }
   }
   if (kept.length === 0)
-    return { stars: [], links: [], clusters: [], ...middle };
+    return { stars: [], links: [], innerLinks: [], clusters: [], ...middle };
 
   let members: number[][] = named.map(() => []);
   clusterOf.forEach((c, i) => members[c].push(i));
@@ -450,7 +455,54 @@ export function skyLayout(
       star.z = cluster.z + Math.sin(turn) * ring * out;
     });
   });
-  return { stars, links, clusters, ...middle };
+  return {
+    stars,
+    links,
+    innerLinks: innerLinks(stars, links),
+    clusters,
+    ...middle,
+  };
+}
+
+/** Per cluster the shortest links that join its stars without a loop (Kruskal). */
+function innerLinks(
+  stars: Star[],
+  links: [number, number][],
+): [number, number][] {
+  const length = ([a, b]: [number, number]) =>
+    Math.hypot(
+      stars[a].x - stars[b].x,
+      stars[a].y - stars[b].y,
+      stars[a].z - stars[b].z,
+    );
+  const root = stars.map((_, i) => i);
+  const find = (i: number): number =>
+    root[i] === i ? i : (root[i] = find(root[i]));
+  return links
+    .filter(([a, b]) => stars[a].cluster === stars[b].cluster)
+    .map((link) => ({ link, length: length(link) }))
+    .sort((x, y) => x.length - y.length)
+    .flatMap(({ link: [a, b] }) => {
+      const [ra, rb] = [find(a), find(b)];
+      if (ra === rb) return [];
+      root[ra] = rb;
+      return [[a, b] as [number, number]];
+    });
+}
+
+/** The chapters a part's pages are in, with how many of its pages each has; only chapters that have some. */
+export function partThreads(
+  sky: Sky,
+  part: number,
+): { cluster: number; pages: number }[] {
+  const counts = new Map<number, number>();
+  for (const star of sky.parts[part]?.links ?? []) {
+    const c = sky.stars[star].cluster;
+    counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  return [...counts]
+    .sort(([a], [b]) => a - b)
+    .map(([cluster, pages]) => ({ cluster, pages }));
 }
 
 /** The brain in two figures, for Read's sky preview: every page and link in page text, parts included. */

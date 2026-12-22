@@ -5,15 +5,16 @@ import { keeperOpen } from '../sources/sourcesModel';
 
 /** Bursts of changes are asked for once. */
 const THROTTLE_MS = 400;
+const NONE = { proposals: 0, questions: 0 };
 
 /**
- * How many changes the Brain keeper suggests that nobody answered, as Sources counts them; 0 until it is known. Asked
- * while `active`, and again when bots or this brain change.
+ * How many changes and questions of the Brain keeper nobody answered, as Sources counts them; 0 until it is known.
+ * Asked while `active`, and again when bots or this brain change.
  */
-export function useKeeperProposals(
+export function useKeeperWaiting(
   { id, connectionId }: Pick<BrainView, 'id' | 'connectionId'>,
   active: boolean,
-): number {
+): { proposals: number; questions: number } {
   const { value } = useLiveQuery(
     active ? () => api().invoke('bot:get', connectionId) : null,
     (refetch) => {
@@ -26,5 +27,5 @@ export function useKeeperProposals(
     [id, connectionId, active],
     { throttleMs: THROTTLE_MS },
   );
-  return (value && keeperOpen(value, id)?.proposals) || 0;
+  return (value && keeperOpen(value, id)) || NONE;
 }

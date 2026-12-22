@@ -15,6 +15,7 @@ import {
   AZURE_MESSAGE,
   BOT_COMMIT_PREFIX,
   BOT_KEEPER_MESSAGE,
+  keeperAnswerSubject,
   BOT_RUNNERS_MESSAGE,
   CREATED_MESSAGE,
   isOntologyApply,
@@ -142,6 +143,14 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
   )
     return pages ? { kind: 'changed', subject: null } : null;
   if (s === BOT_RUNNERS_MESSAGE || s === BOT_KEEPER_MESSAGE) return null;
+  const answer = keeperAnswerSubject(s);
+  if (answer)
+    return {
+      kind: answer.accepted ? 'keeperAccepted' : 'keeperDeclined',
+      subject: `${baseName(answer.page)
+        .replace(/\.md$/, '')
+        .replace(/[-_]+/g, ' ')}, from #${answer.itemId}`,
+    };
   const gone = /^(\S+) removed$/.exec(
     s.startsWith(BOT_COMMIT_PREFIX) ? s.slice(BOT_COMMIT_PREFIX.length) : '',
   );

@@ -95,15 +95,33 @@ describe('homeWaiting, the pages Shellie was unsure about', () => {
   });
 });
 
+describe('homeWaiting, what the Brain keeper asks', () => {
+  const keeper = (proposals: number, asked: number) =>
+    homeWaiting({ ...NOTHING, proposals, asked })[0];
+  it('is one row with its proposed changes, each counted', () => {
+    expect(keeper(0, 1)).toMatchObject({
+      id: 'keeper',
+      text: '1 question about finished work',
+      action: 'bots',
+      questions: 1,
+    });
+    expect(keeper(2, 1)).toMatchObject({
+      text: '2 changes suggested and 1 question asked after finished work',
+      questions: 3,
+    });
+  });
+});
+
 describe('homeQuestions', () => {
   it('counts what asks the person something, not what is only told', () => {
     expect(
       homeQuestions({
         conflicts: [conflict('a'), conflict('b')],
         proposals: 3,
+        asked: 2,
         ontology: true,
       }),
-    ).toBe(6);
+    ).toBe(8);
     expect(
       homeQuestions({ conflicts: [], proposals: 0, ontology: false }),
     ).toBe(0);

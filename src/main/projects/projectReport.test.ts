@@ -22,6 +22,7 @@ import {
   reportsHear,
   type BotHere,
   type ProjectReportDeps,
+  type RepoSettingsHere,
 } from './projectReport';
 import { REMOTE_READS_AT_ONCE } from './remotes';
 
@@ -125,6 +126,9 @@ const repo = (o: Partial<Repo> & { id: string; path: string }): Repo => ({
   ...o,
 });
 
+/** One half of `repoSettings`, as a test gives it. */
+type Ask<T> = (repo: Repo, brainId: string, pages: ShelliePages) => Promise<T>;
+
 type Setup = {
   pages?: ShelliePages | (() => Promise<ShelliePages>);
   repos?: Repo[];
@@ -134,8 +138,8 @@ type Setup = {
   setup?: SetupReport | null;
   bots?: Record<string, BotHere>;
   recheck?: (id: string) => Promise<SetupReport>;
-  commands?: ProjectReportDeps['commandsWait'];
-  localFiles?: ProjectReportDeps['localFiles'];
+  commands?: Ask<RepoSettingsHere['wait']>;
+  localFiles?: Ask<RepoSettingsHere['localFiles']>;
   outputs?: Outputs;
   brain?: { id: string; path: string; connectionId: string } | null;
 };
@@ -179,8 +183,12 @@ function deps(s: Setup = {}) {
     setup: async () => (s.setup === undefined ? goodSetup() : s.setup),
     bots: vi.fn(async () => s.bots ?? {}),
     ...(s.recheck && { recheckSetup: s.recheck }),
-    ...(s.commands && { commandsWait: s.commands }),
-    ...(s.localFiles && { localFiles: s.localFiles }),
+    ...((s.commands || s.localFiles) && {
+      repoSettings: async (r, brainId, p) => ({
+        wait: s.commands ? await s.commands(r, brainId, p) : null,
+        localFiles: s.localFiles ? await s.localFiles(r, brainId, p) : [],
+      }),
+    }),
     tools: {
       run,
       platform: fakePlatform,
@@ -215,6 +223,70 @@ describe('buildProjectReport', () => {
     expect(
       await buildProjectReport(deps({ pages: pagesOf(null, {}) }).d, CONN),
     ).toBeNull();
+  });
+
+  it("says a part by its page's own name, not the name made from its address", async () => {
+    const page = writeRepositoryPage(
+      'DXP.PreprSchema',
+      {
+        address: 'https://github.com/acme/dxp.preprschema',
+        role: 'work',
+        defaultBranch: 'main',
+        needs: [],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      TODAY,
+    );
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), {
+        'wiki/shellie-repo-dxp.preprschema.md': page,
+      }),
+      repos: [],
+      remotes: {},
+    });
+    const r = await buildProjectReport(d, BRAIN, { asked: true });
+    const l = line(r, 'repo:github.com/acme/dxp.preprschema');
+    expect(l.repository).toBe('DXP.PreprSchema');
+    expect(l.text).toBe('DXP.PreprSchema is not on this computer.');
+  });
+
+  it('finds an own folder at another address by the repository name, when the page title differs', async () => {
+    const api = await folder('api');
+    const page = writeRepositoryPage(
+      'Shop API',
+      {
+        address: API,
+        role: 'work',
+        defaultBranch: 'main',
+        needs: [{ tool: 'cosmos-db-emulator', range: '*' }],
+        callsRepository: [],
+        dependsOnRepository: [],
+        usesRepositoryAsReference: [],
+        showsHowToUseRepository: [],
+        settings: null,
+      },
+      TODAY,
+    );
+    const { d } = deps({
+      pages: pagesOf(projectFacts(), { 'wiki/shellie-repo-api.md': page }),
+      repos: [repo({ id: 'r1', path: api })],
+      remotes: { api: 'https://github.com/me/api' },
+    });
+    const r = await buildProjectReport(d, CONN);
+    expect(line(r, `repo:${API_ID}`)).toMatchObject({
+      state: 'refused',
+      repository: 'Shop API',
+      text: 'Shop API is in your own folder, but its address is github.com/me/api, not github.com/acme/api.',
+      fix: { kind: 'confirm-fork', repoId: 'r1' },
+    });
+    // A need with any version says only the tool, with no space before the stop.
+    expect(
+      r!.lines.find((l) => l.need?.tool === 'cosmos-db-emulator')?.text,
+    ).toBe('Check this yourself: cosmos-db-emulator.');
   });
 
   it('gives the lines in order when everything is in place', async () => {
@@ -2201,7 +2273,7 @@ describe('reportsHear', () => {
 });
 
 describe('the local files a repository still needs', () => {
-  const linesOf = async (localFiles: ProjectReportDeps['localFiles']) => {
+  const linesOf = async (localFiles: Ask<RepoSettingsHere['localFiles']>) => {
     const api = await folder('api');
     const { d } = deps({
       repos: [repo({ id: 'r1', path: api, managed: true })],
@@ -2280,7 +2352,7 @@ describe('the local files a repository still needs', () => {
 
 describe('the commands that wait for a yes', () => {
   const here = async (
-    commands: ProjectReportDeps['commandsWait'],
+    commands: Ask<RepoSettingsHere['wait']>,
     over: Partial<Setup> = {},
   ) => {
     const api = await folder('api');
@@ -2381,5 +2453,59 @@ describe('the commands that wait for a yes', () => {
       text: "Whether api's commands wait for you could not be checked.",
       fix: null,
     });
+  });
+});
+
+describe("a repository's settings here", () => {
+  const build = async (
+    repoSettings: ProjectReportDeps['repoSettings'],
+    names = ['api'],
+  ) => {
+    const { d } = deps({
+      repos: await Promise.all(
+        names.map(async (f) =>
+          repo({ id: f, path: await folder(f), managed: true }),
+        ),
+      ),
+      remotes: Object.fromEntries(names.map((f) => [f, `${API}.git`])),
+    });
+    return buildProjectReport({ ...d, repoSettings }, BRAIN, { asked: true });
+  };
+  const about = (r: ProjectReport | null) =>
+    r!.lines
+      .filter((l) => l.about === 'commands' || l.about === 'local-file')
+      .map((l) => l.id);
+
+  it('reads each repository once for its commands and its local files', async () => {
+    const ask = vi.fn(async (r: Repo): Promise<RepoSettingsHere> => ({
+      wait: 'waiting',
+      localFiles: [{ entry: `.env-${r.id}`, state: 'missing', folder: false }],
+    }));
+    const r = await build(ask, ['a', 'b', 'c']);
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(about(r)).toEqual([
+      'commands:a',
+      'commands:b',
+      'commands:c',
+      'local-file:a:.env-a',
+      'local-file:b:.env-b',
+      'local-file:c:.env-c',
+    ]);
+  });
+
+  it('says neither could be checked when the read fails', async () => {
+    const r = await build(async () => {
+      throw new Error('busy');
+    });
+    expect(about(r)).toEqual(['commands:api', 'local-file:api']);
+    expect(line(r, 'local-file:api').text).toBe(
+      'Which local files api needs could not be checked.',
+    );
+  });
+
+  it('says only the local files could not be checked when its settings could not be read', async () => {
+    const r = await build(async () => ({ wait: null, localFiles: null }));
+    expect(about(r)).toEqual(['local-file:api']);
+    expect(line(r, 'local-file:api').state).toBe('unknown');
   });
 });
