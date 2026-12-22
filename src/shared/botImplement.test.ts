@@ -16,6 +16,16 @@ const QUESTION = `Which list should it sort?\n\n${REPLY_LINE}\n\n${IMPLEMENTER_S
 const HTML_QUESTION = `<div><p>Which list should it sort?</p><p>${REPLY_LINE}</p><p>${IMPLEMENTER_SIGNATURE}</p></div>`;
 const GAVE_UP = `A person should take it.\n\n${IMPLEMENTER_SIGNATURE}`;
 const TRIAGE = '**Size S, risk low.** A list.\n\nTriage, by Shellie';
+// A reply with the bot's comment quoted under it, as markdown and as Azure DevOps HTML.
+const quoted = (text: string) =>
+  text
+    .split('\n')
+    .map((l) => `> ${l}`)
+    .join('\n');
+const QUOTING = `The second list.\n\n${quoted(QUESTION)}`;
+const HTML_QUOTING = `<div>The second list.</div><blockquote>${HTML_QUESTION}</blockquote>`;
+const NESTED = `The second list.\n\n   > > ${IMPLEMENTER_SIGNATURE}`;
+const HTML_NESTED = `<p>The second list.</p><BLOCKQUOTE style="x">\n<blockquote><p>Before</p></blockquote>\n<p>${REPLY_LINE}</p><p>${IMPLEMENTER_SIGNATURE}</p></blockquote>`;
 const c = (minutes: number, text: string) => ({
   createdDate: ago(minutes),
   text,
@@ -39,6 +49,16 @@ describe('isAnyBotComment', () => {
     ['What is this Implementer, by Shellie thing?', false],
     [`> ${IMPLEMENTER_SIGNATURE}\n\nThe second list.`, false],
     ['', false],
+    [QUOTING, false],
+    [HTML_QUOTING, false],
+    [NESTED, false],
+    [HTML_NESTED, false],
+    [`The second list.\n\n${quoted(TRIAGE)}`, false],
+    ['No.\n> Scope guard, by Shellie · ran on the computer of An', false],
+    [quoted(QUESTION), false],
+    [`<blockquote>${HTML_QUESTION}</blockquote>`, false],
+    // A quote does not take a bot's own signature away either.
+    [`${quoted('Please do')}\n\n${IMPLEMENTER_SIGNATURE}`, true],
   ])('%j: %s', (text, expected) => {
     expect(isAnyBotComment(text)).toBe(expected);
   });
@@ -53,6 +73,12 @@ describe('isQuestion', () => {
     [TRIAGE, false],
     [`${REPLY_LINE}\n\nTriage, by Shellie`, false],
     [`${QUESTION}\n\nThe second one.`, false],
+    [QUOTING, false],
+    [HTML_QUOTING, false],
+    [HTML_NESTED, false],
+    [quoted(QUESTION), false],
+    [`${QUESTION}\n\n> Please do`, true],
+    [`${HTML_QUESTION}<blockquote>Please do</blockquote>`, true],
   ])('%j: %s', (text, expected) => {
     expect(isQuestion(text)).toBe(expected);
   });
@@ -116,6 +142,40 @@ describe('answerState', () => {
       [c(30, 'The second'), c(60, QUESTION)],
       1,
       'answered',
+    ],
+    [
+      'a reply that quotes the question below it',
+      [c(60, QUESTION), c(30, QUOTING)],
+      1,
+      'answered',
+    ],
+    [
+      'the same in Azure DevOps HTML',
+      [c(60, HTML_QUESTION), c(30, HTML_QUOTING)],
+      1,
+      'answered',
+    ],
+    [
+      'a question without a date, and a reply after it',
+      [{ createdDate: '', text: QUESTION }, c(30, 'The second')],
+      1,
+      'answered',
+    ],
+    [
+      'a question without a date, and talk from before it',
+      [c(90, 'Please do'), { createdDate: 'soon', text: QUESTION }],
+      1,
+      'waiting',
+    ],
+    [
+      'a second question without a date',
+      [
+        c(90, QUESTION),
+        c(60, 'The second'),
+        { createdDate: '', text: QUESTION },
+      ],
+      2,
+      'waiting',
     ],
   ])('%s', (_name, comments, rounds, state) => {
     expect(answerState(comments, NOW)).toEqual({ rounds, state });

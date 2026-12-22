@@ -11,12 +11,31 @@ export const ANSWER_QUIET_MS = 5 * 60_000;
 /** Rounds of questions on one item, after which it is left to a person. */
 export const MAX_ROUNDS = 3;
 
+// A blockquote with no other one inside it.
+const BLOCKQUOTE =
+  /<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote\s*>/gi;
+
+/**
+ * A comment's lines without what it quotes, as markdown or as HTML. Quoted text never signs a comment: a reply with
+ * the question quoted under it is still a person's.
+ */
+function ownLines(comment: string): string[] {
+  let text = comment;
+  let before: string;
+  do {
+    before = text;
+    text = before.replace(BLOCKQUOTE, '\n');
+  } while (text !== before);
+  // Before `linesOf` takes the tags out: a `<` in the text would reach to the `>` of a quote below it.
+  return linesOf(text.replace(/^[^\S\n]*>.*$/gm, ''));
+}
+
 /**
  * Whether a bot wrote a comment. Bots post in a colleague's own name, so only the signature on the last line tells:
  * Triage's and a pull request comment's `, by Shellie`, or a custom bot's `, by Shellie · ran on …`.
  */
 export function isAnyBotComment(text: string): boolean {
-  const last = linesOf(text).at(-1) ?? '';
+  const last = ownLines(text).at(-1) ?? '';
   return (
     last.endsWith(', by Shellie') || last.includes(', by Shellie · ran on ')
   );
@@ -24,7 +43,7 @@ export function isAnyBotComment(text: string): boolean {
 
 /** Whether a comment is a question of the Implementer's. */
 export function isQuestion(text: string): boolean {
-  const [before, last] = linesOf(text).slice(-2);
+  const [before, last] = ownLines(text).slice(-2);
   return before === REPLY_LINE && last === IMPLEMENTER_SIGNATURE;
 }
 
@@ -35,15 +54,25 @@ export type AnswerState = {
   state: 'none' | 'waiting' | 'settling' | 'answered';
 };
 
-/** Where the last question stands. An answer is a comment newer than it that no bot wrote. */
+/**
+ * Where the last question stands. An answer is a comment newer than it that no bot wrote. `comments` come oldest
+ * first, as the trackers give them: a question without a readable date counts as of the comment before it.
+ */
 export function answerState(
   comments: { createdDate: string; text: string }[],
   now: number,
 ): AnswerState {
-  const questions = comments.filter((c) => isQuestion(c.text));
-  const rounds = questions.length;
+  let rounds = 0;
+  let latest = 0;
+  let asked = 0;
+  for (const c of comments) {
+    const at = Date.parse(c.createdDate);
+    if (!Number.isNaN(at)) latest = Math.max(latest, at);
+    if (!isQuestion(c.text)) continue;
+    rounds += 1;
+    asked = Math.max(asked, Number.isNaN(at) ? latest : at);
+  }
   if (rounds === 0) return { rounds, state: 'none' };
-  const asked = Math.max(...questions.map((c) => Date.parse(c.createdDate)));
   const replies = comments
     .filter((c) => !isAnyBotComment(c.text))
     .map((c) => Date.parse(c.createdDate))

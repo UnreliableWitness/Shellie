@@ -267,6 +267,16 @@ describe('an asked item', () => {
     expect(r.target).toMatchObject({ stage: 'answered', rounds: 1 });
   });
 
+  it('is taken when the reply quotes the question below it', async () => {
+    const reply = `The second\n\n> Which list?\n> ${REPLY_LINE}\n> ${IMPLEMENTER_SIGNATURE}`;
+    const r = await both({
+      tags: ASKED,
+      comments: [comment(60, QUESTION), comment(10, reply)],
+    });
+    expect(r.found).toEqual([{ itemId: 7, takeOver: false }]);
+    expect(r.target).toMatchObject({ stage: 'answered', rounds: 1 });
+  });
+
   it('reads the comments strictly', async () => {
     const { d, tracker } = setup([{ id: 7, tags: ASKED, comments: ANSWERED }]);
     await look(d);
