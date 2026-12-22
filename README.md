@@ -1,301 +1,183 @@
 <div align="center">
 
-<img src="assets/icon/shellie.svg" alt="Shellie" width="168" height="168" />
+<a href="https://github.com/UnreliableWitness/Shellie/releases/latest"><img src="docs/screenshots/banner.jpg" alt="Shellie. Every task its own workspace. Every agent briefed. Every euro counted." width="100%" /></a>
 
-# Shellie
+### The desktop app for teams that build software with AI agents
 
-**One work item, one worktree, one set of agent terminals, a brain that knows the project, and a bill you can send.**
+Pick a work item, press **Start**. Shellie makes the workspace, briefs your agents, counts what they cost<br />
+and opens the pull request.
 
-Shellie turns an Azure DevOps work item into an isolated workspace: its own git worktree and branch, Claude Code,
-Copilot, OpenCode and shell terminals, an exact count of the AI cost and time the task took, and a second brain per
-project that your agents read before they start.
+[![Download for Windows](https://img.shields.io/badge/Download-for%20Windows-1f56a8?style=for-the-badge)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe)
+[![Download for macOS](https://img.shields.io/badge/Download-for%20macOS-122f5c?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg)
 
-[![CI](https://github.com/UnreliableWitness/Shellie/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/UnreliableWitness/Shellie/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/UnreliableWitness/Shellie?sort=semver&label=release)](https://github.com/UnreliableWitness/Shellie/releases/latest)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-1f56a8)
-![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+[![CI](https://github.com/UnreliableWitness/Shellie/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/UnreliableWitness/Shellie/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/UnreliableWitness/Shellie/total?color=1f56a8)](https://github.com/UnreliableWitness/Shellie/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-122f5c)](LICENSE)
 
-[![Download Shellie for Windows](https://img.shields.io/badge/Download-Shellie%20for%20Windows-1f56a8?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe)
-[![Download Shellie for macOS](https://img.shields.io/badge/Download-Shellie%20for%20macOS-122f5c?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg)
+Free and open source · signed installers · updates itself
 
-Both downloads are always the newest version. The Windows installer is signed by "Hoebeke, Dries"; the macOS app is
-signed and notarized (Apple Silicon).
+**Works with** Claude Code · GitHub Copilot CLI · OpenCode · Azure DevOps · GitHub
 
-[Features](#features) ·
-[Brain](#a-brain-per-project) ·
-[Getting started](#getting-started) ·
-[`.shellie.yml`](#configure-a-repo-with-shellieyml) ·
-[Development](#development)
+[See it](#see-it-work) · [Why](#why-shellie) · [The brain](#a-brain-that-knows-the-project) · [Bots](#bots-with-one-small-job-each) · [Dreams](#dreams-that-make-your-agents-better) · [Cost](#a-bill-you-can-explain) · [Get started](#get-started-in-five-minutes)
 
 </div>
 
+## See it work
+
 <p align="center">
-  <img src="docs/screenshots/task.png" alt="A Shellie task: Claude Code checks the project brain, finds the carrier's five-minute rule and changes the cache, next to the task list with the cost of each task" width="960" />
+  <img src="docs/screenshots/tour.gif" alt="A task in Shellie: the sprint, then Claude Code reads the work item, finds in the project's brain that the carrier allows five minutes and not fifteen, and changes the code; then the diff with a review comment, then what it cost" width="100%" />
 </p>
 
----
+The work item asked for a 15 minute cache. The contract with the carrier says 5. The agent knew, because the project's
+brain knew. You review the diff, send a comment back to the agent, and see that it cost €3.42.
+
+<sub>Every picture on this page is the real app showing an invented project with invented numbers.</sub>
 
 ## Why Shellie
 
-Working with AI agents means running several tasks at once, each in its own checkout, each with an agent burning
-tokens, and each agent starting from zero about the customer and the project. Shellie gives every task its own room,
-keeps the books and remembers what the project knows:
+AI agents write code fast. Everything around them is still by hand: a checkout per agent, explaining the project again,
+finding out which of five terminals is waiting for you, and working out who pays for the tokens.
 
-- **No more branch juggling.** Every task is a git worktree on its own branch, set up and ready before you type.
-- **Agents with context.** Claude Code and OpenCode start with the whole work item (fields, description, acceptance
-  criteria, comments) and read access to the project's brain.
-- **Cost you can invoice.** Every AI request is a priced record in EUR, attributed to the task and its work item, on
-  consumption-based licences, so it can go on the customer's bill.
-- **Knowledge that stays.** Statements of work, meeting transcripts, decks and the project wiki become a wiki your
-  agents read, a book you can read, and long reads that tell you what changed.
-- **Azure DevOps stays current.** Work items move to In Progress, draft PRs are created with an AI-written summary and
-  linked, and time can be written back.
+| Without Shellie | With Shellie |
+| --- | --- |
+| Stash, switch branch, reinstall, forget where you were | **One click** makes a worktree, a branch and a set of terminals per task |
+| Every agent starts from zero | Claude Code and OpenCode start with the **whole work item** and the **project's brain** |
+| "Which terminal was asking me something?" | One list of tasks that shows **who is working, who is done and who needs you** |
+| One AI invoice, no idea what it was for | **Every request priced** and tied to a task, work item, project and customer |
+| What you taught an agent is gone tomorrow | Lessons go into the brain, and **dreams** turn corrections into rules |
 
-## How it works
+## From work item to pull request
 
 ```mermaid
 flowchart LR
-    A["Work item<br/>in the sprint"] -->|Start| B["Worktree + branch<br/>setup commands"]
-    B --> C["Terminals<br/>Claude Code · Copilot · OpenCode · shell"]
-    K["Project brain"] -. "context" .-> C
-    C --> D["Review changes<br/>comment, send to agent"]
-    D -->|Finish| E["Draft PR<br/>time booked"]
-    E --> F["Done<br/>reopen any time"]
-    E -. "lessons" .-> K
+    A["Work item<br/>or issue"] -->|Start| B["Worktree + branch<br/>set up for you"]
+    B --> C["Claude Code · Copilot<br/>OpenCode · shell"]
+    K[("Project brain")] -. briefs .-> C
+    C --> D["Review the diff<br/>comment to the agent"]
+    D -->|Finish| E["Pull request<br/>time booked, cost known"]
+    E -. lessons .-> K
 ```
 
-1. **Pick a work item** on Home, the Project page or the Sprint page and press **Start**. When several repos share the
-   project, Shellie asks which one.
-2. Shellie creates the worktree and branch, copies what the repo needs, moves the work item to In Progress and assigns
-   it to you. The New task page shows exactly what it will do, with an Edit link on every line.
-3. **Work** in the task's terminals. Setup commands such as `npm ci` run in their own tab, so you can start at once.
-4. **Review** the changes in a diff view, leave comments on lines and send them to an agent.
-5. **Finish**: Shellie pushes, opens a draft pull request linked to the work item with a summary Claude drafts, books
-   the time, optionally saves what the task taught into the brain, and cleans up the worktree. It refuses to throw
-   away uncommitted files or unpushed commits without asking. Finished tasks keep their summary and can be reopened.
-
-## A look around
-
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/home.png" alt="Home: open tasks, pull requests, sprints and this week's stats" /><br /><b>Home</b>: your tasks, pull requests and sprints across projects, with the week's cost and time.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/project.png" alt="Project page with the sprint, the project's brains, recently finished tasks and the repository graph" /><br /><b>Project</b>: the sprint, the project's brains, what was finished lately and how its repositories hang together.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/home.png" alt="Home: what needs you, your tasks with their cost, your pull requests" /><br /><b>Home.</b> What needs you now, across every project and organization.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/sprint.png" alt="The sprint in backlog order with time spent against the estimate and a Start button per item" /><br /><b>Sprint.</b> Your real backlog, time spent against the estimate, and Start on every row.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/screenshots/sprint.png" alt="Sprint page in backlog order with time spent against estimate and Shellie status" /><br /><b>Sprint</b>: any sprint of any of your teams in backlog order, time spent against the estimate, and Start on every row.</td>
-<td valign="top"><img src="docs/screenshots/changes.png" alt="Changes view with a diff of the task's work" /><br /><b>Changes</b>: everything the task changed, in the Monaco diff editor, with line comments for the agent.</td>
-</tr>
-<tr>
-<td valign="top"><img src="docs/screenshots/usage.png" alt="Usage tab with cost per model, tokens, time, the last six hours and the sessions" /><br /><b>Usage</b>: cost per model, tokens, your time against the agents', the last six hours, and every session with its subagents.</td>
-<td valign="top"><img src="docs/screenshots/done.png" alt="Done page with duration, pull request, commits, cost and time booked" /><br /><b>Done</b>: what a finished task took: commits, the pull request, the AI cost and the time booked. Reopen brings it back.</td>
+<td valign="top"><img src="docs/screenshots/changes.png" alt="A side by side diff with a comment on a line" /><br /><b>Changes.</b> Comment on a line and send it straight to the agent.</td>
+<td valign="top"><img src="docs/screenshots/week.png" alt="The week as columns of coloured blocks, one per task" /><br /><b>Week.</b> Your timesheet, filled in from what you worked on.</td>
 </tr>
 </table>
 
-<sub>Screenshots show a demo project with demo usage data.</sub>
+- **Agents that survive an update.** Terminals run on while Shellie updates or restarts. No agent is stopped halfway.
+- **More than one repository per task.** Shellie sees which repositories the agent changes and opens a pull request for each.
+- **Pull requests that explain themselves.** The agent that did the work can draft the description, in your repository's style.
+- **Nothing lost.** Finish asks before it throws away uncommitted files or unpushed commits, and a finished task can be reopened.
+- **Azure DevOps and GitHub side by side.** Sprints, boards, issues, pull requests and checks, for as many projects as you have.
 
-## Features
+## A brain that knows the project
 
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### Task workspaces
-
-- A git worktree and branch per task, named from the work item (`feature/1234-fix-login`)
-- Per-repo setup from `.shellie.yml`, with `node_modules` cloned instantly on macOS when the lockfile matches
-- Tasks that span several repos: detected from what the agent edits, with one PR per repo
-- Tasks with **no repo**: a scratch folder with the terminals and the brain, for questions and research
-- Focus mode, a tab per terminal, and terminals that come back after a restart
-
-</td>
-<td width="50%" valign="top">
-
-### Agents in the terminal
-
-- Claude Code, GitHub Copilot CLI, OpenCode and your shell, side by side
-- `.shellie/task.md` holds the whole work item and its comments; Claude Code and OpenCode start with it
-- Your own start command per repo (`claude --permission-mode acceptEdits`), sessions kept across relaunches
-- Clickable `path:line` and links, **Send to** a terminal, image paste, and copy and paste like VS Code
-- Agent packages installed per harness when the repo has an `apm.yml`
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### AI cost per task
-
-- Every request from Claude Code, OpenCode (any provider) and Copilot CLI kept as a priced record
-- Priced at the official list prices, converted to EUR, the same for every teammate
-- A Usage tab per task: cost per model, tokens, sessions with their subagents, the last six hours
-- Monthly **Claude** and **Copilot** budgets on Home, with a daily allowance and forecast
-- An optional company **cost server** for invoicing; nothing about cost goes to Azure DevOps
-
-</td>
-<td valign="top">
-
-### Time tracking
-
-- Your time in Shellie, plus agent time from Claude Code, Copilot and OpenCode
-- Finish suggests the measured time and books the value you choose
-- A Spent / estimate column on the Sprint page, rolled up to parents
-- Optional write-back to Completed and Remaining Work, per project
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### Azure DevOps
-
-- Home: your tasks, PRs to review, your PRs and your sprints, across organizations
-- A **Project** page per project: sprint, brains, recent work and a graph of its repositories
-- The Sprint page in backlog order, any team's sprint, with real work item icons and state colours
-- Draft pull requests with an AI-written summary, styled by the repo's `.shellie-pr.md`
-- Several organizations and projects at once, each repo linked to its own
-
-</td>
-<td valign="top">
-
-### Second brain
-
-- A local git wiki an agent keeps from your documents and the project's Azure DevOps wiki
-- PDF, Word, PowerPoint, Excel, draw.io, XML, transcripts and pictures, with a secret scan at the door
-- Read it as a book, ask it questions, and settle the contradictions it finds
-- Long reads that explain the project, a reading list for your sprint, and letters when things change
-- Every task's agents get read access; Finish can save what the task taught
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### Review and docs
-
-- **Changes**: all changes, uncommitted or per commit, in the Monaco diff editor
-- Line comments that follow the code and can be sent to an agent
-- **Docs**: the Markdown your agents wrote, rendered with Mermaid and code highlighting
-- HTML files open in a tab of the task; open the repo in VS Code or Visual Studio
-
-</td>
-<td valign="top">
-
-### Secrets kept from agents
-
-- Each repo's secrets kept encrypted on your machine, per environment
-- Env files and the dev server get them; Claude Code, Copilot and OpenCode never do
-- Agents run the dev server through `shellie run <name>` and see masked output; tests run in the agent's own shell
-- UAT and Production ask first, show a coloured band and time out
-
-</td>
-</tr>
-</table>
-
-Shellie follows the system's light or dark theme by default, and so do its terminals and Claude Code; Settings ›
-Appearance can pin it to Light or Dark.
-
-## A brain per project
-
-A brain is a local git folder per Azure DevOps project, kept by an agent as a wiki: raw sources in `sources/`, the
-pages it writes in `wiki/`, and an index Shellie rebuilds from the pages. It never writes to Azure DevOps.
+Drop in the statement of work, the meeting transcript, the slide deck, the mail in which the customer decided. An agent
+turns them into a linked wiki with sources, and every task's Claude Code and OpenCode can read it.
 
 <p align="center">
-  <img src="docs/screenshots/brain-book.png" alt="A brain's front page: the contents of the book beside a graph of how the pages link" width="960" />
+  <img src="docs/screenshots/brain.jpg" alt="A brain's home: the project's repositories in the middle, every page a star around them, grouped in named chapters, with a box to ask a question" width="100%" />
 </p>
 
-- **Feed it.** Drop files on **Brain › Add**, or write in its Markdown editor: PDF (text, pictures and drawn pages),
-  Word, PowerPoint (slides, notes, SmartArt, charts), Excel, draw.io diagrams, XML, VTT transcripts, Markdown and
-  text. Add a note for the agent and pick the model for this add. The project's Azure DevOps wiki is mirrored once a
-  day. A file that looks like it holds a key, token or password is refused at the door.
-- **Let it work.** Each add is captured into pages, then linted for contradictions. Pick Claude Code (Haiku, Sonnet or
-  Opus) or OpenCode per brain; a daily token cap pauses the queue. **Activity** shows what ran, what waits for you and
-  what changed. **Health** lists broken links, stale pages, uncaptured sources and pictures the agent did not get to.
-- **Read it.** The brain arranges itself into a book with chapters, with a graph of how pages link, search
-  (⌘K / Ctrl+K), dots on what changed since your last visit, and **Mark verified** on pages you checked.
-- **Ask it.** The Ask box answers from the pages, lists its sources and says when it rests on unverified pages.
-- **Settle what disagrees.** When two sources contradict each other, **Settle** shows both claims side by side.
-  You pick one, both or neither, or park it with a question to send someone, and the decision becomes a page.
+- **Feed it anything.** PDF, Word, PowerPoint, Excel, Outlook mail, draw.io, transcripts, pictures, your wiki and the
+  facts of your Azure environments. Files that look like they hold a password or key are refused at the door.
+- **Ask it anything.** Answers come with their sources, and say when they rest on pages nobody has checked.
+- **It argues with itself.** When two sources disagree, Shellie shows both claims side by side and you decide once.
+- **It reads like a book.** Chapters in order, long reads that explain a topic, and a letter when something you read
+  has changed. Host the small [Shellie Reader](reader) and they are on your phone too, encrypted end to end.
+- **Share it with one link.** A new colleague pastes the link, signs in once, and gets the project: its connection, its
+  brain and its repositories.
+
+A brain is a plain git folder of Markdown. It is yours, on your machine, and readable without Shellie.
+
+## Bots with one small job each
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/brain-add.png" alt="Brain Add view: the composer with attached files and the Activity list" /><br /><b>Add</b>: Markdown with a live preview, files with their type, a note for the agent and the model to capture with.</td>
-<td width="50%" valign="top"><img src="docs/screenshots/brain-settle.png" alt="Settle view: two contradicting claims side by side with the agent's read and the choices" /><br /><b>Settle</b>: one contradiction at a time, both claims, the agent's read, and your decision.</td>
+<td align="center" width="16%"><img src="assets/bots/octopus.png" width="84" alt="" /><br /><b>Triage</b><br /><sub>sizes each new work item and says what is missing</sub></td>
+<td align="center" width="16%"><img src="assets/bots/crab.png" width="84" alt="" /><br /><b>PR reviewer</b><br /><sub>points at the lines a person should look at</sub></td>
+<td align="center" width="16%"><img src="assets/bots/shrimp.png" width="84" alt="" /><br /><b>CI fixer</b><br /><sub>fixes a failed build and waits for your push</sub></td>
+<td align="center" width="16%"><img src="assets/bots/snail.png" width="84" alt="" /><br /><b>Brain keeper</b><br /><sub>proposes what the brain should learn from closed work</sub></td>
+<td align="center" width="16%"><img src="assets/bots/puffer.png" width="84" alt="" /><br /><b>Scope guard</b><br /><sub>says when a request falls outside the project</sub></td>
+<td align="center" width="16%"><img src="assets/bots/seahorse.png" width="84" alt="" /><br /><b>Wiki keeper</b><br /><sub>corrects the page a merge made untrue</sub></td>
 </tr>
 </table>
 
-### Long reads, the reading list and your phone
-
-The brain also writes **long reads**: essays of one book chapter or a topic you ask for, with linked claims, a
-question before you read on, and what the writer was missing. When the pages beneath an essay change, it is marked out
-of date; updating it writes a **letter**: what you read, what holds now and why it changed.
-
 <p align="center">
-  <img src="docs/screenshots/brain-reading.png" alt="Brain Read view: the reading list with long reads for this sprint's work, changes since you read them and foundations" width="960" />
+  <img src="docs/screenshots/bots.png" alt="The Bots page: a change to the brain waiting for a yes or no, and the project's bots with their runs and cost" width="100%" />
 </p>
 
-- **Brain › Read › Long reads** is a reading list: what matters for your work this sprint (matched to your work items),
-  what changed since you read it, the foundations in book order, and the letters.
-- Home's **Reading** band, a dot on the brain and **Before you start** on a task point at what to read, only when
-  something happened. **Settings › User › Appearance › Reading nudges** turns them off.
-- **Shellie Reader** puts long reads and letters on your phone, encrypted end to end, readable offline, with read marks
-  synced both ways. It is a small self-hosted server and site in `reader/`: connect in **Settings › Phone** and scan the
-  QR code; each brain chooses whether to send.
+They run on your own computer, on the agent and model you choose, and you see what each one did and cost. Every
+colleague allows a bot before it runs in their name, a new one can practise before it goes live, and none of them can
+merge. Need another? **Say what it should do** and Shellie drafts it.
 
-### Brains and tasks
+## Dreams that make your agents better
 
-A task in a project with a brain gets a **Brain context** setup step: `task.md` gets the start of the brain's index,
-Claude Code gets read access with `--add-dir`, and OpenCode the same through its config, with edits denied. The task's
-**Brain** tab has Ask, search, the pages that match the task and a drop zone. At Finish you can capture `task.md` into
-the brain and save what the task taught as lesson pages, from the task's own agent sessions.
+You told the agent "cents, not euros" on Monday. And again on Thursday. While your machine is idle, Shellie reads back
+over past sessions and proposes the rule or skill that would have saved you the trouble, **with your own words as
+the evidence**. Keep it, drop it or ask for a change, and it becomes a pull request. Dreams are off until you switch
+them on, and run on the OpenCode model and within the daily limit you set.
 
-## Getting started
+<p align="center">
+  <img src="docs/screenshots/dream.png" alt="A dream's result: a proposed rule that money is always in cents, two quotes it comes from, and the file it adds" width="100%" />
+</p>
 
-### Install
+## A bill you can explain
 
-| Platform | How |
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/screenshots/usage.png" alt="One task's cost per model, its time, tokens and sessions" /><br /><b>Per task:</b> cost per model, your time against the agents', every session.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/cost.png" alt="The cost report per customer with person hours and agent hours" /><br /><b>Per customer:</b> a report by project, work item or task, ready to export.</td>
+</tr>
+</table>
+
+- Every Claude Code, Copilot CLI and OpenCode request becomes a priced record in euros, on the task that made it.
+- People's tasks, bots, dreams and the brain are counted apart, with person hours and agent hours beside the cost.
+- Set a monthly Claude or Copilot budget and see today's allowance and the forecast.
+- Mark a task as not billable. Export to CSV. Or connect your company's own cost server.
+- Prices come from one built-in table, so everyone on the team gets the same number.
+
+## Get started in five minutes
+
+| | |
 | --- | --- |
-| **Windows** | Download [`Shellie-Setup.exe`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) and run it. The installer is signed: Windows shows **Hoebeke, Dries** as the publisher. Shellie updates itself after that. |
-| **macOS** (Apple Silicon) | Open [`Shellie.dmg`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg) and drag Shellie to Applications. The build is signed and notarized, and updates itself from Applications ([docs/macos-release.md](docs/macos-release.md)). |
+| **Windows** | Run [`Shellie-Setup.exe`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie-Setup.exe) |
+| **macOS** (Apple Silicon) | Open [`Shellie.dmg`](https://github.com/UnreliableWitness/Shellie/releases/latest/download/Shellie.dmg) and drag Shellie to Applications |
 
-> [!NOTE]
-> The Windows installer is signed since v1.183.0 (2026-12-12). SmartScreen may still warn for a while, because it also
-> counts how many people have installed a new publisher's app. Check that the publisher is **Hoebeke, Dries**, then
-> choose **More info → Run anyway**.
+You need git and at least one agent: Claude Code, GitHub Copilot CLI or OpenCode, with your own subscription or key.
+**Get started** in the app checks what your computer has, then walks you through the rest:
 
-After an update, Home shows **What's new**: the changes in each release since you last looked.
+1. **Connect your project**: Azure DevOps with a personal access token, or GitHub with a sign-in.
+2. **Add a repository**: any folder with a clone.
+3. **Press Start** on a work item. Give the project a brain when you are ready.
 
-### First run
+Does your team use Shellie already? Choose **Join your team's project** and paste their link.
 
-On a fresh install Shellie opens a **Get started** page with four steps: check which agents (Claude Code, Copilot CLI,
-OpenCode) are on this machine and pick the terminals new tasks open; connect Azure DevOps (organization, token,
-projects); add your first repository; and, optionally, create a brain for the project on Claude Code or OpenCode.
-Every step can be skipped and finished later from Settings. **Skip for now** hides the page, and Settings › About ›
-Get started opens it again. Until you skip, a Get started band on Home lists the steps you haven't finished.
+<details>
+<summary><b>Windows SmartScreen warns about the installer</b></summary>
 
-### Connect Azure DevOps
+The installer is signed, but SmartScreen also counts how many people have installed a new publisher's app. Check that the
+publisher is **Hoebeke, Dries**, then choose **More info → Run anyway**.
 
-1. Create a personal access token with **Work Items (Read & write)**, **Code (Read & write)**, **Project and
-   Team (Read)** and, for a brain, **Wiki (Read)**.
-2. In Shellie, open **Settings › User › Projects** and choose **Add project…** with your organization URL and the
-   token. Tokens are encrypted with the operating system's secure storage and never leave your machine except to Azure
-   DevOps. Every project you tick gets its own Project page.
-3. Add a repo in **Settings › Repository** with **Add folder…** and pick its project.
-4. Open the Sprint page and press **Start** on a work item.
+</details>
 
-### Settings
+<details>
+<summary><b>What the Azure DevOps token needs</b></summary>
 
-<p align="center">
-  <img src="docs/screenshots/settings.png" alt="Settings in the Repository scope: base branch and branch pattern from .shellie.yml, setup commands and agent packages" width="960" />
-</p>
+**Work Items (Read & write)**, **Code (Read & write)**, **Project and Team (Read)** and, for a brain, **Wiki (Read)**.
+The Wiki keeper bot needs **Wiki (Read & write)**. Tokens are encrypted with the operating system's secure storage and
+go nowhere but to Azure DevOps.
 
-Settings is one searchable page (⌘F / Ctrl+F) with three scopes. **User** holds what is yours: projects, agents and
-terminals, budgets, the cost server, your phone and appearance. **Project** holds a project's connection, what happens
-to work items on start, time write-back and its brains. **Repository** holds everything about one repo, from secrets
-and env files to setup, agents, run commands and the Changes view. A blue bar marks a value that differs from its
-default, and every row says where its value comes from.
+</details>
 
-## Configure a repo with `.shellie.yml`
+<details>
+<summary><b>Set up a repository with <code>.shellie.yml</code></b></summary>
 
 Every key is optional. Without the file, Shellie branches from the repo's default branch and runs `npm ci` when the
 repo has a `package-lock.json`. Values you change in **Settings › Repository** are kept on your machine and win over
@@ -329,35 +211,20 @@ review:
 Two more files at the repo root are read when present: `apm.yml` (its `targets:` limit which harnesses get agent
 packages) and `.shellie-pr.md` (a style guide for the pull request summary).
 
-## How cost is counted
+</details>
 
-```mermaid
-flowchart LR
-    CC["Claude Code<br/>transcripts · OTLP"] --> L["Cost ledger<br/>one priced record per request"]
-    OC["OpenCode<br/>any provider"] --> L
-    CP["Copilot CLI"] --> L
-    L --> P["Official rate table<br/>USD → EUR"]
-    P --> U["Usage tab · Done page · CSV"]
-    P --> B["Claude and Copilot budgets"]
-    P -. "opt-in" .-> S["Company cost server"]
-```
+## Your code, your keys, your machine
 
-- Each agent terminal is started with `OTEL_RESOURCE_ATTRIBUTES=shellie.task.id=<id>`, and the ledger reads Claude
-  Code's transcripts, OpenCode's database and Copilot CLI's traces, so every request lands on the right task and work
-  item. Requests outside a task are kept too, attributed to their repo or to nobody.
-- Prices come from a built-in table of official list prices and a fixed USD to EUR rate, so every teammate gets
-  identical numbers. A task can be marked not billable; a brain's own usage never is billable.
-- **Settings › User › Cost server** (off by default) sends the records to your company's cost server in the
-  background, for invoicing. Prompts, responses, code, paths and terminal output are never sent; the work item title
-  and type are. Budgets set on the server show up in Shellie.
+- **No Shellie account.** The app runs on your computer and talks to your tracker with your own sign-in. Agents run
+  on your own subscriptions.
+- **Secrets stay out of the agents' environment.** Shellie keeps each repository's secrets encrypted, per environment.
+  Your dev server gets them, and Claude Code, Copilot and OpenCode do not.
+- **Cost records hold no code.** Sending them to a cost server is off until you connect one, and then the
+  work item's title and type go along, but never prompts, responses, code or paths.
+- **Open source, MIT.** Read it, build it, change it.
 
-<p align="center"><img src="docs/screenshots/budget.png" alt="Claude budget band: spend this month against the budget, today's allowance, forecast and daily bars per model" width="820" /></p>
-
-The **Claude budget** on Home counts every Claude Code session on the machine, in Shellie or outside it (hatched),
-against a monthly budget, with what is left for today and a forecast for the month. A **Copilot budget** does the
-same for Copilot.
-
-## Secrets
+<details>
+<summary><b>How secrets work, and what they do not protect against</b></summary>
 
 **Settings › User › Secrets** and **Settings › Repository › Secrets & env** keep each repo's secrets encrypted on your
 machine (Electron `safeStorage`), one value per environment: Development, Test, UAT and Production. Shellie finds
@@ -374,7 +241,10 @@ the tab for Production. This guards against accidents, not against an agent set 
 a named command runs, which is why UAT and Production runs show the resolved script before you approve them. Nothing
 changes for a repo until you import something.
 
-## Privacy
+</details>
+
+<details>
+<summary><b>What anonymous usage data is collected, and how to turn it off</b></summary>
 
 Shellie sends anonymous usage events and errors to Azure Application Insights to find bugs. Paths and repo, task, work
 item and organization names are scrubbed first, and local builds send nothing. Turn it off in **Settings ›
@@ -382,7 +252,19 @@ Appearance** or with `SHELLIE_TELEMETRY=0`. Everything collected is listed in [d
 Crash dumps stay on your machine, under `Crashpad` in Shellie's data folder; they can hold secrets, so look before you
 share one.
 
-## Development
+</details>
+
+## Built by its own agents
+
+Shellie's issues are triaged, implemented, reviewed, fixed and merged by agents on GitHub Actions
+([how that works](docs/agents.md)), and new versions ship up to twice a day. Every change has a note that says what it
+does, what was checked and what was not: [docs/changes](docs/changes).
+
+**Found a bug or miss something?** [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose). If Shellie saves you a stash today,
+[give it a star](https://github.com/UnreliableWitness/Shellie) so others find it.
+
+<details>
+<summary><b>Build it yourself</b></summary>
 
 ```bash
 git clone https://github.com/UnreliableWitness/Shellie.git
@@ -414,6 +296,10 @@ releases at once; merges that only touch docs, tests or tooling make no version.
 designs and plans live in [docs/superpowers/specs](docs/superpowers/specs) and
 [docs/superpowers/plans](docs/superpowers/plans).
 
-## License
+</details>
 
-[MIT](LICENSE)
+<div align="center">
+
+[**Download Shellie**](https://github.com/UnreliableWitness/Shellie/releases/latest) · [MIT license](LICENSE)
+
+</div>
