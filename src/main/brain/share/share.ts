@@ -266,7 +266,7 @@ export async function shareBrain(
     );
   if (own && parseAzureReposRemote(own.remoteUrl))
     throw new Error(
-      'For a repo in Azure DevOps, choose the customer project or the company brain home instead',
+      'For a repo in Azure DevOps, choose "With the project" or "Company brain home" instead',
     );
   // As GitHub will name it: the name said back to the person must be the repo's.
   const repoName = own

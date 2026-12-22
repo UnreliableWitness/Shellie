@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   AccessGiven,
   AccessList,
@@ -106,9 +106,15 @@ function Person({
 export function ShareAccess({
   brainId,
   onDone,
+  onGiving,
 }: {
   brainId: string;
   onDone: () => void;
+  /**
+   * Told while access is being given, which nothing can stop: what is around must not close this until each has said
+   * how it went. A stable function.
+   */
+  onGiving: (giving: boolean) => void;
 }) {
   const [list, setList] = useState<AccessList | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
@@ -120,6 +126,12 @@ export function ShareAccess({
   /** Counts up to read the list again. */
   const [asked, setAsked] = useState(0);
   const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    onGiving(busy);
+    return () => onGiving(false);
+  }, [busy, onGiving]);
 
   useEffect(() => {
     let live = true;
@@ -153,6 +165,8 @@ export function ShareAccess({
   );
 
   const give = async () => {
+    // The pressed button is off until this ends: the focus would be lost.
+    heading.current?.focus();
     setBusy(true);
     setError(null);
     try {
@@ -178,7 +192,9 @@ export function ShareAccess({
 
   return (
     <section className="share-access" aria-labelledby={title}>
-      <h3 id={title}>Who can use this brain</h3>
+      <h3 id={title} ref={heading} tabIndex={-1}>
+        Who can use this brain
+      </h3>
       {!list && !error && <BusyBar text="Looking at who is on the project…" />}
       {list?.status === 'noRepos' && (
         <p className="small">
@@ -244,6 +260,7 @@ export function ShareAccess({
           {error}
         </p>
       )}
+      {busy && <BusyBar text="Giving access…" />}
       <div className="share-row">
         {rows.length > 0 && (
           <button
@@ -252,21 +269,28 @@ export function ShareAccess({
             disabled={busy || ticked.size === 0}
             onClick={() => void give()}
           >
-            {busy
-              ? 'Giving access…'
-              : `${again ? 'Try again for' : 'Give access to'} ${ticked.size}`}
+            {again ? 'Try again for' : 'Give access to'} {ticked.size}
           </button>
         )}
         {!list && error && (
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => setAsked((n) => n + 1)}
+            onClick={() => {
+              // This button goes.
+              heading.current?.focus();
+              setAsked((n) => n + 1);
+            }}
           >
             Try again
           </button>
         )}
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onDone}>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={busy}
+          onClick={onDone}
+        >
           {gaveSome ? 'Close' : 'Not now'}
         </button>
       </div>

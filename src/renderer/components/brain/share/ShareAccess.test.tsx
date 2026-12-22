@@ -1,7 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { AccessList, AccessRow } from '../../../../shared/brainShare';
+import type {
+  AccessGiven,
+  AccessList,
+  AccessRow,
+} from '../../../../shared/brainShare';
 import {
   installFakeApi,
   type FakeHandlers,
@@ -27,7 +31,7 @@ const list = (rows: AccessRow[], partial = false): AccessList => ({
 const open = (over: FakeHandlers) => {
   const onDone = vi.fn();
   const a = installFakeApi(over);
-  render(<ShareAccess brainId="b1" onDone={onDone} />);
+  render(<ShareAccess brainId="b1" onDone={onDone} onGiving={vi.fn()} />);
   const given = () =>
     a.calls.filter((c) => c.channel === 'brain:giveAccess').map((c) => c.args);
   return { a, onDone, given };
@@ -108,6 +112,9 @@ describe('ShareAccess', () => {
     await userEvent.click(button('Give access to 3'));
     expect(await line('anna').findByText('Access given')).toBeInTheDocument();
     expect(line('bert').getByText('Invitation sent')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Who can use this brain' }),
+    ).toHaveFocus();
     const said = line('cleo').getByText('GitHub said no.');
     expect(said.closest('[aria-live="polite"]')).not.toBeNull();
     expect(await box(/^anna/)).toBeDisabled();
@@ -121,6 +128,28 @@ describe('ShareAccess', () => {
     expect(button('Give access to 0')).toBeDisabled();
     await userEvent.click(button('Close'));
     expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('while it gives access it says so, and cannot be ended', async () => {
+    let end: (r: AccessGiven[]) => void = () => undefined;
+    const { onDone } = open({
+      'brain:access': () => list([row('anna')]),
+      'brain:giveAccess': () => new Promise<AccessGiven[]>((r) => (end = r)),
+    });
+    await box(/^anna/);
+    await userEvent.click(button('Give access to 1'));
+    expect(screen.getByText('Giving access…')).toBeInTheDocument();
+    // The pressed button cannot hold the focus now.
+    expect(
+      screen.getByRole('heading', { name: 'Who can use this brain' }),
+    ).toHaveFocus();
+    expect(button('Not now')).toBeDisabled();
+    await userEvent.click(button('Not now'));
+    expect(onDone).not.toHaveBeenCalled();
+    await act(async () => end([{ id: 'user:anna', ok: true, invited: false }]));
+    expect(line('anna').getByText('Access given')).toBeInTheDocument();
+    expect(screen.queryByText('Giving access…')).toBeNull();
+    expect(button('Close')).toBeEnabled();
   });
 
   it('a call that fails as a whole keeps the ticks and says why', async () => {
@@ -202,6 +231,10 @@ describe('ShareAccess', () => {
       'GitHub cannot be reached.',
     );
     await userEvent.click(button('Try again'));
+    // That button is gone.
+    expect(
+      screen.getByRole('heading', { name: 'Who can use this brain' }),
+    ).toHaveFocus();
     expect(await box(/^anna/)).toBeChecked();
     expect(screen.queryByRole('alert')).toBeNull();
   });

@@ -124,6 +124,8 @@ describe('the git guide', () => {
     expect(
       await screen.findByRole('button', { name: 'Continue' }),
     ).toBeInTheDocument();
+    // Continue does not wait for the check: it can be there first.
+    await screen.findByText('Git could not be checked');
     expect(step(/Git could not be checked/)).not.toHaveTextContent('(Done)');
     expect(screen.queryByText('Git is installed')).toBeNull();
   });
@@ -432,5 +434,77 @@ describe('sharing with a GitHub project', () => {
     );
     expect(screen.getByLabelText('Join link')).toBeInTheDocument();
     expect(screen.queryByText('Who can use this brain')).toBeNull();
+  });
+
+  it('the card cannot be closed while access is being given', async () => {
+    let end: () => void = () => undefined;
+    open({
+      'brain:share': () => ({ status: 'shared', joinLink: 'shellie://join?x' }),
+      'brain:access': () => ({
+        status: 'ok',
+        rows: [
+          {
+            id: 'user:anna',
+            kind: 'person',
+            name: 'anna',
+            writes: ['shop'],
+            reads: [],
+            has: null,
+          },
+        ],
+        partial: false,
+        pageUrl: 'https://github.com/acme/brain/settings/access',
+      }),
+      'brain:giveAccess': (_, ids) =>
+        new Promise((r) => {
+          end = () => r(ids.map((id) => ({ id, ok: true, invited: false })));
+        }),
+    });
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    const give = await screen.findByRole('button', {
+      name: 'Give access to 1',
+    });
+    const done = screen.getByRole('button', { name: 'Done' });
+    expect(done).toBeEnabled();
+    await userEvent.click(give);
+    expect(done).toBeDisabled();
+    await act(async () => end());
+    expect(screen.getByText('Access given')).toBeInTheDocument();
+    expect(done).toBeEnabled();
+  });
+
+  it('asks who can read it once, and still knows after another place was looked at', async () => {
+    const a = open({ 'brain:readers': () => ({ everyone: 'acme' }) });
+    const line = 'Everyone in acme can read it.';
+    await screen.findByText(line);
+    await userEvent.click(
+      screen.getByRole('radio', { name: 'Somewhere else' }),
+    );
+    expect(screen.queryByText(line)).toBeNull();
+    await userEvent.click(
+      screen.getByRole('radio', { name: /^With the project/ }),
+    );
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(a.calls.filter((c) => c.channel === 'brain:readers')).toHaveLength(
+      1,
+    );
+  });
+
+  it('after Use a repo someone made, the choices keep the focus when picked', async () => {
+    open({ 'brain:share': () => refused });
+    await goOn();
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }));
+    await userEvent.click(await screen.findByRole('button', useAnother));
+    expect(screen.getByLabelText('Repo address')).toHaveFocus();
+    await userEvent.click(
+      screen.getByRole('radio', { name: /^With the project/ }),
+    );
+    const other = screen.getByRole('radio', { name: 'Somewhere else' });
+    // With the keyboard, where it matters most.
+    act(() => other.focus());
+    await userEvent.keyboard(' ');
+    expect(screen.getByLabelText('Repo address')).toBeInTheDocument();
+    expect(other).toHaveFocus();
   });
 });

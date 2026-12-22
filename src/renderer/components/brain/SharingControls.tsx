@@ -149,6 +149,8 @@ export function HandOverFirst({
  */
 export function SharingControls({ brain }: { brain: BrainView }) {
   const [step, setStep] = useState<Step>(null);
+  /** Access is being given: the list stays until it shows how that went. */
+  const [giving, setGiving] = useState(false);
   const [member, setMember] = useState('');
   const [withFolder, setWithFolder] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -172,6 +174,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
   };
   const id = `keeper-${brain.id}`;
   const teams = isFolderHome(sharing);
+  const givesAccess = keeper.me && sharedOnGithub(sharing);
   return (
     <div className="small">
       <div>
@@ -198,7 +201,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={busy || !member}
+              disabled={busy || giving || !member}
               onClick={() =>
                 void run(() => api().invoke('brain:handOver', brain.id, member))
               }
@@ -207,7 +210,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
             </button>
           </>
         )}
-        {keeper.me && sharedOnGithub(sharing) && (
+        {givesAccess && (
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -229,6 +232,7 @@ export function SharingControls({ brain }: { brain: BrainView }) {
           <button
             type="button"
             className="btn btn-ghost btn-sm"
+            disabled={giving}
             onClick={() => setStep(asksHandOver(brain) ? 'ask' : 'stop')}
           >
             Stop sharing
@@ -243,8 +247,12 @@ export function SharingControls({ brain }: { brain: BrainView }) {
           </button>
         )}
       </div>
-      {step === 'access' && (
-        <ShareAccess brainId={brain.id} onDone={() => setStep(null)} />
+      {step === 'access' && givesAccess && (
+        <ShareAccess
+          brainId={brain.id}
+          onGiving={setGiving}
+          onDone={() => setStep(null)}
+        />
       )}
       {step === 'ask' && (
         <HandOverFirst

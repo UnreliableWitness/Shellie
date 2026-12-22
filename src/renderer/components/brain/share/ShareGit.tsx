@@ -55,6 +55,8 @@ export function ShareGit({
   const [placed, setPlaced] = useState(saved !== undefined);
   /** "Use a repo someone made" was pressed: the step opens at the address. */
   const [toAddress, setToAddress] = useState(false);
+  /** Access is being given: the card stays until it shows how that went. */
+  const [giving, setGiving] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -173,7 +175,11 @@ export function ShareGit({
             connection={connection}
             home={home}
             pick={pick}
-            onPick={setPick}
+            onPick={(next) => {
+              setPick(next);
+              // The person chooses again: the address does not take the focus from the choices.
+              setToAddress(false);
+            }}
             repoName={repoName}
             onRepoName={setRepoName}
             repoUrl={repoUrl}
@@ -280,6 +286,7 @@ export function ShareGit({
       {asksAccess && (
         <ShareAccess
           brainId={brain.id}
+          onGiving={setGiving}
           onDone={() => {
             sharing.endAccess();
             pressed();
@@ -288,6 +295,7 @@ export function ShareGit({
       )}
       <ShareFooter
         sharing={sharing}
+        stay={giving}
         onClose={onClose}
         onBack={onBack}
         other={onTeams && { label: 'Share through Teams instead', go: onTeams }}

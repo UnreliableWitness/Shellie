@@ -923,7 +923,9 @@ describe("shareBrain to a repo of the person's own", () => {
     await expect(share('nope')).rejects.toThrow(/Enter the repo's address/);
     await expect(
       share('https://dev.azure.com/customer/Webshop/_git/brain', deps()),
-    ).rejects.toThrow(/choose the customer project/);
+    ).rejects.toThrow(
+      /choose "With the project" or "Company brain home" instead/,
+    );
     await expect(share(path.join(root, 'nowhere.git'))).rejects.toThrow(
       /can't open acme\/brain on github.com/,
     );

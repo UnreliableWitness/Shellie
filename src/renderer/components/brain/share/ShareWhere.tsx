@@ -29,14 +29,19 @@ function githubReaders(r: BrainReaders): string {
   return 'People you give access can read it.';
 }
 
-/** Who can read a brain with a GitHub project: while that is asked, or when it fails, that it is not known. */
-function GithubReaders({ connection }: { connection: Connection }) {
+/**
+ * Who can read a brain with this GitHub project, asked once while the step is open: while that is asked, or when it
+ * fails, that it is not known. Null for no GitHub project.
+ */
+function useGithubReaders(connection: Connection | null): string | null {
+  const id = connection?.id;
   const [readers, setReaders] = useState<BrainReaders | null>(null);
   useEffect(() => {
     let live = true;
     setReaders(null);
+    if (id === undefined) return;
     api()
-      .invoke('brain:readers', connection.id)
+      .invoke('brain:readers', id)
       .then(
         (r) => live && setReaders(r),
         () => undefined,
@@ -44,11 +49,9 @@ function GithubReaders({ connection }: { connection: Connection }) {
     return () => {
       live = false;
     };
-  }, [connection.id]);
+  }, [id]);
   return (
-    <p className="small muted">
-      {githubReaders(readers ?? { unknown: ownerOf(connection) })}
-    </p>
+    connection && githubReaders(readers ?? { unknown: ownerOf(connection) })
   );
 }
 
@@ -81,6 +84,14 @@ export function ShareWhere({
   const where = whereOf(pick, home);
   const elsewhere = where !== 'customer';
   const github = !!connection && !azureOnly(connection);
+  const onProject = useGithubReaders(github ? connection : null);
+  const readers =
+    where === 'company' && home
+      ? azureReaders(home.organizationUrl, home.project)
+      : (onProject ??
+        (connection
+          ? azureReaders(connection.organizationUrl, connection.project)
+          : null));
   // Shown before the press: GitHub would change the name by itself otherwise.
   const onGithub =
     where === 'customer' && github ? githubRepoName(repoName) : null;
@@ -138,7 +149,9 @@ export function ShareWhere({
       {where !== 'repo' ? (
         <>
           <label htmlFor="share-repo">Name</label>
+          {/* The keys: a field of its own, not the other one with another name and value. */}
           <input
+            key="name"
             id="share-repo"
             className="field"
             value={repoName}
@@ -147,26 +160,14 @@ export function ShareWhere({
           {onGithub && onGithub !== repoName.trim() && (
             <p className="small">It will be called {onGithub}.</p>
           )}
-          {where === 'company' && home ? (
-            <p className="small muted">
-              {azureReaders(home.organizationUrl, home.project)}
-            </p>
-          ) : (
-            connection &&
-            (github ? (
-              <GithubReaders connection={connection} />
-            ) : (
-              <p className="small muted">
-                {azureReaders(connection.organizationUrl, connection.project)}
-              </p>
-            ))
-          )}
+          {readers && <p className="small muted">{readers}</p>}
         </>
       ) : (
         home !== undefined && (
           <>
             <label htmlFor="share-repo-url">Repo address</label>
             <input
+              key="address"
               id="share-repo-url"
               className="field mono"
               placeholder="https://github.com/acme/project-brain"

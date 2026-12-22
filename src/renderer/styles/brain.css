@@ -4279,8 +4279,12 @@ button.brain-reads-row:hover {
   list-style: none;
 }
 
-/* The Share and Join link cards sit above the view, in line with it. */
+/* The Share and Join link cards sit above the view, in line with it. One taller than the page scrolls by itself: the
+   view under it gives up its height first, and nothing else on the page scrolls. */
 .brain-share {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
   margin: 16px 32px 0;
 }
 .brain-share-where {
@@ -4325,11 +4329,16 @@ button.brain-reads-row:hover {
 .share-access p {
   margin: 0;
 }
+.share-access h3:focus {
+  outline: none;
+}
 .share-access-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 320px;
+  /* The names for a screen reader are absolute: they scroll with their row. */
+  position: relative;
+  max-height: min(320px, 35vh);
   margin: 0;
   padding: 2px;
   overflow-y: auto;
