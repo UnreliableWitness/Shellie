@@ -6,7 +6,12 @@ import {
 import type { BotPage } from '../../../shared/bots';
 import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
 import { carriesTags, hasTag } from '../../../shared/botTags';
-import { lookTriaged, readTarget, type ImplementLookDeps } from './look';
+import {
+  lookBlocked,
+  lookTriaged,
+  readTarget,
+  type ImplementLookDeps,
+} from './look';
 
 const NOW = Date.parse('2026-12-22T12:00:00Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -122,6 +127,7 @@ function setup(
     tracker,
     me: over.me === undefined ? ME : over.me,
     brain: over.brain ?? true,
+    hasTask: over.hasTask ?? (() => false),
     workRepositories:
       over.workRepositories ??
       (async () => [{ name: 'web', here: true, place: PLACE }]),
@@ -139,6 +145,7 @@ const look = (
     bot: BOT,
     skip: [],
     postedHere: new Set(),
+    pickedHere: new Set(),
     seen: new Map(),
     ...o,
   });
@@ -332,7 +339,7 @@ describe('an item a person picked', () => {
       {
         id: 7,
         type: 'Feature',
-        tags: ['triaged', 'size-l', 'risk-high'],
+        tags: ['size-l', 'risk-high'],
         assignedTo: 'bo@example.com',
       },
     ]);
@@ -343,6 +350,11 @@ describe('an item a person picked', () => {
     ['started', { state: 'Doing' }],
     ['with an open pull request', { prs: [OPEN_PR] }],
     ['already clear', { tags: [...READY, 'implementer-clear'] }],
+    ['closed', { closedDate: ago(5) }],
+    [
+      'asked and not answered',
+      { tags: ['implementer-asked'], comments: [comment(60, QUESTION)] },
+    ],
   ])('is still not taken when %s', async (_name, fake) => {
     const { d } = setup([{ id: 7, ...fake }]);
     expect(await pick(d)).toBeNull();
@@ -352,6 +364,104 @@ describe('an item a person picked', () => {
     const { d, tracker } = setup([]);
     tracker.items.forBot.mockResolvedValue(null as never);
     expect(await pick(d)).toBeNull();
+  });
+});
+
+describe('a picked item that was asked about', () => {
+  // Nothing an ordinary item would need: untriaged, large, someone else's and older than the bot.
+  const picked: Fake = {
+    id: 7,
+    type: 'Feature',
+    tags: ['size-l', 'risk-high', 'implementer-asked'],
+    assignedTo: 'bo@example.com',
+    createdDate: '2026-01-05T00:00:00Z',
+    comments: ANSWERED,
+  };
+  const pickedHere = new Set(['7']);
+
+  it('is taken once answered, on the computer that picked it', async () => {
+    const { d } = setup([picked]);
+    expect((await look(d, { pickedHere })).found).toEqual([
+      { itemId: 7, takeOver: false },
+    ]);
+  });
+
+  it('is left on a computer that did not pick it', async () => {
+    const { d } = setup([picked]);
+    expect((await look(d)).found).toEqual([]);
+  });
+
+  // Each has one thing against it: a new, ordinary bug otherwise.
+  const bug: Fake = {
+    ...picked,
+    type: 'Bug',
+    assignedTo: null,
+    createdDate: '2026-12-07T00:00:00Z',
+    tags: ASKED,
+  };
+  it.each<[string, Partial<Fake>]>([
+    ['not triaged', { tags: ['size-s', 'risk-low', 'implementer-asked'] }],
+    ['large', { tags: ['triaged', 'size-l', 'risk-low', 'implementer-asked'] }],
+    ['older than the bot', { createdDate: picked.createdDate }],
+  ])('keeps an ordinary bot from one %s', async (_name, fake) => {
+    const { d } = setup([{ ...bug, ...fake }]);
+    expect((await look(d)).found).toEqual([]);
+    expect((await look(d, { pickedHere: new Set(['8']) })).found).toEqual([]);
+  });
+
+  it('is taken over when its second look went stale', async () => {
+    const { d } = setup([
+      { ...picked, tags: [...picked.tags!, 'implementer-checking'] },
+    ]);
+    expect((await look(d, { pickedHere })).found).toEqual([
+      { itemId: 7, takeOver: true },
+    ]);
+  });
+
+  it.each<[string, Partial<Fake>]>([
+    ['closed', { closedDate: ago(5) }],
+    ['started', { state: 'Doing' }],
+    ['with an open pull request', { prs: [OPEN_PR] }],
+    ['done with', { tags: [...picked.tags!, 'implementer-check-failed'] }],
+    ['not answered', { comments: [comment(60, QUESTION)] }],
+  ])('is still left when %s', async (_name, fake) => {
+    const { d } = setup([{ ...picked, ...fake }]);
+    expect((await look(d, { pickedHere })).found).toEqual([]);
+  });
+
+  it('runs for real from a practising bot only when its questions were posted', async () => {
+    const { d } = setup([picked]);
+    const bot = { ...BOT, shadow: true };
+    expect((await look(d, { bot, pickedHere })).found).toEqual([]);
+    expect(
+      (await look(d, { bot, pickedHere, postedHere: pickedHere })).found,
+    ).toEqual([{ itemId: 7, takeOver: false, live: true }]);
+  });
+});
+
+describe('an item with a task here', () => {
+  const hasTask = (repo: string | null, id: number) =>
+    repo === null && id === 7;
+
+  it('is left, picked or not, and read again later', async () => {
+    const { d, tracker } = setup(
+      [{ id: 7 }, { id: 8, tags: ASKED, comments: ANSWERED }],
+      { hasTask: (_repo, id) => id > 0 },
+    );
+    const seen = new Map<string, number>();
+    const pickedHere = new Set(['8']);
+    expect((await look(d, { seen, pickedHere })).found).toEqual([]);
+    expect(seen.size).toBe(0);
+    expect(tracker.items.forStart).not.toHaveBeenCalled();
+    for (const asked of [false, true])
+      expect(
+        await readTarget(d, { place: PLACE, itemId: 7, repo: null, asked }),
+      ).toBeNull();
+  });
+
+  it('is named by its repository and number', async () => {
+    const { d } = setup([{ id: 7 }, { id: 8 }], { hasTask });
+    expect(ids(await look(d))).toEqual([8]);
   });
 });
 
@@ -523,9 +633,15 @@ describe('why the bot does not look', () => {
     ],
   ])('%s', async (_name, over, note) => {
     const { d, tracker } = setup([{ id: 7 }], over);
+    expect(await lookBlocked(d)).toBe(note);
     expect(await look(d)).toEqual({ found: [], note });
     expect(tracker.marks.taggedItems).not.toHaveBeenCalled();
     expect(tracker.marks.staleBotClaims).not.toHaveBeenCalled();
+  });
+
+  it('nothing stands in the way of a private project', async () => {
+    const { d } = setup([]);
+    expect(await lookBlocked(d)).toBeNull();
   });
 
   it('a visibility that cannot be read stops the look', async () => {

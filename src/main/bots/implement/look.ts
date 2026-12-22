@@ -45,6 +45,8 @@ export type ImplementLookDeps = {
   me: string | null;
   /** The project has a brain. */
   brain: boolean;
+  /** A Shellie task on this computer has the item: somebody is on it. */
+  hasTask: (repo: string | null, itemId: number) => boolean;
   /** The project's repositories with role `work`, and whether each is on this computer. */
   workRepositories: () => Promise<
     { name: string; here: boolean; place: string }[]
@@ -64,6 +66,8 @@ const DONE_WITH = [
 ];
 /** Left out by the tracker's query too, so that large and risky items do not fill what it hands back. */
 const TOO_MUCH = ['size-l', 'risk-high'];
+/** Before any item: for the look at picked items, which may be older than the bot. */
+const EVER = '1970-01-01T00:00:00Z';
 
 /**
  * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is
@@ -79,8 +83,9 @@ async function judge(
 ): Promise<Judged> {
   const has = (tag: string) => hasTag(item.tags, tag);
   if (item.closedDate !== null) return 'changed';
-  if (!has(BOT_TAGS.done) || DONE_WITH.some(has)) return 'changed';
+  if (DONE_WITH.some(has)) return 'changed';
   if (!fromPerson) {
+    if (!has(BOT_TAGS.done)) return 'changed';
     const size = sizeOf(item.tags);
     const risk = riskOf(item.tags);
     if (!TYPES.includes(item.type.trim().toLowerCase())) return 'changed';
@@ -92,6 +97,8 @@ async function judge(
     d.now() - Date.parse(item.changedDate) <= STALE_CLAIM_MS
   )
     return 'later';
+  // A task can go without anything happening to the item.
+  if (d.hasTask(item.repo, item.id)) return 'later';
 
   const key = botItemKey(place, item.repo, item.id);
   const current = await d.tracker.items.forStart(key);
@@ -125,7 +132,7 @@ export async function readTarget(
     place: string;
     itemId: number;
     repo: string | null;
-    /** A person picked it: any size, risk, type and assignee. */
+    /** A person picked it: triaged or not, any size, risk, type and assignee. */
     asked: boolean;
   },
 ): Promise<ImplementTarget | null> {
@@ -135,8 +142,13 @@ export async function readTarget(
   return typeof judged === 'string' ? null : judged;
 }
 
-/** Why the bot does not look at all, as its page says it; null when it may. */
-async function blocked(d: ImplementLookDeps): Promise<string | null> {
+/**
+ * Why the bot does not look at all, as its page says it; null when it may. The run of a picked item asks too: it
+ * must not run where the look would not.
+ */
+export async function lookBlocked(
+  d: ImplementLookDeps,
+): Promise<string | null> {
   if (!d.brain) return 'The project has no brain yet.';
   const repos = await d.workRepositories();
   const missing = repos.filter((r) => !r.here).map((r) => r.name);
@@ -172,50 +184,65 @@ export async function lookTriaged(
     /** Item keys this computer leaves alone for now. */
     skip: string[];
     postedHere: ReadonlySet<string>;
+    /** Keys of the items a person picked on this computer whose questions were posted. */
+    pickedHere: ReadonlySet<string>;
     /** Item key to the revision at which it was not eligible; kept by the caller from look to look. */
     seen: Map<string, number>;
   },
 ): Promise<{ found: (BotFound & { live?: true })[]; note?: string }> {
-  const note = await blocked(d);
+  const note = await lookBlocked(d);
   if (note) return { found: [], note };
 
   const { since } = o.bot;
-  const tagged = (all: string[], none: string[]) =>
+  const tagged = (all: string[], none: string[], createdSince: string) =>
     d.tracker.marks.taggedItems(
       o.place,
       {
-        all: [BOT_TAGS.done, ...all],
-        none: [...DONE_WITH, IMPLEMENTER_TAGS.claim, ...TOO_MUCH, ...none],
-        createdSince: since,
+        all,
+        none: [...DONE_WITH, IMPLEMENTER_TAGS.claim, ...none],
+        createdSince,
       },
       o.skip,
     );
-  // Asked for on their own, so that no number of other items can push an answered one out of the list.
-  const asked = await tagged([IMPLEMENTER_MARKS.asked], []);
-  const fresh = await tagged([], [IMPLEMENTER_MARKS.asked]);
+  const keyOf = (i: BotItem) => jobKey({ repo: i.repo, itemId: i.id });
+  const isAsked = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.asked);
+  const isPicked = (i: BotItem) => isAsked(i) && o.pickedHere.has(keyOf(i));
+  // An item picked here may be older than the bot, so the lists of those start at the beginning and are cut back.
+  const askedSince = o.pickedHere.size > 0 ? EVER : since;
+  const inReach = (i: BotItem) =>
+    isPicked(i) || Date.parse(i.createdDate) >= Date.parse(since);
+  // Asked for on their own, so that no number of other items can push an answered one out of the list. Without
+  // Triage's tags: a picked item need not have them.
+  const asked = await tagged([IMPLEMENTER_MARKS.asked], [], askedSince);
+  const fresh = await tagged(
+    [BOT_TAGS.done],
+    [IMPLEMENTER_MARKS.asked, ...TOO_MUCH],
+    since,
+  );
   // The claimed ones are left out above; those a computer left behind are asked for here.
   const stale = (
     await d.tracker.marks.staleBotClaims(
       o.place,
-      since,
+      askedSince,
       new Date(d.now() - STALE_CLAIM_MS).toISOString(),
       IMPLEMENTER_TAGS,
     )
-  ).filter((i) => !o.skip.includes(jobKey({ repo: i.repo, itemId: i.id })));
-  const isAsked = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.asked);
+  ).filter((i) => !o.skip.includes(keyOf(i)));
   const items = [
-    ...[...asked, ...stale.filter(isAsked)].sort(oldestFirst),
-    ...[...fresh, ...stale.filter((i) => !isAsked(i))].sort(bugsFirst),
+    ...[...asked, ...stale.filter(isAsked)].filter(inReach).sort(oldestFirst),
+    ...[...fresh, ...stale.filter((i) => !isAsked(i) && inReach(i))].sort(
+      bugsFirst,
+    ),
   ];
 
   const found: (BotFound & { live?: true })[] = [];
   for (const item of items) {
     if (found.length === FOUND_MAX) break;
-    const key = jobKey({ repo: item.repo, itemId: item.id });
+    const key = keyOf(item);
     if (o.seen.get(key) === item.rev) continue;
     const live = o.bot.shadow === true && isAsked(item);
     if (live && !o.postedHere.has(key)) continue;
-    const judged = await judge(d, o.place, item, false);
+    const judged = await judge(d, o.place, item, isPicked(item));
     if (judged === 'changed') o.seen.set(key, item.rev);
     if (typeof judged === 'string') continue;
     found.push({
