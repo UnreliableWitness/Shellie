@@ -335,23 +335,6 @@ export function BrainProject({
           onOpenPage={() => open(r.path)}
           onLoadAgain={loadAgainFor(r.path)}
         />
-        {!edit && r.state !== 'proposed' && (
-          <div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() =>
-                setOpened((o) => {
-                  const next = new Set(o);
-                  next.delete(r.path);
-                  return next;
-                })
-              }
-            >
-              Close
-            </button>
-          </div>
-        )}
       </>
     );
   };
@@ -362,8 +345,8 @@ export function BrainProject({
     const editing =
       fits && (opened.has(r.path) || !!edits[r.path] || r.state === 'proposed');
     const here = !!r.repoId && r.here !== 'not-here';
-    const startable =
-      r.state === 'there' && r.facts?.role === 'work' && here && !!r.repoId;
+    // Any part of the project that is on this computer: New task takes any repository.
+    const startable = r.state === 'there' && here && !!r.repoId;
     return (
       <PartDetail
         key={r.path}
@@ -371,6 +354,16 @@ export function BrainProject({
         chosen={pane === 'part' && r.path === choice}
         flag={flagOfPart(raw)}
         form={editing ? formFor(r) : null}
+        onClose={
+          editing && !edits[r.path] && r.state !== 'proposed'
+            ? () =>
+                setOpened((o) => {
+                  const next = new Set(o);
+                  next.delete(r.path);
+                  return next;
+                })
+            : undefined
+        }
         links={linksOf(shownRaw, r.path)}
         nameOf={nameOf}
         pages={pageRows && pagesAbout(pageRows, r.path)}
@@ -453,7 +446,7 @@ export function BrainProject({
                 ? '1 part. '
                 : `${count} parts that work together. `}
             Each part is a repository: a folder of code with its own history.
-            Click one to see what it does.
+            {count > 0 && ' Click one to see what it does.'}
           </p>
         </div>
         <button
@@ -506,11 +499,12 @@ export function BrainProject({
           className="brain-project-map"
           aria-label="How the parts fit together"
         >
-          {count === 0 ? (
+          {repositories.length === 0 && view.notProposed.length === 0 && (
             <p className="muted small">
               No parts yet. Add a part and Shellie proposes it here.
             </p>
-          ) : (
+          )}
+          {count > 0 && (
             <PartMap
               parts={mapParts}
               links={links}

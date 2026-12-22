@@ -60,6 +60,7 @@ export function PartDetail({
   actions,
   settings,
   onChange,
+  onClose,
   onPick,
   onOpenPage,
   onOpenOwnPage,
@@ -81,6 +82,8 @@ export function PartDetail({
   settings?: ReactNode;
   /** Opens the form; absent when there is none (a page that does not fit it). */
   onChange?: () => void;
+  /** Closes the form; absent while it holds a change or adds a found part. */
+  onClose?: () => void;
   onPick: (path: string) => void;
   onOpenPage: (path: string) => void;
   onOpenOwnPage: () => void;
@@ -90,17 +93,19 @@ export function PartDetail({
   const id = useId();
   const [allPages, setAllPages] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // The form opened or closed and took the focus with it: it goes to the form's first field, or back to Change.
+  // Change or Close took the focus with it: it goes to the form's first field, or back to Change. A form that opens
+  // by itself (an edit laid in) leaves the focus where it is.
   const section = useRef<HTMLElement>(null);
   const formShown = !!form;
   const wasShown = useRef(formShown);
+  const requested = useRef(false);
   useLayoutEffect(() => {
     if (wasShown.current === formShown) return;
     wasShown.current = formShown;
-    const at = document.activeElement;
+    const asked = requested.current;
+    requested.current = false;
     const el = section.current;
-    if (!el || !chosen || (at && at !== document.body && el.contains(at)))
-      return;
+    if (!asked || !el || !chosen) return;
     const to = formShown
       ? (el.querySelector<HTMLElement>('input, select, textarea') ??
         el.querySelector<HTMLElement>('button'))
@@ -128,7 +133,23 @@ export function PartDetail({
       data-repo-id={part.repoId}
       hidden={!chosen}
     >
-      {form ?? (
+      {/* One place for the form, so it is never mounted anew when Close comes or goes. */}
+      {form}
+      {form && onClose && (
+        <div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              requested.current = true;
+              onClose();
+            }}
+          >
+            Close
+          </button>
+        </div>
+      )}
+      {!form && (
         <>
           <div className="part-detail-head">
             <div className="part-detail-words">
@@ -146,7 +167,10 @@ export function PartDetail({
                 type="button"
                 className="btn btn-ghost btn-sm"
                 data-change
-                onClick={onChange}
+                onClick={() => {
+                  requested.current = true;
+                  onChange();
+                }}
               >
                 Change
               </button>

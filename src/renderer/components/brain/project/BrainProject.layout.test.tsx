@@ -274,11 +274,11 @@ describe('the Project screen: the map and the chosen part', () => {
     );
   });
 
-  it('starts a task on a part we work on that is here, and only there', async () => {
+  it('starts a task on any part that is on this computer, and only there', async () => {
     const t = setup(
       projectView({
         repositories: [
-          kit,
+          { ...kit, repoId: 'r-kit' },
           api,
           { ...web, here: 'not-here', repoId: undefined },
         ],
@@ -295,12 +295,125 @@ describe('the Project screen: the map and the chosen part', () => {
     });
     expect(JSON.stringify(t.fake.tracked)).toContain('project-start-task');
     expect(JSON.stringify(t.fake.tracked)).not.toMatch(/api|r-api/);
-    for (const name of ['web', 'design-kit'])
+    // A part we only look things up in is offered too.
+    const k = within(await partOf('design-kit', { change: false }));
+    await userEvent.click(
+      k.getByRole('button', { name: 'Start a task on design-kit' }),
+    );
+    expect(t.go).toHaveBeenLastCalledWith({
+      kind: 'new-task',
+      repoId: 'r-kit',
+      connectionId: 'c1',
+    });
+    // Not on this computer: nothing to start a task in.
+    expect(
+      within(await partOf('web', { change: false })).queryByRole('button', {
+        name: /^Start a task/,
+      }),
+    ).toBeNull();
+  });
+
+  it('leaves the focus on the map when a form opens by itself', async () => {
+    const API_ID = 'dev.azure.com/acme/shop/api';
+    let answer!: (v: unknown) => void;
+    const later = new Promise((r) => (answer = r));
+    useStore.setState({ go: vi.fn() });
+    installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [api] }),
+      'brain:project:suggestions': () => later as never,
+    });
+    render(
+      <BrainProject
+        brainId="b1"
+        templatesVersion={20}
+        onOpenPage={vi.fn()}
+        onUpdateSkills={vi.fn()}
+      />,
+    );
+    const card = within(await partMap()).getByRole('button', { name: 'api' });
+    card.focus();
+    // The agent's suggestion arrives and is laid into api's form, which opens with it.
+    await act(async () => {
+      answer({
+        suggestions: {
+          format: 1,
+          at: '2026-12-20T10:00:00.000Z',
+          repositories: [
+            {
+              repository: API_ID,
+              read: true,
+              role: null,
+              summary: null,
+              needs: [{ tool: 'dotnet', range: '9', reason: 'A .csproj.' }],
+              relations: [],
+            },
+          ],
+        },
+        lastPass: null,
+      });
+      await later;
+    });
+    const part = screen.getByRole('region', { name: 'Part api' });
+    await waitFor(() =>
       expect(
-        within(await partOf(name, { change: false })).queryByRole('button', {
-          name: /^Start a task/,
+        (within(part).getByLabelText('Tool 2') as HTMLInputElement).value,
+      ).toBe('dotnet'),
+    );
+    expect(document.activeElement).toBe(card);
+  });
+
+  it('says there are no parts only when there is nothing at all, not when all are left out or not proposed', async () => {
+    localStorage.clear();
+    const scratch = viewRepo({
+      name: 'scratch',
+      path: 'wiki/shellie-repo-scratch.md',
+      state: 'proposed',
+      summary: '',
+      facts: repoFacts({ address: 'https://github.com/acme/scratch.git' }),
+    });
+    const fake = installFakeApi({
+      'brain:project:get': () => projectView({ repositories: [scratch] }),
+      'brain:project:leftOut': () => ['github.com/acme/scratch'],
+    });
+    const props = {
+      brainId: 'b1',
+      templatesVersion: 20,
+      onOpenPage: vi.fn(),
+      onUpdateSkills: vi.fn(),
+    };
+    render(<BrainProject {...props} />);
+    expect(await screen.findByText('1 part left out.')).toBeTruthy();
+    expect(screen.queryByText(/No parts yet/)).toBeNull();
+    expect(screen.queryByText(/Click one to see what it does/)).toBeNull();
+    expect(fake.calls.length).toBeGreaterThan(0);
+
+    document.body.innerHTML = '';
+    installFakeApi({
+      'brain:project:get': () =>
+        projectView({
+          notProposed: [
+            {
+              folder: '/code/scratch',
+              reason: 'This folder has no git address.',
+            },
+          ],
         }),
-      ).toBeNull();
+    });
+    render(<BrainProject {...props} />);
+    expect(
+      await screen.findByRole('region', { name: 'Not proposed' }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No parts yet/)).toBeNull();
+    expect(screen.queryByText(/Click one to see what it does/)).toBeNull();
+
+    document.body.innerHTML = '';
+    installFakeApi({ 'brain:project:get': () => projectView() });
+    render(<BrainProject {...props} />);
+    expect(
+      await screen.findByText(
+        'No parts yet. Add a part and Shellie proposes it here.',
+      ),
+    ).toBeTruthy();
   });
 
   it('lists what the brain knows about the chosen part, and opens a page', async () => {
