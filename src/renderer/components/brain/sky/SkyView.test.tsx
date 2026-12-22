@@ -377,10 +377,131 @@ describe('SkyView', () => {
     );
     expect(screen.getByText('Checkout')).toHaveClass('sky-label-page');
     expect(
-      screen.getByText(scene().sky!.clusters[0].title, {
-        selector: '.sky-label',
-      }),
+      screen
+        .getByText(scene().sky!.clusters[0].title, {
+          selector: '.sky-label-name',
+        })
+        .closest('.sky-label'),
     ).toHaveClass('sky-label-chapter');
+  });
+
+  it('keeps the cards in place while the middle only wobbles inside a pixel', async () => {
+    await show();
+    const group = screen.getByRole('group', {
+      name: 'The parts of the project',
+    });
+    const frame = (x: number, y: number) =>
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [],
+          labels: [],
+          size: SIZE,
+          middle: { x, y },
+        }),
+      );
+    frame(300.5, 200.5);
+    const at = [group.style.left, group.style.top];
+    // A window of an odd size puts the middle on half a pixel: the turning camera's rounding lands either side.
+    for (const d of [-1e-6, 1e-6, -1e-6, 1e-6]) {
+      frame(300.5 + d, 200.5 - d);
+      expect([group.style.left, group.style.top]).toEqual(at);
+    }
+    // A real move is followed.
+    frame(320, 240);
+    expect([group.style.left, group.style.top]).toEqual(['320px', '240px']);
+  });
+
+  it('names a chapter outside its stars, away from the middle, with its pages counted', async () => {
+    await show();
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: [{ x: 500, y: 200, r: 30 }],
+        labels: [
+          {
+            kind: 'chapter',
+            index: 0,
+            x: 530,
+            y: 200,
+            alpha: 1,
+            up: false,
+            side: 'right',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 200 },
+      }),
+    );
+    const label = screen
+      .getByText(scene().sky!.clusters[0].title, {
+        selector: '.sky-label-name',
+      })
+      .closest('.sky-label') as HTMLElement;
+    expect(label.querySelector('.sky-label-sub')!.textContent).toBe('2 pages');
+    // Just right of its edge, 6 px past it.
+    expect(label.style.transform).toMatch(/^translate\(536px, /);
+  });
+
+  it('draws a thread from a pointed-at part to each chapter its pages are in, and says how many', async () => {
+    await show();
+    const frame = () =>
+      act(() =>
+        scene().handlers.onFrame({
+          clusters: [{ x: 500, y: 120, r: 30 }],
+          labels: [
+            {
+              kind: 'chapter',
+              index: 0,
+              x: 500,
+              y: 90,
+              alpha: 1,
+              up: true,
+              side: 'up',
+            },
+          ],
+          size: SIZE,
+          middle: { x: 300, y: 300 },
+        }),
+      );
+    frame();
+    const threads = () => [...document.querySelectorAll('.sky-threads path')];
+    expect(threads()).toHaveLength(0);
+    await userEvent.hover(card('web, we work on it'));
+    frame();
+    expect(threads()).toHaveLength(1);
+    expect(threads()[0].getAttribute('d')).toMatch(/^M[\d.-]+ [\d.-]+ Q/);
+    expect(Number(threads()[0].getAttribute('stroke-width'))).toBeCloseTo(1.8);
+    expect(document.querySelector('.sky-label-sub')!.textContent).toBe(
+      '2 pages · 1 about web',
+    );
+    await userEvent.unhover(card('web, we work on it'));
+    frame();
+    expect(threads()).toHaveLength(0);
+  });
+
+  it('fades the name of a chapter the pointed-at part is not in', async () => {
+    await show();
+    await userEvent.hover(card('api, we work on it'));
+    act(() =>
+      scene().handlers.onFrame({
+        clusters: [{ x: 500, y: 120, r: 30 }],
+        labels: [
+          {
+            kind: 'chapter',
+            index: 0,
+            x: 500,
+            y: 90,
+            alpha: 1,
+            up: true,
+            side: 'up',
+          },
+        ],
+        size: SIZE,
+        middle: { x: 300, y: 300 },
+      }),
+    );
+    const label = document.querySelector('.sky-label-chapter') as HTMLElement;
+    expect(Number(label.style.opacity)).toBeLessThan(0.5);
+    expect(document.querySelectorAll('.sky-threads path')).toHaveLength(0);
   });
 
   it('says on the cards only what tells them apart, and the whole name elsewhere', async () => {

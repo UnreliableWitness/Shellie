@@ -48,6 +48,11 @@ export type SkyLabel = {
   y: number;
   alpha: number;
   up: boolean;
+  /**
+   * Around parts, which side of its stars a chapter's name stands on, away from the middle; `x`, `y` are then that
+   * edge of its stars. Without it the name is above (`up`) or below the edge.
+   */
+  side?: 'up' | 'down' | 'left' | 'right';
 };
 
 export type SkyHandlers = {
@@ -1132,7 +1137,7 @@ export class SkyScene {
     this.renderer.render(this.scene, this.camera);
     const middle = this.project(0, 0, 0);
     this.handlers.onFrame({
-      labels: this.labels(middle?.[1] ?? 0),
+      labels: this.labels(middle ?? [this.width / 2, this.height / 2]),
       size: { w: this.width, h: this.height },
       middle: middle && { x: middle[0], y: middle[1] },
       clusters: this.clustersOnScreen(),
@@ -1159,7 +1164,7 @@ export class SkyScene {
    * The names to lay over this frame: chapters from far, pages once something is in focus. The most important come
    * first, as they are the first to get a place: the page in focus, the ones it goes with, then the nearest chapters.
    */
-  private labels(middleY: number): SkyLabel[] {
+  private labels([middleX, middleY]: [number, number]): SkyLabel[] {
     const { stars, clusters, parts } = this.sky;
     const { hovered, matches } = this.focus;
     const out: SkyLabel[] = [];
@@ -1214,24 +1219,54 @@ export class SkyScene {
       .forEach(({ c, index }) => {
         const centre = this.project(c.x, c.y, c.z);
         if (!centre || !this.inView(centre)) return;
-        // Around parts a near chapter has its name below, away from the cards; without them it is always above.
-        const up = parts.length === 0 || centre[1] < middleY - 20;
         // The edge of its stars as seen from here: along the camera's own up.
-        const rim = c.r * (up ? 0.95 : -0.95);
-        const edge = this.project(
+        const rim = c.r * 0.95;
+        const top = this.project(
           c.x + m[4] * rim,
           c.y + m[5] * rim,
           c.z + m[6] * rim,
         );
-        if (edge)
+        if (!top) return;
+        const r = Math.hypot(top[0] - centre[0], top[1] - centre[1]);
+        if (parts.length > 0) {
+          // Around parts the name stands outside its stars, on the side away from the cards.
+          const dx = centre[0] - middleX;
+          const dy = centre[1] - middleY;
+          const side =
+            Math.abs(dx) >= Math.abs(dy) * 0.6
+              ? dx > 0
+                ? 'right'
+                : 'left'
+              : dy < 0
+                ? 'up'
+                : 'down';
+          const [ex, ey] =
+            side === 'right'
+              ? [r, 0]
+              : side === 'left'
+                ? [-r, 0]
+                : side === 'up'
+                  ? [0, -r]
+                  : [0, r];
           out.push({
             kind: 'chapter',
             index,
-            x: edge[0],
-            y: edge[1],
-            alpha: up && parts.length > 0 ? alpha * 0.75 : alpha,
-            up,
+            x: centre[0] + ex,
+            y: centre[1] + ey,
+            alpha,
+            up: dy < 0,
+            side,
           });
+          return;
+        }
+        out.push({
+          kind: 'chapter',
+          index,
+          x: top[0],
+          y: top[1],
+          alpha,
+          up: true,
+        });
       });
     return out;
   }

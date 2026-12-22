@@ -21,9 +21,15 @@
   white-space: nowrap;
   will-change: transform, opacity;
 }
-/* A chapter's name; the page's own colour around the letters keeps it readable over a line. */
+/* A chapter's name, on up to two lines, and its pages under it; the page's own colour around the letters keeps it
+   readable over a line. */
 .sky-label-chapter {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: 170px;
   padding: 0 6px;
+  white-space: normal;
   font-size: 14px;
   line-height: 18px;
   font-weight: 600;
@@ -33,6 +39,12 @@
     0 0 3px var(--sky),
     0 0 5px var(--sky),
     0 0 5px var(--sky);
+}
+.sky-label-sub {
+  color: var(--sky-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
 }
 .sky-label-page {
   padding: 1px 6px;
@@ -44,6 +56,18 @@
 .sky-label-page.is-main {
   font-size: 13px;
   font-weight: 600;
+}
+
+/* From the part in focus to the chapters its pages are in; under the cards. */
+.sky-threads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-opacity: 0.55;
 }
 
 /* Clipped and not hidden, so Tab to a card past the edge does not scroll the sky away under its names. */
