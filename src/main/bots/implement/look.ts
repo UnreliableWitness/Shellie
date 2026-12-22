@@ -1,0 +1,229 @@
+import { answerState } from '../../../shared/botImplement';
+import {
+  BOT_TAGS,
+  hasTag,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_TAGS,
+  riskOf,
+  sizeOf,
+} from '../../../shared/botTags';
+import {
+  botItemKey,
+  jobKey,
+  withRepo,
+  type BotFound,
+  type BotItem,
+} from '../../../shared/botTracker';
+import type { BotPage } from '../../../shared/bots';
+import { stateCategoryOf } from '../../../shared/workItemStart';
+import type { ItemsPart, MarksPart, ReposPart } from '../../trackers/Tracker';
+import { STALE_CLAIM_MS } from '../run/itemLock';
+
+/**
+ * Which items the Implementer takes: a triaged bug, task or issue of size S or M and no high risk that nobody
+ * started, and one it asked about once a person answered. Everything here only reads.
+ */
+export type ImplementTarget = {
+  item: BotItem;
+  stage: 'new' | 'answered';
+  /** The questions asked so far. */
+  rounds: number;
+  /** A person picked the item. */
+  fromPerson: boolean;
+};
+
+export type ImplementLookDeps = {
+  tracker: {
+    items: Pick<
+      ItemsPart,
+      'forBot' | 'forStart' | 'typeStates' | 'pullRequests' | 'comments'
+    >;
+    marks: Pick<MarksPart, 'taggedItems' | 'staleBotClaims'>;
+    repos: Pick<ReposPart, 'isPublic'>;
+  };
+  /** Who is signed in, as a work item names its assignee; null when not known. */
+  me: string | null;
+  /** The project has a brain. */
+  brain: boolean;
+  /** The project's repositories with role `work`, and whether each is on this computer. */
+  workRepositories: () => Promise<
+    { name: string; here: boolean; place: string }[]
+  >;
+  now: () => number;
+};
+
+/** The most items one look hands on. */
+const FOUND_MAX = 5;
+const TYPES = ['bug', 'task', 'issue'];
+/** The tags that end the look at an item. A claim does not, for it goes stale. */
+const DONE_WITH = [
+  IMPLEMENTER_MARKS.clear,
+  IMPLEMENTER_MARKS.working,
+  IMPLEMENTER_TAGS.done,
+  IMPLEMENTER_TAGS.failed,
+];
+/** Left out by the tracker's query too, so that large and risky items do not fill what it hands back. */
+const TOO_MUCH = ['size-l', 'risk-high'];
+
+/**
+ * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is
+ * read again at the next look.
+ */
+type Judged = ImplementTarget | 'changed' | 'later';
+
+async function judge(
+  d: ImplementLookDeps,
+  place: string,
+  item: BotItem,
+  fromPerson: boolean,
+): Promise<Judged> {
+  const has = (tag: string) => hasTag(item.tags, tag);
+  if (item.closedDate !== null) return 'changed';
+  if (!has(BOT_TAGS.done) || DONE_WITH.some(has)) return 'changed';
+  if (!fromPerson) {
+    const size = sizeOf(item.tags);
+    const risk = riskOf(item.tags);
+    if (!TYPES.includes(item.type.trim().toLowerCase())) return 'changed';
+    if (size !== 's' && size !== 'm') return 'changed';
+    if (risk !== 'low' && risk !== 'medium') return 'changed';
+  }
+  if (
+    has(IMPLEMENTER_TAGS.claim) &&
+    d.now() - Date.parse(item.changedDate) <= STALE_CLAIM_MS
+  )
+    return 'later';
+
+  const key = botItemKey(place, item.repo, item.id);
+  const current = await d.tracker.items.forStart(key);
+  const mine =
+    current.assignedTo?.trim().toLowerCase() === d.me?.trim().toLowerCase();
+  // With nobody known to be signed in it may still be mine.
+  if (!fromPerson && current.assignedTo && !mine)
+    return d.me === null ? 'later' : 'changed';
+  // Only GitHub numbers items per repository, and there a status on the board is not part of the issue.
+  const github = item.repo !== null;
+  const states = await d.tracker.items.typeStates(place, current.type);
+  if (stateCategoryOf(current.state, states, github) !== 'todo')
+    return github ? 'later' : 'changed';
+  const prs = await d.tracker.items.pullRequests(place, item.id, item.repo);
+  // An open pull request can close without anything happening to the item.
+  if (prs.some((p) => !p.merged && p.closedDate === null)) return 'later';
+
+  if (!has(IMPLEMENTER_MARKS.asked))
+    return { item, stage: 'new', rounds: 0, fromPerson };
+  const comments = await d.tracker.items.comments(key, { strict: true });
+  const { rounds, state } = answerState(comments, d.now());
+  if (state === 'settling') return 'later';
+  if (state !== 'answered') return 'changed';
+  return { item, stage: 'answered', rounds, fromPerson };
+}
+
+/** One item as the run takes it; null when it is gone or not for the bot. */
+export async function readTarget(
+  d: ImplementLookDeps,
+  o: {
+    place: string;
+    itemId: number;
+    repo: string | null;
+    /** A person picked it: any size, risk, type and assignee. */
+    asked: boolean;
+  },
+): Promise<ImplementTarget | null> {
+  const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
+  if (!item) return null;
+  const judged = await judge(d, o.place, item, o.asked);
+  return typeof judged === 'string' ? null : judged;
+}
+
+/** Why the bot does not look at all, as its page says it; null when it may. */
+async function blocked(d: ImplementLookDeps): Promise<string | null> {
+  if (!d.brain) return 'The project has no brain yet.';
+  const repos = await d.workRepositories();
+  const missing = repos.filter((r) => !r.here).map((r) => r.name);
+  if (missing.length > 0) {
+    const [are, them] = missing.length > 1 ? ['are', 'them'] : ['is', 'it'];
+    return `${missing.join(', ')} ${are} not on this computer. Fetch ${them} in the Project view.`;
+  }
+  if (repos.length === 0) return 'The project has no repository to work in.';
+  for (const r of repos) {
+    // Unknown counts as public: what follows runs commands on the word of whoever wrote the item.
+    if ((await d.tracker.repos.isPublic(r.place, r.name)) !== false)
+      return `${r.name} is public, so anyone could give this bot work. It does not run here.`;
+  }
+  return null;
+}
+
+const oldestFirst = (a: BotItem, b: BotItem) =>
+  Date.parse(a.createdDate) - Date.parse(b.createdDate);
+const bugsFirst = (a: BotItem, b: BotItem) => {
+  const bug = (i: BotItem) => (i.type.trim().toLowerCase() === 'bug' ? 0 : 1);
+  return bug(a) - bug(b) || oldestFirst(a, b);
+};
+
+/**
+ * The next items for the bot: answered ones first, then bugs, then the rest. A practising bot takes an answer only
+ * to questions this computer posted (`postedHere`), and that run is a real one (`live`).
+ */
+export async function lookTriaged(
+  d: ImplementLookDeps,
+  o: {
+    place: string;
+    bot: BotPage;
+    /** Item keys this computer leaves alone for now. */
+    skip: string[];
+    postedHere: ReadonlySet<string>;
+    /** Item key to the revision at which it was not eligible; kept by the caller from look to look. */
+    seen: Map<string, number>;
+  },
+): Promise<{ found: (BotFound & { live?: true })[]; note?: string }> {
+  const note = await blocked(d);
+  if (note) return { found: [], note };
+
+  const { since } = o.bot;
+  const tagged = (all: string[], none: string[]) =>
+    d.tracker.marks.taggedItems(
+      o.place,
+      {
+        all: [BOT_TAGS.done, ...all],
+        none: [...DONE_WITH, IMPLEMENTER_TAGS.claim, ...TOO_MUCH, ...none],
+        createdSince: since,
+      },
+      o.skip,
+    );
+  // Asked for on their own, so that no number of other items can push an answered one out of the list.
+  const asked = await tagged([IMPLEMENTER_MARKS.asked], []);
+  const fresh = await tagged([], [IMPLEMENTER_MARKS.asked]);
+  // The claimed ones are left out above; those a computer left behind are asked for here.
+  const stale = (
+    await d.tracker.marks.staleBotClaims(
+      o.place,
+      since,
+      new Date(d.now() - STALE_CLAIM_MS).toISOString(),
+      IMPLEMENTER_TAGS,
+    )
+  ).filter((i) => !o.skip.includes(jobKey({ repo: i.repo, itemId: i.id })));
+  const isAsked = (i: BotItem) => hasTag(i.tags, IMPLEMENTER_MARKS.asked);
+  const items = [
+    ...[...asked, ...stale.filter(isAsked)].sort(oldestFirst),
+    ...[...fresh, ...stale.filter((i) => !isAsked(i))].sort(bugsFirst),
+  ];
+
+  const found: (BotFound & { live?: true })[] = [];
+  for (const item of items) {
+    if (found.length === FOUND_MAX) break;
+    const key = jobKey({ repo: item.repo, itemId: item.id });
+    if (o.seen.get(key) === item.rev) continue;
+    const live = o.bot.shadow === true && isAsked(item);
+    if (live && !o.postedHere.has(key)) continue;
+    const judged = await judge(d, o.place, item, false);
+    if (judged === 'changed') o.seen.set(key, item.rev);
+    if (typeof judged === 'string') continue;
+    found.push({
+      itemId: item.id,
+      takeOver: hasTag(item.tags, IMPLEMENTER_TAGS.claim),
+      ...withRepo(item.repo),
+      ...(live ? { live: true as const } : {}),
+    });
+  }
+  return { found };
+}

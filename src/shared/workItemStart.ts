@@ -18,6 +18,18 @@ type StartPlan = {
 
 const ARROW = String.fromCharCode(0x2192);
 
+/** The category of the state an item is in. A GitHub issue not on the board reads `Open`: it has not started. */
+export function stateCategoryOf(
+  state: string,
+  states: { name: string; category: StateCategory | null }[],
+  github: boolean,
+): StateCategory | null {
+  return (
+    states.find((s) => s.name === state)?.category ??
+    (github && state === 'Open' ? 'todo' : null)
+  );
+}
+
 export function planStartUpdate(
   current: StartCurrent,
   states: { name: string; category: StateCategory | null }[],
@@ -26,10 +38,7 @@ export function planStartUpdate(
   provider: TrackerProvider,
 ): StartPlan {
   const github = provider === 'github';
-  // A GitHub issue not on the board reads `Open`: it has not started.
-  const category =
-    states.find((s) => s.name === current.state)?.category ??
-    (github && current.state === 'Open' ? 'todo' : null);
+  const category = stateCategoryOf(current.state, states, github);
   const assignTo =
     settings.assignToMe && user && !current.assignedTo ? user : null;
   let state: string | null = null;
