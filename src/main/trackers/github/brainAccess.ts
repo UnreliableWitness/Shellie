@@ -5,6 +5,7 @@ import type {
   BrainReaders,
 } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
+import { mapLimit } from '../../async';
 import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import type { GitHubOwner } from './brainRepo';
 import type { GitHubClient } from './GitHubClient';
@@ -36,6 +37,13 @@ type Found = { row: AccessRow; handle: string; present: Present };
 /** A list cut short would hide a right that is already there, and giving would lower it. */
 const MAX = 10_000;
 
+/** GitHub refuses a burst of calls; a project can have many repos. */
+const REPOS_AT_ONCE = 4;
+
+const NOT_ONE = "Not one of this project's people any more";
+const NOT_LISTED =
+  "GitHub did not list this project's people just now. Try again.";
+
 const UNREAD: Present = { has: null, writes: null };
 const NONE: Present = { has: null, writes: false };
 
@@ -47,10 +55,9 @@ export async function brainReaders(
   if (ownerKind === 'user') return { invited: true };
   try {
     // Only some people are told this; for the others it is left out of the answer.
-    const org = await client.rest<{ default_repository_permission?: string }>(
-      'GET',
-      `/orgs/${encodeURIComponent(owner)}`,
-    );
+    const org = await client.rest<{
+      default_repository_permission?: string | null;
+    }>('GET', `/orgs/${encodeURIComponent(owner)}`);
     const given = org?.default_repository_permission;
     if (!given) return { unknown: owner };
     return given === 'none' ? { invited: true } : { everyone: owner };
@@ -69,9 +76,14 @@ export async function brainAccessList(
 ): Promise<AccessList> {
   const pageUrl = `https://github.com/${encodeURIComponent(scope.owner)}/${encodeURIComponent(repo)}/settings/access`;
   const read = await readPeople(client, scope, repo, named);
-  return Array.isArray(read)
-    ? { status: 'ok', rows: read.map((f) => f.row), pageUrl }
-    : { status: read, pageUrl };
+  return typeof read === 'string'
+    ? { status: read, pageUrl }
+    : {
+        status: 'ok',
+        rows: read.found.map((f) => f.row),
+        partial: read.partial,
+        pageUrl,
+      };
 }
 
 /**
@@ -86,20 +98,24 @@ export async function giveBrainAccess(
   named: (values: string[]) => void = () => undefined,
 ): Promise<AccessGiven[]> {
   const read = await readPeople(client, scope, repo, named);
-  const people = new Map(
-    (Array.isArray(read) ? read : []).map((f) => [f.row.id, f]),
-  );
+  const listed = typeof read === 'string' ? null : read;
+  const people = new Map((listed?.found ?? []).map((f) => [f.row.id, f]));
+  // With a list that was refused, someone missing may well still be on the project.
+  const missing =
+    read === 'cannotList' || listed?.partial ? NOT_LISTED : NOT_ONE;
   const owner = encodeURIComponent(scope.owner);
   const at = `${owner}/${encodeURIComponent(repo)}`;
   const results: AccessGiven[] = [];
+  /** Why no further call is made. */
+  let stopped: string | null = null;
   for (const id of new Set(ids)) {
+    if (stopped !== null) {
+      results.push({ id, ok: false, message: stopped });
+      continue;
+    }
     const found = people.get(id);
     if (!found) {
-      results.push({
-        id,
-        ok: false,
-        message: "Not one of this project's people any more",
-      });
+      results.push({ id, ok: false, message: missing });
       continue;
     }
     const { has, writes } = found.present;
@@ -129,6 +145,12 @@ export async function giveBrainAccess(
       // An outside person is answered with their invitation; a member gets the right at once, with no body.
       results.push({ id, ok: true, invited: !!answer || has === 'invited' });
     } catch (e) {
+      // Every further call would fail the same way, and asking on makes a request limit last longer.
+      if (
+        e instanceof TrackerRateLimited ||
+        (e instanceof TrackerError && e.kind === 'unauthorized')
+      )
+        stopped = e.message;
       results.push({
         id,
         ok: false,
@@ -197,22 +219,26 @@ const present = (writes: boolean | null): Present =>
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/** A list of the brain's repo that was cut short may leave out a right that sending `push` would lower: unread. */
+const whole = <T>(list: T[] | null): T[] | null =>
+  list && list.length < MAX ? list : null;
+
 async function readPeople(
   client: Client,
   scope: Scope,
   brainRepo: string,
   named: (values: string[]) => void,
-): Promise<Found[] | 'noRepos' | 'cannotList'> {
+): Promise<{ found: Found[]; partial: boolean } | 'noRepos' | 'cannotList'> {
   // A brain's repo among the project's says who was given the brain, not who works on the project.
   const repos = (await scope.repos()).filter((r) => !sameName(r, brainRepo));
   if (repos.length === 0) return 'noRepos';
-  const lists = await Promise.all(
-    repos.map(async (name) => ({
-      name,
-      // Direct: everyone of the organization would be listed otherwise.
-      ...(await teamsAndPeople(client, scope, name, 'direct')),
-    })),
-  );
+  const lists = await mapLimit(repos, REPOS_AT_ONCE, async (name) => ({
+    name,
+    // Direct: everyone of the organization would be listed otherwise.
+    ...(await teamsAndPeople(client, scope, name, 'direct')),
+  }));
+  // A person's account has no teams to refuse: `teamsAndPeople` does not ask for them.
+  const partial = lists.some((l) => !l.teams || !l.people);
 
   const found = new Map<string, Found>();
   const add = (
@@ -240,7 +266,9 @@ async function readPeople(
   }
   if (found.size === 0) {
     // Nobody is only an answer when at least one repo could be read whole.
-    return lists.some((l) => l.teams && l.people) ? [] : 'cannotList';
+    return lists.some((l) => l.teams && l.people)
+      ? { found: [], partial }
+      : 'cannotList';
   }
   // Said before the calls below, any of which can fail.
   named(
@@ -248,42 +276,49 @@ async function readPeople(
   );
 
   const at = `/repos/${encodeURIComponent(scope.owner)}/${encodeURIComponent(brainRepo)}`;
-  const [me, brain, invitations] = await Promise.all([
+  const [me, brain, invited] = await Promise.all([
     client.rest<{ login: string }>('GET', '/user'),
     // All: who can open it through the organization or a team has that right already.
     teamsAndPeople(client, scope, brainRepo, 'all'),
     listOf<Invitation>(client, `${at}/invitations`),
   ]);
+  const teams = whole(brain.teams);
+  const people = whole(brain.people);
+  const invitations = whole(invited);
   const onBrain = ({ row, handle }: Found): Present => {
     if (row.kind === 'team') {
-      if (!brain.teams) return UNREAD;
-      const team = brain.teams.find((t) => sameName(t.slug, handle));
+      if (!teams) return UNREAD;
+      const team = teams.find((t) => sameName(t.slug, handle));
       return team ? present(mayWrite(team)) : NONE;
     }
-    const listed = brain.people?.find((p) => sameName(p.login, handle));
-    if (listed) return present(mayWrite(listed));
-    // Without both lists they may have a right, or an invitation to one, that is not seen.
-    if (!brain.people || !invitations) return UNREAD;
+    const listed = people?.find((p) => sameName(p.login, handle));
+    const right = listed && mayWrite(listed);
+    if (right === true || right === null) return present(right);
+    // Not seen to write: an invitation may hold more than that, so both lists are needed.
+    if (!people || !invitations)
+      return listed ? { has: 'read', writes: null } : UNREAD;
     // One that has run out cannot be accepted: it is no right, and they are to be invited again.
     const invitation = invitations.find(
       (i) => !i.expired && sameName(i.invitee?.login ?? '', handle),
     );
-    return invitation
-      ? { has: 'invited', writes: wordWrites(invitation.permissions) }
-      : NONE;
+    if (invitation) {
+      const writes = wordWrites(invitation.permissions);
+      // One to read adds nothing to someone who may read already.
+      if (!listed || writes !== false) return { has: 'invited', writes };
+    }
+    return listed ? present(false) : NONE;
   };
-  return (
-    [...found.values()]
-      .filter((f) => f.row.kind === 'team' || !sameName(f.handle, me.login))
-      .map((f) => {
-        const now = onBrain(f);
-        return { ...f, row: { ...f.row, has: now.has }, present: now };
-      })
-      // Teams first, then people, each by name.
-      .sort(
-        (a, b) =>
-          b.row.kind.localeCompare(a.row.kind) ||
-          a.row.name.localeCompare(b.row.name),
-      )
-  );
+  const rows = [...found.values()]
+    .filter((f) => f.row.kind === 'team' || !sameName(f.handle, me.login))
+    .map((f) => {
+      const now = onBrain(f);
+      return { ...f, row: { ...f.row, has: now.has }, present: now };
+    })
+    // Teams first, then people, each by name.
+    .sort(
+      (a, b) =>
+        b.row.kind.localeCompare(a.row.kind) ||
+        a.row.name.localeCompare(b.row.name),
+    );
+  return { found: rows, partial };
 }

@@ -388,9 +388,12 @@ export type AccessRow = {
   has: 'write' | 'read' | 'invited' | null;
 };
 
-/** `pageUrl`: GitHub's own page of who has access to the brain's repo. */
+/**
+ * `pageUrl`: GitHub's own page of who has access to the brain's repo. `partial`: GitHub did not show the people or the
+ * teams of every repo of the project, so someone may be missing.
+ */
 export type AccessList =
-  | { status: 'ok'; rows: AccessRow[]; pageUrl: string }
+  | { status: 'ok'; rows: AccessRow[]; partial: boolean; pageUrl: string }
   | { status: 'noRepos'; pageUrl: string }
   | { status: 'cannotList'; pageUrl: string };
 

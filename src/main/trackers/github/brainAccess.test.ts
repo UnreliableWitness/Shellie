@@ -77,6 +77,7 @@ describe('brainAccessList', () => {
       await brainAccessList(client, scope(['webshop', 'api']), BRAIN),
     ).toEqual({
       status: 'ok',
+      partial: false,
       pageUrl: PAGE,
       rows: [
         {
@@ -140,6 +141,50 @@ describe('brainAccessList', () => {
     expect(await rowsOf(client, ['webshop', 'api'])).toMatchObject([
       { id: 'user:bert', writes: ['api'], reads: [] },
     ]);
+  });
+
+  it.each([
+    ['teams are not found', { [teamsOf('api')]: gone() }],
+    ['people are refused', { [peopleOf('api')]: refused() }],
+  ])(
+    "says the list may not be whole when one repo's %s",
+    async (_, answers) => {
+      const { client } = github({
+        [peopleOf('webshop')]: [person('bert')],
+        ...answers,
+      });
+      expect(
+        await brainAccessList(client, scope(['webshop', 'api']), BRAIN),
+      ).toMatchObject({ status: 'ok', partial: true });
+    },
+  );
+
+  it("is whole under a person's account, which has no teams to read", async () => {
+    const { client } = github({
+      [teamsOf('webshop')]: gone(),
+      [peopleOf('webshop')]: [person('bert')],
+    });
+    expect(
+      await brainAccessList(client, scope(['webshop'], 'user'), BRAIN),
+    ).toMatchObject({ status: 'ok', partial: false });
+  });
+
+  // 4: GitHub's secondary limit answers a burst of calls with a refusal.
+  it('reads the repos a few at a time', async () => {
+    let running = 0;
+    let most = 0;
+    const client = {
+      restAll: async () => {
+        most = Math.max(most, ++running);
+        await new Promise((r) => setTimeout(r, 1));
+        running--;
+        return [];
+      },
+    } as unknown as GitHubClient;
+    const repos = Array.from({ length: 20 }, (_, i) => `repo-${i}`);
+    await brainAccessList(client, scope(repos), BRAIN);
+    // Four repos, two lists each.
+    expect(most).toBe(8);
   });
 
   it.each([
@@ -328,12 +373,97 @@ describe('giveBrainAccess', () => {
     expect(puts()).toEqual([putPerson('cas')]);
   });
 
+  it('sends nothing to someone who may read and has an invitation to write', async () => {
+    const { client, puts } = github({
+      [peopleOf('webshop')]: [person('cas')],
+      [ON_BRAIN]: [person('cas', READ)],
+      [INVITED]: [{ invitee: { login: 'cas' }, permissions: 'admin' }],
+    });
+    expect((await rowsOf(client)).map((r) => r.has)).toEqual(['invited']);
+    expect(await give(client, ['user:cas'])).toEqual([
+      { id: 'user:cas', ok: true, invited: true },
+    ]);
+    expect(puts()).toEqual([]);
+  });
+
+  // 3: a list that was refused says nothing about who is on the project.
+  const NOT_LISTED =
+    "GitHub did not list this project's people just now. Try again.";
+
+  it.each([
+    ['every list is refused', ['webshop']],
+    ["one repo's list is refused", ['webshop', 'api']],
+  ])('does not say someone has gone when %s', async (_, repos) => {
+    const { client, puts } = github({
+      [teamsOf('webshop')]: refused(),
+      [peopleOf('webshop')]: refused(),
+    });
+    expect(
+      await giveBrainAccess(client, scope(repos), BRAIN, ['user:bert']),
+    ).toEqual([{ id: 'user:bert', ok: false, message: NOT_LISTED }]);
+    expect(puts()).toEqual([]);
+  });
+
+  // 5: after either, every further call would fail too, and a rate limit grows longer by asking.
+  it.each([
+    ['the request limit', new TrackerRateLimited('Try again at 12:00.', 403)],
+    ['a bad token', new TrackerError('unauthorized', 'Sign in again.', 401)],
+  ])('stops calling after %s', async (_, error) => {
+    const { client, puts } = github({
+      [peopleOf('webshop')]: ['ann', 'bert', 'cas'].map((l) => person(l)),
+      [putPerson('bert')]: error,
+    });
+    const failed = (id: string) => ({ id, ok: false, message: error.message });
+    expect(await give(client, ['user:ann', 'user:bert', 'user:cas'])).toEqual([
+      { id: 'user:ann', ok: true, invited: false },
+      failed('user:bert'),
+      failed('user:cas'),
+    ]);
+    expect(puts()).toEqual([putPerson('ann'), putPerson('bert')]);
+  });
+
+  // 2: the one not seen may be past the cut, with more than would be sent.
+  const full = <T>(make: (i: number) => T) =>
+    Array.from({ length: 10_000 }, (_, i) => make(i));
+
+  it.each([
+    ['people', { [ON_BRAIN]: full((i) => person(`p${i}`)) }, 'user:bert'],
+    [
+      'invitations',
+      { [INVITED]: full((i) => ({ invitee: { login: `p${i}` } })) },
+      'user:bert',
+    ],
+    [
+      'teams',
+      { [teamsOf(BRAIN)]: full((i) => team(`t${i}`)) },
+      'team:contoso/dev',
+    ],
+  ])(
+    "sends nothing when the list of the brain's %s is cut short",
+    async (_, answers, id) => {
+      const { client, puts } = github({
+        [peopleOf('webshop')]: [person('bert')],
+        [teamsOf('webshop')]: [team('dev')],
+        ...answers,
+      });
+      expect(await give(client, [id])).toEqual([
+        { id, ok: false, message: UNREAD },
+      ]);
+      expect(puts()).toEqual([]);
+    },
+  );
+
   const UNREAD =
     'Shellie could not see what access they have now, so it left it as it is.';
 
   it.each([
     ['their collaborators', { [ON_BRAIN]: refused() }, 'user:bert'],
     ['their invitations', { [INVITED]: gone() }, 'user:bert'],
+    [
+      'whether a reader was invited to more',
+      { [ON_BRAIN]: [person('bert', READ)], [INVITED]: refused() },
+      'user:bert',
+    ],
     ['its teams', { [teamsOf(BRAIN)]: refused() }, 'team:contoso/dev'],
     [
       "the team's right",
@@ -422,6 +552,7 @@ describe('brainReaders', () => {
 
   it.each([
     ['GitHub does not say', { login: ORG }],
+    ['GitHub says null', { default_repository_permission: null }],
     ['the call fails', refused()],
   ])('is unknown when %s', async (_, answer) => {
     expect(await org(answer)).toEqual({ unknown: ORG });
