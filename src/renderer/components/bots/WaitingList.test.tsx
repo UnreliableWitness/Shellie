@@ -53,7 +53,7 @@ describe('a practising run of the Implementer', () => {
       ...over,
     });
   const waits = (...runs: BotRunRow[]) =>
-    waitingItems('p', botsView({ bots: [implementerCard()], runs }), []);
+    waitingItems('p', botsView({ bots: [implementerCard()], asks: runs }), []);
 
   it('with questions waits, and leads to its page', async () => {
     const items = waits(run());
@@ -72,29 +72,16 @@ describe('a practising run of the Implementer', () => {
     });
   });
 
-  it.each<[string, BotRunRow[]]>([
-    [
-      'it would only set a tag',
-      [run({ implement: implementSaid({ result: 'clear', questions: [] }) })],
-    ],
-    ['its questions were posted', [run({ outcome: 'posted' })]],
-    ['a person tried it', [run({ shadow: false })]],
-    [
-      'a person said it was off',
-      [run({ feedback: { right: false, note: '' } })],
-    ],
-    [
-      'a newer run asked on the item',
-      [run({ id: 'new', outcome: 'posted', shadow: false }), run()],
-    ],
-  ])('does not wait when %s', (_name, runs) => {
-    expect(waits(...runs)).toEqual([]);
-  });
-
-  it('waits once per item, for the newest', () => {
-    expect(waits(run({ id: 'new' }), run()).map((w) => w.key)).toEqual([
-      'questions:new',
-    ]);
-    expect(waits(run({ id: 'new', repo: 'web' }), run())).toHaveLength(2);
+  it('says that the bot practises only while it does', () => {
+    const sub = (shadow: boolean) => {
+      const bot = { ...implementerCard().bot, shadow };
+      const view = botsView({
+        bots: [implementerCard({ bot })],
+        asks: [run()],
+      });
+      return waitingItems('p', view, [])[0].sub;
+    };
+    expect(sub(true)).toBe('The bot is practising, so nothing was posted.');
+    expect(sub(false)).toBe('Nothing was posted yet.');
   });
 });

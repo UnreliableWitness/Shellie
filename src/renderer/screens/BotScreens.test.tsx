@@ -36,7 +36,7 @@ import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { BotEditScreen } from './BotEditScreen';
 import { BotRunScreen } from './BotRunScreen';
-import { BotTryScreen, pickNote } from './BotTryScreen';
+import { BotTryScreen, implementPickNote, pickNote } from './BotTryScreen';
 import { BotTeamWeekScreen } from './BotTeamWeekScreen';
 import { BotsBand } from './project/BotsBand';
 
@@ -1294,6 +1294,7 @@ describe('trying the Implementer', () => {
   const show = async (
     run: Parameters<typeof implementRun>,
     extra: Extra = {},
+    props: { itemId?: number; repo?: string } = {},
   ) => {
     const view = botsView({
       bots: [implementerCard()],
@@ -1308,7 +1309,7 @@ describe('trying the Implementer', () => {
       }),
       ...extra,
     });
-    render(<BotTryScreen botId="implementer" />);
+    render(<BotTryScreen botId="implementer" {...props} />);
     await screen.findByRole('region', { name: 'What came of it' });
     return api;
   };
@@ -1327,6 +1328,15 @@ describe('trying the Implementer', () => {
     expect(await screen.findByText('Bug')).toBeVisible();
     expect(screen.getByText('left to a person')).toBeVisible();
     expect(screen.queryByText(/checked before is a good test/)).toBeNull();
+    expect(
+      screen.getByText(
+        /^You can pick any open item that nobody has started, triaged or not, also one it asked about, found clear or left to a person\./,
+      ),
+    ).toBeVisible();
+    // What the figures are made of, as on the run's page.
+    expect(
+      screen.getByRole('button', { name: /What this check used/ }),
+    ).toBeVisible();
     await click('Post these questions');
     expect(callsOf(api.calls, 'bot:postTry')).toEqual([['im1']]);
   });
@@ -1337,8 +1347,39 @@ describe('trying the Implementer', () => {
       tried,
     ]);
     expect(screen.getByRole('heading', { name: 'Clear' })).toBeVisible();
+    expect(
+      screen.getByText(
+        /This was a try: there is nothing to post, and the item stays as it was\.$/,
+      ),
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Run again' })).toBeVisible();
+  });
+
+  it('says of an item it is done with that it is', () => {
+    expect(implementPickNote(pick(3, 'triaged'))).toMatch(
+      /^checked on .* · the bot is done with it$/,
+    );
+  });
+
+  it('opens on the item of the repository it came from', async () => {
+    const api = await show(
+      [{ asked: false }, tried],
+      {
+        'bot:items': () => [
+          { ...pick(3, 'new'), repo: 'api' },
+          { ...pick(3, 'new'), repo: 'web' },
+        ],
+        'bot:try': () => ({ queued: false }),
+      },
+      { itemId: 3, repo: 'web' },
+    );
+    await waitFor(() => expect(screen.getAllByRole('radio')[1]).toBeChecked());
+    expect(callsOf(api.calls, 'bot:items')).toEqual([['web#3', 'implementer']]);
+    await click(/^Run Implementer on/);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([
+      ['implementer', 3, undefined, 'web'],
+    ]);
   });
 });
 

@@ -6,14 +6,14 @@ import {
   isBuildKey,
   type FixResult,
 } from '../../shared/botFix';
-import { STALE_CLAIM_MS } from './run/itemLock';
+import { ITEM_FAILURES, STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
 import { NEWER_CHECKED, NEWER_GOING, newerRun } from '../../shared/botRetry';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
-import { postedHere } from './implement/clear';
+import { pickedHere, postedHere } from './implement/clear';
 import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
@@ -64,7 +64,7 @@ import {
   type BotText,
 } from '../../shared/botAsk';
 import { isTriageComment } from '../../shared/botComment';
-import type { ImplementResult } from '../../shared/botImplement';
+import { wouldAsk, type ImplementResult } from '../../shared/botImplement';
 import {
   BOT_TAGS,
   customTags,
@@ -864,6 +864,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           at: r.endedAt ?? r.startedAt,
         }))
         .reverse(),
+      asks: bots.some((b) => b.kind === 'implementer')
+        ? rowsOf(project, asksOf(d.store.runs(project)), null)
+        : [],
       proposals,
       questions: file.questions
         .filter((q) => q.state === 'open')
@@ -1093,7 +1096,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     newerRun(runs, { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
 
-  /** Whether a later run of the same bot came to something on the run's item. The store has the newest first. */
+  /**
+   * Whether a later run of the same bot came to something on the run's item. The store has the newest first. What a
+   * draft of the bot said is not the bot's.
+   */
   const checkedSince = (project: string, run: BotRun): boolean => {
     const key = (r: BotRun) =>
       jobKey({ itemId: r.itemId, repo: r.repo ?? null });
@@ -1103,7 +1109,38 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         0,
         runs.findIndex((r) => r.id === run.id),
       )
-      .some((r) => r.implement && r.botId === run.botId && key(r) === key(run));
+      .some(
+        (r) =>
+          r.implement &&
+          !r.draft &&
+          r.botId === run.botId &&
+          key(r) === key(run),
+      );
+  };
+
+  /**
+   * Whether Try again on a run of the Implementer is a person's try: the look would not take what only a person
+   * picked, and a try takes no mark off the item, so an answer to its open question is still read.
+   */
+  const triesAgain = (run: BotRun, picked: ReadonlySet<string>): boolean =>
+    run.kind === 'implementer' &&
+    (run.try === true ||
+      picked.has(jobKey({ itemId: run.itemId, repo: run.repo ?? null })));
+
+  /**
+   * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
+   * run has the item, whoever started it; a person's own try is shown where they started it, and one somebody called
+   * off is answered.
+   */
+  const asksOf = (runs: BotRun[]): BotRun[] => {
+    const seen = new Set<string>();
+    return runs.filter((r) => {
+      if (!r.implement || r.draft) return false;
+      const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return wouldAsk(r) && r.shadow === true && r.feedback?.right !== false;
+    });
   };
 
   /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
@@ -1117,22 +1154,24 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     runs: BotRun[],
     file: KeeperFile | null,
-  ): BotRunRow[] =>
-    runs.map((r) => ({
+  ): BotRunRow[] => {
+    const picked = pickedHere(d.store.runs(project));
+    return runs.map((r) => ({
       ...rowOf(r, file),
+      ...(triesAgain(r, picked) ? { byTry: true as const } : {}),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
         ? { newer: true as const }
         : {}),
     }));
+  };
 
   /** Takes the bot's marks that keep it off the target and lets this computer look for it again. */
   const giveBack = async (
     project: string,
     target: { itemId: number; repo: string | null },
     botId: unknown,
-    forTry: boolean,
   ): Promise<void> => {
     const { itemId, repo } = target;
     const c = connectionOf(project);
@@ -1171,9 +1210,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return again();
     }
     const tags = await tagsOfBot(project, botId);
-    const tryFollows = forTry && tags === IMPLEMENTER_TAGS;
-    // Before the marks come off, or a look could find the item in between.
-    if (tryFollows) d.bots()?.leaveForTry(project, 'implementer', target);
     const item = await t.items.forBot(c.project, itemId, repo);
     // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
     const fresh =
@@ -1191,9 +1227,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (r === 'moved')
         throw new Error('The item changed just now; try again');
     }
-    if (!tryFollows) return again();
-    await d.store.clearItem(project, target);
-    d.changed();
+    await again();
   };
 
   const handlers: BotHandlers = {
@@ -2164,8 +2198,24 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         postedHere(
           d.store.runs(project).filter((r) => r.startedAt < run.startedAt),
         ).has(jobKey({ itemId: run.itemId, repo: run.repo ?? null }));
+      const failures =
+        run.kind === 'implementer' &&
+        run.outcome === 'failed' &&
+        !isTry(run) &&
+        !run.shadow
+          ? (d.store.itemFailures(project, {
+              itemId: run.itemId,
+              repo: run.repo ?? null,
+            })?.count ?? 0)
+          : 0;
       return {
         ...(newer ? { newer } : {}),
+        ...(triesAgain(run, pickedHere(d.store.runs(project)))
+          ? { byTry: true }
+          : {}),
+        ...(failures > 0
+          ? { next: failures >= ITEM_FAILURES ? 'left' : 'once-more' }
+          : {}),
         ...(askedBefore ? { askedBefore } : {}),
         run: detailOf(
           run,
@@ -2258,7 +2308,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       d.changed();
     },
 
-    'bot:retry': async (project, itemId, botId, repoOf, forTry) => {
+    'bot:retry': async (project, itemId, botId, repoOf) => {
       // A build's number is one of the whole project's.
       const repo =
         typeof repoOf === 'string' && repoOf !== '' && !isBuildKey(itemId)
@@ -2282,7 +2332,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (retrying.has(key)) throw new Error(NEWER_GOING);
       retrying.add(key);
       try {
-        await giveBack(project, target, botId, forTry === true);
+        await giveBack(project, target, botId);
       } finally {
         retrying.delete(key);
       }

@@ -19,6 +19,7 @@ import {
   ImplementOutcome,
   isPostable,
   postWords,
+  UsedTip,
 } from '../components/bots/ImplementResult';
 import { BotBack, BotsLoading, botPage } from '../components/bots/BotsLoading';
 import { computerOf, nowLine } from '../components/bots/botWords';
@@ -74,24 +75,30 @@ export function pickNote(p: BotPick, triage = true, merged = false): string {
 }
 
 /**
- * The same for the Implementer. An item it asked about or found clear can be picked like a new one, so of those only
- * the type is said; the mark of a failed check is also on what it left to a person.
+ * The same for the Implementer. A try looks past what an earlier check came to, so an item it asked about or found
+ * clear is picked like a new one, and of those only the type is said. The mark of a failed check is also on what it
+ * left to a person. One it is done with it does not take.
  */
 export const implementPickNote = (p: BotPick): string =>
   p.state === 'new'
     ? p.type
     : p.state === 'left'
       ? 'left to a person'
-      : pickNote(p, false);
+      : p.state === 'triaged'
+        ? `checked on ${shortDate(p.changedAt)} · the bot is done with it`
+        : pickNote(p, false);
 
 /** Try it on an item: see what the bot would say before it may say anything to the team (board 4). */
 export function BotTryScreen({
   botId,
   itemId,
+  repo,
   draft = false,
 }: {
   botId: string;
   itemId?: number;
+  /** The repository the item's number counts in (GitHub). */
+  repo?: string;
   /** Try the bot's draft of this computer instead of its page. */
   draft?: boolean;
 }) {
@@ -139,7 +146,7 @@ export function BotTryScreen({
       view={view}
       project={project}
       card={card}
-      first={itemId ?? null}
+      first={itemId === undefined ? null : { id: itemId, repo: repo ?? null }}
       back={back}
       draft={draft}
     />
@@ -162,7 +169,7 @@ function Try({
   view: BotsView;
   project: string;
   card: BotsView['bots'][number];
-  first: number | null;
+  first: Picked | null;
   back: React.ReactNode;
   draft: boolean;
 }) {
@@ -198,13 +205,13 @@ function Try({
         : 'What it would post';
   const ready = card.agent.model !== null;
 
-  const [query, setQuery] = useState(first ? `#${first}` : '');
+  const [query, setQuery] = useState(
+    first ? `${first.repo ?? ''}#${first.id}` : '',
+  );
   const [items, setItems] = useState<BotPick[] | null>(null);
   const [itemsFailed, setItemsFailed] = useState<string | null>(null);
   // A pick is its number and the repository the number counts in: `#3` of two GitHub repositories are two.
-  const [picked, setPicked] = useState<Picked | null>(
-    first === null ? null : { id: first, repo: null },
-  );
+  const [picked, setPicked] = useState<Picked | null>(first);
   const asked = useRef(0);
   useEffect(() => {
     const n = ++asked.current;
@@ -299,6 +306,8 @@ function Try({
     if (el && el.getBoundingClientRect().top > window.innerHeight)
       el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }, [resultId]);
+  // A newer run of the item has it: what this one would ask may be answered.
+  const canPost = r !== null && isPostable(r) && !shown?.newer;
   const took = r?.endedAt ? duration(r.startedAt, r.endedAt) : null;
 
   return (
@@ -430,7 +439,7 @@ function Try({
                 : onPr || onMerged
                   ? 'A pull request it read before is a good test after you change the job.'
                   : implementer
-                    ? 'You can pick any item that nobody is working on and that it is not done with, triaged or not.'
+                    ? 'You can pick any open item that nobody has started, triaged or not, also one it asked about, found clear or left to a person.'
                     : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
               A try counts against today&rsquo;s limit.
             </p>
@@ -645,6 +654,7 @@ function Try({
                     <ImplementOutcome
                       run={r}
                       askedBefore={shown?.askedBefore}
+                      newer={shown?.newer}
                     />
                     <ImplementFound run={r} />
                   </>
@@ -700,6 +710,12 @@ function Try({
                   ]
                     .filter(Boolean)
                     .join(' · ')}
+                  {r.implement && (
+                    <>
+                      {' '}
+                      <UsedTip />
+                    </>
+                  )}
                 </p>
                 {refused && (
                   <p role="alert" className="text-red">
@@ -707,7 +723,7 @@ function Try({
                   </p>
                 )}
                 <div className="actions bot-try-actions">
-                  {(r.implement ? isPostable(r) : !r.draft) && (
+                  {(r.implement ? canPost : !r.draft) && (
                     <button
                       type="button"
                       className="btn btn-primary"
@@ -750,9 +766,9 @@ function Try({
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
                     : r.implement
-                      ? isPostable(r)
+                      ? canPost
                         ? postWords(r).after
-                        : 'There is nothing to post.'
+                        : shown?.newer
                       : onPr
                         ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
                         : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}

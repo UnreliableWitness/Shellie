@@ -169,6 +169,19 @@ describe('the Implementer’s tags', () => {
       'triaged',
       'implementer-asked',
     ]);
+    // A try a person posted: what an earlier check came to is replaced.
+    const all = [
+      'triaged',
+      'implementer-clear',
+      'implementer-check-failed',
+      'implementer-asked',
+    ];
+    expect(withCheck(all, 'asked')).toEqual(['triaged', 'implementer-asked']);
+    expect(withCheck(all, 'clear')).toEqual(['triaged', 'implementer-clear']);
+    expect(withCheck(all, 'failed')).toEqual([
+      'triaged',
+      'implementer-check-failed',
+    ]);
   });
 
   it('takes off what a check came to, and nothing else', () => {

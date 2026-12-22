@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
+import { wouldAsk } from '../../../shared/botImplement';
 import type { BotRunDetail, BotRunView } from '../../../shared/botView';
 import { api } from '../../api';
 import { compact, duration, eur } from '../../format';
@@ -12,12 +13,11 @@ import {
   implementSaid,
   outcomeWords,
   whenWords,
-  wouldAsk,
   type BotLine,
 } from './botWords';
 import { useBotActions } from './useBotActions';
 
-type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer'>;
+type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'>;
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
 export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
@@ -38,7 +38,9 @@ function why({ run, askedBefore, newer }: Shown): string | null {
         : 'A comment says that a person does this, or that it can be closed.';
     default:
       return wouldAsk(run)
-        ? null
+        ? run.implement?.waits
+          ? 'The item already has questions that wait for an answer, so these are not asked beside them.'
+          : null
         : (newer ??
             'Waiting for a reply on the item. When someone answers, I read the whole item again.');
   }
@@ -52,20 +54,24 @@ function notPosted(run: BotRunDetail): string | null {
     return 'This was a try with a draft of the bot, so it cannot be posted.';
   return run.shadow
     ? 'The bot is practising, so nothing was posted.'
-    : 'This was a try, so nothing was posted.';
+    : isPostable(run)
+      ? 'This was a try, so nothing was posted.'
+      : 'This was a try: there is nothing to post, and the item stays as it was.';
 }
 
 /** The outcome of a run without a check to show: it failed, was stopped, or left the item as it was. */
-function cameToNothing(run: BotRunDetail): { head: string; words?: string } {
+function cameToNothing({ run, next }: Shown): { head: string; words?: string } {
   if (run.outcome === 'lost-claim' && run.reason) return { head: run.reason };
   const head = outcomeWords({ ...run, triage: false });
   if (run.outcome === 'running') return { head };
   return {
     head,
     words:
-      run.outcome === 'failed'
+      next === 'once-more'
         ? 'Nothing was posted. The item is tried once more, then left alone.'
-        : 'Nothing was posted.',
+        : next === 'left'
+          ? 'Nothing was posted. It went wrong twice, so the item is left alone.'
+          : 'Nothing was posted.',
   };
 }
 
@@ -87,7 +93,7 @@ export function ImplementOutcome({
         head: implementSaid(run),
         words: [why(shown), notPosted(run)].filter(Boolean).join(' '),
       }
-    : cameToNothing(run);
+    : cameToNothing(shown);
   return (
     <section aria-label="What came of it" className="card bot-state">
       <div className={`bot-line is-${toneOf(run)}`}>
@@ -102,9 +108,15 @@ export function ImplementOutcome({
   );
 }
 
-/** Whether what the run would say can go on the item; a draft's words are not the team's bot's. */
+/**
+ * Whether what the run would say can go on the item. A draft's words are not the team's bot's, and nothing is asked
+ * beside a question that is still open.
+ */
 export const isPostable = (run: BotRunDetail): boolean =>
-  run.outcome === 'tried' && !run.draft && run.comment !== null;
+  run.outcome === 'tried' &&
+  !run.draft &&
+  run.comment !== null &&
+  !run.implement?.waits;
 
 /** The words of the button that posts, and what follows from it. */
 export const postWords = (run: BotRunDetail): { post: string; after: string } =>
@@ -176,12 +188,7 @@ const Rail = ({
     <div className="bot-rail-row">
       <span className="bot-rail-label">
         {title}
-        {tip && (
-          <>
-            {' '}
-            <HelpTip label={title}>{tip}</HelpTip>
-          </>
-        )}
+        {tip && <> {tip}</>}
       </span>
       {children}
     </div>
@@ -238,16 +245,30 @@ function ItemTags({
 const hasAsked = (run: BotRunDetail): boolean =>
   run.implement !== undefined && implementSaid(run) === 'Asked';
 
-/**
- * Where Try again is offered. Questions that wait to be posted have a button of their own, and those a person's pick
- * led to wait for a reply, which wakes the bot.
- */
-const canTryAgain = ({ run, newer }: BotRunView): boolean => {
-  if (newer) return false;
-  if (run.outcome === 'failed') return true;
-  if (!run.implement || run.draft || wouldAsk(run)) return false;
-  return !(run.implement.picked && hasAsked(run));
-};
+/** Where Try again is offered; questions that can be posted have a button of their own. */
+const canTryAgain = ({ run, newer }: BotRunView): boolean =>
+  !newer &&
+  !run.draft &&
+  (run.outcome === 'failed' ||
+    (run.implement !== undefined && !(wouldAsk(run) && isPostable(run))));
+
+/** What the figures of a check are made of, on its page and where it is tried. */
+export const UsedTip = () => (
+  <HelpTip label="What this check used">
+    <p>
+      <strong>Tokens</strong> are everything the agent read and wrote in this
+      check.
+    </p>
+    <p>
+      <strong>Cost</strong> is those tokens at Shellie&rsquo;s own prices. It is
+      left out when Shellie has no price for the model, or the run was cut off.
+    </p>
+    <p>
+      Earlier and later checks of the same item are runs of their own and are
+      not in it.
+    </p>
+  </HelpTip>
+);
 
 /** One run of the Implementer: its outcome first, then what it found, with the item and the figures beside it. */
 export function ImplementResult({
@@ -275,21 +296,12 @@ export function ImplementResult({
   const post = useBotActions(project);
   const [refused, setRefused] = useState<string | null>(null);
   const [given, setGiven] = useState(false);
+  // From the post until the page has the run as it is then: a second press would find nothing to post.
+  const [posted, setPosted] = useState(false);
   const repo = run.repo ?? null;
   const tryAgain = () =>
     void again.run(async () => {
-      // The look would not take an item only a person picked, so it is given to the bot as it was then.
-      if (said?.picked) {
-        // The marks of the check are on the item, and with them the try would be refused.
-        if (run.outcome === 'posted')
-          await api().invoke(
-            'bot:retry',
-            project,
-            run.itemId,
-            run.botId,
-            repo,
-            true,
-          );
+      if (view.byTry) {
         await api().invoke(
           'bot:try',
           project,
@@ -299,9 +311,12 @@ export function ImplementResult({
           repo,
         );
         // Where the try and what it comes to are shown.
-        useStore
-          .getState()
-          .go({ kind: 'bot-try', botId: run.botId, itemId: run.itemId });
+        useStore.getState().go({
+          kind: 'bot-try',
+          botId: run.botId,
+          itemId: run.itemId,
+          ...(repo ? { repo } : {}),
+        });
         return;
       }
       await api().invoke('bot:retry', project, run.itemId, run.botId, repo);
@@ -311,8 +326,9 @@ export function ImplementResult({
     void post.run(async () => {
       setRefused(null);
       const r = await api().invoke('bot:postTry', project, run.id);
-      if (r.ok) onChanged();
-      else setRefused(r.reason);
+      if (!r.ok) return setRefused(r.reason);
+      setPosted(true);
+      onChanged();
     });
   const used = [
     run.tokens ? `${compact(run.tokens)} tokens` : null,
@@ -375,13 +391,14 @@ export function ImplementResult({
           run={run}
           askedBefore={view.askedBefore}
           newer={newer}
+          next={view.next}
         >
-          {isPostable(run) && (
-            <div className="actions">
+          {isPostable(run) && !newer && (
+            <div className="actions actions-start">
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={post.busy}
+                disabled={post.busy || posted}
                 onClick={postIt}
               >
                 {words.post}
@@ -414,26 +431,7 @@ export function ImplementResult({
                 <span>{said.repositories.join(', ')}</span>
               </Rail>
             )}
-            <Rail
-              title="What this check used"
-              tip={
-                <>
-                  <p>
-                    <strong>Tokens</strong> are everything the agent read and
-                    wrote in this check.
-                  </p>
-                  <p>
-                    <strong>Cost</strong> is those tokens at Shellie&rsquo;s own
-                    prices. It is left out when Shellie has no price for the
-                    model, or the run was cut off.
-                  </p>
-                  <p>
-                    Earlier and later checks of the same item are runs of their
-                    own and are not in it.
-                  </p>
-                </>
-              }
-            >
+            <Rail title="What this check used" tip={<UsedTip />}>
               <span>{used.length > 0 ? used.join(' · ') : 'Not known.'}</span>
               <span className="muted small">
                 Tokens and cost of this check only. Building is not in it.

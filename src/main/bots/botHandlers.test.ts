@@ -85,7 +85,6 @@ const fakeScheduler = () => {
     /** Why a bot is held, by its id; the others are not. */
     held: {} as Record<string, ReturnType<Bots['holdOfBot']>>,
     forgotten: [] as Parameters<Bots['forget']>[2][],
-    leftForTry: [] as Parameters<Bots['leaveForTry']>[2][],
     dropped: [] as string[],
     stopped: 0,
     tries: [] as {
@@ -128,13 +127,6 @@ const fakeScheduler = () => {
       target: Parameters<Bots['forget']>[2],
     ) => {
       s.forgotten.push(target);
-    },
-    leaveForTry: (
-      _project: string,
-      _botId: string,
-      target: Parameters<Bots['leaveForTry']>[2],
-    ) => {
-      s.leftForTry.push(target);
     },
     busy: () => s.busy,
     alone: async <T>(
@@ -2780,19 +2772,6 @@ describe('the Brain keeper on the screens', () => {
     },
   );
 
-  it('Try again for a person’s try takes the marks off and starts no look', async () => {
-    await h()['bot:add'](P, 'implementer');
-    ado.add(23);
-    ado.retag(23, 'triaged; implementer-clear');
-    await store.itemFailed(P, 23);
-    await h()['bot:retry'](P, 23, 'implementer', null, true);
-    expect(ado.tags(23)).toEqual(['triaged']);
-    expect(store.itemFailures(P, 23)).toBeNull();
-    expect(scheduler.s.leftForTry).toEqual([{ itemId: 23, repo: null }]);
-    expect(scheduler.s.forgotten).toEqual([]);
-    expect(scheduler.s.looked).toEqual([]);
-  });
-
   it('an older check says that a newer run looked at the item again', async () => {
     await h()['bot:add'](P, 'implementer');
     const implement = {
@@ -2821,12 +2800,109 @@ describe('the Brain keeper on the screens', () => {
     await add('other', { itemId: 24 });
     await add('failed', { outcome: 'failed', implement: undefined });
     await add('going', { outcome: 'running', implement: undefined });
+    await add('draft', { outcome: 'tried', posted: false, draft: true });
     // None of these came to anything on this item.
     expect(await newer('old')).toBeUndefined();
     await add('new', { outcome: 'tried', posted: false });
     expect(await newer('old')).toBe(NEWER_CHECKED);
     expect(await newer('new')).toBeUndefined();
     expect(await newer('other')).toBeUndefined();
+  });
+
+  describe('the Implementer’s runs on this computer', () => {
+    const implement = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: [],
+      approach: null,
+      questions: [],
+      round: 1,
+      asked: false,
+    };
+    const add = (id: string, over: Partial<BotRun> = {}) =>
+      store.start(
+        P,
+        run({
+          id,
+          botId: 'implementer',
+          kind: 'implementer',
+          itemId: 23,
+          outcome: 'tried',
+          posted: false,
+          shadow: true,
+          implement,
+          ...over,
+        }),
+      );
+    const failed = {
+      outcome: 'failed',
+      implement: undefined,
+      shadow: undefined,
+    } as const;
+    beforeEach(() => h()['bot:add'](P, 'implementer'));
+
+    it('Try again means a try for a person’s own try and for an item one picked', async () => {
+      const byTry = async (id: string) => (await h()['bot:run'](P, id))?.byTry;
+      await add('try', { shadow: undefined, try: true });
+      await add('fell', { ...failed, try: true, itemId: 24 });
+      await add('own', { ...failed, itemId: 25 });
+      expect(await byTry('try')).toBe(true);
+      expect(await byTry('fell')).toBe(true);
+      expect(await byTry('own')).toBeUndefined();
+
+      await add('pick', {
+        outcome: 'posted',
+        shadow: undefined,
+        itemId: 25,
+        implement: { ...implement, asked: true, picked: true },
+      });
+      await add('after', { ...failed, itemId: 25 });
+      expect(await byTry('after')).toBe(true);
+      // The list of runs gives an item back with the other call, which would take its open question off.
+      const { rows } = await h()['bot:runs'](P, 'implementer', { skip: 0 });
+      expect(rows.filter((r) => r.byTry).map((r) => r.id)).toEqual([
+        'after',
+        'pick',
+        'own',
+        'fell',
+        'try',
+      ]);
+    });
+
+    it('a failed run says what follows for its item', async () => {
+      const next = async (id: string) => (await h()['bot:run'](P, id))?.next;
+      await add('a', failed);
+      // Not the item's fault: it was not counted.
+      expect(await next('a')).toBeUndefined();
+      await store.itemFailed(P, 23);
+      expect(await next('a')).toBe('once-more');
+      await store.itemFailed(P, 23);
+      expect(await next('a')).toBe('left');
+      await add('t', { ...failed, try: true });
+      expect(await next('t')).toBeUndefined();
+    });
+
+    it('the questions that wait to be posted come from every run that is kept', async () => {
+      const asks = async () => (await h()['bot:get'](P)).asks.map((r) => r.id);
+      await add('q');
+      for (let i = 0; i < 60; i += 1)
+        await store.start(P, run({ id: `t${i}`, itemId: 100 + i }));
+      expect(await asks()).toEqual(['q']);
+      await add('other', { repo: 'web' });
+      await add('off', { itemId: 30, feedback: { right: false, note: '' } });
+      await add('clear', {
+        itemId: 31,
+        implement: { ...implement, result: 'clear' },
+      });
+      expect(await asks()).toEqual(['other', 'q']);
+      // What a draft says is not the bot's, so it answers nothing.
+      await add('draft', { shadow: undefined, try: true, draft: true });
+      expect(await asks()).toEqual(['other', 'q']);
+      await add('newer');
+      expect(await asks()).toEqual(['newer', 'other']);
+      await add('mine', { shadow: undefined, try: true });
+      expect(await asks()).toEqual(['other']);
+    });
   });
 
   it('Try again is still refused on an item Triage handled', async () => {

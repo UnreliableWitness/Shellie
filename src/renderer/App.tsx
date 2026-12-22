@@ -91,6 +91,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
           key={`${screen.botId}:${screen.draft ? 'draft' : 'page'}`}
           botId={screen.botId}
           itemId={screen.itemId}
+          repo={screen.repo}
           draft={screen.draft}
         />
       );

@@ -139,6 +139,8 @@ describe('the runs as rows', () => {
         botRow({ id: 'w', itemId: 413, repo: 'web', ...failed }),
         botRow({ id: 'o', itemId: 413, newer: true, ...failed }),
         botRow({ id: 'g', itemId: 414, ...failed }),
+        // Its page starts a try; giving it back would take its question off.
+        botRow({ id: 't', itemId: 415, byTry: true, ...failed }),
         // A build stays marked, so a try is the way.
         botRow({
           id: 'b',

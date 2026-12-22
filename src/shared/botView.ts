@@ -149,6 +149,8 @@ export type BotRunRow = {
   feedback: { right: boolean; note: string } | null;
   /** There on a failed run whose target a newer run took care of, or is at: it cannot be tried again. */
   newer?: true;
+  /** There on a run of the Implementer whose Try again is a person's try (`BotRunView.byTry`). */
+  byTry?: true;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
   /** What became of its proposal or question; absent when it made none, or the brain's record cannot be read. */
@@ -273,6 +275,8 @@ export type BotsView = {
   questions: KeeperQuestionView[];
   /** The fixes that wait on this computer (or went stale here), oldest first. Only this colleague sees them. */
   fixes: BotFixCard[];
+  /** The Implementer's practising runs with questions this colleague can post, newest first, one per item. */
+  asks: BotRunRow[];
   /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
   keeperUnreadable: boolean;
 };
@@ -353,6 +357,10 @@ export type BotRunView = {
    * again since: why it cannot be tried again.
    */
   newer?: string;
+  /** Try again starts a person's try, which takes nothing off the item, instead of giving it back to the bot. */
+  byTry?: true;
+  /** On a failed run of the Implementer that was counted: whether its item gets one more run, or is left alone. */
+  next?: 'once-more' | 'left';
   /** There when an earlier run of the Implementer, on this computer, asked something on the item. */
   askedBefore?: true;
   run: BotRunDetail;

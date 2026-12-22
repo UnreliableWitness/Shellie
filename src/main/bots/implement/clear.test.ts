@@ -920,7 +920,7 @@ describe('practising, and an item a person picked', () => {
     expect(await tryClear(deps(), job())).toEqual({
       outcome: 'failed',
       reason:
-        'The bot cannot take this item: it is gone or closed, somebody is working on it, or the bot already asked about it or is done with it',
+        'The bot cannot take this item: it is gone or closed, somebody or another computer is working on it, or the bot is done with it',
       runId: null,
     });
   });
@@ -942,6 +942,87 @@ describe('practising, and an item a person picked', () => {
     expect(ado.comments(7)).toHaveLength(1);
     expect(postedHere(store.runs('c1'))).toEqual(new Set(['7']));
     expect(pickedHere(store.runs('c1'))).toEqual(new Set());
+  });
+
+  const open = () => {
+    says(Q1);
+    ado.retag(7, ASKED.join('; '));
+  };
+  it.each<[string, () => void, number]>([
+    ['found clear', () => ado.retag(7, CLEAR.join('; ')), 1],
+    ['left to a person', () => ado.retag(7, LEFT.join('; ')), 1],
+    ['asked about, with the question open', open, 0],
+    [
+      'being answered right now',
+      () => {
+        open();
+        says('The second');
+      },
+      0,
+    ],
+  ])(
+    'a person may try an item that was %s: nothing changes until they post, and then the new mark replaces it',
+    async (_n, before, added) => {
+      before();
+      const was = ado.tags(7);
+      const said = ado.comments(7).length;
+      expect((await tryClear(deps(), job({ shadow: true }))).outcome).toBe(
+        'lost-claim',
+      );
+      agent = REPORTS.clear;
+      expect((await tryClear(deps(), job())).outcome).toBe('tried');
+      expect(last()).toMatchObject({ comment: null });
+      agent = REPORTS.unclear;
+      const { runId } = await tryClear(deps(), job());
+      expect(ado.tags(7)).toEqual(was);
+      expect(writes()).toEqual([]);
+      // Told on its page: these questions go beside no open one.
+      expect(last().implement?.waits).toBe(added === 0 ? true : undefined);
+
+      expect(await post(runId!)).toEqual({ ok: true });
+      expect(ado.tags(7)).toEqual(ASKED);
+      expect(ado.comments(7)).toHaveLength(said + added);
+    },
+  );
+
+  it.each<[string, () => void]>([
+    [
+      'being built',
+      () => ado.retag(7, 'implementer-clear; implementer-working'),
+    ],
+    ['checked', () => ado.retag(7, 'implementer-clear; implementer-checked')],
+    [
+      'claimed',
+      () => ado.retag(7, [...CLAIMED, 'implementer-clear'].join('; ')),
+    ],
+    ['started', () => set('System.State', 'Doing')],
+    ['a task here', () => (taskHere = true)],
+  ])('but not one that is %s', async (_n, change) => {
+    ado.retag(7, CLEAR.join('; '));
+    change();
+    expect((await tryClear(deps(), job())).outcome).toBe('failed');
+  });
+
+  it('a mark that came after the try read the item still stops its post', async () => {
+    ado.retag(7, LEFT.join('; '));
+    const { runId } = await tryClear(deps(), job());
+    ado.retag(7, [...LEFT, 'implementer-clear'].join('; '));
+    expect(await post(runId!)).toEqual({
+      ok: false,
+      reason: 'The item was found clear in the meantime',
+    });
+    expect(writes()).toEqual([]);
+  });
+
+  it('the tags failed after posting on an item that was clear: posting again replaces the mark', async () => {
+    ado.retag(7, CLEAR.join('; '));
+    const { runId } = await tryClear(deps(), job());
+    ado.nextReply(tagsAfterComment(), { status: 500, body: {} });
+    expect((await post(runId!)).ok).toBe(false);
+    expect(ado.tags(7)).toEqual(CLEAR);
+    expect(await post(runId!)).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual(ASKED);
   });
 
   it('follows a picked item up: the run after the answer keeps to no rule of the look', async () => {

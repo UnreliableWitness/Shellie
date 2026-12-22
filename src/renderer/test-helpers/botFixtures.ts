@@ -449,6 +449,7 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
     addable: ['keeper'],
     proposals: [],
     fixes: [],
+    asks: [],
     questions: [],
     keeperUnreadable: false,
     ...over,

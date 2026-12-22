@@ -1947,7 +1947,7 @@ describe('the Implementer', () => {
               'The project is public, so anyone could give this bot work. It does not run here.',
           }),
         ],
-        runs: [waits],
+        asks: [waits],
       }),
     );
     render(<BotScreen botId="implementer" />);
@@ -1964,7 +1964,7 @@ describe('the Implementer', () => {
 
   it('its questions do not wait on another bot’s page', async () => {
     show(
-      botsView({ bots: [botCard(), implementerCard({ bot })], runs: [waits] }),
+      botsView({ bots: [botCard(), implementerCard({ bot })], asks: [waits] }),
     );
     render(<BotScreen botId="triage" />);
     await region('How it works');

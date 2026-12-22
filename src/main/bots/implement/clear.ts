@@ -12,6 +12,7 @@ import {
   type ImplementResult,
 } from '../../../shared/botImplement';
 import {
+  CHECK_MARKS,
   hasTag,
   IMPLEMENTER_MARKS,
   IMPLEMENTER_OPS,
@@ -86,7 +87,7 @@ type Target = ImplementTarget & { refused?: string | null };
 
 const CHANGED = 'The item changed during the run, so nothing was posted';
 const NOT_FREE =
-  'The bot cannot take this item: it is gone or closed, somebody is working on it, or the bot already asked about it or is done with it';
+  'The bot cannot take this item: it is gone or closed, somebody or another computer is working on it, or the bot is done with it';
 const ONLY_TAGS = 'The comment was already there; only the tags were finished';
 
 type KeptRun = Pick<BotRun, 'itemId' | 'repo' | 'implement'>;
@@ -167,13 +168,14 @@ const outcomeOf = (r: ImplementResult): Parameters<typeof withCheck>[1] =>
 
 /**
  * The bot's path through the driver, for one run. `picked`: a person picked the item. `trying` is the run of a try
- * that is being posted.
+ * that is being posted. `past`: the bot's own marks that do not keep it off the item. For a try a person starts these
+ * are all of them, and for its post those that were there when it read the item: one that came since still counts.
  */
 function clearPath(
   d: ImplementDeps,
   place: string,
   picked: boolean,
-  trying?: BotRun,
+  { trying, past = [] }: { trying?: BotRun; past?: readonly string[] } = {},
 ): BotPath<Target, Folder, Made> {
   const at = (item: BotItem) => ({ place, itemId: item.id, repo: item.repo });
   // Strict: a read that failed must never pass for "nothing was asked".
@@ -230,7 +232,7 @@ function clearPath(
     item: BotItem,
     target: ImplementTarget | null,
   ): Promise<string | null> {
-    const has = (tag: string) => hasTag(item.tags, tag);
+    const has = (tag: string) => hasTag(item.tags, tag) && !past.includes(tag);
     if (item.closedDate !== null) return 'The item was closed in the meantime';
     if (has(IMPLEMENTER_TAGS.done))
       return 'The item was finished in the meantime';
@@ -263,7 +265,7 @@ function clearPath(
 
   return {
     async find(o) {
-      const target = await readTarget(d, { ...o, asked: picked });
+      const target = await readTarget(d, { ...o, asked: picked, past });
       if (!trying) return target;
       const item =
         target?.item ??
@@ -343,6 +345,8 @@ function clearPath(
       if ('failed' in report)
         throw new ItemFailure(`The bot handed back ${report.failed}`);
       const { verdict, dropped, ...said } = report;
+      const there = answerState(folder.comments, d.now());
+      const marks = past.filter((tag) => hasTag(item.tags, tag));
       return {
         ...worded(
           {
@@ -351,9 +355,16 @@ function clearPath(
             round: 0,
             asked: false,
             ...(fromPerson ? { picked: true as const } : {}),
-            given: { comments: heardOf(folder.comments), assignedTo },
+            ...(isOpen(there) && marks.includes(IMPLEMENTER_MARKS.asked)
+              ? { waits: true as const }
+              : {}),
+            given: {
+              comments: heardOf(folder.comments),
+              assignedTo,
+              ...(marks.length > 0 ? { marks } : {}),
+            },
           },
-          answerState(folder.comments, d.now()),
+          there,
         ),
         notes:
           dropped > 0
@@ -370,6 +381,7 @@ function clearPath(
         ...at(item),
         asked: picked,
         claimed: true,
+        past,
       });
       if (!now || !isMine(now.item.tags)) throw new TargetGone(CHANGED);
       if (picked && isTaken(now.assignedTo, made.implement))
@@ -447,7 +459,10 @@ export async function clearItem(
   return runBot(d, clearPath(d, job.place, isPicked(d, job)), job);
 }
 
-/** Checks an item and writes nothing: a practising run (`shadow`), or one a person started on any item. */
+/**
+ * Checks an item and writes nothing: a practising run (`shadow`), or one a person started on any item, also one the
+ * bot asked about or was done with.
+ */
 export async function tryClear(
   d: ImplementDeps,
   job: BotJob,
@@ -458,7 +473,8 @@ export async function tryClear(
       ? leftAlone(reason)
       : { outcome: 'failed', reason, runId: null };
   const picked = !job.shadow || isPicked(d, job);
-  return tryBot(d, clearPath(d, job.place, picked), job);
+  const past = job.shadow ? [] : CHECK_MARKS;
+  return tryBot(d, clearPath(d, job.place, picked, { past }), job);
 }
 
 /** The tags that end the check of an item. */
@@ -474,7 +490,8 @@ const ENDED = [
  * after. Without the record a practising bot would never look at the answer.
  *
  * `-asked` may be there from an earlier round. Beside this run's question it is right all the same, whoever wrote it;
- * beside "I gave up" it says that the tags are still to be written.
+ * beside "I gave up" it says that the tags are still to be written. So does a mark the try looked past, unless it is
+ * also the right one now.
  */
 async function isFinished(
   d: ImplementDeps,
@@ -488,13 +505,14 @@ async function isFinished(
     run.comment === null
   )
     return false;
-  const right =
-    outcomeOf(run.implement) === 'asked'
-      ? [...ENDED, IMPLEMENTER_MARKS.asked]
-      : ENDED;
+  const asks = outcomeOf(run.implement) === 'asked';
+  const right = asks ? [...ENDED, IMPLEMENTER_MARKS.asked] : ENDED;
+  const own = asks ? IMPLEMENTER_MARKS.asked : IMPLEMENTER_TAGS.failed;
+  const old = (run.implement.given?.marks ?? []).filter((tag) => tag !== own);
   const repo = run.repo ?? null;
   const item = await d.tracker.items.forBot(place, run.itemId, repo);
   if (!item || !right.some((tag) => hasTag(item.tags, tag))) return false;
+  if (old.some((tag) => hasTag(item.tags, tag))) return false;
   const comments = await d.tracker.items.comments(
     botItemKey(place, repo, run.itemId),
     { strict: true },
@@ -528,5 +546,6 @@ export async function postClearTry(
     run && (await lookBlocked(d, { place: o.place, repo: run.repo ?? null }));
   if (reason) return { ok: false, reason };
   const picked = run?.implement?.picked === true;
-  return postTried(d, clearPath(d, o.place, picked, run), o);
+  const past = run?.implement?.given?.marks;
+  return postTried(d, clearPath(d, o.place, picked, { trying: run, past }), o);
 }

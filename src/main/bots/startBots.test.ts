@@ -491,25 +491,6 @@ describe('the Implementer, on the app’s services', () => {
     cleanupTempRepos();
   });
 
-  it('an item given back for a try gets that one run, and the look makes no second', async () => {
-    page(false);
-    const s = await begin();
-    const item = { itemId: 7, repo: null };
-    s.leaveForTry('c1', 'implementer', item);
-    await s.lookNow('c1');
-    expect(agentIn).toHaveLength(0);
-    expect(await s.tryItem('c1', 'implementer', 7)).toMatchObject({
-      outcome: 'tried',
-    });
-    await s.lookNow('c1');
-    expect(agentIn).toHaveLength(1);
-    expect(ado.tags(7)).toEqual(READY);
-    // Given back without a try it is the look's again.
-    s.forget('c1', 'implementer', item);
-    await s.lookNow('c1');
-    expect(agentIn).toHaveLength(2);
-  });
-
   it('practises, posts when a person says so, and then runs on the answer for real', async () => {
     const s = await begin();
     await tick();

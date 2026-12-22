@@ -89,10 +89,12 @@ async function judge(
   item: BotItem,
   fromPerson: boolean,
   claimed = false,
+  past: readonly string[] = [],
 ): Promise<Judged> {
   const has = (tag: string) => hasTag(item.tags, tag);
   if (item.closedDate !== null) return 'changed';
-  if (DONE_WITH.some(has)) return 'changed';
+  if (DONE_WITH.some((tag) => has(tag) && !past.includes(tag)))
+    return 'changed';
   if (!fromPerson) {
     if (!has(BOT_TAGS.done)) return 'changed';
     const size = sizeOf(item.tags);
@@ -130,8 +132,11 @@ async function judge(
     return { item, stage: 'new', rounds: 0, fromPerson, assignedTo };
   const comments = await d.tracker.items.comments(key, { strict: true });
   const { rounds, state } = answerState(comments, d.now());
-  if (state === 'settling') return 'later';
-  if (state !== 'answered') return 'changed';
+  if (state !== 'answered') {
+    if (past.includes(IMPLEMENTER_MARKS.asked))
+      return { item, stage: 'new', rounds, fromPerson, assignedTo };
+    return state === 'settling' ? 'later' : 'changed';
+  }
   return { item, stage: 'answered', rounds, fromPerson, assignedTo };
 }
 
@@ -146,11 +151,13 @@ export async function readTarget(
     asked: boolean;
     /** The run that asks holds the claim on it. */
     claimed?: boolean;
+    /** The bot's own marks that do not stand in the way (`CHECK_MARKS`): a person wants it to look again. */
+    past?: readonly string[];
   },
 ): Promise<ImplementTarget | null> {
   const item = await d.tracker.items.forBot(o.place, o.itemId, o.repo);
   if (!item) return null;
-  const judged = await judge(d, o.place, item, o.asked, o.claimed);
+  const judged = await judge(d, o.place, item, o.asked, o.claimed, o.past);
   return typeof judged === 'string' ? null : judged;
 }
 

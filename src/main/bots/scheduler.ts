@@ -435,11 +435,6 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       item,
       at: d.now(),
     });
-  /**
-   * When the person gave an item back for a try of their own, by `givenKey`: without its marks it looks new, and the
-   * look would run on it beside the try. As long as an item is left alone elsewhere.
-   */
-  const forTry = new Map<string, number>();
   /** What the person gave back and no look was made for yet, by `givenKey`: it waits for its run. */
   const given = new Set<string>();
   const givenKey = (
@@ -755,10 +750,6 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         const skipNew = (shadow?.targets ?? []).filter((k) =>
           shadow?.answers.has(k),
         );
-        const own = `${project}:${bot.id}:`;
-        for (const [k, since] of forTry)
-          if (now - since >= ITEM_SKIP_MS) forTry.delete(k);
-          else if (k.startsWith(own)) skipNew.push(k.slice(own.length));
         try {
           lists.push(
             await lookFor(
@@ -785,13 +776,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // with many items, or one late in the brain's order, never keeps the others waiting.
       const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
       lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
-      // An item given back for a try while this look went was not in what it had to leave.
-      queue = interleave([
-        ...lists.slice(first),
-        ...lists.slice(0, first),
-      ]).filter(
-        (q) => !((forTry.get(givenKey(project, q.botId, q)) ?? 0) >= now),
-      );
+      queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
       // From here the line says what waits.
       queues.set(project, queue);
       for (const k of lookedFor) given.delete(k);
@@ -1104,16 +1089,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       for (const bot of [null, botId])
         stopped.delete(stopKey(project, bot, keyOf(target)));
       implementer.forget(project, botId, keyOf(target));
-      forTry.delete(givenKey(project, botId, target));
       given.add(givenKey(project, botId, target));
-    },
-    /** The person gives an item back to try the Implementer on it: that is its run, and the look makes none of it. */
-    leaveForTry(
-      project: string,
-      botId: string,
-      target: { itemId: number; repo: string | null },
-    ): void {
-      forTry.set(givenKey(project, botId, target), d.now());
     },
     /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */
     waits(

@@ -1,15 +1,13 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
 import { removedBotName, type BotCreature } from '../../../shared/bots';
 import { itemName } from '../../../shared/botPr';
-import { jobKey } from '../../../shared/botTracker';
-import type { BotRunRow, BotsView } from '../../../shared/botView';
+import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
 import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
 import {
   implementSaid,
   inSentence,
-  wouldAsk,
   type BotAction,
   type BotLine,
 } from './botWords';
@@ -29,22 +27,6 @@ type Waiting = {
   /** The page where it is read and answered, for what is too much for a row. */
   open?: Screen;
 };
-
-/**
- * The practising runs with questions a person can post, newest first and one per item. A newer run that asked, or was
- * posted, has the item; one somebody called off is answered.
- */
-function questionsToPost(runs: BotRunRow[]): BotRunRow[] {
-  const seen = new Set<string>();
-  return runs.filter((r) => {
-    // A person's own try is shown where they started it.
-    if (!r.implement || (r.outcome === 'tried' && !r.shadow)) return false;
-    const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return wouldAsk(r) && !r.draft && r.feedback?.right !== false;
-  });
-}
 
 /** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's. */
 export function waitingItems(
@@ -101,13 +83,15 @@ export function waitingItems(
       card: <QuestionCard project={project} q={q} inRow />,
     });
   const asker = view.bots.find((b) => b.bot.kind === 'implementer');
-  for (const r of asker ? questionsToPost(view.runs) : [])
+  for (const r of view.asks)
     out.push({
       key: `questions:${r.id}`,
       creature: asker?.creature ?? null,
       tone: 'warn',
       text: `${asker?.bot.name} · ${inSentence(implementSaid(r))} on ${itemName(r.itemId, null, r.repo)} ${r.itemTitle}`,
-      sub: 'The bot is practising, so nothing was posted.',
+      sub: asker?.bot.shadow
+        ? 'The bot is practising, so nothing was posted.'
+        : 'Nothing was posted yet.',
       open: { kind: 'bot-run', runId: r.id },
     });
   if (view.keeperUnreadable)

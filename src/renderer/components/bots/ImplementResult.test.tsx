@@ -371,6 +371,55 @@ describe('questions that were not posted', () => {
   });
 });
 
+describe('Post', () => {
+  it('stays off until the page has what was posted', async () => {
+    let posted = false;
+    let answer = () => {};
+    const run = implementRun({ asked: false }, practised);
+    const view = (r: BotRunDetail) => ({
+      run: r,
+      bot: implementerCard().bot,
+      itemUrl: null,
+    });
+    await open(run, {
+      'bot:run': () =>
+        posted
+          ? new Promise<BotRunView>((done) => {
+              answer = () => done(view(implementRun()));
+            })
+          : view(run),
+      'bot:postTry': () => {
+        posted = true;
+        return { ok: true };
+      },
+    });
+    await click('Post these questions');
+    const button = screen.getByRole('button', { name: 'Post these questions' });
+    await waitFor(() => expect(button).toBeDisabled());
+    // The answer to the post is there, the reload is not.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(button).toBeDisabled();
+    answer();
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+  });
+
+  it('is not offered on an older page, nor beside a question that is open', async () => {
+    const older = await open(
+      implementRun({ asked: false }, practised),
+      {},
+      { newer: NEWER_CHECKED },
+    );
+    expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
+    older.unmount();
+    await open(implementRun({ asked: false, waits: true }, tried));
+    says(
+      'It would ask two questions',
+      'The item already has questions that wait for an answer, so these are not asked beside them. This was a try: there is nothing to post, and the item stays as it was.',
+    );
+    expect(screen.queryByRole('button', { name: /^Post/ })).toBeNull();
+  });
+});
+
 describe('Try again', () => {
   const failed = {
     outcome: 'failed',
@@ -399,75 +448,45 @@ describe('Try again', () => {
     expect(callsOf(api, 'bot:try')).toEqual([]);
   });
 
-  it('of an item a person picked starts a try, where that shows', async () => {
-    const api = await open(
-      implementRun({ ...nothing, result: 'clear', picked: true }, tried),
-      { 'bot:try': () => ({ queued: false }) },
-    );
-    await click('Try again');
-    expect(callsOf(api, 'bot:try')).toEqual([
-      [P, 'implementer', 1423, undefined, null],
-    ]);
-    expect(callsOf(api, 'bot:retry')).toEqual([]);
-    await waitFor(() =>
-      expect(useStore.getState().screen).toEqual({
-        kind: 'bot-try',
-        botId: 'implementer',
-        itemId: 1423,
-      }),
-    );
-  });
-
-  it.each([
-    ['clear', 'clear'],
-    ['left to a person', 'gave-up'],
-  ] as const)(
-    'of a picked item that was posted takes the marks off, then starts the try: %s',
-    async (_name, result) => {
+  it.each<[string, BotRunDetail]>([
+    ['clear, a try', implementRun({ ...nothing, result: 'clear' }, tried)],
+    ['clear, posted', implementRun({ ...nothing, result: 'clear' })],
+    ['asked, the question open', implementRun()],
+    [
+      'a try beside an open question',
+      implementRun({ asked: false, waits: true }, tried),
+    ],
+    ['failed', implementRun({}, failed)],
+  ])(
+    'starts a try where main says so, and takes nothing off: %s',
+    async (_name, run) => {
       const api = await open(
-        implementRun({ ...nothing, result, picked: true }),
-        {
-          'bot:retry': () => undefined,
-          'bot:try': () => ({ queued: false }),
-        },
+        { ...run, repo: 'web' },
+        { 'bot:try': () => ({ queued: false }) },
+        { byTry: true },
       );
       await click('Try again');
-      await waitFor(() =>
-        expect(useStore.getState().screen).toMatchObject({ kind: 'bot-try' }),
-      );
-      expect(
-        api.calls.filter((c) => ['bot:retry', 'bot:try'].includes(c.channel)),
-      ).toEqual([
-        {
-          channel: 'bot:retry',
-          args: [P, 1423, 'implementer', null, true],
-        },
-        {
-          channel: 'bot:try',
-          args: [P, 'implementer', 1423, undefined, null],
-        },
+      expect(callsOf(api, 'bot:try')).toEqual([
+        [P, 'implementer', 1423, undefined, 'web'],
       ]);
+      expect(callsOf(api, 'bot:retry')).toEqual([]);
+      await waitFor(() =>
+        expect(useStore.getState().screen).toEqual({
+          kind: 'bot-try',
+          botId: 'implementer',
+          itemId: 1423,
+          repo: 'web',
+        }),
+      );
     },
   );
 
-  it('of a picked item starts no try when the marks cannot come off', async () => {
-    const reason = 'The item changed just now; try again';
-    const api = await open(
-      implementRun({ ...nothing, result: 'clear', picked: true }),
-      {
-        'bot:retry': () => {
-          throw new Error(reason);
-        },
-      },
+  it('is not there for what a draft said', async () => {
+    await open(
+      implementRun({}, { ...failed, draft: true }),
+      {},
+      { byTry: true },
     );
-    await click('Try again');
-    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
-    expect(callsOf(api, 'bot:try')).toEqual([]);
-    expect(useStore.getState().screen).toMatchObject({ kind: 'bot-run' });
-  });
-
-  it('is not there while a picked item waits for a reply: that wakes the bot', async () => {
-    await open(implementRun({ picked: true }));
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
@@ -515,20 +534,37 @@ describe('a run that came to nothing', () => {
     expect(screen.queryByText('What done means')).toBeNull();
   });
 
-  it('that failed shows the reason, and its log open', async () => {
-    await open(
-      implementRun(
-        {},
-        { ...none, outcome: 'failed', reason: 'The bot handed back no report' },
-      ),
-    );
-    says(
-      'The bot handed back no report',
+  it.each([
+    [
+      'once-more',
       'Nothing was posted. The item is tried once more, then left alone.',
-    );
-    const log = await screen.findByText('Run log');
-    expect(log.closest('details')).toHaveAttribute('open');
-  });
+    ],
+    [
+      'left',
+      'Nothing was posted. It went wrong twice, so the item is left alone.',
+    ],
+    // A try, or what was not the item's fault.
+    [undefined, 'Nothing was posted.'],
+  ] as const)(
+    'that failed shows the reason, what follows (%s), and its log open',
+    async (next, words) => {
+      await open(
+        implementRun(
+          {},
+          {
+            ...none,
+            outcome: 'failed',
+            reason: 'The bot handed back no report',
+          },
+        ),
+        {},
+        { next },
+      );
+      says('The bot handed back no report', words);
+      const log = await screen.findByText('Run log');
+      expect(log.closest('details')).toHaveAttribute('open');
+    },
+  );
 });
 
 it('a practice run is judged, a live one that is clear is not', async () => {

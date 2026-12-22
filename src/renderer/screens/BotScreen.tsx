@@ -427,7 +427,7 @@ function NeedsYou({
       fixes: view.fixes.filter((f) => f.botId === card.bot.id),
       proposals: keeper ? view.proposals : [],
       questions: keeper ? view.questions : [],
-      runs: view.runs.filter((r) => r.botId === card.bot.id),
+      asks: view.asks.filter((r) => r.botId === card.bot.id),
       keeperUnreadable: keeper && view.keeperUnreadable,
     },
     [],

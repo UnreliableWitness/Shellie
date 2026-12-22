@@ -126,13 +126,26 @@ export type ImplementResult = {
   asked: boolean;
   /** A person picked the item: its answer is looked at outside the rules of the look. */
   picked?: true;
+  /** A try beside a question of the item that still waits for its answer: posting it would ask nothing. */
+  waits?: true;
   /** What the run was about, to tell at the post whether the item is still that. */
   given?: {
     /** The people's comments the agent read, as a fingerprint. */
     comments: string;
     assignedTo: string | null;
+    /** The bot's own marks that were on the item, which a person's try looked past. */
+    marks?: string[];
   };
 };
+
+/** Whether a run would ask something on the item once a person posts it. */
+export const wouldAsk = (r: {
+  outcome: string;
+  implement?: Pick<ImplementResult, 'result'>;
+}): boolean =>
+  r.outcome === 'tried' &&
+  // One that gave up keeps what it would have asked, and says something else.
+  (r.implement?.result === 'asked' || r.implement?.result === 'too-big');
 
 /** A number of questions as a word: a check asks at most five. */
 export const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];

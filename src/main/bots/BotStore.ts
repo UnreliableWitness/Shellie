@@ -85,8 +85,13 @@ const RunSchema = z.object({
       round: z.number().int(),
       asked: z.boolean(),
       picked: z.literal(true).optional(),
+      waits: z.literal(true).optional(),
       given: z
-        .object({ comments: z.string(), assignedTo: z.string().nullable() })
+        .object({
+          comments: z.string(),
+          assignedTo: z.string().nullable(),
+          marks: z.array(z.string()).optional(),
+        })
         .optional(),
     })
     .optional() satisfies z.ZodType<ImplementResult | undefined>,

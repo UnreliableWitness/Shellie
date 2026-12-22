@@ -15,7 +15,7 @@ import {
 } from '../../../shared/botState';
 import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
-import { NUMBERS } from '../../../shared/botImplement';
+import { NUMBERS, wouldAsk } from '../../../shared/botImplement';
 import type {
   BotCard,
   BotRunRow,
@@ -362,6 +362,12 @@ export function navMark(
       kind: 'wait',
       text: '',
       note: `${plural(v.fixes.length, 'fix', 'fixes')} for a failed build ${v.fixes.length === 1 ? 'waits' : 'wait'} for you`,
+    };
+  if (v.asks.length > 0)
+    return {
+      kind: 'wait',
+      text: '',
+      note: `questions on ${plural(v.asks.length, 'item')} wait for you to post them`,
     };
   // A proposal waits for any colleague, also one whose computer runs no bots.
   const asks = v.proposals.length + v.questions.length;
@@ -843,14 +849,6 @@ export function customSaid(c: CustomResult): string {
 /** Words that start a sentence, further on in one. */
 export const inSentence = (says: string): string =>
   says.charAt(0).toLowerCase() + says.slice(1);
-
-/** Whether a run of the Implementer has questions that are not on the item. */
-export const wouldAsk = (
-  r: Pick<BotRunRow, 'implement' | 'outcome'>,
-): boolean =>
-  r.outcome === 'tried' &&
-  // One that gave up keeps what it would have asked, and says something else.
-  (r.implement?.result === 'asked' || r.implement?.result === 'too-big');
 
 /** What a check of the Implementer came to, in a few words. Too big or too risky is asked about, like the unclear. */
 export function implementSaid(

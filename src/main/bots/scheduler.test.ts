@@ -623,36 +623,6 @@ describe('the Implementer', () => {
     expect(tryImplementJobs).toEqual([]);
   });
 
-  it('an item given back for a person’s try is no new item to the look for an hour, but its answer is', async () => {
-    const s = start();
-    const item = { itemId: 9, repo: null };
-    s.leaveForTry('c1', 'implementer', item);
-    await nextLook();
-    // Not in `skip`: once the try is posted, a reply is read as ever.
-    expect(implementLooks.at(-1)).toMatchObject({ skip: [], skipNew: ['9'] });
-    // It has no run in line, so the try is not refused for one.
-    expect(s.waits('c1', 'implementer', item)).toBe(false);
-    now += ITEM_SKIP_MS;
-    await nextLook();
-    expect(implementLooks.at(-1)?.skipNew).toBeUndefined();
-
-    s.leaveForTry('c1', 'implementer', item);
-    s.forget('c1', 'implementer', item);
-    await nextLook();
-    expect(implementLooks.at(-1)?.skipNew).toBeUndefined();
-  });
-
-  it('an item given back for a try while a look goes is dropped from what that look finds', async () => {
-    const s = start({
-      implementLook: async () => {
-        s.leaveForTry('c1', 'implementer', { itemId: 9, repo: null });
-        return { found: [find(9), find(8)] };
-      },
-    });
-    await tick();
-    expect(implementJobs.map((j) => j.itemId)).toEqual([8]);
-  });
-
   it('practising: a new item runs as its try, once, and at most five a day', async () => {
     pages = [ok(practising)];
     implementFinds = { found: [1, 2, 3, 4, 5, 6].map((i) => find(i)) };

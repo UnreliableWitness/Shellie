@@ -721,6 +721,19 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-part > * {
   margin: 0;
 }
+/* Nothing stands under the comment here, so its card has its own space there; and the next label is not close to it. */
+.bot-part .bot-comment-card {
+  flex: none;
+}
+.bot-part .bot-comment {
+  padding-bottom: 16px;
+}
+.bot-part .bot-comment > :last-child {
+  margin-bottom: 0;
+}
+.bot-part + .bot-part {
+  margin-top: 10px;
+}
 .bot-done {
   list-style: none;
   padding: 4px 16px;
@@ -1460,6 +1473,11 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 }
 .bot-state .bot-line-words {
   gap: 4px;
+}
+/* A button under the words, with some air above it. */
+.bot-state .bot-line-words > .actions {
+  align-items: center;
+  margin-top: 8px;
 }
 .bot-state h2 {
   margin: 0;

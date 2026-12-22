@@ -1,3 +1,4 @@
+import { wouldAsk } from '../../../shared/botImplement';
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
 import { prSaid } from '../../../shared/botPr';
 import { botModelLabel } from '../../../shared/bots';
@@ -20,7 +21,6 @@ import {
   inSentence,
   keeperAnswerWords,
   outcomeWords,
-  wouldAsk,
 } from './botWords';
 import { KEEPER_SAID } from './KeeperCards';
 
@@ -119,11 +119,12 @@ export function ownRows(v: BotsView, runs: BotRunRow[]): RunRow[] {
       open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
       url: null,
       // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
-      // Nor is it offered when a newer run has the target, or had it.
+      // Nor is it offered when a newer run has the target, or had it. One that is a person's try starts on its page.
       retry:
         r.outcome === 'failed' &&
         !isBuildKey(r.itemId) &&
         !r.newer &&
+        !r.byTry &&
         !(going?.botId === r.botId && keyOf(going) === keyOf(r))
           ? target
           : null,

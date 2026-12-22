@@ -151,26 +151,35 @@ export const TRIAGE_OPS = tagOps(BOT_TAGS);
 export const KEEPER_OPS = tagOps(KEEPER_TAGS);
 export const IMPLEMENTER_OPS = tagOps(IMPLEMENTER_TAGS);
 
-/** The tags of an item after the Implementer's check: the claim comes off, and so does an answered question. */
+/**
+ * The tags of an item after the Implementer's check: the claim comes off, and what an earlier check came to is
+ * replaced. That is an answered question, or any of the three when a person posts a try.
+ */
 export function withCheck(
   tags: string[],
   outcome: 'asked' | 'clear' | 'failed',
 ): string[] {
-  const free = IMPLEMENTER_OPS.withoutClaim(tags);
-  if (outcome === 'asked') return withTag(free, IMPLEMENTER_MARKS.asked);
+  const mark =
+    outcome === 'failed' ? IMPLEMENTER_TAGS.failed : IMPLEMENTER_MARKS[outcome];
   return withTag(
-    without(free, IMPLEMENTER_MARKS.asked),
-    outcome === 'clear' ? IMPLEMENTER_MARKS.clear : IMPLEMENTER_TAGS.failed,
+    CHECK_MARKS.filter((m) => m !== mark).reduce(
+      without,
+      IMPLEMENTER_OPS.withoutClaim(tags),
+    ),
+    mark,
   );
 }
 
+/** What a check of the Implementer can come to on an item. */
+export const CHECK_MARKS = [
+  IMPLEMENTER_TAGS.failed,
+  IMPLEMENTER_MARKS.asked,
+  IMPLEMENTER_MARKS.clear,
+];
+
 /** The item as the Implementer never saw it, for a fresh check: what a check came to comes off. */
 export const withoutCheck = (tags: string[]): string[] =>
-  [
-    IMPLEMENTER_TAGS.failed,
-    IMPLEMENTER_MARKS.asked,
-    IMPLEMENTER_MARKS.clear,
-  ].reduce(without, tags);
+  CHECK_MARKS.reduce(without, tags);
 
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
