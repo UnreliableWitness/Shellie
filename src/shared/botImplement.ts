@@ -126,6 +126,12 @@ export type ImplementResult = {
   asked: boolean;
   /** A person picked the item: its answer is looked at outside the rules of the look. */
   picked?: true;
+  /** What the run was about, to tell at the post whether the item is still that. */
+  given?: {
+    /** The people's comments the agent read, as a fingerprint. */
+    comments: string;
+    assignedTo: string | null;
+  };
 };
 
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five'];

@@ -1,4 +1,5 @@
 import { CLEAR_LIMITS, type ClearReport } from '../../../shared/botImplement';
+import { plain } from '../../../shared/botComment';
 import { clip, oneLine } from '../../../shared/text';
 import { obj, text, type ReportWorld } from '../report';
 
@@ -23,6 +24,12 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const short = (v: unknown, max: number): string | null => {
   const t = text(v);
   return t === null ? null : clip(oneLine(t), max);
+};
+
+/** As `short`, for what goes on the item: null too when nothing is left of it there, as of a bare link. */
+const posted = (v: unknown, max: number): string | null => {
+  const t = short(v, max);
+  return t !== null && plain(t, max) !== '' ? t : null;
 };
 
 /** Whether an object a model said is a check's report. */
@@ -124,9 +131,9 @@ export function checkClearReport(
     QUESTIONS[verdict],
     (x) => {
       const q = obj(x);
-      const question = short(q?.question, CLEAR_LIMITS.question);
-      const why = short(q?.why, CLEAR_LIMITS.why);
-      const otherwise = short(q?.otherwise, CLEAR_LIMITS.otherwise);
+      const question = posted(q?.question, CLEAR_LIMITS.question);
+      const why = posted(q?.why, CLEAR_LIMITS.why);
+      const otherwise = posted(q?.otherwise, CLEAR_LIMITS.otherwise);
       return question && why && otherwise ? { question, why, otherwise } : null;
     },
   );

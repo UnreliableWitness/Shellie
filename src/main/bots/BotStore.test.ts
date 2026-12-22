@@ -100,6 +100,7 @@ describe('BotStore', () => {
         round: 1,
         asked: true,
         picked: true as const,
+        given: { comments: '3fa9c1', assignedTo: null },
       };
       const s = await open();
       await s.start(

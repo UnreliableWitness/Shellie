@@ -153,9 +153,9 @@ const says = (text: string) => {
   item.fields['System.ChangedDate'] = new Date(time).toISOString();
 };
 /** The item after `rounds` rounds of questions, each answered. */
-const answered = (rounds: number) => {
+const answered = (rounds: number, q = 'Which list?') => {
   for (let i = 0; i < rounds; i += 1) {
-    says(Q1);
+    says(Q1.replace('Which list?', q));
     says('The second list');
   }
   ado.retag(7, ASKED.join('; '));
@@ -166,6 +166,7 @@ const set = (field: string, value: unknown) => {
   item.fields[field] = value;
   item.rev += 1;
 };
+const assign = (uniqueName: string) => set('System.AssignedTo', { uniqueName });
 const isWrite = (r: Recorded) =>
   r.method === 'PATCH' || (r.method === 'POST' && r.path.includes('/comments'));
 const writes = () => server.requests.filter(isWrite);
@@ -281,6 +282,7 @@ describe('what a check leaves on the item', () => {
       questions: [],
       round: 0,
       asked: false,
+      given: { comments: expect.any(String), assignedTo: null },
     });
   });
 
@@ -362,6 +364,25 @@ describe('what the agent gets', () => {
     expect(r).toMatchObject({ outcome: 'failed', kind: 'setup' });
     expect(calls).toEqual([]);
     expect(ado.tags(7)).toEqual(ASKED);
+  });
+
+  it.each([
+    ['web', ['web', 'secret'], 'failed'],
+    ['web', ['web-2'], 'failed'],
+    // A folder is named after its repository, without what a path has no use for.
+    ['My Shop', ['My-Shop'], 'posted'],
+  ])('of %s only its own folder: %j is %s', async (name, repos, outcome) => {
+    const d = deps();
+    const r = await clearItem(
+      deps({
+        workRepositories: async () => [{ name, here: true, place: 'Shellie' }],
+        prepare: async (o) => ({ ...(await d.prepare(o)), repos }),
+      }),
+      job(),
+    );
+    expect(r.outcome).toBe(outcome);
+    expect(calls).toHaveLength(outcome === 'posted' ? 1 : 0);
+    if (outcome === 'failed') expect(r.kind).toBe('setup');
   });
 
   it('nothing when no repository could be read: that is this computer’s failure', async () => {
@@ -635,6 +656,111 @@ describe('an item that changed during the run', () => {
     expect(ado.tags(7)).toEqual(CLEAR);
   });
 
+  it.each<[keyof typeof REPORTS, number]>([
+    ['clear', 0],
+    ['clear', 1],
+    ['feature', 1],
+    ['unclear', 0],
+    ['unclear', 1],
+    // Would say that it asked three times.
+    ['unclear', 3],
+  ])(
+    'a comment the agent never saw, long quiet by the end: %s after %i rounds writes nothing',
+    async (verdict, rounds) => {
+      if (rounds > 0) answered(rounds);
+      const before = ado.comments(7).length;
+      agent = () => {
+        says('STOP, do it otherwise');
+        minutes(7);
+        return REPORTS[verdict];
+      };
+      expect((await clearItem(deps(), job())).outcome).toBe('lost-claim');
+      expect(ado.comments(7)).toHaveLength(before + 1);
+      expect(ado.tags(7)).toEqual(rounds > 0 ? ASKED : READY);
+      agent = REPORTS.clear;
+      expect((await clearItem(deps(), job())).outcome).toBe('posted');
+      expect(ado.tags(7)).toEqual(CLEAR);
+    },
+  );
+
+  it.each<[string, boolean, string]>([
+    ['before the read the agent gets', true, 'posted'],
+    ['right after it', false, 'lost-claim'],
+  ])(
+    'a comment that lands while the run starts, %s',
+    async (_name, given, outcome) => {
+      agent = REPORTS.clear;
+      const real = deps();
+      const items = real.tracker.items;
+      const r = await clearItem(
+        deps({
+          tracker: {
+            ...real.tracker,
+            items: {
+              ...items,
+              details: async (k) => {
+                if (given) says('Do it otherwise');
+                const details = await items.details(k);
+                if (!given) says('Do it otherwise');
+                return details;
+              },
+            },
+          } as ImplementDeps['tracker'],
+        }),
+        job(),
+      );
+      expect(prepared[0].item.comments).toHaveLength(given ? 1 : 0);
+      expect(r.outcome).toBe(outcome);
+    },
+  );
+
+  it('a comment somebody rewrote counts as one the agent never saw', async () => {
+    answered(1);
+    agent = () => {
+      ado.items.get(7)!.comments.at(-1)!.text = 'The first list, sorry';
+      return REPORTS.clear;
+    };
+    expect((await clearItem(deps(), job())).outcome).toBe('lost-claim');
+    expect(ado.tags(7)).toEqual(ASKED);
+  });
+
+  it('a comment of another bot does not stop the post', async () => {
+    agent = () => {
+      says('**Size S, risk low.** A list.\n\nTriage, by Shellie');
+      return REPORTS.clear;
+    };
+    expect((await clearItem(deps(), job())).outcome).toBe('posted');
+  });
+
+  it('the open third question without its tag, answered during the run: no fourth and no giving up', async () => {
+    answered(2);
+    says(Q1);
+    ado.retag(7, READY.join('; '));
+    agent = () => {
+      says('The second');
+      minutes(7);
+      return REPORTS.unclear;
+    };
+    expect((await clearItem(deps(), job())).outcome).toBe('lost-claim');
+    expect(ado.comments(7)).toHaveLength(6);
+    expect(ado.tags(7)).toEqual(READY);
+  });
+
+  it('counts the rounds as they are at the post: an answer that only got quiet during the run', async () => {
+    answered(2);
+    says(Q1);
+    says('The second');
+    ado.retag(7, READY.join('; '));
+    agent = () => {
+      minutes(7);
+      return REPORTS.unclear;
+    };
+    expect((await clearItem(deps(), job())).outcome).toBe('posted');
+    expect(ado.comments(7).at(-1)).toBe(renderGaveUp());
+    expect(ado.tags(7)).toEqual(LEFT);
+    expect(last().implement).toMatchObject({ result: 'gave-up', round: 0 });
+  });
+
   it('nothing is posted when the comments cannot be read', async () => {
     ado.nextReply(
       (r) =>
@@ -713,6 +839,81 @@ describe('practising, and an item a person picked', () => {
     expect(last().implement).toMatchObject({ result: 'clear', picked: true });
   });
 
+  it.each<[string, () => void, string]>([
+    ['assigned to a colleague', () => assign('bo@example.com'), 'lost-claim'],
+    ['assigned to me', () => assign(ME), 'posted'],
+    ['made another type', () => set('System.WorkItemType', 'Epic'), 'posted'],
+    [
+      'rated risky',
+      () => ado.retag(7, [...ado.tags(7), 'size-l', 'risk-high'].join('; ')),
+      'posted',
+    ],
+  ])('a picked item that is %s during the run', async (_n, change, outcome) => {
+    ado.retag(7, 'keep');
+    // Somebody else's from the start: the person picked it all the same.
+    assign('cy@example.com');
+    const { runId } = await tryClear(deps(), job());
+    await post(runId!);
+    says('The second');
+    minutes(10);
+    agent = () => {
+      change();
+      return REPORTS.clear;
+    };
+    expect((await clearItem(deps(), job())).outcome).toBe(outcome);
+    expect(ado.tags(7)).toContain(
+      outcome === 'posted' ? 'implementer-clear' : 'implementer-asked',
+    );
+    expect(ado.tags(7)).not.toContain('implementer-checking');
+  });
+
+  it('Shellie is gone after the tags, before its record: posting again completes it', async () => {
+    const { runId } = await tryClear(deps(), job());
+    const finish = store.finish.bind(store);
+    store.finish = async () => {
+      throw new Error('gone');
+    };
+    expect((await post(runId!)).ok).toBe(false);
+    store.finish = finish;
+    expect(ado.tags(7)).toEqual(ASKED);
+    expect(last().outcome).toBe('tried');
+
+    const before = writes().length;
+    expect(await post(runId!)).toEqual({ ok: true });
+    expect(writes()).toHaveLength(before);
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(last()).toMatchObject({
+      outcome: 'posted',
+      posted: true,
+      implement: { result: 'asked', round: 1, asked: true, picked: true },
+    });
+    expect(pickedHere(store.runs('c1'))).toEqual(new Set(['7']));
+  });
+
+  it('its comment is there without the tag and was answered: posting again puts the tag on', async () => {
+    const { runId } = await tryClear(deps(), job());
+    ado.nextReply(tagsAfterComment(), { status: 500, body: {} });
+    await post(runId!);
+    says('The second');
+    minutes(10);
+    expect(await post(runId!)).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(2);
+    expect(ado.tags(7)).toEqual(ASKED);
+    expect(last().implement).toMatchObject({
+      round: 1,
+      asked: true,
+      questions: [question()],
+    });
+  });
+
+  it('the same question of an earlier round is not its own', async () => {
+    answered(1);
+    const { runId } = await tryClear(deps(), job());
+    expect(last().comment).toBe(Q1);
+    expect(await post(runId!)).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(3);
+  });
+
   it('counts the questions on a picked item that lost its tag', async () => {
     answered(3);
     ado.retag(7, READY.join('; '));
@@ -774,15 +975,28 @@ describe('practising, and an item a person picked', () => {
     [
       'asked',
       () => {
-        says(Q1);
+        says(Q1.replace('Which list?', 'Whose list?'));
         ado.retag(7, ASKED.join('; '));
       },
       'The item already has questions that wait for an answer',
     ],
     [
       'asked and answered',
-      () => answered(1),
+      () => answered(1, 'Whose list?'),
       'The item was asked about and answered in the meantime; try it again',
+    ],
+    [
+      'commented on',
+      () => {
+        says('Do it otherwise');
+        minutes(60);
+      },
+      'Somebody wrote on the item since; try it again',
+    ],
+    [
+      'assigned to a colleague',
+      () => assign('bo@example.com'),
+      'Somebody is working on the item now',
     ],
     [
       'clear',

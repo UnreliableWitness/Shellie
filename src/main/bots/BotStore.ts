@@ -85,6 +85,9 @@ const RunSchema = z.object({
       round: z.number().int(),
       asked: z.boolean(),
       picked: z.literal(true).optional(),
+      given: z
+        .object({ comments: z.string(), assignedTo: z.string().nullable() })
+        .optional(),
     })
     .optional() satisfies z.ZodType<ImplementResult | undefined>,
   /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */

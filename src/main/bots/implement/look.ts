@@ -30,6 +30,7 @@ export type ImplementTarget = {
   rounds: number;
   /** A person picked the item. */
   fromPerson: boolean;
+  assignedTo: string | null;
 };
 
 export type ImplementLookDeps = {
@@ -73,6 +74,10 @@ const EVER = '1970-01-01T00:00:00Z';
  * `changed`: not eligible until the item gets a new revision. `later`: it can become eligible as it is, so it is
  * read again at the next look.
  */
+/** Whether two names, as a work item gives its assignee, are one user. */
+export const isSameUser = (a: string | null, b: string | null): boolean =>
+  a !== null && a.trim().toLowerCase() === b?.trim().toLowerCase();
+
 type Judged = ImplementTarget | 'changed' | 'later';
 
 async function judge(
@@ -104,10 +109,10 @@ async function judge(
 
   const key = botItemKey(place, item.repo, item.id);
   const current = await d.tracker.items.forStart(key);
-  const mine =
-    current.assignedTo?.trim().toLowerCase() === d.me?.trim().toLowerCase();
+  const { assignedTo } = current;
+  const mine = isSameUser(assignedTo, d.me);
   // With nobody known to be signed in it may still be mine.
-  if (!fromPerson && current.assignedTo && !mine)
+  if (!fromPerson && assignedTo && !mine)
     return d.me === null ? 'later' : 'changed';
   // Only GitHub numbers items per repository, and there a status on the board is not part of the issue.
   const github = item.repo !== null;
@@ -119,12 +124,12 @@ async function judge(
   if (prs.some((p) => !p.merged && p.closedDate === null)) return 'later';
 
   if (!has(IMPLEMENTER_MARKS.asked))
-    return { item, stage: 'new', rounds: 0, fromPerson };
+    return { item, stage: 'new', rounds: 0, fromPerson, assignedTo };
   const comments = await d.tracker.items.comments(key, { strict: true });
   const { rounds, state } = answerState(comments, d.now());
   if (state === 'settling') return 'later';
   if (state !== 'answered') return 'changed';
-  return { item, stage: 'answered', rounds, fromPerson };
+  return { item, stage: 'answered', rounds, fromPerson, assignedTo };
 }
 
 /** One item as the run takes it; null when it is gone or not for the bot. */

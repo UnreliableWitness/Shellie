@@ -213,6 +213,19 @@ describe('checking whether an item is clear', () => {
     expect(r.dropped).toBe(2);
   });
 
+  it.each(['question', 'why', 'otherwise'])(
+    'drops a question whose %s is nothing but a link: no word of it would be posted',
+    (part) => {
+      const link = { ...question(), [part]: 'https://evil.example/x' };
+      const r = ok({ ...unclear, questions: [link, question()] });
+      expect(r.questions).toHaveLength(1);
+      expect(r.dropped).toBe(1);
+      expect(check({ ...unclear, questions: [link] })).toEqual({
+        failed: 'an unclear item without a question',
+      });
+    },
+  );
+
   it('drops a question that lacks a part, and fails an unclear item with none left', () => {
     const half = { question: 'Which?', why: 'It matters.' };
     const r = ok({ ...unclear, questions: [half, question()] });
