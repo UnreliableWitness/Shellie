@@ -7,7 +7,7 @@ import type {
   DreamProposal,
 } from '../../shared/dreams';
 import { rebuildIndex } from '../brain/indexPage';
-import { scaffoldBrain } from '../brain/scaffold';
+import { scaffoldCopy } from './brainTemplate';
 import { brainCommitSubject, commitFiles } from '../dreams/dreamGit';
 import { GitClient } from '../services/GitClient';
 import { git } from './gitRepo';
@@ -33,7 +33,7 @@ export async function makeBrain(
   brainDir: string,
   seed: Record<string, string> = {},
 ): Promise<void> {
-  await scaffoldBrain(new GitClient(), brainDir, 'Acme');
+  await scaffoldCopy(new GitClient(), brainDir, 'Acme');
   git(brainDir, 'config', 'core.autocrlf', 'false');
   const files = Object.keys(seed);
   if (files.length === 0) return;

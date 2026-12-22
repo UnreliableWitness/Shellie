@@ -14,7 +14,7 @@ import {
 import type { CreateTaskInput, SetupEvent } from '../../shared/types';
 import { BrainStore } from '../brain/BrainStore';
 import { BrainHomeStore } from '../brain/share/BrainHomeStore';
-import { scaffoldBrain } from '../brain/scaffold';
+import { scaffoldCopy } from '../test-helpers/brainTemplate';
 import { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { ConnectionStore, type TokenCrypto } from '../services/ConnectionStore';
 import { SecretStore } from '../secrets/SecretStore';
@@ -346,7 +346,7 @@ export async function brainServices() {
   }): Promise<Brain> => {
     const name = b.name ?? 'Acme';
     const dir = path.join(userData, name);
-    await scaffoldBrain(new GitClient(), dir, name);
+    await scaffoldCopy(new GitClient(), dir, name);
     if (b.index !== undefined)
       writeFileSync(path.join(dir, 'index.md'), b.index);
     const brain = BrainSchema.parse({

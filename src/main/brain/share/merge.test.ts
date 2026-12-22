@@ -17,6 +17,7 @@ import {
   SQUASH_MESSAGE,
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
+import { copyTemplate } from '../../test-helpers/gitTemplate';
 import { mergeServer } from './merge';
 import {
   PROJECT_PAGE as PROJECT_PAGE_PATH,
@@ -70,8 +71,8 @@ const parents = async (dir: string) =>
 const PAGE = (lines: string[]) =>
   `---\ntype: topic\n---\n# X\n\n${lines.join('\n')}\n`;
 
-beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-merge-'));
+/** A brain on a server (`server.git`, from `seed`) and two clones of it, A and B: built once, copied per test. */
+async function serverAndTwoClones(root: string) {
   const seed = path.join(root, 'seed');
   const server = path.join(root, 'server.git');
   await scaffoldBrain(git, seed, 'Acme');
@@ -80,9 +81,7 @@ beforeEach(async () => {
   await git.run(root, ['init', '-q', '--bare', '-b', 'main', server]);
   await git.run(seed, ['remote', 'add', 'origin', server]);
   await push(seed);
-  a = path.join(root, 'a');
-  b = path.join(root, 'b');
-  for (const dir of [a, b]) {
+  for (const dir of [path.join(root, 'a'), path.join(root, 'b')]) {
     await git.run(root, [
       'clone',
       '-q',
@@ -94,6 +93,13 @@ beforeEach(async () => {
     await git.run(dir, ['config', 'user.name', 'Shellie']);
     await git.run(dir, ['config', 'user.email', 'shellie@localhost']);
   }
+}
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-merge-'));
+  await copyTemplate('server and two clones', root, serverAndTwoClones);
+  a = path.join(root, 'a');
+  b = path.join(root, 'b');
 });
 
 afterEach(async () => {

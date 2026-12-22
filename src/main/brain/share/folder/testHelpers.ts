@@ -4,8 +4,9 @@ import path from 'node:path';
 import { BrainSchema, type BrainJob } from '../../../../shared/brain';
 import type { ShareStep } from '../../../../shared/brainShare';
 import { GitClient } from '../../../services/GitClient';
+import { copyTemplate } from '../../../test-helpers/gitTemplate';
 import { BrainStore } from '../../BrainStore';
-import { scaffoldBrain } from '../../scaffold';
+import { scaffoldCopy } from '../../../test-helpers/brainTemplate';
 import type { FolderBrain } from './changeFiles';
 import { joinFolder, startFolder } from './exchange';
 import type { FolderJoinDeps } from './joinFromFolder';
@@ -66,11 +67,54 @@ export const commit = async (
   return head(b.dir);
 };
 
-/** A's brain with a root commit, made the shared brain of `folder`. */
+type StarterOptions = { brain?: boolean; files?: Record<string, string> };
+
+/** The root commit of each starter template, by its key. */
+const starterRoots = new Map<string, string>();
+
+/**
+ * A's brain with a root commit, made the shared brain of `folder`. Built once per test file for each folder name and
+ * options (see gitTemplate) and copied, when `folder` is in `tmp` and nothing is there yet; else built here.
+ */
 export async function starterIn(
   tmp: string,
   folder: string,
-  o: { brain?: boolean; files?: Record<string, string> } = {},
+  o: StarterOptions = {},
+): Promise<FolderBrain> {
+  const rel = path.relative(tmp, folder);
+  const fresh =
+    !rel.startsWith('..') &&
+    !path.isAbsolute(rel) &&
+    !(await pathThere(path.join(tmp, 'a'))) &&
+    (await fs.readdir(folder).catch(() => [])).length === 0;
+  if (!fresh) return buildStarter(tmp, folder, o);
+  const key = JSON.stringify([rel, o.brain ?? true, o.files ?? {}]);
+  await copyTemplate(`starter ${key}`, tmp, async (root) => {
+    await fs.mkdir(path.join(root, rel), { recursive: true });
+    const made = await buildStarter(root, path.join(root, rel), o);
+    starterRoots.set(key, made.root);
+  });
+  copied.set(folder, { key, rel, o, files: await listing(folder) });
+  return {
+    git,
+    dir: path.join(tmp, 'a'),
+    folder,
+    work: path.join(tmp, 'a-work'),
+    installDir: 'a',
+    root: starterRoots.get(key)!,
+  };
+}
+
+const pathThere = (p: string) =>
+  fs.access(p).then(
+    () => true,
+    () => false,
+  );
+
+async function buildStarter(
+  tmp: string,
+  folder: string,
+  o: StarterOptions,
 ): Promise<FolderBrain> {
   const dir = path.join(tmp, 'a');
   await fs.mkdir(dir, { recursive: true });
@@ -105,8 +149,69 @@ export async function starterIn(
   return { ...b, root: marker.root };
 }
 
-/** A colleague who joins from the folder. */
+/** The folders a starter was copied into, with what was in them then. */
+const copied = new Map<
+  string,
+  { key: string; rel: string; o: StarterOptions; files: string }
+>();
+
+/** Every file under `dir` with its size and time: what a join reads. */
+async function listing(dir: string): Promise<string> {
+  const all = await fs.readdir(dir, { recursive: true, withFileTypes: true });
+  const files = await Promise.all(
+    all
+      .filter((e) => e.isFile())
+      .map(async (e) => {
+        const p = path.join(e.parentPath, e.name);
+        const st = await fs.stat(p);
+        return `${path.relative(dir, p)} ${st.size} ${st.mtimeMs}`;
+      }),
+  );
+  return files.sort().join('\n');
+}
+
+/**
+ * A colleague who joins from the folder. Copied from a join made once per test file when the folder is as the
+ * starter left it (a join reads only the folder); else joined here.
+ */
 export async function joinerIn(
+  tmp: string,
+  name: string,
+  folder: string,
+): Promise<FolderBrain> {
+  const was = copied.get(folder);
+  const own = [name, `${name}-work`];
+  if (
+    was &&
+    path.join(tmp, was.rel) === folder &&
+    !(await pathThere(path.join(tmp, own[0]))) &&
+    !(await pathThere(path.join(tmp, own[1]))) &&
+    (await listing(folder)) === was.files
+  ) {
+    await copyTemplate(
+      `joiner ${name} of ${was.key}`,
+      tmp,
+      async (root) => {
+        const there = path.join(root, was.rel);
+        await fs.mkdir(there, { recursive: true });
+        await starterIn(root, there, was.o);
+        await joinNow(root, name, there);
+      },
+      own,
+    );
+    return {
+      git,
+      dir: path.join(tmp, name),
+      folder,
+      work: path.join(tmp, `${name}-work`),
+      installDir: name,
+      root: starterRoots.get(was.key)!,
+    };
+  }
+  return joinNow(tmp, name, folder);
+}
+
+async function joinNow(
   tmp: string,
   name: string,
   folder: string,
@@ -179,7 +284,7 @@ export async function machineIn(
     const name = over.name ?? 'Webshop';
     const id = over.id ?? 'a';
     const dir = path.join(userData, 'local', id);
-    await scaffoldBrain(git, dir, name);
+    await scaffoldCopy(git, dir, name);
     await fs.writeFile(path.join(dir, 'wiki/x.md'), '# X\n\nA page.\n');
     await git.run(dir, ['add', '-A']);
     await git.run(dir, ['commit', '-q', '-m', 'Brain: capture sources/a.md']);

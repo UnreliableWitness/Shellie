@@ -5,10 +5,17 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DocsWatcher } from './DocsWatcher';
 
-const waitFor = async (cond: () => boolean, ms = 3000) => {
-  const end = Date.now() + ms;
-  while (!cond() && Date.now() < end)
-    await new Promise((r) => setTimeout(r, 25));
+/**
+ * Does `write` until `cond` holds, at most 10 s: a watcher that has just started can miss a change made before it
+ * really listens (FSEvents under load), so one write and a fixed wait is not enough.
+ */
+const writeUntil = async (write: () => unknown, cond: () => boolean) => {
+  const end = Date.now() + 10_000;
+  while (!cond() && Date.now() < end) {
+    await write();
+    for (let i = 0; i < 12 && !cond(); i++)
+      await new Promise((r) => setTimeout(r, 25));
+  }
 };
 
 describe('DocsWatcher', () => {
@@ -23,10 +30,15 @@ describe('DocsWatcher', () => {
     );
     expect(w.start('t1', dir)).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
-    writeFileSync(path.join(dir, 'docs', 'a.md'), '1');
-    writeFileSync(path.join(dir, 'node_modules', 'x.md'), '1');
     // FSEvents may replay the folder creation first, so wait for the file itself.
-    await waitFor(() => events.some((e) => e.paths.includes('docs/a.md')));
+    let n = 0;
+    await writeUntil(
+      () => {
+        writeFileSync(path.join(dir, 'node_modules', 'x.md'), `${++n}`);
+        writeFileSync(path.join(dir, 'docs', 'a.md'), `${n}`);
+      },
+      () => events.some((e) => e.paths.includes('docs/a.md')),
+    );
     w.stopAll();
     expect(events[0].taskId).toBe('t1');
     expect(events.flatMap((e) => e.paths)).toContain('docs/a.md');
@@ -46,8 +58,11 @@ describe('DocsWatcher', () => {
     expect(w.start('t1', home, { file, as: '.shellie/task.md' })).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
     // As writeBrief writes it.
-    await fs.writeFile(file, '# new', 'utf8');
-    await waitFor(() => events.flat().includes('.shellie/task.md'));
+    let n = 0;
+    await writeUntil(
+      () => fs.writeFile(file, `# new ${++n}`, 'utf8'),
+      () => events.flat().includes('.shellie/task.md'),
+    );
     w.stopAll();
     expect(events.flat()).toContain('.shellie/task.md');
   });
@@ -65,8 +80,11 @@ describe('DocsWatcher', () => {
     expect(w.start('t1', home)).toBe(true);
     expect(w.start('t1', home, { file, as: '.shellie/task.md' })).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
-    await fs.writeFile(file, '# new', 'utf8');
-    await waitFor(() => events.flat().includes('.shellie/task.md'));
+    let n = 0;
+    await writeUntil(
+      () => fs.writeFile(file, `# new ${++n}`, 'utf8'),
+      () => events.flat().includes('.shellie/task.md'),
+    );
     w.stopAll();
     expect(events.flat()).toContain('.shellie/task.md');
   });
