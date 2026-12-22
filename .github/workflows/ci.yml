@@ -15,9 +15,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run still going (14 of 160 PR runs were superseded); main, tags, the
+# scheduled releases and manual runs each get a group of their own and are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    name: test (macos-latest)
+  # Lint and typecheck (the same on both systems, so once is enough) and the packaged app on macOS.
+  macos-build:
+    name: test (macos-latest, build)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -27,10 +34,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # the same on both systems, so once is enough
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
       # The packaged app must load node-pty and spawn a pty (Windows does this in the installer jobs).
       # Unsigned here (MAC_SIGN is set only in macos-release); make also checks the DMG and zip makers.
       # GitHub's download can be briefly unavailable, and packaging would not retry it.
@@ -43,17 +48,84 @@ jobs:
         env:
           APPINSIGHTS_CONNECTION_STRING: ${{ vars.APPINSIGHTS_CONNECTION_STRING }}
         run: |
-          npx electron-forge make --arch=arm64
+          tools/ci/make-mac.sh
           node tools/forge/smoke.mjs
 
-  # The suite takes ~15 min on one Windows runner (real git and processes are slow there) against ~3 on macOS,
-  # so Windows runs it in three parts at once.
-  test-windows:
-    name: test (windows-latest, part ${{ matrix.shard }}/3)
+  # The tests in two parts split by measured time (tools/ci/shards.mjs). Three files at once on the three-core runner
+  # (vitest's default is two; four made the tests that compare CPU timings fail, see docs/changes/2026-12-22-ci-layout.md). Each part keeps its vitest JSON report, which tools/ci/test-timings.mjs
+  # turns into the timings the parts are split by.
+  test-macos:
+    name: test (macos-latest, part ${{ matrix.shard }}/2)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --shard=${{ matrix.shard }}/2 --maxWorkers=3 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-macos-${{ matrix.shard }}
+          path: test-report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # One check named like the old single macOS job, so required checks and the agents' merge rule keep working.
+  # always(), also in a cancelled run: a skipped required check counts as passed (branch protection, and
+  # summarizeChecks in tools/agents/pr.mjs), so this job must run and be red unless every part passed.
+  test:
+    name: test (macos-latest)
+    needs: [macos-build, test-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Build and all macOS parts passed
+        run: test "${{ needs.macos-build.result }}" = success && test "${{ needs.test-macos.result }}" = success
+
+  # Whether a pull request needs the Windows tests: not when it only changes renderer code or docs
+  # (tools/ci/windows-tests-needed.mjs). Not a paths filter, so test (windows-latest) still reports.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      windows: ${{ steps.check.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/ci
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          windows=true
+          if [ "$EVENT" = pull_request ]; then windows=$(node tools/ci/windows-tests-needed.mjs "$PR"); fi
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          if [ "$windows" = false ]; then echo "Only renderer code or docs changed: **no Windows test parts**." >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # The suite takes ~150 min of test time on Windows (real git and processes are slow there) against ~28 on macOS,
+  # so Windows runs it in six parts at once, split by measured time (tools/ci/shards.mjs).
+  test-windows:
+    name: test (windows-latest, part ${{ matrix.shard }}/6)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -63,17 +135,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx vitest run --shard=${{ matrix.shard }}/3
+      - run: npx vitest run --shard=${{ matrix.shard }}/6 --reporter=default --reporter=github-actions --reporter=json --outputFile.json=test-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-windows-${{ matrix.shard }}
+          path: test-report.json
+          retention-days: 14
+          if-no-files-found: ignore
 
   # One check named like the old Windows job, so required checks and the agents' merge rule keep working.
+  # always(), as test (macos-latest): red unless every part passed, or the changes job said Windows is not needed.
   test-windows-result:
     name: test (windows-latest)
-    needs: test-windows
+    needs: [changes, test-windows]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: All Windows parts passed
-        run: test "${{ needs.test-windows.result }}" = success
+      - name: All Windows parts passed, or were not needed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WINDOWS: ${{ needs.changes.outputs.windows }}
+          TESTS: ${{ needs.test-windows.result }}
+        run: |
+          if [ "$CHANGES" = success ] && [ "$WINDOWS" = false ] && [ "$TESTS" = skipped ]; then
+            echo "Only renderer code or docs changed: the Windows tests did not run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$TESTS" = success
 
   windows-installer:
     # Unsigned build for pull requests and non-release branches. Never signs.
@@ -143,11 +233,11 @@ jobs:
     # app change merged since the last release; a v* tag pushed by hand publishes exactly that version, always.
     if: >-
       always() &&
-      needs.test.result == 'success' && needs.test-windows.result == 'success' &&
+      needs.test.result == 'success' && needs.test-windows-result.result == 'success' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' && needs.release-needed.outputs.app == 'true'))
-    needs: [test, test-windows, release-needed]
+    needs: [test, test-windows-result, release-needed]
     # One release at a time, so two quick merges never pick the same version. A newer push replaces a
     # waiting one; its release then contains both.
     concurrency:
@@ -394,7 +484,8 @@ jobs:
           APPINSIGHTS_CONNECTION_STRING: ${{ vars.APPINSIGHTS_CONNECTION_STRING }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: npx electron-forge make --arch=arm64
+        # once more when Apple's timestamp server or hdiutil failed (tools/ci/make-mac.sh)
+        run: tools/ci/make-mac.sh
       - name: Smoke-test the packaged app
         run: node tools/forge/smoke.mjs
       - name: Verify signature and notarization

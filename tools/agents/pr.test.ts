@@ -35,6 +35,7 @@ function fake(
     labels?: string[];
     prOver?: Record<string, unknown>;
     issueLabels?: string[];
+    failedPart?: boolean;
   } = {},
 ) {
   let nextId = 5000;
@@ -206,19 +207,31 @@ function fake(
       return pulls.find((p) => p.number === n) ?? pr;
     },
     async listCheckRuns() {
-      return REQUIRED.map((name, i) => ({
-        id: 100 + i,
-        name,
-        status: o.conclusion === 'pending' ? 'in_progress' : 'completed',
-        conclusion:
-          name === 'test (windows-latest)' && o.conclusion === 'failure'
-            ? 'failure'
-            : o.conclusion === 'pending'
-              ? null
-              : 'success',
-        started_at: '2026-10-26T11:00:00Z',
-        html_url: `https://github.com/o/r/actions/runs/777/job/${100 + i}`,
-      }));
+      const parts = o.failedPart
+        ? [1, 2].map((n) => ({
+            id: 200 + n,
+            name: `test (windows-latest, part ${n}/6)`,
+            status: 'completed',
+            conclusion: n === 2 ? 'failure' : 'success',
+            html_url: `https://github.com/o/r/actions/runs/777/job/${200 + n}`,
+          }))
+        : [];
+      return [
+        ...parts,
+        ...REQUIRED.map((name, i) => ({
+          id: 100 + i,
+          name,
+          status: o.conclusion === 'pending' ? 'in_progress' : 'completed',
+          conclusion:
+            name === 'test (windows-latest)' && o.conclusion === 'failure'
+              ? 'failure'
+              : o.conclusion === 'pending'
+                ? null
+                : 'success',
+          started_at: '2026-10-26T11:00:00Z',
+          html_url: `https://github.com/o/r/actions/runs/777/job/${100 + i}`,
+        })),
+      ];
     },
     mainRunAttempt: 1,
     async mainSha() {
@@ -435,6 +448,24 @@ describe('runDecide', () => {
       lastSeenAt: now.toISOString(),
       fixRunning: { sha: 'h1', at: now.toISOString() },
     });
+  });
+
+  it('hands the fixer the log of the failed part, not of the job that sums the parts up', async () => {
+    const gh = fake({
+      verdict: 'changes',
+      items: [finding],
+      conclusion: 'failure',
+      failedPart: true,
+    });
+    const {
+      fixes: [task],
+    } = await runDecide(opts(gh) as never);
+    expect(task!.ciFailures).toEqual([
+      {
+        job: 'test (windows-latest, part 2/6)',
+        logTail: expect.stringContaining('log of job 202'),
+      },
+    ]);
   });
 
   it("passes the owner's new PR comments to the fixer, not strangers'", async () => {
