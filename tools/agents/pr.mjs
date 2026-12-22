@@ -46,28 +46,47 @@ export const REQUIRED_CHECKS = [
   'windows-installer',
 ];
 
-/** The required checks of a head commit: the latest run of each name. */
+/** Whether a check is one of the jobs a required check sums up: "test (windows-latest, part 2/6)" of
+ * "test (windows-latest)". */
+const isPartOf = (name, required) =>
+  required.endsWith(')') && name.startsWith(`${required.slice(0, -1)}, `);
+
+/**
+ * The required checks of a head commit: the latest run of each name. failedParts: per failed required check, its
+ * failed parts, whose logs say what broke (the summing job's log only says that a part failed).
+ */
 export function summarizeChecks(runs) {
   const latest = new Map();
   for (const r of runs)
-    if (
-      REQUIRED_CHECKS.includes(r.name) &&
-      (!latest.has(r.name) || r.id > latest.get(r.name).id)
-    )
+    if (!latest.has(r.name) || r.id > latest.get(r.name).id)
       latest.set(r.name, r);
+  const required = REQUIRED_CHECKS.filter((n) => latest.has(n)).map((n) =>
+    latest.get(n),
+  );
   if (
     REQUIRED_CHECKS.some(
       (n) => !latest.has(n) || latest.get(n).status !== 'completed',
     )
   )
-    return { state: 'pending', failed: [], runs: [...latest.values()] };
-  const failed = [...latest.values()].filter(
+    return { state: 'pending', failed: [], runs: required, failedParts: {} };
+  const failed = required.filter(
     (r) => !['success', 'skipped'].includes(r.conclusion),
+  );
+  const failedParts = Object.fromEntries(
+    failed.map((f) => [
+      f.name,
+      [...latest.values()].filter(
+        (r) =>
+          isPartOf(r.name, f.name) &&
+          !['success', 'skipped'].includes(r.conclusion),
+      ),
+    ]),
   );
   return {
     state: failed.length ? 'red' : 'green',
     failed: failed.map((r) => r.name),
-    runs: [...latest.values()],
+    runs: required,
+    failedParts,
   };
 }
 
@@ -546,8 +565,11 @@ export async function runDecide({
         return;
       }
       const issueStatus = (await statusOf(gh, prState.issue, bot)).status;
-      const failedRuns = checks.runs.filter((r) =>
-        d.fixInput.ciFailures.includes(r.name),
+      // a summing check's failed parts, else the check itself
+      const failedRuns = d.fixInput.ciFailures.flatMap((name) =>
+        checks.failedParts?.[name]?.length
+          ? checks.failedParts[name]
+          : checks.runs.filter((r) => r.name === name),
       );
       const ciFailures = [];
       for (const r of failedRuns)

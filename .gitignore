@@ -160,3 +160,4 @@ Thumbs.db
 
 # the phone reading site and its server, built (tools/reader/build.mjs)
 reader/dist
+test-report.json

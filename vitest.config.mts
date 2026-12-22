@@ -1,14 +1,22 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { TimedSequencer } from './tools/ci/timedSequencer.mjs';
 
 // The Windows CI runner now and then stands still for a minute (2026-11-06, 2026-12-07, 2026-12-09: no test file
 // ended for three minutes, and a 0.8 s test without git timed out at 60 s). One more try there; the report marks a
-// test that needed it, and a test that is really broken fails twice.
-const retry = process.platform === 'win32' && process.env.CI ? 1 : 0;
+// test that needed it, and a test that is really broken fails twice. The macOS runner too since 2026-12-22: it runs
+// four files at once on three cores, and its timing-bound tests failed now and then before that already.
+const retry =
+  (process.platform === 'win32' || process.platform === 'darwin') &&
+  process.env.CI
+    ? 1
+    : 0;
 
 export default defineConfig({
   test: {
     passWithNoTests: true,
+    // CI's parts (--shard) split by measured time, longest files first (tools/ci/shards.mjs)
+    sequence: { sequencer: TimedSequencer },
     projects: [
       {
         test: {
@@ -21,6 +29,7 @@ export default defineConfig({
             'tools/art/*.test.ts',
             'tools/forge/*.test.ts',
             'tools/release/*.test.ts',
+            'tools/ci/*.test.ts',
             'tools/agents/*.test.ts',
           ],
           // tests that run real git are slow on the Windows CI runner (the suite takes ~15 min there, ~4 on macOS);
