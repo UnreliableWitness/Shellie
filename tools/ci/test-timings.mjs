@@ -1,9 +1,10 @@
 // Rewrites tools/ci/test-timings.json, the measured seconds per test file that CI splits its parts by
 // (tools/ci/shards.mjs), from the vitest JSON reports a CI run keeps as artifacts (test-report-<system>-<part>).
 //
-//   node tools/ci/test-timings.mjs <run id>        download a CI run's reports with gh and use them
+//   node tools/ci/test-timings.mjs <run id>...     download CI runs' reports with gh and use them
 //   node tools/ci/test-timings.mjs <folder>...     use the reports already in these folders
 //
+// Over several runs a file's time is the mean (one run's times vary by a fifth or more).
 // Take a run on main whose test parts all ran (a PR that only touches the renderer skips Windows). A system without
 // reports in the run keeps its old table.
 import { execFileSync } from 'node:child_process';
@@ -39,21 +40,27 @@ export function repoPath(name, tracked) {
 }
 
 /**
- * Seconds per file from vitest JSON reports, rounded to a tenth; files no longer tracked are left out.
+ * Seconds per file from vitest JSON reports, rounded to a tenth; the mean when a file is in several (reports of more
+ * than one run). Files no longer tracked are left out.
  * @param {{ testResults: { name: string, startTime: number, endTime: number }[] }[]} reports
  * @param {Set<string>} tracked
  * @returns {Record<string, number>} sorted by path
  */
 export function secondsFromReports(reports, tracked) {
-  const out = {};
+  const seen = new Map();
   for (const r of reports)
     for (const t of r.testResults ?? []) {
       const path = repoPath(t.name, tracked);
       if (!path || !(t.endTime >= t.startTime)) continue;
-      out[path] = Math.round((t.endTime - t.startTime) / 100) / 10;
+      seen.set(path, [...(seen.get(path) ?? []), t.endTime - t.startTime]);
     }
   return Object.fromEntries(
-    Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)),
+    [...seen]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([path, ms]) => [
+        path,
+        Math.round(ms.reduce((a, b) => a + b, 0) / ms.length / 100) / 10,
+      ]),
   );
 }
 
@@ -77,16 +84,16 @@ function main(args) {
     );
     process.exit(2);
   }
-  let folders = args;
-  if (args.length === 1 && /^\d+$/.test(args[0])) {
+  const folders = args.flatMap((arg) => {
+    if (!/^\d+$/.test(arg)) return [arg];
     const dir = mkdtempSync(join(tmpdir(), 'test-timings-'));
     execFileSync(
       'gh',
-      ['run', 'download', args[0], '-p', 'test-report-*', '-D', dir],
+      ['run', 'download', arg, '-p', 'test-report-*', '-D', dir],
       { stdio: 'inherit' },
     );
-    folders = readdirSync(dir).map((f) => join(dir, f));
-  }
+    return readdirSync(dir).map((f) => join(dir, f));
+  });
   const tracked = new Set(
     execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
       .split('\n')
