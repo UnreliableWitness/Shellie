@@ -304,7 +304,6 @@ export function BrainProject({
           brainId={brainId}
           fetches={fetches}
           onLeaveOut={(id) => editor.leaveById(id, true)}
-          settingUp
         />
         <ProjectFirstTime
           view={view}
@@ -374,7 +373,7 @@ export function BrainProject({
         onLeaveOut={(out) => leave(r, out)}
         keepHeld={
           own && !own.managed && !own.removing && openTask
-            ? 'Finish its open task first, then Shellie can keep it.'
+            ? 'This part is in a folder of your own. Shellie can keep its own copy once its open task is finished.'
             : undefined
         }
       />
@@ -440,12 +439,19 @@ export function BrainProject({
     const here = !!r.repoId && r.here !== 'not-here';
     // Any part of the project that is on this computer: New task takes any repository.
     const startable = r.state === 'there' && here && !!r.repoId;
+    const asks = editor.questionsFor(raw).length;
+    const flag = flagOfPart(raw);
     return (
       <PartDetail
         key={r.path}
         part={r}
         chosen={pane === 'part' && r.path === choice}
-        flag={flagOfPart(raw)}
+        // The questions box under it shows the questions: their count is not said twice.
+        flag={
+          fits && !editing && asks > 0 && flag === flagWords('questions', asks)
+            ? null
+            : flag
+        }
         form={editing ? (close) => formFor(r, close) : null}
         questions={
           fits && !editing
@@ -608,7 +614,19 @@ export function BrainProject({
           }
           agent={agent}
           connectionId={connectionId}
-          waiting={relate.waiting}
+          // Only parts on the map: a part left out has no card to choose.
+          waiting={relate.waiting.filter((w) =>
+            onMap.some((m) => m.path === w.path),
+          )}
+          // The focus goes to the part's card on the map, which scrolls into view.
+          onPick={(path) => {
+            pick(path);
+            const card = root.current?.querySelector<HTMLElement>(
+              `.part-map [data-path="${CSS.escape(path)}"]`,
+            );
+            card?.focus();
+            card?.scrollIntoView?.({ block: 'nearest' });
+          }}
           onDismissAll={() => relate.dismiss('all')}
         />
       )}

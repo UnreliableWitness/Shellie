@@ -325,8 +325,8 @@ export type ProjectEditor = {
     ask: () => void;
     dismiss: (rs: ProjectViewRepository[] | 'all') => void;
     suggestionOf: (r: ProjectViewRepository) => RepositorySuggestion | null;
-    /** Repositories with suggestions waiting. */
-    waiting: number;
+    /** Repositories with suggestions waiting, by their page and name. */
+    waiting: { path: string; name: string }[];
   };
 };
 
@@ -782,11 +782,13 @@ export function useProjectEditor({
       dismiss: (rs) => void dismiss(rs),
       suggestionOf,
       waiting: view
-        ? view.repositories.filter((r) => {
-            const s = suggestionOf(r);
-            return !!s && suggestsSomething(s);
-          }).length
-        : 0,
+        ? view.repositories
+            .filter((r) => {
+              const s = suggestionOf(r);
+              return !!s && suggestsSomething(s);
+            })
+            .map((r) => ({ path: r.path, name: r.name }))
+        : [],
     },
   };
 }

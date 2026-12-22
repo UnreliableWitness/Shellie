@@ -17,9 +17,9 @@ import type { Link } from './partLinks';
 import { RELATION_PHRASE, ROLE_PHRASE } from './partWords';
 
 const HERE_WORDS: Record<RepositoryHere, string> = {
-  added: 'On this computer',
-  discovered: 'On this computer, found by Shellie',
-  'not-here': 'Not on this computer',
+  added: 'It is here.',
+  discovered: 'It is here. Shellie found it.',
+  'not-here': 'It is not here yet.',
 };
 
 /** How many of the pages about a part show before "Show all N". */
@@ -43,6 +43,69 @@ export const pagesAbout = (
   path: string,
 ): BrainPageRow[] =>
   rows.filter((r) => r.path !== path && r.repositories.includes(path));
+
+/** One sentence of "How it fits": `before`, the other part's name (a button), `after`. */
+export type FitItem = {
+  path: string;
+  name: string;
+  before: string;
+  after: string;
+};
+export type FitGroup = { title: string; items: FitItem[] };
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * How a part fits with the others, in groups and each sentence once: what it needs to work, what it looks things up
+ * in, who uses it and the examples (one sentence per other part, whichever way, or both ways). Empty groups are left
+ * out. `name` of an item is the other part's name; the sentences say "it" for the part itself, but for an example
+ * both ways, which names both (`partName`).
+ */
+export function fitGroups(
+  links: { ins: Link[]; outs: Link[] },
+  nameOf: (path: string) => string,
+  partName: string,
+): FitGroup[] {
+  const item = (path: string, before: string, after: string): FitItem => ({
+    path,
+    name: nameOf(path),
+    before,
+    after,
+  });
+  const needs = links.outs
+    .filter(
+      (l) =>
+        l.relation === 'callsRepository' ||
+        l.relation === 'dependsOnRepository',
+    )
+    .map((l) => item(l.to, `${capital(RELATION_PHRASE[l.relation])} `, ''));
+  const looks = links.outs
+    .filter((l) => l.relation === 'usesRepositoryAsReference')
+    .map((l) => item(l.to, '', ''));
+  const users = links.ins
+    .filter((l) => l.relation !== 'showsHowToUseRepository')
+    .map((l) => item(l.from, '', ` ${RELATION_PHRASE[l.relation]} it.`));
+  const shows = new Map<string, { to: boolean; from: boolean }>();
+  for (const l of links.outs)
+    if (l.relation === 'showsHowToUseRepository')
+      shows.set(l.to, { to: true, from: shows.get(l.to)?.from ?? false });
+  for (const l of links.ins)
+    if (l.relation === 'showsHowToUseRepository')
+      shows.set(l.from, { from: true, to: shows.get(l.from)?.to ?? false });
+  const examples = [...shows].map(([path, way]) =>
+    way.to && way.from
+      ? item(path, `${partName} and `, ' show how to use each other.')
+      : way.to
+        ? item(path, 'Shows how to use ', '.')
+        : item(path, '', ' shows how to use it.'),
+  );
+  return [
+    { title: 'Needs to work', items: needs },
+    { title: 'Looks things up in', items: looks },
+    { title: 'Others that use it', items: users },
+    { title: 'Examples', items: examples },
+  ].filter((g) => g.items.length > 0);
+}
 
 /**
  * The chosen part, read: its name and what it does, Change, Start a task on it, the pages about it, what we do with
@@ -127,10 +190,20 @@ export function PartDetail({
       ? pages
       : pages.slice(0, FIRST_PAGES)
     : [];
-  const other = (path: string) => (
-    <button type="button" className="link" onClick={() => onPick(path)}>
-      {nameOf(path)}
-    </button>
+  const groups = fitGroups(links, nameOf, part.name);
+  /** The third column: whether it is here, then what can be done about that (download, folder, leave out). */
+  const onThisComputer = (
+    <div
+      role="group"
+      aria-labelledby={`${id}-here`}
+      className="part-detail-col"
+    >
+      <div className="part-detail-fit-group">
+        <h3 id={`${id}-here`}>On this computer</h3>
+        <p>{HERE_WORDS[part.here]}</p>
+      </div>
+      {actions}
+    </div>
   );
 
   return (
@@ -203,108 +276,131 @@ export function PartDetail({
             </div>
           )}
 
-          {pages && pages.length > 0 && (
-            <div className="part-detail-block">
-              <h3>What the brain knows about it</h3>
-              <ul className="part-detail-pages">
-                {shownPages.map((p) => (
-                  <li key={p.path}>
+          <div className="part-detail-columns">
+            <div role="group" aria-label="About it" className="part-detail-col">
+              {!broken && (
+                <dl className="part-detail-facts">
+                  <dt>What we do</dt>
+                  <dd>
+                    {facts.role ? (
+                      <>
+                        {ROLE_PHRASE[facts.role].we}.{' '}
+                        <span className="muted">
+                          {ROLE_PHRASE[facts.role].meaning}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="muted">Not chosen yet</span>
+                    )}
+                  </dd>
+                  <dt>Needs</dt>
+                  <dd>{needsWords(facts.needs)}</dd>
+                  <dt>Address</dt>
+                  <dd className="brain-project-address">
+                    {facts.address.split('/').map((piece, i, all) => (
+                      <Fragment key={i}>
+                        {piece}
+                        {i < all.length - 1 && '/'}
+                        {/* A break chance after a "/", not inside "//". */}
+                        {i < all.length - 1 && all[i + 1] !== '' && <wbr />}
+                      </Fragment>
+                    ))}
+                  </dd>
+                  <dt>Main branch</dt>
+                  <dd>{facts.defaultBranch}</dd>
+                </dl>
+              )}
+
+              {part.state !== 'proposed' && (
+                <div>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={onOpenOwnPage}
+                  >
+                    Open its page
+                  </button>
+                </div>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="How it fits"
+              className="part-detail-col"
+            >
+              {broken ? (
+                <p className="muted">
+                  Its page does not fit its form, so how it fits is not known.
+                </p>
+              ) : groups.length === 0 ? (
+                <p className="muted">Nothing written down yet.</p>
+              ) : (
+                groups.map((g) => (
+                  <div
+                    key={g.title}
+                    role="group"
+                    aria-label={g.title}
+                    className="part-detail-fit-group"
+                  >
+                    <h3>{g.title}</h3>
+                    <ul className="part-detail-fits">
+                      {g.items.map((i) => (
+                        <li key={`${i.path} ${i.before} ${i.after}`}>
+                          {i.before}
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => onPick(i.path)}
+                          >
+                            {i.name}
+                          </button>
+                          {i.after}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))
+              )}
+              {pages && pages.length > 0 && (
+                <div className="part-detail-block">
+                  <h3>What the brain knows about it</h3>
+                  <ul className="part-detail-pages">
+                    {shownPages.map((p) => (
+                      <li key={p.path}>
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => onOpenPage(p.path)}
+                        >
+                          {p.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {pages.length > FIRST_PAGES && !allPages && (
                     <button
                       type="button"
                       className="link"
-                      onClick={() => onOpenPage(p.path)}
+                      onClick={() => setAllPages(true)}
                     >
-                      {p.title}
+                      Show all {pages.length}
                     </button>
-                  </li>
-                ))}
-              </ul>
-              {pages.length > FIRST_PAGES && !allPages && (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => setAllPages(true)}
-                >
-                  Show all {pages.length}
-                </button>
+                  )}
+                </div>
               )}
             </div>
-          )}
-
-          {!broken && (
-            <dl className="part-detail-facts">
-              <dt>What we do</dt>
-              <dd>
-                {facts.role ? (
-                  <>
-                    {ROLE_PHRASE[facts.role].we}.{' '}
-                    <span className="muted">
-                      {ROLE_PHRASE[facts.role].meaning}
-                    </span>
-                  </>
-                ) : (
-                  <span className="muted">Not chosen yet</span>
-                )}
-              </dd>
-              <dt>Needs</dt>
-              <dd>{needsWords(facts.needs)}</dd>
-              <dt>Here</dt>
-              <dd>{HERE_WORDS[part.here]}</dd>
-              <dt>Address</dt>
-              <dd className="brain-project-address">
-                {facts.address.split('/').map((piece, i, all) => (
-                  <Fragment key={i}>
-                    {piece}
-                    {i < all.length - 1 && '/'}
-                    {/* A break chance after a "/", not inside "//". */}
-                    {i < all.length - 1 && all[i + 1] !== '' && <wbr />}
-                  </Fragment>
-                ))}
-              </dd>
-              <dt>Main branch</dt>
-              <dd>{facts.defaultBranch}</dd>
-            </dl>
-          )}
-
-          {!broken && (
-            <div className="part-detail-block">
-              <h3>How it fits</h3>
-              {links.ins.length + links.outs.length === 0 ? (
-                <p className="muted">Nothing written down yet.</p>
-              ) : (
-                <ul className="part-detail-fits">
-                  {links.ins.map((l) => (
-                    <li key={`in ${l.from} ${l.relation}`}>
-                      {other(l.from)} {RELATION_PHRASE[l.relation]} {part.name}
-                    </li>
-                  ))}
-                  {links.outs.map((l) => (
-                    <li key={`out ${l.to} ${l.relation}`}>
-                      {part.name} {RELATION_PHRASE[l.relation]} {other(l.to)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {part.state !== 'proposed' && (
-            <div>
-              <button type="button" className="link" onClick={onOpenOwnPage}>
-                Open its page
-              </button>
-            </div>
-          )}
+            {onThisComputer}
+          </div>
         </>
       )}
 
-      {actions}
+      {form && actions && onThisComputer}
 
       {settings && (
         <div className="part-detail-block">
           <button
             type="button"
-            className="link part-detail-fold part-detail-fold"
+            className="link part-detail-fold"
             aria-expanded={settingsOpen}
             aria-controls={`${id}-settings`}
             onClick={() => setSettingsOpen((v) => !v)}
