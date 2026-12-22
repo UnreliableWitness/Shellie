@@ -1,4 +1,4 @@
-import { TrackerError, TrackerRateLimited } from '../TrackerError';
+import { failureKind, TrackerError, TrackerRateLimited } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import type { GitHubScope } from './items';
 import { reposPath } from './repos';
@@ -122,9 +122,12 @@ export async function createBrainRepo(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/topics`,
       { names: [BRAIN_TOPIC] },
     );
-  } catch {
+  } catch (e) {
     // The topic only marks the repository: without it the brain is shared all the same, and failing here would
-    // leave a repository whose name is then taken.
+    // leave a repository whose name is then taken. Teammates do not find it by themselves then, so the log says it.
+    console.warn(
+      `[brain] the new repo could not be marked as a brain's on GitHub (${failureKind(e)})`,
+    );
   }
   return { name, remoteUrl: made.clone_url };
 }

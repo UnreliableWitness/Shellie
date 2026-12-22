@@ -10,7 +10,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainRepoSignIn } from '../../../shared/brain';
-import { parseRepoUrl, type RepoAddress } from '../../../shared/brainShare';
+import {
+  parseRepoUrl,
+  sharedOnGithub,
+  type RepoAddress,
+} from '../../../shared/brainShare';
 import { GITHUB_HOST } from '../../../shared/githubApp';
 import { isGitAuthFailure } from '../../../shared/gitAuth';
 import type { Platform } from '../../platform/Platform';
@@ -20,7 +24,7 @@ import {
   type TokenCrypto,
 } from '../../services/ConnectionStore';
 import { GitError, type GitClient } from '../../services/GitClient';
-import { extraHeaderEnv } from '../../services/gitAuth';
+import { extraHeaderEnv, type GitAuth } from '../../services/gitAuth';
 import { GIT_MISSING } from '../../services/gitBinary';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
@@ -290,6 +294,30 @@ export async function repoBrainEnv(
     return null;
   const repo = parseRepoUrl(sharing.remoteUrl);
   return repo ? signInEnv(d, brain.id, sharing.signIn, repo) : null;
+}
+
+/**
+ * How git signs in everywhere in the app: as a brain's record says, else with a connection's token (`connectionAuth`).
+ * A brain on GitHub syncs in the background with its project's token. Once that has expired, Git Credential Manager
+ * would open its sign-in window at every sync (Windows), so there it may not ask; without a token git is left as it is.
+ */
+export function createBrainGitAuth(
+  d: RepoSignInDeps,
+  brains: () => Pick<Brain, 'id' | 'path' | 'sharing'>[],
+  connectionAuth: GitAuth,
+): GitAuth {
+  return async (o) => {
+    const own = await repoBrainEnv(d, brains(), o.cwd);
+    if (own) return { env: own, connectionId: null };
+    const found = await connectionAuth(o);
+    const sharing = brains().find((b) => samePath(b.path, o.cwd))?.sharing;
+    if (!sharing || !sharedOnGithub(sharing) || !Object.keys(found.env).length)
+      return found;
+    return {
+      ...found,
+      env: { ...found.env, GCM_INTERACTIVE: NO_PROMPT.GCM_INTERACTIVE },
+    };
+  };
 }
 
 /**

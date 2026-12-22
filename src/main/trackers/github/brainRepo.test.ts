@@ -178,13 +178,20 @@ describe('createBrainRepo', () => {
     expect(rest).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the repo when the topic cannot be set', async () => {
+  it('keeps the repo when the topic cannot be set, and logs that without a name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { client } = fakeClient({
-      topics: refuse(new TrackerError('http', 'Server Error', 500)),
+      topics: refuse(
+        new TrackerError('http', 'Acme/harbor-brain: Server Error', 500),
+      ),
     });
     await expect(createBrainRepo(client, ORG, 'harbor-brain')).resolves.toEqual(
       { name: 'harbor-brain', remoteUrl: URL },
     );
+    const logged = warn.mock.calls.flat().join(' ');
+    warn.mockRestore();
+    expect(logged).toContain('http 500');
+    expect(logged).not.toMatch(/acme|harbor/i);
   });
 });
 

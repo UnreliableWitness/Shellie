@@ -1666,7 +1666,10 @@ export type Channels = {
     args: [link: string];
     result: { project: boolean } | null;
   };
-  /** The shared brains in a connection's project (the Join card), kept for the app session; `refresh` looks again. */
+  /**
+   * The shared brains in a connection's project (the Join card), kept for the app session; none found is looked up again
+   * after some minutes, and `refresh` looks again at once.
+   */
   'brain:discover': {
     args: [connectionId: string, refresh?: boolean];
     result: DiscoveredBrain[];

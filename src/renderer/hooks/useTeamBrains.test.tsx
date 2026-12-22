@@ -87,6 +87,36 @@ describe('useTeamBrains', () => {
   });
 });
 
+describe('useTeamBrains, a brain shared or joined while it is offered', () => {
+  it('asks again, and the offer stays until the answer', async () => {
+    const mine = listedBrain({ connectionId: 'c1' });
+    let local = [mine];
+    let found = [brain];
+    const fake = installFakeApi({
+      'brain:list': () => local,
+      'brain:discover': () => found,
+    });
+    const { result } = renderHook(() => useTeamBrains(['c2']));
+    await waitFor(() => expect(result.current).toHaveLength(1));
+    expect(discoverCalls(fake.calls)).toBe(1);
+    local = [
+      {
+        ...mine,
+        sharing: { remoteUrl: 'https://github.com/acme/b.git' } as never,
+      },
+    ];
+    found = [];
+    act(() => fake.emit('brain:changed', { brainId: mine.id }));
+    await waitFor(() => expect(result.current).toEqual([]));
+    expect(discoverCalls(fake.calls)).toBe(2);
+    // Any other change of a brain asks nothing.
+    local = [{ ...local[0], name: 'Renamed' }];
+    act(() => fake.emit('brain:changed', { brainId: mine.id }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(discoverCalls(fake.calls)).toBe(2);
+  });
+});
+
 describe('useTeamBrains, brains in Teams folders', () => {
   const teams = (over: Partial<TeamsBrain> = {}): TeamsBrain => ({
     path: '/od/Webshop - General/Shellie brain - Webshop',

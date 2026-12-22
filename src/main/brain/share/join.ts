@@ -17,6 +17,7 @@ import {
   PROJECT_CHANGED,
   parseJoinLink,
   parseRepoJoin,
+  parseRepoUrl,
   repoFullName,
   repoHomeOf,
   repoJoinLink,
@@ -147,8 +148,24 @@ export type JoinProjectDeps = {
   leftOut: Pick<LeftOutStore, 'add'>;
 };
 
+/** A brain found; `maybe`: only its owner fits, so whether it is offered depends on what else is here at the time. */
+type Found = {
+  brain: DiscoveredBrain;
+  maybe?: { origin: Origin; remoteUrl: string };
+};
+
 /** What `discoverCustomerBrains` found per connection this app session (a failed look is not kept). */
-export type DiscoverCache = Map<string, Promise<DiscoveredBrain[]>>;
+export type DiscoverCache = Map<
+  string,
+  {
+    looking: Promise<Found[]>;
+    /** The answer and when it came; null while looking. */
+    answer: { at: number; found: Found[] } | null;
+  }
+>;
+
+/** A look that found nothing is good for this long: a colleague may have shared the brain since. */
+const NONE_FOUND_MS = 5 * 60_000;
 
 const realAdo: NonNullable<JoinDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
@@ -1199,30 +1216,78 @@ async function clone(
   }
 }
 
-type DiscoverDeps = Pick<JoinDeps, 'connections' | 'ado' | 'githubProject'>;
+type DiscoverDeps = Pick<
+  JoinDeps,
+  'brains' | 'connections' | 'ado' | 'githubProject' | 'now'
+>;
+
+/** The repo an address names, however it is written: https or ssh, any casing, with or without `.git`. */
+const repoKey = (remoteUrl: string): string => {
+  const repo = parseRepoUrl(remoteUrl);
+  return repo
+    ? `${repo.host}/${repoFullName(repo)}`.toLowerCase()
+    : remoteUrl.trim();
+};
+
+/**
+ * Whether a brain that only may be of a connection's project is another's: it is certainly of another project here, or
+ * it is on this computer already. A join would then say that there is a brain already.
+ */
+const isAnothers = (
+  d: DiscoverDeps,
+  { origin, remoteUrl }: NonNullable<Found['maybe']>,
+): boolean =>
+  d.connections.list().some((c) => matchProject(origin, c) === 'same') ||
+  d.brains
+    .list()
+    .some(
+      (b) =>
+        !b.archived &&
+        b.sharing &&
+        repoKey(b.sharing.remoteUrl) === repoKey(remoteUrl),
+    );
 
 /**
  * The shared brains of a connection's project: its repos with a brain/origin.json naming that project, for GitHub
- * those of its owner marked as a brain's. Kept in `cache` for the app session; `refresh` looks again (the Project page
- * opening).
+ * those of its owner marked as a brain's. Kept in `cache` for the app session, and what of it is offered is decided at
+ * every ask. Asked when a page that offers a brain opens: then an answer of none is looked up again once it is some
+ * minutes old. Asks at the same time share one look. `refresh` looks again whatever is kept.
  */
-export function discoverCustomerBrains(
+export async function discoverCustomerBrains(
   d: DiscoverDeps,
   connectionId: string,
   o: { cache: DiscoverCache; refresh?: boolean },
 ): Promise<DiscoveredBrain[]> {
+  const now = () => (d.now?.() ?? new Date()).getTime();
+  const offered = (found: Found[]) =>
+    found
+      .filter((f) => !f.maybe || !isAnothers(d, f.maybe))
+      .map((f) => f.brain);
   const kept = o.refresh ? undefined : o.cache.get(connectionId);
-  if (kept) return kept;
+  const old =
+    !!kept?.answer &&
+    now() - kept.answer.at >= NONE_FOUND_MS &&
+    offered(kept.answer.found).length === 0 &&
+    // A project with a brain of its own is offered none, so there is nothing to look for.
+    !d.brains.list().some((b) => b.connectionId === connectionId);
+  if (kept && !old) return offered(await kept.looking);
   let partial = false;
-  const found = discover(d, connectionId, () => {
+  const looking = discover(d, connectionId, () => {
     partial = true;
   });
-  o.cache.set(connectionId, found);
-  const drop = () => {
-    if (o.cache.get(connectionId) === found) o.cache.delete(connectionId);
+  const look: NonNullable<ReturnType<DiscoverCache['get']>> = {
+    looking,
+    answer: null,
   };
-  found.then(() => partial && drop(), drop);
-  return found;
+  o.cache.set(connectionId, look);
+  const drop = () => {
+    if (o.cache.get(connectionId) === look) o.cache.delete(connectionId);
+  };
+  looking.then((found) => {
+    look.answer = { at: now(), found };
+    if (partial) drop();
+  }, drop);
+  return offered(await looking);
 }
 
 /** A failure that passes: the request limit, GitHub not answering or failing. No access and no such file do not. */
@@ -1237,11 +1302,11 @@ async function discoverOnGithub(
   c: JoinConnection,
   /** A repo could not be read for now: what is found may not be all. */
   unread: () => void,
-): Promise<DiscoveredBrain[]> {
+): Promise<Found[]> {
   if (!d.githubProject) return [];
   const { client, scope } = d.githubProject(c.id);
-  const same: DiscoveredBrain[] = [];
-  const maybe: DiscoveredBrain[] = [];
+  const same: Found[] = [];
+  const maybe: Found[] = [];
   const read = await Promise.all(
     (await brainRepos(client, scope)).map(async (r) => ({
       ...r,
@@ -1261,11 +1326,13 @@ async function discoverOnGithub(
     const origin = text === null ? null : parseOrigin(text);
     const match = origin ? matchProject(origin, c) : 'no';
     if (!origin || match === 'no') continue;
-    (match === 'same' ? same : maybe).push({
+    const brain = {
       repositoryId: '',
       name: origin.name,
       joinLink: repoJoinLink(remoteUrl),
-    });
+    };
+    if (match === 'same') same.push({ brain });
+    else maybe.push({ brain, maybe: { origin, remoteUrl } });
   }
   return [...same, ...maybe];
 }
@@ -1274,7 +1341,7 @@ async function discover(
   d: DiscoverDeps,
   connectionId: string,
   unread: () => void,
-): Promise<DiscoveredBrain[]> {
+): Promise<Found[]> {
   const c = d.connections.list().find((x) => x.id === connectionId);
   if (!c) throw new Error(`Unknown connection ${connectionId}`);
   if (!azureOnly(c)) return discoverOnGithub(d, c, unread);
@@ -1283,7 +1350,7 @@ async function discover(
   );
   const repos = await ado.repositories(c.project);
   const found = await Promise.all(
-    repos.map(async (r): Promise<DiscoveredBrain | null> => {
+    repos.map(async (r): Promise<Found | null> => {
       // A repo that cannot be read, or holds no brain, is simply not one.
       const text = await ado
         .itemText(c.project, r.id, ORIGIN_PATH)
@@ -1291,15 +1358,17 @@ async function discover(
       const origin = text === null ? null : parseOrigin(text);
       if (!origin || matchProject(origin, c) !== 'same') return null;
       return {
-        repositoryId: r.id,
-        name: origin.name,
-        joinLink: joinLink({
-          organizationUrl: c.organizationUrl,
-          project: c.project,
+        brain: {
           repositoryId: r.id,
-        }),
+          name: origin.name,
+          joinLink: joinLink({
+            organizationUrl: c.organizationUrl,
+            project: c.project,
+            repositoryId: r.id,
+          }),
+        },
       };
     }),
   );
-  return found.filter((x): x is DiscoveredBrain => x !== null);
+  return found.filter((x): x is Found => x !== null);
 }

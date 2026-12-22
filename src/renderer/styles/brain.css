@@ -4332,6 +4332,17 @@ button.brain-reads-row:hover {
 .share-access h3:focus {
   outline: none;
 }
+/* In Settings, under the buttons that opened it; in the guide the card's own gap does this. */
+.row + .share-access {
+  margin-top: 10px;
+}
+/* On the line of the name, also when what the person may do wraps under it. */
+.share-access-list .checkbox {
+  align-items: flex-start;
+}
+.share-access-list .checkbox > input {
+  margin-top: 3.5px;
+}
 .share-access-list {
   display: flex;
   flex-direction: column;

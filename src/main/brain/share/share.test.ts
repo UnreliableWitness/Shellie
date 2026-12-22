@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema, type BrainJob } from '../../../shared/brain';
 import { GitClient, GitError } from '../../services/GitClient';
-import { connectionIdForBrain } from '../../services/gitAuth';
+import {
+  connectionIdForBrain,
+  createGitAuth,
+  type GitAuth,
+  type GitAuthEnv,
+} from '../../services/gitAuth';
 import { CannotCreateRepo } from '../../trackers/github/brainRepo';
 import {
   BRAIN_HOME_CONNECTION_ID,
@@ -16,6 +21,7 @@ import { scaffoldBrain } from '../scaffold';
 import { readState, writeState } from '../state';
 import { BrainSync, PRE_SHARE_REF, type SyncRunner } from './BrainSync';
 import { readMembers, readOrigin, readShared, upsertMember } from './files';
+import { createBrainGitAuth } from './repoSignIn';
 import { AZURE_MESSAGE, LEAVE_MESSAGE } from '../brainCommits';
 import {
   leaveBrain,
@@ -642,9 +648,10 @@ describe('shareBrain to a GitHub project', () => {
   });
 
   it('shares to another home without a board when the project cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const broken = onGithub({
       github: () => {
-        throw new Error('This GitHub project needs to be connected again.');
+        throw new Error('Webshop of acme needs to be connected again.');
       },
     });
     await expect(
@@ -655,6 +662,10 @@ describe('shareBrain to a GitHub project', () => {
       }),
     ).resolves.toMatchObject({ status: 'shared' });
     expect(await boardOnServer()).toBeUndefined();
+    const logged = warn.mock.calls.flat().join(' ');
+    warn.mockRestore();
+    expect(logged).toContain("the project's board could not be read");
+    expect(logged).not.toMatch(/acme|webshop/i);
   });
 
   it('writes no board for a project without one', async () => {
@@ -936,8 +947,11 @@ describe("shareBrain to a repo of the person's own", () => {
 describe('the sign-in of a repo home', () => {
   const https = 'https://github.com/acme/brain';
   /** The address is GitHub's; git is sent to the local server, which opens only with the right token. */
-  function gated(token: string) {
-    const real = new GitClient();
+  function gated(
+    token: string | null,
+    o: { real?: GitClient; mayWrite?: string } = {},
+  ) {
+    const real = o.real ?? new GitClient();
     const g = Object.create(real) as GitClient;
     const tokenOf = (env: Record<string, string> = {}) => {
       const h = Object.values(env).find((v) => v.startsWith('Authorization: '));
@@ -948,7 +962,16 @@ describe('the sign-in of a repo home', () => {
         : null;
     };
     g.run = (cwd, args, opts = {}) => {
-      if (args[0] === 'ls-remote' && tokenOf(opts.env) !== token)
+      if (args[0] === 'push' && args.includes('--dry-run') && o.mayWrite)
+        if (tokenOf(opts.env) !== o.mayWrite)
+          return Promise.reject(
+            new GitError(args, 'remote: Permission denied. error: 403', 128),
+          );
+      if (
+        args[0] === 'ls-remote' &&
+        tokenOf(opts.env) !== token &&
+        tokenOf(opts.env) !== o.mayWrite
+      )
         return Promise.reject(
           new GitError(args, 'remote: Repository not found.', 128),
         );
@@ -1002,6 +1025,63 @@ describe('the sign-in of a repo home', () => {
       signIn: { kind: 'gh', user: 'work' },
     });
     expect(s.kept.size).toBe(0);
+  });
+
+  it("shares and syncs as the machine's git when that opened the repo, never with the project's token", async () => {
+    await synced();
+    const s = signIn([]);
+    const signedIn: GitAuthEnv[] = [];
+    // The project of the same owner, whose token GitHub would refuse for this repo.
+    const connectionAuth = createGitAuth({
+      connections: () => [
+        {
+          id: 'c',
+          organizationUrl: 'https://github.com/acme',
+          project: 'Webshop',
+          provider: 'github',
+          github: { owner: 'acme', ownerKind: 'organization', board: null },
+        },
+      ],
+      token: async () => 'refused',
+      connectionIdFor: (cwd) => connectionIdForBrain(brains.list(), cwd),
+    });
+    const brainAuth = createBrainGitAuth(
+      s.deps,
+      () => brains.list(),
+      connectionAuth,
+    );
+    const auth: GitAuth = async (o) => {
+      const r = await brainAuth({ ...o, url: https });
+      signedIn.push(r);
+      return r;
+    };
+    const real = new GitClient(undefined, { auth });
+    const r = await shareBrain(
+      deps({ git: gated(null, { real }), signIn: s.deps }),
+      input,
+    );
+    expect(r.status).toBe('shared');
+    expect(brains.get('a')?.sharing).toMatchObject({
+      home: 'repo',
+      signIn: null,
+      status: 'ok',
+    });
+    await real.fetch(dir, 'origin/main');
+    expect(signedIn.length).toBeGreaterThan(1);
+    for (const a of signedIn)
+      expect(a).toEqual({ env: {}, connectionId: null });
+  });
+
+  it("passes over the machine's git when that may only read the repo", async () => {
+    await synced();
+    const s = signIn(['work']);
+    const g = gated(null, { mayWrite: 'token-of-work' });
+    const r = await shareBrain(deps({ git: g, signIn: s.deps }), input);
+    expect(r.status).toBe('shared');
+    expect(brains.get('a')?.sharing?.signIn).toEqual({
+      kind: 'gh',
+      user: 'work',
+    });
   });
 
   it('asks for a token before any sync when nothing opens the repo, then keeps the typed one for the brain', async () => {

@@ -99,9 +99,8 @@ export const BrainSharingSchema = z.object({
   homeOrganizationUrl: z.string(),
   homeProject: z.string(),
   /**
-   * A `repo` home's sign-in. Null: git as it is on the machine, which opened the repo at the join. Absent (a share, or
-   * a join from before that was recorded): a GitHub project's token for the repo's owner when there is one, else the
-   * same.
+   * A `repo` home's sign-in. Null: git as it is on the machine, which opened the repo at the share or the join. Absent
+   * (from before that was recorded): a GitHub project's token for the repo's owner when there is one, else the same.
    */
   signIn: BrainRepoSignInSchema.nullable().optional(),
   /**

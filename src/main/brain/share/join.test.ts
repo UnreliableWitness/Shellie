@@ -14,7 +14,7 @@ import { AdoError, CODE_READ_DENIED } from '../../services/AdoClient';
 import { GitClient, GitError } from '../../services/GitClient';
 import { connectionIdForBrain, createGitAuth } from '../../services/gitAuth';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
-import { repoBrainEnv } from './repoSignIn';
+import { createBrainGitAuth } from './repoSignIn';
 import type {
   JoinPreview,
   JoinProjectChoice,
@@ -1592,6 +1592,129 @@ describe('a brain of a GitHub project', () => {
       },
     );
 
+    describe('with two projects of one owner', () => {
+      const p1 = conn({});
+      const p2 = conn({ id: 'g2', project: 'Backlog', board: null });
+      const names = async (d: JoinDeps, id: string, cache: DiscoverCache) =>
+        (await discoverCustomerBrains(d, id, { cache })).map((b) => b.name);
+      const shared = (connectionId: string, remoteUrl: string) =>
+        brains.add(
+          BrainSchema.parse({
+            id: 'mine',
+            name: 'Mine',
+            path: path.join(root, 'mine'),
+            createdAt: '2026-11-01T09:00:00.000Z',
+            connectionId,
+            project: 'Roadmap',
+            sharing: {
+              home: 'customer',
+              remoteUrl,
+              repositoryId: '',
+              homeOrganizationUrl: 'https://github.com/acme',
+              homeProject: 'webshop-brain',
+              joinedAt: '2026-11-01T09:00:00.000Z',
+              lastPullAt: null,
+              lastPushAt: null,
+              status: 'ok',
+              heldFile: null,
+            },
+          }),
+        );
+
+      it('offers a brain only for the project it is of', async () => {
+        const connections = [p2];
+        const d = on(connections, git, {
+          githubProject: githubProject([
+            { name: 'webshop-brain', origin: text() },
+          ]),
+        });
+        const cache: DiscoverCache = new Map();
+        expect(await names(d, 'g2', cache)).toEqual(['Webshop brain']);
+        // Its own project is connected later: what was found is not offered for the other any more.
+        connections.push(p1);
+        expect(await names(d, 'g2', cache)).toEqual([]);
+        expect(await names(d, 'g1', cache)).toEqual(['Webshop brain']);
+      });
+
+      it.each([ADDRESS, 'git@github.com:Acme/Webshop-Brain'])(
+        'drops a brain that is here by now, without a new look: %s',
+        async (address) => {
+          const read: string[] = [];
+          const d = on([conn({ project: 'Other', board: null }), p2], git, {
+            githubProject: githubProject(
+              [
+                { name: 'webshop-brain', origin: text() },
+                { name: 'second', origin: text({ name: 'Second' }) },
+              ],
+              read,
+            ),
+          });
+          const cache: DiscoverCache = new Map();
+          expect(await names(d, 'g2', cache)).toEqual([
+            'Webshop brain',
+            'Second',
+          ]);
+          await shared('g1', address);
+          expect(await names(d, 'g2', cache)).toEqual(['Second']);
+          expect(read).toHaveLength(2);
+          await brains.patch('mine', { archived: true });
+          expect(await names(d, 'g2', cache)).toEqual([
+            'Webshop brain',
+            'Second',
+          ]);
+        },
+      );
+    });
+
+    it('looks again when none was found some minutes ago, once for all who ask', async () => {
+      const repos: { name: string; origin: string }[] = [];
+      let looks = 0;
+      const project = githubProject(repos)!;
+      let at = Date.parse('2026-11-13T10:00:00.000Z');
+      const d = on([conn({})], git, {
+        now: () => new Date(at),
+        githubProject: (id) => {
+          looks++;
+          return project(id);
+        },
+      });
+      const cache: DiscoverCache = new Map();
+      const ask = () => discoverCustomerBrains(d, 'g1', { cache });
+      expect(await ask()).toEqual([]);
+      repos.push({ name: 'webshop-brain', origin: text() });
+      at += 60_000;
+      expect(await ask()).toEqual([]);
+      expect(looks).toBe(1);
+      at += 5 * 60_000;
+      const [a, b] = await Promise.all([ask(), ask()]);
+      expect(a.map((x) => x.name)).toEqual(['Webshop brain']);
+      expect(b).toEqual(a);
+      expect(looks).toBe(2);
+      // What was found is kept.
+      at += 60 * 60_000;
+      await ask();
+      expect(looks).toBe(2);
+    });
+
+    it('does not look again for a project with a brain, which is offered none', async () => {
+      let looks = 0;
+      let at = Date.parse('2026-11-13T10:00:00.000Z');
+      const project = githubProject([])!;
+      const d = on([conn({})], git, {
+        now: () => new Date(at),
+        githubProject: (id) => {
+          looks++;
+          return project(id);
+        },
+      });
+      const cache: DiscoverCache = new Map();
+      await discoverCustomerBrains(d, 'g1', { cache });
+      await localBrain({ connectionId: 'g1', project: 'Roadmap' });
+      at += 60 * 60_000;
+      await discoverCustomerBrains(d, 'g1', { cache });
+      expect(looks).toBe(1);
+    });
+
     it('finds none where GitHub cannot be asked', async () => {
       expect(await find(undefined)).toEqual([]);
     });
@@ -1849,12 +1972,13 @@ describe('a brain of a GitHub project', () => {
       token: d.connections.token,
       connectionIdFor: (cwd) => connectionIdForBrain(brains.list(), cwd),
     });
-    const auth = async (cwd: string) => {
-      const env = await repoBrainEnv(gh, brains.list(), cwd);
-      return env
-        ? { env, connectionId: null }
-        : connectionAuth({ cwd, remote: 'origin', url: ADDRESS });
-    };
+    const brainAuth = createBrainGitAuth(
+      gh,
+      () => brains.list(),
+      connectionAuth,
+    );
+    const auth = (cwd: string) =>
+      brainAuth({ cwd, remote: 'origin', url: ADDRESS });
     expect(await auth(b.path)).toEqual({ env: {}, connectionId: null });
     // A record from before says nothing of how it was opened: it signs in as it always did.
     const { signIn: _, ...before } = b.sharing!;

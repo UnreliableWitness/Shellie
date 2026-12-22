@@ -25,6 +25,7 @@ import { AdoClient } from '../../services/AdoClient';
 import { parseAzureReposRemote } from '../../services/azureRepos';
 import type { GitClient } from '../../services/GitClient';
 import { CannotCreateRepo } from '../../trackers/github/brainRepo';
+import { failureKind } from '../../trackers/TrackerError';
 import { PENDING } from '../bookPass';
 import { LEAVE_MESSAGE, SCRUB_MESSAGE, SHARE_MESSAGE } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
@@ -205,7 +206,10 @@ function boardOf(
 ): number | null {
   try {
     return d.github?.(connectionId).board ?? null;
-  } catch {
+  } catch (e) {
+    console.warn(
+      `[brain] the project's board could not be read; the brain is shared without it (${failureKind(e)})`,
+    );
     return null;
   }
 }
@@ -284,7 +288,10 @@ export async function shareBrain(
   let opened: FoundSignIn | null = null;
   if (own) {
     step('opening');
-    const found = await findSignIn(d.signIn, d.git, dir, own, i.repoToken);
+    // One that may write: git opens for a reader too, and only the sign-in recorded here sends the brain.
+    const found = await findSignIn(d.signIn, d.git, dir, own, i.repoToken, {
+      write: true,
+    });
     if (found.needsToken)
       return { status: 'needsToken', host: own.host, tried: found.tried };
     if (found.heads.trim())
@@ -357,7 +364,8 @@ export async function shareBrain(
     repositoryId: repo.id,
     homeOrganizationUrl: home.organizationUrl,
     homeProject,
-    ...(opened?.signIn ? { signIn: opened.signIn } : {}),
+    // Null too: git as it is on the machine opened it, and a project's token must not take its place.
+    ...(opened ? { signIn: opened.signIn } : {}),
     joinedAt: now.toISOString(),
     lastPullAt: null,
     lastPushAt: null,
