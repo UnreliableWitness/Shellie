@@ -46,7 +46,14 @@ export function isLater(brainId: string, offer: Offer): boolean {
   }
 }
 
+/** The pass whose card was closed in this session, for where the storage cannot be written. */
+export const closed = new Map<string, string>();
+
 /** The pass whose card the person closed. */
-export const seenPass = (brainId: string): string | null => read(SEEN(brainId));
-export const putSeen = (brainId: string, pass: string) =>
+export const seenPass = (brainId: string): string | null =>
+  closed.get(brainId) ?? read(SEEN(brainId));
+export const putSeen = (brainId: string, pass: string) => {
+  // Kept in memory too: closed stays closed where the storage cannot be written.
+  closed.set(brainId, pass);
   write(SEEN(brainId), pass);
+};

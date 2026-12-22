@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { BrainPageRow } from '../../../../shared/brain';
 import type { Sky } from '../sky/skyLayout';
 import type { SkyPick } from '../sky/SkyView';
+import { LinksFailed } from './ConnectCard';
 import { KIND_WORDS } from './kindWords';
+import type { PageLinks } from './usePageLinks';
 
 /** The most pages and parts under "Goes with". */
 const MAX_LINKS = 9;
@@ -73,8 +75,7 @@ export function HomePanel({
   pick,
   page,
   rows,
-  reasons,
-  onRemove,
+  links,
   onAnswer,
   onChoose,
   onOpen,
@@ -86,10 +87,8 @@ export function HomePanel({
   page: BrainPageRow;
   /** All the pages, for what each says it lives in. */
   rows: BrainPageRow[];
-  /** Why each page was linked to each part; a link without one was noted when the page was written. */
-  reasons: Record<string, Record<string, string>>;
-  /** Takes a page and the part it lives in apart. */
-  onRemove(page: string, repository: string): void;
+  /** Why each page was linked to each part (a link without one was noted when the page was written), and Remove. */
+  links: PageLinks;
   /** Set when there is a question about it. */
   onAnswer: (() => void) | null;
   onChoose(path: string): void;
@@ -137,37 +136,42 @@ export function HomePanel({
         <div>
           <h3 id="bhome-near">Goes with</h3>
           <ul className="bhome-near" aria-labelledby="bhome-near">
-            {near.slice(0, MAX_LINKS).map((n) => (
-              <li key={n.path}>
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => onChoose(n.path)}
-                >
-                  {n.title}
-                </button>
-                {n.pair && (
-                  <span className="bhome-why">
-                    <span className="muted">
-                      {reasons[n.pair.page]?.[n.pair.repository] ??
-                        'Noted when this page was written'}
+            {near.slice(0, MAX_LINKS).map((n) => {
+              const { pair } = n;
+              return (
+                <li key={n.path}>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => onChoose(n.path)}
+                  >
+                    {n.title}
+                  </button>
+                  {pair && (
+                    <span className="bhome-why">
+                      <span className="muted">
+                        {links.view?.reasons[pair.page]?.[pair.repository] ??
+                          'Noted when this page was written'}
+                      </span>
+                      <button
+                        type="button"
+                        className="link"
+                        aria-label={`Remove the line to ${n.title}`}
+                        disabled={links.busy}
+                        onClick={() => links.remove(pair.page, pair.repository)}
+                      >
+                        Remove
+                      </button>
                     </span>
-                    <button
-                      type="button"
-                      className="link"
-                      aria-label={`Remove the line to ${n.title}`}
-                      onClick={() => onRemove(n.pair!.page, n.pair!.repository)}
-                    >
-                      Remove
-                    </button>
-                  </span>
-                )}
-              </li>
-            ))}
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {more > 0 && <span className="muted">and {more} more</span>}
         </div>
       )}
+      {links.failed && <LinksFailed links={links} />}
     </section>
   );
 }

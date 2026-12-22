@@ -17,6 +17,7 @@ import { BrainRead } from '../components/brain/BrainRead';
 import { CopyField } from '../components/brain/CopyField';
 import { BrainHome } from '../components/brain/home/BrainHome';
 import { homeQuestions } from '../components/brain/home/homeWaiting';
+import { usePageLinks } from '../components/brain/home/usePageLinks';
 import { useKeeperProposals } from '../components/brain/home/useKeeperProposals';
 import { ArrivedChip } from '../components/brain/history/ArrivedChip';
 import { useBrainActivity } from '../components/brain/history/useBrainActivity';
@@ -216,6 +217,8 @@ export function BrainScreen({
     { id: brainId, connectionId: brain?.connectionId ?? '' },
     !!brain,
   );
+  // Read here too: the Home tab counts the pages Shellie was unsure about, also while another view is in front.
+  const links = usePageLinks(brainId, !!brain);
   const ontologyStatus = useOntologyStatus(
     brainId,
     !!brain && ontologyReady(brain),
@@ -445,6 +448,7 @@ export function BrainScreen({
     conflicts: conflicts.open,
     proposals,
     ontology: proposalWaits,
+    links: links.view?.unsure.length ?? 0,
   });
 
   const tab = (to: View, label: ReactNode, name?: string) => (
@@ -659,6 +663,7 @@ export function BrainScreen({
               conflicts={conflicts}
               ontologyWaits={proposalWaits}
               proposals={proposals}
+              links={links}
               offersProject={projectOffer.offer}
               activity={activity}
               fresh={fresh}

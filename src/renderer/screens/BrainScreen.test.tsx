@@ -203,6 +203,30 @@ describe('BrainScreen', () => {
     expect(screen.queryByText(/Nothing has been added/)).toBeNull();
   });
 
+  it('counts the pages Shellie was unsure about in the Home tab', async () => {
+    setup(brainView(), {
+      'brain:links:view': () => ({
+        offer: null,
+        running: null,
+        runningElsewhere: false,
+        last: null,
+        unsure: [
+          {
+            page: 'wiki/a.md',
+            title: 'A',
+            repository: 'wiki/web.md',
+            repositoryTitle: 'web',
+            reason: '',
+          },
+        ],
+        reasons: {},
+      }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    const home = await screen.findByRole('tab', { name: /^Home/ });
+    await waitFor(() => expect(home).toHaveTextContent('1'));
+  });
+
   it('counts open conflicts in the Add badge and settles them from Add', async () => {
     const conflicts = {
       open: [

@@ -37,7 +37,7 @@ import { HomeLegend } from './HomeLegend';
 import { HomePanel } from './HomePanel';
 import { homeResults } from './homeResults';
 import { LinkQuestions } from './LinkQuestions';
-import { usePageLinks } from './usePageLinks';
+import type { PageLinks } from './usePageLinks';
 import { HomeSide, type HomeActivity } from './HomeSide';
 import { homeWaiting, type HomeWait } from './homeWaiting';
 
@@ -85,6 +85,7 @@ export function BrainHome({
   ontologyWaits,
   proposals,
   offersProject,
+  links,
   activity,
   fresh,
   titles,
@@ -114,6 +115,8 @@ export function BrainHome({
   proposals: number;
   /** Shellie found parts of the project the brain does not describe. */
   offersProject: boolean;
+  /** Connecting the pages to the parts; the screen reads it, as the Home tab counts its questions. */
+  links: PageLinks;
   activity: HomeActivity;
   /** The history's entries that were new when it was opened, and the titles of its pages. */
   fresh: ReadonlySet<string>;
@@ -295,8 +298,21 @@ export function BrainHome({
 
   const { dropping, dropProps } = useFileDrop(onAdd);
 
-  const links = usePageLinks(brain.id, true);
   const [asked, setAsked] = useState(false);
+  const side = useRef<HTMLElement>(null);
+  /** Back from the questions: the keyboard goes to their row, or to the column's first heading. */
+  const comingBack = useRef(false);
+  useEffect(() => {
+    if (asked || !comingBack.current) return;
+    comingBack.current = false;
+    const row = side.current?.querySelector<HTMLElement>('[data-wait="links"]');
+    const heading = side.current?.querySelector<HTMLElement>('h2');
+    if (row) row.focus();
+    else if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  }, [asked]);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
     proposals,
@@ -526,15 +542,14 @@ export function BrainHome({
             )}
           </div>
         </section>
-        <aside className="bhome-side" aria-label="Beside the brain">
+        <aside ref={side} className="bhome-side" aria-label="Beside the brain">
           {pick && page ? (
             <HomePanel
               sky={sky}
               pick={pick}
               page={page}
               rows={rows}
-              reasons={links.view?.reasons ?? {}}
-              onRemove={links.remove}
+              links={links}
               onAnswer={question ? () => onSettle(question.id) : null}
               onChoose={(path) => choose(path, 'link')}
               onOpen={() =>
@@ -543,7 +558,13 @@ export function BrainHome({
               onClose={close}
             />
           ) : asked ? (
-            <LinkQuestions links={links} onBack={() => setAsked(false)} />
+            <LinkQuestions
+              links={links}
+              onBack={() => {
+                comingBack.current = true;
+                setAsked(false);
+              }}
+            />
           ) : (
             <HomeSide
               waiting={waiting}

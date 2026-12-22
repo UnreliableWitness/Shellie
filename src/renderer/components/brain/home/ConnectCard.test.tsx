@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageLinksView } from '../../../../shared/pageLinks';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { ConnectCard, offered } from './ConnectCard';
+import { closed } from './linksLater';
 import { usePageLinks } from './usePageLinks';
 
 const VIEW: PageLinksView = {
@@ -55,6 +56,7 @@ beforeEach(() => {
   calls.length = 0;
   look.mockClear();
   offered.clear();
+  closed.clear();
 });
 
 describe('ConnectCard, the offer', () => {
@@ -191,6 +193,50 @@ describe('ConnectCard, the offer', () => {
   });
 });
 
+describe('ConnectCard, calls', () => {
+  it('waits for a call: the button is off while it runs and a second press is ignored', async () => {
+    let release = () => {};
+    api(
+      { offer: OFFER },
+      {
+        'brain:links:start': () =>
+          new Promise((r) => {
+            calls.push('start');
+            release = () => r({ pages: 58, batches: 2, repositories: 4 });
+          }),
+      },
+    );
+    render(<Harness />);
+    const connect = await screen.findByRole('button', { name: 'Connect them' });
+    await userEvent.click(connect);
+    await waitFor(() => expect(connect).toBeDisabled());
+    await userEvent.click(connect);
+    release();
+    await waitFor(() => expect(connect).toBeEnabled());
+    expect(calls).toEqual(['start']);
+  });
+
+  it('clears the line of a failed call when a new call begins', async () => {
+    let n = 0;
+    api(
+      { last: { ...LAST, unsure: 0 } },
+      {
+        'brain:links:undo': () => {
+          if (n++ === 0) throw new Error('no');
+          return 1;
+        },
+      },
+    );
+    render(<Harness />);
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    await userEvent.click(undo);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+});
+
 describe('ConnectCard, running', () => {
   it('shows the progress and stops', async () => {
     api({ running: { done: 12, total: 58 } });
@@ -244,6 +290,34 @@ describe('ConnectCard, done', () => {
     expect(look).toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(calls).toEqual(['undo']));
+  });
+
+  it('says all three counts, zeros included', async () => {
+    api({ last: { ...LAST, linked: 0, other: 0, unsure: 0 } });
+    render(<Harness />);
+    await screen.findByText('Your pages are connected');
+    expect(screen.getByText(/pages belong/)).toHaveTextContent(
+      '0 pages belong with one or more parts',
+    );
+    expect(screen.getByText(/about something else/)).toHaveTextContent(
+      '0 are about something else',
+    );
+    expect(screen.getByText(/Shellie was unsure about\./)).toHaveTextContent(
+      '0 Shellie was unsure about.',
+    );
+  });
+
+  it('stays closed when the storage cannot be written', async () => {
+    api({ last: LAST });
+    render(<Harness />);
+    const set = vi
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('full');
+      });
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Your pages are connected')).toBeNull();
+    set.mockRestore();
   });
 
   it('has no Look at them without unsure pages, and no Undo when it cannot', async () => {

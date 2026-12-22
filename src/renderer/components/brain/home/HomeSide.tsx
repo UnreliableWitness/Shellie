@@ -64,6 +64,7 @@ function Waiting({
             <button
               type="button"
               className="bhome-wait"
+              data-wait={w.id}
               onClick={() => onAct(w)}
             >
               <span

@@ -13,7 +13,25 @@ export function LinkQuestions({
 }) {
   const questions = links.view?.unsure ?? [];
   const title = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  /** The question just answered and its place, until it has left the list. */
+  const answered = useRef<{ key: string; at: number } | null>(null);
+  const keyOf = (q: (typeof questions)[number]) => `${q.page}\n${q.repository}`;
   useEffect(() => title.current?.focus(), []);
+  // An answered question leaves the list: the keyboard goes to the next one's first button, or to the heading.
+  useEffect(() => {
+    const was = answered.current;
+    if (!was || questions.some((q) => keyOf(q) === was.key)) return;
+    answered.current = null;
+    const next = list.current?.children[Math.min(was.at, questions.length - 1)];
+    const button = next?.querySelector('button');
+    (questions.length > 0 && button ? button : title.current)?.focus();
+  }, [questions]);
+  const answer = (i: number, yes: boolean) => {
+    const q = questions[i];
+    answered.current = { key: keyOf(q), at: i };
+    links.answer(q.page, q.repository, yes);
+  };
   return (
     <section className="bhome-card bhome-questions" aria-labelledby="bhome-lq">
       <div className="bhome-card-head">
@@ -31,9 +49,9 @@ export function LinkQuestions({
           Does the page belong with the part under it?
         </p>
       )}
-      <ul>
-        {questions.map((q) => (
-          <li key={`${q.page}\n${q.repository}`} className="bhome-question">
+      <ul ref={list}>
+        {questions.map((q, i) => (
+          <li key={keyOf(q)} className="bhome-question">
             <strong>{q.title}</strong>
             <span>
               With <strong>{q.repositoryTitle}</strong>?
@@ -43,14 +61,16 @@ export function LinkQuestions({
               <button
                 type="button"
                 className="btn"
-                onClick={() => links.answer(q.page, q.repository, true)}
+                disabled={links.busy}
+                onClick={() => answer(i, true)}
               >
                 Yes, it is
               </button>
               <button
                 type="button"
                 className="btn"
-                onClick={() => links.answer(q.page, q.repository, false)}
+                disabled={links.busy}
+                onClick={() => answer(i, false)}
               >
                 No
               </button>

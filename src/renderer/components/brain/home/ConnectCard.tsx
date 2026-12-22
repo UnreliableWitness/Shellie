@@ -59,8 +59,8 @@ export function ConnectCard({
   if (!view) return links.failed ? <Wrapped links={links} /> : null;
   if (view.runningElsewhere)
     return (
-      <section className="bhome-card bhome-connect" aria-live="polite">
-        <p className="muted bhome-none">
+      <section className="bhome-card bhome-connect">
+        <p className="muted bhome-none" role="status">
           Another computer is connecting this brain's pages to the parts.
         </p>
       </section>
@@ -78,16 +78,22 @@ export function ConnectCard({
           aria-label="Progress"
           value={done}
           max={Math.max(total, 1)}
-          role="progressbar"
           aria-valuenow={done}
           aria-valuemax={total}
         />
-        <p className="muted">{`${done} of ${plural(total, 'page')}`}</p>
+        <p className="muted" role="status">
+          {`${done} of ${plural(total, 'page')}`}
+        </p>
         <p className="muted">
           You can go on working. The lines appear as Shellie reads.
         </p>
         <div>
-          <button type="button" className="link" onClick={links.stop}>
+          <button
+            type="button"
+            className="link"
+            onClick={links.stop}
+            disabled={links.busy}
+          >
             Stop
           </button>
         </div>
@@ -103,7 +109,7 @@ export function ConnectCard({
     if (last.undone)
       return (
         <Wrapped links={links}>
-          <p>Taken back.</p>
+          <p role="status">Taken back.</p>
           <div>
             <button type="button" className="link" onClick={close}>
               Close
@@ -122,32 +128,26 @@ export function ConnectCard({
               : 'Connecting your pages did not finish'}
         </h2>
         <ul className="bhome-counts">
-          {last.linked > 0 && (
-            <li>
-              <strong>{last.linked}</strong>{' '}
-              {last.linked === 1 ? 'page belongs' : 'pages belong'} with one or
-              more parts
-            </li>
-          )}
-          {last.other > 0 && (
-            <li>
-              <strong>{last.other}</strong> {last.other === 1 ? 'is' : 'are'}{' '}
-              about something else, such as people or agreements
-            </li>
-          )}
-          {unsure > 0 && (
-            <li>
-              <strong>{unsure}</strong> Shellie was unsure about.{' '}
-              {view.unsure.length > 0 && (
-                <button type="button" className="link" onClick={onLook}>
-                  Look at them
-                </button>
-              )}
-            </li>
-          )}
+          <li>
+            <strong>{last.linked}</strong>{' '}
+            {last.linked === 1 ? 'page belongs' : 'pages belong'} with one or
+            more parts
+          </li>
+          <li>
+            <strong>{last.other}</strong> {last.other === 1 ? 'is' : 'are'}{' '}
+            about something else, such as people or agreements
+          </li>
+          <li>
+            <strong>{unsure}</strong> Shellie was unsure about.{' '}
+            {view.unsure.length > 0 && (
+              <button type="button" className="link" onClick={onLook}>
+                Look at them
+              </button>
+            )}
+          </li>
         </ul>
         {last.ended === 'done' ? (
-          <p className="muted">
+          <p className="muted" role="status">
             New pages get this by themselves from now on. Click a part to see
             its pages, and why.
           </p>
@@ -161,6 +161,7 @@ export function ConnectCard({
             <button
               type="button"
               className="link"
+              disabled={links.busy}
               onClick={() => links.undo(last.id)}
             >
               Undo
@@ -204,7 +205,12 @@ export function ConnectCard({
         </HelpTip>
       </div>
       <div className="bhome-connect-actions">
-        <button type="button" className="btn btn-primary" onClick={links.start}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={links.busy}
+          onClick={links.start}
+        >
           Connect them
         </button>
         <button
@@ -230,7 +236,7 @@ function Wrapped({
   children?: ReactNode;
 }) {
   return (
-    <section className="bhome-card bhome-connect" aria-live="polite">
+    <section className="bhome-card bhome-connect">
       {children}
       {links.failed && <LinksFailed links={links} />}
     </section>

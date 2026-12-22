@@ -97,11 +97,21 @@ export const homeQuestions = ({
   conflicts,
   proposals,
   ontology,
+  links = 0,
 }: {
   conflicts: BrainConflictRow[];
   proposals: number;
   ontology: boolean;
+  /** Pages Shellie was unsure about. */
+  links?: number;
 }): number =>
   questionCount(
-    homeWaiting({ conflicts, proposals, ontology, files: 0, limit: false }),
+    homeWaiting({
+      conflicts,
+      proposals,
+      ontology,
+      links,
+      files: 0,
+      limit: false,
+    }),
   );
