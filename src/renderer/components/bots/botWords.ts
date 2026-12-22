@@ -320,6 +320,8 @@ export const holdWords = (
       return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
     case 'bot-limit':
       return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+    case 'repository-unread':
+      return `It waits: ${h.reason ?? 'its repositories could not be read'}. It tries again within an hour.`;
   }
 };
 

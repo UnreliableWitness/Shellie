@@ -36,7 +36,8 @@ export type BotWait =
 /**
  * Why one bot starts nothing on this computer while the others may, in the order they are checked: no model that was
  * tested, OpenCode's list not read yet, a model it does not list, its model switched off after failing, its model waiting an hour after
- * failing twice, a model without a price under a limit in euros, and the bot's own limit for the day.
+ * failing twice, a model without a price under a limit in euros, the bot's own limit for the day, and an hour's rest
+ * after none of the repositories it needs could be read.
  */
 export type BotHold =
   | 'no-model'
@@ -45,7 +46,8 @@ export type BotHold =
   | 'agent-off'
   | 'agent-waits'
   | 'no-price'
-  | 'bot-limit';
+  | 'bot-limit'
+  | 'repository-unread';
 
 /** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
 export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
@@ -378,6 +380,8 @@ export type BotTeamRun = {
   by: string | null;
   at: string | null;
   tags: string[];
+  /** The item is closed; left out while it is open. */
+  closed?: true;
   itemUrl: string | null;
 };
 

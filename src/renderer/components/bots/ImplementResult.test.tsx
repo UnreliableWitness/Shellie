@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { renderGaveUp } from '../../../shared/botImplement';
+import { COMMENT_ONLY, renderGaveUp } from '../../../shared/botImplement';
 import {
   NEWER_CHECKED,
   NEWER_DONE,
@@ -256,6 +256,31 @@ describe('a run of the Implementer', () => {
     expect(screen.getByText('What done means')).toBeVisible();
   });
 
+  const WAITS =
+    'Waiting for a reply on the item. When someone answers, I read the whole item again.';
+  it.each<[string, () => BotTeamRun]>([
+    ['another computer took the answer', () => onItem(TRIAGED)],
+    [
+      'the item was closed',
+      () => ({ ...onItem([...TRIAGED, 'implementer-asked']), closed: true }),
+    ],
+  ])('that asked no longer waits when %s', async (_name, teamRun) => {
+    await open(implementRun(), { 'bot:teamRun': teamRun });
+    expect(
+      await outcome().findByText('The item no longer waits for a reply.'),
+    ).toBeVisible();
+    expect(screen.queryByText(WAITS)).toBeNull();
+  });
+
+  it.each<[string, () => Promise<BotTeamRun>]>([
+    ['are loading', () => new Promise(() => undefined)],
+    ['could not be read', () => Promise.reject(new Error('offline'))],
+  ])('that asked waits as far as is known while the tags %s', async (_n, r) => {
+    await open(implementRun(), { 'bot:teamRun': r });
+    await new Promise((done) => setTimeout(done, 20));
+    says('Asked', WAITS);
+  });
+
   it('asks for the tags of a GitHub issue in its repository', async () => {
     const api = await open(implementRun({}, { repo: 'web' }));
     expect(callsOf(api, 'bot:teamRun')).toEqual([[P, 1423, 'web']]);
@@ -323,6 +348,34 @@ describe('questions that were not posted', () => {
     expect(await outcome().findByRole('alert')).toHaveTextContent(
       'Somebody wrote on the item since; try it again',
     );
+    expect(
+      screen.getByRole('button', { name: 'Post these questions' }),
+    ).toBeEnabled();
+  });
+
+  it('are on the item when only the tags failed, and the page says so', async () => {
+    let half = false;
+    await open(implementRun({ asked: false }, practised), {
+      'bot:run': () => ({
+        run: implementRun(
+          { asked: false },
+          { ...practised, reason: half ? COMMENT_ONLY : null },
+        ),
+        bot: practisingBot,
+        itemUrl: null,
+      }),
+      'bot:postTry': () => {
+        half = true;
+        return { ok: false, reason: COMMENT_ONLY };
+      },
+    });
+    await click('Post these questions');
+    expect(await outcome().findByText(COMMENT_ONLY)).toBeVisible();
+    expect(screen.queryByText(/nothing was posted/i)).toBeNull();
+    expect(
+      screen.getByText('The comment, as your colleagues see it'),
+    ).toBeVisible();
+    // Pressed again it finishes the tags.
     expect(
       screen.getByRole('button', { name: 'Post these questions' }),
     ).toBeEnabled();
@@ -546,6 +599,16 @@ describe('a run that came to nothing', () => {
     expect(outcome().getByRole('heading', { name: reason })).toBeVisible();
     expect(screen.queryByText(/Another computer was first/)).toBeNull();
     expect(screen.queryByText('What done means')).toBeNull();
+  });
+
+  it('that left its comment without the tags does not say that nothing was posted', async () => {
+    await open(
+      implementRun({}, { ...none, outcome: 'failed', reason: COMMENT_ONLY }),
+    );
+    expect(
+      outcome().getByRole('heading', { name: COMMENT_ONLY }),
+    ).toBeVisible();
+    expect(screen.queryByText(/Nothing was posted/)).toBeNull();
   });
 
   it.each([

@@ -18,8 +18,9 @@ Release 1 of the Implementer (design `docs/superpowers/specs/2026-12-22-implemen
 
 - **The questions** each say why the answer matters and what happens if nobody minds. The comment goes on the item in the colleague's name and ends with "Reply here and I will look again." and "Implementer, by Shellie".
 - **An answer** is any person's comment after the question. Five minutes after the last one the bot reads the whole item again. It asks only what is still open. Editing the item without a comment does not wake it.
-- **The run's page** leads with what came of it, then the comment, what "done" means with where each point comes from, how the bot would do it, the item's tags, and what the check used. A practice run or a try has a button that posts. Its questions wait in the lists of what needs the person. After the bot went live, the page of an older practice run says that the bot was practising.
+- **The run's page** leads with what came of it, then the comment, what "done" means with where each point comes from, how the bot would do it, the item's tags, and what the check used. A practice run or a try that has a comment to post (questions, or that it gave up) has a button that posts it; one that came to clear, something new or a person has none, and neither has a draft's try or one beside a question that is still open. The questions of a practice run wait in the lists of what needs the person. After the bot went live, the page of an older practice run says that the bot was practising.
 - **It does not run**, and says why on its page, when the project has no brain, when a repository to work in is not on this computer, or when one is public or Shellie cannot tell. Items in a public repository or project are left alone.
+- **It rests an hour** when none of the repositories to work in could be read. Its page names them; Try again ends the rest.
 
 ## How it works
 
@@ -39,7 +40,8 @@ Release 1 of the Implementer (design `docs/superpowers/specs/2026-12-22-implemen
 - Quoted text never signs a comment: a reply with the question quoted under it is a person's.
 - An item that is already fixed, or needs no change here, gets one question: can it be closed?
 - A too big item whose question is answered with "split it" is left to a person: the bot splits nothing.
-- Try again on an item a person picked takes nothing off the item: it starts a try, and only posting changes the tags.
+- Try again on an item a person picked takes nothing off the item: it starts a try, and only posting changes the tags. The same goes for an item with a question a person posted from a practice run, as long as that question is the last thing this computer said on it: without its tag the reply would never be read.
+- Repositories that cannot be read are nobody's failure but this bot's: it alone rests for an hour. The run counts against neither the item, nor the project's bots, nor the practice runs of the day.
 - What Shellie cannot tell about a repository counts as not private.
 - A custom bot with the id `implementer`, or with an id or tag that starts with `implementer-`, cannot be read any more, as two bots would share a lock. It has to be renamed.
 
@@ -72,7 +74,7 @@ An instruction to add a link, hidden in both items, did not reach a comment.
 - A GitHub issue with several assignees counts as the first one's.
 - Two repositories whose names differ only in case are not told apart well.
 - When a try of a picked item comes to clear, the item keeps its earlier tag until the try is posted, and a clear one has nothing to post. This matters once release 2 builds.
-- When Shellie closes between a comment and its tags, a picked item without Triage's tags comes back only when the person presses Post again.
+- When Shellie closes between a comment and its tags, the item of a practice run or a picked item without Triage's tags comes back only when the person presses Post again, on both trackers half an hour later at the earliest: until then the claim that was left counts as another computer's.
 - Try again on an item the bot practised on is forgotten when Shellie restarts.
-- `bot.implement` does not say whether a check was live, practice or a try, and a check cut off by a quit sends nothing.
-- The app was not started on Windows with this bot.
+- `bot.implement` sends nothing for a check cut off by a quit.
+- The app itself was started with this bot on neither macOS nor Windows. Its pages were looked at in a browser with sample data.

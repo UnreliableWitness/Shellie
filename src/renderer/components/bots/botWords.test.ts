@@ -593,6 +593,10 @@ describe('holdWords: why a held bot waits', () => {
       words('bot-limit', 'x'),
       'It waits: this bot’s daily limit is used up. It starts again tomorrow.',
     ],
+    [
+      words('repository-unread', 'web could not be read on this computer'),
+      'It waits: web could not be read on this computer. It tries again within an hour.',
+    ],
   ])('%s', (said, want) => expect(said).toBe(want));
 });
 
@@ -630,15 +634,17 @@ describe('bots that are held', () => {
       });
     },
   );
-  it.each(['agent-waits', 'bot-limit', 'models-unread'] as const)(
-    '%s goes over by itself: nothing waits for the person',
-    (why) => {
-      const v = botsView({ bots: [botCard(), guard(why)] });
-      expect(waitingForYou(v)).toEqual([]);
-      expect(navMark(v)).toBeNull();
-      expect(chipOf(v, v.bots[1]).text).toBe('Live');
-    },
-  );
+  it.each([
+    'agent-waits',
+    'bot-limit',
+    'models-unread',
+    'repository-unread',
+  ] as const)('%s goes over by itself: nothing waits for the person', (why) => {
+    const v = botsView({ bots: [botCard(), guard(why)] });
+    expect(waitingForYou(v)).toEqual([]);
+    expect(navMark(v)).toBeNull();
+    expect(chipOf(v, v.bots[1]).text).toBe('Live');
+  });
   it('a bot that is off here, or waits for its OK, is not said to be held', () => {
     for (const state of ['off-here', 'needs-tick'] as const) {
       const v = botsView({

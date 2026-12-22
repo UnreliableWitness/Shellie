@@ -41,6 +41,8 @@ export { STALE_CLAIM_MS };
 export const ITEM_SKIP_MS = 60 * 60_000;
 export const SETUP_BACKOFF_AFTER = 2;
 export const SETUP_BACKOFF_MS = 60 * 60_000;
+/** How long a bot rests after none of the repositories it needs could be read. */
+export const UNREAD_REST_MS = 60 * 60_000;
 
 export type { BotWait };
 
@@ -86,7 +88,7 @@ export function holdOf(o: {
   used: number;
   own: number | null;
   now: number;
-}): BotHold | null {
+}): Exclude<BotHold, 'repository-unread'> | null {
   if (o.model === null) return 'no-model';
   if (o.known === null) return 'models-unread';
   if (!o.known) return 'model-gone';
@@ -98,7 +100,10 @@ export function holdOf(o: {
 }
 
 /** The hold in words, for a try that is refused and for the screens. */
-const holdReason = (hold: BotHold, setup: ModelSetup): string => {
+const holdReason = (
+  hold: Exclude<BotHold, 'repository-unread'>,
+  setup: ModelSetup,
+): string => {
   switch (hold) {
     case 'no-model':
       return 'Choose a model first';
@@ -312,7 +317,8 @@ const dayStart = (now: number): number => {
 /**
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
  * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
- * but its target is still to be done, unless it is too big for the limit (`tooBig`).
+ * but its target is still to be done, unless it is too big for the limit (`tooBig`). One that had no repository to
+ * read (`unread`) counts for neither.
  */
 export function shadowDone(
   store: Pick<BotStore, 'runs'>,
@@ -322,7 +328,7 @@ export function shadowDone(
 ): { targets: string[]; today: number } {
   const mine = store
     .runs(project)
-    .filter((r) => r.shadow === true && r.botId === botId);
+    .filter((r) => r.shadow === true && r.botId === botId && !r.unread);
   const from = dayStart(now);
   return {
     targets: [...new Set(mine.filter(isPractised).map(keyOf))],
@@ -435,6 +441,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       item,
       at: d.now(),
     });
+  /** The bots that rest, by project and bot: none of the repositories they need could be read. */
+  const resting = new Map<string, { reason: string; at: number }>();
+  const restKey = (project: string, botId: string) => `${project}:${botId}`;
   /** What the person gave back and no look was made for yet, by `givenKey`: it waits for its run. */
   const given = new Set<string>();
   const givenKey = (
@@ -514,7 +523,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   ): { hold: BotHold | null; reason: string | null } => {
     const facts = holdFacts(project, bot.id);
     const hold = holdOf(facts);
-    return { hold, reason: hold && holdReason(hold, facts.setup) };
+    if (hold) return { hold, reason: holdReason(hold, facts.setup) };
+    const rest = resting.get(restKey(project, bot.id));
+    return rest && facts.now - rest.at < UNREAD_REST_MS
+      ? { hold: 'repository-unread', reason: rest.reason }
+      : { hold: null, reason: null };
   };
   /** Which of these bots are held now, with why. */
   const heldOf = (project: string, bots: BotPage[]): BotStatus['held'] =>
@@ -913,6 +926,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // Nobody's failure: the item is next again as soon as the limit has room. (One that is too big for the limit
       // comes back as the item's own.)
       queues.set(project, [next, ...queue]);
+    } else if (result.outcome === 'failed' && result.kind === 'repository') {
+      // Only this bot needs them: the others, the item and the project's own count are left as they were.
+      resting.set(restKey(project, bot.id), { reason: why, at: d.now() });
     } else if (result.outcome === 'failed' && result.kind === 'agent') {
       // The agent's, with the model this run went with: every bot that runs with it now would fail the same way.
       const now = botsOf(d.settings(), project);
@@ -1003,6 +1019,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     for (const [k, s] of stopped)
       if (s.project === project && s.botId === botId) stopped.delete(k);
     botLooks.get(project)?.delete(botId);
+    resting.delete(restKey(project, botId));
     if (
       current?.project !== project ||
       current.botId !== botId ||
@@ -1089,6 +1106,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       for (const bot of [null, botId])
         stopped.delete(stopKey(project, bot, keyOf(target)));
       implementer.forget(project, botId, keyOf(target));
+      // Whoever gives it back may have put the repository right.
+      resting.delete(restKey(project, botId));
       given.add(givenKey(project, botId, target));
     },
     /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */

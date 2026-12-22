@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { linesOf } from '../../../shared/botCustom';
 import {
   answerState,
+  COMMENT_ONLY,
   isAnyBotComment,
   isQuestion,
   MAX_ROUNDS,
@@ -27,6 +28,7 @@ import { repoFolder, type RunFolder } from '../prepare';
 import {
   ItemFailure,
   postTried,
+  RepositoryUnread,
   runBot,
   SetupFailure,
   TargetGone,
@@ -90,7 +92,10 @@ const NOT_FREE =
   'The bot cannot take this item: it is gone or closed, somebody or another computer is working on it, or the bot is done with it';
 const ONLY_TAGS = 'The comment was already there; only the tags were finished';
 
-type KeptRun = Pick<BotRun, 'itemId' | 'repo' | 'implement'>;
+type KeptRun = Pick<
+  BotRun,
+  'itemId' | 'repo' | 'implement' | 'outcome' | 'shadow'
+>;
 const keysOf = (runs: KeptRun[], which: (r: ImplementResult) => boolean) =>
   new Set(
     runs
@@ -104,6 +109,27 @@ export const postedHere = (runs: KeptRun[]): Set<string> =>
 /** Those of them that a person picked. */
 export const pickedHere = (runs: KeptRun[]): Set<string> =>
   keysOf(runs, (r) => r.asked && r.picked === true);
+
+/**
+ * The items on which Try again must take nothing off, from the runs this computer keeps (newest first): those a person
+ * picked, and those with a question that a person posted, for as long as it is the last thing said here. Without
+ * `-asked` a practising bot would never read the reply, and that question is a promise to read it.
+ */
+export function heldHere(runs: KeptRun[]): Set<string> {
+  const held = pickedHere(runs);
+  const byHand = keysOf(
+    runs.filter((r) => r.shadow === true),
+    (r) => r.asked,
+  );
+  const told = new Set<string>();
+  for (const r of runs) {
+    if (!r.implement || r.outcome !== 'posted') continue;
+    const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+    if (!told.has(key) && r.implement.asked && byHand.has(key)) held.add(key);
+    told.add(key);
+  }
+  return held;
+}
 
 /** Somebody still has to answer, or is answering. */
 const isOpen = (s: AnswerState) =>
@@ -298,17 +324,24 @@ function clearPath(
       if (read.length > 0 && comments.length === 0)
         throw new SetupFailure('The comments of the item could not be read');
       const names = repositories.map((r) => r.name);
+      // Another repository of the project may be a public one, where anyone can write a title. On GitHub a `work`
+      // repository is known by its place; items of Azure DevOps are in none.
+      const known = [item.repo, ...repositories.map((r) => r.place)].map((r) =>
+        r?.toLowerCase(),
+      );
       const folder = await d.prepare({
         item: details,
         itemId: item.id,
-        recent,
+        recent: recent.filter(
+          (i) => i.repo === null || known.includes(i.repo.toLowerCase()),
+        ),
         repositories: names,
         signal: job.signal,
       });
       // Without any code nothing can be found clear, and what the code would settle is asked: no fault of the item.
       if (folder.repos.length === 0)
-        throw new SetupFailure(
-          'None of the project’s repositories could be read',
+        throw new RepositoryUnread(
+          `${names.join(', ')} could not be read on this computer`,
         );
       // Of the project's repositories `lookBlocked` asked about the `work` ones and the item's own only: another one
       // could be a public one.
@@ -413,11 +446,18 @@ function clearPath(
         wrote();
       }
       const outcome = outcomeOf(implement);
-      await writeTags(d, at(item), (tags) => withCheck(tags, outcome));
+      try {
+        await writeTags(d, at(item), (tags) => withCheck(tags, outcome));
+      } catch (e) {
+        if (comment === null) throw e;
+        throw new SetupFailure(COMMENT_ONLY, { cause: e });
+      }
       return {
         record: {
           implement: { ...implement, asked: outcome === 'asked' },
           comment,
+          // What an earlier press left halfway is done now.
+          reason: null,
         },
         notes,
       };
@@ -530,6 +570,7 @@ export async function postClearTry(
     await d.store.finish(o.project, run.id, {
       outcome: 'posted',
       posted: true,
+      reason: null,
       implement: run.implement && {
         ...run.implement,
         asked: outcomeOf(run.implement) === 'asked',
@@ -547,5 +588,13 @@ export async function postClearTry(
   if (reason) return { ok: false, reason };
   const picked = run?.implement?.picked === true;
   const past = run?.implement?.given?.marks;
-  return postTried(d, clearPath(d, o.place, picked, { trying: run, past }), o);
+  const posted = await postTried(
+    d,
+    clearPath(d, o.place, picked, { trying: run, past }),
+    o,
+  );
+  // Kept, so that its page does not go on saying that nothing was posted.
+  if (!posted.ok && posted.reason === COMMENT_ONLY)
+    await d.store.finish(o.project, o.runId, { reason: COMMENT_ONLY });
+  return posted;
 }

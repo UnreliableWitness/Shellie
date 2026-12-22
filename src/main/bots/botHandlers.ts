@@ -13,7 +13,7 @@ import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
-import { pickedHere, postedHere } from './implement/clear';
+import { heldHere, postedHere } from './implement/clear';
 import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
@@ -1120,12 +1120,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   /**
    * Whether Try again on a run of the Implementer is a person's try: the look would not take what only a person
-   * picked, and a try takes no mark off the item, so an answer to its open question is still read.
+   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`).
    */
-  const triesAgain = (run: BotRun, picked: ReadonlySet<string>): boolean =>
+  const triesAgain = (run: BotRun, held: ReadonlySet<string>): boolean =>
     run.kind === 'implementer' &&
     (run.try === true ||
-      picked.has(jobKey({ itemId: run.itemId, repo: run.repo ?? null })));
+      held.has(jobKey({ itemId: run.itemId, repo: run.repo ?? null })));
 
   /**
    * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
@@ -1155,10 +1155,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     runs: BotRun[],
     file: KeeperFile | null,
   ): BotRunRow[] => {
-    const picked = pickedHere(d.store.runs(project));
+    const held = heldHere(d.store.runs(project));
     return runs.map((r) => ({
       ...rowOf(r, file),
-      ...(triesAgain(r, picked) ? { byTry: true as const } : {}),
+      ...(triesAgain(r, held) ? { byTry: true as const } : {}),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
@@ -2210,7 +2210,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : 0;
       return {
         ...(newer ? { newer } : {}),
-        ...(triesAgain(run, pickedHere(d.store.runs(project)))
+        ...(triesAgain(run, heldHere(d.store.runs(project)))
           ? { byTry: true }
           : {}),
         ...(failures > 0
@@ -2267,6 +2267,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         by: found?.author ?? null,
         at: found?.createdDate ?? null,
         tags: item.tags,
+        ...(item.closedDate !== null ? { closed: true as const } : {}),
         itemUrl: urlOf(c, itemId, repo),
       };
     },

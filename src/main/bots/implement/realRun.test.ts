@@ -430,7 +430,11 @@ describe.skipIf(!MODEL)(
               result.runId === null ? null : on.store.run('real', result.runId);
             out[what] = {
               result,
-              implement: run?.implement,
+              // Without the approach: it can repeat a person's name, and what this prints may be kept.
+              implement: run?.implement && {
+                ...run.implement,
+                approach: undefined,
+              },
               comment: run?.comment,
               reason: run?.reason,
               notes: run?.notes,

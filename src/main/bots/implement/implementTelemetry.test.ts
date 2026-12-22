@@ -54,6 +54,7 @@ describe('checkProps', () => {
       const props = checkProps(run({ implement: said(result, round) }));
       expect(props).toEqual({
         step: 'clear',
+        mode: 'live',
         outcome: result,
         round,
         ms: 90_000,
@@ -68,15 +69,23 @@ describe('checkProps', () => {
     (outcome) => {
       expect(
         checkProps(run({ outcome, reason: 'SECRET reason', tokens: null })),
-      ).toEqual({ step: 'clear', outcome, ms: 90_000 });
+      ).toEqual({ step: 'clear', mode: 'live', outcome, ms: 90_000 });
     },
   );
+
+  it.each<[string, Partial<BotRun>]>([
+    ['live', {}],
+    ['practice', { shadow: true, outcome: 'tried' }],
+    ['try', { try: true, outcome: 'tried' }],
+  ])('says whose check it was: %s', (mode, over) => {
+    expect(checkProps(run(over)).mode).toBe(mode);
+  });
 
   it('sends no tokens and no time that are not known', () => {
     expect(
       checkProps(
         run({ endedAt: null, tokens: null, implement: said('clear', 0) }),
       ),
-    ).toEqual({ step: 'clear', outcome: 'clear', round: 0 });
+    ).toEqual({ step: 'clear', mode: 'live', outcome: 'clear', round: 0 });
   });
 });

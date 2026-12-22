@@ -1,7 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { blocksOf, botModelLabel } from '../../../shared/bots';
-import { wouldAsk } from '../../../shared/botImplement';
-import type { BotRunDetail, BotRunView } from '../../../shared/botView';
+import { COMMENT_ONLY, wouldAsk } from '../../../shared/botImplement';
+import { hasTag, IMPLEMENTER_MARKS } from '../../../shared/botTags';
+import type {
+  BotRunDetail,
+  BotRunView,
+  BotTeamRun,
+} from '../../../shared/botView';
 import { api } from '../../api';
 import { compact, duration, eur } from '../../format';
 import { useStore } from '../../store';
@@ -20,6 +25,8 @@ import { useBotActions } from './useBotActions';
 type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {
   /** The bot as it is now; left out where no practising run is shown. */
   bot?: BotRunView['bot'];
+  /** The item says that nobody has to answer it any more; left out while that is not known. */
+  answered?: boolean;
 };
 
 /** Whether a run is the Implementer's; one that failed or was given up has nothing of a check to tell by. */
@@ -27,7 +34,7 @@ export const isImplementRun = ({ run, bot }: BotRunView): boolean =>
   run.implement !== undefined || (bot ? bot.kind : run.botId) === 'implementer';
 
 /** What the check came to, in a sentence; null for questions that are not on the item. */
-function why({ run, askedBefore, newer }: Shown): string | null {
+function why({ run, askedBefore, newer, answered }: Shown): string | null {
   switch (run.implement?.result) {
     case 'clear':
       return 'It is clear. Building it comes with the next release.';
@@ -45,7 +52,9 @@ function why({ run, askedBefore, newer }: Shown): string | null {
           ? 'The item already has questions that wait for an answer, so these are not asked beside them.'
           : null
         : (newer ??
-            'Waiting for a reply on the item. When someone answers, I read the whole item again.');
+            (answered
+              ? 'The item no longer waits for a reply.'
+              : 'Waiting for a reply on the item. When someone answers, I read the whole item again.'));
   }
 }
 
@@ -53,6 +62,7 @@ function why({ run, askedBefore, newer }: Shown): string | null {
 function notPosted({ run, bot }: Shown): string | null {
   if (run.outcome !== 'tried')
     return run.implement?.result === 'feature' ? 'Nothing was posted.' : null;
+  if (run.reason === COMMENT_ONLY) return COMMENT_ONLY;
   if (run.draft)
     return 'This was a try with a draft of the bot, so it cannot be posted.';
   // The run stays as it was; the bot may have gone live since.
@@ -67,7 +77,7 @@ function notPosted({ run, bot }: Shown): string | null {
 function cameToNothing({ run, next }: Shown): { head: string; words?: string } {
   if (run.outcome === 'lost-claim' && run.reason) return { head: run.reason };
   const head = outcomeWords({ ...run, triage: false });
-  if (run.outcome === 'running') return { head };
+  if (run.outcome === 'running' || run.reason === COMMENT_ONLY) return { head };
   return {
     head,
     words:
@@ -148,7 +158,7 @@ export function ImplementFound({ run }: { run: BotRunDetail }) {
       {run.comment !== null && (
         <Part
           title={
-            run.posted
+            run.posted || run.reason === COMMENT_ONLY
               ? 'The comment, as your colleagues see it'
               : 'What it would have posted'
           }
@@ -199,31 +209,37 @@ const Rail = ({
   </section>
 );
 
-/** The item's tags as the tracker has them now; `stamp` changes when this page may have changed them. */
-function ItemTags({
-  project,
-  run,
-  stamp,
-}: {
-  project: string;
-  run: BotRunDetail;
-  stamp: string;
-}) {
+type OnItem = Pick<BotTeamRun, 'tags' | 'closed'> | 'failed' | null;
+
+/** The item as the tracker has it now, null while it loads; `stamp` changes when this page may have changed it. */
+function useOnItem(project: string, run: BotRunDetail, stamp: string): OnItem {
   const { itemId } = run;
   const repo = run.repo ?? null;
-  const [tags, setTags] = useState<string[] | 'failed' | null>(null);
+  const [read, setRead] = useState<{ stamp: string; item: OnItem } | null>(
+    null,
+  );
   useEffect(() => {
     let live = true;
+    const got = (item: OnItem) => live && setRead({ stamp, item });
     api()
       .invoke('bot:teamRun', project, itemId, repo)
-      .then(
-        (r) => live && setTags(r.tags),
-        () => live && setTags('failed'),
-      );
+      .then(got, () => got('failed'));
     return () => {
       live = false;
     };
   }, [project, itemId, repo, stamp]);
+  // Tags from before a post would say that its question is answered.
+  return read?.stamp === stamp ? read.item : null;
+}
+
+/** Whether a question that was asked waits no longer: another computer took the answer, or the item was closed. */
+const isAnswered = (item: OnItem): boolean =>
+  item !== null &&
+  item !== 'failed' &&
+  (item.closed === true || !hasTag(item.tags, IMPLEMENTER_MARKS.asked));
+
+function ItemTags({ item }: { item: OnItem }) {
+  const tags = item === null || item === 'failed' ? item : item.tags;
   return (
     <Rail title="On the item">
       {tags === null ? (
@@ -302,6 +318,7 @@ export function ImplementResult({
   const [given, setGiven] = useState(false);
   // From the post until the page has the run as it is then: a second press would find nothing to post.
   const [posted, setPosted] = useState(false);
+  const onItem = useOnItem(project, run, `${run.outcome}:${given}`);
   const repo = run.repo ?? null;
   const tryAgain = () =>
     void again.run(async () => {
@@ -330,8 +347,9 @@ export function ImplementResult({
     void post.run(async () => {
       setRefused(null);
       const r = await api().invoke('bot:postTry', project, run.id);
-      if (!r.ok) return setRefused(r.reason);
-      setPosted(true);
+      // With its comment on the item the run itself says what is missing, and can be posted again.
+      if (!r.ok && r.reason !== COMMENT_ONLY) return setRefused(r.reason);
+      setPosted(r.ok);
       onChanged();
     });
   const used = [
@@ -396,6 +414,7 @@ export function ImplementResult({
           bot={bot}
           askedBefore={view.askedBefore}
           newer={newer}
+          answered={isAnswered(onItem)}
           next={view.next}
         >
           {isPostable(run) && !newer && (
@@ -426,11 +445,7 @@ export function ImplementResult({
             {feedback}
           </div>
           <aside className="bot-side">
-            <ItemTags
-              project={project}
-              run={run}
-              stamp={`${run.outcome}:${given}`}
-            />
+            <ItemTags item={onItem} />
             {said && said.repositories.length > 0 && (
               <Rail title="Where it would change">
                 <span>{said.repositories.join(', ')}</span>

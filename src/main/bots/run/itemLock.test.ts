@@ -175,3 +175,60 @@ describe('a claim left by a quit', () => {
     expect(writes).toEqual([['triaged']]);
   });
 });
+
+describe('posting on an item that carries a claim', () => {
+  const NOW = Date.parse('2026-12-22T10:00:00Z');
+  /** An item another computer claimed `minutes` ago; the tag writes it gets, in order. */
+  const claimed = (minutes: number, first: 'ok' | 'moved' = 'ok') => {
+    const writes: string[][] = [];
+    let item = {
+      id: 3,
+      rev: 7,
+      repo: null,
+      tags: ['keep', 'triaging', 'triaging-bbbbbb'],
+      changedDate: new Date(NOW - minutes * 60_000).toISOString(),
+    } as BotItem;
+    const lock = itemLock(
+      {
+        tracker: {
+          items: { forBot: async () => item },
+          marks: {
+            updateItemTags: async (_id, rev, tags) => {
+              if (rev !== item.rev) return 'moved';
+              if (writes.length === 0 && first === 'moved') return 'moved';
+              writes.push(tags);
+              item = { ...item, rev: rev + 1, tags };
+              return 'ok';
+            },
+          },
+        },
+        now: () => NOW,
+        claimToken: () => 'aaaaaa',
+      },
+      'Shellie',
+      TRIAGE_OPS,
+    );
+    return {
+      writes,
+      claim: () => lock.claim(item, { takeOver: false, posting: true }),
+    };
+  };
+
+  it('takes a stale one off first, in a write of its own', async () => {
+    const r = claimed(31);
+    expect(await r.claim()).not.toBeNull();
+    expect(r.writes).toEqual([
+      ['keep'],
+      ['keep', 'triaging', 'triaging-aaaaaa'],
+    ]);
+  });
+
+  it.each([
+    ['one that is not stale', 29, 'ok'],
+    ['a stale one when somebody was first', 31, 'moved'],
+  ] as const)('leaves %s', async (_name, minutes, first) => {
+    const r = claimed(minutes, first);
+    expect(await r.claim()).toBeNull();
+    expect(r.writes).toEqual([]);
+  });
+});

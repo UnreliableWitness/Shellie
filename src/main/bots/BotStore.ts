@@ -182,6 +182,8 @@ const RunSchema = z.object({
   limited: z.boolean().optional(),
   /** With `limited`: the target needs more than the limit gives, so it counts as the target's own failure. */
   tooBig: z.boolean().optional(),
+  /** No repository could be read, so nothing was checked: its target is still to be done, and it was no practice. */
+  unread: z.boolean().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */

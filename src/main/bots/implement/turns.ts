@@ -10,9 +10,13 @@ export type Known = {
   seen: Map<string, number>;
 };
 
-/** Whether a practising run is the bot's one run on its target: a limit that stopped it leaves that to be done. */
-export const isPractised = (r: Pick<BotRun, 'limited' | 'tooBig'>): boolean =>
-  !r.limited || r.tooBig === true;
+/**
+ * Whether a practising run is the bot's one run on its target: a limit that stopped it leaves that to be done, and so
+ * does a run that had no repository to read.
+ */
+export const isPractised = (
+  r: Pick<BotRun, 'limited' | 'tooBig' | 'unread'>,
+): boolean => !r.unread && (!r.limited || r.tooBig === true);
 
 /**
  * What the scheduler keeps of an Implementer from look to look, per project and bot, for as long as the app runs. The

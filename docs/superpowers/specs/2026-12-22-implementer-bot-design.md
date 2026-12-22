@@ -99,7 +99,8 @@ The bot does not look at all, and says why on its page, when:
 
 - the project has no brain;
 - a repository with role `work` on the project's pages is not on this computer (the item might need it);
-- setup commands of a `work` repository wait for this computer's yes (`commandsGate`);
+- setup commands of a `work` repository wait for this computer's yes (`commandsGate`). This comes with release 2:
+  step 1 runs no commands;
 - any `work` repository is public. "Only team members write work items" is not true there, and the builder has a full
   terminal. The tracker part gains a read for this. A repository it does not find, or cannot tell
   of, keeps the bot off too, with a note that says so. An item's own repository (on Azure DevOps its project) must be
@@ -111,7 +112,7 @@ A read-only bot run as Triage's (`prepareRun`, the run driver, no commands): the
 the code of every repository at its base branch. **No task exists yet**, so an unclear item leaves nothing behind and
 any computer can pick the answer up. The report:
 
-- `clear` or `unclear`;
+- `clear` or `unclear`; or that it is not the bot's: a new feature, too big, or left to a person (`person`), below;
 - `criteria`: the acceptance criteria as it understands them, each one something a person or test can check, each
   with where it comes from (the item, a comment, a brain page, the code's present behaviour);
 - `repositories`: the ones to change, the first is the task's home. Each must be a `work` repository of the project;
@@ -125,6 +126,9 @@ criteria. Clear with zero criteria is not accepted by Shellie; it counts as a fa
 
 An Issue that asks for a new feature, rather than a fix or a bounded change to what is there, gets
 `implementer-check-failed` and no comment; the bot's page says why.
+
+A comment can say that a person does the item, or that it can be closed. The report then says `person`: the item is
+left to a person, with `implementer-check-failed` and no comment, and the bot's page says why.
 
 It also stops here when the item is really larger than M or riskier than Triage said. It then asks one question:
 whether to split it or let a person do it.

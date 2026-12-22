@@ -861,6 +861,94 @@ describe('the Implementer', () => {
     expect(store.itemFailures('c1', 9)).toBeNull();
     expect(s.status('c1').wait).toBe('nothing-new');
   });
+
+  describe('when no repository could be read', () => {
+    const reason = 'web could not be read on this computer';
+    const unread = (runs: TriageJob[]) => async (job: TriageJob) => {
+      runs.push(job);
+      const shadow = job.shadow === true;
+      const runId = await kept(job.itemId, {
+        outcome: 'failed',
+        reason,
+        unread: true,
+        implement: undefined,
+        shadow: shadow || undefined,
+      });
+      return {
+        outcome: 'failed' as const,
+        kind: 'repository' as const,
+        reason,
+        runId,
+      };
+    };
+
+    it.each([false, true])(
+      'only this bot rests, an hour each time (practising: %s)',
+      async (shadow) => {
+        pages = [ok(shadow ? practising : implementer), ok(bot)];
+        implementFinds = { found: [find(9)] };
+        const triaged: number[] = [];
+        const s = start({
+          implement: unread(implementJobs),
+          tryImplement: unread(tryImplementJobs),
+          triage: async (job) => {
+            triaged.push(job.itemId);
+            return { outcome: 'lost-claim', runId: null };
+          },
+        });
+        const ran = shadow ? tryImplementJobs : implementJobs;
+        for (let i = 1; i <= 5; i += 1) {
+          // Two turns: the bots take the line one after the other.
+          await nextLook();
+          await nextLook();
+          expect(ran).toHaveLength(i);
+          expect(s.holdOfBot('c1', implementer)).toEqual({
+            hold: 'repository-unread',
+            reason,
+          });
+          expect(s.holdOfBot('c1', bot).hold).toBeNull();
+          const before = triaged.length;
+          // The same item is left to Triage too.
+          candidates = [9];
+          await nextLook();
+          await nextLook();
+          expect(triaged.length).toBeGreaterThan(before);
+          expect(triaged.at(-1)).toBe(9);
+          expect(ran).toHaveLength(i);
+          now += 60 * 60_000;
+          expect(s.holdOfBot('c1', implementer).hold).toBeNull();
+        }
+        expect(store.setup('c1')).toEqual({
+          failures: 0,
+          lastAt: null,
+          off: null,
+        });
+        expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+        expect(store.itemFailures('c1', 9)).toBeNull();
+        // Practice that read nothing is no practice: not of the item, nor one of the day's runs.
+        expect(shadowDone(store, 'c1', 'implementer', now)).toEqual({
+          targets: [],
+          today: 0,
+        });
+      },
+    );
+
+    it('Try again and a person’s try do not wait for the hour', async () => {
+      implementFinds = { found: [find(9)] };
+      const s = start({ implement: unread(implementJobs) });
+      await tick();
+      await nextLook();
+      expect(implementJobs).toHaveLength(1);
+      expect(s.status('c1').held).toEqual([
+        { id: 'implementer', hold: 'repository-unread', reason },
+      ]);
+      await s.tryItem('c1', 'implementer', 9);
+      expect(tryImplementJobs).toHaveLength(1);
+      s.forget('c1', 'implementer', { itemId: 9, repo: null });
+      await nextLook();
+      expect(implementJobs).toHaveLength(2);
+    });
+  });
 });
 
 describe('a bot in shadow', () => {

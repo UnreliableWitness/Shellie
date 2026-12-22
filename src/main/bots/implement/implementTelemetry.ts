@@ -10,13 +10,14 @@ import type { BotRun } from '../BotStore';
 export type ImplementEvent = (name: string, props: TelemetryProps) => void;
 
 /**
- * `bot.implement` for a check that ended: what it came to, or how the run ended when it came to nothing. What is not
- * known is left out, never sent as 0.
+ * `bot.implement` for a check that ended: whose it was (the bot's own, live or practising, or a person's try), and
+ * what it came to, or how the run ended when it came to nothing. What is not known is left out, never sent as 0.
  */
 export function checkProps(run: BotRun): TelemetryProps {
   const said = run.implement;
   return {
     step: 'clear',
+    mode: run.try ? 'try' : run.shadow ? 'practice' : 'live',
     outcome: said?.result ?? run.outcome,
     ...(said ? { round: said.round } : {}),
     ...(run.endedAt

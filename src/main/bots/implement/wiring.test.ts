@@ -431,18 +431,18 @@ describe('what a run sends to telemetry', () => {
   });
 
   it.each<[string, (w: Wiring) => Promise<unknown>]>([
-    ['a run', (w) => w.run(job())],
-    ['a practising run', (w) => w.tryRun(job({ shadow: true }))],
-    ['a try', (w) => w.tryRun(job())],
+    ['live', (w) => w.run(job())],
+    ['practice', (w) => w.tryRun(job({ shadow: true }))],
+    ['try', (w) => w.tryRun(job())],
   ])(
-    'is one event for %s with what it came to, and none for a look',
-    async (_name, go) => {
+    'is one event for a run (%s) with what it came to, and none for a look',
+    async (mode, go) => {
       const w = measured();
       await look(w);
       expect(sent).toEqual([]);
       await go(w);
       expect(sent).toEqual([
-        ['bot.implement', { ...CHECK, outcome: 'feature', round: 0 }],
+        ['bot.implement', { ...CHECK, mode, outcome: 'feature', round: 0 }],
       ]);
     },
   );
@@ -453,7 +453,9 @@ describe('what a run sends to telemetry', () => {
   ])('is there too for a run that ended %s', async (outcome, given) => {
     given();
     expect((await measured().run(job())).outcome).toBe(outcome);
-    expect(sent).toEqual([['bot.implement', { ...CHECK, outcome }]]);
+    expect(sent).toEqual([
+      ['bot.implement', { ...CHECK, mode: 'live', outcome }],
+    ]);
   });
 
   it('is nothing for a check that never started', async () => {

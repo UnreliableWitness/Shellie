@@ -2869,6 +2869,53 @@ describe('the Brain keeper on the screens', () => {
       ]);
     });
 
+    it('Try again means a try where a question a person posted stands', async () => {
+      const byTry = async (id: string) => (await h()['bot:run'](P, id))?.byTry;
+      const posted = (over: Partial<BotRun> = {}): Partial<BotRun> => ({
+        outcome: 'posted',
+        posted: true,
+        implement: { ...implement, asked: true },
+        ...over,
+      });
+      // The bot's own, live: as before, also when it practises on the item later.
+      await add('live', posted({ shadow: undefined, itemId: 24 }));
+      await add('practised', { itemId: 24 });
+      expect(await byTry('live')).toBeUndefined();
+      expect(await byTry('practised')).toBeUndefined();
+
+      await add('hand', posted());
+      expect(await byTry('hand')).toBe(true);
+      // The next round of it is the bot's own, and a run that failed since changes nothing on the item.
+      await add('round2', posted({ shadow: undefined }));
+      await add('fell', failed);
+      const { rows } = await h()['bot:runs'](P, 'implementer', { skip: 0 });
+      expect(rows.filter((r) => r.byTry).map((r) => r.id)).toEqual([
+        'fell',
+        'round2',
+        'hand',
+      ]);
+      // Answered and found clear: no question stands any more.
+      await add(
+        'clear',
+        posted({
+          shadow: undefined,
+          implement: { ...implement, result: 'clear' },
+        }),
+      );
+      expect(await byTry('clear')).toBeUndefined();
+      expect(await byTry('hand')).toBeUndefined();
+    });
+
+    it('the tags of an item say when it is closed', async () => {
+      ado.add(26);
+      expect(await h()['bot:teamRun'](P, 26, null)).not.toHaveProperty(
+        'closed',
+      );
+      ado.items.get(26)!.fields['Microsoft.VSTS.Common.ClosedDate'] =
+        '2026-12-22T09:00:00Z';
+      expect((await h()['bot:teamRun'](P, 26, null)).closed).toBe(true);
+    });
+
     it('a failed run says what follows for its item', async () => {
       const next = async (id: string) => (await h()['bot:run'](P, id))?.next;
       await add('a', failed);

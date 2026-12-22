@@ -180,30 +180,29 @@ export function itemLock(
     async claim(found, { takeOver, posting }) {
       const at = { place, itemId: found.id, repo: found.repo };
       let item: BotItem | null = found;
-      // Posting a try: the caller said plainly why a done or claimed item is refused; a failed one may be posted.
-      if (!posting) {
-        if (
-          hasTag(item.tags, ops.tags.done) ||
-          hasTag(item.tags, ops.tags.failed)
-        )
-          return null;
-        if (hasTag(item.tags, ops.tags.claim)) {
-          if (!takeOver) return null;
-          // The list this came from can be minutes old: another computer may have taken the item over since. Only
-          // a claim that is old on this very read is taken.
-          const changed = Date.parse(item.changedDate);
-          if (!(changed <= d.now() - STALE_CLAIM_MS)) return null;
-          // Taking over is a change of its own: of two computers that try, the revision lets one through.
-          const freed = await d.tracker.marks.updateItemTags(
-            item.id,
-            item.rev,
-            ops.withoutClaim(item.tags),
-            item.repo,
-          );
-          if (freed !== 'ok') return null;
-          item = await d.tracker.items.forBot(place, found.id, found.repo);
-          if (!item || hasTag(item.tags, ops.tags.claim)) return null;
-        }
+      // Posting a try: the caller said plainly why a done item is refused; a failed one may be posted.
+      if (
+        !posting &&
+        (hasTag(item.tags, ops.tags.done) || hasTag(item.tags, ops.tags.failed))
+      )
+        return null;
+      if (hasTag(item.tags, ops.tags.claim)) {
+        // A person who posts takes over what an earlier post left behind: on GitHub no claim goes beside another.
+        if (!takeOver && !posting) return null;
+        // The list this came from can be minutes old: another computer may have taken the item over since. Only
+        // a claim that is old on this very read is taken.
+        const changed = Date.parse(item.changedDate);
+        if (!(changed <= d.now() - STALE_CLAIM_MS)) return null;
+        // Taking over is a change of its own: of two computers that try, the revision lets one through.
+        const freed = await d.tracker.marks.updateItemTags(
+          item.id,
+          item.rev,
+          ops.withoutClaim(item.tags),
+          item.repo,
+        );
+        if (freed !== 'ok') return null;
+        item = await d.tracker.items.forBot(place, found.id, found.repo);
+        if (!item || hasTag(item.tags, ops.tags.claim)) return null;
       }
       const ownRev = await claimTags(d, at, item, ops);
       return ownRev === null ? null : held(at, ownRev);

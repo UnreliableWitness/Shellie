@@ -138,6 +138,10 @@ export type ImplementResult = {
   };
 };
 
+/** Why a run or a post failed that wrote its comment and not its tags: its page must not say that nothing was posted. */
+export const COMMENT_ONLY =
+  'The comment is on the item, but its tags could not be set.';
+
 /** Whether a run would ask something on the item once a person posts it. */
 export const wouldAsk = (r: {
   outcome: string;

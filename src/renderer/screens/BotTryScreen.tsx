@@ -1,5 +1,6 @@
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
+import { COMMENT_ONLY } from '../../shared/botImplement';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf, botModelLabel, NEW_BOT } from '../../shared/bots';
@@ -290,7 +291,8 @@ function Try({
     const id = shown.run.id;
     await run(async () => {
       const r = await api().invoke('bot:postTry', project, id);
-      if (!r.ok) return setRefused(r.reason);
+      // With its comment on the item the run itself says what is missing.
+      if (!r.ok && r.reason !== COMMENT_ONLY) return setRefused(r.reason);
       setRefused(null);
       setShown(await api().invoke('bot:run', project, id));
     });

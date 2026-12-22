@@ -4,10 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ANSWER_QUIET_MS,
+  COMMENT_ONLY,
   renderGaveUp,
   renderQuestions,
 } from '../../../shared/botImplement';
 import type { BotPage } from '../../../shared/bots';
+import type { BotItem } from '../../../shared/botTracker';
 import { AdoClient } from '../../services/AdoClient';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import {
@@ -181,6 +183,30 @@ const tagsAfterComment = () => {
     r.method === 'PATCH' && ado.comments(7).length > there;
 };
 const last = (): BotRun => store.runs('c1')[0];
+/** Posts a try on a computer that is off right after `written`: its next tag write never returns. */
+const postCutShort = (
+  real: ImplementDeps,
+  runId: string,
+  written: () => boolean,
+): Promise<void> =>
+  new Promise((off) => {
+    const { marks } = real.tracker;
+    const tracker = {
+      ...real.tracker,
+      marks: {
+        ...marks,
+        updateItemTags: (...a: Parameters<typeof marks.updateItemTags>) => {
+          if (!written()) return marks.updateItemTags(...a);
+          off();
+          return new Promise<never>(() => undefined);
+        },
+      },
+    } as ImplementDeps['tracker'];
+    void postClearTry(
+      { ...real, tracker },
+      { project: 'c1', place: 'Shellie', runId },
+    );
+  });
 
 beforeEach(async () => {
   time = Date.parse('2026-12-22T08:00:00Z');
@@ -394,17 +420,73 @@ describe('what the agent gets', () => {
     if (outcome === 'failed') expect(r.kind).toBe('setup');
   });
 
-  it('nothing when no repository could be read: that is this computer’s failure', async () => {
-    const d = deps();
-    const r = await clearItem(
-      deps({
+  it.each<[string, string[], string]>([
+    ['one', ['web'], 'web could not be read on this computer'],
+    ['more', ['web', 'api'], 'web, api could not be read on this computer'],
+  ])(
+    'nothing when no repository could be read (%s): the bot’s own, not the item’s',
+    async (_name, names, reason) => {
+      const d = deps();
+      const none = deps({
+        workRepositories: async () =>
+          names.map((name) => ({ name, here: true, place: 'Shellie' })),
         prepare: async (o) => ({ ...(await d.prepare(o)), repos: [] }),
-      }),
-      job(),
-    );
-    expect(r).toMatchObject({ outcome: 'failed', kind: 'setup' });
-    expect(calls).toEqual([]);
-    expect(ado.tags(7)).toEqual(READY);
+      });
+      for (const run of [
+        () => clearItem(none, job()),
+        () => tryClear(none, job({ shadow: true })),
+      ]) {
+        expect(await run()).toMatchObject({
+          outcome: 'failed',
+          kind: 'repository',
+          reason,
+        });
+        expect(last()).toMatchObject({ outcome: 'failed', unread: true });
+      }
+      expect(calls).toEqual([]);
+      expect(ado.tags(7)).toEqual(READY);
+      expect(store.itemFailures('c1', 7)).toBeNull();
+    },
+  );
+
+  it('of the project’s recent items those of its own repository and the work ones', async () => {
+    const real = deps();
+    const items = real.tracker.items;
+    const recent = [
+      ['web', 1],
+      ['Site', 2],
+      ['open-tools', 3],
+      ['Notes', 4],
+    ].map(([repo, id]) => ({ id, repo }) as unknown as BotItem);
+    const given = async (all: BotItem[], repo: string | null) => {
+      const item = (await items.forBot('Shellie', 7, null))!;
+      await tryClear(
+        deps({
+          github: repo !== null,
+          // Its name here need not be its name on GitHub: the place is.
+          workRepositories: async () => [
+            { name: 'web', here: true, place: 'site' },
+          ],
+          tracker: {
+            ...real.tracker,
+            repos: { isPublic: async () => false },
+            items: {
+              ...items,
+              forBot: async () => ({ ...item, repo }),
+              comments: async () => [],
+              details: async () => items.details({ place: 'Shellie', id: 7 }),
+              recent: async () => all,
+            },
+          } as ImplementDeps['tracker'],
+        }),
+        job({ repo }),
+      );
+      return prepared.at(-1)!.recent.map((i) => i.id);
+    };
+    expect(await given(recent, 'notes')).toEqual([2, 4]);
+    // Azure DevOps: no item has a repository.
+    const plain = recent.map((i) => ({ ...i, repo: null }));
+    expect(await given(plain, null)).toEqual([1, 2, 3, 4]);
   });
 });
 
@@ -589,7 +671,9 @@ describe('a run that stops halfway', () => {
       expect(await clearItem(deps(), job())).toMatchObject({
         outcome: 'failed',
         kind: 'setup',
+        reason: COMMENT_ONLY,
       });
+      expect(last().reason).toBe(COMMENT_ONLY);
       expect(ado.comments(7)).toHaveLength(before + 1);
       expect(ado.tags(7)).toEqual(rounds > 0 ? ASKED : READY);
       // An open question keeps its tag; without one the item is found again as a new one.
@@ -1133,6 +1217,28 @@ describe('practising, and an item a person picked', () => {
     });
   });
 
+  it('Shellie is gone between its comment and the tags: posting again waits for the claim to go stale', async () => {
+    const { runId } = await tryClear(deps(), job({ shadow: true }));
+    await postCutShort(deps(), runId!, () => ado.comments(7).length > 0);
+    expect(ado.tags(7)).toEqual(CLAIMED);
+    const again = () =>
+      postClearTry(deps({ claimToken: () => 'beef00' }), {
+        project: 'c1',
+        place: 'Shellie',
+        runId: runId!,
+      });
+    expect(await again()).toEqual({
+      ok: false,
+      reason: 'Another computer is checking the item now',
+    });
+    expect(ado.tags(7)).toEqual(CLAIMED);
+    time += STALE_CLAIM_MS + 1000;
+    expect(await again()).toEqual({ ok: true });
+    expect(ado.comments(7)).toHaveLength(1);
+    expect(ado.tags(7)).toEqual(ASKED);
+    expect(postedHere(store.runs('c1'))).toEqual(new Set(['7']));
+  });
+
   it('the same question of an earlier round is not its own', async () => {
     answered(1);
     const { runId } = await tryClear(deps(), job());
@@ -1175,9 +1281,22 @@ describe('practising, and an item a person picked', () => {
   it('the tags failed: posting again finishes them', async () => {
     const { runId } = await tryClear(deps(), job());
     ado.nextReply(tagsAfterComment(), { status: 500, body: {} });
-    expect((await post(runId!)).ok).toBe(false);
+    const half = { ok: false, reason: COMMENT_ONLY };
+    expect(await post(runId!)).toEqual(half);
+    // Its page is right after a restart too.
+    expect(last()).toMatchObject({ outcome: 'tried', reason: COMMENT_ONLY });
     expect(ado.tags(7)).toEqual(READY);
+    // Once more, now with the comment there from the first press.
+    ado.nextReply(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.body.includes('implementer-asked') &&
+        !r.body.includes('checking'),
+      { status: 500, body: {} },
+    );
+    expect(await post(runId!)).toEqual(half);
     expect(await post(runId!)).toEqual({ ok: true });
+    expect(last()).toMatchObject({ outcome: 'posted', reason: null });
     expect(ado.comments(7)).toHaveLength(1);
     expect(ado.tags(7)).toEqual(ASKED);
     expect(pickedHere(store.runs('c1'))).toEqual(new Set(['7']));
