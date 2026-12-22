@@ -210,6 +210,8 @@ function outlookHeader(lines: string[], i: number): Boundary | null {
   if (isQuoted(lines[i])) return null;
   const from = FROM.exec(bare(lines[i]));
   if (!from) return null;
+  // A real header block starts after a rule or a blank line, not in the middle of a paragraph.
+  if (i > 0 && !isSeparator(lines[i - 1])) return null;
   // The block runs to the first blank line that no header line follows.
   let end = i;
   while (end + 1 < lines.length && end - i < 14) {
@@ -234,6 +236,10 @@ function outlookHeader(lines: string[], i: number): Boundary | null {
     }
   }
   if (sent === null) return null;
+  // And it says more than who and when: a recipient, a copy or a subject line is there too.
+  const THIRD = /^(?:To|Aan|Cc|Subject|Onderwerp)\s*:/i;
+  if (!lines.slice(i + 1, end + 1).some((l) => THIRD.test(bare(l))))
+    return null;
   let body = end + 1;
   while (body < lines.length && isBlank(lines[body])) body++;
   const who = from[1].trim();
@@ -257,6 +263,9 @@ function wroteHeader(lines: string[], i: number): Boundary | null {
     last = i + 1;
   }
   if (!WROTE.test(text)) return null;
+  // Only what is quoted below it is the earlier message; words under a bare attribution are the sender's own.
+  const firstBelow = lines.slice(last + 1).find((l) => !isBlank(l));
+  if (firstBelow === undefined || !isQuoted(firstBelow)) return null;
   return {
     start: i,
     body: last + 1,
@@ -318,8 +327,8 @@ function splitLines(
     if (b.quoted) {
       const text = body.filter((l) => !isBlank(l));
       // Words below the quote (bottom posting, replies between its lines) cannot be told apart from it.
-      if (text.some((l) => !isQuoted(l)) && text.some(isQuoted)) return null;
-      if (text.length && text.every(isQuoted)) body = body.map(unquote);
+      if (text.some((l) => !isQuoted(l))) return null;
+      if (text.length) body = body.map(unquote);
     }
     while (body.length && isSeparator(body[body.length - 1])) body.pop();
     // A message quoted inside this one is an earlier message of the thread too.

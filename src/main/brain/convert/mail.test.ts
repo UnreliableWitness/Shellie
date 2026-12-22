@@ -343,6 +343,14 @@ describe('splitThread', () => {
     // A From: line with no Sent: line near it is just text.
     const text = 'Notes\n\nFrom: the start\nwe agreed.\n\nTo: do\nmore';
     expect(splitThread(text).earlier).toEqual([]);
+    // An attribution with nothing quoted under it: the sender's own words.
+    const own =
+      'Summary below.\n\nOn the call, Anna wrote:\n\nWe go live in February. Bob decides.';
+    expect(splitThread(own)).toEqual({ newest: own, earlier: [] });
+    // From:/Date: inside a paragraph, with no recipient or subject line.
+    const sales =
+      'Agreed, go.\n\nBob\nFrom: Sales team\nDate: 2026\n\nNext steps: Carl signs.';
+    expect(splitThread(sales)).toEqual({ newest: sales, earlier: [] });
     // "On … wrote" that is not an attribution.
     expect(splitThread('On Monday I wrote the plan.').earlier).toEqual([]);
   });
