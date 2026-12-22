@@ -194,6 +194,11 @@ const titles = (table: HTMLElement) =>
     .slice(1)
     .map((r) => r.textContent?.match(/^\D*(\d+)/)?.[1]);
 
+const openFilter = (part: 'state' | 'assignee') =>
+  userEvent.click(
+    screen.getByRole('button', { name: new RegExp(`^Filter by ${part}`) }),
+  );
+
 describe('Sprint page', () => {
   describe('size and risk', () => {
     const withTags = (tags: string[]) =>
@@ -388,32 +393,50 @@ describe('Sprint page', () => {
     await userEvent.click(
       within(table).getByRole('button', { name: 'Collapse Issue 1' }),
     );
-    const state = screen.getByRole('combobox', { name: 'Filter by state' });
-    const assignee = screen.getByRole('combobox', {
-      name: 'Filter by assignee',
-    });
-    const options = (el: HTMLElement) =>
-      within(el)
-        .getAllByRole('option')
-        .map((o) => o.textContent);
-    expect(options(state)).toEqual(['All states', 'Doing', 'Done', 'To Do']);
-    expect(options(assignee)).toEqual([
-      'All assignees',
-      'Unassigned',
-      'Dries Hoebeke',
-    ]);
-    await userEvent.selectOptions(state, 'Doing');
+    const boxes = () =>
+      screen.getAllByRole('menuitemcheckbox').map((o) => o.textContent);
+    const check = (name: string) =>
+      userEvent.click(screen.getByRole('menuitemcheckbox', { name }));
+    await openFilter('state');
+    expect(boxes()).toEqual(['Doing', 'Done', 'To Do']);
+    await check('Doing');
     expect(titles(await grid())).toEqual(['1', '5']);
-    await userEvent.selectOptions(assignee, 'Unassigned');
+    // The list stays open, with focus on the box, for the next one.
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Doing' }),
+    ).toHaveFocus();
+    await check('Done');
+    expect(titles(await grid())).toEqual(['1', '5', '4']);
+    expect(
+      screen.getByRole('button', { name: 'Filter by state: Doing, Done' }),
+    ).toHaveTextContent('State (2)');
+    await openFilter('assignee');
+    expect(boxes()).toEqual(['Unassigned', 'Dries Hoebeke']);
+    await check('Unassigned');
     expect(
       screen.getByText(/No work items match the filters\./),
     ).toBeInTheDocument();
+    await openFilter('state');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Clear' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(titles(await grid())).toEqual(['6']);
+    await openFilter('assignee');
+    await check('Unassigned');
+    expect(titles(await grid())).toEqual(['1', '2', '4', '6']);
+  });
+
+  it('offers Unassigned when every item has an assignee, and clears all filters', async () => {
+    fake();
+    render(<Shell />);
+    await grid();
+    await openFilter('assignee');
+    await userEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: 'Unassigned' }),
+    );
     await userEvent.click(
       screen.getByRole('button', { name: 'Clear filters' }),
     );
-    expect(state).toHaveValue('');
-    expect(assignee).toHaveValue('');
-    expect(titles(await grid())).toEqual(['1', '2', '4', '6']);
+    expect(titles(await grid())).toEqual(['1', '5', '2', '4']);
   });
 
   it('remembers the filters when the page is opened again, until they are cleared', async () => {
@@ -424,18 +447,24 @@ describe('Sprint page', () => {
       screen.getByRole('searchbox', {
         name: 'Filter work items by ID or text',
       });
-    const state = () =>
-      screen.getByRole('combobox', { name: 'Filter by state' });
-    const assignee = () =>
-      screen.getByRole('combobox', { name: 'Filter by assignee' });
-    await userEvent.selectOptions(state(), 'Doing');
-    await userEvent.selectOptions(assignee(), 'Dries Hoebeke');
+    await openFilter('state');
+    await userEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: 'Doing' }),
+    );
+    await openFilter('assignee');
+    await userEvent.click(
+      screen.getByRole('menuitemcheckbox', { name: 'Dries Hoebeke' }),
+    );
     await userEvent.type(box(), 'store');
     first.unmount();
     const second = render(<Shell />);
     expect(titles(await grid())).toEqual(['1', '5']);
-    expect(state()).toHaveValue('Doing');
-    expect(assignee()).toHaveValue('Dries Hoebeke');
+    expect(
+      screen.getByRole('button', { name: 'Filter by state: Doing' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Filter by assignee: Dries Hoebeke' }),
+    ).toBeInTheDocument();
     expect(box()).toHaveValue('store');
     await userEvent.type(box(), 'zzz');
     await userEvent.click(
@@ -1258,7 +1287,7 @@ describe('filterRows', () => {
     ),
     row(item(4, 'Bug', 'Coupon field ignores names')),
   ];
-  const none = { query: '', state: '', assignee: '' };
+  const none = { query: '', states: [] as string[], assignees: [] as string[] };
   const ids = (query: string) =>
     filterRows(rows, { ...none, query }, 'azure-devops').map((r) => r.item.id);
 
@@ -1305,11 +1334,21 @@ describe('filterRows', () => {
       filterRows(team, { ...none, ...part }, 'azure-devops').map(
         (r) => r.item.id,
       );
-    expect(by({ state: 'Done' })).toEqual(['4']);
-    expect(by({ assignee: 'Maxime' })).toEqual(['1', '2', '4']);
-    expect(by({ assignee: UNASSIGNED })).toEqual(['1', '3']);
-    expect(by({ assignee: 'Maxime', state: 'To Do' })).toEqual(['1', '2']);
-    expect(by({ assignee: 'Maxime', query: 'ship' })).toEqual([]);
+    expect(by({ states: ['Done'] })).toEqual(['4']);
+    expect(by({ assignees: ['Maxime'] })).toEqual(['1', '2', '4']);
+    expect(by({ assignees: [UNASSIGNED] })).toEqual(['1', '3']);
+    expect(by({ assignees: ['Maxime'], states: ['To Do'] })).toEqual([
+      '1',
+      '2',
+    ]);
+    expect(by({ assignees: ['Maxime'], query: 'ship' })).toEqual([]);
+    expect(by({ assignees: ['Maxime', UNASSIGNED] })).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+    ]);
+    expect(by({ states: ['Doing', 'Done'] })).toEqual(['1', '4']);
   });
   it('matches every word of the title or assignee, ignoring case', () => {
     expect(ids('COUPON names')).toEqual(['4']);
