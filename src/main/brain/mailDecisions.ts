@@ -100,9 +100,17 @@ export function splitDecisionsLine(result: string | null | undefined): {
         ? [{ page: page.trim(), by: by.trim() }]
         : [];
     });
-    const rest = [...lines.slice(0, i), ...lines.slice(i + 1)]
-      .join('\n')
-      .trim();
+    let before = lines.slice(0, i);
+    let after = lines.slice(i + 1);
+    // A ```json fence left around nothing goes too.
+    const fence = /^\s*(`{3,}|~{3,})\s*[\w-]*\s*$/;
+    const open = before.length ? fence.exec(before[before.length - 1]) : null;
+    const close = after.length ? /^\s*(`{3,}|~{3,})\s*$/.exec(after[0]) : null;
+    if (open && close && close[1] === open[1]) {
+      before = before.slice(0, -1);
+      after = after.slice(1);
+    }
+    const rest = [...before, ...after].join('\n').trim();
     return { decisions, rest };
   }
   return none;

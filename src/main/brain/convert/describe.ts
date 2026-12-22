@@ -135,7 +135,14 @@ export function describeContents(
   } else if (e === 'eml' || e === 'msg') {
     const words = markdown.split(/\s+/).filter(Boolean).length;
     parts.push(plural(words, 'word'));
-    const earlier = headings(/^### /);
+    // Only the messages under the thread's heading: a `###` the sender wrote in the newest one is no message.
+    const from = lines.findIndex(
+      (l) => l.trim() === '## Earlier in this thread',
+    );
+    const earlier =
+      from < 0
+        ? 0
+        : lines.slice(from + 1).filter((l) => l.startsWith('### ')).length;
     if (earlier > 0) parts.push(`${plural(earlier, 'earlier message')}`);
   } else {
     const hs = headings(/^#{1,3} /);

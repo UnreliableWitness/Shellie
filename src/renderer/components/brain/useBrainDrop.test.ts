@@ -8,7 +8,7 @@ describe('guessType', () => {
     expect(guessType('a.vtt')).toBe('transcript');
     expect(guessType('a.pdf')).toBe('doc');
   });
-  it('lets a person pick mail', () => {
-    expect(SOURCE_TYPES).toContain('mail');
+  it('never offers mail as a type to pick: a mail file is one by itself', () => {
+    expect(SOURCE_TYPES).not.toContain('mail');
   });
 });

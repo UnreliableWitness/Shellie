@@ -540,10 +540,53 @@ describe('Composer', () => {
       const card = await screen.findByRole('group', { name: 'q3.eml' });
       expect(within(card).getByText('Reading the mail…')).toBeInTheDocument();
       expect(within(card).getByText('q3.eml')).toBeInTheDocument();
-      await userEvent.click(screen.getByRole('button', { name: 'Add 1 mail' }));
+      // Its attachments are not counted yet: the label does not say there are none.
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add 1 mail…' }),
+      );
       await waitFor(() =>
         expect(calls(a, 'brain:addFiles')).toEqual([
           ['b1', [{ path: '/dl/q3.eml', type: 'mail' }]],
+        ]),
+      );
+    });
+
+    it('a mail kept in a draft with another type goes in as a mail', async () => {
+      localStorage.setItem(
+        'shellie.brain.draft.b1',
+        JSON.stringify({
+          title: '',
+          text: '',
+          textType: 'note',
+          note: '',
+          files: [
+            {
+              name: 'q3.eml',
+              path: '/dl/q3.eml',
+              bytes: 10,
+              type: 'doc',
+              ownNote: null,
+            },
+          ],
+        }),
+      );
+      const a = installFakeApi({
+        'brain:mailPeek': () => peeked,
+        'brain:addFiles': () => mailOk('sources/q3.md', 2),
+      });
+      render(<Host />);
+      await userEvent.click(
+        await screen.findByRole('button', {
+          name: 'Add 1 mail and 2 attachments',
+        }),
+      );
+      await waitFor(() =>
+        expect(calls(a, 'brain:addFiles')[0]?.[1]).toEqual([
+          {
+            path: '/dl/q3.eml',
+            type: 'mail',
+            attachments: ['q3.pdf', 'plan.xlsx'],
+          },
         ]),
       );
     });

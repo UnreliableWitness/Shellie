@@ -60,6 +60,18 @@ describe('splitDecisionsLine', () => {
       rest: NOISE,
     });
   });
+
+  it('takes a ```json fence left empty out with the line, and leaves a fence that holds more', () => {
+    const line =
+      '{"decisions": [{"page": "wiki/decision-a.md", "by": "a@example.com"}]}';
+    const fenced = splitDecisionsLine(`- one\n\n\`\`\`json\n${line}\n\`\`\`\n`);
+    expect(fenced.decisions).toHaveLength(1);
+    expect(fenced.rest).toBe('- one');
+    const shared = splitDecisionsLine(
+      `- one\n\n\`\`\`json\n{"other": 1}\n${line}\n\`\`\``,
+    );
+    expect(shared.rest).toBe('- one\n\n```json\n{"other": 1}\n```');
+  });
 });
 
 describe('addressOf', () => {

@@ -211,9 +211,11 @@ export function useComposer(brain: BrainView) {
     const title = text ? titleFor(d.title, text) : '';
     const rowOf = (f: DraftFile): FileRow => {
       const n = (f.ownNote ?? d.note).trim();
+      // A mail file goes in as a mail, whatever type a draft kept for it.
+      const type = isMailFile(f) ? 'mail' : f.type;
       const row: FileRow = n
-        ? { path: f.path, type: f.type, note: n }
-        : { path: f.path, type: f.type };
+        ? { path: f.path, type, note: n }
+        : { path: f.path, type };
       // A mail still being read goes with the ticks Shellie offers (no `attachments`).
       if (f.mail && !('error' in f.mail))
         row.attachments = tickedAttachments(f);

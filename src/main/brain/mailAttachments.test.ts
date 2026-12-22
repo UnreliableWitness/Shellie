@@ -87,6 +87,25 @@ describe('safeFileName', () => {
     expect(safeFileName('a\u0000b/c.md', 1)).toBe('a_b_c.md');
     const long = safeFileName(`${'x'.repeat(300)}.md`, 1);
     expect(long.endsWith('.md')).toBe(true);
-    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(200);
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(80);
+  });
+
+  it('keeps names Windows can write: 80 bytes, whole characters, no trailing dots or spaces, no device names', () => {
+    const emoji = safeFileName(`${'😀'.repeat(40)}.pdf`, 1);
+    expect(emoji.endsWith('.pdf')).toBe(true);
+    expect(Buffer.byteLength(emoji)).toBeLessThanOrEqual(80);
+    expect(emoji).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(emoji).toBe(`${'😀'.repeat(19)}.pdf`);
+    expect(safeFileName('report.pdf. . ', 1)).toBe('report.pdf');
+    expect(safeFileName('notes .txt', 1)).toBe('notes.txt');
+    expect(safeFileName('CON', 1)).toBe('_CON');
+    expect(safeFileName('nul.txt', 1)).toBe('_nul.txt');
+    expect(safeFileName('Com1.tar.gz', 1)).toBe('_Com1.tar.gz');
+    expect(safeFileName('LPT9.md', 1)).toBe('_LPT9.md');
+    expect(safeFileName('console.md', 1)).toBe('console.md');
+    expect(safeFileName('COM10.md', 1)).toBe('COM10.md');
+    expect(safeFileName(`${'a'.repeat(76)}. .md`, 1)).toBe(
+      `${'a'.repeat(76)}.md`,
+    );
   });
 });

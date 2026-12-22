@@ -142,6 +142,8 @@ export function Composer({
   const mails = going.filter(isMailFile);
   const plainFiles = going.length - mails.length;
   const ticked = mails.reduce((n, f) => n + tickedAttachments(f).length, 0);
+  // A mail still being read has attachments not counted yet: the label says more may come.
+  const reading = mails.some((f) => !f.mail);
   const nothing = !hasText && going.length === 0;
   const opencode = brain.options.agent === 'opencode';
   const stronger = suggestStronger(
@@ -422,7 +424,7 @@ export function Composer({
           >
             {busy
               ? 'Adding…'
-              : addLabel(hasText, plainFiles, mails.length, ticked)}
+              : `${addLabel(hasText, plainFiles, mails.length, ticked)}${reading ? '…' : ''}`}
           </button>
         </div>
         {dropping && (

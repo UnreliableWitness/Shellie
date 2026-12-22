@@ -14,14 +14,13 @@ export const guessType = (name: string): SourceType =>
         ? 'mail'
         : 'doc';
 
-/** The types a person can give a dropped file or pasted text. */
+/** The types a person can give a dropped file or pasted text. A mail is no choice: a mail file always goes in as one. */
 export const SOURCE_TYPES: SourceType[] = [
   'doc',
   'note',
   'transcript',
   'deck',
   'sow',
-  'mail',
 ];
 
 type PendingFile = BrainPendingFile;

@@ -98,17 +98,35 @@ export function namedAttachments(
   return msg.attachments.map((a, i) => ({ name: names[i], bytes: a.bytes }));
 }
 
-/** A name a file can be written under on any system: no separators or control characters, never only dots, not too long. */
+/** Names Windows keeps for devices, with or without an extension. */
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+/** Short enough that the temp folder, its subfolder and the name stay under Windows' path limit. */
+const MAX_NAME_BYTES = 80;
+
+/**
+ * A name a file can be written under on any system: no separators or control characters, never only dots, no
+ * trailing dot or space, no Windows device name, at most 80 bytes (the extension kept, cut between characters).
+ */
 export function safeFileName(name: string, n: number): string {
-  // Control characters are exactly what is being removed.
-  // eslint-disable-next-line no-control-regex
-  const clean = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
+  const clean = name
+    // Control characters are exactly what is being removed.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+    .trim()
+    .replace(/[. ]+$/, '');
   const ext = path.extname(clean);
-  const stem = clean.slice(0, clean.length - ext.length);
-  if (/^[.\s_]*$/.test(stem) && !/[^.\s_]/.test(stem))
-    return `attachment-${n}${ext.length <= 20 ? ext : ''}`;
-  const keep = ext.length <= 20 ? ext : '';
-  let s = stem;
-  while (Buffer.byteLength(s + keep) > 200) s = s.slice(0, -1);
-  return s + keep;
+  const keep = Buffer.byteLength(ext) <= 20 ? ext : '';
+  let stem = clean.slice(0, clean.length - ext.length).trim();
+  const fallback = `attachment-${n}${keep}`;
+  if (/^[.\s_]*$/.test(stem)) return fallback;
+  if (DEVICE.test(stem.split('.')[0].trim())) stem = `_${stem}`;
+  // Cut by code point, so no half of an emoji is left.
+  const chars = [...stem];
+  while (
+    chars.length &&
+    Buffer.byteLength(chars.join('') + keep) > MAX_NAME_BYTES
+  )
+    chars.pop();
+  stem = chars.join('').replace(/[. ]+$/, '');
+  return stem ? stem + keep : fallback;
 }
