@@ -74,6 +74,27 @@ describe('homeWaiting', () => {
   });
 });
 
+describe('homeWaiting, the pages Shellie was unsure about', () => {
+  it('is a row of questions, after the ontology and before the files', () => {
+    const rows = homeWaiting({
+      ...NOTHING,
+      ontology: true,
+      links: 3,
+      files: 1,
+    });
+    expect(rows.map((r) => r.id)).toEqual(['ontology', 'links', 'files']);
+    expect(rows[1]).toMatchObject({
+      text: 'Shellie was unsure about 3 pages',
+      detail: 'Say which part they belong with',
+      action: 'links',
+      questions: 3,
+    });
+    expect(homeWaiting({ ...NOTHING, links: 1 })[0].text).toBe(
+      'Shellie was unsure about 1 page',
+    );
+  });
+});
+
 describe('homeQuestions', () => {
   it('counts what asks the person something, not what is only told', () => {
     expect(

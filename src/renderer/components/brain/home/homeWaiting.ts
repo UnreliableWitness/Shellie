@@ -3,10 +3,10 @@ import { plural } from '../../../../shared/text';
 
 /** One line of what waits for the person, and where it is answered. */
 export type HomeWait = {
-  id: 'conflicts' | 'keeper' | 'ontology' | 'files' | 'limit';
+  id: 'conflicts' | 'keeper' | 'ontology' | 'links' | 'files' | 'limit';
   text: string;
   detail: string;
-  action: 'settle' | 'bots' | 'ontology' | 'add';
+  action: 'settle' | 'bots' | 'ontology' | 'links' | 'add';
   /** How many questions it holds; 0 for what is only told. */
   questions: number;
 };
@@ -16,6 +16,7 @@ export function homeWaiting({
   conflicts,
   proposals,
   ontology,
+  links = 0,
   files,
   limit,
 }: {
@@ -24,6 +25,8 @@ export function homeWaiting({
   proposals: number;
   /** Whether an ontology proposal waits. */
   ontology: boolean;
+  /** Pages Shellie was unsure about, as to which part they belong with. */
+  links?: number;
   /** Files no job has read or is reading. */
   files: number;
   /** Whether today's limit stopped the queue. */
@@ -58,6 +61,14 @@ export function homeWaiting({
       detail: 'Say what fits your project',
       action: 'ontology',
       questions: 1,
+    });
+  if (links > 0)
+    rows.push({
+      id: 'links',
+      text: `Shellie was unsure about ${plural(links, 'page')}`,
+      detail: 'Say which part they belong with',
+      action: 'links',
+      questions: links,
     });
   if (files > 0)
     rows.push({

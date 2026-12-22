@@ -21,6 +21,7 @@ import {
 } from '../../../test-helpers/fakeApi';
 import { NO_CONFLICTS } from '../settle/useBrainConflicts';
 import { BrainHome } from './BrainHome';
+import type { PageLinksView } from '../../../../shared/pageLinks';
 import { FakeScene, pagesOf, repo, row, SHOP } from './homeFixture';
 
 const conflict: BrainConflictRow = {
@@ -54,6 +55,14 @@ const entry = (
   morePages: 0,
   ...over,
 });
+const NO_LINKS: PageLinksView = {
+  offer: null,
+  running: null,
+  runningElsewhere: false,
+  last: null,
+  unsure: [],
+  reasons: {},
+};
 const healthy = brainView({ name: 'Shop', health: null });
 const fns = {
   onOpenPage: vi.fn(),
@@ -70,7 +79,11 @@ const fns = {
 type Props = Partial<Parameters<typeof BrainHome>[0]>;
 
 async function show(props: Props = {}, handlers: FakeHandlers = {}) {
-  const api = installFakeApi({ 'brain:search': () => [], ...handlers });
+  const api = installFakeApi({
+    'brain:search': () => [],
+    'brain:links:view': () => NO_LINKS,
+    ...handlers,
+  });
   const all: Parameters<typeof BrainHome>[0] = {
     brain: healthy,
     pages: pagesOf(SHOP),
@@ -428,7 +441,8 @@ describe('BrainHome, a chosen star or part', () => {
     )
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(names).toEqual(['Refunds', 'Shipping', 'web']);
+    // The line to the part it lives in has a Remove beside its reason.
+    expect(names).toEqual(['Refunds', 'Shipping', 'web', 'Remove']);
     // It takes the place of the column beside the sky.
     expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull();
     await userEvent.click(within(panel()).getByRole('button', { name: 'web' }));
@@ -713,5 +727,155 @@ describe('BrainHome, the legend and the sky', () => {
     expect(scene().running).toBe(false);
     fireEvent.keyDown(document.body, { key: '/' });
     expect(box()).not.toHaveFocus();
+  });
+});
+
+describe('BrainHome, connecting the pages to the parts', () => {
+  const UNSURE = [
+    {
+      page: 'wiki/shipping.md',
+      title: 'Shipping',
+      repository: 'wiki/web.md',
+      repositoryTitle: 'web',
+      reason: 'It talks about the checkout',
+    },
+    {
+      page: 'wiki/refunds.md',
+      title: 'Refunds',
+      repository: 'wiki/api.md',
+      repositoryTitle: 'api',
+      reason: '',
+    },
+  ];
+
+  it('puts the card above What changed', async () => {
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({
+          ...NO_LINKS,
+          offer: { pages: 5, repositories: 2, tokens: 9000, euros: null },
+        }),
+      },
+    );
+    const head = await screen.findByRole('heading', {
+      name: 'Connect your pages to the parts',
+    });
+    const changed = screen.getByRole('heading', { name: 'What changed' });
+    expect(
+      head.compareDocumentPosition(changed) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('lists the unsure pages as a waiting row, opens the questions, and answers them', async () => {
+    let unsure = UNSURE;
+    const { api } = await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure }),
+        'brain:links:answer': (_b, page) => {
+          unsure = unsure.filter((q) => q.page !== page);
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: /Shellie was unsure about 2 pages/,
+      }),
+    );
+    expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull();
+    expect(screen.getByText('Shipping')).toBeInTheDocument();
+    expect(screen.getByText('It talks about the checkout')).toBeInTheDocument();
+    const yes = screen.getAllByRole('button', { name: 'Yes, it is' });
+    await userEvent.click(yes[0]);
+    expect(
+      api.calls.find((c) => c.channel === 'brain:links:answer' && true)?.args,
+    ).toEqual([healthy.id, 'wiki/shipping.md', 'wiki/web.md', true]);
+    await waitFor(() => expect(screen.queryByText('Shipping')).toBeNull());
+    await userEvent.click(screen.getByRole('button', { name: 'No' }));
+    expect(
+      api.calls.findLast((c) => c.channel === 'brain:links:answer' && true)
+        ?.args,
+    ).toEqual([healthy.id, 'wiki/refunds.md', 'wiki/api.md', false]);
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'What changed' })).toBeVisible();
+  });
+
+  it('shows one line with Try again when an answer fails, and does it again', async () => {
+    let n = 0;
+    await show(
+      {},
+      {
+        'brain:links:view': () => ({ ...NO_LINKS, unsure: UNSURE }),
+        'brain:links:answer': () => {
+          if (n++ === 0) throw new Error('no');
+        },
+      },
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: /unsure about 2 pages/ }),
+    );
+    await userEvent.click(screen.getAllByRole('button', { name: 'No' })[0]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not work.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('refetches when the brain changes', async () => {
+    let unsure: typeof UNSURE = [];
+    const { api } = await show(
+      {},
+      { 'brain:links:view': () => ({ ...NO_LINKS, unsure }) },
+    );
+    expect(screen.queryByText(/Shellie was unsure about/)).toBeNull();
+    unsure = UNSURE;
+    act(() => api.emit('brain:changed', { brainId: healthy.id } as never));
+    expect(
+      await screen.findByText(/Shellie was unsure about 2 pages/),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the reason under a part a page lives in, and Remove takes them apart', async () => {
+    const { api } = await show(
+      {},
+      {
+        'brain:links:view': () => ({
+          ...NO_LINKS,
+          reasons: {
+            'wiki/returns.md': { 'wiki/web.md': 'It is about the web shop' },
+          },
+        }),
+      },
+    );
+    pickStar('Returns');
+    await waitFor(() =>
+      expect(panel()).toHaveTextContent('It is about the web shop'),
+    );
+    await userEvent.click(
+      within(panel()).getByRole('button', { name: 'Remove the line to web' }),
+    );
+    expect(
+      api.calls.find((c) => c.channel === 'brain:links:remove' && true)?.args,
+    ).toEqual([healthy.id, 'wiki/returns.md', 'wiki/web.md']);
+  });
+
+  it('says it was noted when the page was written, on a part too, and gives text links no Remove', async () => {
+    await show();
+    pickStar('Returns');
+    expect(panel()).toHaveTextContent('Noted when this page was written');
+    // Refunds and Shipping are links in text.
+    expect(
+      within(panel()).getAllByRole('button', { name: /^Remove/ }),
+    ).toHaveLength(1);
+    await userEvent.click(within(panel()).getByRole('button', { name: 'web' }));
+    expect(panel()).toHaveTextContent('Noted when this page was written');
+    expect(
+      within(panel()).getByRole('button', {
+        name: 'Remove the line to Returns',
+      }),
+    ).toBeInTheDocument();
   });
 });

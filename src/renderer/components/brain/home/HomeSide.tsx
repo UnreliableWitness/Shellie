@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
 import { homeActivityText } from './homeWords';
@@ -86,6 +87,7 @@ export function HomeSide({
   waiting,
   ringed,
   activity,
+  card,
   onAct,
   onTakeBack,
   onSeeAll,
@@ -95,6 +97,8 @@ export function HomeSide({
   /** Whether a star has a ring. */
   ringed: boolean;
   activity: HomeActivity;
+  /** Connecting the pages to the parts, above What changed; null when it has nothing to say. */
+  card?: ReactNode;
   /** Goes to where a line of what waits is answered. */
   onAct(row: HomeWait): void;
   onTakeBack(commit: string): void;
@@ -108,6 +112,7 @@ export function HomeSide({
       {waiting.length > 0 && (
         <Waiting waiting={waiting} ringed={ringed} onAct={onAct} />
       )}
+      {card}
       <section className="bhome-card" aria-labelledby="bhome-changed">
         <div className="bhome-card-head">
           <h2 id="bhome-changed">What changed</h2>

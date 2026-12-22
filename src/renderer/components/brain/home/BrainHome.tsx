@@ -31,10 +31,13 @@ import { SkyView, type SkyControls, type SkyPick } from '../sky/SkyView';
 import { useBrainSearch } from '../useBrainSearch';
 import { useFileDrop } from '../useFileDrop';
 import { badgeCount } from '../waiting';
+import { ConnectCard } from './ConnectCard';
 import { HomeAsk } from './HomeAsk';
 import { HomeLegend } from './HomeLegend';
 import { HomePanel } from './HomePanel';
 import { homeResults } from './homeResults';
+import { LinkQuestions } from './LinkQuestions';
+import { usePageLinks } from './usePageLinks';
 import { HomeSide, type HomeActivity } from './HomeSide';
 import { homeWaiting, type HomeWait } from './homeWaiting';
 
@@ -292,10 +295,13 @@ export function BrainHome({
 
   const { dropping, dropProps } = useFileDrop(onAdd);
 
+  const links = usePageLinks(brain.id, true);
+  const [asked, setAsked] = useState(false);
   const waiting = homeWaiting({
     conflicts: conflicts.open,
     proposals,
     ontology: ontologyWaits,
+    links: links.view?.unsure.length ?? 0,
     files: badgeCount(sources, brain.jobs, conflicts.answers),
     limit: brain.health?.queuePaused === 'cap',
   });
@@ -308,6 +314,8 @@ export function BrainHome({
         return onBots();
       case 'ontology':
         return onOntology();
+      case 'links':
+        return setAsked(true);
       case 'add':
         return onAdd();
     }
@@ -524,6 +532,9 @@ export function BrainHome({
               sky={sky}
               pick={pick}
               page={page}
+              rows={rows}
+              reasons={links.view?.reasons ?? {}}
+              onRemove={links.remove}
               onAnswer={question ? () => onSettle(question.id) : null}
               onChoose={(path) => choose(path, 'link')}
               onOpen={() =>
@@ -531,9 +542,19 @@ export function BrainHome({
               }
               onClose={close}
             />
+          ) : asked ? (
+            <LinkQuestions links={links} onBack={() => setAsked(false)} />
           ) : (
             <HomeSide
               waiting={waiting}
+              card={
+                <ConnectCard
+                  brainId={brain.id}
+                  cap={brain.options.dailyTokenCap}
+                  links={links}
+                  onLook={() => setAsked(true)}
+                />
+              }
               ringed={ringed.size + ringedParts.size > 0}
               activity={activity}
               onAct={act}
