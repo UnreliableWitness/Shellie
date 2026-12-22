@@ -1,0 +1,73 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  CLEAR_LIMITS,
+  IMPLEMENTER_SIGNATURE,
+} from '../../../shared/botImplement';
+import { clearPrompt } from './prompts';
+
+const prompt = (o: Partial<Parameters<typeof clearPrompt>[0]> = {}) =>
+  clearPrompt({
+    job: '  Work as we do here.\n',
+    out: '/runs/1/out',
+    repos: ['shop-api', 'shop-web'],
+    round: 0,
+    size: 's',
+    risk: 'low',
+    ...o,
+  });
+
+describe('what the Implementer is told for its check', () => {
+  it('holds the job, the report file and every repository', () => {
+    const p = prompt();
+    expect(p).toContain("team's words\n\nWork as we do here.\n\n##");
+    expect(p).toContain(path.join('/runs/1/out', 'report.json'));
+    expect(p).toContain('`repos/shop-api`, `repos/shop-web`');
+    expect(prompt({ repos: [] })).toContain('There is no code to read');
+  });
+
+  it('says what of the brain is there', () => {
+    expect(prompt()).not.toContain('related.md');
+    expect(prompt({ brain: { ontology: true, related: true } })).toContain(
+      'Start at `brain/related.md`',
+    );
+  });
+
+  it('speaks of earlier answers only when it asked before', () => {
+    expect(prompt()).not.toContain(IMPLEMENTER_SIGNATURE);
+    expect(prompt()).not.toContain('## Asked before');
+    const again = prompt({ round: 1 });
+    expect(again).toContain('## Asked before');
+    expect(again).toContain(`\`${IMPLEMENTER_SIGNATURE}\``);
+  });
+
+  it('gives the rating Triage gave, or what stands in for it', () => {
+    expect(prompt({ size: 'm', risk: 'medium' })).toContain(
+      'Triage rated it size M, risk medium.',
+    );
+    expect(prompt()).toContain('riskier than Triage said');
+    const picked = prompt({ size: null, risk: null });
+    expect(picked).not.toContain('Triage');
+    expect(picked).toContain('high risk');
+    expect(prompt({ size: 's', risk: null })).toContain(
+      'Triage rated it size S.',
+    );
+  });
+
+  it('names the limits the check holds it to', () => {
+    const p = prompt();
+    for (const max of Object.values(CLEAR_LIMITS))
+      expect(p).toMatch(new RegExp(`\\b${max}\\b`));
+  });
+
+  it('shows a report that is JSON', () => {
+    const shape = /```json\n([\s\S]*?)```/.exec(prompt())?.[1] ?? '';
+    expect(Object.keys(JSON.parse(shape))).toEqual([
+      'verdict',
+      'criteria',
+      'repositories',
+      'approach',
+      'questions',
+    ]);
+  });
+});

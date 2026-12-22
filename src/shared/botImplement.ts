@@ -82,6 +82,31 @@ export function answerState(
   return { rounds, state: quiet ? 'answered' : 'settling' };
 }
 
+/** How much a check may say: the number of questions, and the characters of each text. */
+export const CLEAR_LIMITS = {
+  questions: 5,
+  question: 300,
+  why: 240,
+  otherwise: 240,
+  criterion: 240,
+  approach: 1000,
+} as const;
+
+/** What the check of an item found, after Shellie checked the agent's report against what it could really read. */
+export type ClearReport = {
+  /** `feature`: it asks for something new. `too-big`: larger or riskier than the bot takes on. */
+  verdict: 'clear' | 'unclear' | 'feature' | 'too-big';
+  /** What "done" means; `from` says in words where that stands. */
+  criteria: { text: string; from: string }[];
+  /** The repositories to change, the task's home first. */
+  repositories: string[];
+  approach: string | null;
+  /** `otherwise` is what the bot does when nobody minds. */
+  questions: { question: string; why: string; otherwise: string }[];
+  /** The parts left out: they pointed at something that is not there, lacked a part, or were too many. */
+  dropped: number;
+};
+
 /** What an Implementer's run came to on one item. */
 export type ImplementResult = {
   result: 'clear' | 'asked' | 'feature' | 'too-big' | 'gave-up';
