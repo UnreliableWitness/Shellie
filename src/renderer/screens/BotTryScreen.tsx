@@ -1,5 +1,6 @@
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
+import { COMMENT_ONLY } from '../../shared/botImplement';
 import { isPrKey, itemName } from '../../shared/botPr';
 import { useEffect, useRef, useState } from 'react';
 import { blocksOf, botModelLabel, NEW_BOT } from '../../shared/bots';
@@ -14,6 +15,13 @@ import {
   WikiChangeCard,
 } from '../components/bots/BotBits';
 import { BotComment } from '../components/bots/BotComment';
+import {
+  ImplementFound,
+  ImplementOutcome,
+  isPostable,
+  postWords,
+  UsedTip,
+} from '../components/bots/ImplementResult';
 import { BotBack, BotsLoading, botPage } from '../components/bots/BotsLoading';
 import { computerOf, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
@@ -67,14 +75,31 @@ export function pickNote(p: BotPick, triage = true, merged = false): string {
   }
 }
 
+/**
+ * The same for the Implementer. A try looks past what an earlier check came to, so an item it asked about or found
+ * clear is picked like a new one, and of those only the type is said. The mark of a failed check is also on what it
+ * left to a person. One it is done with it does not take.
+ */
+export const implementPickNote = (p: BotPick): string =>
+  p.state === 'new'
+    ? p.type
+    : p.state === 'left'
+      ? 'left to a person'
+      : p.state === 'triaged'
+        ? `checked on ${shortDate(p.changedAt)} · the bot is done with it`
+        : pickNote(p, false);
+
 /** Try it on an item: see what the bot would say before it may say anything to the team (board 4). */
 export function BotTryScreen({
   botId,
   itemId,
+  repo,
   draft = false,
 }: {
   botId: string;
   itemId?: number;
+  /** The repository the item's number counts in (GitHub). */
+  repo?: string;
   /** Try the bot's draft of this computer instead of its page. */
   draft?: boolean;
 }) {
@@ -122,7 +147,7 @@ export function BotTryScreen({
       view={view}
       project={project}
       card={card}
-      first={itemId ?? null}
+      first={itemId === undefined ? null : { id: itemId, repo: repo ?? null }}
       back={back}
       draft={draft}
     />
@@ -145,7 +170,7 @@ function Try({
   view: BotsView;
   project: string;
   card: BotsView['bots'][number];
-  first: number | null;
+  first: Picked | null;
   back: React.ReactNode;
   draft: boolean;
 }) {
@@ -154,6 +179,7 @@ function Try({
   const { run, busy, error, act } = useBotActions(project);
   const name = card.bot.name;
   const triage = card.bot.kind === 'triage';
+  const implementer = card.bot.kind === 'implementer';
   const onPr = blocksOf(card.bot).starts === 'pull-request';
   const onBuild = blocksOf(card.bot).starts === 'failed-build';
   const onMerged = blocksOf(card.bot).starts === 'merged-pull-request';
@@ -175,16 +201,18 @@ function Try({
     ? 'The fix it made'
     : onMerged
       ? 'What it would change in the wiki'
-      : 'What it would post';
+      : implementer
+        ? 'What it found'
+        : 'What it would post';
   const ready = card.agent.model !== null;
 
-  const [query, setQuery] = useState(first ? `#${first}` : '');
+  const [query, setQuery] = useState(
+    first ? `${first.repo ?? ''}#${first.id}` : '',
+  );
   const [items, setItems] = useState<BotPick[] | null>(null);
   const [itemsFailed, setItemsFailed] = useState<string | null>(null);
   // A pick is its number and the repository the number counts in: `#3` of two GitHub repositories are two.
-  const [picked, setPicked] = useState<Picked | null>(
-    first === null ? null : { id: first, repo: null },
-  );
+  const [picked, setPicked] = useState<Picked | null>(first);
   const asked = useRef(0);
   useEffect(() => {
     const n = ++asked.current;
@@ -263,7 +291,8 @@ function Try({
     const id = shown.run.id;
     await run(async () => {
       const r = await api().invoke('bot:postTry', project, id);
-      if (!r.ok) return setRefused(r.reason);
+      // With its comment on the item the run itself says what is missing.
+      if (!r.ok && r.reason !== COMMENT_ONLY) return setRefused(r.reason);
       setRefused(null);
       setShown(await api().invoke('bot:run', project, id));
     });
@@ -279,6 +308,8 @@ function Try({
     if (el && el.getBoundingClientRect().top > window.innerHeight)
       el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }, [resultId]);
+  // A newer run of the item has it: what this one would ask may be answered.
+  const canPost = r !== null && isPostable(r) && !shown?.newer;
   const took = r?.endedAt ? duration(r.startedAt, r.endedAt) : null;
 
   return (
@@ -381,7 +412,9 @@ function Try({
                           <ItemId id={i.id} repo={i.repo} /> {i.title}
                         </span>
                         <span className="muted small">
-                          {pickNote(i, triage, onMerged)}
+                          {implementer
+                            ? implementPickNote(i)
+                            : pickNote(i, triage, onMerged)}
                         </span>
                       </span>
                     </label>
@@ -407,7 +440,9 @@ function Try({
                 ? 'A try makes a fix that waits for you like any other; the build keeps no mark.'
                 : onPr || onMerged
                   ? 'A pull request it read before is a good test after you change the job.'
-                  : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
+                  : implementer
+                    ? 'You can pick any open item that nobody has started, triaged or not, also one it asked about, found clear or left to a person.'
+                    : `An item that was ${triage ? 'triaged' : 'checked'} before is a good test after you change the job.`}{' '}
               A try counts against today&rsquo;s limit.
             </p>
           </section>
@@ -451,11 +486,14 @@ function Try({
                 {onMerged
                   ? 'Saved in the wiki.'
                   : `Posted to ${itemName(r.itemId, r.itemTitle, r.repo)}.`}{' '}
-                {onMerged
-                  ? `It counts as ${name}’s reading of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
-                  : onPr
-                    ? `It counts as ${name}’s reading of this version: no other computer takes it.`
-                    : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
+                {implementer
+                  ? r.implement?.asked &&
+                    'A reply on the item is looked at, also while the bot practises.'
+                  : onMerged
+                    ? `It counts as ${name}’s reading of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
+                    : onPr
+                      ? `It counts as ${name}’s reading of this version: no other computer takes it.`
+                      : `It counts as ${triage ? 'the item’s triage' : `${name}’s check of the item`}: the tags are on and no other computer takes it.`}{' '}
                 {triedRun && (
                   <button
                     type="button"
@@ -613,44 +651,55 @@ function Try({
               </>
             ) : r ? (
               <>
-                <div className="card bot-comment-card">
-                  {r.comment ? (
-                    <BotComment text={r.comment} />
-                  ) : (
-                    <p className="muted">
-                      {r.custom?.nothing
-                        ? `It has nothing to say about this ${thing}.`
-                        : r.custom
-                          ? 'It writes no comment.'
-                          : 'It wrote nothing.'}
-                    </p>
-                  )}
-                  <div className="bot-comment-foot">
-                    <span className="muted small">
-                      {r.pr
-                        ? r.pr.findings.length > 0
-                          ? `And ${plural(r.pr.findings.length, 'comment')} on lines, below`
-                          : 'No comments on lines'
-                        : 'Tags it would add'}
-                    </span>
-                    {r.pr ? null : r.custom ? (
-                      // The tags it chose; its own mark is how it never reads the item twice.
-                      r.custom.tags.map((t) => (
-                        <span key={t} className="tag tag-muted">
-                          {t}
-                        </span>
-                      ))
+                {r.implement ? (
+                  <>
+                    <ImplementOutcome
+                      run={r}
+                      askedBefore={shown?.askedBefore}
+                      newer={shown?.newer}
+                    />
+                    <ImplementFound run={r} />
+                  </>
+                ) : (
+                  <div className="card bot-comment-card">
+                    {r.comment ? (
+                      <BotComment text={r.comment} />
                     ) : (
-                      <>
-                        <span className="tag tag-muted">triaged</span>
-                        <RiskTags
-                          size={r.report?.size ?? null}
-                          risk={r.report?.risk ?? null}
-                        />
-                      </>
+                      <p className="muted">
+                        {r.custom?.nothing
+                          ? `It has nothing to say about this ${thing}.`
+                          : r.custom
+                            ? 'It writes no comment.'
+                            : 'It wrote nothing.'}
+                      </p>
                     )}
+                    <div className="bot-comment-foot">
+                      <span className="muted small">
+                        {r.pr
+                          ? r.pr.findings.length > 0
+                            ? `And ${plural(r.pr.findings.length, 'comment')} on lines, below`
+                            : 'No comments on lines'
+                          : 'Tags it would add'}
+                      </span>
+                      {r.pr ? null : r.custom ? (
+                        // The tags it chose; its own mark is how it never reads the item twice.
+                        r.custom.tags.map((t) => (
+                          <span key={t} className="tag tag-muted">
+                            {t}
+                          </span>
+                        ))
+                      ) : (
+                        <>
+                          <span className="tag tag-muted">triaged</span>
+                          <RiskTags
+                            size={r.report?.size ?? null}
+                            risk={r.report?.risk ?? null}
+                          />
+                        </>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
                 {r.pr && <PrFindings findings={r.pr.findings} />}
                 <p className="muted small bot-where">
                   {[
@@ -663,6 +712,12 @@ function Try({
                   ]
                     .filter(Boolean)
                     .join(' · ')}
+                  {r.implement && (
+                    <>
+                      {' '}
+                      <UsedTip />
+                    </>
+                  )}
                 </p>
                 {refused && (
                   <p role="alert" className="text-red">
@@ -670,14 +725,16 @@ function Try({
                   </p>
                 )}
                 <div className="actions bot-try-actions">
-                  {!r.draft && (
+                  {(r.implement ? canPost : !r.draft) && (
                     <button
                       type="button"
                       className="btn btn-primary"
                       disabled={busy || !r.comment}
                       onClick={() => void post()}
                     >
-                      Post it to {itemName(r.itemId, r.itemTitle, r.repo)}
+                      {r.implement
+                        ? postWords(r).post
+                        : `Post it to ${itemName(r.itemId, r.itemTitle, r.repo)}`}
                     </button>
                   )}
                   <button
@@ -710,9 +767,13 @@ function Try({
                 <p className="muted small">
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'
-                    : onPr
-                      ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
-                      : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
+                    : r.implement
+                      ? canPost
+                        ? postWords(r).after
+                        : shown?.newer
+                      : onPr
+                        ? `Posting it here counts as ${name}’s reading of this version of ${itemName(r.itemId, null, r.repo)}: no other computer takes it.`
+                        : `Posting it here counts as ${triage ? 'the triage' : `${name}’s check`} of #${r.itemId}: the tags go on and no other computer takes the item.`}
                 </p>
               </>
             ) : (

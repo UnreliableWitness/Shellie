@@ -104,6 +104,13 @@ export function githubRepos(
       }
       return [...logins];
     },
+    async isPublic(_place, repo) {
+      const answer = await client.rest<{ private?: unknown }>(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      );
+      return typeof answer.private === 'boolean' ? !answer.private : null;
+    },
     myId: me,
     /** My teams in the owner organization; a user owner has none. */
     async myTeams() {

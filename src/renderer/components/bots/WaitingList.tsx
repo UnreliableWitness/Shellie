@@ -1,9 +1,16 @@
 import { useId, useState, type ReactNode, useEffect } from 'react';
 import { removedBotName, type BotCreature } from '../../../shared/bots';
+import { itemName } from '../../../shared/botPr';
 import type { BotsView } from '../../../shared/botView';
 import { plural } from '../../format';
+import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
-import type { BotAction, BotLine } from './botWords';
+import {
+  implementSaid,
+  inSentence,
+  type BotAction,
+  type BotLine,
+} from './botWords';
 import { FixCard } from './FixCards';
 import { pageName, ProposalCard, QuestionCard } from './KeeperCards';
 
@@ -17,9 +24,11 @@ type Waiting = {
   /** A safe one-click step; a row with a card has none (a fix is pushed, a proposal accepted, only with it open). */
   action?: BotLine['action'];
   card?: ReactNode;
+  /** The page where it is read and answered, for what is too much for a row. */
+  open?: Screen;
 };
 
-/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's. */
+/** Everything that waits for the person on the Bots page, in that order: the state lines, the fixes, the keeper's, the Implementer's. */
 export function waitingItems(
   project: string,
   view: BotsView,
@@ -73,6 +82,18 @@ export function waitingItems(
       text: `${keeperName} · a question about #${q.itemId}`,
       card: <QuestionCard project={project} q={q} inRow />,
     });
+  const asker = view.bots.find((b) => b.bot.kind === 'implementer');
+  for (const r of view.asks)
+    out.push({
+      key: `questions:${r.id}`,
+      creature: asker?.creature ?? null,
+      tone: 'warn',
+      text: `${asker?.bot.name} · ${inSentence(implementSaid(r))} on ${itemName(r.itemId, null, r.repo)} ${r.itemTitle}`,
+      sub: asker?.bot.shadow
+        ? 'The bot is practising, so nothing was posted.'
+        : 'Nothing was posted yet.',
+      open: { kind: 'bot-run', runId: r.id },
+    });
   if (view.keeperUnreadable)
     out.push({
       key: 'keeper-unreadable',
@@ -102,6 +123,7 @@ export function WaitingList({
   busy: boolean;
 }) {
   const base = useId();
+  const go = useStore((s) => s.go);
   // undefined: nothing chosen yet, so a single thing is open; null: the person closed it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const open =
@@ -147,6 +169,15 @@ export function WaitingList({
                   onClick={() => onAction(w.action!.kind, w.action!.botId)}
                 >
                   {w.action.label}
+                </button>
+              )}
+              {w.open && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => go(w.open!)}
+                >
+                  Open
                 </button>
               )}
               {w.card && (

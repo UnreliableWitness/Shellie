@@ -67,6 +67,19 @@ describe('askPrompt', () => {
     );
   });
 
+  it('offers a custom bot no tag of another kind, and of the Implementer only its name and job', () => {
+    const custom = { ...about, custom: true, make: true, out: '/o' };
+    expect(askPrompt(custom)).toContain(
+      'Never a tag that starts with triag, brain-check, implementer-, size- or risk-',
+    );
+    const implementer = askPrompt({
+      ...about,
+      blocks: blocksOf({ kind: 'implementer' }),
+      out: '/o',
+    });
+    expect(implementer).toContain('only its name and job can change');
+  });
+
   it('marks the job and the ask with tags no text can know', () => {
     const a = askPrompt({ ...about, out: '/o' });
     const b = askPrompt({ ...about, out: '/o' });

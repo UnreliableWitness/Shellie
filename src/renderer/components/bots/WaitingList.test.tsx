@@ -1,7 +1,15 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { WaitingList } from './WaitingList';
+import type { BotRunRow } from '../../../shared/botView';
+import { useStore } from '../../store';
+import {
+  botRow,
+  botsView,
+  implementerCard,
+  implementSaid,
+} from '../../test-helpers/botFixtures';
+import { WaitingList, waitingItems } from './WaitingList';
 
 const item = (key: string) => ({
   key,
@@ -29,5 +37,51 @@ describe('the list of what waits', () => {
     expect(screen.getByLabelText('Answer a')).toBeVisible();
     rerender(list(['b']));
     expect(await screen.findByLabelText('Answer b')).toBeVisible();
+  });
+});
+
+describe('a practising run of the Implementer', () => {
+  const run = (over: Partial<BotRunRow> = {}) =>
+    botRow({
+      id: 'im1',
+      botId: 'implementer',
+      itemId: 1423,
+      itemTitle: 'Discount is lost',
+      outcome: 'tried',
+      shadow: true,
+      implement: implementSaid({ asked: false }),
+      ...over,
+    });
+  const waits = (...runs: BotRunRow[]) =>
+    waitingItems('p', botsView({ bots: [implementerCard()], asks: runs }), []);
+
+  it('with questions waits, and leads to its page', async () => {
+    const items = waits(run());
+    render(
+      <WaitingList items={items} onAction={() => undefined} busy={false} />,
+    );
+    expect(
+      screen.getByText(
+        'Implementer · it would ask two questions on #1423 Discount is lost',
+      ),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'bot-run',
+      runId: 'im1',
+    });
+  });
+
+  it('says that the bot practises only while it does', () => {
+    const sub = (shadow: boolean) => {
+      const bot = { ...implementerCard().bot, shadow };
+      const view = botsView({
+        bots: [implementerCard({ bot })],
+        asks: [run()],
+      });
+      return waitingItems('p', view, [])[0].sub;
+    };
+    expect(sub(true)).toBe('The bot is practising, so nothing was posted.');
+    expect(sub(false)).toBe('Nothing was posted yet.');
   });
 });

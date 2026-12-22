@@ -711,6 +711,51 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 .bot-comment-card {
   overflow: hidden;
 }
+/* A run of the Implementer: a label over each part, and what done means with where that stands beside it. */
+.bot-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.bot-part > * {
+  margin: 0;
+}
+/* Nothing stands under the comment here, so its card has its own space there; and the next label is not close to it. */
+.bot-part .bot-comment-card {
+  flex: none;
+}
+.bot-part .bot-comment {
+  padding-bottom: 16px;
+}
+.bot-part .bot-comment > :last-child {
+  margin-bottom: 0;
+}
+.bot-part + .bot-part {
+  margin-top: 10px;
+}
+.bot-done {
+  list-style: none;
+  padding: 4px 16px;
+}
+.bot-done > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.bot-done > li + li {
+  border-top: 1px solid var(--line);
+}
+.bot-done > li > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.bot-done > li > span:first-child {
+  flex: 3 1 300px;
+}
 /* A pull request bot's comments on lines, under its summary. */
 .bot-findings {
   list-style: none;
@@ -1428,6 +1473,15 @@ textarea.field:is(.bot-job-field, .bot-note, .keeper-edit) {
 }
 .bot-state .bot-line-words {
   gap: 4px;
+}
+/* A button under the words, with some air above it. */
+.bot-state .bot-line-words > .actions {
+  align-items: center;
+  margin-top: 8px;
+}
+.bot-state h2 {
+  margin: 0;
+  font-size: 16px;
 }
 .bot-state > .bot-live-back {
   flex: none;

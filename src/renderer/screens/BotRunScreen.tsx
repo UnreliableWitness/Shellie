@@ -22,6 +22,10 @@ import {
 import { BotComment } from '../components/bots/BotComment';
 import { BotBack, botPage } from '../components/bots/BotsLoading';
 import {
+  ImplementResult,
+  isImplementRun,
+} from '../components/bots/ImplementResult';
+import {
   KEEPER_SAID,
   ProposalCard,
   QuestionCard,
@@ -304,6 +308,34 @@ function OwnRun({
   const toJudge =
     run.comment !== null ||
     (run.shadow && (run.outcome === 'tried' || run.outcome === 'posted'));
+  if (isImplementRun(s.value))
+    return (
+      <ImplementResult
+        project={project}
+        view={s.value}
+        back={bot ? <BotBack to={botPage(bot.id)} label={bot.name} /> : back}
+        open={openItem(itemUrl, words.tracker)}
+        log={
+          <RunLog
+            project={project}
+            runId={run.id}
+            open={!run.implement}
+            stamp={`${run.outcome}:${run.endedAt ?? ''}`}
+          />
+        }
+        feedback={
+          toJudge && (
+            <Feedback
+              project={project}
+              runId={run.id}
+              saved={run.feedback}
+              onSaved={reload}
+            />
+          )
+        }
+        onChanged={reload}
+      />
+    );
   const postIt = async () => {
     if (posting) return;
     setPosting(true);

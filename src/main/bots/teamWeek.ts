@@ -6,7 +6,13 @@ import {
 } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { blocksOf, type BotPage } from '../../shared/bots';
-import { BOT_TAGS, customTags, KEEPER_TAGS } from '../../shared/botTags';
+import {
+  BOT_TAGS,
+  customTags,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_TAGS,
+  KEEPER_TAGS,
+} from '../../shared/botTags';
 import type { BotTeamDid, BotTeamWeek } from '../../shared/botView';
 import { parseMergedMark } from '../../shared/botWiki';
 import { jobKey, type BotPr } from '../../shared/botTracker';
@@ -266,38 +272,54 @@ export async function readTeamWeek(
       }
     });
 
-  // Work items the work item bots marked as done this week.
+  // Work items the work item bots marked this week.
   const itemBots = o.bots.filter((b) => {
     const s = blocksOf(b).starts;
-    return s === 'new-work-item' || s === 'closed-work-item';
+    return (
+      s === 'new-work-item' ||
+      s === 'closed-work-item' ||
+      s === 'triaged-work-item'
+    );
   });
   if (itemBots.length > 0)
     await part('work items', async () => {
-      const doneOf = (b: BotPage) =>
+      const doneOf = (b: BotPage): string[] =>
         b.kind === 'triage'
-          ? BOT_TAGS.done
+          ? [BOT_TAGS.done]
           : b.kind === 'keeper'
-            ? KEEPER_TAGS.done
-            : customTags(b.id).done;
+            ? [KEEPER_TAGS.done]
+            : b.kind === 'implementer'
+              ? // Each is what one of its checks came to.
+                [
+                  IMPLEMENTER_TAGS.done,
+                  IMPLEMENTER_MARKS.clear,
+                  IMPLEMENTER_MARKS.asked,
+                  IMPLEMENTER_TAGS.failed,
+                ]
+              : [customTags(b.id).done];
       const tags = new Map(
-        itemBots.map((b) => [doneOf(b).toLowerCase(), b.id]),
+        itemBots.flatMap((b) =>
+          doneOf(b).map((tag) => [tag.toLowerCase(), b.id] as const),
+        ),
       );
       const items = await t.marks.markedItems(o.place, [...tags.keys()], since);
-      for (const i of items)
-        for (const tag of i.tags) {
-          const botId = tags.get(tag.toLowerCase());
-          if (botId)
-            did.push({
-              at: i.changedDate,
-              botId,
-              kind: 'item-checked',
-              what: `${i.repo ?? ''}#${i.id}: ${i.title}`,
-              // Who changed the item last: not always the computer that marked it, so it is not said.
-              by: null,
-              url: o.itemUrl(i.id, i.repo ?? null),
-              target: { itemId: i.id, repo: i.repo ?? null },
-            });
-        }
+      for (const i of items) {
+        // Once per bot: an item may carry two of the Implementer's.
+        const marked = new Set(
+          i.tags.flatMap((tag) => tags.get(tag.toLowerCase()) ?? []),
+        );
+        for (const botId of marked)
+          did.push({
+            at: i.changedDate,
+            botId,
+            kind: 'item-checked',
+            what: `${i.repo ?? ''}#${i.id}: ${i.title}`,
+            // Who changed the item last: not always the computer that marked it, so it is not said.
+            by: null,
+            url: o.itemUrl(i.id, i.repo ?? null),
+            target: { itemId: i.id, repo: i.repo ?? null },
+          });
+      }
     });
 
   if (parts > 0 && failedParts === parts)

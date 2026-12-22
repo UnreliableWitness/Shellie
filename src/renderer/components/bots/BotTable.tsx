@@ -31,6 +31,7 @@ export function startsWhen(
     'pull-request': 'A pull request is opened or changed',
     'merged-pull-request': 'A pull request is merged',
     'failed-build': 'A build fails',
+    'triaged-work-item': `${item} was triaged`,
   };
   return says[blocksOf(bot).starts];
 }

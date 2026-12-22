@@ -16,11 +16,13 @@ export type ReportWorld = {
   hasItem: (id: number) => boolean;
 };
 
-const obj = (v: unknown): Record<string, unknown> | null =>
+/** An object with keys, not a list; else null. */
+export const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null;
-const text = (v: unknown): string | null =>
+/** Text with something in it, trimmed; else null. */
+export const text = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
 const rows = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v)

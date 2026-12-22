@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import type { ImplementResult } from '../../shared/botImplement';
 import { BotReportSchema } from '../../shared/bots';
 import { jobKey, type BotTarget } from '../../shared/botTracker';
 import { dayWindow } from '../dreams/limit';
@@ -16,7 +17,7 @@ const RunSchema = z.object({
   /** The bot's name when it ran: what it made outlives a bot that is removed. Absent on older runs. */
   botName: z.string().optional(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
-  kind: z.enum(['triage', 'keeper', 'custom']).optional(),
+  kind: z.enum(['triage', 'keeper', 'implementer', 'custom']).optional(),
   itemId: z.number().int(),
   /** The repository `itemId` counts in (`BotTarget.repo`); absent on Azure DevOps, and on runs from before it was kept. */
   repo: z.string().nullable().optional(),
@@ -25,7 +26,7 @@ const RunSchema = z.object({
   endedAt: z.string().nullable(),
   /**
    * `posted`: the comment and tags are on the item. `tried`: a try, nothing posted. `lost-claim`: another computer
-   * was first. `stopped`: stopped by the person, a quit or sleep.
+   * was first, or the item changed during the run. `stopped`: stopped by the person, a quit or sleep.
    */
   outcome: z.enum([
     'running',
@@ -60,6 +61,40 @@ const RunSchema = z.object({
       ref: z.string().nullable(),
     })
     .optional(),
+  /** What an Implementer's run came to (`ImplementResult`). */
+  implement: z
+    .object({
+      result: z.enum([
+        'clear',
+        'asked',
+        'feature',
+        'too-big',
+        'person',
+        'gave-up',
+      ]),
+      criteria: z.array(z.object({ text: z.string(), from: z.string() })),
+      repositories: z.array(z.string()),
+      approach: z.string().nullable(),
+      questions: z.array(
+        z.object({
+          question: z.string(),
+          why: z.string(),
+          otherwise: z.string(),
+        }),
+      ),
+      round: z.number().int(),
+      asked: z.boolean(),
+      picked: z.literal(true).optional(),
+      waits: z.literal(true).optional(),
+      given: z
+        .object({
+          comments: z.string(),
+          assignedTo: z.string().nullable(),
+          marks: z.array(z.string()).optional(),
+        })
+        .optional(),
+    })
+    .optional() satisfies z.ZodType<ImplementResult | undefined>,
   /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */
   custom: z
     .object({ nothing: z.boolean(), tags: z.array(z.string()) })
@@ -147,6 +182,8 @@ const RunSchema = z.object({
   limited: z.boolean().optional(),
   /** With `limited`: the target needs more than the limit gives, so it counts as the target's own failure. */
   tooBig: z.boolean().optional(),
+  /** No repository could be read, so nothing was checked: its target is still to be done, and it was no practice. */
+  unread: z.boolean().optional(),
   /** The item's revision right after this computer's claim: a claim on another revision is no longer this run's. */
   claimRev: z.number().int().optional(),
   /** "Was this right?" Kept on this computer only. */

@@ -17,6 +17,20 @@ export const KEEPER_TAGS = {
   failed: 'brain-check-failed',
 } as const;
 
+/** The Implementer's tags on a triaged work item, for the lock on a check. */
+export const IMPLEMENTER_TAGS: KindTags = {
+  claim: 'implementer-checking',
+  done: 'implementer-checked',
+  failed: 'implementer-check-failed',
+};
+
+/** What a check came to, and that work on the item is under way. */
+export const IMPLEMENTER_MARKS = {
+  asked: 'implementer-asked',
+  clear: 'implementer-clear',
+  working: 'implementer-working',
+} as const;
+
 export type BotSize = 's' | 'm' | 'l';
 export type BotRisk = 'low' | 'medium' | 'high';
 
@@ -37,6 +51,16 @@ export function formatTags(tags: string[]): string {
 
 export function hasTag(tags: string[], tag: string): boolean {
   return tags.some((t) => same(t, tag));
+}
+
+/** Whether the tags hold every one of `all` and none of `none`. */
+export function carriesTags(
+  tags: string[],
+  o: { all: string[]; none: string[] },
+): boolean {
+  return (
+    o.all.every((t) => hasTag(tags, t)) && !o.none.some((t) => hasTag(tags, t))
+  );
 }
 
 const without = (tags: string[], tag: string) =>
@@ -125,6 +149,37 @@ export function tagOps(t: KindTags) {
 export type TagOps = ReturnType<typeof tagOps>;
 export const TRIAGE_OPS = tagOps(BOT_TAGS);
 export const KEEPER_OPS = tagOps(KEEPER_TAGS);
+export const IMPLEMENTER_OPS = tagOps(IMPLEMENTER_TAGS);
+
+/**
+ * The tags of an item after the Implementer's check: the claim comes off, and what an earlier check came to is
+ * replaced. That is an answered question, or any of the three when a person posts a try.
+ */
+export function withCheck(
+  tags: string[],
+  outcome: 'asked' | 'clear' | 'failed',
+): string[] {
+  const mark =
+    outcome === 'failed' ? IMPLEMENTER_TAGS.failed : IMPLEMENTER_MARKS[outcome];
+  return withTag(
+    CHECK_MARKS.filter((m) => m !== mark).reduce(
+      without,
+      IMPLEMENTER_OPS.withoutClaim(tags),
+    ),
+    mark,
+  );
+}
+
+/** What a check of the Implementer can come to on an item. */
+export const CHECK_MARKS = [
+  IMPLEMENTER_TAGS.failed,
+  IMPLEMENTER_MARKS.asked,
+  IMPLEMENTER_MARKS.clear,
+];
+
+/** The item as the Implementer never saw it, for a fresh check: what a check came to comes off. */
+export const withoutCheck = (tags: string[]): string[] =>
+  CHECK_MARKS.reduce(without, tags);
 
 export const { claimMark, withClaim, withoutClaim, claimIs } = TRIAGE_OPS;
 
@@ -144,6 +199,7 @@ export function isClaimMark(tag: string, claims: Iterable<string>): boolean {
 export const KIND_CLAIMS: readonly string[] = [
   BOT_TAGS.claim,
   KEEPER_TAGS.claim,
+  IMPLEMENTER_TAGS.claim,
 ];
 
 /** The tags of a triaged item. A size or risk that is already there was set by a person and stays. */

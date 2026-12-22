@@ -14,11 +14,12 @@ import {
   type BotsSettings,
 } from '../../shared/bots';
 import { trackerName } from '../../shared/trackers';
-import type { Connection, Repo } from '../../shared/types';
+import type { Connection, Repo, Task } from '../../shared/types';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
+import { gitRemoteUrl, type RemoteReader } from '../projects/remotes';
 import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
@@ -44,6 +45,8 @@ import {
   type KeeperDeps,
 } from './keeper/keeper';
 import { noteRun, readKeeper } from './keeper/store';
+import type { ImplementEvent } from './implement/implementTelemetry';
+import { createImplementWiring } from './implement/wiring';
 import { listBots, readBotPages } from './pages';
 import { readTeamPause } from './teamPause';
 import {
@@ -134,6 +137,12 @@ export type StartBotsDeps = {
   trackers: { tracker(connectionId: string): Tracker };
   connections: () => Connection[];
   repos: () => Repo[];
+  /** Checks a connection's sign-in and keeps who it is. */
+  verify: (connectionId: string) => Promise<Connection>;
+  /** Every task on this computer: an item that has one is somebody's already. */
+  tasks: () => Task[];
+  /** The app's kept reads of the folders' remotes; left out, each read runs git. */
+  remotes?: RemoteReader;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (connectionId: string) => { dir: string } | null;
   /** The base branch a repo's config names. */
@@ -149,6 +158,8 @@ export type StartBotsDeps = {
   onLine?: (project: string, runId: string, line: string) => void;
   /** The identity ids of the project's team members (cached); throws when they cannot be read. */
   teamMembers?: (connectionId: string) => Promise<Set<string>>;
+  /** Sends a usage event; left out, nothing is counted. */
+  event?: ImplementEvent;
   every?: (ms: number, fn: () => Promise<void>) => () => void;
 };
 
@@ -498,6 +509,22 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  const implement = createImplementWiring({
+    git: d.git,
+    remotes: d.remotes ?? { remoteUrl: gitRemoteUrl(d.git) },
+    baseBranch,
+    connection,
+    tracker,
+    brainOf: d.brainOf,
+    repos: d.repos,
+    tasks: d.tasks,
+    verify: d.verify,
+    triageDeps,
+    rootOf: (project) => path.join(botsDirOf(d.userData), project),
+    now: Date.now,
+    event: d.event,
+  });
+
   const scheduler = startBotScheduler({
     settings: () => d.settings.get().bots,
     noteSince: async (project, since) => {
@@ -579,6 +606,9 @@ export async function startBots(d: StartBotsDeps): Promise<
     fix: (job) => fixItem(fixDeps(job.project), job),
     tryFix: (job) => tryFix(fixDeps(job.project), job),
     fixLook: (o) => lookBuilds(fixDeps(o.project), o),
+    implement: implement.run,
+    tryImplement: implement.tryRun,
+    implementLook: implement.look,
     releaseOwnClaims: (o) => releaseOwnClaims(triageDeps(o.project), o),
     now: Date.now,
     every:
@@ -639,6 +669,7 @@ export async function startBots(d: StartBotsDeps): Promise<
         });
       const about = { project, place: conn.project, runId };
       const run = d.store.run(project, runId);
+      if (run?.kind === 'implementer') return implement.post(about);
       if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
       const onPr = run.pr !== undefined;
       // A custom bot's try is posted as the bot is now: under its name, with the tags it may still set.

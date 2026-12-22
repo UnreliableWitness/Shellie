@@ -11,3 +11,9 @@ node tools/ado/seed-test-items.mjs <organizationUrl> <project> <keychain-service
 ```
 node tools/ado/bot-claim-check.mjs <organizationUrl> <project> <keychain-service>
 ```
+
+`comment-moves-item-check.mjs` shows whether a comment moves a work item's `System.ChangedDate` (and its revision), which a bot needs when it remembers an item as not for it until the item changes. It creates one Issue, comments on it, reads the date before and after, and closes the Issue again, tagged `comment-moves-item-check`, also when a step fails. It exits 0 only when the date moved. Run it again when the way a bot notices a reply changes.
+
+```
+node tools/ado/comment-moves-item-check.mjs <organizationUrl> <project> <keychain-service>
+```

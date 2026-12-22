@@ -20,8 +20,10 @@ import { jobKey, withRepo, type BotFound } from '../../shared/botTracker';
 import type { MarksPart } from '../trackers/Tracker';
 import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
 import { dayWindow } from '../dreams/limit';
-import type { BotStore, ModelSetup } from './BotStore';
+import type { BotRun, BotStore, ModelSetup } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
+import { postedHere } from './implement/clear';
+import { implementerTurns, isPractised, type Known } from './implement/turns';
 import { goneBots, isGone, type BotPages } from './pages';
 import { WRONG_MODEL, type BotJob, type BotResult } from './run/driver';
 import { STALE_CLAIM_MS } from './run/itemLock';
@@ -39,6 +41,8 @@ export { STALE_CLAIM_MS };
 export const ITEM_SKIP_MS = 60 * 60_000;
 export const SETUP_BACKOFF_AFTER = 2;
 export const SETUP_BACKOFF_MS = 60 * 60_000;
+/** How long a bot rests after none of the repositories it needs could be read. */
+export const UNREAD_REST_MS = 60 * 60_000;
 
 export type { BotWait };
 
@@ -84,7 +88,7 @@ export function holdOf(o: {
   used: number;
   own: number | null;
   now: number;
-}): BotHold | null {
+}): Exclude<BotHold, 'repository-unread'> | null {
   if (o.model === null) return 'no-model';
   if (o.known === null) return 'models-unread';
   if (!o.known) return 'model-gone';
@@ -96,7 +100,10 @@ export function holdOf(o: {
 }
 
 /** The hold in words, for a try that is refused and for the screens. */
-const holdReason = (hold: BotHold, setup: ModelSetup): string => {
+const holdReason = (
+  hold: Exclude<BotHold, 'repository-unread'>,
+  setup: ModelSetup,
+): string => {
   switch (hold) {
     case 'no-model':
       return 'Choose a model first';
@@ -262,6 +269,22 @@ export type BotSchedulerDeps = {
     bot: BotPage;
     skip: string[];
   }) => Promise<BotFound[] | { found: BotFound[]; note?: string }>;
+  /**
+   * The same three for the Implementer. `tryImplement` is a practising run (`shadow`) and Give it an item. The look
+   * also gets what this computer knows of its items, and whether only answers count now.
+   */
+  implement: (job: BotJob) => Promise<BotResult>;
+  tryImplement: (job: BotJob) => Promise<BotResult>;
+  implementLook: (
+    o: {
+      project: string;
+      place: string;
+      bot: BotPage;
+      skip: string[];
+      skipNew?: string[];
+      onlyAnswers?: boolean;
+    } & Known,
+  ) => Promise<{ found: BotFound[]; note?: string }>;
   releaseOwnClaims: (o: { project: string; place: string }) => Promise<void>;
   now: () => number;
   /** Calls `fn` every `ms`; returns how to stop. */
@@ -294,7 +317,8 @@ const dayStart = (now: number): number => {
 /**
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
  * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
- * but its target is still to be done, unless it is too big for the limit (`tooBig`).
+ * but its target is still to be done, unless it is too big for the limit (`tooBig`). One that had no repository to
+ * read (`unread`) counts for neither.
  */
 export function shadowDone(
   store: Pick<BotStore, 'runs'>,
@@ -304,20 +328,18 @@ export function shadowDone(
 ): { targets: string[]; today: number } {
   const mine = store
     .runs(project)
-    .filter((r) => r.shadow === true && r.botId === botId);
+    .filter((r) => r.shadow === true && r.botId === botId && !r.unread);
   const from = dayStart(now);
   return {
-    targets: [
-      ...new Set(mine.filter((r) => !r.limited || r.tooBig).map(keyOf)),
-    ],
+    targets: [...new Set(mine.filter(isPractised).map(keyOf))],
     today: mine.filter((r) => Date.parse(r.startedAt) >= from).length,
   };
 }
 
 /**
- * How a bot that starts on something other than a work item looks for its work, runs, and is tried (a bot in shadow
- * runs as its try). Its work is pull requests (`prKey`) or builds (`buildKey`). A bot whose start has none is a
- * keeper, a bot made of blocks or Triage, and goes the work-item way.
+ * How a bot that starts on something other than a new or closed work item looks for its work, runs, and is tried (a
+ * bot in shadow runs as its try). Its work is pull requests (`prKey`), builds (`buildKey`) or triaged work items. A
+ * bot whose start has none is a keeper, a bot made of blocks or Triage, and goes the work-item way.
  */
 type StartWiring = {
   look: (o: {
@@ -325,6 +347,9 @@ type StartWiring = {
     place: string;
     bot: BotPage;
     skip: string[];
+    /** Left alone as new work only: the bot practised on it, and an answer to its question may still come. */
+    skipNew?: string[];
+    onlyAnswers?: boolean;
   }) => Promise<
     BotFound[] | { found: BotFound[]; note?: string; notFor?: string }
   >;
@@ -346,6 +371,7 @@ export function interleave<T>(lists: T[][]): T[] {
 }
 
 export function startBotScheduler(d: BotSchedulerDeps) {
+  const implementer = implementerTurns(d.store);
   /** A new start kind is one more entry here, with its three in `BotSchedulerDeps`. */
   const byStart: Partial<Record<BotBlocks['starts'], StartWiring>> = {
     'pull-request': {
@@ -363,10 +389,35 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       run: (job) => d.fix(job),
       tryRun: (job) => d.tryFix(job),
     },
+    'triaged-work-item': {
+      look: (o) =>
+        d.implementLook({ ...o, ...implementer.known(o.project, o.bot) }),
+      run: (job) => d.implement(job),
+      tryRun: (job) => d.tryImplement(job),
+    },
   };
   const wiringOf = (
     bot: Pick<BotPage, 'kind' | 'blocks'>,
   ): StartWiring | undefined => byStart[blocksOf(bot).starts];
+  /**
+   * What a bot in shadow is done with here (`shadowDone`). `answers`: the items whose answer it may still run on, for
+   * a question of its own that a person posted; those stay in its look, for the answer only (`skipNew`).
+   */
+  const doneInShadow = (
+    project: string,
+    bot: BotPage,
+    now: number,
+  ): { targets: string[]; full: boolean; answers: ReadonlySet<string> } => {
+    const { targets, today } = shadowDone(d.store, project, bot.id, now);
+    const full = today >= SHADOW_PER_DAY;
+    return bot.kind === 'implementer'
+      ? {
+          targets: implementer.done(project, bot.id, targets),
+          full,
+          answers: postedHere(d.store.runs(project)),
+        }
+      : { targets, full, answers: new Set() };
+  };
   const queues = new Map<string, Queued[]>();
   const statuses = new Map<string, Status>();
   const released = new Set<string>();
@@ -390,6 +441,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       item,
       at: d.now(),
     });
+  /** The bots that rest, by project and bot: none of the repositories they need could be read. */
+  const resting = new Map<string, { reason: string; at: number }>();
+  const restKey = (project: string, botId: string) => `${project}:${botId}`;
   /** What the person gave back and no look was made for yet, by `givenKey`: it waits for its run. */
   const given = new Set<string>();
   const givenKey = (
@@ -469,7 +523,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   ): { hold: BotHold | null; reason: string | null } => {
     const facts = holdFacts(project, bot.id);
     const hold = holdOf(facts);
-    return { hold, reason: hold && holdReason(hold, facts.setup) };
+    if (hold) return { hold, reason: holdReason(hold, facts.setup) };
+    const rest = resting.get(restKey(project, bot.id));
+    return rest && facts.now - rest.at < UNREAD_REST_MS
+      ? { hold: 'repository-unread', reason: rest.reason }
+      : { hold: null, reason: null };
   };
   /** Which of these bots are held now, with why. */
   const heldOf = (project: string, bots: BotPage[]): BotStatus['held'] =>
@@ -525,6 +583,8 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     tracker: NonNullable<ReturnType<BotSchedulerDeps['tracker']>>,
     skip: string[],
     staleBefore: string,
+    /** Of a bot that practises: `onlyAnswers` to its posted questions, for it had its runs of the day. */
+    practice: { onlyAnswers: boolean; skipNew: string[] },
     /** Why the look left some of the bot's work alone, shown with the bot like a look that failed. */
     note: (n: LookNote) => void = () => undefined,
   ): Promise<Queued[]> {
@@ -542,7 +602,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       );
     const wiring = wiringOf(bot);
     if (wiring) {
-      const looked = await wiring.look({ project, place, bot, skip });
+      const looked = await wiring.look({
+        project,
+        place,
+        bot,
+        skip,
+        ...(practice.onlyAnswers ? { onlyAnswers: true } : {}),
+        ...(practice.skipNew.length > 0 ? { skipNew: practice.skipNew } : {}),
+      });
       if (Array.isArray(looked)) return mine(looked);
       if (looked.note) note({ kind: 'lookFailed', reason: looked.note });
       else if (looked.notFor) note({ kind: 'notFor', reason: looked.notFor });
@@ -678,11 +745,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const errors: unknown[] = [];
       let allLooked = Object.keys(step.held).length === 0;
       for (const bot of step.run) {
-        // A bot in shadow looks only while it has runs left today, and never at what it ran on here.
-        const shadow = bot.shadow
-          ? shadowDone(d.store, project, bot.id, now)
-          : null;
-        if (shadow && shadow.today >= SHADOW_PER_DAY) {
+        // A bot in shadow looks only while it has runs left today, and never at what it ran on here. An answer to a
+        // question that was posted from here is neither: that run is a real one.
+        const shadow = bot.shadow ? doneInShadow(project, bot, now) : null;
+        if (shadow?.full && shadow.answers.size === 0) {
           allLooked = false;
           continue;
         }
@@ -690,9 +756,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
           ...new Set([
             ...d.store.skippedItems(project, ITEM_SKIP_MS),
             ...stoppedItems(project, bot.id),
-            ...(shadow?.targets ?? []),
+            ...(shadow?.targets ?? []).filter((k) => !shadow?.answers.has(k)),
           ]),
         ];
+        // Which of these have a question that is still asked only the look can tell, from their tags.
+        const skipNew = (shadow?.targets ?? []).filter((k) =>
+          shadow?.answers.has(k),
+        );
         try {
           lists.push(
             await lookFor(
@@ -702,6 +772,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               tracker,
               skip,
               staleBefore,
+              { onlyAnswers: shadow?.full === true, skipNew },
               (n) => lookNotes.set(bot.id, n),
             ),
           );
@@ -733,9 +804,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const blocked = (q: Queued): boolean => {
       const b = step.run.find((x) => x.id === q.botId);
       if (!b) return true;
-      if (!b.shadow) return false;
-      const done = shadowDone(d.store, project, b.id, now);
-      return done.today >= SHADOW_PER_DAY || done.targets.includes(keyOf(q));
+      if (!b.shadow || q.live) return false;
+      const done = doneInShadow(project, b, now);
+      return done.full || done.targets.includes(keyOf(q));
     };
     // An item of a bot that is held keeps its place, and the others pass it.
     let at = 0;
@@ -780,6 +851,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return false;
     }
     const abort = new AbortController();
+    // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain. All but the answer to
+    // a question a person posted from here.
+    const shadowRun = bot.shadow === true && next.live !== true;
     current = {
       project,
       botId: bot.id,
@@ -787,14 +861,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       repo: next.repo ?? null,
       abort,
       isTry: false,
-      ...(bot.shadow === true ? { practice: true } : {}),
+      ...(shadowRun ? { practice: true } : {}),
     };
     lastRan.set(project, now);
     say('running');
     let result: BotResult;
     try {
-      // A bot in shadow runs as its try: no claim, nothing written to Azure DevOps or the brain.
-      const shadowRun = bot.shadow === true;
       const wiring = wiringOf(bot);
       const run = shadowRun
         ? bot.kind === 'keeper'
@@ -835,11 +907,28 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // A run without the agent (a closed item with nothing left to read) says nothing about its model.
       if (!result.noAgent) await d.store.modelOk(project, model);
     }
+    // The item changed while the agent read: nobody's failure, and the next look takes it as it is then. One that
+    // does so again within the hour is left for the rest of an hour, or every look would pay for an agent.
+    const lostBefore = (r: BotRun) =>
+      r.id !== result.runId &&
+      r.botId === bot.id &&
+      r.outcome === 'lost-claim' &&
+      keyOf(r) === keyOf(next) &&
+      Date.parse(r.startedAt) > now - ITEM_SKIP_MS;
+    if (
+      result.outcome === 'lost-claim' &&
+      result.runId !== null &&
+      d.store.runs(project).some(lostBefore)
+    )
+      leaveAlone(project, bot.id, keyOf(next));
     const why = result.reason ?? 'It could not run';
     if (result.outcome === 'failed' && result.kind === 'limit') {
       // Nobody's failure: the item is next again as soon as the limit has room. (One that is too big for the limit
       // comes back as the item's own.)
       queues.set(project, [next, ...queue]);
+    } else if (result.outcome === 'failed' && result.kind === 'repository') {
+      // Only this bot needs them: the others, the item and the project's own count are left as they were.
+      resting.set(restKey(project, bot.id), { reason: why, at: d.now() });
     } else if (result.outcome === 'failed' && result.kind === 'agent') {
       // The agent's, with the model this run went with: every bot that runs with it now would fail the same way.
       const now = botsOf(d.settings(), project);
@@ -930,6 +1019,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     for (const [k, s] of stopped)
       if (s.project === project && s.botId === botId) stopped.delete(k);
     botLooks.get(project)?.delete(botId);
+    resting.delete(restKey(project, botId));
     if (
       current?.project !== project ||
       current.botId !== botId ||
@@ -1015,6 +1105,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     ): void {
       for (const bot of [null, botId])
         stopped.delete(stopKey(project, bot, keyOf(target)));
+      implementer.forget(project, botId, keyOf(target));
+      // Whoever gives it back may have put the repository right.
+      resting.delete(restKey(project, botId));
       given.add(givenKey(project, botId, target));
     },
     /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */

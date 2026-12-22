@@ -1,6 +1,6 @@
 import { buildKey, buildMark } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
-import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
+import { NEWER_CHECKED, NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { mergedMark } from '../../shared/botWiki';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +16,7 @@ import {
   NEW_BOT,
   parseBotPage,
   renderBotPage,
+  starterBlocks,
   type BotPage,
   type BotsAll,
   type BotsSettings,
@@ -2262,6 +2263,7 @@ describe('the Brain keeper on the screens', () => {
   it('adds a bot of a kind, once, and says which kinds are still to add', async () => {
     expect((await h()['bot:get'](P)).addable).toEqual([
       'triage',
+      'implementer',
       'keeper',
       'scope-guard',
       'ci-fixer',
@@ -2282,6 +2284,7 @@ describe('the Brain keeper on the screens', () => {
     const v = await h()['bot:get'](P);
     expect(v.addable).toEqual([
       'triage',
+      'implementer',
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
@@ -2319,6 +2322,7 @@ describe('the Brain keeper on the screens', () => {
     let v = await h()['bot:get'](P);
     expect(v.addable).toEqual([
       'triage',
+      'implementer',
       'keeper',
       'ci-fixer',
       'pr-reviewer',
@@ -2682,6 +2686,400 @@ describe('the Brain keeper on the screens', () => {
     expect(await state(22)).toBe('triaged');
     await h()['bot:retry'](P, 22, 'scope-guard');
     expect(ado.tags(22)).toEqual(['triaged']);
+  });
+
+  it('the Implementer’s items go by its own marks, never Triage’s', async () => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23, { 'System.Title': 'Left by the Implementer' });
+    ado.retag(23, 'triaged; implementer-check-failed');
+    const state = async (botId?: string) =>
+      (await h()['bot:items'](P, '#23', botId))[0].state;
+    expect(await state('implementer')).toBe('left');
+    await h()['bot:retry'](P, 23, 'implementer');
+    expect(ado.tags(23)).toEqual(['triaged']);
+  });
+
+  it('adds the Implementer once, practising', async () => {
+    await h()['bot:add'](P, 'implementer');
+    expect(page('implementer')).toMatchObject({
+      ok: true,
+      bot: { id: 'implementer', kind: 'implementer', shadow: true },
+    });
+    expect((await h()['bot:get'](P)).addable).not.toContain('implementer');
+    await expect(h()['bot:add'](P, 'implementer')).rejects.toThrow(
+      BOT_REFUSALS.exists,
+    );
+  });
+
+  it.each([
+    'implementer-asked',
+    'implementer-clear',
+    'Implementer-Check-Failed; implementer-asked; implementer-clear',
+  ])('Try again of the Implementer takes off %s', async (tags) => {
+    await h()['bot:add'](P, 'implementer');
+    ado.add(23);
+    ado.retag(23, `triaged; size-s; ${tags}; implementer-working`);
+    await store.itemFailed(P, 23);
+    await h()['bot:retry'](P, 23, 'implementer');
+    expect(ado.tags(23)).toEqual(['triaged', 'size-s', 'implementer-working']);
+    expect(store.itemFailures(P, 23)).toBeNull();
+    expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
+    expect(scheduler.s.looked).toEqual([P]);
+  });
+
+  it.each([
+    ['feature', 'implementer-check-failed'],
+    ['person', 'implementer-check-failed'],
+    ['gave-up', 'implementer-check-failed'],
+    ['clear', 'implementer-clear'],
+    ['asked', 'implementer-asked'],
+    ['too-big', 'implementer-asked'],
+  ] as const)(
+    'Try again works on the Implementer’s own posted run: %s',
+    async (result, tag) => {
+      await h()['bot:add'](P, 'implementer');
+      ado.add(23);
+      ado.retag(23, `triaged; ${tag}`);
+      const checked = (over: Partial<BotRun>) =>
+        run({ botId: 'implementer', kind: 'implementer', itemId: 23, ...over });
+      await store.start(P, checked({ id: 'old', outcome: 'failed' }));
+      await store.start(
+        P,
+        checked({
+          id: 'new',
+          implement: {
+            result,
+            criteria: [],
+            repositories: [],
+            approach: null,
+            questions: [],
+            round: 0,
+            asked: tag === 'implementer-asked',
+          },
+        }),
+      );
+      const retry = () => h()['bot:retry'](P, 23, 'implementer');
+      // One that waits or is going has the item: its marks are that run's.
+      scheduler.s.waits = true;
+      await expect(retry()).rejects.toThrow(NEWER_GOING);
+      scheduler.s.waits = false;
+      expect(ado.tags(23)).toEqual(['triaged', tag]);
+      // An older failed run still says that a newer one had the item.
+      expect((await h()['bot:run'](P, 'old'))?.newer).toBe(NEWER_DONE);
+
+      await retry();
+      expect(ado.tags(23)).toEqual(['triaged']);
+      expect(scheduler.s.forgotten).toEqual([{ itemId: 23, repo: null }]);
+      expect(scheduler.s.looked).toEqual([P]);
+
+      await store.start(P, checked({ id: 'going', outcome: 'running' }));
+      await expect(retry()).rejects.toThrow(NEWER_GOING);
+    },
+  );
+
+  it('an older check says that a newer run looked at the item again', async () => {
+    await h()['bot:add'](P, 'implementer');
+    const implement = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: [],
+      approach: null,
+      questions: [],
+      round: 1,
+      asked: true,
+    };
+    const add = (id: string, over: Partial<BotRun> = {}) =>
+      store.start(
+        P,
+        run({
+          id,
+          botId: 'implementer',
+          kind: 'implementer',
+          itemId: 23,
+          implement,
+          ...over,
+        }),
+      );
+    const newer = async (id: string) => (await h()['bot:run'](P, id))?.newer;
+    await add('old');
+    await add('other', { itemId: 24 });
+    await add('failed', { outcome: 'failed', implement: undefined });
+    await add('going', { outcome: 'running', implement: undefined });
+    await add('draft', { outcome: 'tried', posted: false, draft: true });
+    // None of these came to anything on this item.
+    expect(await newer('old')).toBeUndefined();
+    await add('new', { outcome: 'tried', posted: false });
+    expect(await newer('old')).toBe(NEWER_CHECKED);
+    expect(await newer('new')).toBeUndefined();
+    expect(await newer('other')).toBeUndefined();
+  });
+
+  describe('the Implementer’s runs on this computer', () => {
+    const implement = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: [],
+      approach: null,
+      questions: [],
+      round: 1,
+      asked: false,
+    };
+    const add = (id: string, over: Partial<BotRun> = {}) =>
+      store.start(
+        P,
+        run({
+          id,
+          botId: 'implementer',
+          kind: 'implementer',
+          itemId: 23,
+          outcome: 'tried',
+          posted: false,
+          shadow: true,
+          implement,
+          ...over,
+        }),
+      );
+    const failed = {
+      outcome: 'failed',
+      implement: undefined,
+      shadow: undefined,
+    } as const;
+    beforeEach(() => h()['bot:add'](P, 'implementer'));
+
+    it('Try again means a try for a person’s own try and for an item one picked', async () => {
+      const byTry = async (id: string) => (await h()['bot:run'](P, id))?.byTry;
+      await add('try', { shadow: undefined, try: true });
+      await add('fell', { ...failed, try: true, itemId: 24 });
+      await add('own', { ...failed, itemId: 25 });
+      expect(await byTry('try')).toBe(true);
+      expect(await byTry('fell')).toBe(true);
+      expect(await byTry('own')).toBeUndefined();
+
+      await add('pick', {
+        outcome: 'posted',
+        shadow: undefined,
+        itemId: 25,
+        implement: { ...implement, asked: true, picked: true },
+      });
+      await add('after', { ...failed, itemId: 25 });
+      expect(await byTry('after')).toBe(true);
+      // The list of runs gives an item back with the other call, which would take its open question off.
+      const { rows } = await h()['bot:runs'](P, 'implementer', { skip: 0 });
+      expect(rows.filter((r) => r.byTry).map((r) => r.id)).toEqual([
+        'after',
+        'pick',
+        'own',
+        'fell',
+        'try',
+      ]);
+    });
+
+    it('Try again means a try where a question a person posted stands', async () => {
+      const byTry = async (id: string) => (await h()['bot:run'](P, id))?.byTry;
+      const posted = (over: Partial<BotRun> = {}): Partial<BotRun> => ({
+        outcome: 'posted',
+        posted: true,
+        implement: { ...implement, asked: true },
+        ...over,
+      });
+      // The bot's own, live: as before, also when it practises on the item later.
+      await add('live', posted({ shadow: undefined, itemId: 24 }));
+      await add('practised', { itemId: 24 });
+      expect(await byTry('live')).toBeUndefined();
+      expect(await byTry('practised')).toBeUndefined();
+
+      await add('hand', posted());
+      expect(await byTry('hand')).toBe(true);
+      // The next round of it is the bot's own, and a run that failed since changes nothing on the item.
+      await add('round2', posted({ shadow: undefined }));
+      await add('fell', failed);
+      const { rows } = await h()['bot:runs'](P, 'implementer', { skip: 0 });
+      expect(rows.filter((r) => r.byTry).map((r) => r.id)).toEqual([
+        'fell',
+        'round2',
+        'hand',
+      ]);
+      // Answered and found clear: no question stands any more.
+      await add(
+        'clear',
+        posted({
+          shadow: undefined,
+          implement: { ...implement, result: 'clear' },
+        }),
+      );
+      expect(await byTry('clear')).toBeUndefined();
+      expect(await byTry('hand')).toBeUndefined();
+    });
+
+    it('the tags of an item say when it is closed', async () => {
+      ado.add(26);
+      expect(await h()['bot:teamRun'](P, 26, null)).not.toHaveProperty(
+        'closed',
+      );
+      ado.items.get(26)!.fields['Microsoft.VSTS.Common.ClosedDate'] =
+        '2026-12-22T09:00:00Z';
+      expect((await h()['bot:teamRun'](P, 26, null)).closed).toBe(true);
+    });
+
+    it('a failed run says what follows for its item', async () => {
+      const next = async (id: string) => (await h()['bot:run'](P, id))?.next;
+      await add('a', failed);
+      // Not the item's fault: it was not counted.
+      expect(await next('a')).toBeUndefined();
+      await store.itemFailed(P, 23);
+      expect(await next('a')).toBe('once-more');
+      await store.itemFailed(P, 23);
+      expect(await next('a')).toBe('left');
+      await add('t', { ...failed, try: true });
+      expect(await next('t')).toBeUndefined();
+    });
+
+    it('the questions that wait to be posted come from every run that is kept', async () => {
+      const asks = async () => (await h()['bot:get'](P)).asks.map((r) => r.id);
+      await add('q');
+      for (let i = 0; i < 60; i += 1)
+        await store.start(P, run({ id: `t${i}`, itemId: 100 + i }));
+      expect(await asks()).toEqual(['q']);
+      await add('other', { repo: 'web' });
+      await add('off', { itemId: 30, feedback: { right: false, note: '' } });
+      await add('clear', {
+        itemId: 31,
+        implement: { ...implement, result: 'clear' },
+      });
+      expect(await asks()).toEqual(['other', 'q']);
+      // What a draft says is not the bot's, so it answers nothing.
+      await add('draft', { shadow: undefined, try: true, draft: true });
+      expect(await asks()).toEqual(['other', 'q']);
+      await add('newer');
+      expect(await asks()).toEqual(['newer', 'other']);
+      await add('mine', { shadow: undefined, try: true });
+      expect(await asks()).toEqual(['other']);
+    });
+  });
+
+  it('Try again is still refused on an item Triage handled', async () => {
+    ado.add(23);
+    ado.retag(23, 'triaged; triage-failed');
+    await store.start(P, run({ id: 'new', itemId: 23 }));
+    await expect(h()['bot:retry'](P, 23)).rejects.toThrow(NEWER_DONE);
+    expect(ado.tags(23)).toEqual(['triaged', 'triage-failed']);
+    expect(scheduler.s.looked).toEqual([]);
+  });
+
+  it('Try again of another bot leaves the Implementer’s marks', async () => {
+    ado.add(23);
+    ado.retag(23, 'triage-failed; implementer-asked');
+    await h()['bot:retry'](P, 23);
+    expect(ado.tags(23)).toEqual(['implementer-asked']);
+  });
+
+  it('gives the Implementer an item, and only its name and job can be drafted', async () => {
+    tested();
+    await h()['bot:add'](P, 'implementer');
+    await expect(
+      h()['bot:draftEdit'](P, 'implementer', { name: 'X', job: 'y' }),
+    ).rejects.toThrow(BOT_REFUSALS.fixed);
+    await deps().drafts.update(P, 'implementer', () => ({
+      text: {
+        name: 'Builder',
+        job: 'Else.',
+        blocks: starterBlocks([]),
+      },
+      base: null,
+      asks: [],
+    }));
+    expect(await h()['bot:try'](P, 'implementer', 23, true)).toEqual({
+      queued: false,
+    });
+    expect(scheduler.s.tries).toEqual([
+      { project: P, botId: 'implementer', itemId: 23 },
+    ]);
+    expect(scheduler.s.drafts).toEqual([{ name: 'Builder', job: 'Else.' }]);
+  });
+
+  it('shows what the Implementer’s check came to, and why it does not look', async () => {
+    await h()['bot:add'](P, 'implementer');
+    const said = {
+      result: 'asked' as const,
+      criteria: [],
+      repositories: ['web'],
+      approach: null,
+      questions: [{ question: 'Which list?', why: 'w', otherwise: 'o' }],
+      round: 1,
+      asked: true,
+    };
+    ado.add(23, { 'System.Tags': 'triaged' });
+    await store.start(
+      P,
+      run({
+        id: 'im',
+        botId: 'implementer',
+        kind: 'implementer',
+        itemId: 23,
+        implement: { ...said, given: { comments: 'abc', assignedTo: 'bo' } },
+      }),
+    );
+    Object.assign(scheduler.bots, {
+      status: () => ({
+        wait: 'nothing-new',
+        broken: [],
+        lookFailed: [{ id: 'implementer', reason: 'web is public.' }],
+      }),
+    });
+    const v = await h()['bot:get'](P);
+    expect(v.runs[0].implement).toEqual(said);
+    expect(v.bots[0].lookFailed).toBe('web is public.');
+    expect((await h()['bot:run'](P, 'im'))?.run.implement).toEqual(said);
+    // Checked here is not triaged here.
+    expect((await h()['bot:team'](P)).triaged[0].mine).toBeUndefined();
+  });
+
+  it('a run of the Implementer says when it asked about the item before', async () => {
+    const checked = (id: string, at: string, over: Partial<BotRun> = {}) =>
+      run({
+        id,
+        botId: 'implementer',
+        kind: 'implementer',
+        itemId: 23,
+        startedAt: at,
+        ...over,
+      });
+    const came = (result: 'asked' | 'person') => ({
+      implement: {
+        result,
+        criteria: [],
+        repositories: [],
+        approach: null,
+        questions: [],
+        round: result === 'asked' ? 1 : 0,
+        asked: result === 'asked',
+      },
+    });
+    await store.start(
+      P,
+      checked('first', '2026-12-05T08:00:00.000Z', came('person')),
+    );
+    await store.start(
+      P,
+      checked('ask', '2026-12-05T09:00:00.000Z', came('asked')),
+    );
+    await store.start(
+      P,
+      checked('other', '2026-12-05T10:00:00.000Z', {
+        ...came('person'),
+        itemId: 24,
+      }),
+    );
+    await store.start(
+      P,
+      checked('last', '2026-12-05T10:00:00.000Z', came('person')),
+    );
+    const before = async (id: string) =>
+      (await h()['bot:run'](P, id))?.askedBefore;
+    expect(await before('last')).toBe(true);
+    expect(await before('first')).toBeUndefined();
+    expect(await before('other')).toBeUndefined();
+    expect(await before('ask')).toBeUndefined();
   });
 
   it('shows what waits, with the page’s title and whether it still fits', async () => {

@@ -15,7 +15,13 @@ import {
 } from '../../../shared/botState';
 import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
-import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
+import { NUMBERS, wouldAsk } from '../../../shared/botImplement';
+import type {
+  BotCard,
+  BotRunRow,
+  BotsView,
+  BotTeam,
+} from '../../../shared/botView';
 import type { KeeperReply } from '../../../shared/botKeeper';
 import { eur, hhmm, plural, shortDate } from '../../format';
 
@@ -314,6 +320,8 @@ export const holdWords = (
       return `It waits: your limit is in euros and Shellie has no price for ${model}. Change the limit to tokens, or choose another model.`;
     case 'bot-limit':
       return 'It waits: this bot’s daily limit is used up. It starts again tomorrow.';
+    case 'repository-unread':
+      return `It waits: ${h.reason ?? 'its repositories could not be read'}. It tries again within an hour.`;
   }
 };
 
@@ -356,6 +364,12 @@ export function navMark(
       kind: 'wait',
       text: '',
       note: `${plural(v.fixes.length, 'fix', 'fixes')} for a failed build ${v.fixes.length === 1 ? 'waits' : 'wait'} for you`,
+    };
+  if (v.asks.length > 0)
+    return {
+      kind: 'wait',
+      text: '',
+      note: `questions on ${plural(v.asks.length, 'item')} wait for you to post them`,
     };
   // A proposal waits for any colleague, also one whose computer runs no bots.
   const asks = v.proposals.length + v.questions.length;
@@ -832,6 +846,24 @@ export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
 export function customSaid(c: CustomResult): string {
   if (c.nothing) return 'Nothing to say';
   return c.tags.length > 0 ? `Tagged ${c.tags.join(', ')}` : 'Commented';
+}
+
+/** Words that start a sentence, further on in one. */
+export const inSentence = (says: string): string =>
+  says.charAt(0).toLowerCase() + says.slice(1);
+
+/** What a check of the Implementer came to, in a few words. Too big or too risky is asked about, like the unclear. */
+export function implementSaid(
+  r: Pick<BotRunRow, 'implement' | 'outcome'>,
+): string {
+  const n = r.implement?.questions.length ?? 0;
+  if (wouldAsk(r))
+    return `It would ask ${NUMBERS[n] ?? n} ${n === 1 ? 'question' : 'questions'}`;
+  const result = r.implement?.result;
+  if (result === 'clear') return 'Clear';
+  return result === 'asked' || result === 'too-big'
+    ? 'Asked'
+    : 'Left to a person';
 }
 
 /** What became of a Brain keeper's proposal or question: "accepted by Jan Maes, 21 Dec". */

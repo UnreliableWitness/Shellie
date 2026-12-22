@@ -169,4 +169,21 @@ describe('githubRepos', () => {
     expect(await repos.myTeams('web')).toEqual([]);
     expect(client.restAll).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [{ private: false }, true],
+    [{ private: true }, false],
+    [{}, null],
+  ])('isPublic reads the repository: %o is %s', async (answer, expected) => {
+    const { client, repos } = setup();
+    client.rest.mockResolvedValue(answer);
+    expect(await repos.isPublic('web', 'web')).toBe(expected);
+    expect(client.rest).toHaveBeenCalledWith('GET', '/repos/Acme/web');
+  });
+
+  it('isPublic throws when the repository cannot be read', async () => {
+    const { client, repos } = setup();
+    client.rest.mockRejectedValue(new TrackerError('http', 'boom', 500));
+    await expect(repos.isPublic('web', 'web')).rejects.toThrow('boom');
+  });
 });

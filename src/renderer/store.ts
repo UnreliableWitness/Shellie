@@ -202,7 +202,14 @@ export type Screen =
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
   | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */
-  | { kind: 'bot-try'; botId: string; itemId?: number; draft?: boolean }
+  | {
+      kind: 'bot-try';
+      botId: string;
+      itemId?: number;
+      /** The repository the item's number counts in (GitHub). */
+      repo?: string;
+      draft?: boolean;
+    }
   /** What the bots did on every computer this week, from Azure DevOps. */
   | { kind: 'bot-team' }
   | { kind: 'sprint' }

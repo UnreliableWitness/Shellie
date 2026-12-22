@@ -2010,3 +2010,117 @@ describe('AdoClient pull request pulse reads', () => {
     }
   });
 });
+
+describe('AdoClient.taggedItems', () => {
+  const ORG = '/unreliablewitness';
+  const WIQL = `${ORG}/Shellie/_apis/wit/wiql`;
+  const BATCH = `${ORG}/_apis/wit/workitems?ids=`;
+  const LOOK = {
+    all: ['triaged', 'size-s'],
+    none: ['implementer-checked', "o'brien"],
+    createdSince: '2026-12-05T09:00:00Z',
+  };
+  const raw = (id: number, tags: string) => ({
+    id,
+    rev: 12,
+    fields: {
+      'System.TeamProject': 'Shellie',
+      'System.WorkItemType': 'Issue',
+      'System.Title': `Item ${id}`,
+      'System.State': 'To Do',
+      'System.Tags': tags,
+      'System.CreatedDate': '2026-12-05T10:00:00Z',
+      'System.ChangedDate': '2026-12-05T10:00:00Z',
+    },
+  });
+  const found = (...items: ReturnType<typeof raw>[]) => {
+    server.route('POST', WIQL, {
+      body: { workItems: items.map((i) => ({ id: i.id })) },
+    });
+    server.route('GET', BATCH, { body: { value: items } });
+  };
+  const query = () =>
+    JSON.parse(server.requests.find((r) => r.method === 'POST')!.body)
+      .query as string;
+
+  it('asks for open items with every tag and without the others, oldest first', async () => {
+    found(raw(7, 'triaged; size-s'));
+    expect(await client.taggedItems('Shellie', LOOK)).toEqual([
+      expect.objectContaining({
+        id: 7,
+        rev: 12,
+        repo: null,
+        tags: ['triaged', 'size-s'],
+      }),
+    ]);
+    expect(query()).toContain("[System.State] NOT IN ('");
+    expect(query()).toContain(
+      "[System.CreatedDate] >= '2026-12-05T09:00:00.000Z'",
+    );
+    expect(query()).toContain(
+      "[System.Tags] CONTAINS 'triaged' AND [System.Tags] CONTAINS 'size-s'",
+    );
+    expect(query()).toContain(
+      "NOT [System.Tags] CONTAINS 'implementer-checked' AND NOT [System.Tags] CONTAINS 'o''brien'",
+    );
+    expect(query()).toContain('ORDER BY [System.CreatedDate] ASC');
+    expect(query()).not.toContain('[System.Id] NOT IN');
+    expect(server.requests[0].path).toContain('$top=100&');
+  });
+
+  it('drops an item whose tags changed between the query and the read', async () => {
+    found(
+      raw(1, 'triaged; size-s'),
+      raw(2, 'triaged; size-s; Implementer-Checked'),
+      raw(3, 'triaged'),
+    );
+    const items = await client.taggedItems('Shellie', LOOK);
+    expect(items.map((i) => i.id)).toEqual([1]);
+  });
+
+  it('matches whole tags only', async () => {
+    found(
+      raw(1, 'triaged; size-s; x-implementer-checked'),
+      raw(2, 'not-triaged; size-s'),
+    );
+    const items = await client.taggedItems('Shellie', LOOK);
+    expect(items.map((i) => i.id)).toEqual([1]);
+  });
+
+  // An empty answer would read as "nothing to do".
+  it('throws when the query fails', async () => {
+    server.route('POST', WIQL, { status: 500, body: {} });
+    await expect(client.taggedItems('Shellie', LOOK)).rejects.toBeInstanceOf(
+      AdoError,
+    );
+  });
+
+  it('leaves out what the caller skips', async () => {
+    found(raw(8, 'triaged; size-s'));
+    await client.taggedItems('Shellie', LOOK, [7, 9]);
+    expect(query()).toContain('[System.Id] NOT IN (7, 9)');
+  });
+});
+
+describe('AdoClient.projectIsPublic', () => {
+  const PROJECT = '/unreliablewitness/_apis/projects/Shellie';
+
+  it.each([
+    ['public', true],
+    ['private', false],
+    ['organization', false],
+    ['unchanged', null],
+    ['', null],
+    [undefined, null],
+  ])('reads visibility %s as %s', async (visibility, expected) => {
+    server.route('GET', PROJECT, { body: { id: 'p', visibility } });
+    expect(await client.projectIsPublic('Shellie')).toBe(expected);
+  });
+
+  it('throws when the project cannot be read', async () => {
+    server.route('GET', PROJECT, { status: 500, body: {} });
+    await expect(client.projectIsPublic('Shellie')).rejects.toBeInstanceOf(
+      AdoError,
+    );
+  });
+});

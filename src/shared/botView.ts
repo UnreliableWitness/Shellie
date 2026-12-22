@@ -1,4 +1,5 @@
 import type { FixResult } from './botFix';
+import type { ImplementResult } from './botImplement';
 import type { PrResult } from './botPr';
 import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
@@ -35,7 +36,8 @@ export type BotWait =
 /**
  * Why one bot starts nothing on this computer while the others may, in the order they are checked: no model that was
  * tested, OpenCode's list not read yet, a model it does not list, its model switched off after failing, its model waiting an hour after
- * failing twice, a model without a price under a limit in euros, and the bot's own limit for the day.
+ * failing twice, a model without a price under a limit in euros, the bot's own limit for the day, and an hour's rest
+ * after none of the repositories it needs could be read.
  */
 export type BotHold =
   | 'no-model'
@@ -44,7 +46,8 @@ export type BotHold =
   | 'agent-off'
   | 'agent-waits'
   | 'no-price'
-  | 'bot-limit';
+  | 'bot-limit'
+  | 'repository-unread';
 
 /** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
 export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
@@ -148,12 +151,19 @@ export type BotRunRow = {
   feedback: { right: boolean; note: string } | null;
   /** There on a failed run whose target a newer run took care of, or is at: it cannot be tried again. */
   newer?: true;
+  /** There on a run of the Implementer whose Try again is a person's try (`BotRunView.byTry`). */
+  byTry?: true;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
   /** What became of its proposal or question; absent when it made none, or the brain's record cannot be read. */
   keeperAnswer?: KeeperReply;
   /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
   custom: CustomResult | null;
+  /**
+   * An Implementer's run: what its check came to, and the questions; absent for another bot's, or while it runs.
+   * `asked` is true once the questions are on the item.
+   */
+  implement?: Omit<ImplementResult, 'given'>;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */
   draft: boolean;
   /** A run of the bot in shadow: on real work, nothing posted unless a person posted it. */
@@ -267,6 +277,8 @@ export type BotsView = {
   questions: KeeperQuestionView[];
   /** The fixes that wait on this computer (or went stale here), oldest first. Only this colleague sees them. */
   fixes: BotFixCard[];
+  /** The Implementer's practising runs with questions this colleague can post, newest first, one per item. */
+  asks: BotRunRow[];
   /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
   keeperUnreadable: boolean;
 };
@@ -342,8 +354,17 @@ export type BotRunLog = {
 };
 
 export type BotRunView = {
-  /** On a failed run whose target a newer run has or had (`newerRun`): why it cannot be tried again. */
+  /**
+   * On a failed run whose target a newer run has or had (`newerRun`), and on an Implementer's whose item was checked
+   * again since: why it cannot be tried again.
+   */
   newer?: string;
+  /** Try again starts a person's try, which takes nothing off the item, instead of giving it back to the bot. */
+  byTry?: true;
+  /** On a failed run of the Implementer that was counted: whether its item gets one more run, or is left alone. */
+  next?: 'once-more' | 'left';
+  /** There when an earlier run of the Implementer, on this computer, asked something on the item. */
+  askedBefore?: true;
   run: BotRunDetail;
   bot: BotPage | null;
   itemUrl: string | null;
@@ -359,6 +380,8 @@ export type BotTeamRun = {
   by: string | null;
   at: string | null;
   tags: string[];
+  /** The item is closed; left out while it is open. */
+  closed?: true;
   itemUrl: string | null;
 };
 

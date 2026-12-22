@@ -4,6 +4,9 @@ import { jobKey } from './botTracker';
 export const NEWER_DONE = 'A newer run already handled this.';
 export const NEWER_GOING = 'A newer run of this is already waiting or going.';
 
+/** What an older check of the Implementer says when its item was checked again since. */
+export const NEWER_CHECKED = 'A newer run looked at this item again.';
+
 /**
  * Whether a run of the same bot on the same target makes giving it back wrong: one that posted, or is going, after
  * the last that failed. A merged pull request is read once, so there any run that posted counts. `runs`: newest first.

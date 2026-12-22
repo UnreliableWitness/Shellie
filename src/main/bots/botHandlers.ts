@@ -6,13 +6,14 @@ import {
   isBuildKey,
   type FixResult,
 } from '../../shared/botFix';
-import { STALE_CLAIM_MS } from './run/itemLock';
+import { ITEM_FAILURES, STALE_CLAIM_MS } from './run/itemLock';
 import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
-import { NEWER_GOING, newerRun } from '../../shared/botRetry';
+import { NEWER_CHECKED, NEWER_GOING, newerRun } from '../../shared/botRetry';
 import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
+import { heldHere, postedHere } from './implement/clear';
 import { lastBotChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
@@ -63,14 +64,17 @@ import {
   type BotText,
 } from '../../shared/botAsk';
 import { isTriageComment } from '../../shared/botComment';
+import { wouldAsk, type ImplementResult } from '../../shared/botImplement';
 import {
   BOT_TAGS,
   customTags,
   hasTag,
+  IMPLEMENTER_TAGS,
   KEEPER_TAGS,
   riskOf,
   sizeOf,
   tagOps,
+  withoutCheck,
   type KindTags,
 } from '../../shared/botTags';
 import {
@@ -252,6 +256,7 @@ const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
     ? { keeperAnswer: keeperAnswerOf(file, r.keeper.ref) }
     : {}),
   custom: r.custom ?? null,
+  ...(r.implement ? { implement: withoutGiven(r.implement) } : {}),
   draft: r.draft === true,
   shadow: r.shadow === true,
   pr: r.pr ?? null,
@@ -267,6 +272,9 @@ const rowOf = (r: BotRun, file: KeeperFile | null): BotRunRow => ({
       }
     : null,
 });
+
+/** What the run was given is only for telling whether the item changed since. */
+const withoutGiven = ({ given: _given, ...said }: ImplementResult) => said;
 
 const withoutDiff = ({ diff: _diff, ...fix }: FixResult) => fix;
 
@@ -538,8 +546,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         title: r.itemTitle,
         outcome:
           r.outcome === 'posted'
-            ? r.keeper
-              ? `checked, came to: ${r.keeper.result}`
+            ? r.keeper || r.implement
+              ? `checked, came to: ${(r.keeper ?? r.implement)?.result}`
               : 'posted a comment'
             : r.outcome === 'tried'
               ? 'a try, nothing posted'
@@ -856,6 +864,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           at: r.endedAt ?? r.startedAt,
         }))
         .reverse(),
+      asks: bots.some((b) => b.kind === 'implementer')
+        ? rowsOf(project, asksOf(d.store.runs(project)), null)
+        : [],
       proposals,
       questions: file.questions
         .filter((q) => q.state === 'open')
@@ -1068,7 +1079,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ? customTags(bot.id)
       : bot.kind === 'keeper'
         ? KEEPER_TAGS
-        : BOT_TAGS;
+        : bot.kind === 'implementer'
+          ? IMPLEMENTER_TAGS
+          : BOT_TAGS;
   };
 
   /** Try-agains under way, by project, bot and target. */
@@ -1078,9 +1091,57 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     botId: string,
     target: { itemId: number; repo: string | null },
+    runs = d.store.runs(project),
   ): string | null =>
-    newerRun(d.store.runs(project), { botId, ...target }) ??
+    newerRun(runs, { botId, ...target }) ??
     (d.bots()?.waits(project, botId, target) ? NEWER_GOING : null);
+
+  /**
+   * Whether a later run of the same bot came to something on the run's item. The store has the newest first. What a
+   * draft of the bot said is not the bot's.
+   */
+  const checkedSince = (project: string, run: BotRun): boolean => {
+    const key = (r: BotRun) =>
+      jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+    const runs = d.store.runs(project);
+    return runs
+      .slice(
+        0,
+        runs.findIndex((r) => r.id === run.id),
+      )
+      .some(
+        (r) =>
+          r.implement &&
+          !r.draft &&
+          r.botId === run.botId &&
+          key(r) === key(run),
+      );
+  };
+
+  /**
+   * Whether Try again on a run of the Implementer is a person's try: the look would not take what only a person
+   * picked, and a try takes no mark off the item, so an answer to its open question is still read (`heldHere`).
+   */
+  const triesAgain = (run: BotRun, held: ReadonlySet<string>): boolean =>
+    run.kind === 'implementer' &&
+    (run.try === true ||
+      held.has(jobKey({ itemId: run.itemId, repo: run.repo ?? null })));
+
+  /**
+   * The practising runs of the Implementer with questions a person can post, newest first and one per item. The newest
+   * run has the item, whoever started it; a person's own try is shown where they started it, and one somebody called
+   * off is answered.
+   */
+  const asksOf = (runs: BotRun[]): BotRun[] => {
+    const seen = new Set<string>();
+    return runs.filter((r) => {
+      if (!r.implement || r.draft) return false;
+      const key = jobKey({ itemId: r.itemId, repo: r.repo ?? null });
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return wouldAsk(r) && r.shadow === true && r.feedback?.right !== false;
+    });
+  };
 
   /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
   /** The keeper's record in the project's brain; null without a brain, or when this Shellie cannot read it. */
@@ -1093,17 +1154,20 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     runs: BotRun[],
     file: KeeperFile | null,
-  ): BotRunRow[] =>
-    runs.map((r) => ({
+  ): BotRunRow[] => {
+    const held = heldHere(d.store.runs(project));
+    return runs.map((r) => ({
       ...rowOf(r, file),
+      ...(triesAgain(r, held) ? { byTry: true as const } : {}),
       ...(r.outcome === 'failed' &&
       newerOf(project, r.botId, { itemId: r.itemId, repo: r.repo ?? null }) !==
         null
         ? { newer: true as const }
         : {}),
     }));
+  };
 
-  /** Takes the bot's failed marks off the target and lets this computer look for it again. */
+  /** Takes the bot's marks that keep it off the target and lets this computer look for it again. */
   const giveBack = async (
     project: string,
     target: { itemId: number; repo: string | null },
@@ -1147,11 +1211,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     }
     const tags = await tagsOfBot(project, botId);
     const item = await t.items.forBot(c.project, itemId, repo);
-    if (item && hasTag(item.tags, tags.failed)) {
+    // The Implementer also leaves an item it asked about or found clear: those marks come off with the failed one.
+    const fresh =
+      item &&
+      (tags === IMPLEMENTER_TAGS
+        ? withoutCheck(item.tags)
+        : tagOps(tags).withoutFailed(item.tags));
+    if (item && fresh && fresh.length < item.tags.length) {
       const r = await t.marks.updateItemTags(
         item.id,
         item.rev,
-        tagOps(tags).withoutFailed(item.tags),
+        fresh,
         item.repo,
       );
       if (r === 'moved')
@@ -1180,7 +1250,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const triagedHere = new Set(
         d.store
           .runs(project)
-          .filter((r) => r.outcome === 'posted' && !r.custom && !r.keeper)
+          .filter(
+            (r) =>
+              r.outcome === 'posted' && !r.custom && !r.keeper && !r.implement,
+          )
           .map((r) => jobKey({ itemId: r.itemId, repo: r.repo ?? null })),
       );
       return {
@@ -2117,9 +2190,33 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
               itemId: run.itemId,
               repo: run.repo ?? null,
             })
-          : null;
+          : run.implement && checkedSince(project, run)
+            ? NEWER_CHECKED
+            : null;
+      const askedBefore =
+        run.implement !== undefined &&
+        postedHere(
+          d.store.runs(project).filter((r) => r.startedAt < run.startedAt),
+        ).has(jobKey({ itemId: run.itemId, repo: run.repo ?? null }));
+      const failures =
+        run.kind === 'implementer' &&
+        run.outcome === 'failed' &&
+        !isTry(run) &&
+        !run.shadow
+          ? (d.store.itemFailures(project, {
+              itemId: run.itemId,
+              repo: run.repo ?? null,
+            })?.count ?? 0)
+          : 0;
       return {
         ...(newer ? { newer } : {}),
+        ...(triesAgain(run, heldHere(d.store.runs(project)))
+          ? { byTry: true }
+          : {}),
+        ...(failures > 0
+          ? { next: failures >= ITEM_FAILURES ? 'left' : 'once-more' }
+          : {}),
+        ...(askedBefore ? { askedBefore } : {}),
         run: detailOf(
           run,
           steps.get(run.id)?.read ?? [],
@@ -2170,6 +2267,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         by: found?.author ?? null,
         at: found?.createdDate ?? null,
         tags: item.tags,
+        ...(item.closedDate !== null ? { closed: true as const } : {}),
         itemUrl: urlOf(c, itemId, repo),
       };
     },
@@ -2220,7 +2318,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       const target = { itemId, repo };
       const bot = typeof botId === 'string' ? botId : 'triage';
       // An old row: what it failed on is another run's by now, and its mark is that run's.
-      const newer = newerOf(project, bot, target);
+      const newer = newerOf(
+        project,
+        bot,
+        target,
+        // What an Implementer's check came to is not final: a person may have it looked at afresh.
+        d.store
+          .runs(project)
+          .filter((r) => !(r.outcome === 'posted' && r.implement)),
+      );
       if (newer) throw new Error(newer);
       const key = `${project}:${bot}:${jobKey(target)}`;
       // A second click, before the first took the marks off.

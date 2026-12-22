@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatTags,
+  carriesTags,
   hasTag,
   isClaimMark,
   KIND_CLAIMS,
@@ -8,10 +9,15 @@ import {
   riskOf,
   sizeOf,
   claimIs,
+  IMPLEMENTER_MARKS,
+  IMPLEMENTER_OPS,
+  IMPLEMENTER_TAGS,
   TRIAGE_OPS,
   withClaim,
   withFailed,
+  withCheck,
   withTriage,
+  withoutCheck,
   withoutClaim,
   withoutFailed,
 } from './botTags';
@@ -118,5 +124,93 @@ describe('bot tags', () => {
       'double-checking-abcdef',
     ])
       expect(isClaimMark(t, claims)).toBe(false);
+  });
+});
+
+describe('the Implementer’s tags', () => {
+  it('has names of its own for the lock and for what a check came to', () => {
+    expect(IMPLEMENTER_TAGS).toEqual({
+      claim: 'implementer-checking',
+      done: 'implementer-checked',
+      failed: 'implementer-check-failed',
+    });
+    expect(IMPLEMENTER_MARKS).toEqual({
+      asked: 'implementer-asked',
+      clear: 'implementer-clear',
+      working: 'implementer-working',
+    });
+    expect(IMPLEMENTER_OPS.withClaim(['triaged'], '00c1a1')).toEqual([
+      'triaged',
+      'implementer-checking',
+      'implementer-checking-00c1a1',
+    ]);
+  });
+
+  it('says what a check came to, in place of the claim and an open question', () => {
+    const claimed = [
+      'triaged',
+      'Implementer-Asked',
+      'implementer-checking',
+      'implementer-checking-00c1a1',
+    ];
+    expect(withCheck(claimed, 'asked')).toEqual([
+      'triaged',
+      'Implementer-Asked',
+    ]);
+    expect(withCheck(claimed, 'clear')).toEqual([
+      'triaged',
+      'implementer-clear',
+    ]);
+    expect(withCheck(claimed, 'failed')).toEqual([
+      'triaged',
+      'implementer-check-failed',
+    ]);
+    expect(withCheck(['triaged'], 'asked')).toEqual([
+      'triaged',
+      'implementer-asked',
+    ]);
+    // A try a person posted: what an earlier check came to is replaced.
+    const all = [
+      'triaged',
+      'implementer-clear',
+      'implementer-check-failed',
+      'implementer-asked',
+    ];
+    expect(withCheck(all, 'asked')).toEqual(['triaged', 'implementer-asked']);
+    expect(withCheck(all, 'clear')).toEqual(['triaged', 'implementer-clear']);
+    expect(withCheck(all, 'failed')).toEqual([
+      'triaged',
+      'implementer-check-failed',
+    ]);
+  });
+
+  it('takes off what a check came to, and nothing else', () => {
+    const other = ['triaged', 'implementer-checked', 'implementer-working'];
+    expect(
+      withoutCheck([
+        ...other,
+        'Implementer-Asked',
+        'implementer-clear',
+        'implementer-check-failed',
+      ]),
+    ).toEqual(other);
+  });
+
+  it('knows its claim marks', () => {
+    expect(KIND_CLAIMS).toContain('implementer-checking');
+    expect(isClaimMark('implementer-checking-00c1a1', KIND_CLAIMS)).toBe(true);
+  });
+});
+
+describe('carriesTags', () => {
+  const o = { all: ['triaged', 'size-s'], none: ['implementer-checked'] };
+
+  it.each([
+    [['triaged', 'size-s'], true],
+    [[' Triaged', 'SIZE-S', 'other'], true],
+    [['triaged'], false],
+    [['triaged', 'size-s', 'Implementer-Checked'], false],
+  ])('%j: %s', (tags, expected) => {
+    expect(carriesTags(tags, o)).toBe(expected);
   });
 });

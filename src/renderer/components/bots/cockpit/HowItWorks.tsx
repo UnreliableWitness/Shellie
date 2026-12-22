@@ -26,7 +26,7 @@ export function stepsOf(
     return i === 0 ? name : name.charAt(0).toLowerCase() + name.slice(1);
   });
   const tags = `Its tags: ${b.tags.join(', ')}.`;
-  // What only Triage and the Brain keeper do is not on the menu.
+  // What only the bots Shellie brought itself do is not on the menu.
   const own =
     bot.kind === 'triage'
       ? {
@@ -44,7 +44,15 @@ export function stepsOf(
               more: 'It waits for a person to answer. The brain changes only when someone accepts it.',
             },
           }
-        : null;
+        : bot.kind === 'implementer'
+          ? {
+              more: 'Once a bug, task or issue is triaged as size S or M, without a high risk, and nobody is working on it. And again when somebody replies to its questions.',
+              writes: {
+                what: 'Questions and tags',
+                more: 'Up to five questions in one comment, when something is not clear. The tags say what it found. It builds nothing yet.',
+              },
+            }
+          : null;
   const writes = b.writes as MenuWrite[];
   const says = own ?? {
     more: START_MENU[b.starts].when,

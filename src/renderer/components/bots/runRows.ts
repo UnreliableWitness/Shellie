@@ -1,3 +1,4 @@
+import { wouldAsk } from '../../../shared/botImplement';
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
 import { prSaid } from '../../../shared/botPr';
 import { botModelLabel } from '../../../shared/bots';
@@ -16,6 +17,8 @@ import type { Screen } from '../../store';
 import {
   computerOf,
   customSaid,
+  implementSaid,
+  inSentence,
   keeperAnswerWords,
   outcomeWords,
 } from './botWords';
@@ -59,27 +62,32 @@ export const knownRuns = (...lists: BotRunRow[][]): BotRunRow[] =>
 
 /** What a run came to; null for a Triage run that posted, whose tags say it. */
 function saidOf(r: BotRunRow): string | null {
-  const result = r.keeper
-    ? KEEPER_SAID[r.keeper]
-    : !r.custom
-      ? null
-      : r.fix
-        ? fixSaid(r.fix)
-        : r.wiki
-          ? wikiSaid(r.wiki.change)
-          : r.pr
-            ? prSaid({
-                nothing: r.custom.nothing,
-                findings: r.pr.findings.length,
-              })
-            : customSaid(r.custom);
+  // The item changed while the Implementer read it: no other computer was involved.
+  if (r.botId === 'implementer' && r.outcome === 'lost-claim' && r.reason)
+    return r.reason;
+  const result = r.implement
+    ? implementSaid(r)
+    : r.keeper
+      ? KEEPER_SAID[r.keeper]
+      : !r.custom
+        ? null
+        : r.fix
+          ? fixSaid(r.fix)
+          : r.wiki
+            ? wikiSaid(r.wiki.change)
+            : r.pr
+              ? prSaid({
+                  nothing: r.custom.nothing,
+                  findings: r.pr.findings.length,
+                })
+              : customSaid(r.custom);
   if (r.outcome === 'posted')
     return r.keeperAnswer
       ? `${result} · ${keeperAnswerWords(r.keeperAnswer)}`
       : result;
   // Practice is there to be judged: the list says what it would have done.
   if (r.outcome === 'tried' && r.shadow && result !== null)
-    return `Practice run: ${result}`;
+    return `Practice run: ${wouldAsk(r) ? inSentence(result) : result}`;
   return outcomeWords({ ...r, triage: !r.keeper && !r.custom });
 }
 
@@ -111,11 +119,12 @@ export function ownRows(v: BotsView, runs: BotRunRow[]): RunRow[] {
       open: r.outcome === 'running' ? null : { kind: 'bot-run', runId: r.id },
       url: null,
       // A build stays marked whatever this computer forgets, so Try again would do nothing: a try is the way.
-      // Nor is it offered when a newer run has the target, or had it.
+      // Nor is it offered when a newer run has the target, or had it. One that is a person's try starts on its page.
       retry:
         r.outcome === 'failed' &&
         !isBuildKey(r.itemId) &&
         !r.newer &&
+        !r.byTry &&
         !(going?.botId === r.botId && keyOf(going) === keyOf(r))
           ? target
           : null,

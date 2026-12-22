@@ -209,6 +209,17 @@ async function prDiff(
   return null;
 }
 
+/** The folder a repository gets under `repos/`, beside those already `taken`. */
+export function repoFolder(repo: string, taken: string[]): string {
+  const base = repo.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
+  let name = base;
+  // Folders that differ only in case are one folder on macOS and Windows.
+  const isTaken = (x: string) =>
+    taken.some((p) => p.toLowerCase() === x.toLowerCase());
+  for (let n = 2; isTaken(name); n += 1) name = `${base}-${n}`;
+  return name;
+}
+
 export async function prepareRun(
   d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
   o: {
@@ -273,13 +284,7 @@ export async function prepareRun(
   const placed: string[] = [];
   const paths = new Map<string, string>();
   for (const repo of o.repos) {
-    const base =
-      repo.name.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
-    let name = base;
-    // Folders that differ only in case are one folder on macOS and Windows.
-    const taken = (x: string) =>
-      placed.some((p) => p.toLowerCase() === x.toLowerCase());
-    for (let n = 2; taken(name); n += 1) name = `${base}-${n}`;
+    const name = repoFolder(repo.name, placed);
     if (o.signal?.aborted) throw new Error('stopped');
     try {
       const at = await baseOf(d.git, repo.path, await d.baseBranch(repo));

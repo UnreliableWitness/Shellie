@@ -2907,6 +2907,9 @@ async function boot(): Promise<void> {
         reader: openCodeSessions,
         trackers: botTrackers,
         teamMembers: botTeamMembers,
+        tasks: () => store.state.tasks,
+        verify: (id) => handlers['connections:verify'](id),
+        remotes: { remoteUrl: registeredRemoteUrl },
         onLine: (project, runId, line) => botApi.line(project, runId, line),
         connections: () => connections.list(),
         repos: () => repos.list(),
@@ -2926,6 +2929,7 @@ async function boot(): Promise<void> {
           ),
         dreamRunning: () => (dreams?.runningDream() ?? null) !== null,
         changed: () => broadcast('bot:changed', {}),
+        event: (name, props) => telemetry.event(name, props),
       }).then(
         (b) => {
           bots = b;
