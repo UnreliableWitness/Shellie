@@ -2118,6 +2118,54 @@ describe('brain handlers', () => {
       expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
     });
 
+    it('keeps the mail file as written when git rewrites line endings (autocrlf), and the attributes with it', async () => {
+      const v = await h['brain:create'](NEW);
+      sh(v.path, 'config', 'core.autocrlf', 'true');
+      // Mixed line endings, as a real mail has: the case git's autocrlf would rewrite.
+      const file = await drop({ 'a.md': '# A\r\n\r\nalpha\n' });
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+      ]);
+      expect(out.map((r) => r.ok)).toEqual([true, true]);
+      expect(await originals(v.path)).toHaveLength(1);
+      expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
+      const attrs = await fs.readFile(
+        path.join(v.path, '.gitattributes'),
+        'utf8',
+      );
+      expect(attrs.split('\n').filter(Boolean)).toEqual([
+        '*.eml -text',
+        '*.msg binary',
+      ]);
+      expect(sh(v.path, 'ls-files', '.gitattributes').trim()).toBe(
+        '.gitattributes',
+      );
+    });
+
+    it('keeps the lines of an existing .gitattributes, and adds the mail lines once for a second mail', async () => {
+      const v = await h['brain:create'](NEW);
+      await fs.writeFile(path.join(v.path, '.gitattributes'), '*.md text');
+      sh(v.path, 'add', '.gitattributes');
+      sh(v.path, 'commit', '-q', '-m', 'attrs');
+      await h['brain:addFiles'](v.id, [
+        { path: await drop({ 'a.md': '# A\n\nalpha\n' }), type: 'mail' },
+      ]);
+      await h['brain:addFiles'](v.id, [
+        { path: await drop({ 'b.md': '# B\n\nbeta\n' }), type: 'mail' },
+      ]);
+      expect(await originals(v.path)).toHaveLength(2);
+      const attrs = await fs.readFile(
+        path.join(v.path, '.gitattributes'),
+        'utf8',
+      );
+      expect(attrs.split('\n').filter(Boolean)).toEqual([
+        '*.md text',
+        '*.eml -text',
+        '*.msg binary',
+      ]);
+      expect(sh(v.path, 'status', '--porcelain').trim()).toBe('');
+    });
+
     it('keeps the mail file of a mail without attachments, in its own add', async () => {
       const v = await h['brain:create'](NEW);
       const file = await drop({});

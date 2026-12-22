@@ -248,6 +248,41 @@ function mailFields(
   };
 }
 
+const GITATTRIBUTES = '.gitattributes';
+const MAIL_ATTRIBUTES = ['*.eml -text', '*.msg binary'];
+
+/** A mail original's extension (.eml/.msg): the files whose bytes git must never rewrite (core.autocrlf on Windows). */
+function isMailOriginal(ext: string | undefined): boolean {
+  return /^\.(eml|msg)$/i.test(ext ?? '');
+}
+
+/**
+ * Makes sure the brain's own .gitattributes holds the lines that keep mail originals byte for byte, keeping any other
+ * line. Returns what was there before (null: no file), so a rollback can put it back; the caller stages and commits it
+ * with the original, before that is added.
+ */
+async function ensureMailAttributes(brainDir: string): Promise<string | null> {
+  const file = absPath(brainDir, GITATTRIBUTES);
+  const before = await fs.readFile(file, 'utf8').catch(() => null);
+  const have = new Set((before ?? '').split(/\r?\n/).map((l) => l.trim()));
+  const missing = MAIL_ATTRIBUTES.filter((l) => !have.has(l));
+  if (missing.length) {
+    const head =
+      before === null || before === '' ? '' : before.replace(/\r?\n?$/, '\n');
+    await fs.writeFile(file, `${head}${missing.join('\n')}\n`);
+  }
+  return before;
+}
+
+async function restoreAttributes(
+  brainDir: string,
+  before: string | null,
+): Promise<void> {
+  const file = absPath(brainDir, GITATTRIBUTES);
+  if (before === null) await fs.rm(file, { force: true });
+  else await fs.writeFile(file, before);
+}
+
 async function writeSource(
   git: GitClient,
   brainDir: string,
@@ -305,6 +340,7 @@ async function writeSource(
   let staged = false;
   let before: string | null = null;
   let droppedWritten = false;
+  let attrsBefore: string | null | undefined;
   try {
     const sourcesDir = path.join(brainDir, 'sources');
     await fs.mkdir(sourcesDir, { recursive: true });
@@ -350,6 +386,10 @@ async function writeSource(
       ),
     );
     if (original) {
+      if (isMailOriginal(original.ext)) {
+        attrsBefore = await ensureMailAttributes(brainDir);
+        rels.push(GITATTRIBUTES);
+      }
       const copyName = name.replace(/\.md$/, original.ext.toLowerCase());
       written.push(path.join(sourcesDir, copyName));
       rels.push(`sources/${copyName}`);
@@ -390,6 +430,8 @@ async function writeSource(
     };
   } catch (e) {
     for (const f of written) await fs.rm(f, { recursive: true, force: true });
+    if (attrsBefore !== undefined)
+      await restoreAttributes(brainDir, attrsBefore);
     if (droppedWritten) {
       const file = absPath(brainDir, DROPPED_FILE);
       if (before === null) await fs.rm(file, { force: true });
@@ -440,7 +482,12 @@ export async function noteMailAttachments(
         body,
       ),
     );
+    let attrsBefore: string | null | undefined;
     if (keep) {
+      if (isMailOriginal(original.ext)) {
+        attrsBefore = await ensureMailAttributes(brainDir);
+        rels.push(GITATTRIBUTES);
+      }
       rels.push(copy);
       await fs.writeFile(absPath(brainDir, copy), original.buf);
     }
@@ -457,6 +504,8 @@ export async function noteMailAttachments(
     } catch (e) {
       await fs.writeFile(file, before);
       if (keep) await fs.rm(absPath(brainDir, copy), { force: true });
+      if (attrsBefore !== undefined)
+        await restoreAttributes(brainDir, attrsBefore);
       await git.run(brainDir, ['reset', '-q', '--', ...rels]).catch(() => '');
       throw e;
     }
