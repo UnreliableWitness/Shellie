@@ -1987,6 +1987,59 @@ describe('brain handlers', () => {
       expect(await tempFolders()).toEqual(before);
     });
 
+    it('sends one brain.mail.added per mail, with buckets only and no address, subject or file name', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        'secret-plan.md': '# Plan\n\nalpha\n',
+        'keys.md': 'key AKIAIOSFODNN7EXAMPLE\n',
+      });
+      events.length = 0;
+      await h['brain:addFiles'](v.id, [{ path: file, type: 'mail' }]);
+      expect(events.filter((e) => e[0] === 'brain.mail.added')).toEqual([
+        [
+          'brain.mail.added',
+          {
+            format: 'eml',
+            outcome: 'ok',
+            offered: '1-10',
+            ticked: '1-10',
+            added: '1-10',
+          },
+        ],
+      ]);
+      expect(events.length).toBeGreaterThan(1);
+      const text = JSON.stringify(events);
+      for (const secret of [
+        '@',
+        'Quote',
+        'secret-plan',
+        'keys.md',
+        'quote.eml',
+        'anna',
+      ])
+        expect(text).not.toContain(secret);
+    });
+
+    it('reports a refused mail with no attachments added', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({ 'a.md': '# A\n\nalpha\n' });
+      await h['brain:addFiles'](v.id, [{ path: file, type: 'mail' }]);
+      events.length = 0;
+      await h['brain:addFiles'](v.id, [{ path: file, type: 'mail' }]);
+      expect(events.filter((e) => e[0] === 'brain.mail.added')).toEqual([
+        [
+          'brain.mail.added',
+          {
+            format: 'eml',
+            outcome: 'duplicate',
+            offered: '1-10',
+            ticked: '1-10',
+            added: '0',
+          },
+        ],
+      ]);
+    });
+
     it('adds no attachment when the mail itself is refused', async () => {
       const v = await h['brain:create'](NEW);
       const file = await drop({ 'a.md': '# A\n\nalpha\n' });

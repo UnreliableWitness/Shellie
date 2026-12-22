@@ -572,6 +572,8 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
       tracked.push(message);
     },
     titleBar: 'native',
+    dropLog: false,
+    logDrop: () => {},
   };
   window.shellie = fake;
   const emit = <K extends keyof Events>(event: K, payload: Events[K]) =>

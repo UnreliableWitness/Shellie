@@ -308,6 +308,8 @@ import { phoneFiles, type PhoneFiles } from './main/reader/build';
 import { ReaderStore } from './main/reader/ReaderStore';
 import { ReaderSync } from './main/reader/ReaderSync';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
+import { DROP_LOG_ARG, DROP_LOG_CHANNEL } from './shared/dropLog';
+import { appendDropLog, dropLogEnabled } from './main/dropLog';
 import {
   type AutoUpdate,
   fetchFeedState,
@@ -692,6 +694,7 @@ function createWindow(): BrowserWindow {
     ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: dropLogEnabled(process.env) ? [DROP_LOG_ARG] : [],
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -887,6 +890,11 @@ async function boot(): Promise<void> {
       console.error('[telemetry] disabled:', e);
     }
   }
+  // Debug aid: one line per drop on Brain › Add, only when started with SHELLIE_DROP_LOG=1.
+  ipcMain.on(DROP_LOG_CHANNEL, (e, payload: unknown) => {
+    if (trustedSender(e, isMainPage))
+      appendDropLog(userData, process.env, payload);
+  });
   ipcMain.on(TELEMETRY_CHANNEL, (e, payload: unknown) => {
     if (trustedSender(e, isMainPage))
       forwardRendererTelemetry(payload, telemetry);

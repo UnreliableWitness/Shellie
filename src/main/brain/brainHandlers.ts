@@ -1525,8 +1525,20 @@ export function createBrainHandlers(
           }),
         });
         out.push(mail);
+        let attached = 0;
+        const mailAdded = () =>
+          d.event('brain.mail.added', {
+            format: path.extname(f.path).slice(1).toLowerCase(),
+            outcome: mail.ok ? 'ok' : mail.reason,
+            offered: imagesBucket(choices.length),
+            ticked: imagesBucket(going.length),
+            added: imagesBucket(attached),
+          });
         // A mail that did not go in takes none of its attachments with it.
-        if (!mail.ok || !going.length) continue;
+        if (!mail.ok || !going.length) {
+          mailAdded();
+          continue;
+        }
         const bytesOf = new Map(
           namedAttachments(msg).map((a) => [a.name, a.bytes]),
         );
@@ -1544,6 +1556,7 @@ export function createBrainHandlers(
               const r = await add(tmp, guessSourceType(tmpName), f.note, {
                 attachedTo: mail.path,
               });
+              if (r.ok) attached += 1;
               out.push(
                 r.ok
                   ? r
@@ -1568,6 +1581,7 @@ export function createBrainHandlers(
         } finally {
           await fs.rm(dir, { recursive: true, force: true });
         }
+        mailAdded();
       }
       changed(id);
       return out;
