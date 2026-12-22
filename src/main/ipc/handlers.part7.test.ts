@@ -740,6 +740,9 @@ describe('handlers: the local files of a clone Shellie keeps', () => {
       'api',
     );
     const clone = path.join(repos, 'api');
+    // A runner with no global git identity (Windows CI) cannot commit in a fresh clone.
+    git(clone, 'config', 'user.email', 'tests@shellie.local');
+    git(clone, 'config', 'user.name', 'Shellie tests');
     const apiRepo = await u.hx.services.repos.addManaged(clone, u.c.id);
     await u.hx.services.repos.setWorkItemOnStart(apiRepo.id, {
       moveToInProgress: false,
