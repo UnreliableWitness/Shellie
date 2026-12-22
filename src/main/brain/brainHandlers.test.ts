@@ -2006,10 +2006,35 @@ describe('brain handlers', () => {
         subject: 'Quote',
         attachments: [{ name: 'a.md', ticked: true }],
       });
-      await fs.writeFile(path.join(userData, 'x.eml'), '');
       expect(
-        (await h['brain:mailPeek'](path.join(userData, 'nope.eml'))).ok,
-      ).toBe(false);
+        await h['brain:mailPeek'](path.join(userData, 'nope.eml')),
+      ).toEqual({
+        ok: false,
+        message:
+          "Shellie can't open this mail: the file is gone or can't be read.",
+      });
+    });
+
+    it('odd attachment names never lose the batch', async () => {
+      const v = await h['brain:create'](NEW);
+      const file = await drop({
+        '...md': '# Dots\n\none\n',
+        'bad\u0001name.md': '# Ctl\n\ntwo\n',
+        [`${'x'.repeat(300)}.md`]: '# Long\n\nthree\n',
+      });
+      const other = path.join(userData, 'next.md');
+      await fs.writeFile(other, '# Next\n\nfour\n');
+      const before = await tempFolders();
+      const out = await h['brain:addFiles'](v.id, [
+        { path: file, type: 'mail' },
+        { path: other, type: 'doc' },
+      ]);
+      expect(out[0].ok).toBe(true);
+      expect(out.at(-1)?.ok).toBe(true);
+      for (const r of out.slice(1, -1))
+        if (!r.ok) expect(r.message).toMatch(/ \(in quote\.eml\): /);
+      expect(out).toHaveLength(5);
+      expect(await tempFolders()).toEqual(before);
     });
   });
 

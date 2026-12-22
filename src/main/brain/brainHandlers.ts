@@ -209,6 +209,7 @@ import {
   NOT_CHOSEN_REASON,
   attachmentChoices,
   namedAttachments,
+  safeFileName,
 } from './mailAttachments';
 import { NOT_A_MAIL_MESSAGE } from './convert';
 import { readMail } from './convert/mail';
@@ -1457,8 +1458,12 @@ export function createBrainHandlers(
               ...(reason ? { reason } : {}),
             })),
         };
-      } catch (e) {
-        return { ok: false, message: errorMessage(e) };
+      } catch {
+        return {
+          ok: false,
+          message:
+            "Shellie can't open this mail: the file is gone or can't be read.",
+        };
       }
     },
     'brain:addFiles': async (id, files, model) => {
@@ -1529,27 +1534,36 @@ export function createBrainHandlers(
         const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-mail-'));
         try {
           for (const [i, a] of going.entries()) {
-            // Its own folder, so the source keeps the attachment's real name.
-            const tmpName = a.name.replace(/[\\/:*?"<>|]/g, '_');
-            await fs.mkdir(path.join(dir, String(i)));
-            const tmp = path.join(dir, String(i), tmpName);
-            await fs.writeFile(tmp, bytesOf.get(a.name) ?? Buffer.alloc(0));
-            const r = await add(tmp, guessSourceType(a.name), f.note, {
-              attachedTo: mail.path,
-            });
             const label = `${a.name} (in ${mailName}): `;
-            out.push(
-              r.ok
-                ? r
-                : {
-                    ...r,
-                    message:
-                      label +
-                      (r.message.startsWith(`${tmpName}: `)
-                        ? r.message.slice(tmpName.length + 2)
-                        : r.message),
-                  },
-            );
+            // Its own folder, so the source keeps the attachment's real name.
+            const tmpName = safeFileName(a.name, i + 1);
+            try {
+              await fs.mkdir(path.join(dir, String(i)));
+              const tmp = path.join(dir, String(i), tmpName);
+              await fs.writeFile(tmp, bytesOf.get(a.name) ?? Buffer.alloc(0));
+              const r = await add(tmp, guessSourceType(tmpName), f.note, {
+                attachedTo: mail.path,
+              });
+              out.push(
+                r.ok
+                  ? r
+                  : {
+                      ...r,
+                      message:
+                        label +
+                        (r.message.startsWith(`${tmpName}: `)
+                          ? r.message.slice(tmpName.length + 2)
+                          : r.message),
+                    },
+              );
+            } catch {
+              // One attachment that cannot be written never loses the rest of the batch.
+              out.push({
+                ok: false,
+                reason: 'error',
+                message: `${label}Shellie could not read this file.`,
+              });
+            }
           }
         } finally {
           await fs.rm(dir, { recursive: true, force: true });

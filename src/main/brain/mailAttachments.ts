@@ -97,3 +97,18 @@ export function namedAttachments(
   const names = uniqueNames(msg.attachments.map((a) => a.name));
   return msg.attachments.map((a, i) => ({ name: names[i], bytes: a.bytes }));
 }
+
+/** A name a file can be written under on any system: no separators or control characters, never only dots, not too long. */
+export function safeFileName(name: string, n: number): string {
+  // Control characters are exactly what is being removed.
+  // eslint-disable-next-line no-control-regex
+  const clean = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim();
+  const ext = path.extname(clean);
+  const stem = clean.slice(0, clean.length - ext.length);
+  if (/^[.\s_]*$/.test(stem) && !/[^.\s_]/.test(stem))
+    return `attachment-${n}${ext.length <= 20 ? ext : ''}`;
+  const keep = ext.length <= 20 ? ext : '';
+  let s = stem;
+  while (Buffer.byteLength(s + keep) > 200) s = s.slice(0, -1);
+  return s + keep;
+}

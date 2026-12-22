@@ -7,6 +7,7 @@ import {
   PICTURE_REASON,
   UNREADABLE_REASON,
   attachmentChoices,
+  safeFileName,
 } from './mailAttachments';
 
 const fixtures = path.join(__dirname, 'convert', '__fixtures__', 'mail');
@@ -73,5 +74,16 @@ describe('attachmentChoices', () => {
       ['notes.txt', true, false, undefined],
       ['notes (2).txt', true, false, undefined],
     ]);
+  });
+});
+
+describe('safeFileName', () => {
+  it('makes any name writable', () => {
+    expect(safeFileName('..', 2)).toBe('attachment-2');
+    expect(safeFileName('...pdf', 1)).toBe('attachment-1.pdf');
+    expect(safeFileName('a\u0000b/c.md', 1)).toBe('a_b_c.md');
+    const long = safeFileName(`${'x'.repeat(300)}.md`, 1);
+    expect(long.endsWith('.md')).toBe(true);
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(200);
   });
 });
