@@ -1,11 +1,13 @@
 // src/main/review/GitDirWatcher.test.ts
 import { EventEmitter } from 'node:events';
-import { type FSWatcher, watch } from 'node:fs';
+import { type FSWatcher, watch, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../services/GitClient';
 import {
   cleanupTempRepos,
   commitFile,
+  git as sh,
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { GitDirWatcher } from './GitDirWatcher';
@@ -13,18 +15,35 @@ import { GitDirWatcher } from './GitDirWatcher';
 afterAll(cleanupTempRepos);
 const client = new GitClient();
 
+/** Writes ORIG_HEAD until the watcher reports it, then waits for the burst to end and forgets the reports. */
+async function live(repo: string, emit: ReturnType<typeof vi.fn>) {
+  const end = Date.now() + 10_000;
+  for (let n = 0; !emit.mock.calls.length && Date.now() < end; n++) {
+    writeFileSync(path.join(repo, '.git', 'ORIG_HEAD'), `${n}\n`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  expect(emit).toHaveBeenCalled();
+  await new Promise((r) => setTimeout(r, 500));
+  emit.mockClear();
+}
+
 describe('GitDirWatcher', () => {
   it('reports a commit once, debounced, and stops when the last holder leaves', async () => {
     const repo = makeRepo();
+    // staged first: `git add` and `git commit` are two processes, which a slow runner can space out past the debounce
+    writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+    sh(repo, 'add', 'a.txt');
     const emit = vi.fn();
-    const w = new GitDirWatcher((wt) => client.gitDir(wt), emit, 50);
+    const w = new GitDirWatcher((wt) => client.gitDir(wt), emit, 200);
     expect(await w.start('t1', repo)).toBe(true);
     expect(await w.start('t1', repo)).toBe(true);
-    commitFile(repo, 'a.txt', 'a\n');
+    // a watcher can miss what happens before it is really listening (FSEvents): touch ORIG_HEAD until it reports
+    await live(repo, emit);
+    sh(repo, 'commit', '-q', '-m', 'add a.txt');
     await vi.waitFor(() => expect(emit).toHaveBeenCalledWith('t1'), {
-      timeout: 3000,
+      timeout: 10_000,
     });
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 400));
     expect(emit).toHaveBeenCalledTimes(1);
     w.stop('t1');
     w.stop('t1');

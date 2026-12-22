@@ -6,8 +6,8 @@ Agents triage GitHub issues, implement them as pull requests and review those PR
 |---|---|---|
 | Triage (stage 1) | `agents-triage.yml` | reads new issues and either asks the reporter questions or posts a fix spec |
 | Implement (stage 2) | `agents-implement.yml` | takes one `agent:ready` issue (bugs first) and opens a PR with the fix |
-| PR (stages 2-3) | `agents-pr.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; tests a parked PR with the verifier; merges in `full` mode |
-| Notify (stage 3) | `agents-notify.yml` | every 30 min: tells the reporter which release has the fix |
+| PR (stages 2-3) | `agents-pr.yml`, `agents-pr-task.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; tests a parked PR with the verifier (fix and verify runs in `agents-pr-task.yml`, two at a time); merges in `full` mode |
+| Notify (stage 3) | `agents-notify.yml` | after CI on `main`, and twice a day (11:41 and 16:41 UTC): tells the reporter which release has the fix |
 | Nightly | `agents-nightly.yml` | once a night (03:27 UTC): files issues for problems in App Insights telemetry and for simpler code in the day's merges ([below](#the-nightly-agent)) |
 
 They run on the owner's **Claude subscription**, never on an API key, and only on free GitHub runners. Nothing they do costs money beyond the subscription.
@@ -58,12 +58,13 @@ Run a poller by hand: Actions › Agents · triage (or · implement, · PR, · n
 | Poller | Starts on |
 |---|---|
 | Triage | an issue opened, reopened or labelled, a comment on an issue (not the agents' own) |
-| Implement | triage finished; a PR closed (the one agent PR slot may be free) |
+| Implement | started by triage when an issue became `agent:ready`, and by the PR poller when an agent PR merged, closed or was parked for you (a slot may be free) |
 | PR | CI finished on any branch (a new or fixed agent PR, or `main`); a review or comment on a PR (not the agents' own) |
 | Notify | CI finished on `main` |
+| Project board | started by triage, implement, the PR poller and notify when they changed an issue's labels or state, or an agent PR's labels |
 | Nightly | only its schedule (and Run workflow) |
 
-The scripts ignore whatever does not concern them, so an extra start costs a minute of free runner time and no Claude usage. Every agent job checks out `main`, whatever the event, so a PR's own code never runs with the App token.
+The scripts ignore whatever does not concern them, so an extra start costs a minute of free runner time and no Claude usage. The pollers start each other with `gh workflow run` only after a change the other one acts on, not on every finished run (until 2026-12-22 every finished triage run started the implementer and every agent run started the board sync, about 700 board runs a day). A GitHub call that fails with a 503 or "No server is currently available" is tried again after 2, 4 and 8 seconds; other 5xx answers only for reads, since a write may have happened. A PR poll that could not handle a PR still handles the others, then ends red. Every agent job checks out `main`, whatever the event, so a PR's own code never runs with the App token.
 
 ## Labels
 
@@ -104,14 +105,15 @@ Every 15 minutes, after the review, the PR poller looks at each agent PR and doe
 - **Waits** while CI runs or the review of the newest commit is not in yet.
 - **Re-runs** a red CI's failed jobs once per commit before anything else (no Claude, so a flaky test costs no fix round). The decide job uses the workflow's own token for this.
 - **Fixes**: when CI is red, the review found something critical or important, you commented on the PR (you or another trusted person), or the PR conflicts with `main`. A fix runs like the implementer: a macOS job with only the Claude token (Sonnet) gets the review findings, the end of the failing CI log and your comments, commits on the PR branch, and a fresh job checks the commits (they must build on the PR head: no history rewrite, no protected paths) and pushes them. Then CI and the reviewer run again. After 3 fix rounds it stops: `agent:hold-merge` on the PR, `agent:needs-owner` on the issue.
-- **Updates the branch** with `main` when `main` has moved on and the PR could otherwise merge (GitHub's update-branch, no agent; CI and the review then run again on the new commit).
-- **Verifies** a PR that is held only for reasons the verifier can clear (see below). The newest commit needs green CI and a review with nothing blocking, and no hold, stop or Request changes. A verifier agent (Opus, macOS, Claude token only, no GitHub token) runs the tests, tries what the PR was held for, and starts the app. It answers `pass`, `fail` or `unsure`, and the poller posts that on the PR. One verification per poll. It counts as one agent run in the daily budget, the same counter as the fixer. The verifier shares this workflow's queue with the review, the fixer and merges: while one verification runs (up to 100 minutes), nothing else in the workflow happens, and held PRs are verified one after another. See [the verifier](#the-verifier).
+- **Updates the branch** with `main` (GitHub's update-branch, no agent; CI and the review then run again on the new commit) only when the PR could otherwise merge and `main` changed something its green CI run did not see that likely matters: a file the PR changes too, a build, lint or test file (`package.json`, `package-lock.json`, `tsconfig*.json`, the vite, vitest and forge configs, `.npmrc`, `.nvmrc`, the oxlint and oxfmt configs, `scripts/`, the test setup, `ci.yml`), or more than 30 commits (`staleBaseCommits`). Otherwise it merges on the CI run it has; branch protection does not ask for an up-to-date branch, and `main`'s own CI after the merge is the net (a red `main` stops all merges). Until 2026-12-22 every merge to `main` updated every waiting PR, so each one started its half-hour CI again.
+- **Verifies** a PR that is held only for reasons the verifier can clear (see below). The newest commit needs green CI and a review with nothing blocking, and no hold, stop or Request changes. A verifier agent (Opus, macOS, Claude token only, no GitHub token) runs the tests, tries what the PR was held for, and starts the app. It answers `pass`, `fail` or `unsure`, and the poller posts that on the PR. It counts as one agent run in the daily budget, the same counter as the fixer. See [the verifier](#the-verifier).
+- **Fix and verify runs go two at a time** (`maxParallelPrTasks`), one per PR, in their own workflow `agents-pr-task.yml` (Actions › Agents · PR task), outside the poller's queue: while they run, the poller goes on merging and deciding for the other PRs. Decide hands each one out as a task file and starts the run with `gh workflow run`. While a run is out, the PR's status block carries `fixRunning` or `verifyRunning`, and the poller and the review leave that PR alone, so only the run's publish job writes its state; the publish job takes the mark off. The mark is written last, once the run count is stored. A run that never started (none with its title 20 minutes later) or that ended without taking the mark off is handed out again on the next poll, without counting it, up to three times per commit. Any other run that has not reported back after 3 hours counts as lost. The task runs keep their usage-limit pause in their own block (`pr-task`) of the Agent activity issue. Until 2026-12-22 one fix and one verification ran per poll, inside the poller's queue, so nothing else happened while they ran.
 - **Merges** (only in `full` mode), squash, when all of these hold for the newest commit: the three CI checks are green (`test (macos-latest)`, `test (windows-latest)`, `windows-installer`), the agent review found nothing blocking, `main`'s last CI run is green, no `agent:hold-merge` or `agent:stop`, and one of these is true:
   - it is a low-risk change (bug, chore or feature, since 2026-10-26) of at most 400 changed lines touching no owner-only file;
   - **you approved it** (an Approve review on that commit);
   - **the verifier passed it** for that commit (or for the commit it was carried over from), and everything it was held for can be cleared by the verifier;
   - **the waiting time ran out** (see below).
-  One merge per poll. Every merge by the verifier or the timer says why in a comment on the PR: "Merged: the verifier's checks passed on `<commit>`." or "Merged: nobody objected for 48 hours. The verifier's open question was: …".
+  One merge per poll. Every merge says why in the PR's status comment (edited in place, no new comment): "Merged: the verifier's checks passed on `<commit>`." or "Merged: nobody objected for 48 hours. The verifier's open question was: …".
 - **Asks you** otherwise (`agent:awaits-owner` and one comment per commit and set of reasons saying why: high risk, size, an owner-only file, your Request changes, or `implement` mode). While `main`'s CI is red or still running, a PR that could merge just waits.
 
 **What you can do on an agent PR:** comment (the fixer acts on it), **Request changes** (the text goes to the fixer, and nothing merges until your latest review is an Approve), **Approve** (lets the agents merge in `full` mode what only you may merge; never past a red `main` or `agent:hold-merge`), push commits yourself, or close it. When the fixer has given up (`agent:hold-merge`), taking that label off lets it start over with 3 new rounds. A fix that changed nothing is retried after an hour, not on the next poll.
@@ -136,7 +138,7 @@ Spec: `docs/superpowers/specs/2026-12-17-agent-pr-verifier-design.md`. Change no
 
 Why it exists: green, reviewed PRs that the reviewer raised to high risk waited for you, filled the PR slots and stopped new work for eight days. Now a parked PR gets a real test, and one nobody looks at merges after a waiting time.
 
-**The verifier** (`verify` and `publish-verify` in `agents-pr.yml`, `tools/agents/verify.mjs`, the skill `.claude/skills/sdlc-verify/`):
+**The verifier** (`verify` and `publish-verify` in `agents-pr-task.yml`, `tools/agents/verify.mjs`, the skill `.claude/skills/sdlc-verify/`):
 
 - It runs on the PR's head commit on macOS, with only the Claude token. It has no edit tool and cannot commit or push. It is told to change no tracked file, and nothing it writes leaves the machine except its answer file. A fresh job with the App token checks the answer and posts it.
 - It runs `npm test`, typecheck and lint, tests each reason the PR is held for with throwaway scripts or tests, and starts the app (`tools/agents/verify-app.mjs`) to see that it starts without errors. It does not check Windows. CI's Windows jobs are the only cover there.
@@ -164,7 +166,7 @@ The verifier is no Windows check, and a hostile change could in theory write its
 
 ## The project board
 
-The GitHub Project **"Shellie"** on the owner's account (created by the first sync, linked to the repo) shows every open issue as a card. `agents-project.yml` syncs it after every agent run and every 15 minutes:
+The GitHub Project **"Shellie"** on the owner's account (created by the first sync, linked to the repo) shows every open issue as a card. `agents-project.yml` syncs it when an agent changed labels or state, and every 15 minutes:
 
 | Column | When |
 |---|---|
@@ -205,7 +207,7 @@ node tools/agents/nightly.mjs --dry-run /tmp/telemetry.json
 
 ## Limits
 
-`.github/agents/config.yml`: at most 5 issues triaged per run, 3 agent PRs open at a time that are not waiting for you (`maxOpenAgentPrs`) and 8 in all (`maxOpenAgentPrsTotal`), `verifier: off | shadow | live`, `silentMergeHours: 48` (0 = no timer), one review per run, 30 agent runs a day across all agents, verifications included (an implementation is one run, but a big one: Opus, up to 150 turns), `--max-turns` per agent (`models.verify` is Opus and `maxTurns.verify` is 80). On a usage-limit error every agent pauses for an hour. Each poller keeps its own block on the Agent activity issue (triage in the body, the others in a comment each) and reads all of them for the cap and the pause.
+`.github/agents/config.yml`: at most 5 issues triaged per run, 3 agent PRs open at a time that are not waiting for you (`maxOpenAgentPrs`) and 8 in all (`maxOpenAgentPrsTotal`), `verifier: off | shadow | live`, `silentMergeHours: 48` (0 = no timer), one review per run, 2 fix or verify runs at once (`maxParallelPrTasks`), an agent PR more than 30 commits behind `main` updated before it merges (`staleBaseCommits`), 30 agent runs a day across all agents, verifications included (an implementation is one run, but a big one: Opus, up to 150 turns), `--max-turns` per agent (`models.verify` is Opus and `maxTurns.verify` is 80). On a usage-limit error every agent pauses for an hour. Each poller keeps its own block on the Agent activity issue (triage in the body, the others in a comment each) and reads all of them for the cap and the pause.
 
 The **Agent activity** issue (label `agent:activity`) is their bookkeeping: runs today, whether they are paused and until when, and open issues per label. Do not edit its hidden block by hand.
 
