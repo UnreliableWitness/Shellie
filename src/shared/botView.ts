@@ -4,7 +4,7 @@ import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
 import type { BotFigures, BotJudged } from './botFigures';
-import type { KeeperProposal, KeeperQuestion } from './botKeeper';
+import type { KeeperProposal, KeeperQuestion, KeeperReply } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
 import type { BotReport } from './bots';
 import type { BotRisk, BotSize } from './botTags';
@@ -150,6 +150,8 @@ export type BotRunRow = {
   newer?: true;
   /** A Brain keeper's run: what it came to; null for another bot's, or while it runs. */
   keeper: KeeperResult | null;
+  /** What became of its proposal or question; absent when it made none, or the brain's record cannot be read. */
+  keeperAnswer?: KeeperReply;
   /** A run of a bot made of blocks: whether it had nothing to say, and the tags of its own it set; else null. */
   custom: CustomResult | null;
   /** A try with a draft of the bot: what it said is not the team's bot's, and it cannot be posted. */

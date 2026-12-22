@@ -16,7 +16,8 @@ import {
 import { eurWords } from '../../../shared/botFigures';
 import type { CustomResult } from '../../../shared/botCustom';
 import type { BotCard, BotsView, BotTeam } from '../../../shared/botView';
-import { eur, hhmm, plural } from '../../format';
+import type { KeeperReply } from '../../../shared/botKeeper';
+import { eur, hhmm, plural, shortDate } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -831,6 +832,21 @@ export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
 export function customSaid(c: CustomResult): string {
   if (c.nothing) return 'Nothing to say';
   return c.tags.length > 0 ? `Tagged ${c.tags.join(', ')}` : 'Commented';
+}
+
+/** What became of a Brain keeper's proposal or question: "accepted by Jan Maes, 21 Dec". */
+export function keeperAnswerWords(a: KeeperReply): string {
+  if (a.state === 'open') return 'waits for an answer';
+  if (a.state === 'gone') return 'not in the brain any more';
+  const did = a.state === 'dismissed' ? 'set aside' : a.state;
+  return [
+    did,
+    a.by && ` by ${a.by}`,
+    a.at && `, ${shortDate(a.at)}`,
+    a.reason && `: ${a.reason}`,
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 /** How a run ended, for a row. */

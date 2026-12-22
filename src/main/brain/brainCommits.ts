@@ -37,6 +37,24 @@ export const botRemovedMessage = (id: string): string =>
 export const BOT_RUNNERS_MESSAGE = 'Brain: bot runners';
 /** The Brain keeper noted a pull request it read, a proposal or an answer (`brain/keeper.json`). Housekeeping: not shown in History. */
 export const BOT_KEEPER_MESSAGE = 'Brain: bot keeper record';
+/**
+ * A person accepted a Brain keeper's proposal: its page changed. Reads as a bot commit, as it always did, so what was
+ * accepted before History told it apart is told too.
+ */
+export const keeperAcceptedMessage = (page: string, itemId: number): string =>
+  `${BOT_COMMIT_PREFIX}keeper, ${page} from #${itemId}`;
+/** A person declined one: the keeper's record alone. Not a bot commit, which an older Shellie would misread. */
+export const keeperDeclinedMessage = (page: string, itemId: number): string =>
+  `${KEEPER_MESSAGE} declined, ${page} from #${itemId}`;
+/** The answer a commit's subject tells of; null for any other. */
+export function keeperAnswerSubject(
+  subject: string,
+): { accepted: boolean; page: string; itemId: string } | null {
+  const m = /^Brain: (bot keeper|keeper declined), (.+) from #(\d+)$/.exec(
+    subject,
+  );
+  return m && { accepted: m[1] === 'bot keeper', page: m[2], itemId: m[3] };
+}
 
 /**
  * A person saved the project and repository pages from the Project view (Shellie's own code, no agent). Not a job's

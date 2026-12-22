@@ -309,6 +309,8 @@ describe('answering a proposal', () => {
       state: 'declined',
       answered: { by: 'Anna', reason: 'Not decided yet.' },
     });
+    expect(subject()).toBe('Brain: keeper declined, wiki/orders.md from #7');
+    expect(changed()).toEqual(['brain/keeper.json']);
     expect(
       await answerProposal(d, brain, { id: 'nope', accept: true, at: AT }),
     ).toBe('answered');

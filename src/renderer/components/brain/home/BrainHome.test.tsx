@@ -101,7 +101,7 @@ async function show(props: Props = {}, handlers: FakeHandlers = {}) {
     pages: pagesOf(SHOP),
     conflicts: NO_CONFLICTS,
     ontologyWaits: false,
-    proposals: 0,
+    keeper: { proposals: 0, questions: 0 },
     offersProject: false,
     activity: { entries: [], failed: false, reload: vi.fn() },
     fresh: new Set(),
@@ -533,7 +533,7 @@ describe('BrainHome, beside the sky', () => {
       }),
       conflicts: { ...NO_CONFLICTS, open: [conflict] },
       ontologyWaits: true,
-      proposals: 2,
+      keeper: { proposals: 2, questions: 0 },
       pages: pagesOf(SHOP, {
         sources: [
           {

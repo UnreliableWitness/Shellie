@@ -151,6 +151,27 @@ describe('brainActivity', () => {
     expect((await lines())[0]).toBe('Anna removed the triage bot');
   });
 
+  it('shows who accepted and who declined what the Brain keeper proposed, and not its record', async () => {
+    await commit(
+      'Brain: bot keeper, wiki/late-orders.md from #7',
+      { 'wiki/late-orders.md': '# Late orders', 'brain/keeper.json': '{}' },
+      anna,
+    );
+    expect((await lines())[0]).toBe(
+      'Anna accepted the Brain keeper’s change to late orders, from #7 [+wiki/late-orders.md]',
+    );
+    await commit('Brain: bot keeper record', { 'brain/keeper.json': '{ }' });
+    await commit(
+      'Brain: keeper declined, wiki/late-orders.md from #8',
+      { 'brain/keeper.json': '{  }' },
+      anna,
+    );
+    expect((await lines()).slice(0, 2)).toEqual([
+      'Anna declined the Brain keeper’s change to late orders, from #8',
+      'Anna accepted the Brain keeper’s change to late orders, from #7 [+wiki/late-orders.md]',
+    ]);
+  });
+
   it('a tidy and its take back are told; the tidy record is housekeeping', async () => {
     await commit('Brain: tidy', { 'wiki/a.md': '---\ntitle: A\n---\n# A' });
     await commit('Brain: tidy record', { 'brain/tidy.json': '{}' });
