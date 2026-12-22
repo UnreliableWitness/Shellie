@@ -22,6 +22,10 @@ type Stat = {
   max: number;
 };
 
+/** Names `activity` gives at most, so they fit one telemetry property. */
+const RUNNING_OPS = 12;
+const RECENT_OPS = 12;
+
 /**
  * Timings of frequent operations (IPC calls, git commands), summed in memory and sent as one
  * aggregated metric per operation and outcome every few minutes: a busy session costs a few dozen
@@ -29,6 +33,8 @@ type Stat = {
  */
 export class PerfStats {
   private stats = new Map<string, Stat>();
+  private readonly running = new Set<{ op: string }>();
+  private begun: string[] = [];
 
   /** Operations kept per report at most; samples of further ones are dropped until the next report. */
   constructor(private readonly maxKeys = 300) {}
@@ -63,6 +69,26 @@ export class PerfStats {
     });
   }
 
+  /** Notes that an operation started, for `activity`; call the returned function when it ended. */
+  begin(op: string): () => void {
+    const entry = { op };
+    this.running.add(entry);
+    this.begun.push(op);
+    if (this.begun.length > RECENT_OPS) this.begun.shift();
+    return () => {
+      this.running.delete(entry);
+    };
+  }
+
+  /** What was going on, for a stall: the operations not finished yet, and the last ones that started (newest first). */
+  activity(): { running: string; recent: string } {
+    const names = new Set([...this.running].map((r) => r.op));
+    return {
+      running: [...names].slice(0, RUNNING_OPS).join(', '),
+      recent: [...this.begun].reverse().join(', '),
+    };
+  }
+
   /**
    * Times `fn` under `metric`/`op`; a rejection counts as `failed` (or `timeout`) and is rethrown. A failed
    * git command also gets its `errorClass`, and the misses in EXPECTED count as `expected`: their callers
@@ -70,6 +96,7 @@ export class PerfStats {
    */
   async time<T>(metric: string, op: string, fn: () => Promise<T>): Promise<T> {
     const t0 = performance.now();
+    const end = this.begin(metric === 'git.ms' ? `git ${op}` : op);
     try {
       const out = await fn();
       this.record(metric, op, performance.now() - t0);
@@ -83,6 +110,8 @@ export class PerfStats {
           : 'failed';
       this.record(metric, op, performance.now() - t0, outcome, errorClass);
       throw e;
+    } finally {
+      end();
     }
   }
 

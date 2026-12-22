@@ -3,6 +3,7 @@ import {
   installErrorTracking,
   isBenignResizeObserverError,
   LongTasks,
+  reportLongFrame,
 } from './telemetry';
 
 describe('installErrorTracking', () => {
@@ -79,5 +80,53 @@ describe('LongTasks', () => {
       over200: 1,
     });
     expect(t.take()).toBeNull();
+  });
+});
+
+describe('reportLongFrame', () => {
+  const track = vi.fn();
+  let original: typeof window.shellie;
+  beforeEach(() => {
+    original = window.shellie;
+    (window as { shellie: unknown }).shellie = { track };
+    track.mockReset();
+  });
+  afterEach(() => {
+    (window as { shellie: unknown }).shellie = original;
+  });
+  const script = (duration: number, sourceFunctionName: string) => ({
+    duration,
+    sourceFunctionName,
+    invokerType: 'event-listener',
+    sourceURL: 'file:///C:/Users/jo/app/index-abc.js?v=1',
+  });
+
+  it('reports a frame that froze the page, with the script that held it longest and no folder', () => {
+    reportLongFrame({
+      startTime: 4200,
+      duration: 1500.4,
+      blockingDuration: 1400,
+      scripts: [script(100, 'small'), script(1300, 'big')],
+    });
+    expect(track).toHaveBeenCalledWith({
+      type: 'event',
+      name: 'renderer.stall',
+      props: {
+        function: 'big',
+        file: 'index-abc.js',
+        invokerType: 'event-listener',
+      },
+      measurements: { ms: 1500, blockingMs: 1400, scriptMs: 1300, pageS: 4 },
+    });
+  });
+
+  it('leaves shorter frames to renderer.longTasks', () => {
+    reportLongFrame({
+      startTime: 0,
+      duration: 5000,
+      blockingDuration: 900,
+      scripts: [],
+    });
+    expect(track).not.toHaveBeenCalled();
   });
 });

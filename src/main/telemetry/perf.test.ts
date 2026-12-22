@@ -9,6 +9,29 @@ function fake() {
 }
 
 describe('PerfStats', () => {
+  it('tells what runs and what started last', async () => {
+    const p = new PerfStats();
+    const end = p.begin('home:stats');
+    p.begin('home:stats');
+    let finish = () => {};
+    const log = p.time(
+      'git.ms',
+      'log',
+      () => new Promise<void>((r) => (finish = r)),
+    );
+    expect(p.activity()).toEqual({
+      running: 'home:stats, git log',
+      recent: 'git log, home:stats, home:stats',
+    });
+    finish();
+    await log;
+    await p
+      .time('git.ms', 'show', () => Promise.reject(new Error('x')))
+      .catch(() => undefined);
+    end();
+    expect(p.activity().running).toBe('home:stats');
+  });
+
   it('sends one summary per operation and outcome, then starts over', () => {
     const p = new PerfStats();
     p.record('ipc.ms', 'tasks:list', 10);

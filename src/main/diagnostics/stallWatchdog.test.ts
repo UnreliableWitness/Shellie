@@ -123,6 +123,66 @@ describe('StallWatchdog', () => {
     await vi.waitFor(() => expect(profiler.start).toHaveBeenCalledTimes(2));
   });
 
+  it('reports a stall with its stack, the CPU time it took and what was going on', async () => {
+    const onStall = vi.fn();
+    let cpu = 0;
+    watchdog = new StallWatchdog({
+      profiler,
+      dir,
+      now: () => clock,
+      cpu: () => cpu,
+      context: () => 'busy with this',
+      onStall,
+    });
+    await watchdog.start();
+    run(1000);
+    cpu += 40;
+    stall(3000);
+    await vi.waitFor(() => expect(onStall).toHaveBeenCalledTimes(1));
+    expect(onStall).toHaveBeenCalledWith(
+      { ms: 3000, cpuMs: 40, stack: 'blocker', stackMs: 3000 },
+      'busy with this',
+    );
+  });
+
+  it('still saves the profile when reporting fails', async () => {
+    watchdog = new StallWatchdog({
+      profiler,
+      dir,
+      now: () => clock,
+      log: () => undefined,
+      context: () => {
+        throw new Error('no context');
+      },
+      onStall: () => {
+        throw new Error('no telemetry');
+      },
+    });
+    await watchdog.start();
+    stall(STALL_MS);
+    await saved();
+  });
+
+  it('does not take its own slow restart for a stall, and tells how long that took', async () => {
+    await launch({
+      ...profiler,
+      // The restart itself blocks for 5 s; the first start does not count.
+      start: vi
+        .fn(async () => undefined)
+        .mockImplementationOnce(async () => undefined)
+        .mockImplementationOnce(async () => {
+          clock += 5000;
+        }),
+    });
+    stall(STALL_MS);
+    await saved();
+    run(1000);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(profiler.stop).toHaveBeenCalledTimes(1);
+    expect(watchdog!.takeRestartMs()).toBe(5000);
+    expect(watchdog!.takeRestartMs()).toBe(0);
+  });
+
   it('saves nothing for delays under the threshold', async () => {
     await launch();
     stall(STALL_MS - 1);

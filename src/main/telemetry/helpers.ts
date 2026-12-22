@@ -162,6 +162,7 @@ export function trackHandlerFailures(
   ][]) {
     out[channel] = async (...args) => {
       const t0 = performance.now();
+      const end = stats.begin(channel);
       try {
         const result = await fn(...args);
         stats.record('ipc.ms', channel, performance.now() - t0);
@@ -186,6 +187,8 @@ export function trackHandlerFailures(
             : { source: 'ipc', channel },
         );
         throw e;
+      } finally {
+        end();
       }
     };
   }

@@ -298,6 +298,7 @@ import {
   StallWatchdog,
 } from './main/diagnostics/stallWatchdog';
 import { startLocalCrashDumps } from './main/diagnostics/crashDumps';
+import { perf } from './main/telemetry/perf';
 import { rendererMemoryMb, startHealthReports } from './main/telemetry/health';
 import { RecentCount } from './main/telemetry/recent';
 import { reportLoggedErrors } from './main/telemetry/loggedErrors';
@@ -396,15 +397,17 @@ function sampleRendererHeap(): void {
 /** What led up to a hang: the window's resizes and scale changes and the terminals' output, over the last 30 seconds. */
 const RECENT_MS = 30_000;
 const windowResizes = new RecentCount(RECENT_MS);
+const windowMoves = new RecentCount(RECENT_MS);
 const scaleChanges = new RecentCount(RECENT_MS);
 const terminalOutput = new RecentCount(RECENT_MS);
-/** What was open, how large the renderer was and what led up to it, for `window.unresponsive` and `window.responsive`. */
+/** What was open, how large the renderer was and what led up to it, for `window.unresponsive`, `window.responsive` and `main.stall`. */
 function hangMeasurements(): Record<string, number> {
   try {
     return {
       rendererMemoryMb: rendererMemoryMb(app.getAppMetrics()),
       terminals: terminals.ids().length,
       windowResizes30s: windowResizes.total(),
+      windowMoves30s: windowMoves.total(),
       scaleChanges30s: scaleChanges.total(),
       terminalOutputKb30s: Math.round(terminalOutput.total() / 1024),
       ...(rendererHeap === undefined
@@ -743,7 +746,10 @@ function createWindow(): BrowserWindow {
     windowResizes.add();
     noteScale();
   });
-  win.on('move', noteScale);
+  win.on('move', () => {
+    windowMoves.add();
+    noteScale();
+  });
   // A hung renderer (or a main process too busy to answer it): sent at once, in case the user kills the app.
   let hungAt: number | null = null;
   win.on('unresponsive', () => {
@@ -2969,6 +2975,7 @@ async function boot(): Promise<void> {
       appMetrics: () => app.getAppMetrics(),
       terminals: () => terminals.ids().length,
       rendererHeap: () => rendererHeap,
+      watchdogMs: () => stallWatchdog?.takeRestartMs() ?? 0,
     });
     sampleRendererHeap();
     setInterval(sampleRendererHeap, 60_000).unref();
@@ -2976,6 +2983,25 @@ async function boot(): Promise<void> {
       const watchdog = new StallWatchdog({
         profiler: inspectorProfiler(),
         dir: path.join(app.getPath('userData'), 'diagnostics', 'stalls'),
+        context: () => ({
+          activity: perf.activity(),
+          measurements: { uptimeS: process.uptime(), ...hangMeasurements() },
+        }),
+        // Sent at once, in case the user gives up on a frozen app and ends it.
+        onStall: ({ stack, ...measured }, context) => {
+          const c = context as
+            | {
+                activity: ReturnType<typeof perf.activity>;
+                measurements: Record<string, number>;
+              }
+            | undefined;
+          telemetry.event(
+            'main.stall',
+            { stack, ...c?.activity },
+            { ...measured, ...c?.measurements },
+          );
+          void telemetry.flush();
+        },
       });
       stallWatchdog = watchdog;
       void watchdog.start();

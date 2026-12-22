@@ -13,6 +13,10 @@ const SEVERITY_LEVEL: Record<Severity, number> = {
   critical: 4,
 };
 
+/** Characters kept of a property; a call stack (`main.stall`) needs more to reach the code that started it. */
+const MAX_PROP = 200;
+const MAX_STACK = 2000;
+
 /** Context sent with every item. Nothing in here identifies a person: the install id is random. */
 type TelemetryContext = {
   appVersion: string;
@@ -367,7 +371,10 @@ export class AppInsightsClient implements Telemetry {
       packaged: String(c.packaged),
     };
     for (const [k, v] of Object.entries(props ?? {}))
-      out[k] = typeof v === 'string' ? this.clean(v).slice(0, 200) : String(v);
+      out[k] =
+        typeof v === 'string'
+          ? this.clean(v).slice(0, k === 'stack' ? MAX_STACK : MAX_PROP)
+          : String(v);
     return out;
   }
 }
