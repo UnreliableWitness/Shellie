@@ -3432,8 +3432,36 @@ button.brain-reads-row:hover {
   grid-template-columns: 110px minmax(0, 1fr);
   gap: 6px 12px;
   margin: 0;
-  padding-top: 12px;
+}
+/* The three columns under the head: one under another when there is no room for 260px each. */
+.part-detail-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 32px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
+}
+.part-detail-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.part-detail-fit-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.part-detail-fit-group h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.part-detail-col > .part-detail-block {
+  padding-top: 0;
+  border-top: 0;
 }
 .part-detail-facts dt {
   color: var(--muted);

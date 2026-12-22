@@ -374,7 +374,7 @@ export function BrainProject({
         onLeaveOut={(out) => leave(r, out)}
         keepHeld={
           own && !own.managed && !own.removing && openTask
-            ? 'Finish its open task first, then Shellie can keep it.'
+            ? 'This part is in a folder of your own. Shellie can keep its own copy once its open task is finished.'
             : undefined
         }
       />

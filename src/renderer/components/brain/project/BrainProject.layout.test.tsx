@@ -220,8 +220,8 @@ describe('the Project screen: the map and the chosen part', () => {
     ).toBeTruthy();
     const fits = w.getAllByRole('listitem').map((l) => l.textContent);
     expect(fits).toEqual([
-      'web gets its data from api',
-      'web cannot work without design-kit',
+      'Gets its data from api',
+      'Cannot work without design-kit',
     ]);
     // No form until Change.
     expect(w.queryByRole('radio')).toBeNull();
@@ -230,7 +230,7 @@ describe('the Project screen: the map and the chosen part', () => {
     const a = within(screen.getByRole('region', { name: 'Part api' }));
     expect(a.getByText('Node 22 or newer')).toBeTruthy();
     expect(a.getAllByRole('listitem').map((l) => l.textContent)).toEqual([
-      'web gets its data from api',
+      'web gets its data from it.',
     ]);
     expect(screen.queryByRole('region', { name: 'Part web' })).toBeNull();
   });
